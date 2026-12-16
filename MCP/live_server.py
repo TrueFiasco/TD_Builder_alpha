@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from mcp.server import Server  # noqa: E402
 from mcp.server.stdio import stdio_server  # noqa: E402
-from mcp.types import Tool, TextContent  # noqa: E402
+from mcp.types import Tool  # noqa: E402
 
 import td_live_client  # noqa: E402
 from server_instructions import load_instructions  # noqa: E402
@@ -40,10 +40,15 @@ async def list_tools() -> list[Tool]:
 
 @app.call_tool()
 async def call_tool(name: str, arguments: dict):
-    handler = td_live_client.TD_LIVE_HANDLERS.get(name)
-    if handler is None:
-        return [TextContent(type="text", text=f"Unknown live tool: {name}")]
-    return await handler(arguments or {})
+    """The one place a live answer becomes an MCP result. A failed call (refused,
+    unanswered, raised inside TouchDesigner, partly done, wrong argument names)
+    comes back from the client as a LiveFailure and is raised here, which the MCP
+    library sends as ``isError: true`` with the same text, unchanged."""
+    content = await td_live_client.call_live_tool(name, arguments or {})
+    if isinstance(content, td_live_client.LiveFailure):
+        raise td_live_client.LiveToolError("\n\n".join(
+            getattr(block, "text", "") for block in content))
+    return content
 
 
 async def main():

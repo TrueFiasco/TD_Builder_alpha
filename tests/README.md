@@ -13,8 +13,10 @@ py -3.11 -m pytest tests\acceptance tests\measure -q     # ~34 checks
 - **Live checks** (identity / topology / capture / diagnostics / CRUD) run against the
   **`td-builder-live`** server (22 tools) and need TouchDesigner open (WebServer DAT on `:9981`).
   With TD down they still pass via the graceful "not running" path. The CRUD round-trip
-  (P19) additionally requires `TD_ACCEPT_LIVE=1` — it mutates the open project (inside a
-  throwaway sandbox container), so a reachable port alone is not treated as consent.
+  (P19) and the checkpoint (P20) additionally require `TD_ACCEPT_LIVE=1` — P19 mutates the
+  open project (inside a throwaway sandbox container) and P20 writes a file beside it, so a
+  reachable port alone is not treated as consent. To keep a run away from an open
+  TouchDesigner altogether, set `TD_API_URL=http://127.0.0.1:9`.
 - The first KB-dependent test warms the knowledge base (typically 5–10+ min, one-time).
 
 ## Layout

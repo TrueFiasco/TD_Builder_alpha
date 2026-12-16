@@ -11,6 +11,7 @@ Date: 2024-12-27
 import os
 import sys
 import json
+import difflib
 import asyncio
 import importlib.util
 import httpx
@@ -307,6 +308,29 @@ def _status_message(response: httpx.Response) -> str:
     return f"TD Error ({code}): {body}" if body else f"TD Error ({code}): empty response body."
 
 
+class LiveFailure(list):
+    """The content of a live answer that FAILED: what was asked did not happen, or
+    happened only in part. A plain list of content blocks (callers that index it keep
+    working); the type is the failure flag. It is set where the failure is known
+    (a refused or unanswered request, ``success: false`` from TouchDesigner, an
+    argument refused here), never guessed from the words of the text.
+    ``live_server.call_tool`` turns it into an MCP error result (``isError``)."""
+
+
+def _fail(text: str) -> LiveFailure:
+    return LiveFailure([TextContent(type="text", text=text)])
+
+
+class LiveToolError(Exception):
+    """Raised by ``live_server.call_tool`` for a ``LiveFailure``. The MCP library
+    answers a raised exception with ``isError: true`` and ``str(exception)`` as the
+    one text block, unchanged; that works on every ``mcp`` release below 2, where
+    returning a ``CallToolResult`` does not. ``is_tool_error`` lets an in-process
+    caller (tests/measure/probe.py) tell it from a crash."""
+
+    is_tool_error = True
+
+
 def _normalise_top_resolution(value):
     """capture_top_output size: a whole number (longest side) or "original".
 
@@ -432,11 +456,11 @@ async def capture_top_output(arguments: dict) -> Sequence[Union[TextContent, Ima
         try:
             resolution = _normalise_top_resolution(arguments.get("resolution", "original"))
         except ValueError:
-            return [TextContent(type="text", text=(
+            return _fail(
                 f"Invalid resolution {arguments.get('resolution')!r}: use a whole number "
                 "(longest side in pixels, e.g. 640) or \"original\". Width-by-height such "
                 "as \"640x400\" is not accepted."
-            ))]
+            )
         async with TDClient(read_timeout=60.0) as client:
             response = await client.post("/api/feedback/capture/top", json={
                 "operator_path": arguments["operator_path"],
@@ -446,7 +470,7 @@ async def capture_top_output(arguments: dict) -> Sequence[Union[TextContent, Ima
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=_status_message(response))]
+                return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -463,10 +487,10 @@ async def capture_top_output(arguments: dict) -> Sequence[Union[TextContent, Ima
                         + _top_capture_size_note(img_data)
                     )
                 ]
-            return [TextContent(type="text", text=f"Capture failed: {data.get('error', 'Unknown error')}")]
+            return _fail(f"Capture failed: {data.get('error', 'Unknown error')}")
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=60.0))]
+        return _fail(await _failure_message(e, read_timeout=60.0))
 
 
 async def get_top_info(arguments: dict) -> Sequence[TextContent]:
@@ -478,7 +502,7 @@ async def get_top_info(arguments: dict) -> Sequence[TextContent]:
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=_status_message(response))]
+                return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -499,10 +523,10 @@ async def get_top_info(arguments: dict) -> Sequence[TextContent]:
 | GPU Memory | {info['gpu_memory'] / 1024:.1f} KB |
 {cook_row}"""
                 return [TextContent(type="text", text=text)]
-            return [TextContent(type="text", text=f"Failed to get TOP info: {data.get('error')}")]
+            return _fail(f"Failed to get TOP info: {data.get('error')}")
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
+        return _fail(await _failure_message(e, read_timeout=20.0))
 
 
 async def get_cook_errors(arguments: dict) -> Sequence[TextContent]:
@@ -520,7 +544,7 @@ async def get_cook_errors(arguments: dict) -> Sequence[TextContent]:
             response = await client.get("/api/feedback/errors/cook", params=params)
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=_status_message(response))]
+                return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -537,10 +561,10 @@ async def get_cook_errors(arguments: dict) -> Sequence[TextContent]:
                     lines.append(f"   {err['message']}\n")
 
                 return [TextContent(type="text", text="\n".join(lines))]
-            return [TextContent(type="text", text=f"Failed to get errors: {data.get('error')}")]
+            return _fail(f"Failed to get errors: {data.get('error')}")
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
+        return _fail(await _failure_message(e, read_timeout=20.0))
 
 
 async def get_error_summary(arguments: dict) -> Sequence[TextContent]:
@@ -550,7 +574,7 @@ async def get_error_summary(arguments: dict) -> Sequence[TextContent]:
             response = await client.get("/api/feedback/errors/summary")
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=_status_message(response))]
+                return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -565,10 +589,10 @@ async def get_error_summary(arguments: dict) -> Sequence[TextContent]:
                         lines.append(f"{icon} **{severity.upper()}**: {count}")
 
                 return [TextContent(type="text", text="\n".join(lines))]
-            return [TextContent(type="text", text=f"Failed to get summary: {data.get('error')}")]
+            return _fail(f"Failed to get summary: {data.get('error')}")
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
+        return _fail(await _failure_message(e, read_timeout=20.0))
 
 
 async def capture_network_layout(arguments: dict) -> Sequence[TextContent]:
@@ -581,7 +605,7 @@ async def capture_network_layout(arguments: dict) -> Sequence[TextContent]:
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=_status_message(response))]
+                return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -602,10 +626,10 @@ async def capture_network_layout(arguments: dict) -> Sequence[TextContent]:
                         lines.append(f"- {conn['from_path']} → {conn['to_path']} (input {conn['to_input']})")
 
                 return [TextContent(type="text", text="\n".join(lines))]
-            return [TextContent(type="text", text=f"Failed to get layout: {data.get('error')}")]
+            return _fail(f"Failed to get layout: {data.get('error')}")
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
+        return _fail(await _failure_message(e, read_timeout=20.0))
 
 
 async def get_python_exceptions(arguments: dict) -> Sequence[TextContent]:
@@ -617,7 +641,7 @@ async def get_python_exceptions(arguments: dict) -> Sequence[TextContent]:
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=_status_message(response))]
+                return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -634,10 +658,10 @@ async def get_python_exceptions(arguments: dict) -> Sequence[TextContent]:
                     lines.append(f"```\n{exc['message']}\n```\n")
 
                 return [TextContent(type="text", text="\n".join(lines))]
-            return [TextContent(type="text", text=f"Failed to get exceptions: {data.get('error')}")]
+            return _fail(f"Failed to get exceptions: {data.get('error')}")
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
+        return _fail(await _failure_message(e, read_timeout=20.0))
 
 
 def _render_op_capture(result: dict) -> Sequence[Union[TextContent, ImageContent]]:
@@ -712,11 +736,11 @@ async def capture_op_viewer(arguments: dict) -> Sequence[Union[TextContent, Imag
             resp1 = await client.post("/api/feedback/capture/op", json=prime)
 
             if resp1.status_code != 200:
-                return [TextContent(type="text", text=_status_message(resp1))]
+                return _fail(_status_message(resp1))
 
             data1 = resp1.json()
             if not (data1.get("success") and data1.get("data")):
-                return [TextContent(type="text", text=f"Capture failed: {data1.get('error')}")]
+                return _fail(f"Capture failed: {data1.get('error')}")
 
             r1 = data1["data"]
             if not r1.get("two_phase"):
@@ -745,18 +769,18 @@ async def capture_op_viewer(arguments: dict) -> Sequence[Union[TextContent, Imag
                 resp2 = await client.post("/api/feedback/capture/op", json=payload)
 
                 if resp2.status_code != 200:
-                    return [TextContent(type="text", text=_status_message(resp2))]
+                    return _fail(_status_message(resp2))
 
                 data2 = resp2.json()
                 if not (data2.get("success") and data2.get("data")):
-                    return [TextContent(type="text", text=f"Capture failed: {data2.get('error')}")]
+                    return _fail(f"Capture failed: {data2.get('error')}")
                 if data2["data"].get("type") == "op_viewer_warming":
                     continue
                 return _render_op_capture(data2["data"])
-            return [TextContent(type="text", text=f"Capture failed: viewer never converged for {arguments['operator_path']}")]
+            return _fail(f"Capture failed: viewer never converged for {arguments['operator_path']}")
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=60.0))]
+        return _fail(await _failure_message(e, read_timeout=60.0))
 
 
 async def get_glsl_status(arguments: dict) -> Sequence[TextContent]:
@@ -772,12 +796,12 @@ async def get_glsl_status(arguments: dict) -> Sequence[TextContent]:
         if arguments.get("file_path"):
             params["file_path"] = arguments["file_path"]
         if not params:
-            return [TextContent(type="text", text="Provide node_path or file_path.")]
+            return _fail("Provide node_path or file_path.")
         async with TDClient() as client:
             response = await client.get("/api/feedback/glsl/status", params=params)
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=_status_message(response))]
+                return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -823,10 +847,10 @@ async def get_glsl_status(arguments: dict) -> Sequence[TextContent]:
                     lines.append("\n**Warnings:**")
                     lines.extend(f"  - {ln}" for ln in warnings)
                 return [TextContent(type="text", text="\n".join(lines))]
-            return [TextContent(type="text", text=f"Failed to get GLSL status: {data.get('error')}")]
+            return _fail(f"Failed to get GLSL status: {data.get('error')}")
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
+        return _fail(await _failure_message(e, read_timeout=20.0))
 
 
 # =============================================================================
@@ -843,7 +867,7 @@ async def get_td_info(arguments: dict) -> Sequence[TextContent]:
             response = await client.get("/api/td/server/td")
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=_status_message(response))]
+                return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -877,10 +901,10 @@ async def get_td_info(arguments: dict) -> Sequence[TextContent]:
                             "save_td_project to create a checkpoint).\n"
                         )
                 return [TextContent(type="text", text=text)]
-            return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
+            return _fail(f"Failed: {data.get('error')}")
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=5.0))]
+        return _fail(await _failure_message(e, read_timeout=5.0))
 
 
 async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
@@ -898,7 +922,7 @@ async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
             response = await client.get("/api/nodes", params=params)
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=_status_message(response))]
+                return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -918,10 +942,10 @@ async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
                     lines.append(f"- `{node['name']}` ({node.get('opType', 'unknown')}) - {node['path']}")
                 lines.append(f"\n_{shown} of {total} node(s) shown._")
                 return [TextContent(type="text", text="\n".join(lines))]
-            return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
+            return _fail(f"Failed: {data.get('error')}")
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
+        return _fail(await _failure_message(e, read_timeout=20.0))
 
 
 async def get_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
@@ -933,15 +957,15 @@ async def get_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=_status_message(response))]
+                return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
                 return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
-            return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
+            return _fail(f"Failed: {data.get('error')}")
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
+        return _fail(await _failure_message(e, read_timeout=20.0))
 
 
 def _node_position(arguments: dict):
@@ -993,11 +1017,22 @@ def _create_position_note(node: dict, asked: dict) -> str:
     )
 
 
+def _create_name_note(asked, node: dict) -> str:
+    """A name asked for and not given: say so, so later calls use the real one."""
+    got = node.get("name")
+    if not asked or not got or got == asked:
+        return ""
+    return (
+        f"\n⚠️ Asked for the name `{asked}`; TouchDesigner named it `{got}` (the name "
+        f"was taken, or has characters a node name cannot hold). Use `{got}` from now on."
+    )
+
+
 async def create_td_node(arguments: dict) -> Sequence[TextContent]:
     """Create a new operator under a parent path."""
     position, error = _node_position(arguments)
     if error:
-        return [TextContent(type="text", text=error)]
+        return _fail(error)
     try:
         async with TDClient(read_timeout=60.0) as client:
             response = await client.post("/api/nodes", json={
@@ -1008,7 +1043,7 @@ async def create_td_node(arguments: dict) -> Sequence[TextContent]:
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=_status_message(response))]
+                return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -1017,14 +1052,33 @@ async def create_td_node(arguments: dict) -> Sequence[TextContent]:
                 op_type = node.get("type", "unknown")
                 path = node.get("path", "unknown")
                 text = f"Created node: {name} ({op_type}) at {path}"
+                text += _create_name_note(arguments.get("node_name"), node)
                 text += _create_position_note(node, position)
                 text += _glsl_sidecar_note(node.get("glsl_sidecars"))
                 text += _restore_point_note(node)
                 return [TextContent(type="text", text=text)]
-            return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
+            return _fail(f"Failed: {data.get('error')}")
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=60.0))]
+        return _fail(await _failure_message(e, read_timeout=60.0))
+
+
+def _partial_update_text(node_path: str, updated: list, failed: list) -> str:
+    """update_td_node_parameters when some parameters were set and some were not."""
+    lines = [
+        f"PARTLY DONE on {node_path}: {len(updated)} of {len(updated) + len(failed)} "
+        f"parameters set ({', '.join(map(str, updated))}); NOT set:"
+    ]
+    for f in failed:
+        if isinstance(f, dict):
+            lines.append(f"  - {f.get('name')}: {f.get('reason')}")
+        else:
+            lines.append(f"  - {f}")
+    lines.append(
+        "The ones set stay set. Fix the names or values not set (get_td_node_parameters "
+        "lists the node's parameters) and send only those again."
+    )
+    return "\n".join(lines)
 
 
 async def update_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
@@ -1037,7 +1091,7 @@ async def update_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=_status_message(response))]
+                return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -1046,14 +1100,20 @@ async def update_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
                 failed = result.get("failed", [])
                 text = f"Updated {len(updated)} parameters"
                 if failed:
-                    text += f"\nFailed: {failed}"
+                    text = _partial_update_text(arguments["node_path"], updated, failed)
                 text += _glsl_status_note(result.get("glslStatus"))
                 text += _restore_point_note(result)
-                return [TextContent(type="text", text=text)]
-            return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
+                # Partly done is a failed call: what was asked did not all happen.
+                return _fail(text) if failed else [TextContent(type="text", text=text)]
+            asked = arguments["properties"]
+            asked = ", ".join(map(str, asked)) if isinstance(asked, dict) else repr(asked)
+            return _fail(
+                f"Failed: {data.get('error')}\nNothing was set on {arguments['node_path']} "
+                f"(asked: {asked}). Check the names with get_td_node_parameters."
+            )
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
+        return _fail(await _failure_message(e, read_timeout=20.0))
 
 
 async def delete_td_node(arguments: dict) -> Sequence[TextContent]:
@@ -1065,17 +1125,17 @@ async def delete_td_node(arguments: dict) -> Sequence[TextContent]:
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=_status_message(response))]
+                return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success"):
                 text = f"Deleted: {arguments['node_path']}"
                 text += _restore_point_note(data.get("data") or {})
                 return [TextContent(type="text", text=text)]
-            return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
+            return _fail(f"Failed: {data.get('error')}")
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
+        return _fail(await _failure_message(e, read_timeout=20.0))
 
 
 async def execute_python_script(arguments: dict) -> Sequence[TextContent]:
@@ -1087,7 +1147,7 @@ async def execute_python_script(arguments: dict) -> Sequence[TextContent]:
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=_status_message(response))]
+                return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -1101,10 +1161,10 @@ async def execute_python_script(arguments: dict) -> Sequence[TextContent]:
                     text += f"\n**Stderr**:\n```\n{result['stderr']}\n```\n"
                 text += _restore_point_note(result)
                 return [TextContent(type="text", text=_cut_answer(text))]
-            return [TextContent(type="text", text=_cut_answer(f"Failed: {data.get('error')}"))]
+            return _fail(_cut_answer(f"Failed: {data.get('error')}"))
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=120.0, script=True))]
+        return _fail(await _failure_message(e, read_timeout=120.0, script=True))
 
 
 async def exec_node_method(arguments: dict) -> Sequence[TextContent]:
@@ -1119,7 +1179,7 @@ async def exec_node_method(arguments: dict) -> Sequence[TextContent]:
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=_status_message(response))]
+                return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -1134,10 +1194,10 @@ async def exec_node_method(arguments: dict) -> Sequence[TextContent]:
                 text = json.dumps(payload, indent=2)
                 text += note
                 return [TextContent(type="text", text=_cut_answer(text))]
-            return [TextContent(type="text", text=_cut_answer(f"Failed: {data.get('error')}"))]
+            return _fail(_cut_answer(f"Failed: {data.get('error')}"))
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0, script=True))]
+        return _fail(await _failure_message(e, read_timeout=20.0, script=True))
 
 
 async def get_td_node_errors(arguments: dict) -> Sequence[TextContent]:
@@ -1151,15 +1211,15 @@ async def get_td_node_errors(arguments: dict) -> Sequence[TextContent]:
             response = await client.get("/api/nodes/errors", params=params)
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=_status_message(response))]
+                return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
                 return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
-            return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
+            return _fail(f"Failed: {data.get('error')}")
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
+        return _fail(await _failure_message(e, read_timeout=20.0))
 
 
 async def get_td_classes(arguments: dict) -> Sequence[TextContent]:
@@ -1177,15 +1237,15 @@ async def get_td_classes(arguments: dict) -> Sequence[TextContent]:
             response = await client.get("/api/td/classes", params=params)
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=_status_message(response))]
+                return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
                 return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
-            return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
+            return _fail(f"Failed: {data.get('error')}")
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
+        return _fail(await _failure_message(e, read_timeout=20.0))
 
 
 _CLASS_DETAIL_MODES = ("own", "chain", "full")
@@ -1237,22 +1297,22 @@ async def get_td_class_details(arguments: dict) -> Sequence[TextContent]:
         class_name = arguments["class_name"]
         mode = (arguments.get("mode") or "own").strip().lower()
         if mode not in _CLASS_DETAIL_MODES:
-            return [TextContent(type="text", text=(
+            return _fail(
                 f"Invalid mode {mode!r}: use 'own' (default), 'chain' or 'full'."
-            ))]
+            )
         async with TDClient() as client:
             response = await client.get(f"/api/td/classes/{class_name}", params={"mode": mode})
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=_status_message(response))]
+                return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
                 return [TextContent(type="text", text=_render_class_details(data["data"], mode, class_name))]
-            return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
+            return _fail(f"Failed: {data.get('error')}")
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
+        return _fail(await _failure_message(e, read_timeout=20.0))
 
 
 async def get_td_module_help(arguments: dict) -> Sequence[TextContent]:
@@ -1272,15 +1332,15 @@ async def get_td_module_help(arguments: dict) -> Sequence[TextContent]:
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=_status_message(response))]
+                return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
                 return [TextContent(type="text", text=data["data"].get("helpText", "No help available"))]
-            return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
+            return _fail(f"Failed: {data.get('error')}")
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
+        return _fail(await _failure_message(e, read_timeout=20.0))
 
 
 def _render_increment_save(d: dict) -> str:
@@ -1309,10 +1369,10 @@ async def save_td_project(arguments: dict) -> Sequence[TextContent]:
     (D3). mode="increment": save unsaved work to the next free numbered file."""
     mode = arguments.get("mode") or "checkpoint"
     if mode not in ("checkpoint", "increment"):
-        return [TextContent(type="text", text=(
+        return _fail(
             f"Unknown save mode {mode!r}: use \"checkpoint\" (copy the last-saved file) "
             "or \"increment\" (save unsaved work to the next numbered file)."
-        ))]
+        )
     try:
         # The copy (or save) blocks TD's single main thread; a realistically large
         # project can take a moment. Generous read timeout so a big-project save
@@ -1323,7 +1383,7 @@ async def save_td_project(arguments: dict) -> Sequence[TextContent]:
             response = await client.post("/api/td/server/save", json=body)
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=_status_message(response))]
+                return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -1332,13 +1392,13 @@ async def save_td_project(arguments: dict) -> Sequence[TextContent]:
                     if d.get("mode") == "increment":
                         return [TextContent(type="text", text=_render_increment_save(d))]
                     # An older webserver ignores the mode and copies the last-saved file.
-                    return [TextContent(type="text", text=(
+                    return _fail(
                         "⚠️ The project was NOT saved: this webserver does not support "
                         "mode=\"increment\" (it is older than this client) and made a "
                         f"checkpoint copy of the last-saved file instead: `{d.get('path')}`. "
                         "Unsaved work is only in TouchDesigner. Ask the user to save "
                         "(Ctrl+S), or update the webserver component."
-                    ))]
+                    )
                 text = "## Checkpoint saved\n\n"
                 text += f"- **Snapshot**: `{d.get('path')}`\n"
                 text += f"- **Source**: `{d.get('source_path')}`\n"
@@ -1347,10 +1407,10 @@ async def save_td_project(arguments: dict) -> Sequence[TextContent]:
                 if d.get("warning"):
                     text += f"\n⚠️ {d['warning']}\n"
                 return [TextContent(type="text", text=text)]
-            return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
+            return _fail(f"Failed: {data.get('error')}")
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=60.0))]
+        return _fail(await _failure_message(e, read_timeout=60.0))
 
 
 async def get_mutation_status(arguments: dict) -> Sequence[TextContent]:
@@ -1360,15 +1420,15 @@ async def get_mutation_status(arguments: dict) -> Sequence[TextContent]:
             response = await client.get("/api/td/server/mutation_status")
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=_status_message(response))]
+                return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
                 return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
-            return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
+            return _fail(f"Failed: {data.get('error')}")
 
     except Exception as e:
-        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
+        return _fail(await _failure_message(e, read_timeout=20.0))
 
 
 # =============================================================================
@@ -2004,3 +2064,112 @@ TD_LIVE_HANDLERS = {
     "save_td_project": save_td_project,
     "get_mutation_status": get_mutation_status,
 }
+
+
+# =============================================================================
+# ARGUMENT NAMES (one check for every live tool, before anything is sent)
+# =============================================================================
+
+# Other spellings taken for an argument, per tool: {tool: {other: real}}. Only where
+# a wrong spelling is really likely: the offline network design names a node "name".
+ARGUMENT_ALIASES = {
+    "create_td_node": {"name": "node_name"},
+}
+
+# What to say for a wrong name that no near spelling explains.
+_ARGUMENT_HINTS = {
+    "create_td_node": {
+        "position": "use nodeX and nodeY",
+        "parameters": "create the node first, then set them with update_td_node_parameters",
+        "properties": "create the node first, then set them with update_td_node_parameters",
+    },
+    "update_td_node_parameters": {
+        "parameters": "the argument is `properties` (a JSON object of name: value)",
+    },
+}
+
+_TOOLS_BY_NAME = {t.name: t for t in TD_LIVE_TOOLS}
+
+
+def _unknown_argument_text(tool_name: str, key: str, known: list) -> str:
+    hint = _ARGUMENT_HINTS.get(tool_name, {}).get(key)
+    if hint:
+        return f"`{key}` ({hint})"
+    near = difflib.get_close_matches(key, known, n=1, cutoff=0.6)
+    if not near:
+        near = [k for k in known if k.lower() == key.lower().replace("_", "")]
+    return f"`{key}` (did you mean `{near[0]}`?)" if near else f"`{key}`"
+
+
+def check_arguments(tool_name: str, arguments: dict):
+    """Check argument names against the tool's schema. Returns
+    ``(arguments_to_use, refusal, note)``; at most one of refusal and note is set.
+
+    A known other spelling (ARGUMENT_ALIASES) is renamed; given beside the real
+    name with a different value, it is refused. An unknown name is refused on a
+    tool that changes the project (a dropped argument changes what is written),
+    and reported in a note on a read-only tool, which runs without it. A missing
+    required argument is refused (older ``mcp`` releases do not check the schema).
+    """
+    tool = _TOOLS_BY_NAME.get(tool_name)
+    if tool is None:
+        return arguments, None, None
+    args = dict(arguments)
+    schema = tool.inputSchema or {}
+    known = list((schema.get("properties") or {}).keys())
+    for other, real in ARGUMENT_ALIASES.get(tool_name, {}).items():
+        if other not in args:
+            continue
+        value = args.pop(other)
+        if real in args and args[real] != value:
+            return arguments, (
+                f"{tool_name} was not run: it got both {other}={value!r} and "
+                f"{real}={args[real]!r}, which differ. Pass only {real}. Nothing was "
+                "sent to TouchDesigner."
+            ), None
+        args.setdefault(real, value)
+    unknown = [k for k in args if k not in known]
+    missing = [k for k in schema.get("required") or [] if k not in args]
+    if not unknown and not missing:
+        return args, None, None
+    takes = ", ".join(known) if known else "no arguments"
+    parts = []
+    if unknown:
+        named = ", ".join(_unknown_argument_text(tool_name, k, known) for k in unknown)
+        parts.append(f"unknown argument{'s' if len(unknown) > 1 else ''} {named}")
+    if missing:
+        parts.append("missing " + ", ".join(f"`{k}`" for k in missing))
+    what = "; ".join(parts)
+    read_only = bool(tool.annotations and tool.annotations.readOnlyHint)
+    if missing or not read_only:
+        return arguments, (
+            f"{tool_name} was not run: {what}. It takes: {takes}. Nothing was sent to "
+            "TouchDesigner; call it again with the right names."
+        ), None
+    for k in unknown:
+        args.pop(k)
+    return args, None, (
+        f"Note: {what} was ignored; this answer was made without it. "
+        f"{tool_name} takes: {takes}."
+    )
+
+
+async def call_live_tool(tool_name: str, arguments: dict):
+    """Run one live tool: check the argument names, then call its handler.
+
+    Returns the handler's content; a ``LiveFailure`` when the call failed (see
+    ``live_server.call_tool``, which marks it as an MCP error).
+    """
+    handler = TD_LIVE_HANDLERS.get(tool_name)
+    if handler is None:
+        return _fail(
+            f"Unknown live tool: {tool_name}. The live tools are: "
+            f"{', '.join(sorted(TD_LIVE_HANDLERS))}."
+        )
+    args, refusal, note = check_arguments(tool_name, arguments or {})
+    if refusal:
+        return _fail(refusal)
+    content = await handler(args)
+    if note:
+        content = type(content)(list(content) + [TextContent(type="text", text=note)])
+    return content

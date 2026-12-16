@@ -2,8 +2,10 @@
 
 Stood up by harness remediation **W1** (2026-07-04, design owner-approved).
 Workflows: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (every
-PR/push to `main`) and [`.github/workflows/kb-full.yml`](../.github/workflows/kb-full.yml)
-(nightly 03:17 UTC + `workflow_dispatch`). Hosted runners only — **no
+PR/push to `main`), [`.github/workflows/kb-full.yml`](../.github/workflows/kb-full.yml)
+(nightly 03:17 UTC + `workflow_dispatch`) and
+[`.github/workflows/retrieval-pr.yml`](../.github/workflows/retrieval-pr.yml)
+(PRs that touch the retrieval/KB surface). Hosted runners only — **no
 self-hosted** (pre-CLA public-PR RCE risk).
 
 ## Lane matrix
@@ -14,6 +16,7 @@ self-hosted** (pre-CLA public-PR RCE risk).
 | `hermetic` | PR + push | ubuntu **+** windows | `.github/requirements-light.txt` | **absent** (guard step enforces) | `pytest tests/engine tests/unit -m "not requires_kb" -q` | 0 failures + collection floor **555** |
 | `engine-kb` | PR + push | windows | same light list | cached release fetch | `pytest tests/engine tests/unit -q` | 0 failures + collection floor **724** |
 | `kb-full` | nightly + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | acceptance+measure, then `tests/retrieval_user`, then retrieval eval vs committed baseline | 0 failures + pass floors **22** (acceptance) / **12** (retrieval_user); `scripts/ci_compare_eval.py` exit code |
+| `retrieval-pr` | PR, **path-filtered** + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | KF1 chroma guard, then `tests/retrieval_user` | **advisory** (`continue-on-error: true`); pass floors **6** (chroma guard) / **12** (retrieval_user) — see [retrieval-pr](#retrieval-pr-path-filtered-advisory) |
 
 **Runner rationale.** The repo is public (hosted minutes are free), so the
 trade is fidelity vs queue time. Local truth is **Windows py3.11**, and the
@@ -117,6 +120,36 @@ The kb-full lane additionally caches `~/.cache/huggingface`: the MiniLM query
 encoder downloads from HuggingFace on the first run only (the cross-encoder
 reranker ships inside the KB at `KB/models/`). A HF outage only hurts a cold
 cache — loud, healed on the next run.
+
+## retrieval-pr (path-filtered, advisory)
+
+Owner ruling 2026-07-18 (gate policy): **path-filtered, advisory-first**. The
+two fast suites that need the ML stack, `tests/retrieval_user` (floor 12) and
+the KF1 chroma guard (floor 6), also run before merge, but only on PRs that
+touch the retrieval/KB surface. That closes the up-to-24h gap between a merge
+and the nightly kb-full run on the surface with the 40-defect W7 history. The
+retrieval eval (~80 min) and acceptance stay nightly-only.
+
+- **Own workflow file.** GitHub's `paths:` filter is per workflow; on ci.yml
+  it would filter the three fast lanes too. Being a job of its own also means
+  no earlier red step can suppress it (how kb-full's Lane R went unrun for 11
+  days). It never joins `engine-kb`, whose light-deps install is the
+  import-hygiene canary.
+- **Path list** (in the workflow, with a reason per line): `MCP/server_core/**`,
+  `MCP/server.py`, `paths.py`, `kb_build/**`, `KB/**` (tracked registry
+  files), `scripts/fetch_vector_db.py`, `scripts/vector_db_release.json`,
+  `tests/retrieval_user/**`, `tests/engine/test_chroma_guard.py`,
+  `tests/fixtures/user_components/**`, the `probe` fixture's files
+  (`tests/conftest.py`, `tests/measure/_server.py`, `tests/measure/probe.py`),
+  `pyproject.toml`, and the workflow file itself. If a regression on this
+  surface ever ships through a PR the filter skipped, that is evidence the list
+  is wrong (or that the job should run on every PR).
+- **Promotion path (runs-based, not calendar-based).** Most PRs skip the
+  workflow, and skipped is not green. After it has **run and passed on two PRs
+  that actually matched the filter**, delete the one line
+  `continue-on-error: true` from the job. Do not add it to branch protection's
+  required checks while the filter is workflow-level: a PR that skips the
+  workflow never reports the check, so a required check would wait forever.
 
 ## Retrieval-eval gate (kb-full)
 

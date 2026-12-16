@@ -3,6 +3,13 @@
 ## Unreleased
 
 ### Fixed
+- **Retrieval suites run before merge on PRs that touch the retrieval/KB
+  surface.** `tests/retrieval_user` and the KF1 chroma guard ran only in the
+  nightly kb-full lane, so a regression there merged green and showed up up to
+  a day later. New workflow `.github/workflows/retrieval-pr.yml`: path-filtered,
+  full deps + cached KB, same floors as kb-full (12 / 6). Advisory at bring-up;
+  docs/CI.md gives the one-line promotion after two passing runs on PRs that
+  matched the filter.
 - **`get_parameter_detail` offers the nearest real names when a parameter is not
   found** (build-review ticket 19). A wrong name, even a one-letter typo, used to
   get only `Parameter 'X' not found on operator 'Y'`. The answer still starts with

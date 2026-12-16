@@ -37,6 +37,8 @@ When receiving a design_spec from a td_designer step:
 
 This is non-negotiable. A design spec that doesn't produce a tool call is a FAILURE.
 
+It covers what this expert makes: `.toe`/`.tox` files built offline. Changing a project that is open in TouchDesigner is a different job, done with the live tools (see "How to build" in the `td-builder-howto` skill).
+
 ### Why This Is Mandatory
 
 | Action | Result |

@@ -36,7 +36,8 @@ CAP = si.MAX_BYTES  # 2 KB
 
 # Text that identifies each [live-only] rule; MUST be absent from the offline
 # payload and present in the live payload.
-LIVE_ONLY_MARKERS = ("GLSL COMPILE", "execute_python_script", "SAVE OFTEN", "PLACE EVERY NODE")
+LIVE_ONLY_MARKERS = ("GLSL COMPILE", "execute_python_script", "SAVE OFTEN", "PLACE EVERY NODE",
+                     "BUILD BY JOB", "get_td_node_errors", "get_cook_errors")
 # [always] grounding/build rules; present in BOTH payloads.
 ALWAYS_MARKERS = ("KB-FIRST", "STRING TOKENS", "EVERY BUILD", "RELATIVE PATHS")
 
@@ -75,6 +76,24 @@ def test_live_scope_payload():
     assert 0 <= p.find("INVISIBLE") < 512, "GLSL-invisible must be in the live first 512"
     assert 0 <= p.find("NEXT FRAME") < 512, "next-frame-reads rule must be in the live first 512"
     assert "CAPABILITY:" in p
+
+
+@pytest.mark.parametrize("scope", ["offline", "live"])
+def test_nothing_is_cut_off(monkeypatch, scope):
+    """The loader cuts a payload over the cap without saying so, and the cut text then
+    passes every size check: compare with what is written, not with the cap."""
+    delivered = si.load_instructions(REPO, scope=scope)
+    monkeypatch.setattr(si, "MAX_BYTES", 10 ** 6)
+    written = si.load_instructions(REPO, scope=scope)
+    assert delivered == written, f"{scope} rules are {len(written.encode('utf-8'))} B, cap {CAP} B"
+
+
+def test_live_build_rule_allows_scripts():
+    """Building live with a script is allowed, so the td_build_project rule must say it
+    is about files; unscoped, it told a live session that a script was a failure."""
+    rule = next(line for line in si.load_instructions(REPO, scope="live").splitlines()
+                if line.startswith("EVERY BUILD"))
+    assert rule.startswith("EVERY BUILD of a .toe/.tox goes through td_build_project")
 
 
 def test_default_scope_is_live():

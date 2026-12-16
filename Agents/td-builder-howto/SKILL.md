@@ -250,6 +250,50 @@ and While Off switched off. Switch on the one your callback needs.
 Pulse/callback effects are not visible until the **next frame** — verify with a separate
 call/read, not inline in the same script that fired the pulse.
 
+## How to build: choose by the job
+
+| Job | How |
+|---|---|
+| A new project, or a self-contained component | **Offline**: `td_validate`, then `td_build_project` |
+| Adding to or changing several nodes in an open project | **Live, with a script** (`execute_python_script`) |
+| One or two nodes, or a few settings | **Live, with the node tools** (`create_td_node`, `update_td_node_parameters`) |
+| Adjusting look, timing or performance | **Live**: it can only be judged while it runs |
+
+When a job fits more than one row:
+
+- **It could stand alone as a component:** build it offline, bring it into the project, then adjust it live.
+- **It depends on nodes already in the project:** build it live.
+- **The project is running a show:** build and test offline or in a copy. Do not touch the live project unless the user says so.
+
+**Check for errors before you say a piece is done**, however it was built: once per finished piece, when it is in TouchDesigner, not after every small edit. How widely depends on what you changed:
+
+| What you changed | Check |
+|---|---|
+| Only created nodes or edited parameters | The component you worked on: `get_td_node_errors(node_path="/project1/your_piece")`, which includes everything inside it |
+| Renamed or deleted an op, renamed a channel, or changed anything that could be referenced from outside the component | The whole project: `get_cook_errors()`, **and** a search for the old name (below) |
+
+Both report warnings and GLSL compile failures that `errors()` misses. The whole-project list also holds warnings from TouchDesigner's own `/ui`, and problems that were there before: read it before and after a rename or delete, and compare. (`get_error_summary` gives the same totals as counts only.) If the piece is not in TouchDesigner yet, say that this check is still to do.
+
+**A rename or delete needs the search too.** Renaming an op or channel from a script does not update what refers to it, and a broken reference is reported only once the node holding it cooks, or the script holding it runs. A node nobody is viewing can stay silent. Look for the old name before the change, and fix what you find:
+
+```python
+import re
+old = re.compile(r'(?<!\w)' + re.escape('old_name') + r'(?!\w)')
+hits = []
+for o in op('/project1').findChildren():      # a very large project: one branch per call
+    for p in o.pars():
+        s = {ParMode.EXPRESSION: p.expr, ParMode.BIND: p.bindExpr}.get(p.mode, p.val)
+        if isinstance(s, str) and old.search(s):
+            hits.append(f'{o.path}.{p.name}: {s[:120]}')
+    if o.family == 'DAT' and old.search(o.text):
+        hits.append(f'{o.path} (text)')
+result = hits[:200]
+```
+
+It cannot find a name that a script or a wildcard pattern builds.
+
+**Leave no build scripts in the user's project.** Send a script straight to TouchDesigner; the session transcript keeps it. A long script you rerun again and again may sit in the session's temporary folder: write it so a second run changes nothing it already made, and run it with `exec(open(path, encoding='utf-8').read())` (without the encoding Windows garbles non-ASCII text). Save one in the project only when the user asks.
+
 ## Tool preferences
 
 Always prefer `td-builder` / `td-builder-live` namespace tools over generic ones. Within that namespace:
@@ -257,11 +301,11 @@ Always prefer `td-builder` / `td-builder-live` namespace tools over generic ones
 | Job | Use | Don't use |
 |---|---|---|
 | Health check | `get_server_info` | Anything else — this is the only reliable ping |
-| Create one op | `create_td_node` with `nodeX`/`nodeY` | `execute_python_script` for a single `op('/path').create(...)` |
-| Build or rebuild a network live, step by step | A build script kept as a `.py` file in the project folder, written so a second run changes nothing it already made, run with `execute_python_script` (`exec(open(path, encoding='utf-8').read())`; without the encoding Windows garbles non-ASCII text) | Pasting the same long script into each call |
+| Create one or two ops | `create_td_node` with `nodeX`/`nodeY` | `execute_python_script` for a single `op('/path').create(...)` |
+| Add or change several nodes live | `execute_python_script`, sent directly (see *How to build* above) | One node-tool call per node; a script file left in the project |
 | Save work | `save_td_project(mode="increment")` | `project.save()` in a script |
-| After a change | `get_error_summary` is worth a call: it reports warnings and GLSL compile failures that `errors()` misses | Calling `errors()` by hand on each op |
-| Set one param | `update_td_node_parameters` | A script |
+| Before you say a piece is done | `get_td_node_errors` on the component; after a rename or delete `get_cook_errors()` for the whole project (see *How to build* above) | Calling `errors()` by hand on each op |
+| Set one or a few params | `update_td_node_parameters` | A script |
 | Set many params at once | `execute_python_script` (one script, one call) | N separate `update_td_node_parameters` calls |
 | Read one param | `get_td_node_parameters` | A script |
 | Run anything complex / loops / data | `execute_python_script` | — |
@@ -285,12 +329,12 @@ A lot of useful work does not need TD running. Use these whenever you can — th
 | Parse + summarise an existing network | `MCP/engine` lossless parser (`parsers/lossless_parser.py`) (Python) — backs the `td_validate.py` / `td_convert.py` launchers | Gives you a `TDNetwork` object you can introspect — node list, params, connections, no TD needed |
 | Validate a `.toe.dir` before importing | `python "Tools/offline Builder tools/td_validate.py" <path>` | 7-stage validator; catches mode-0/17 parm issues and orphan refs |
 | Convert format (LOSSLESS ↔ BASIC) | `python "Tools/offline Builder tools/td_convert.py"` | Same engine (`MCP/engine`) |
-| **Build a `.tox` offline, then import live** | `python "Tools/offline Builder tools/td_build.py"` or `TOEBuilder._build_lossless()` directly → produces `.toe.dir/` → `toecollapse` → `.tox` → drop into the live network | For a self-contained component: build it offline and let the user drag it in. Never load a test `.tox` into an open show project. |
+| **Build a `.tox` offline, then import live** | `python "Tools/offline Builder tools/td_build.py"` or `TOEBuilder._build_lossless()` directly → produces `.toe.dir/` → `toecollapse` → `.tox` → drop into the live network | For a self-contained component, when the `td_build_project` tool is not available. Let the user drag the result in. Never load a test `.tox` into an open show project. |
 | KB lookups (operator info, param names, examples, patterns) | `hybrid_search`, `get_operator_info`, `get_parameter_detail`, `find_operator_examples`, `find_operator_combination`, `find_parameter_usage`, `find_similar_networks`, `get_network_patterns`, `list_pop_operators` | These query the local vector DB / graph — no TD round-trip |
 
 The repo's CLI entry points are in `MCP/engine/cli/` (also exposed as the launchers in `Tools/offline Builder tools/`) and the round-trip pipeline is `td_fixture_pipeline.py`. The operator ground-truth JSON at `KB/operators.json` (663 entries = 640 of TouchDesigner 2025.32820's 647 creatable operators + 23 stale names; 7 live ops are missing) is the canonical reference if you need to read params directly (paths.py exposes it as `KB_OPERATORS`).
 
-**Default heuristic:** if a task is "look at what's there" or "build something small in isolation", reach for offline tools first. Only go live when you need to see the result rendering or interact with running state.
+**Looking at what is there** usually needs no live session: reach for the offline tools first. For building, choose by the job (*How to build* above).
 
 ## KB-first is mandatory, not a recommendation
 

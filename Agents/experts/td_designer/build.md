@@ -1189,7 +1189,7 @@ if not result['valid']:
 
 **HARD RULE: every design spec MUST reach network_builder and end in a td_build_project tool call** (a TD Builder non-negotiable; canonical: docs/NON_NEGOTIABLES.md).
 
-This rule applies to ALL designs, including single-operator networks.
+This rule applies to ALL designs, including single-operator networks. It does not cover changing a project that is open in TouchDesigner, which is done with the live tools.
 
 ### Why This Is Mandatory
 

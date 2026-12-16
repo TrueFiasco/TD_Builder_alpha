@@ -5,7 +5,7 @@ the model how to use the tools; the deep domain knowledge comes from `get_expert
 
 | Pre-prompt | When to use |
 |---|---|
-| **Builder primer** (below) | Any session where the LLM will design/build TD networks. |
+| **Builder primer** (below) | A new project or a self-contained component, built offline. |
 | **GLSL primer** | Shader work — pair with `get_expert_prompt("td_glsl_expert")`. |
 | **Live-session primer** | When TouchDesigner is open and you want the model to create/inspect nodes live. |
 
@@ -25,8 +25,13 @@ the model how to use the tools; the deep domain knowledge comes from `get_expert
 
 ## Live-session primer
 > TouchDesigner is open and the `td-builder-live` server is registered. Use `get_td_info` /
-> `get_td_nodes` to orient, `create_td_node` / `update_td_node_parameters` to build, and
-> `capture_top_output` to *see* the result and iterate. Check `get_cook_errors` after changes.
+> `get_td_nodes` to orient. For one or two nodes or a few settings use `create_td_node` /
+> `update_td_node_parameters`; to add or change several nodes use one `execute_python_script`;
+> build a self-contained component offline and bring it in. If the project is running a show, work
+> offline or in a copy unless I say otherwise. Use `capture_top_output` to *see* the result and
+> iterate. Before you say a piece is done, call `get_td_node_errors` on its component. If you renamed
+> or deleted anything, check the whole project with `get_cook_errors` and search it for the old name.
+> Do not save build scripts in my project unless I ask.
 
 *(Expand this set as you find prompts that work well. The expert prompts in `Agents/experts/` are a
 good source.)*

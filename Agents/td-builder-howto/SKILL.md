@@ -272,7 +272,7 @@ When a job fits more than one row:
 | Only created nodes or edited parameters | The component you worked on: `get_td_node_errors(node_path="/project1/your_piece")`, which includes everything inside it |
 | Renamed or deleted an op, renamed a channel, or changed anything that could be referenced from outside the component | The whole project: `get_cook_errors()`, **and** a search for the old name (below) |
 
-Both report warnings and GLSL compile failures that `errors()` misses. The whole-project list also holds warnings from TouchDesigner's own `/ui`, and problems that were there before: read it before and after a rename or delete, and compare. (`get_error_summary` gives the same totals as counts only.) If the piece is not in TouchDesigner yet, say that this check is still to do.
+Both report warnings and GLSL compile failures that `errors()` misses. The whole-project list leaves out TouchDesigner's own interface (`/ui`, `/sys`) and says how many it left out, but it still holds problems that were there before: read it before and after a rename or delete, and compare. (`get_error_summary` gives the same totals as counts only.) If the piece is not in TouchDesigner yet, say that this check is still to do.
 
 **A rename or delete needs the search too.** Renaming an op or channel from a script does not update what refers to it, and a broken reference is reported only once the node holding it cooks, or the script holding it runs. A node nobody is viewing can stay silent. Look for the old name before the change, and fix what you find:
 

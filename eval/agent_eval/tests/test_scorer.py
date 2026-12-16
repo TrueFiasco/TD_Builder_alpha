@@ -969,3 +969,85 @@ def test_compare_excludes_model_fields_for_replay_lane_only(tmp_path):
     rc = RA.compare_against(_Args(), {"identity": ident_m, "lane": "model",
                                       "results": {}})
     assert rc == 3
+
+
+# ===========================================================================
+# work_file_re (ticket 17): a docked shader is a file beside a PROJECT build,
+# or text embedded in the DAT of a STANDALONE .tox — either counts, and re /
+# not_re apply to whichever is found.
+# ===========================================================================
+_WF_SPEC = {"tox": "wf.tox", "work_file_re": [
+    {"file_glob": "**/shaders/*_pixel.glsl", "re": r"uniform\s+float\s+uPhase",
+     "not_re": r"Example Pixel Shader"}]}
+_AUTHORED = "uniform float uPhase;\nout vec4 fragColor;\nvoid main() { fragColor = vec4(uPhase); }\n"
+_STUB = "\n// Example Pixel Shader\nout vec4 fragColor;\nvoid main() { fragColor = vec4(1.0); }\n"
+
+
+def _text_bytes(s: str) -> bytes:
+    import struct
+    b = s.encode("utf-8")
+    return b"2\n*" + struct.pack(">5I", 1, 1, 1, 1, 2) + struct.pack(">I", len(b)) + b
+
+
+def _fake_tox(work: Path, embedded: str | None = None) -> None:
+    """A hand-made expanded component (no TD needed): wf.tox + wf.tox.dir with
+    a root COMP:base and, optionally, glsl1_pixel.text holding `embedded`."""
+    (work / "wf.tox").write_bytes(b"x" * 64)
+    d = work / "wf.tox.dir"
+    (d / "wf").mkdir(parents=True)
+    (d / "wf.n").write_text("COMP:base\ntile 0 0 200 150\nend\n", encoding="utf-8")
+    (d / "wf" / "glsl1.n").write_text("TOP:glsl\ntile 0 0 130 90\nend\n", encoding="utf-8")
+    if embedded is not None:
+        (d / "wf" / "glsl1_pixel.n").write_text("DAT:text\nend\n", encoding="utf-8")
+        (d / "wf" / "glsl1_pixel.text").write_bytes(_text_bytes(embedded))
+
+
+def _wf_score(work: Path):
+    res = S.ScoreResult(scenario_id="wf", lane="replay", verdict="PASS")
+    S._score_artifact(_WF_SPEC, None, work, res)
+    return [f for f in res.failures if "work_file_re" in f["assertion"]]
+
+
+def test_work_file_re_accepts_embedded_dat_text(tmp_path):
+    _fake_tox(tmp_path, embedded=_AUTHORED)
+    assert _wf_score(tmp_path) == []
+
+
+def test_work_file_re_embedded_stub_still_fails(tmp_path):
+    _fake_tox(tmp_path, embedded=_STUB)
+    fails = _wf_score(tmp_path)
+    assert any(f["detail"] == "no match" for f in fails), fails
+    assert any("Example Pixel Shader" in f["assertion"] and "glsl1_pixel.text" in f["detail"]
+               for f in fails), fails
+
+
+def test_work_file_re_file_beside_a_project_build(tmp_path):
+    _fake_tox(tmp_path, embedded=None)
+    (tmp_path / "shaders").mkdir()
+    (tmp_path / "shaders" / "glsl1_pixel.glsl").write_text(_AUTHORED, encoding="utf-8")
+    assert _wf_score(tmp_path) == []
+    (tmp_path / "shaders" / "glsl1_pixel.glsl").write_text(_STUB, encoding="utf-8")
+    assert len(_wf_score(tmp_path)) == 2
+
+
+def test_work_file_re_neither_place_fails_naming_both(tmp_path):
+    _fake_tox(tmp_path, embedded=None)
+    fails = _wf_score(tmp_path)
+    assert len(fails) == 1, fails
+    assert "beside the build" in fails[0]["detail"] and "embedded" in fails[0]["detail"], fails
+    assert "*_pixel.text" in fails[0]["detail"], fails
+
+
+def test_work_file_re_real_standalone_build(tmp_path):
+    _require_toecollapse()
+    for p in (str(AGENT_EVAL_DIR.parents[1]),
+              str(AGENT_EVAL_DIR.parents[1] / "MCP" / "server_core"),
+              str(AGENT_EVAL_DIR.parents[1] / "MCP" / "engine")):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    from meta_agentic.execution.tox_builder import ToxBuilder
+    ToxBuilder(tmp_path, verbose=False).build_tox(
+        {"operators": [{"name": "glsl1", "type": "glsl", "family": "TOP",
+                        "shader": _AUTHORED}]}, "wf")
+    assert not (tmp_path / "shaders").exists()
+    assert _wf_score(tmp_path) == []

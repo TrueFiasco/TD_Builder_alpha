@@ -3,9 +3,11 @@
 Stood up by harness remediation **W1** (2026-07-04, design owner-approved).
 Workflows: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) (every
 PR/push to `main`), [`.github/workflows/kb-full.yml`](../.github/workflows/kb-full.yml)
-(nightly 03:17 UTC + `workflow_dispatch`) and
+(nightly 03:17 UTC + `workflow_dispatch`),
 [`.github/workflows/retrieval-pr.yml`](../.github/workflows/retrieval-pr.yml)
-(PRs that touch the retrieval/KB surface). Hosted runners only — **no
+(PRs that touch the retrieval/KB surface) and
+[`.github/workflows/fresh-install.yml`](../.github/workflows/fresh-install.yml)
+(weekly + `workflow_dispatch`). Hosted runners only — **no
 self-hosted** (pre-CLA public-PR RCE risk).
 
 ## Lane matrix
@@ -15,7 +17,8 @@ self-hosted** (pre-CLA public-PR RCE risk).
 | `docs-lint` | PR + push | ubuntu | none (stdlib) | – | `python scripts/docs_lint.py` | exit code |
 | `hermetic` | PR + push | ubuntu **+** windows | `.github/requirements-light.txt` | **absent** (guard step enforces) | `pytest tests/engine tests/unit -m "not requires_kb" -q` | 0 failures + collection floor **555** |
 | `engine-kb` | PR + push | windows | same light list | cached release fetch | `pytest tests/engine tests/unit -q` | 0 failures + collection floor **724** |
-| `kb-full` | nightly + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | acceptance+measure, then `tests/retrieval_user`, then retrieval eval vs committed baseline | 0 failures + pass floors **22** (acceptance) / **12** (retrieval_user); `scripts/ci_compare_eval.py` exit code |
+| `kb-full` | nightly + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | acceptance+measure, then `tests/retrieval_user`, then retrieval eval vs committed baseline, then agent-eval Lane R `--compare` | 0 failures + pass floors **22** (acceptance) / **12** (retrieval_user); `scripts/ci_compare_eval.py` exit code; Lane R exit code (see [Lane R](#agent-eval-lane-r-kb-full)) |
+| `fresh-install` | **weekly** (Mon 04:41 UTC) + dispatch (optional `ref`, e.g. a release tag) | windows | the README quick start in a venv, **no pip cache** | **no cache**: real `fetch_vector_db.py` download over public HTTPS + first-run HF download | clean-machine guard, `check_deps.py`, acceptance+measure | fetch must print `SHA256 verified` without the `gh` fallback; acceptance pass floor **22** — see [Fresh install](#fresh-install-weekly) |
 | `retrieval-pr` | PR, **path-filtered** + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | KF1 chroma guard, then `tests/retrieval_user` | **advisory** (`continue-on-error: true`); pass floors **6** (chroma guard) / **12** (retrieval_user) — see [retrieval-pr](#retrieval-pr-path-filtered-advisory) |
 
 **Runner rationale.** The repo is public (hosted minutes are free), so the
@@ -151,6 +154,40 @@ retrieval eval (~80 min) and acceptance stay nightly-only.
   required checks while the filter is workflow-level: a PR that skips the
   workflow never reports the check, so a required check would wait forever.
 
+## Agent-eval Lane R (kb-full)
+
+The last test step of the nightly replays the blessed agent-eval traces and
+compares them with `eval/agent_eval/baseline.json`. A hosted runner has no
+TouchDesigner, so scenarios that build or expand a `.toe`/`.tox` are skipped
+by name (the tool is looked up, never inferred from an error) and the rest —
+today s09, s14, s18, s19–s21 — are compared. The step has **no**
+`continue-on-error`: until 2026-12 it died at a fixture build every night and
+still showed green. Each non-zero exit becomes an `::error` annotation and a
+red job: `1` regression or failed gate scenario, `2` a scenario errored, `3`
+comparison refused (identity drift), anything else (or `1` before the compare
+summary printed) a crash. The rest of the nightly is unaffected: every other
+test step runs before it, it runs after an earlier red step (`!cancelled()`),
+and the artifact upload is `if: always()`. The verdict, the delta table and any
+identity warnings go to the step summary; `lane_r.out`/`lane_r.err` to the
+`kb-full-run` artifact. Rehearsed locally with the TouchDesigner tools hidden
+from the whole process: 6 compared, 15 skipped, exit 0, about 13 minutes on a
+loaded machine (the step took 2 minutes on the nightly while it was dying at
+s10). No secrets.
+
+## Fresh install (weekly)
+
+Every KB lane above restores the KB from the actions cache, so the download a
+new user depends on only ever ran when the release pin changed.
+`fresh-install.yml` does the README quick start on a clean Windows runner with
+**no caches at all** — venv, `pip install -e ".[dev]"`,
+`scripts/fetch_vector_db.py`, `scripts/check_deps.py` — then the acceptance +
+measure suite with kb-full's floor of 22. A guard step fails the run if any KB
+artifact or HuggingFace model is already on disk; the fetch step fails if the
+public HTTPS download did not happen and verify (`SHA256 verified`) or if it
+needed the `gh` fallback. Weekly and by hand only (dispatch with `ref` set to a
+release tag to prove that tag installs), never on pull requests: it downloads
+the ~116 MB KB and the full ML stack. No secrets — the release asset is public.
+
 ## Retrieval-eval gate (kb-full)
 
 `run_eval.py` has no pass/fail semantics of its own. **W2c fixed the
@@ -260,12 +297,9 @@ save/restore, runner images, the HF download — is the unproven remainder.
 ## Extension points (documented, deliberately not built)
 
 - **Agent-eval Lane R** (work item 2c, `eval/agent_eval/`): **LANDED** — runs in
-  `kb-full.yml` as a follow-on step (`--lane replay`), advisory
-  (`continue-on-error: true`) at bring-up, key-free and deterministic; it runs
-  `if: ${{ !cancelled() }}` so an earlier red step (e.g. the scorer gate)
-  cannot silently suppress it. Promotion
-  to blocking is a documented one-line flip once green twice; see
-  `eval/agent_eval/README.md` "CI placement & promotion path". Lane M
+  `kb-full.yml` as a follow-on step (`--lane replay`), key-free and
+  deterministic, blocking since 2026-12 (see [Lane R](#agent-eval-lane-r-kb-full)
+  and `eval/agent_eval/README.md` "CI placement & promotion path"). Lane M
   (model-in-the-loop) stays out of CI by design (D-F). No `ANTHROPIC_API_KEY`
   secret is needed — Lane R uses no key, and Lane M runs on the maintainer
   machine on the subscription.

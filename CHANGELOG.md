@@ -3,6 +3,24 @@
 ## Unreleased
 
 ### Fixed
+- **The nightly replay check compares again, and says so when it cannot.** On
+  the hosted runner (no TouchDesigner) the agent-eval replay lane died building
+  a fixture with the missing `toecollapse` and still showed green, so nothing
+  had been compared since bring-up. Scenarios that build or expand a
+  `.toe`/`.tox` are now skipped by name when the tool is not installed (decided
+  by looking it up, never by catching an error); the rest are replayed and
+  compared. A regression now exits 1 (it was only a marker line), and the step
+  is no longer `continue-on-error`: a regression, an error, a refused
+  comparison or a crash turns the nightly red with an annotation.
+  `server_version` moved to the warning tier of the identity check, so a
+  release bump no longer switches the comparison off; the baseline's identity
+  was refreshed to 0.2.1 after a full replay showed no regression (see its
+  `_provenance`). New weekly + manual workflow `fresh-install.yml`: the README
+  install from scratch with no caches, then the acceptance tests.
+  The registration-quality ledger keeps typed scores and notes across a
+  re-render, keeps the parameter rows in the component's order, and refuses
+  rather than drop text it cannot place. Track C's search check credits a
+  recipe built around the intended operator, not only its overview chunk.
 - **The knowledge base keeps loading while the client is quiet** (Windows). The
   server's waiting read on standard input held the client's pipe, so the
   background load stopped at `import numpy` until the client sent its next

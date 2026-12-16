@@ -1,0 +1,97 @@
+# Fresh install — the documented install on a clean machine (see docs/CI.md).
+#
+# Every other KB lane restores the knowledge base from the actions cache, so
+# the download a new user depends on only runs when the release pin changes.
+# This job does the README quick start from nothing — no pip cache, no KB
+# cache, no HuggingFace cache — and then runs the acceptance tests:
+#   clone -> venv -> pip install -e ".[dev]" -> fetch_vector_db.py (public
+#   HTTPS, sha256-verified) -> check_deps.py -> acceptance + measure.
+# Weekly and by hand only: it downloads ~116 MB of KB plus the full ML stack,
+# and nothing in a pull request can change what it measures except the files
+# it runs. No secrets: the KB download is a public release asset, and the
+# gh fallback is refused here on purpose (a new user may have no gh).
+# Dispatch with `ref` set to a release tag to prove that tag installs.
+name: Fresh install
+
+on:
+  schedule:
+    - cron: "41 4 * * 1"   # Mondays 04:41 UTC (after the 03:17 nightly)
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or commit to install (default: the branch this runs on)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fresh-install-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  fresh-install:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      # Deliberately no `cache: pip` and no actions/cache step anywhere below.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Clean machine guard (no KB, no HuggingFace model on disk)
+        run: |
+          for p in KB/vector_db KB/lexical_index KB/models KB/operators.json \
+                   KB/knowledge_graph_enhanced.gpickle KB/kb_receipt.json; do
+            if [ -e "$p" ]; then echo "::error::$p exists before the install - this run would not prove the download"; exit 1; fi
+          done
+          if [ -d "$HOME/.cache/huggingface" ]; then
+            echo "::error::a HuggingFace cache exists - the first-run model download would not be proven"; exit 1
+          fi
+          echo "clean: no KB artifacts, no model cache"
+
+      - name: "README step 1: venv on Python 3.11"
+        run: python -m venv .venv
+
+      - name: "README step 2: pip install -e \".[dev]\""
+        run: .venv/Scripts/python -m pip install -e ".[dev]"
+
+      - name: "README step 3: fetch the knowledge base (public HTTPS, sha256-verified)"
+        run: |
+          set -o pipefail
+          .venv/Scripts/python scripts/fetch_vector_db.py | tee fetch.log
+          grep -q '^SHA256 verified: ' fetch.log || { echo "::error::the KB was not downloaded and verified (see fetch.log)"; exit 1; }
+          if grep -q 'HTTPS download failed' fetch.log; then
+            echo "::error::the public HTTPS download failed; a new user without gh cannot install"; exit 1
+          fi
+          test -f KB/kb_receipt.json || { echo "::error::no KB/kb_receipt.json after the fetch"; exit 1; }
+
+      - name: "README step 4: check_deps.py"
+        run: .venv/Scripts/python scripts/check_deps.py
+
+      - name: "PREREQUISITES: acceptance + measure (live tests skip without TD)"
+        run: |
+          set -o pipefail
+          .venv/Scripts/python -m pytest tests/acceptance tests/measure -q | tee acceptance.log
+          passed=$(grep -Eo '[0-9]+ passed' acceptance.log | grep -Eo '[0-9]+' | head -1)
+          echo "acceptance passed: ${passed:-0} (floor 22, the same as kb-full)"
+          test "${passed:-0}" -ge 22
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fresh-install-run
+          if-no-files-found: ignore
+          path: |
+            fetch.log
+            acceptance.log

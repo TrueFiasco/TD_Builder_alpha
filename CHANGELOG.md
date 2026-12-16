@@ -18,6 +18,58 @@
   expert prompts match.
 
 ### Fixed
+- **Live tools after the TouchDesigner 2025.33070 upgrade** (webserver component
+  MCP API 1.7.0; swap the component as for 1.6.0 below). A failed Python callback
+  (a Script CHOP/DAT `onCook`, an Execute DAT) leaves `errors()` and `warnings()`
+  empty; its traceback is only in `scriptErrors()` of the DAT holding it.
+  `get_cook_errors`, `get_error_summary`, `get_td_node_errors` and
+  `get_python_exceptions` now list it once, with the DAT, the operator it is
+  docked to and the whole traceback; asked for the Script CHOP itself,
+  `get_td_node_errors` reads its callbacks DAT. `get_error_summary` and
+  `get_python_exceptions` leave TouchDesigner's own interface (`/ui`, `/sys`) out
+  and count it, as `get_cook_errors` does (`include_interface=true` keeps it).
+  `capture_op_viewer` gave POP bounds of zero: it read `computeBounds()`, which is
+  all zeros on a POP; it reads `bounds()` now. `get_td_info` adds the timeline
+  (frame, rate, playing or paused) and the cook rate, only with the token, and
+  reads `project.modified` as a bool or as the list of changed operators that
+  2025.33070 gives. `get_td_nodes` gives each node's wired inputs on a line of its
+  own (`in: 0←ramp1, 1←noise1(out 1)`): a 200-node chain went from 8,834 to
+  13,507 bytes. `get_glsl_status` tells a failed compile apart from an op that
+  compiled but has other errors, names the shader DAT and file to edit in both
+  of its forms, and its description says what it really does. The Engine COMP
+  note names the Info CHOP channels 2025.33070 has. `eval/build_gate/
+  confirm_custom_pars.py` expected the wrong style names (TouchDesigner reports
+  RGB as RGBA, XY and XYZ as XYZW, UV as UVW). The skill gained rows on fresh POP
+  reads, checking a uniform, the reference search, Script operator state,
+  binding to a menu and callback errors.
+- **The points of a Line, Point or Primitive POP and the layers of a Layer Mix TOP
+  arrive.** TouchDesigner keeps these lists like custom parameters: a `.cparm` file
+  beside the operator defines the fields. The builder never wrote it, so
+  TouchDesigner dropped every value and opened the operator with its default items,
+  while the build said SUCCESS. It writes the definition now, worked out from the
+  operator's settings as TouchDesigner does (every attribute type, line breaks,
+  weights, tangents, point repeat; equal to the file of 1,636 of the 1,639 such POPs in
+  TouchDesigner's samples, the other three differ in one default, and of one operator
+  per field type saved from 2025.33070; built points were read back there). A whole point may be a list (`pt0pos: [1, 2, 3]`) and
+  `pt: 4` asks for four points. `td_validate` and the builder share the rules
+  (`MCP/engine/core/item_lists.py`): a value nobody can read is refused, and a field
+  the operator is not set up for (a colour without a `color` attribute) is left out
+  with a warning that names the setting. A Layer Mix TOP without a wire and with its
+  default size is a warning too: TouchDesigner shows only an error there.
+- **The search for what still refers to a renamed channel finds exports.** The script in
+  the skill printed the value of the exporting channel instead of its name.
+- **A parameter label nobody knows is left out and named.** The builder wrote it into
+  the file as it stood, spaces included, which TouchDesigner cannot read.
+- **SOP captures report their bounds.** They asked for `pointBoundingBox`, which the
+  SOP class does not have, so the bounds were always left out.
+- **A wire to an input an operator does not have is refused.** A second wire into a
+  Level TOP or a fourth into a GLSL TOP validated and built with SUCCESS, and
+  TouchDesigner left it out on open, without an error. The input counts of all 650
+  operators, read from TouchDesigner 2025.33070 (`scripts/capture_op_inputs.py`),
+  ship in `MCP/engine/core/op_inputs.json`; builder and `td_validate` refuse such a
+  wire with the same words, numbered or placed in order. A wire that only repeats a
+  reference the operator's parameters make, and a conversion operator's first wire,
+  are accepted. Too few wires is a `td_validate` warning; unknown types are not judged.
 - **A wire's input number decides the input.** The builder ignored `to_input`: two
   numbered wires into a Composite TOP were built swapped and a lone wire to input 1
   landed on input 0, with SUCCESS; `{source, target}` wires were not written at all

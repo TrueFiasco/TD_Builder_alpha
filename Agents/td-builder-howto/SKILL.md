@@ -60,13 +60,18 @@ calls; for big data print counts, shapes or a sample, never the whole thing (an 
 `get_td_node_errors` (which calls `node.errors()` server-side) **does not surface compute/GLSL shader compile failures**. A broken shader will run as a no-op, the node will look fine via the normal error API, and you will debug the wrong layer for hours.
 
 **The fast path (use this first):** call **`get_glsl_status(node_path)`** — it reads the
-shader's Info DAT AND folds in `op.warnings()` in one call, returning
-`{ok, compile_failed, errors, warnings, compiler_log, compiler_errors}`. It is also
+shader's Info DAT AND folds in `op.warnings()` in one call, and answers with the
+verdict, the compiler's ERROR lines, the op's errors and warnings and, when it is not
+OK, the DAT (and synced file) holding each shader stage. It is also
 woven into the surrounding tools so a failure is hard to miss:
 
 - `get_error_summary` / `get_cook_errors` / `get_td_node_errors` now surface
   `op.warnings()` too, and PROMOTE a GLSL compile-failure warning to an **error**
   (listed first) — so "any errors?" after a shader edit no longer answers 0.
+- A failed Python callback (Script CHOP/DAT `onCook`, an Execute DAT) leaves `errors()`
+  and `warnings()` empty; its traceback is only in `scriptErrors()` of the DAT holding
+  it. The same three tools list it once, with that DAT and the op it is docked to;
+  `get_td_node_errors` on the Script CHOP reads its callbacks DAT too.
 - `update_td_node_parameters` auto-appends the compile status to its receipt when the
   edit touched a GLSL op (or a shader-source DAT) — you don't have to remember to check.
 
@@ -272,9 +277,9 @@ When a job fits more than one row:
 | Only created nodes or edited parameters | The component you worked on: `get_td_node_errors(node_path="/project1/your_piece")`, which includes everything inside it |
 | Renamed or deleted an op, renamed a channel, or changed anything that could be referenced from outside the component | The whole project: `get_cook_errors()`, **and** a search for the old name (below) |
 
-Both report warnings and GLSL compile failures that `errors()` misses. The whole-project list leaves out TouchDesigner's own interface (`/ui`, `/sys`) and says how many it left out, but it still holds problems that were there before: read it before and after a rename or delete, and compare. (`get_error_summary` gives the same totals as counts only.) If the piece is not in TouchDesigner yet, say that this check is still to do.
+Both report warnings, GLSL compile failures and failed Python callbacks that `errors()` misses. The whole-project list leaves out TouchDesigner's own interface (`/ui`, `/sys`) and says how many it left out, but it still holds problems that were there before: read it before and after a rename or delete, and compare. (`get_error_summary` gives the same totals as counts only.) If the piece is not in TouchDesigner yet, say that this check is still to do.
 
-**A rename or delete needs the search too.** Renaming an op or channel from a script does not update what refers to it, and a broken reference is reported only once the node holding it cooks, or the script holding it runs. A node nobody is viewing can stay silent. Look for the old name before the change, and fix what you find:
+**A rename or delete needs the search too.** "No references found" is true only if you looked at every `.expr` and `.bindExpr` (whatever the mode), exports, and the text of DATs (a Parameter Execute DAT callback reads a parameter by name). Renaming an op or channel from a script does not update what refers to it, and a broken reference is reported only once the node holding it cooks, or the script holding it runs. A node nobody is viewing can stay silent. Look for the old name before the change, and fix what you find:
 
 ```python
 import re
@@ -282,9 +287,13 @@ old = re.compile(r'(?<!\w)' + re.escape('old_name') + r'(?!\w)')
 hits = []
 for o in op('/project1').findChildren():      # a very large project: one branch per call
     for p in o.pars():
-        s = {ParMode.EXPRESSION: p.expr, ParMode.BIND: p.bindExpr}.get(p.mode, p.val)
-        if isinstance(s, str) and old.search(s):
-            hits.append(f'{o.path}.{p.name}: {s[:120]}')
+        texts = [p.expr, p.bindExpr, p.val]
+        if p.mode == ParMode.EXPORT and p.exportOP:
+            texts.append(f'{p.exportOP.path} {p.exportSource!r}')  # !r: the channel's name, not its value
+        for s in texts:
+            if isinstance(s, str) and old.search(s):
+                hits.append(f'{o.path}.{p.name}: {s[:120]}')
+                break
     if o.family == 'DAT' and old.search(o.text):
         hits.append(f'{o.path} (text)')
 result = hits[:200]
@@ -384,6 +393,8 @@ Reading point data **through a Delete POP** returns stale data by one cook. Eith
 - Cook twice and read on the second (call `op.cook(force=True)` twice in your script before reading), OR
 - Read the upstream POP directly, before the Delete.
 
+For a fresh value read the POP itself: `op('pop1').points('P', 0, 5)` and `op('pop1').bounds()` answer with the new value in the same call as the change; a POP to CHOP probe is one cook behind. `computeBounds()` returns zeros on a POP.
+
 Symptom of hitting this: your fix obviously worked (you verified it in the script that set it) but the downstream reader still shows the old value. You're reading stale-by-one-cook data.
 
 ## Feedback POPs — drive them yourself, then hand off
@@ -425,6 +436,11 @@ You cannot read keyboard input via the MCP. Keys 1/2/3 are for the user after ha
 | Re-imported `.tox` has all-broken references | Export wrote absolute paths — should have built with relative refs from the start (see rule 5) |
 | Project breaks when moved/zipped/opened elsewhere | Asset referenced by absolute path — copy assets into project folder, reference relatively |
 | Phase / uniform value won't change | Check `.expr` not just `.val` — an expression binding will override fixed values; clear the expr |
+| Need to know what a uniform holds on the GPU | No call reads it back (a GLSL TOP offers only `compileResult`). Write it into a pixel (`fragColor = vec4(uMyValue);`) and read `op.sample(x=0, y=0)`; on a GLSL POP write it into an attribute and read `points()`. |
+| Script operator needs state between cooks | `me.store()` / `me.fetch()` in the callbacks (`me` is the callbacks DAT). `scriptOp.store()` on the Script CHOP itself gives "Cook dependency loop detected". |
+| Bind a parameter to a menu | Bind to the parameter itself: `par.index.bindExpr = "op('ctl').par.Mode"` (an integer parameter gets the menu's index). `.par.Mode.menuIndex` is a plain number: use it in an expression; binding it fails ("Unsupported bind type"). |
+| Points of a Line/Point/Primitive POP (`pt0pos`, `pt0color`), layers of a Layer Mix TOP (`lay0top`) | The names are real, but TouchDesigner lists them only once the op has cooked and the list is that long: create the op, `o.cook(force=True)`, set the count (`o.seq.pt.numBlocks = 4`), then `o.par.pt0posx`. In an offline design write `pt0pos: [x, y, z]`. Other fields exist only once the op is set up for them: `pt0color` needs `attr0name: "color"`, `pt0linebreak` needs `multiplelinestrips`; after switching one on, cook again. A Primitive POP makes its points only with `addpts` on. A Layer Mix TOP without a wire needs `size: "outputres"`: its default takes the size from the first wire and shows an error. |
+| A Script CHOP/DAT or Execute DAT callback does nothing, `errors()` is clean | The callback raised: `get_td_node_errors` on the op (or `get_cook_errors`) shows the traceback from `scriptErrors()` of its DAT. If your own script made the op cook, the traceback is in that script's Stderr instead. |
 | Execute DAT callback never fires, button looks dead | NOT the edit source — `onValueChange` fires for scripted/bind/UI changes alike. Check the `op`/`pars` scope (next row); for pulse pars use `onPulse` + `par.pulse()` (a value write doesn't pulse a button) |
 | Parameter/DAT Execute DAT wired but nothing happens, no error | Empty `op`/`pars` scope matches nothing and fails silently; check `op` (`.`=self, `..`=parent) and `pars` are non-empty |
 | Pulse callback silent even though "enabled" | Toggle is named `onpulse`, not `pulse` — check the actual par name |

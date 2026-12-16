@@ -13,10 +13,20 @@ with plain stand-ins.
 * ``is_interface_path`` tells TouchDesigner's own interface (``/ui``, ``/sys``)
   from the project, so the error tools can answer for the project by default.
 * ``engine_status`` reads what TouchDesigner offers about an Engine COMP: the
-  Info CHOP docked to it (``<name>_info1``) has the channels ``initialize_fail``,
-  ``engine_error`` and ``component_error`` (Engine COMP page of TouchDesigner's
-  own help). Errors of single operators INSIDE the loaded component live in
-  another process and are not visible from here.
+  Info CHOP docked to it (``<name>_info1``). In TouchDesigner 2025.33070 its
+  channels are engine_launching, engine_running, engine_none, engine_error,
+  component_loading, component_loaded, component_unloading, component_none,
+  component_error and crash_reload_count; ``engine_error`` and
+  ``component_error`` are the ones read here. ``initialize_fail`` (named on the
+  Engine COMP page of older help) is not there any more; it is still read when
+  present, for older builds. Errors of single operators INSIDE the loaded
+  component live in another process and are not visible from here.
+* ``script_errors`` reads failed Python callbacks. When a callback (onCook of a
+  Script CHOP/DAT, an Execute DAT callback) raises, ``errors()`` and
+  ``warnings()`` stay empty on the operator and on the DAT; the traceback is
+  only in ``scriptErrors()`` of the DAT that holds the callback, once as
+  "Error:" and once more as "Warning:". It is the DAT's last failure and goes
+  away when the callback next runs cleanly or the DAT's text is edited.
 """
 
 from typing import Any, Dict, List, Optional, Tuple
@@ -25,6 +35,8 @@ from typing import Any, Dict, List, Optional, Tuple
 INTERFACE_ROOTS = ("/ui", "/sys")
 
 # Info CHOP channels of an Engine COMP that mean "something is wrong" when 1.
+# initialize_fail is not among the channels of 2025.33070; it is kept for older
+# builds and simply skipped where the Info CHOP has no such channel.
 ENGINE_ERROR_CHANNELS = ("initialize_fail", "engine_error", "component_error")
 
 ENGINE_BLIND_NOTE = (
@@ -132,3 +144,98 @@ def find_engine_comps(scope: Any, td_module: Any) -> List[Any]:
 	except Exception:  # noqa: BLE001
 		pass
 	return found
+
+
+# --- failed Python callbacks (scriptErrors) ---------------------------------------
+
+_SCRIPT_PREFIXES = ("Error:", "Warning:")
+
+
+def split_script_errors(text: str) -> List[Tuple[str, Optional[str]]]:
+	"""Split the text of ``scriptErrors()`` into ``(traceback, dat path)``, once
+	each: TouchDesigner gives every failure twice, as "Error:" and as "Warning:",
+	and the closing line holds only the path in brackets."""
+	out: List[Tuple[str, Optional[str]]] = []
+	for message, path in split_messages(text):
+		first, _, rest = message.partition("\n")
+		for prefix in _SCRIPT_PREFIXES:
+			if first.startswith(prefix):
+				first = first[len(prefix):].strip()
+				break
+		message = "\n".join(part for part in (first, rest) if part)
+		if message and (message, path) not in out:
+			out.append((message, path))
+	return out
+
+
+def last_line(message: str) -> str:
+	"""The exception line of a traceback (its last non-empty line)."""
+	lines = [ln.strip() for ln in str(message or "").splitlines() if ln.strip()]
+	return lines[-1] if lines else ""
+
+
+def _script_entries(holder: Any, recurse: bool, td_module: Any) -> List[Dict[str, Any]]:
+	try:
+		text = holder.scriptErrors(recurse=recurse) or ""
+	except Exception:  # noqa: BLE001 - older builds, stand-ins without the method
+		return []
+	entries = []
+	for message, path in split_script_errors(str(text)):
+		dat_path = path or str(getattr(holder, "path", ""))
+		dat = None
+		try:
+			dat = td_module.op(dat_path) if path else holder
+		except Exception:  # noqa: BLE001
+			dat = None
+		dock = getattr(dat, "dock", None) if dat is not None else None
+		entries.append({
+			"dat": dat_path,
+			"docked_to": (str(getattr(dock, "path", "")) or None) if dock is not None else None,
+			"type": str(getattr(dat, "OPType", "") or "") if dat is not None else "",
+			"message": message,
+		})
+	return entries
+
+
+def script_errors(scope: Any, td_module: Any, recurse: bool = True) -> List[Dict[str, Any]]:
+	"""Failed Python callbacks at or under ``scope``, and in the callback DATs
+	docked to ``scope`` (asked for a Script CHOP, its callbacks DAT is where the
+	traceback is). One entry per DAT and traceback: ``{"dat", "docked_to",
+	"type", "message"}``. Never raises."""
+	found: List[Dict[str, Any]] = []
+	seen = set()
+	holders = [(scope, recurse)]
+	try:
+		holders += [(d, False) for d in (getattr(scope, "docked", None) or [])]
+	except Exception:  # noqa: BLE001
+		pass
+	for holder, rec in holders:
+		for entry in _script_entries(holder, rec, td_module):
+			key = (entry["dat"], entry["message"])
+			if key not in seen:
+				seen.add(key)
+				found.append(entry)
+	return found
+
+
+def script_error_text(entry: Dict[str, Any]) -> str:
+	"""The message an error tool shows for a failed callback."""
+	where = f" (callback of {entry['docked_to']})" if entry.get("docked_to") else ""
+	return f"Python callback failed{where}:\n{entry.get('message', '')}"
+
+
+def repeats_script_error(source: Any, message: Any, entries: List[Dict[str, Any]]) -> bool:
+	"""True when an Error DAT row (or another record) at ``source`` says what a
+	failed callback in ``entries`` already says: same DAT or docked operator, and
+	the row holds the traceback's exception line or is part of the traceback."""
+	text = " ".join(str(message or "").split())
+	if not text:
+		return False
+	for entry in entries:
+		if str(source or "") not in (entry.get("dat"), entry.get("docked_to")):
+			continue
+		full = " ".join(str(entry.get("message") or "").split())
+		tail = last_line(entry.get("message"))
+		if (tail and tail in text) or text in full:
+			return True
+	return False

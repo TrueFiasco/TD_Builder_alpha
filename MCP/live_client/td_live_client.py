@@ -450,11 +450,7 @@ def _glsl_status_note(gs) -> str:
             lines.append(f"  - {ln}")
         # Point at what to edit: the DAT holding each shader stage, and the
         # on-disk file feeding it when the DAT is file-synced.
-        for src in (gs.get("shader_sources") or [])[:5]:
-            dat = src.get("dat") or src.get("dat_name") or "?"
-            file_ref = src.get("file") or ""
-            suffix = f" ← {file_ref}" if file_ref else ""
-            lines.append(f"  source: {dat}{suffix}")
+        lines.extend(_shader_source_lines(gs.get("shader_sources")))
         lines.append("Fix the shader before continuing — the op is running as a no-op.")
         return "\n".join(lines)
     if gs.get("is_glsl"):
@@ -616,11 +612,7 @@ async def get_cook_errors(arguments: dict) -> Sequence[TextContent]:
                     errors = kept
                 matched = payload.get("matched_count")
                 lines = _cook_error_lines(errors, matched)
-                if left_out:
-                    lines.append(
-                        f"{left_out} more from TouchDesigner's own interface (/ui, /sys) "
-                        "left out; pass include_interface=true to see them."
-                    )
+                lines.extend(_interface_left_out_line(left_out))
                 lines.extend(_engine_note_lines((payload.get("notes") or {})))
                 return [TextContent(type="text", text=_cut_answer(
                     "\n".join(lines), advice=_COOK_CUT_ADVICE))]
@@ -630,11 +622,24 @@ async def get_cook_errors(arguments: dict) -> Sequence[TextContent]:
         return _fail(await _failure_message(e, read_timeout=20.0))
 
 
+def _interface_params(arguments: dict) -> dict:
+    """include_interface as the error routes read it (an older component ignores it)."""
+    return {"include_interface": "true" if arguments.get("include_interface") else "false"}
+
+
+def _interface_left_out_line(left_out) -> list:
+    if not left_out:
+        return []
+    return [f"{left_out} more from TouchDesigner's own interface (/ui, /sys) "
+            "left out; pass include_interface=true to see them."]
+
+
 async def get_error_summary(arguments: dict) -> Sequence[TextContent]:
     """Get error summary grouped by severity level."""
     try:
         async with TDClient() as client:
-            response = await client.get("/api/feedback/errors/summary")
+            response = await client.get("/api/feedback/errors/summary",
+                                        params=_interface_params(arguments))
 
             if response.status_code != 200:
                 return _fail(_status_message(response))
@@ -650,6 +655,7 @@ async def get_error_summary(arguments: dict) -> Sequence[TextContent]:
                         count = summary[severity]["count"]
                         icon = {"info": "ℹ️", "warning": "⚠️", "error": "❌", "fatal": "💀"}[severity]
                         lines.append(f"{icon} **{severity.upper()}**: {count}")
+                lines.extend(_interface_left_out_line(data["data"].get("interface_left_out")))
                 lines.extend(_engine_note_lines(data["data"].get("notes") or {}))
 
                 return [TextContent(type="text", text="\n".join(lines))]
@@ -727,7 +733,7 @@ async def get_python_exceptions(arguments: dict) -> Sequence[TextContent]:
     try:
         async with TDClient() as client:
             response = await client.get("/api/feedback/errors/python", params={
-                "limit": arguments.get("limit", 50)
+                "limit": arguments.get("limit", 50), **_interface_params(arguments)
             })
 
             if response.status_code != 200:
@@ -737,15 +743,19 @@ async def get_python_exceptions(arguments: dict) -> Sequence[TextContent]:
             if data.get("success") and data.get("data"):
                 exceptions = data["data"]["exceptions"]
                 total = data["data"]["total_count"]
+                left_out = _interface_left_out_line(data["data"].get("interface_left_out"))
 
                 if not exceptions:
-                    return [TextContent(type="text", text="No Python exceptions found.")]
+                    return [TextContent(type="text", text="\n".join(
+                        ["No Python exceptions found."] + left_out))]
 
                 lines = [f"## Python Exceptions ({total} total)\n"]
                 for exc in exceptions:
-                    lines.append(f"### {exc['type']} in `{exc['source']}`")
-                    lines.append(f"Frame: {exc['frame']} | Severity: {exc['severity']}")
-                    lines.append(f"```\n{exc['message']}\n```\n")
+                    lines.append(f"### {exc.get('type') or '?'} in `{exc.get('source')}`")
+                    if exc.get("frame"):
+                        lines.append(f"Frame: {exc['frame']} | Severity: {exc.get('severity')}")
+                    lines.append(f"```\n{exc.get('message')}\n```\n")
+                lines.extend(left_out)
 
                 return [TextContent(type="text", text="\n".join(lines))]
             return _fail(f"Failed to get exceptions: {_why(data)}")
@@ -764,7 +774,7 @@ def _render_op_capture(result: dict) -> Sequence[Union[TextContent, ImageContent
             f"{result.get('width')}x{result.get('height')}"
         )
         if result.get("num_points") is not None:
-            caption += f" | POP points: {result['num_points']}"
+            caption += f" | {result.get('family')} points: {result['num_points']}"
             bounds = result.get("bounds")
             if isinstance(bounds, dict):
                 caption += f" | bounds min={bounds.get('min')} max={bounds.get('max')}"
@@ -873,8 +883,42 @@ async def capture_op_viewer(arguments: dict) -> Sequence[Union[TextContent, Imag
         return _fail(await _failure_message(e, read_timeout=60.0))
 
 
+def _shader_source_lines(sources) -> list:
+    """Which DAT holds each shader stage, and the file it syncs to: what to edit."""
+    lines = []
+    for src in (sources or [])[:5]:
+        dat = src.get("dat") or src.get("dat_name") or "?"
+        file_ref = src.get("file") or ""
+        lines.append(f"  source: {dat}" + (f" ← {file_ref}" if file_ref else ""))
+    return lines
+
+
+def _glsl_status_lines(s: dict) -> list:
+    """One GLSL op's status, the same for node_path and file_path: the compile
+    verdict apart from the op's other errors, then the lines behind it."""
+    node, op_type = s.get("node_path", "?"), s.get("op_type", "?")
+    if s.get("compile_failed") or s.get("compiler_errors"):
+        lines = [f"❌ GLSL COMPILE FAILED: `{node}` ({op_type})"]
+    elif s.get("ok"):
+        lines = [f"✅ GLSL COMPILE OK: `{node}` ({op_type})"]
+    else:
+        lines = [f"⚠️ GLSL compiled, but the op has errors: `{node}` ({op_type})"]
+    for title, key in (("Compiler errors", "compiler_errors"), ("Op errors", "errors"),
+                       ("Warnings", "warnings")):
+        items = s.get(key) or []
+        if items:
+            lines.append(f"**{title}:**")
+            lines.extend(f"  - {ln}" for ln in items[:20])
+            if len(items) > 20:
+                lines.append(f"  … and {len(items) - 20} more")
+    if not s.get("ok"):
+        lines.extend(_shader_source_lines(s.get("shader_sources")))
+    return lines
+
+
 async def get_glsl_status(arguments: dict) -> Sequence[TextContent]:
-    """Report whether a GLSL op compiled — folds in the Info DAT + op.warnings().
+    """Report whether a GLSL op compiled (the webserver's glsl_status service does
+    the reading; this only renders it).
 
     Accepts node_path (one op) or file_path (every GLSL op fed by a DAT synced to
     that disk file — the after-editing-a-.glsl-file check; the server force-cooks
@@ -898,18 +942,14 @@ async def get_glsl_status(arguments: dict) -> Sequence[TextContent]:
                 d = data["data"]
                 if "statuses" in d:
                     head = ("✅ ALL SHADERS COMPILE OK" if d.get("ok")
-                            else "❌ GLSL COMPILE FAILED")
+                            else "❌ GLSL COMPILE FAILED" if d.get("compile_failed", True)
+                            else "⚠️ SHADERS COMPILE, BUT AN OP HAS ERRORS")
                     lines = [f"{head} — shader file {d.get('file_path')}"]
                     lines.append(f"Checked: {', '.join(d.get('checked_ops') or [])} "
                                  f"(via {', '.join(d.get('matched_dats') or [])})")
-                    for s in d.get("statuses") or []:
-                        mark = "✅" if s.get("ok") else "❌"
-                        lines.append(f"\n{mark} `{s.get('node_path')}` ({s.get('op_type', '?')})")
-                        for ln in (s.get("compiler_errors") or [])[:10]:
-                            lines.append(f"  - {ln}")
-                        if not s.get("ok") and not s.get("compiler_errors"):
-                            for ln in (s.get("warnings") or [])[:5]:
-                                lines.append(f"  - {ln}")
+                    for st in d.get("statuses") or []:
+                        lines.append("")
+                        lines.extend(_glsl_status_lines(st))
                     return [TextContent(type="text", text="\n".join(lines))]
                 node = d.get("node_path", arguments.get("node_path", "?"))
                 if not d.get("is_glsl"):
@@ -919,24 +959,7 @@ async def get_glsl_status(arguments: dict) -> Sequence[TextContent]:
                              f"no shader to compile. errors={len(d.get('errors') or [])}, "
                              f"warnings={len(d.get('warnings') or [])}."
                     )]
-
-                compiler_errors = d.get("compiler_errors") or []
-                warnings = d.get("warnings") or []
-                errors = d.get("errors") or []
-                if d.get("ok"):
-                    lines = [f"✅ GLSL COMPILE OK: `{node}` ({d.get('op_type', '?')})"]
-                else:
-                    lines = [f"❌ GLSL COMPILE FAILED: `{node}` ({d.get('op_type', '?')})"]
-                if compiler_errors:
-                    lines.append("\n**Compiler errors:**")
-                    lines.extend(f"  - {ln}" for ln in compiler_errors)
-                if errors:
-                    lines.append("\n**Op errors:**")
-                    lines.extend(f"  - {ln}" for ln in errors)
-                if warnings:
-                    lines.append("\n**Warnings:**")
-                    lines.extend(f"  - {ln}" for ln in warnings)
-                return [TextContent(type="text", text="\n".join(lines))]
+                return [TextContent(type="text", text="\n".join(_glsl_status_lines(d)))]
             return _fail(f"Failed to get GLSL status: {_why(data)}")
 
     except Exception as e:
@@ -975,6 +998,28 @@ def _project_rows(project) -> str:
     return rows
 
 
+def _timeline_rows(timeline) -> str:
+    """get_td_info: the root timeline and the cook rate. Nothing from a component
+    that sends no timeline (older, or a caller without the token)."""
+    if not isinstance(timeline, dict):
+        return ""
+    rows = ""
+    frame, rate, playing = timeline.get("frame"), timeline.get("rate"), timeline.get("playing")
+    if frame is not None or rate is not None or playing is not None:
+        parts = []
+        if frame is not None:
+            parts.append(f"frame {frame:g}" if isinstance(frame, (int, float)) else f"frame {frame}")
+        if rate is not None:
+            parts.append(f"{rate:g} fps" if isinstance(rate, (int, float)) else f"{rate} fps")
+        if playing is not None:
+            parts.append("playing" if playing else "paused")
+        rows += f"| Timeline | {', '.join(parts)} |\n"
+    cook = timeline.get("cookRate")
+    if cook is not None:
+        rows += f"| Cook rate | {cook:g} |\n" if isinstance(cook, (int, float)) else f"| Cook rate | {cook} |\n"
+    return rows
+
+
 async def get_td_info(arguments: dict) -> Sequence[TextContent]:
     """Get TouchDesigner server information.
 
@@ -1000,6 +1045,7 @@ async def get_td_info(arguments: dict) -> Sequence[TextContent]:
 | MCP API | {info.get('mcpApiVersion', 'N/A')} |
 """
                 text += _project_rows(info.get("project"))
+                text += _timeline_rows(info.get("timeline"))
                 # Session restore point (pre-mutation safety copy). Surface it so the
                 # AI can tell the user where rollback lives AND — critically — notice
                 # when the best-effort copy did NOT happen (skipped/unavailable), i.e.
@@ -1024,6 +1070,30 @@ async def get_td_info(arguments: dict) -> Sequence[TextContent]:
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=5.0))
+
+
+def _inputs_text(node: dict) -> str:
+    """get_td_nodes: a node's wired inputs, short: ``0←ramp1, 1←noise1(out 1)``.
+    A source beside the node goes by its name, any other by its path; ``(top)``
+    marks a COMP's top connector. Empty for a node without wires or from a
+    component that does not send them."""
+    inputs = node.get("inputs")
+    if not isinstance(inputs, list):
+        return ""
+    here = str(node.get("path") or "").rsplit("/", 1)[0]
+    parts = []
+    for w in inputs:
+        if not isinstance(w, dict):
+            continue
+        src = str(w.get("from") or "?")
+        folder, _, name = src.rpartition("/")
+        text = f"{w.get('input')}←{name if folder == here else src}"
+        if w.get("output"):
+            text += f"(out {w['output']})"
+        if w.get("kind") == "comp":
+            text += "(top)"
+        parts.append(text)
+    return ", ".join(parts)
 
 
 async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
@@ -1059,6 +1129,11 @@ async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
                 lines.append(f"## Nodes under {arguments['parent_path']}\n")
                 for node in nodes:
                     lines.append(f"- `{node['name']}` ({node.get('opType', 'unknown')}) - {node['path']}")
+                    # On its own line: the node line keeps ending with the path
+                    # (eval/agent_eval/score.py reads it that way).
+                    wired = _inputs_text(node)
+                    if wired:
+                        lines.append(f"  in: {wired}")
                 lines.append(f"\n_{shown} of {total} node(s) shown._")
                 return [TextContent(type="text", text="\n".join(lines))]
             return _fail(f"Failed: {_why(data)}")
@@ -1676,7 +1751,7 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_cook_errors",
-        description="Get the current cook errors of the project (TouchDesigner's own /ui and /sys are left out and counted unless include_interface=true). Errors indicate operators that failed to cook.",
+        description="Get the current cook errors of the project (TouchDesigner's own /ui and /sys are left out and counted unless include_interface=true). Errors indicate operators that failed to cook. A failed Python callback (Script CHOP/DAT onCook, Execute DAT) is listed with its traceback, the DAT that holds it and the operator it is docked to; TouchDesigner shows it nowhere else.",
         inputSchema={
             "type": "object",
             "properties": {
@@ -1706,10 +1781,16 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_error_summary",
-        description="Get a summary of all errors grouped by severity level (info, warning, error, fatal).",
+        description="Count the project's errors by severity (info, warning, error, fatal), failed Python callbacks included. TouchDesigner's own /ui and /sys are left out and counted unless include_interface=true.",
         inputSchema={
             "type": "object",
-            "properties": {},
+            "properties": {
+                "include_interface": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Also count errors in TouchDesigner's own interface (/ui, /sys); by default they are left out and counted"
+                }
+            },
             "required": []
         }
     ),
@@ -1736,7 +1817,7 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_python_exceptions",
-        description="Get Python-specific exceptions from TouchDesigner scripts.",
+        description="Get Python exceptions in the project: failed callbacks first (traceback, the DAT that holds it, the operator it is docked to), then Python errors from Error DATs and errors(). TouchDesigner's own /ui and /sys are left out and counted unless include_interface=true.",
         inputSchema={
             "type": "object",
             "properties": {
@@ -1744,6 +1825,11 @@ TD_LIVE_TOOLS: List[Tool] = [
                     "type": "integer",
                     "default": 50,
                     "description": "Maximum number of exceptions to return"
+                },
+                "include_interface": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Also list exceptions in TouchDesigner's own interface (/ui, /sys); by default they are left out and counted"
                 }
             },
             "required": []
@@ -1790,21 +1876,17 @@ TD_LIVE_TOOLS: List[Tool] = [
         annotations=READ_ONLY,
         name="get_glsl_status",
         description=(
-            "Report whether a GLSL op (glslTOP / glslmultiTOP / glslPOP / glslMAT) "
-            "COMPILED. This is the reliable shader-error check: a broken GLSL op "
-            "returns an EMPTY node.errors() while the failure shows only in "
-            "op.warnings() and the Info DAT — get_td_node_errors alone misses it. "
-            "This tool reads the shader's Info DAT (creating a temporary one if "
-            "none is docked) and folds in op.warnings(), returning "
-            "{ok, compile_failed, errors, warnings, compiler_log, compiler_errors, "
-            "shader_sources}. shader_sources names the DAT holding each shader "
-            "stage (pixeldat/vertexdat/computedat/pdat/vdat) and the on-disk "
-            ".glsl/.vert/.frag file that DAT's file par syncs to — i.e. exactly "
-            "what to edit to fix a failure. "
-            "Call it after ANY edit to a GLSL op or its shader-source DAT — "
-            "including after editing a shader FILE on disk (pass file_path): TD "
-            "auto-reloads a synced DAT but only recompiles on the next cook, so "
-            "this tool force-cooks the referencing op(s) before reading status."
+            "Whether a GLSL op (glslTOP, glslmultiTOP, glslPOP, glslMAT) compiled. A "
+            "failed compile can leave the op's errors() empty, so get_td_node_errors "
+            "is not enough after a shader edit. The op is cooked first, so an edit "
+            "just made is compiled. The compile log is read from the op's Info DAT "
+            "(a docked one or <name>_info; with none, a temporary one is made and "
+            "removed) and the op's warnings are checked. The answer gives the "
+            "verdict, the compiler's ERROR lines, the op's errors and warnings and, "
+            "when it is not OK, the DAT holding each shader stage and the file that "
+            "DAT syncs to. Pass file_path after editing a shader file on disk: every "
+            "GLSL op fed by a DAT synced to it is checked. It does not read uniform "
+            "values."
         ),
         inputSchema={
             "type": "object",
@@ -1826,7 +1908,7 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_td_info",
-        description="The live server's identity and health call (there is no get_server_info here; that one is on the offline td-builder server): TouchDesigner version, MCP API version, which project file is open, its save number and whether it has unsaved changes. After a timeout, call it once: it says why TouchDesigner does not answer.",
+        description="The live server's identity and health call (there is no get_server_info here; that one is on the offline td-builder server): TouchDesigner version, MCP API version, which project file is open, its save number, whether it has unsaved changes, and the timeline (frame, rate, playing or paused) with the cook rate. After a timeout, call it once: it says why TouchDesigner does not answer.",
         inputSchema={
             "type": "object",
             "properties": {},
@@ -1836,7 +1918,7 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_td_nodes",
-        description="List nodes under a parent path in TouchDesigner.",
+        description="List nodes under a parent path in TouchDesigner, each with its wired inputs (in: 0←ramp1, 1←noise1(out 1); a source in another COMP by its path).",
         inputSchema={
             "type": "object",
             "properties": {
@@ -2036,7 +2118,7 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_td_node_errors",
-        description="Check node and descendant errors.",
+        description="Check node and descendant errors and warnings. A failed Python callback is included (isCallbackError, with the traceback and dockedTo); asked for a Script CHOP or DAT, its docked callbacks DAT is read too.",
         inputSchema={
             "type": "object",
             "properties": {

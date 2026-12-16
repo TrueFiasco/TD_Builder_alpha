@@ -70,6 +70,9 @@ read parameter values back, leave TouchDesigner's own interface out of
 `get_cook_errors` past its limit, keep a multi-line error together, report Engine
 COMP status, or give output indexes and cross-COMP wires in the network layout;
 the client says so in one line where it matters. Swap the component to get them.
+A component older than 1.7.0 does not report failed Python callbacks, the timeline
+in `get_td_info` or the wired inputs in `get_td_nodes`, and counts TouchDesigner's
+own interface in `get_error_summary`; those parts are simply left out.
 
 ## Two components in one TouchDesigner
 

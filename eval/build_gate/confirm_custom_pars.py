@@ -29,13 +29,16 @@ bootstrap.setup()
 from core.custom_pars import STYLES, check_custom_pars  # noqa: E402
 
 # TouchDesigner's Par.style for each builder type (multi-value Float/Int keep Float/Int).
+# Measured in 2025.33070: style is reported by family, also for parameters TouchDesigner
+# made itself: RGB -> RGBA, XY and XYZ -> XYZW, UV -> UVW. The builder writes the type
+# asked for and is right; only these expected names were wrong.
 TD_STYLE = {
     "float": "Float", "int": "Int", "toggle": "Toggle", "str": "Str", "pulse": "Pulse",
     "object": "Object", "sop": "SOP", "mat": "MAT", "chop": "CHOP", "top": "TOP",
     "dat": "DAT", "panelcomp": "PanelCOMP", "comp": "COMP", "op": "OP", "menu": "Menu",
     "file": "File", "folder": "Folder", "strmenu": "StrMenu", "momentary": "Momentary",
-    "python": "Python", "header": "Header", "pop": "POP", "rgb": "RGB", "rgba": "RGBA",
-    "xy": "XY", "xyz": "XYZ", "uv": "UV", "wh": "WH", "float2": "Float", "float3": "Float",
+    "python": "Python", "header": "Header", "pop": "POP", "rgb": "RGBA", "rgba": "RGBA",
+    "xy": "XYZW", "xyz": "XYZW", "uv": "UVW", "wh": "WH", "float2": "Float", "float3": "Float",
     "float4": "Float", "int2": "Int", "int4": "Int",
 }
 

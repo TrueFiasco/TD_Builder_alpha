@@ -90,6 +90,10 @@ class TDRulesValidator:
                         getattr(network_json, "uniform_findings", None) or []]
             findings += [("CUSTOM_PARS", f) for f in
                          getattr(network_json, "custom_par_findings", None) or []]
+            # The points of a Line/Point/Primitive POP, the layers of a Layer Mix TOP
+            # (core/item_lists.py), in the builder's words too.
+            findings += [("ITEM_LIST", f) for f in
+                         getattr(network_json, "item_list_findings", None) or []]
         else:
             findings = [("GLSL_UNIFORMS", f) for f in design_uniform_findings(network_json)]
             findings += [("CUSTOM_PARS", f) for f in design_custom_par_findings(network_json)]
@@ -99,9 +103,18 @@ class TDRulesValidator:
                 stage="td_rules",
                 severity=severity,
                 message=message,
-                location="uniforms" if kind == "GLSL_UNIFORMS" else "customPars",
+                location={"GLSL_UNIFORMS": "uniforms", "CUSTOM_PARS": "customPars"}.get(
+                    kind, "parameters"),
                 suggestion=None,
             ))
+
+        # Operators wired below the inputs they need (core/wires.py, from the numbers
+        # TouchDesigner reports): work in progress, so a warning, never an error.
+        if isinstance(network_json, TDNetwork):
+            for note in getattr(network_json, "input_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="INPUTS_NOT_ALL_WIRED", stage="td_rules", severity="warning",
+                    message=note, location="connections", suggestion=None))
 
         status = "PASS" if len(errors) == 0 else "FAIL"
 

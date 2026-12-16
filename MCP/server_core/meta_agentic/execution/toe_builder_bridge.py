@@ -250,6 +250,46 @@ def _import_wires():
 _WIRES = _import_wires()
 
 
+def _import_item_lists():
+    """engine core.item_lists -- the points of a Line/Point/Primitive POP and the layers of
+    a Layer Mix TOP, shared with td_validate -- with the same by-file fallback."""
+    try:
+        from core import item_lists as il
+        if hasattr(il, "take"):
+            return il
+    except Exception:
+        pass
+    import importlib.util
+    p = Path(__file__).resolve().parents[3] / "engine" / "core" / "item_lists.py"
+    spec = importlib.util.spec_from_file_location("td_builder_item_lists", str(p))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_ITEM_LISTS = _import_item_lists()
+
+
+def _import_input_limits():
+    """engine core.input_limits -- how many inputs each operator type takes, shared with
+    td_validate -- with the same by-file fallback as _import_wires."""
+    try:
+        from core import input_limits as il
+        if hasattr(il, "limits_for_token"):
+            return il
+    except Exception:
+        pass
+    import importlib.util
+    p = Path(__file__).resolve().parents[3] / "engine" / "core" / "input_limits.py"
+    spec = importlib.util.spec_from_file_location("td_builder_input_limits", str(p))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_INPUT_LIMITS = _import_input_limits()
+
+
 def _load_external_manifest(resolved_path: Path) -> dict:
     """manifest_from_tox with a (path, mtime_ns, size)-keyed cache — the MCP server
     process is long-lived and a rebuilt .tox at the same path must not serve a stale
@@ -1610,6 +1650,13 @@ end
                     and str(td_param_name).lower() != str(param_name).lower()):
                 td_param_name = param_name
 
+            if re.search(r"\s", str(td_param_name)):
+                # no parameter of TouchDesigner has a space in its name: the line would be junk
+                self._warn(f"'{name}': no parameter with the label '{param_name}' was found, so "
+                           f"it was left out. Use the parameter's own name "
+                           f"(get_operator_info lists them).")
+                continue
+
             # {"expr": "...", "value": ...} was taken apart above (_value_and_expr).
             if promote and isinstance(param_value, str):
                 # Auto-detect expression strings containing TD Python patterns; both
@@ -1771,6 +1818,7 @@ end
         # Custom parameters (.cparm) and their values in `parameters`: checked by the rule
         # set td_validate shares; values leave `params` and are written below.
         custom, params, custom_lines = self._custom_pars(op, name, td_type, params)
+        list_cparm, params, list_lines = self._item_list(name, td_type, params)
 
         # Live create() auto-docks an op's helper DATs (GLSL shader/info DATs, callback
         # script DATs, table DATs, ...); the offline builder must replicate it. Driven by
@@ -1938,7 +1986,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # `parameters` the same way an operator does (BUG 2).
         parm_lines = ["?"]
         parm_lines += self._param_lines(params, td_type, op_type, full_path, container_path, name)
-        parm_lines += custom_lines
+        parm_lines += custom_lines + list_lines
 
         # Wire host -> its docked children (callbacks/pixeldat/computedat/dat/...). Raw =
         # bypasses param validation (builder-owned links, not authored params) to match
@@ -1993,6 +2041,40 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # BUG-003 FIX: custom parameters live in a .cparm beside the COMP's .parm
         if custom:
             self._write_custom_parameters(full_path, *custom)
+        if list_cparm:
+            self._write_file(f"{full_path}.cparm", list_cparm)
+
+    def _item_list(self, name, td_type, params):
+        """The points of a Line/Point/Primitive POP and the layers of a Layer Mix TOP:
+        -> (.cparm text or None, the other parameters, .parm lines). The rules are
+        engine/core/item_lists.py's, which td_validate shares."""
+        if _ITEM_LISTS.is_item(td_type, "pt" if td_type.startswith("POP:") else "lay"):
+            # a field may be given by its label ("Position"), like any other parameter
+            fam, _, kind = td_type.partition(":")
+            found = {c: resolve_param_name(kind, fam, c) for c in params
+                     if isinstance(c, str) and re.search(r"[A-Z /]", c)
+                     and not _ITEM_LISTS.is_item(td_type, c)}
+            found = {c: code for c, code in found.items() if _ITEM_LISTS.is_item(td_type, code)}
+            for c, code in found.items():
+                if code in params:
+                    raise ValueError(f"'{name}': '{c}' and '{code}' are the same parameter; "
+                                     f"give it once.")
+            params = {found.get(c, c): v for c, v in params.items()}
+        cparm, rest, values, errors, warnings = _ITEM_LISTS.take(td_type, params, name)
+        if errors:
+            raise ValueError(" ".join(errors))
+        for w in warnings:
+            self._warn(w)
+        lines = []
+        for code, value in values:
+            value, expr, promote = self._value_and_expr(name, code, value)
+            if not expr and promote and isinstance(value, str) and _is_expression(value, code):
+                value, expr = 0, value
+            if isinstance(value, bool):
+                value = "on" if value else "off"
+            lines.append(_parm_line(code, 67108977, value, expr) if expr
+                         else _parm_line(code, 67108928, value))
+        return cparm, rest, lines
 
     def _take_file_link(self, op: dict, params: dict, name: str):
         """Ticket 17: pull a DAT's file link out of the design -- the op fields
@@ -2443,7 +2525,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # Every wire is read by the rules td_validate shares: a wire that cannot be read,
         # two wires on one input or an input a component does not have stops the build
         # with td_validate's words, before anything is written.
-        problems = _WIRES.design_wire_problems(network, self._component_inputs)
+        problems = _WIRES.design_wire_problems(network, self._component_inputs,
+                                               self._input_limits)
         if problems:
             more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
             raise ValueError(" ".join(problems[:3]) + more)
@@ -2463,6 +2546,21 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self._sort_scope_wires(None, network.get("connections", []) or [], top, top_names,
                                carriers)
         self._wires_normalized = True
+
+    def _input_limits(self, node: dict, scope_name=None):
+        """(OPType, minimum, maximum inputs, source parameter set from the first wire or
+        None) of an ordinary operator, for the shared wire check: the token this builder
+        writes for it (_map_op_type), taken to its OPType by core.input_limits; None when
+        that type is not known there (never judged). A conversion operator's first wire
+        sets its source parameter (BUG-013, CONVERSION_OP_REQUIRED_PARAMS)."""
+        if self._is_comp_with_children(node):
+            return None
+        token = self._map_op_type(str(node.get("type", "null")), scope_name or "",
+                                  node.get("family"))
+        got = _INPUT_LIMITS.limits_for_token(token)
+        if not got:
+            return None
+        return got + ((CONVERSION_OP_REQUIRED_PARAMS.get(token) or {}).get("required"),)
 
     def _component_inputs(self, node: dict):
         """(In op names in connector order, index authority, tox) of a palette or

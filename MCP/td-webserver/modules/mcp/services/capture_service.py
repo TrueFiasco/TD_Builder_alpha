@@ -11,6 +11,9 @@ from typing import Any, Optional
 
 import td
 from utils.logging import log_message
+from utils.td_wires import parent_path as _parent_path  # noqa: F401 - kept for callers
+from utils.td_wires import wire as _wire
+from utils.td_wires import wires_into as _wires_into
 from utils.types import LogLevel, Result
 
 # W-B — temp op-viewer node name, keyed PER TARGET OP (prefix + the target's own
@@ -85,52 +88,6 @@ def _scaled_size(width: int, height: int, longest: int) -> tuple:
     if width >= height:
         return longest, max(1, round(height * longest / width))
     return max(1, round(width * longest / height)), longest
-
-
-def _parent_path(op) -> Optional[str]:
-    try:
-        parent = op.parent()
-        return parent.path if parent is not None else None
-    except Exception:
-        return None
-
-
-def _wire(src_connector, dst_op, dst_index: int, kind: str = "op") -> dict:
-    src = src_connector.owner
-    entry = {
-        'from_path': src.path,
-        'from_output': src_connector.index,
-        'to_path': dst_op.path,
-        'to_input': dst_index,
-    }
-    if kind != "op":
-        entry['kind'] = kind
-    if _parent_path(src) != _parent_path(dst_op):
-        entry['cross_comp'] = True
-    return entry
-
-
-def _wires_into(op) -> list:
-    """Every wire arriving at ``op``: its input connectors (left side) and, for a
-    COMP, its COMP input connectors (top). Older builds without connectors fall
-    back to ``op.inputs`` (output index unknown there: None)."""
-    out = []
-    connectors = getattr(op, 'inputConnectors', None)
-    if connectors is None:
-        for i, src in enumerate(getattr(op, 'inputs', None) or []):
-            if src is None:
-                continue
-            entry = {'from_path': src.path, 'from_output': None,
-                     'to_path': op.path, 'to_input': i}
-            if _parent_path(src) != _parent_path(op):
-                entry['cross_comp'] = True
-            out.append(entry)
-        return out
-    for kind, conns in (("op", connectors), ("comp", getattr(op, 'inputCOMPConnectors', None) or [])):
-        for conn in conns:
-            for src_conn in getattr(conn, 'connections', None) or []:
-                out.append(_wire(src_conn, op, conn.index, kind))
-    return out
 
 
 def _boundary_wires(comp) -> list:
@@ -927,35 +884,30 @@ class CaptureService:
         except Exception:
             return 0
 
+    @staticmethod
+    def _read_bounds(geo_op) -> Optional[dict]:
+        """The geometry's ``bounds()``, the method SOPs and POPs share; None when it
+        cannot be read. Never ``computeBounds()``: on a POP it answers all zeros
+        (measured in 2025.33070), and on a SOP it is deprecated."""
+        try:
+            b = geo_op.bounds()
+            return {k: [getattr(b, k).x, getattr(b, k).y, getattr(b, k).z]
+                    for k in ('min', 'max', 'center', 'size')}
+        except Exception:
+            return None
+
     def _capture_pop_info(self, pop_op) -> Result:
         """POP geometry info sidecar (clone of ``_capture_sop_info``).
 
         Report L9 — a POP capture should carry numPoints + bounds so the caller can
         verify a point cloud without a second ``poptoCHOP`` round-trip. Live-confirmed
-        2026-07-14: ``numPoints`` is a method on POPs and ``pointBoundingBox`` does
-        not exist — bounds come from ``computeBounds()`` / ``bounds``. Every read
-        stays guarded: a missing attribute omits the field, never fails the sidecar.
+        2026-07-14: ``numPoints`` is a method on POPs. Every read stays guarded: what
+        cannot be read omits the field, never fails the sidecar.
         """
         try:
             num_points = self._read_count(pop_op, 'numPoints')
 
-            bounds = None
-            for attr in ('computeBounds', 'bounds'):
-                bbox = getattr(pop_op, attr, None)
-                if bbox is None:
-                    continue
-                try:
-                    if callable(bbox):
-                        bbox = bbox()
-                    bounds = {
-                        'min': [bbox.min.x, bbox.min.y, bbox.min.z],
-                        'max': [bbox.max.x, bbox.max.y, bbox.max.z],
-                        'center': [bbox.center.x, bbox.center.y, bbox.center.z],
-                        'size': [bbox.size.x, bbox.size.y, bbox.size.z],
-                    }
-                    break
-                except Exception:
-                    continue
+            bounds = self._read_bounds(pop_op)
 
             return {
                 'success': True,
@@ -1001,18 +953,7 @@ class CaptureService:
             num_prims = self._read_count(sop_op, 'numPrims')
             num_vertices = self._read_count(sop_op, 'numVertices')
 
-            bounds = None
-            if hasattr(sop_op, 'pointBoundingBox'):
-                try:
-                    bbox = sop_op.pointBoundingBox
-                    bounds = {
-                        'min': [bbox.min.x, bbox.min.y, bbox.min.z],
-                        'max': [bbox.max.x, bbox.max.y, bbox.max.z],
-                        'center': [bbox.center.x, bbox.center.y, bbox.center.z],
-                        'size': [bbox.size.x, bbox.size.y, bbox.size.z]
-                    }
-                except:
-                    pass
+            bounds = self._read_bounds(sop_op)
 
             return {
                 'success': True,

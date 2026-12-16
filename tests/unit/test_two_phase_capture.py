@@ -46,6 +46,13 @@ class _BBox:
         self.size = _Vec(2, 2, 2)
 
 
+class _ZeroBBox:
+    """What computeBounds() gives on a POP in 2025.33070: zeros."""
+
+    def __init__(self):
+        self.min = self.max = self.center = self.size = _Vec(0, 0, 0)
+
+
 class FakeViewer:
     """A temp opviewerTOP whose saveByteArray yields a scripted size progression."""
 
@@ -106,7 +113,12 @@ class FakePop:
     def numPoints(self, delayed=False, max=False):
         return self._num_points
 
+    # Measured in 2025.33070: computeBounds() is all zeros on a POP, always;
+    # bounds() is right.
     def computeBounds(self, delayed=False):
+        return _ZeroBBox()
+
+    def bounds(self, delayed=False):
         return self._bbox
 
     def parent(self):
@@ -322,7 +334,7 @@ def test_pop_num_points_method_is_called_not_serialized(monkeypatch):
     # bound method, and the sidecar serialized
     # "<built-in method numPoints of td.pointgeneratorPOP object at 0x...>".
     # The service must CALL it and ship an int; bounds must come from
-    # computeBounds()/bounds because pointBoundingBox does not exist on POPs.
+    # bounds() (pointBoundingBox does not exist on POPs; computeBounds() is zeros).
     registry = {}
     parent = FakeParent(registry)
     pop = FakePop("/project1/pts", parent, num_points=10000)
@@ -430,6 +442,16 @@ def test_client_two_phase_sleeps_then_pulls(client_mod, monkeypatch):
     assert "POP points: 10000" in caption
 
 
+def test_client_caption_names_the_family_whose_points_it_counts(client_mod, monkeypatch):
+    fake = _PhaseClient({"success": True, "data": {
+        "type": "image", "image_base64": "AAAA", "format": "png", "width": 512, "height": 512,
+        "family": "SOP", "operator_path": "/project1/box1", "num_points": 24}})
+    monkeypatch.setattr(client_mod, "TDClient", lambda *a, **k: fake)
+    out = asyncio.run(client_mod.capture_op_viewer({"operator_path": "/project1/box1"}))
+    caption = [i.text for i in out if type(i).__name__ == "TextContent"][0]
+    assert "| SOP points: 24" in caption and "POP" not in caption
+
+
 def test_client_direct_family_no_sleep_no_pull(client_mod, monkeypatch):
     # A TOP returns a full image on phase 1 (no two_phase) -> no wait, no 2nd request.
     prime = {"success": True, "data": {"type": "image", "image_base64": "BBBB", "format": "jpeg",
@@ -514,7 +536,7 @@ class FakeSop:
         self.numPoints = 8
         self.numPrims = 6
         self.numVertices = 24
-        self.pointBoundingBox = _BBox()
+        self.bounds = _BBox      # a method, as in TouchDesigner; no pointBoundingBox there
         self.nodeX = 0
         self.nodeY = 0
         self._parent = parent
@@ -546,6 +568,7 @@ def test_sop_routes_two_phase_with_info_sidecar(monkeypatch):
     assert d["family"] == "SOP"
     assert d["num_points"] == 8
     assert d["num_prims"] == 6
+    assert d["bounds"]["max"] == [_BBox().max.x, _BBox().max.y, _BBox().max.z]
     assert d["num_vertices"] == 24
     assert d["bounds"]["size"] == [2, 2, 2]
 

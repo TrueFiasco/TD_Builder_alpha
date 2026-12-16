@@ -241,11 +241,11 @@ class UnifiedSearchAdapter:
             semantic_results = self.vector_search.search(query, n_results)
 
         # 2. Extract operator names from results
-        operator_names = set()
+        operator_names = {}  # a dict as an ordered set: best hit first
         for result in semantic_results:
             meta = result['metadata']
             if 'operator_name' in meta:
-                operator_names.add(meta['operator_name'])
+                operator_names[meta['operator_name']] = True
 
         # 3. Enhanced graph traversal with real examples and parameters
         relationships = {}

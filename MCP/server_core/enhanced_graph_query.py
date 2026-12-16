@@ -686,11 +686,11 @@ class EnhancedGraphQuery:
         examples = served[:3]
 
         # Collect common parameters
-        common_params = defaultdict(set)
+        common_params = defaultdict(dict)  # values in the order the examples give them
         for example in examples:
             for op in example.get('operators', []):
                 for param_name, param_value in op.get('parameters', {}).items():
-                    common_params[param_name].add(str(param_value))
+                    common_params[param_name][str(param_value)] = True
 
         return {
             'operator_name': op_node['name'],

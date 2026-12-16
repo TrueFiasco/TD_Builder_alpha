@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Fixed
+- **`hybrid_search` explains the operators of its best hits.** The three it adds
+  details for came out of an unordered set, so they changed with every server start
+  and could leave out the operator of the very best hit.
 - **Knowledge-base lookups take any spelling of an operator, answer short, and
   say why they are empty.** `find_parameter_usage` and
   `find_operator_combination` answered `[]` for "Noise TOP" or "noiseTOP" (only

@@ -124,7 +124,7 @@ def _run(coro):
 def test_get_td_info_read_timeout_is_a_sentence(monkeypatch):
     monkeypatch.setattr(live, "TDClient", lambda **kw: _FakeClient(httpx.ReadTimeout("")))
     out = _run(live.get_td_info({}))[0].text
-    assert "ReadTimeout" in out and "did not answer in 20 s" in out
+    assert "ReadTimeout" in out and "did not answer in 5 s" in out
 
 
 def test_execute_python_script_timeout_mentions_mutation_status(monkeypatch):
@@ -187,3 +187,184 @@ def test_capture_top_output_schema_admits_integer_and_original():
     kinds = {b.get("type") for b in schema["anyOf"]}
     assert "integer" in kinds
     assert any("original" in b.get("enum", []) for b in schema["anyOf"])
+
+
+# ---- ticket 09: the stall check names the reason ----------------------------
+
+probe = live.td_stall_probe
+_TODAY_TIMEOUT = (
+    "Error (ReadTimeout): TouchDesigner accepted the connection but did not answer "
+    "in 20 s. Its main thread is busy, a dialog is open, the window is minimized, or "
+    "cooking is switched off. Do not retry in a loop."
+)
+
+
+def _diag(verdict, sentence):
+    return probe.Diagnosis(verdict=verdict, sentence=sentence, signals={})
+
+
+class _Recorder:
+    def __init__(self, result=None, error=None):
+        self.result, self.error, self.calls, self.threads = result, error, [], []
+
+    def __call__(self, url, stage="timeout", **kw):
+        import threading
+        self.calls.append((url, stage))
+        self.threads.append(threading.current_thread() is threading.main_thread())
+        if self.error:
+            raise self.error
+        return self.result
+
+
+def test_no_diagnosis_keeps_todays_timeout_text_exactly():
+    assert live._exception_message(httpx.ReadTimeout(""), read_timeout=20.0) == _TODAY_TIMEOUT
+
+
+def test_timeout_with_a_verdict_replaces_the_four_guesses():
+    d = _diag("minimized", "The TouchDesigner window is minimized.")
+    msg = live._exception_message(httpx.ReadTimeout(""), read_timeout=20.0, diagnosis=d)
+    assert msg.startswith("Error (ReadTimeout): TouchDesigner accepted the connection but did "
+                          "not answer in 20 s. The TouchDesigner window is minimized.")
+    assert "a dialog is open" not in msg
+    assert msg.endswith("Do not retry in a loop.")
+
+
+def test_script_timeout_with_a_verdict_keeps_the_mutation_status_line():
+    d = _diag("busy", "Busy.")
+    msg = live._exception_message(httpx.ReadTimeout(""), read_timeout=120.0, script=True,
+                                  diagnosis=d)
+    assert "Busy. Do not retry in a loop. The script may still be running" in msg
+    assert "get_mutation_status" in msg
+
+
+def test_cannot_look_keeps_the_four_guesses_and_adds_the_reason():
+    d = _diag("cannot_look", "(Could not look at TouchDesigner from here: not Windows.)")
+    msg = live._exception_message(httpx.ReadTimeout(""), read_timeout=20.0, diagnosis=d)
+    assert "a dialog is open, the window is minimized, or cooking is switched off. " \
+           "(Could not look at TouchDesigner from here: not Windows.) Do not retry in a loop." in msg
+
+
+def test_refused_keeps_todays_text_byte_for_byte_at_the_start():
+    d = _diag("not_running", "No TouchDesigner process is running.")
+    msg = live._exception_message(httpx.ConnectError("refused"), diagnosis=d)
+    assert msg.startswith(live._connection_error_message())
+    assert msg.endswith("No TouchDesigner process is running.")
+
+
+def test_lost_connection_with_the_process_gone_says_so():
+    d = _diag("closed", "TouchDesigner closed or crashed during the call, so unsaved work "
+                        "may be lost. Ask the user to reopen the project.")
+    msg = live._exception_message(httpx.RemoteProtocolError("Server disconnected"), diagnosis=d)
+    assert "RemoteProtocolError" in msg and "lost during the call" in msg
+    assert "closed or crashed during the call" in msg and msg.endswith("Do not retry in a loop.")
+
+
+def test_lost_connection_without_a_diagnosis_keeps_todays_text():
+    exc = httpx.ReadError("connection reset")
+    assert live._exception_message(exc) == "Error (ReadError): connection reset"
+
+
+def test_healthy_answer_runs_no_check(monkeypatch):
+    rec = _Recorder(result=_diag("busy", "x"))
+    monkeypatch.setattr(probe, "diagnose", rec)
+    ok = _resp(200, json_body={"success": True, "data": {"server": "TD", "version": "1"}})
+    monkeypatch.setattr(live, "TDClient", lambda **kw: _FakeClient(ok))
+    out = _run(live.get_td_info({}))[0].text
+    assert "TouchDesigner Info" in out
+    assert rec.calls == []
+
+
+def test_a_failing_check_still_gives_todays_message(monkeypatch):
+    monkeypatch.setattr(probe, "diagnose", _Recorder(error=RuntimeError("probe broke")))
+    monkeypatch.setattr(live, "TDClient", lambda **kw: _FakeClient(httpx.ReadTimeout("")))
+    out = _run(live.get_td_info({}))[0].text
+    assert out == live._exception_message(httpx.ReadTimeout(""), read_timeout=5.0)
+    monkeypatch.setattr(live, "TDClient", lambda **kw: _FakeClient(httpx.ConnectError("x")))
+    assert _run(live.get_td_info({}))[0].text == live._connection_error_message()
+
+
+def test_timeout_runs_the_check_off_the_event_loop_with_the_right_stage(monkeypatch):
+    rec = _Recorder(result=_diag("minimized", "The TouchDesigner window is minimized."))
+    monkeypatch.setattr(probe, "diagnose", rec)
+    monkeypatch.setattr(live, "TDClient", lambda **kw: _FakeClient(httpx.ReadTimeout("")))
+    out = _run(live.get_td_nodes({"parent_path": "/"}))[0].text
+    assert "The TouchDesigner window is minimized." in out
+    assert rec.calls == [(live.TD_API_URL, "timeout")]
+    assert rec.threads == [False]
+
+
+@pytest.mark.parametrize("exc,stage", [
+    (httpx.ConnectError("refused"), "refused"),
+    (httpx.ConnectTimeout(""), "connect"),
+    (httpx.RemoteProtocolError("gone"), "lost"),
+    (httpx.ReadError("reset"), "lost"),
+])
+def test_each_failure_runs_the_check_once_with_its_stage(monkeypatch, exc, stage):
+    rec = _Recorder(result=_diag("unknown", "Unknown."))
+    monkeypatch.setattr(probe, "diagnose", rec)
+    monkeypatch.setattr(live, "TDClient", lambda **kw: _FakeClient(exc))
+    _run(live.get_td_info({}))
+    assert rec.calls == [(live.TD_API_URL, stage)]
+
+
+def test_an_ordinary_error_runs_no_check(monkeypatch):
+    rec = _Recorder(result=_diag("unknown", "Unknown."))
+    monkeypatch.setattr(probe, "diagnose", rec)
+    monkeypatch.setattr(live, "TDClient", lambda **kw: _FakeClient(ValueError("bad json")))
+    _run(live.get_td_info({}))
+    assert rec.calls == []
+
+
+def test_get_td_info_waits_only_5_s(monkeypatch):
+    seen = {}
+
+    def make(**kw):
+        seen.update(kw)
+        return _FakeClient(httpx.ReadTimeout(""))
+
+    monkeypatch.setattr(live, "TDClient", make)
+    _run(live.get_td_info({}))
+    assert seen.get("read_timeout") == 5.0
+
+
+def test_every_handler_goes_through_the_one_awaiting_helper():
+    tree = ast.parse(open(_PY, encoding="utf-8").read())
+    offenders = []
+    for fn in ast.walk(tree):
+        if not isinstance(fn, ast.AsyncFunctionDef) or fn.name == "_failure_message":
+            continue
+        for node in ast.walk(fn):
+            if isinstance(node, ast.ExceptHandler):
+                for sub in ast.walk(node):
+                    if (isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name)
+                            and sub.func.id in ("_exception_message", "_connection_error_message")):
+                        offenders.append(f"{fn.name}:{sub.lineno}")
+    assert not offenders, offenders
+
+
+def test_get_td_info_description_says_to_call_it_once_after_a_timeout():
+    desc = _tool("get_td_info").description
+    assert "timeout" in desc and "once" in desc
+
+
+@pytest.mark.parametrize("verdict", ["closed", "gone"])
+def test_script_line_is_not_added_after_a_crash(verdict):
+    d = _diag(verdict, "Gone.")
+    for exc in (httpx.ReadTimeout(""), httpx.RemoteProtocolError("x")):
+        msg = live._exception_message(exc, read_timeout=120.0, script=True, diagnosis=d)
+        assert "get_mutation_status" not in msg and "may still be running" not in msg
+        assert msg.endswith("Gone. Do not retry in a loop.")
+
+
+def test_script_line_stays_for_a_lost_connection_that_is_not_a_crash():
+    d = _diag("dropped", "Dropped.")
+    msg = live._exception_message(httpx.RemoteProtocolError("x"), read_timeout=120.0, script=True,
+                                  diagnosis=d)
+    assert "get_mutation_status" in msg
+
+
+def test_connect_timeout_with_a_verdict_is_not_during_the_call():
+    d = _diag("not_listening", "Nothing listens.")
+    msg = live._exception_message(httpx.ConnectTimeout(""), diagnosis=d)
+    assert "could not open a connection" in msg and "during the call" not in msg
+    assert msg.endswith("Nothing listens. Do not retry in a loop.")

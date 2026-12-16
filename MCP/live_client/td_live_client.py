@@ -9,8 +9,10 @@ Date: 2024-12-27
 """
 
 import os
+import sys
 import json
 import asyncio
+import importlib.util
 import httpx
 from pathlib import Path
 from typing import Sequence, Dict, Any, List, Optional, Union
@@ -18,6 +20,22 @@ from mcp.types import Tool, TextContent, ImageContent, ToolAnnotations
 
 # Configuration
 TD_API_URL = os.environ.get("TD_API_URL", "http://127.0.0.1:9981")
+
+
+def _load_stall_probe():
+    """td_stall_probe sits beside this file; load it by path, once, under its own
+    name, because this module is itself often loaded by path (live_server, tests)."""
+    mod = sys.modules.get("td_stall_probe")
+    if mod is None:
+        spec = importlib.util.spec_from_file_location(
+            "td_stall_probe", Path(__file__).resolve().with_name("td_stall_probe.py"))
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+    return mod
+
+
+td_stall_probe = _load_stall_probe()
 
 # Shared-secret auth. These env names + the token-file location MUST match the TD
 # side (MCP/td-webserver/modules/utils/auth.py); kept as constants so a rename is
@@ -175,36 +193,89 @@ def _connection_error_message() -> str:
     )
 
 
-def _exception_message(exc: BaseException, read_timeout: float = 20.0, script: bool = False) -> str:
+def _stall_stage(exc: BaseException) -> Optional[str]:
+    """Which failure the stall check should explain, or None for no check."""
+    if isinstance(exc, httpx.ConnectError):
+        return "refused"
+    if isinstance(exc, httpx.ConnectTimeout):
+        return "connect"
+    if isinstance(exc, httpx.TimeoutException):
+        return "timeout"
+    if isinstance(exc, httpx.TransportError) and not isinstance(
+            exc, (httpx.UnsupportedProtocol, httpx.LocalProtocolError)):
+        return "lost"
+    return None
+
+
+def _script_note(script: bool, verdict: Optional[str]) -> str:
+    """After a script call: it may still run. Not after TouchDesigner closed or
+    crashed, where that advice is wrong."""
+    if not script or verdict in ("closed", "gone"):
+        return ""
+    return (" The script may still be running or may have finished. Call "
+            "`get_mutation_status` before running it again.")
+
+
+def _exception_message(exc: BaseException, read_timeout: float = 20.0, script: bool = False,
+                       diagnosis=None) -> str:
     """Turn an exception from a live call into a sentence that says what to do.
 
     Never returns an empty or bare ``Error:`` line: httpx timeouts carry an empty
-    message, so the exception CLASS NAME is always included.
+    message, so the exception CLASS NAME is always included. Pure: ``diagnosis`` is
+    the stall check's answer (td_stall_probe.Diagnosis) when one was run; without
+    it the text is the one from before the check existed.
     """
     name = type(exc).__name__
+    verdict = getattr(diagnosis, "verdict", None)
+    said = getattr(diagnosis, "sentence", "") or ""
     if isinstance(exc, httpx.ConnectError):
-        return _connection_error_message()
+        text = _connection_error_message()
+        return f"{text}\n\n{said}" if said else text
     if isinstance(exc, httpx.TimeoutException):
         secs = f"{read_timeout:g}"
         if isinstance(exc, httpx.ConnectTimeout):
-            return (
+            text = (
                 f"Error ({name}): could not open a connection to TouchDesigner at "
                 f"{TD_API_URL} within 5 s. TouchDesigner may be starting up, frozen, "
-                "or something else is holding the port. Do not retry in a loop."
+                "or something else is holding the port."
             )
+            return f"{text} {said} Do not retry in a loop." if said else (
+                text + " Do not retry in a loop.")
+        guesses = ("Its main thread is busy, a dialog is open, the window is "
+                   "minimized, or cooking is switched off.")
+        if not said:
+            reason = guesses
+        elif verdict == "cannot_look":
+            reason = f"{guesses} {said}"
+        else:
+            reason = said
         text = (
             f"Error ({name}): TouchDesigner accepted the connection but did not answer "
-            f"in {secs} s. Its main thread is busy, a dialog is open, the window is "
-            "minimized, or cooking is switched off. Do not retry in a loop."
+            f"in {secs} s. {reason} Do not retry in a loop."
         )
-        if script:
-            text += (
-                " The script may still be running or may have finished. Call "
-                "`get_mutation_status` before running it again."
-            )
-        return text
+        return text + _script_note(script, verdict)
     detail = str(exc).strip()
+    if said and _stall_stage(exc) == "lost":
+        lost = f"Error ({name}): the connection to TouchDesigner was lost during the call"
+        lost += f" ({detail})." if detail else "."
+        return f"{lost} {said} Do not retry in a loop." + _script_note(script, verdict)
     return f"Error ({name}): {detail}" if detail else f"Error ({name}): no further detail from the exception."
+
+
+async def _failure_message(exc: BaseException, read_timeout: float = 20.0,
+                           script: bool = False) -> str:
+    """The one place a failed live call is explained. When TouchDesigner refused,
+    timed out or dropped the connection, run the stall check off the event loop
+    (the server keeps serving) and name the reason. A failing check gives the old
+    text."""
+    diagnosis = None
+    stage = _stall_stage(exc)
+    if stage is not None:
+        try:
+            diagnosis = await asyncio.to_thread(td_stall_probe.diagnose, TD_API_URL, stage=stage)
+        except Exception:
+            diagnosis = None
+    return _exception_message(exc, read_timeout=read_timeout, script=script, diagnosis=diagnosis)
 
 
 def _status_message(response: httpx.Response) -> str:
@@ -394,10 +465,8 @@ async def capture_top_output(arguments: dict) -> Sequence[Union[TextContent, Ima
                 ]
             return [TextContent(type="text", text=f"Capture failed: {data.get('error', 'Unknown error')}")]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=60.0))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=60.0))]
 
 
 async def get_top_info(arguments: dict) -> Sequence[TextContent]:
@@ -432,10 +501,8 @@ async def get_top_info(arguments: dict) -> Sequence[TextContent]:
                 return [TextContent(type="text", text=text)]
             return [TextContent(type="text", text=f"Failed to get TOP info: {data.get('error')}")]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
 
 
 async def get_cook_errors(arguments: dict) -> Sequence[TextContent]:
@@ -472,10 +539,8 @@ async def get_cook_errors(arguments: dict) -> Sequence[TextContent]:
                 return [TextContent(type="text", text="\n".join(lines))]
             return [TextContent(type="text", text=f"Failed to get errors: {data.get('error')}")]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
 
 
 async def get_error_summary(arguments: dict) -> Sequence[TextContent]:
@@ -502,10 +567,8 @@ async def get_error_summary(arguments: dict) -> Sequence[TextContent]:
                 return [TextContent(type="text", text="\n".join(lines))]
             return [TextContent(type="text", text=f"Failed to get summary: {data.get('error')}")]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
 
 
 async def capture_network_layout(arguments: dict) -> Sequence[TextContent]:
@@ -541,10 +604,8 @@ async def capture_network_layout(arguments: dict) -> Sequence[TextContent]:
                 return [TextContent(type="text", text="\n".join(lines))]
             return [TextContent(type="text", text=f"Failed to get layout: {data.get('error')}")]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
 
 
 async def get_python_exceptions(arguments: dict) -> Sequence[TextContent]:
@@ -575,10 +636,8 @@ async def get_python_exceptions(arguments: dict) -> Sequence[TextContent]:
                 return [TextContent(type="text", text="\n".join(lines))]
             return [TextContent(type="text", text=f"Failed to get exceptions: {data.get('error')}")]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
 
 
 def _render_op_capture(result: dict) -> Sequence[Union[TextContent, ImageContent]]:
@@ -696,10 +755,8 @@ async def capture_op_viewer(arguments: dict) -> Sequence[Union[TextContent, Imag
                 return _render_op_capture(data2["data"])
             return [TextContent(type="text", text=f"Capture failed: viewer never converged for {arguments['operator_path']}")]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=60.0))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=60.0))]
 
 
 async def get_glsl_status(arguments: dict) -> Sequence[TextContent]:
@@ -768,10 +825,8 @@ async def get_glsl_status(arguments: dict) -> Sequence[TextContent]:
                 return [TextContent(type="text", text="\n".join(lines))]
             return [TextContent(type="text", text=f"Failed to get GLSL status: {data.get('error')}")]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
 
 
 # =============================================================================
@@ -779,9 +834,12 @@ async def get_glsl_status(arguments: dict) -> Sequence[TextContent]:
 # =============================================================================
 
 async def get_td_info(arguments: dict) -> Sequence[TextContent]:
-    """Get TouchDesigner server information."""
+    """Get TouchDesigner server information.
+
+    Waits only 5 s: it is the call a session makes to see whether TouchDesigner
+    answers, so a stall is named (by the stall check) within a few seconds."""
     try:
-        async with TDClient() as client:
+        async with TDClient(read_timeout=5.0) as client:
             response = await client.get("/api/td/server/td")
 
             if response.status_code != 200:
@@ -821,10 +879,8 @@ async def get_td_info(arguments: dict) -> Sequence[TextContent]:
                 return [TextContent(type="text", text=text)]
             return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=5.0))]
 
 
 async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
@@ -864,10 +920,8 @@ async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
                 return [TextContent(type="text", text="\n".join(lines))]
             return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
 
 
 async def get_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
@@ -886,10 +940,8 @@ async def get_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
                 return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
             return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
 
 
 def _node_position(arguments: dict):
@@ -971,10 +1023,8 @@ async def create_td_node(arguments: dict) -> Sequence[TextContent]:
                 return [TextContent(type="text", text=text)]
             return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=60.0))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=60.0))]
 
 
 async def update_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
@@ -1002,10 +1052,8 @@ async def update_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
                 return [TextContent(type="text", text=text)]
             return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
 
 
 async def delete_td_node(arguments: dict) -> Sequence[TextContent]:
@@ -1026,10 +1074,8 @@ async def delete_td_node(arguments: dict) -> Sequence[TextContent]:
                 return [TextContent(type="text", text=text)]
             return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
 
 
 async def execute_python_script(arguments: dict) -> Sequence[TextContent]:
@@ -1057,10 +1103,8 @@ async def execute_python_script(arguments: dict) -> Sequence[TextContent]:
                 return [TextContent(type="text", text=_cut_answer(text))]
             return [TextContent(type="text", text=_cut_answer(f"Failed: {data.get('error')}"))]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=120.0, script=True))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=120.0, script=True))]
 
 
 async def exec_node_method(arguments: dict) -> Sequence[TextContent]:
@@ -1092,10 +1136,8 @@ async def exec_node_method(arguments: dict) -> Sequence[TextContent]:
                 return [TextContent(type="text", text=_cut_answer(text))]
             return [TextContent(type="text", text=_cut_answer(f"Failed: {data.get('error')}"))]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0, script=True))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0, script=True))]
 
 
 async def get_td_node_errors(arguments: dict) -> Sequence[TextContent]:
@@ -1116,10 +1158,8 @@ async def get_td_node_errors(arguments: dict) -> Sequence[TextContent]:
                 return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
             return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
 
 
 async def get_td_classes(arguments: dict) -> Sequence[TextContent]:
@@ -1144,10 +1184,8 @@ async def get_td_classes(arguments: dict) -> Sequence[TextContent]:
                 return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
             return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
 
 
 _CLASS_DETAIL_MODES = ("own", "chain", "full")
@@ -1213,10 +1251,8 @@ async def get_td_class_details(arguments: dict) -> Sequence[TextContent]:
                 return [TextContent(type="text", text=_render_class_details(data["data"], mode, class_name))]
             return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
 
 
 async def get_td_module_help(arguments: dict) -> Sequence[TextContent]:
@@ -1243,10 +1279,8 @@ async def get_td_module_help(arguments: dict) -> Sequence[TextContent]:
                 return [TextContent(type="text", text=data["data"].get("helpText", "No help available"))]
             return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
 
 
 def _render_increment_save(d: dict) -> str:
@@ -1315,10 +1349,8 @@ async def save_td_project(arguments: dict) -> Sequence[TextContent]:
                 return [TextContent(type="text", text=text)]
             return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=60.0))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=60.0))]
 
 
 async def get_mutation_status(arguments: dict) -> Sequence[TextContent]:
@@ -1335,10 +1367,8 @@ async def get_mutation_status(arguments: dict) -> Sequence[TextContent]:
                 return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
             return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
 
-    except httpx.ConnectError:
-        return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
+        return [TextContent(type="text", text=await _failure_message(e, read_timeout=20.0))]
 
 
 # =============================================================================
@@ -1569,7 +1599,7 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_td_info",
-        description="Get TouchDesigner server information (version, OS, MCP API version).",
+        description="Get TouchDesigner server information (version, OS, MCP API version). After a timeout, call it once: it says why TouchDesigner does not answer.",
         inputSchema={
             "type": "object",
             "properties": {},

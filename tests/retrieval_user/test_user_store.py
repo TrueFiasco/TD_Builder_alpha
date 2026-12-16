@@ -550,3 +550,37 @@ def test_a7_failed_ingest_leaves_no_registry_entry_and_the_store_intact(
     ok, reason = stack.reload_user_store(tmp_path / "user_index")
     assert ok, reason
     assert stack._user.count == 3
+
+
+# ---------------------------------------------------------------------------
+# AM9 — orphans and an unreadable registry are loud; orphans are hidden
+# ---------------------------------------------------------------------------
+def test_am9_orphaned_component_is_reported_and_hidden(stack, emb_model, tmp_path,
+                                                       monkeypatch, capfd):
+    _register(monkeypatch, tmp_path,
+              {"keptComp": ("Kept comp for orphan test.", ["CHOP:math"], None),
+               "orphanGlowComp": ("Orphaned glow comp for orphan test.",
+                                  ["CHOP:lfo"], None)}, emb_model)
+    reg_p = tmp_path / "user_components.json"
+    spec = json.loads(reg_p.read_text("utf-8"))
+    del spec["components"]["orphanGlowComp"]          # a torn remove / hand edit
+    reg_p.write_text(json.dumps(spec), encoding="utf-8")
+    capfd.readouterr()
+    ok, reason = stack.reload_user_store(tmp_path / "user_index")
+    assert ok, reason
+    err = capfd.readouterr().err
+    assert "ORPHANED" in err and "orphanGlowComp" in err
+    assert set(stack._user.semantic_hash) == {"keptComp"}
+    res = stack.search("orphanGlowComp orphaned glow comp", 8)
+    assert not _user_hits(res, "orphanGlowComp"), "an unbuildable comp must not be offered"
+
+
+def test_am9_unreadable_registry_is_loud(stack, emb_model, tmp_path, monkeypatch,
+                                         capfd):
+    _register(monkeypatch, tmp_path,
+              {"regComp": ("Comp for unreadable-registry test.", [], None)}, emb_model)
+    (tmp_path / "user_components.json").write_text("{not json", encoding="utf-8")
+    capfd.readouterr()
+    ok, _ = stack.reload_user_store(tmp_path / "user_index")
+    assert ok
+    assert "registry UNREADABLE" in capfd.readouterr().err

@@ -85,6 +85,34 @@ def _semantic_hash_of_entry(entry: dict) -> str:
                                      ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
+def _registry_staleness(hashes: Dict[str, str], reg_p: Path):
+    """(stale, orphaned, error) for the user store's manifest names against the
+    registry at reg_p (AM9 — fails CLOSED):
+      stale    — registered, but edited since ingest (hash differs);
+      orphaned — in the manifest but NOT in the registry: searchable chunks
+                 for a component the builder cannot instantiate;
+      error    — the registry exists but cannot be read; staleness is then
+                 unknown and the caller must say so, never pass in silence.
+    A missing registry means no component is registered: every name orphaned."""
+    if not reg_p.is_file():
+        return [], sorted(hashes), None
+    try:
+        spec = json.loads(reg_p.read_text(encoding="utf-8"))
+        comps = spec.get("components") if isinstance(spec, dict) else None
+        if not isinstance(comps, dict):
+            raise ValueError('missing "components" object')
+    except Exception as e:
+        return [], [], f"{type(e).__name__}: {e}"
+    stale, orphaned = [], []
+    for nm, h in hashes.items():
+        e = comps.get(nm)
+        if not isinstance(e, dict):
+            orphaned.append(nm)
+        elif _semantic_hash_of_entry(e) != h:
+            stale.append(nm)
+    return sorted(stale), sorted(orphaned), None
+
+
 class _UserStore:
     """User-component store state, built complete and published via ONE
     attribute assignment (W5 — GIL-atomic; concurrent anyio-dispatched searches
@@ -416,21 +444,26 @@ class RetrievalStack:
                   if isinstance(k, str)}
         # Staleness check (loud, still serves — stale text beats absent): compare
         # the manifest's semantic_hash against a recompute over the registry.
-        stale = []
-        reg_p = path.parent / "user_components.json"
-        try:
-            comps = (json.loads(reg_p.read_text(encoding="utf-8")) or {}).get(
-                "components") or {}
-            for nm, h in hashes.items():
-                e = comps.get(nm)
-                if isinstance(e, dict) and _semantic_hash_of_entry(e) != h:
-                    stale.append(nm)
-        except Exception:
-            pass
+        stale, orphaned, reg_err = _registry_staleness(
+            hashes, path.parent / "user_components.json")
+        if reg_err:
+            print(f"[retrieval_stack] WARNING: user registry UNREADABLE ({reg_err}) — "
+                  f"staleness of the user store cannot be checked and builds of "
+                  f"user components will fail; fix or remove user_components.json",
+                  file=sys.stderr)
         if stale:
-            print(f"[retrieval_stack] WARNING: user store STALE for {sorted(stale)} — "
+            print(f"[retrieval_stack] WARNING: user store STALE for {stale} — "
                   f"summaries edited since ingest; run register_component "
                   f"(re-commit) or reindex_all", file=sys.stderr)
+        if orphaned:
+            # AM9: chunks for a name the builder cannot instantiate would tell
+            # the assistant to build {"palette": name} and fail — hide them.
+            print(f"[retrieval_stack] WARNING: user store ORPHANED {orphaned} — "
+                  f"in the search store but not in the registry (not buildable); "
+                  f"hidden from search. Re-commit them with register_component, "
+                  f"or remove them (register_user_component.py --remove NAME)",
+                  file=sys.stderr)
+            hashes = {k: v for k, v in hashes.items() if k not in set(orphaned)}
         # Name registry for exact-name direct-injection: normalize with the SAME
         # regex as _route (:316) / the KB resolver (:268), longest-match-first.
         # The KB resolver's len>=5 short-name guard is deliberately DROPPED here
@@ -465,6 +498,8 @@ class RetrievalStack:
             return
 
         def _add(cid, doc, meta, dscore):
+            if (meta or {}).get("name") not in u.semantic_hash:
+                return       # AM9: orphaned / unregistered — not buildable
             c = pool.get(cid)
             if c is None:
                 pool[cid] = {"id": cid, "content": doc, "metadata": meta or {},

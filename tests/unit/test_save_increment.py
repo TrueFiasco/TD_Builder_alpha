@@ -213,7 +213,7 @@ def test_checkpoint_stays_the_default_and_never_calls_project_save(setup, monkey
 
 def test_warnings_name_cooking_off_big_storage_and_the_webserver(setup):
     ops = [
-        _Op("/project1/SENSE", comp=True, cooking=False),
+        _Op("/project1/inputs", comp=True, cooking=False),
         _Op("/project1/ok", comp=True),
         _Op("/project1/bench", storage={"frames": b"x" * (3 * 1024 * 1024)}),
         _Op("/project1/small", storage={"a": 1}),
@@ -222,7 +222,7 @@ def test_warnings_name_cooking_off_big_storage_and_the_webserver(setup):
     r = svc.save_project(mode="increment")
     assert r["success"] is True and proj.calls
     text = " ".join(r["data"]["warnings"])
-    assert "/project1/SENSE" in text and "cooking" in text.lower()
+    assert "/project1/inputs" in text and "cooking" in text.lower()
     assert "/project1/ok" not in text
     assert "/project1/bench" in text and "storage" in text.lower()
     assert "/mcp_webserver_base" in text
@@ -353,7 +353,7 @@ _INC = {
     "saved": True, "mode": "increment", "captured": "in_memory",
     "asked_path": "C:/p/show.8.toe", "path": "C:/p/show.9.toe", "landed_as_asked": False,
     "previous_path": "C:/p/show.7.toe", "rebound": True, "unnumbered_rewritten": True,
-    "warnings": ["COMP /project1/SENSE has cooking switched off."], "checks_complete": True,
+    "warnings": ["COMP /project1/inputs has cooking switched off."], "checks_complete": True,
     "mutation_seq": 3, "message": "m",
 }
 
@@ -362,7 +362,7 @@ def test_client_sends_the_mode_and_reports_the_file_written(monkeypatch):
     text, sent = _save(monkeypatch, {"mode": "increment"}, _INC)
     assert sent == [{"mode": "increment"}]
     assert "show.9.toe" in text and "show.8.toe" in text
-    assert "/project1/SENSE" in text
+    assert "/project1/inputs" in text
     assert "now" in text.lower()  # the open project moved
 
 

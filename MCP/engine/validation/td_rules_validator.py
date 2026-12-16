@@ -103,6 +103,14 @@ class TDRulesValidator:
                 suggestion=None,
             ))
 
+        # Operators wired below the inputs they need (core/wires.py, from the numbers
+        # TouchDesigner reports): work in progress, so a warning, never an error.
+        if isinstance(network_json, TDNetwork):
+            for note in getattr(network_json, "input_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="INPUTS_NOT_ALL_WIRED", stage="td_rules", severity="warning",
+                    message=note, location="connections", suggestion=None))
+
         status = "PASS" if len(errors) == 0 else "FAIL"
 
         return StageReport(

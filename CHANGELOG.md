@@ -18,6 +18,14 @@
   expert prompts match.
 
 ### Fixed
+- **A wire to an input an operator does not have is refused.** A second wire into a
+  Level TOP or a fourth into a GLSL TOP validated and built with SUCCESS, and
+  TouchDesigner dropped or misplaced it on open. The input counts of all 650
+  operators, read from TouchDesigner 2025.33070 (`scripts/capture_op_inputs.py`),
+  ship in `MCP/engine/core/op_inputs.json`; builder and `td_validate` refuse such a
+  wire with the same words, numbered or placed in order. A wire that only repeats a
+  reference the operator's parameters make, and a conversion operator's first wire,
+  are accepted. Too few wires is a `td_validate` warning; unknown types are not judged.
 - **A wire's input number decides the input.** The builder ignored `to_input`: two
   numbered wires into a Composite TOP were built swapped and a lone wire to input 1
   landed on input 0, with SUCCESS; `{source, target}` wires were not written at all

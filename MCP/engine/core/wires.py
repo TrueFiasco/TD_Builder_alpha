@@ -25,9 +25,16 @@ Accepted spellings (anything else in a wire is refused, never dropped):
 
 Numbers decide the input. Wires without a number fill the free inputs in the order they
 are given, lowest first, so a design without numbers builds exactly as before; two wires
-on one input are refused. How many inputs an ordinary operator type takes is not known
-offline (the knowledge base and the census carry no input counts), so such a number is
-not judged; a component's In ops are known, so a number past them is refused.
+on one input are refused. A component's In ops are known, so a number past them is
+refused. How many inputs an ordinary operator type takes comes from TouchDesigner's own
+class registry (core/input_limits.py, asked through the caller's ``input_limits``): a wire
+to an input past the last one is refused, numbered or placed in order; an operator type
+the caller cannot resolve is not judged. Two wires past the last input are not refused,
+because TouchDesigner dropping them changes nothing: a wire from an operator the target's
+parameters already name (a Render TOP wired from the ``geometry`` it names), and a
+conversion operator's first wire, which the builder turns into its source parameter.
+Fewer wires than an operator needs is work in progress, never refused: it is reported
+only to a caller that asks for ``notes`` (td_validate, as a warning).
 """
 from __future__ import annotations
 
@@ -277,6 +284,49 @@ def component_input(comp: str, tox: str, in_names: List[str], index_authority: b
     return name, None
 
 
+def input_problem(target: str, optype: str, max_inputs: int, slot: int, w: dict,
+                  more: int = 0, reference: Optional[str] = None) -> str:
+    """A wire to an input an ordinary operator does not have."""
+    from_core = "takes no inputs" if max_inputs == 0 else (
+        f"has {max_inputs} input" + ("" if max_inputs == 1 else "s")
+        + f", numbered from 0 (input {max_inputs - 1} is the last)")
+    if reference and max_inputs == 0:
+        from_core += (f" (its first wire only sets its \"{reference}\" parameter, so it "
+                      f"takes one wire, as input 0)")
+    how = (f"asks for input {slot}" if w.get("input") is not None
+           else f"is wire {slot + 1} into it (wires without a number take the free inputs "
+                f"in order), so it would take input {slot}")
+    others = f" ({more} more wire(s) past the last input)" if more else ""
+    return (f"Connection {w['label']} {how} of '{target}' ({optype}), which {from_core}; "
+            f"that is an input it does not have{others}. TouchDesigner drops or misplaces "
+            f"such a wire when the file opens. Remove the wire, or wire it into an "
+            f"operator that takes more inputs.")
+
+
+_NAME_TOKEN = re.compile(r"[A-Za-z_][\w./]*")
+
+
+def parameter_names(node: dict) -> set:
+    """Every operator name a node's parameter values mention (plain values, expressions,
+    ``op('...')`` paths, space-separated lists), by its last path segment."""
+    params = node.get("parameters") or node.get("params") or {}
+    texts = []
+    for v in (params.values() if isinstance(params, dict) else []):
+        if isinstance(v, dict):
+            texts.extend(x for k, x in v.items() if k in ("value", "expr", "expression"))
+        else:
+            texts.append(v)
+    return {t.rstrip("/").split("/")[-1] for x in texts if isinstance(x, str)
+            for t in _NAME_TOKEN.findall(x)}
+
+
+def input_note(target: str, optype: str, min_inputs: int, wired: int) -> str:
+    """An ordinary operator with fewer wires than it needs: work in progress, a hint."""
+    return (f"'{target}' ({optype}) has {wired} of the {min_inputs} input wire(s) it needs; "
+            f"TouchDesigner shows it with an error until it is wired. Fine while the "
+            f"network is being built.")
+
+
 def natural_key(name) -> list:
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", str(name))]
 
@@ -331,14 +381,36 @@ def scope_parts(node: dict):
 
 
 def design_wire_problems(design: dict,
-                         component_inputs: Optional[Callable[[dict], Any]] = None) -> List[str]:
+                         component_inputs: Optional[Callable[[dict], Any]] = None,
+                         input_limits: Optional[Callable[[dict, Optional[str]], Any]] = None,
+                         notes: Optional[List[str]] = None) -> List[str]:
     """Every wire problem in a builder design, at any depth: wires that cannot be read,
-    two wires on one input, an input number a component does not have.
+    two wires on one input, an input number a component does not have, an input an
+    ordinary operator does not have.
     ``component_inputs(node)`` -> (In op names in connector order, index authority, tox)
-    for a palette / external_tox node, or None when its In ops are not known here."""
+    for a palette / external_tox node, or None when its In ops are not known here.
+    ``input_limits(node, scope name)`` -> (OPType, minimum, maximum inputs, reference) of
+    an ordinary operator, or None when its type is not known (never judged then);
+    reference names the parameter a conversion operator's first wire sets (that operator
+    then takes one wire though TouchDesigner gives it no input), else None.
+    ``notes``, when given, receives one hint per operator with fewer wires than it needs."""
     problems: List[str] = []
     if not isinstance(design, dict):
         return problems
+    uncounted: set = set()  # names a wire reaches that no input count below includes
+    short: List[Tuple[str, str]] = []  # (name, hint) of operators wired below their minimum
+
+    def limits_of(node, scope_name):
+        if input_limits is None or not isinstance(node, dict) or node.get("palette") \
+                or node.get("external_tox") or node.get("externaltox"):
+            return None
+        try:
+            got = input_limits(node, scope_name)
+        except Exception:  # noqa: BLE001 - a type that cannot be resolved is not judged
+            return None
+        if not got or len(got) != 4 or str(got[0]).endswith("COMP"):
+            return None
+        return got
 
     def walk(scope_label, scope_name, ops, conns, nested, top, carried):
         ops = [o for o in ops if isinstance(o, dict)] if isinstance(ops, list) else []
@@ -377,6 +449,7 @@ def design_wire_problems(design: dict,
             s = [p for p in w["from"].split("/") if p]
             d = [p for p in w["to"].split("/") if p]
             if not s or not d or s[0] == "..":
+                uncounted.update(d)
                 continue
             for parts in (s, d):
                 if len(parts) > 1 and parts[0] == root and root not in nodes:
@@ -388,6 +461,7 @@ def design_wire_problems(design: dict,
                 continue
             node = nodes.get(d[0])
             if node is None:
+                uncounted.update(d)
                 continue  # an unknown name: the build and the reference stage say so
             n = w["input"]
             if d[0] in inside or node.get("palette") or node.get("external_tox") \
@@ -412,10 +486,12 @@ def design_wire_problems(design: dict,
                     claims.setdefault((d[0], named), {}).setdefault(w["from"], w)
                 continue
             if len(d) > 2:
+                uncounted.update(d)
                 continue
             if len(d) == 2:
                 is_in, sn, problem = in_suffix(d[1])
                 if not is_in:
+                    uncounted.update(d)
                     continue
                 if problem:
                     problems.append(f"Connection {w['label']}: {problem}")
@@ -428,9 +504,37 @@ def design_wire_problems(design: dict,
             groups.setdefault(d[0], []).append(w)
         for target, ws in groups.items():
             shown = target if top else f"{scope_label}/{target}"
-            _, problem = place(shown, ws)
+            placed, problem = place(shown, ws)
             if problem:
                 problems.append(problem)
+                continue
+            lim = limits_of(nodes.get(target), scope_name)
+            if lim is None:
+                continue
+            # A wire that repeats a reference the operator's parameters already make
+            # (a Render TOP's "geometry", a CHOP to POP's "chop") changes nothing when
+            # TouchDesigner drops it, so it is not refused.
+            most = max(lim[2], 1) if lim[3] else lim[2]
+            over = [(slot, w) for slot, w in placed if slot >= most]
+            if over:
+                named = parameter_names(nodes.get(target))
+                over = [(slot, w) for slot, w in over
+                        if w["from"].rstrip("/").split("/")[-1] not in named]
+            if over:
+                problems.append(input_problem(shown, lim[0], lim[2], over[0][0], over[0][1],
+                                              len(over) - 1, lim[3]))
+        if notes is not None:
+            for o in ops:
+                name = o.get("name")
+                flags = o.get("flags") if isinstance(o.get("flags"), dict) else {}
+                if (not isinstance(name, str) or name in inside or o.get("parent")
+                        or nodes.get(name) is not o or flags.get("lock")):
+                    continue  # a locked operator keeps its content without a wire
+                lim = limits_of(o, scope_name)
+                wired = len(groups.get(name, []))
+                if lim is not None and wired < lim[1]:
+                    shown = name if top else f"{scope_label}/{name}"
+                    short.append((name, input_note(shown, lim[0], lim[1], wired)))
         for (comp, in_op), by_src in claims.items():
             if len(by_src) > 1:
                 shown = comp if top else f"{scope_label}/{comp}"
@@ -445,4 +549,6 @@ def design_wire_problems(design: dict,
 
     walk(None, None, design.get("operators") or [], design.get("connections") or [],
          design.get("containers") or [], True, [])
+    if notes is not None:
+        notes.extend(hint for name, hint in short if name not in uncounted)
     return problems

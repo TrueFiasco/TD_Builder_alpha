@@ -310,6 +310,7 @@ class RetrievalStack:
         # with no user store configured the search path is byte-identical to today.
         self._user: Optional[_UserStore] = None
         self._user_query_error: Optional[str] = None  # AM11: last search's user-store failure
+        self._user_warned: set = set()                # AM11: causes already on stderr
         self._user_store_path: Optional[Path] = Path(user_store) if user_store else None
 
         self._load_bm25()
@@ -416,6 +417,7 @@ class RetrievalStack:
         semantic-hash/name registry, count) is built locally and published via a
         single assignment to self._user; live attributes are never mutated in
         place (MCP dispatches requests as concurrent anyio tasks)."""
+        self._user_warned = set()                   # AM11: report anew
         if user_store is not None:
             self._user_store_path = Path(user_store)
         path = self._user_store_path
@@ -598,8 +600,7 @@ class RetrievalStack:
             answered += 1
         except Exception as e:
             failures.append(f"dense pre-select failed ({e})")
-            print(f"[retrieval_stack] WARNING: user dense pre-select failed ({e})",
-                  file=sys.stderr)
+            self._warn_user_once(f"user dense pre-select failed ({e})")
 
         nq = re.sub(r"[^a-z0-9]", "", query.lower())
         for nk, name in u.norm_names:
@@ -614,11 +615,21 @@ class RetrievalStack:
                     answered += 1
                 except Exception as e:
                     failures.append(f"exact-name injection failed ({e})")
-                    print(f"[retrieval_stack] WARNING: user exact-name injection "
-                          f"failed ({e})", file=sys.stderr)
+                    self._warn_user_once(f"user exact-name injection failed ({e})")
                 break
         if failures and not answered:
             self._user_query_error = "; ".join(failures)
+
+    def _warn_user_once(self, cause: str) -> None:
+        """AM11: one stderr line per distinct user-store failure, not one per
+        search (the failure itself is reported on every answer through
+        user_store_error). A reload of the store clears the record."""
+        warned = self.__dict__.setdefault("_user_warned", set())
+        if cause in warned:
+            return
+        warned.add(cause)
+        print(f"[retrieval_stack] WARNING: {cause}; further identical failures "
+              f"are not repeated here", file=sys.stderr)
 
     # -- channels ------------------------------------------------------------
     def _dense(self, query: str, k: int) -> List[dict]:

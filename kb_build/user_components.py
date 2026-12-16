@@ -1008,15 +1008,103 @@ def _containment_check(kind: str, value: str) -> None:
             f"{kind} '{value}' must be a bare name (no path separators or '..')")
 
 
+def _file_component_name(tox) -> str:
+    """A6: the name a spec without 'name' gets — the file name minus only its
+    trailing '.tox' / '.tox.dir' (particle.v2.tox -> 'particle.v2'; the CLI's
+    Path.stem rule). The old cut at the FIRST dot gave particle.v2.tox and
+    particle.v3.tox the same name, so the second replaced the first."""
+    n = Path(str(tox)).name
+    for suf in (".tox.dir", ".tox", ".dir"):
+        if n.lower().endswith(suf) and len(n) > len(suf):
+            return n[:-len(suf)]
+    return n
+
+
+def _load_location(source: Optional[str], tox_path) -> str:
+    """Where a registry entry loads its .tox from, comparable across entries:
+    a palette-relative path is resolved against the palette root, an absolute
+    project path is resolved, and case/separators are normalized."""
+    p = str(tox_path or "").replace("\\", "/")
+    try:
+        if source == "user":
+            p = str((user_palette_dir() / p).resolve())
+        elif (source or "project") == "project" and (
+                Path(p).is_absolute() or (len(p) > 1 and p[1] == ":")):
+            p = str(Path(p).resolve())
+    except (OSError, ValueError):
+        pass
+    return os.path.normcase(p.replace("\\", "/"))
+
+
+def _same_component_file(entry, source: Optional[str], tox_path) -> bool:
+    """True when a registered entry loads from the same file as (source, tox_path)."""
+    if not isinstance(entry, dict):
+        return False
+    return (_load_location(entry.get("source") or "derivative", entry.get("tox_path"))
+            == _load_location(source, tox_path))
+
+
+def _spec_names(specs: List[dict], registered: dict, save_to_palette: bool = False
+                ) -> List[Tuple[Optional[str], Optional[str]]]:
+    """(name, note) per spec. A given 'name' is used as is. Otherwise the name
+    comes from the file name (_file_component_name) — except that a file
+    registered before this rule under its first-dot name (a project
+    registration of the SAME file) keeps that name, so re-registering it stays
+    an update. The note tells the caller which name was used and why."""
+    out: List[Tuple[Optional[str], Optional[str]]] = []
+    for spec in specs:
+        tox = spec.get("tox_path")
+        if spec.get("name") or not tox:
+            out.append((spec.get("name") or None, None))
+            continue
+        name = _file_component_name(tox)
+        legacy = Path(str(tox)).name.split(".")[0]
+        note = (f"named '{name}' after its file (no 'name' given); build it with "
+                f"{{\"palette\": \"{name}\"}}")
+        if legacy and legacy != name and legacy in registered:
+            try:
+                here = spec.get("registry_tox_path") or str(Path(tox).resolve())
+            except OSError:
+                here = str(tox)
+            if not save_to_palette and _same_component_file(
+                    registered[legacy], spec.get("source") or "project", here):
+                name = legacy
+                note = (f"kept the name '{legacy}' this file is already registered "
+                        f"under; build it with {{\"palette\": \"{legacy}\"}}")
+            else:
+                note += (f". The registered component '{legacy}' (names used to "
+                         f"stop at the first dot) is another file and is unchanged")
+        out.append((name, note))
+    return out
+
+
 def prepare_specs(specs: List[dict]) -> List[dict]:
     """prepare=true: parse only. Returns per-spec skeleton summaries for the
     session assistant to author summary / use_cases / per-parameter descriptions."""
     shipped = shipped_component_names()
+    try:
+        registered = load_registry()["components"]
+    except UserComponentError:
+        registered = {}
     out = []
-    for spec in specs:
+    for spec, (name, name_note) in zip(specs, _spec_names(specs, registered)):
         tox = spec.get("tox_path")
-        name = spec.get("name") or (Path(tox).name.split(".")[0] if tox else None)
         item: dict = {"name": name, "tox_path": tox}
+        if name and tox and name in registered:
+            try:
+                here = spec.get("registry_tox_path") or str(Path(tox).resolve())
+            except OSError:
+                here = str(tox)
+            if not (_same_component_file(registered[name],
+                                         spec.get("source") or "project", here)
+                    or _same_component_file(registered[name], "project",
+                                            str(Path(tox).resolve()))):
+                name_note = (f"'{name}' is already registered from another file "
+                             f"({registered[name].get('tox_path')}); the commit will "
+                             f"refuse this spec unless you give it its own 'name' "
+                             f"or pass overwrite=true to replace that component")
+        if name_note:
+            item["name_note"] = name_note
         try:
             if not tox:
                 raise UserComponentError("bad_spec", "spec is missing 'tox_path'")
@@ -1220,16 +1308,17 @@ def commit_specs(specs: List[dict], *, save_to_palette: bool = False,
     # (result, name, entry, rows, palette_copy)
     staged: List[Tuple[dict, str, dict, List[dict], Optional[Tuple[Path, Path]]]] = []
 
-    names = [spec.get("name") or (Path(spec["tox_path"]).name.split(".")[0]
-                                  if spec.get("tox_path") else None)
-             for spec in specs]
-    registered = set(load_registry()["components"])
-    collisions = _name_collisions(names, registered)
+    registered = load_registry()["components"]
+    named = _spec_names(specs, registered, save_to_palette)
+    names = [n for n, _note in named]
+    collisions = _name_collisions(names, set(registered))
 
     for idx, spec in enumerate(specs):
         tox = spec.get("tox_path")
         name = names[idx]
         res: dict = {"name": name, "ok": False}
+        if named[idx][1]:
+            res["name_note"] = named[idx][1]
         results.append(res)
         try:
             if not tox:
@@ -1276,6 +1365,21 @@ def commit_specs(specs: List[dict], *, save_to_palette: bool = False,
             # G6 fail-fast (mirrors the old CLI): reject a bad source/tox_path
             # combination BEFORE the expensive toeexpand parse.
             relative_path_guard(source, emitted)
+            # A6: a name already registered from ANOTHER file is never replaced
+            # silently; the same file again is an update (replaced_registry_entry).
+            prev = registered.get(name)
+            if prev is not None and not (
+                    _same_component_file(prev, source, emitted)
+                    or _same_component_file(prev, "project", str(src_file.resolve()))):
+                if not overwrite:
+                    raise UserComponentError(
+                        "name_taken",
+                        f"'{name}' is already registered from another file "
+                        f"({prev.get('tox_path') if isinstance(prev, dict) else prev}); "
+                        f"nothing was changed. Give this spec its own 'name', or pass "
+                        f"overwrite=true to replace the registered component")
+                res["replaced_component_file"] = (prev.get("tox_path")
+                                                  if isinstance(prev, dict) else None)
 
             skeleton = parse_component(src_file)
             entry, warnings = build_entry(
@@ -1294,6 +1398,7 @@ def commit_specs(specs: List[dict], *, save_to_palette: bool = False,
             })
         except Exception as e:              # AM6: never sink the other specs
             res.pop("replaced", None)
+            res.pop("replaced_component_file", None)
             res["error"] = _spec_error(e)
 
     if not staged:
@@ -1323,6 +1428,7 @@ def commit_specs(specs: List[dict], *, save_to_palette: bool = False,
                 res["replaced_registry_entry"] = replaced
             except _CommitFailed as cf:
                 res.pop("replaced", None)
+                res.pop("replaced_component_file", None)
                 err = _spec_error(cf.cause)
                 res["error"] = {
                     "kind": "ingest_failed",
@@ -1337,5 +1443,6 @@ def commit_specs(specs: List[dict], *, save_to_palette: bool = False,
                 }
             except Exception as e:          # claim-check refusal etc.
                 res.pop("replaced", None)
+                res.pop("replaced_component_file", None)
                 res["error"] = _spec_error(e)
     return results

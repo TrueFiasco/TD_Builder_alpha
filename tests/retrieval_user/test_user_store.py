@@ -515,10 +515,13 @@ def test_existing_store_entries_are_replaced_in_place(stack, emb_model, tmp_path
     _register(monkeypatch, tmp_path,
               {"pulseglow": ("Old summary written by the earlier path.",
                              ["CHOP:math"], None)}, emb_model)
+    # _register records a made-up file path; the fixture .tox is another file,
+    # so replacing that registration must be asked for (A6: overwrite=true).
     res = uc.commit_specs([{"tox_path": PULSEGLOW, "name": "pulseglow",
                             "summary": "LFO pulse generator, re-committed."}],
-                          model=emb_model)
+                          overwrite=True, model=emb_model)
     assert res[0]["ok"] is True and res[0]["replaced_registry_entry"] is True
+    assert res[0]["replaced_component_file"] == "C:/proj/pulseglow.tox"
     ok, reason = stack.reload_user_store(tmp_path / "user_index")
     assert ok, reason
     assert stack._user.count == 3

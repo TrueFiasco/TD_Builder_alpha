@@ -193,11 +193,11 @@ def test_a6_slug_twin_of_a_registered_name_is_refused(env):
 
 
 def test_a6_names_that_collide_inside_one_batch_are_all_refused(env):
-    """particle.v2.tox and particle.v3.tox both derive the name 'particle'; the
-    old code let the second silently replace the first. Both are refused (which
-    one was meant is not knowable); a distinct third spec still commits."""
-    res = uc.commit_specs([_spec(env, "particle.v2.tox"),
-                           _spec(env, "particle.v3.tox"),
+    """Two specs that name the same component in one call: which one was meant
+    is not knowable, so neither is committed; a distinct third spec still
+    commits."""
+    res = uc.commit_specs([_spec(env, "a.tox", name="particle"),
+                           _spec(env, "b.tox", name="particle"),
                            _spec(env, "glow.tox")], model=FakeModel())
     assert [r["ok"] for r in res] == [False, False, True]
     for r in res[:2]:
@@ -205,6 +205,76 @@ def test_a6_names_that_collide_inside_one_batch_are_all_refused(env):
         assert "name" in r["error"]["message"]
     assert set(_registry(env)) == {"glow"}
     assert _names_in_store(env) == ["glow"]
+
+
+def test_a6_dotted_file_names_are_distinct_components(env):
+    """particle.v2.tox and particle.v3.tox used to both derive 'particle', so
+    the later call replaced the earlier one with ok:true. The name is now the
+    file name minus '.tox', and the answer says which name was used."""
+    r2 = uc.commit_specs([_spec(env, "particle.v2.tox")], model=FakeModel())
+    r3 = uc.commit_specs([_spec(env, "particle.v3.tox")], model=FakeModel())
+    assert (r2[0]["ok"], r3[0]["ok"]) == (True, True)
+    assert (r2[0]["name"], r3[0]["name"]) == ("particle.v2", "particle.v3")
+    assert r3[0]["replaced_registry_entry"] is False
+    assert '{"palette": "particle.v3"}' in r3[0]["name_note"]
+    assert set(_registry(env)) == {"particle.v2", "particle.v3"}
+    assert _names_in_store(env) == ["particle.v2", "particle.v3"]
+
+
+def test_a6_file_name_minus_tox_suffix_only():
+    assert uc._file_component_name("x/particle.v2.tox") == "particle.v2"
+    assert uc._file_component_name("x/pulseglow.tox.dir") == "pulseglow"
+    assert uc._file_component_name("glow.TOX") == "glow"
+
+
+def test_a6_same_name_from_another_file_is_refused_unless_overwrite(env):
+    a = env.tmp / "a"
+    b = env.tmp / "b"
+    a.mkdir()
+    b.mkdir()
+    for d in (a, b):
+        (d / "glow.tox").write_text("stub", encoding="utf-8")
+    uc.commit_specs([{"tox_path": str(a / "glow.tox"), "summary": "first"}],
+                    model=FakeModel())
+    before = _snapshot(env)
+    res = uc.commit_specs([{"tox_path": str(b / "glow.tox"), "summary": "second"}],
+                          model=FakeModel())
+    assert res[0]["ok"] is False and res[0]["error"]["kind"] == "name_taken"
+    assert "nothing was changed" in res[0]["error"]["message"]
+    assert "overwrite=true" in res[0]["error"]["message"]
+    assert _snapshot(env) == before
+    res = uc.commit_specs([{"tox_path": str(b / "glow.tox"), "summary": "second"}],
+                          overwrite=True, model=FakeModel())
+    assert res[0]["ok"] is True and res[0]["replaced_registry_entry"] is True
+    assert "/a/glow.tox" in res[0]["replaced_component_file"].replace("\\", "/")
+    assert _registry(env)["glow"]["tox_path"].endswith("/b/glow.tox")
+
+
+def test_a6_prepare_warns_that_the_name_belongs_to_another_file(env):
+    a = env.tmp / "a"
+    a.mkdir()
+    (a / "glow.tox").write_text("stub", encoding="utf-8")
+    uc.commit_specs([{"tox_path": str(a / "glow.tox"), "summary": "s"}],
+                    model=FakeModel())
+    out = uc.prepare_specs([{"tox_path": _tox(env, "glow.tox")}])
+    assert "already registered from another file" in out[0]["name_note"]
+
+
+def test_a6_a_file_registered_under_its_old_first_dot_name_keeps_it(env):
+    """Existing registrations keep working: a file the old rule registered as
+    'particle' is updated in place under that name, not duplicated."""
+    spec = _spec(env, "particle.v2.tox", summary="old")
+    uc.commit_specs([dict(spec, name="particle")], model=FakeModel())
+    res = uc.commit_specs([dict(spec, summary="new")], model=FakeModel())
+    assert res[0]["ok"] is True and res[0]["name"] == "particle"
+    assert res[0]["replaced_registry_entry"] is True
+    assert "kept the name 'particle'" in res[0]["name_note"]
+    assert set(_registry(env)) == {"particle"}
+    # another dotted file next to it is a different component, not an update
+    res = uc.commit_specs([_spec(env, "particle.v3.tox")], model=FakeModel())
+    assert res[0]["name"] == "particle.v3"
+    assert "is another file and is unchanged" in res[0]["name_note"]
+    assert set(_registry(env)) == {"particle", "particle.v3"}
 
 
 def test_a6_case_variants_inside_one_batch_are_refused(env):

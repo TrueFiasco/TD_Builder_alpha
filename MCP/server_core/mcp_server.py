@@ -2112,7 +2112,9 @@ async def list_tools() -> list[Tool]:
                     "specs": {
                         "type": "array",
                         "description": (
-                            "1..N component specs: {tox_path (required), name?, "
+                            "1..N component specs: {tox_path (required), name? "
+                            "(default: the file name without '.tox'; each result "
+                            "names the one used), "
                             "source? ('project' default), category?, summary? "
                             "(required at commit), use_cases?: [str], "
                             "parameter_descriptions?: {parName: one-liner}}."
@@ -2141,7 +2143,7 @@ async def list_tools() -> list[Tool]:
                     "overwrite": {
                         "type": "boolean",
                         "default": False,
-                        "description": "Allow save_to_palette to replace an existing .tox (reported as 'replaced')."
+                        "description": "Allow save_to_palette to replace an existing .tox (reported as 'replaced'), and allow a name already registered from a different file to be replaced (reported as 'replaced_component_file')."
                     },
                     "confirm_shadow": {
                         "type": "boolean",

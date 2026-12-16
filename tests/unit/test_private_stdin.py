@@ -13,6 +13,8 @@ from __future__ import annotations
 import asyncio
 import subprocess
 import sys
+import threading
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,17 +37,38 @@ sys.path.insert(0, sys.argv[1])
 import stdio_input
 source = stdio_input.take_stdin() if sys.argv[2] == "private" else sys.stdin
 threading.Thread(target=source.readline, daemon=True).start()
-time.sleep(0.5)
 answered = threading.Event()
 def ask():
-    try:
-        os.lseek(0, 0, os.SEEK_CUR)
-    except OSError:
-        pass
+    for _ in range(20):  # over two seconds, so the reader is surely waiting by then
+        try:
+            os.lseek(0, 0, os.SEEK_CUR)
+        except OSError:
+            pass
+        time.sleep(0.1)
     answered.set()
 threading.Thread(target=ask, daemon=True).start()
-print("free" if answered.wait(3) else "blocked", flush=True)
+print("free" if answered.wait(8) else "blocked", flush=True)
 os._exit(0)
+"""
+
+# Starts programs of its own, as the server does for toeexpand. Results go to a file:
+# pythonw.exe has no standard output. argv: server_core, result file.
+_PARENT_CHILD = r"""
+import subprocess, sys, threading
+sys.path.insert(0, sys.argv[1])
+import stdio_input
+source = stdio_input.take_stdin()
+threading.Thread(target=source.readline, daemon=True).start()
+said = []
+for _ in range(4):
+    try:
+        done = subprocess.run([sys.argv[3], "-c", "import sys; print(len(sys.stdin.read()))"],
+                              capture_output=True, text=True, timeout=20)
+        said.append(done.stdout.strip() or done.stderr[-200:])
+    except Exception as exc:
+        said.append(repr(exc))
+with open(sys.argv[2], "w") as f:
+    f.write(",".join(said))
 """
 
 _ECHO_CHILD = r"""
@@ -63,9 +86,12 @@ def _ask_while_waiting(mode: str) -> str:
     """Run the waiting child with a pipe that stays open and silent."""
     proc = subprocess.Popen([sys.executable, "-c", _WAITING_CHILD, str(SERVER_CORE), mode],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    stuck = threading.Timer(60, proc.kill)
+    stuck.start()
     try:
         return proc.stdout.readline().strip()
     finally:
+        stuck.cancel()
         proc.stdin.close()
         proc.stdout.close()
         try:
@@ -92,6 +118,34 @@ def test_every_message_still_arrives_and_others_see_empty_input():
                           input="one\ncafé\n".encode("utf-8"), stdout=subprocess.PIPE, timeout=30)
     assert proc.stdout.replace(b"\r\n", b"\n") == \
         "got one\ngot café\nleft for others: 0".encode("utf-8")
+
+
+@windows_only
+def test_a_bad_byte_spoils_one_message_not_the_connection():
+    proc = subprocess.run([sys.executable, "-c", _ECHO_CHILD, str(SERVER_CORE)],
+                          input=b"bad \xff\ngood\n", stdout=subprocess.PIPE, timeout=30)
+    assert proc.stdout.replace(b"\r\n", b"\n") == \
+        "got bad \ufffd\ngot good\nleft for others: 0".encode("utf-8")
+
+
+@windows_only
+@pytest.mark.parametrize("program", ["python.exe", "pythonw.exe"])
+def test_child_programs_get_an_empty_input(tmp_path, program):
+    exe = Path(sys.executable).with_name(program)
+    if not exe.exists():
+        pytest.skip(f"no {program} here")
+    result = tmp_path / "said.txt"
+    proc = subprocess.Popen([str(exe), "-c", _PARENT_CHILD, str(SERVER_CORE), str(result),
+                             str(Path(sys.executable))], stdin=subprocess.PIPE)
+    try:
+        for _ in range(600):
+            if result.exists() and result.read_text():
+                break
+            time.sleep(0.1)
+    finally:
+        proc.stdin.close()
+        proc.wait(20)
+    assert result.read_text() == "0,0,0,0"
 
 
 def _fake_os(**calls):
@@ -134,7 +188,9 @@ def test_the_server_reads_from_what_take_stdin_gives(monkeypatch, taken):
     real_stdout = sys.stdout
     monkeypatch.setattr(srv, "take_stdin", lambda: source)
     monkeypatch.setattr(srv, "stdio_server", fake_stdio_server)
-    monkeypatch.setattr(srv, "_ensure_kb", lambda: None)
+    # No warm-up thread: it would outlive this test and load the real KB under later ones.
+    monkeypatch.setattr(srv, "threading", SimpleNamespace(
+        Thread=lambda **_k: SimpleNamespace(start=lambda: None)))
     monkeypatch.setattr(srv.app, "run", fake_run)
     try:
         asyncio.run(srv.main())

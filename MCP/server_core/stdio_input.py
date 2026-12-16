@@ -18,6 +18,20 @@ import sys
 from typing import Optional, TextIO
 
 
+def _tell_windows() -> None:
+    """Point the process's standard input, which child programs inherit, at fd 0.
+
+    python.exe does this itself on dup2; pythonw.exe does not, and would leave
+    children a closed handle ("The handle is invalid").
+    """
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+    set_std_handle = ctypes.WinDLL("kernel32").SetStdHandle
+    set_std_handle.argtypes = [wintypes.DWORD, wintypes.HANDLE]
+    set_std_handle(0xFFFFFFF6, msvcrt.get_osfhandle(0))  # STD_INPUT_HANDLE (-10)
+
+
 def take_stdin() -> Optional[TextIO]:
     """Return the client's input as UTF-8 text, or None to keep the default.
 
@@ -34,10 +48,13 @@ def take_stdin() -> Optional[TextIO]:
     try:
         empty = os.open(os.devnull, os.O_RDONLY)
         try:
-            os.dup2(empty, 0)  # also what child programs inherit from now on
+            os.dup2(empty, 0)
         finally:
             os.close(empty)
     except OSError:
         os.close(private)
         return None
-    return io.TextIOWrapper(os.fdopen(private, "rb"), encoding="utf-8")
+    _tell_windows()
+    # errors="replace" as in current mcp releases: one bad byte spoils one message,
+    # not the connection.
+    return io.TextIOWrapper(os.fdopen(private, "rb"), encoding="utf-8", errors="replace")

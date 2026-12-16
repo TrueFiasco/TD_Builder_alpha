@@ -3,6 +3,18 @@
 ## Unreleased
 
 ### Fixed
+- **The knowledge base keeps loading while the client is quiet** (Windows). The
+  server's waiting read on standard input held the client's pipe, so the
+  background load stopped at `import numpy` until the client sent its next
+  message, and moved on only a little with each one: a session that asked rarely
+  could get "still loading" for many minutes. The protocol now reads from a
+  private handle (`MCP/server_core/stdio_input.py`); the rest of the process and
+  the programs it starts see an empty input.
+- **Semantic search is about twice as fast.** Reranking, nearly all of a
+  search's time, was held to one processor thread; it may now use up to four
+  (`RS_THREADS` changes the ceiling, which never raises the count past what
+  torch has, so the evaluation's one-thread pin still applies). Measured on a
+  6-core machine: 7 s to 3 s per search.
 - **A live tool that gets no answer says why** (ticket 09). A timeout used to
   end with four guesses (busy, a dialog, minimized, cooking off). Now the live
   client asks Windows, from its own process and without touching TouchDesigner,

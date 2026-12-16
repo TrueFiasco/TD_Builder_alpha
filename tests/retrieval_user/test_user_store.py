@@ -335,8 +335,13 @@ def test_t6_noce_fallback_exact_name_over_cap(rs, vector_search, emb_model,
     # clear the UNBOOSTED KB fallback ceiling (dual-ladder rrf*100 ≈ 3.3) — it
     # fails if the 4.0 default ever stops doing so. (Router type-affinity can
     # legitimately lift KB chunks further on strongly build-phrased queries;
-    # that headroom is what the env-tunable scale is for.)
-    assert mine[0]["score"] > rs._sigmoid(3.3)
+    # that headroom is what the env-tunable scale is for.) Like with like: the
+    # user score carries this query's router boost, so the ceiling gets the
+    # same boost — against a bare _sigmoid(3.3) the boost hid every scale down
+    # to about 1.8 (CM3).
+    route = s2._route("zetaFlowMix_v2 component")
+    ceiling = rs._sigmoid(s2._boost_logit(3.3, mine[0]["metadata"], route))
+    assert mine[0]["score"] > ceiling
     top_kb_rank = next((i for i, r in enumerate(res)
                         if r["metadata"].get("license_tier") != "user"), len(res))
     my_rank = next(i for i, r in enumerate(res)

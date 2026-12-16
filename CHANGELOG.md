@@ -42,6 +42,15 @@
   RGB as RGBA, XY and XYZ as XYZW, UV as UVW). The skill gained rows on fresh POP
   reads, checking a uniform, the reference search, Script operator state,
   binding to a menu and callback errors.
+- **The points of a Line, Point or Primitive POP and the layers of a Layer Mix TOP
+  arrive.** TouchDesigner keeps these lists like custom parameters: a `.cparm` file
+  beside the operator defines the fields. The builder never wrote it, so
+  TouchDesigner dropped every value and opened the operator with its default items,
+  while the build said SUCCESS. It writes the definition now; a whole point may be a
+  list (`pt0pos: [1, 2, 3]`), `pt: 4` asks for four points, and a point that cannot
+  be read stops the build in words.
+- **SOP captures report their bounds.** They asked for `pointBoundingBox`, which the
+  SOP class does not have, so the bounds were always left out.
 - **A wire's input number decides the input.** The builder ignored `to_input`: two
   numbered wires into a Composite TOP were built swapped and a lone wire to input 1
   landed on input 0, with SUCCESS; `{source, target}` wires were not written at all

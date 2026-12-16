@@ -10,8 +10,13 @@ tools (`get_td_nodes`, `create_td_node`, `capture_op_viewer`,
   `.tox` works wherever you put it, with nothing beside it.
 - `modules/` — the webserver code, as readable files. This is the source; the
   copy inside the `.tox` is generated from it.
-- `import_modules.py` — the bootstrap embedded in the `.tox` (finds the modules).
+- `import_modules.py` — the bootstrap embedded in the `.tox` (finds and loads
+  the modules).
+- `webserver_callbacks.py` — the WebServer DAT's callbacks, embedded in the
+  `.tox` (it asks its own bootstrap for the controller).
 - `build_standalone_tox.py` — regenerates the `.tox` from `modules/`.
+- `modules/mcp_webserver_script.py` — the callbacks file of `.tox` builds before
+  the standalone one; the standalone `.tox` neither embeds nor imports it.
 
 ## Use
 1. Open TouchDesigner (2025+).
@@ -43,6 +48,39 @@ The textport says which one loaded, e.g.
 If nothing loads (a broken module, or an old `.tox` with no embedded copy), every
 route answers **503** with a sentence naming each place it looked and the error —
 not TouchDesigner's bare 404.
+
+## Two components in one TouchDesigner
+
+Loading never depends on what is already in memory: the component reads its
+code (from disk or from the `.tox`) and imports all of it through its own
+loader, setting aside anything cached under the same names (`mcp`, `utils`,
+`bootstrap_mcp`), then puts Python's import path back as it was. A module that
+is not a webserver's — your own `utils`, a pip-installed MCP SDK (also called
+`mcp`) — gets its name back afterwards. Each component serves the controller its
+own bootstrap loaded. Give each one its own `Port`.
+
+- **The new one loads:** the module names now belong to the new code. An older
+  component already running keeps serving its own (old) code, except two helpers
+  it imports by name at request time: the GLSL compile receipt after a change,
+  and the list of a GLSL operator's docked DATs on create. Those come from the
+  new code; both are guarded, so a mismatch only drops that extra information.
+- **The new one fails to load:** nothing in memory changes, the older component
+  keeps working exactly as before, and the new one answers 503 with the reason.
+
+To be able to go back after trying a new component beside an old one, paste
+this into the textport before dragging the new `.tox` in:
+
+```python
+# 1. BEFORE dragging in the new .tox: snapshot the webserver modules in memory.
+import sys; sys._tdb_ws_snapshot = ({k: m for k, m in sys.modules.items() if k.split('.')[0] in ('bootstrap_mcp', 'mcp', 'utils')}, list(sys.path), list(sys.meta_path))
+```
+
+and to go back, delete the new component, then paste:
+
+```python
+# 2. UNDO, after deleting the new component: put the old modules back.
+import sys; _m, _p, _mp = sys._tdb_ws_snapshot; [sys.modules.pop(k) for k in [k for k in sys.modules if k.split('.')[0] in ('bootstrap_mcp', 'mcp', 'utils')]]; sys.modules.update(_m); sys.path[:] = _p; sys.meta_path[:] = _mp
+```
 
 ## Regenerating the `.tox`
 

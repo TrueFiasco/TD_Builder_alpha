@@ -1,13 +1,16 @@
 """Ticket 10: the webserver component works as ONE standalone .tox.
 
-Covers the embedded bootstrap (``MCP/td-webserver/import_modules.py``), the schema
-hand-off in ``modules/bootstrap_mcp.py`` and the generator
-(``MCP/td-webserver/build_standalone_tox.py``):
+Covers the embedded bootstrap (``MCP/td-webserver/import_modules.py``), the
+callbacks DAT (``webserver_callbacks.py``), the schema hand-off in
+``modules/bootstrap_mcp.py`` and the generator (``build_standalone_tox.py``):
 
 - where the modules are looked for, in order (beside the .tox, env var, embedded);
 - the embedded copy really boots the real controller (auth answers 401);
-- a missing or broken module answers 503 with a sentence on every route instead
-  of TouchDesigner's silent 404;
+- a missing or broken module answers 503 with a sentence instead of
+  TouchDesigner's silent 404;
+- isolation in a shared process: an OLDER webserver already loaded, a user's own
+  ``utils``, a pip-style ``mcp`` package; a failed boot restores everything; the
+  README's undo snippet puts the old component's modules back;
 - the generated .tox.dir carries every module file verbatim.
 
 Booting imports the td-webserver ``mcp`` package, which would shadow the MCP SDK
@@ -16,9 +19,11 @@ MagicMock ``td``/``tdu`` stubs. No TouchDesigner or knowledge base needed.
 """
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -30,6 +35,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 WEBSERVER = REPO / "MCP" / "td-webserver"
 MODULES = WEBSERVER / "modules"
+README = WEBSERVER / "README.md"
 
 
 def _load(name: str, path: Path):
@@ -59,13 +65,31 @@ _PRELUDE = textwrap.dedent(
 	spec.loader.exec_module(im)
 	sys.path.insert(0, sys.argv[2])
 	import build_standalone_tox as gen
+	ROOTS = ("bootstrap_mcp", "mcp", "utils")
+	EMBEDDED_ROOT = os.path.join(os.getcwd(), "modules [embedded in .tox]")
 
-	def request(path, method="GET", headers=None):
-		from mcp.controllers.api_controller import api_controller_openapi
+	def request(controller, path="/api/td/nodes", method="GET"):
 		req = {"method": method, "uri": path, "pars": {}, "data": ""}
-		req.update(headers or {})
-		resp = api_controller_openapi.onHTTPRequest(None, req, {})
+		resp = controller.onHTTPRequest(None, req, {})
 		return resp.get("statusCode"), json.loads(resp.get("data") or "null")
+
+	def ours(result):
+		return {k: v for k, v in result.items() if k != "controller"}
+
+	def boot_embedded(files=None):
+		files = files if files is not None else gen.collect_module_files()
+		return im.boot([], files, {"built_from": "test build"}, EMBEDDED_ROOT)
+
+	def load_old(old_modules):
+		# What the OLD thin bootstrap did: append the folder, import by name.
+		sys.path += [old_modules, os.path.join(old_modules, "td_server")]
+		import bootstrap_mcp
+		bootstrap_mcp.setup(old_modules)
+		from mcp.controllers.api_controller import api_controller_openapi
+		return api_controller_openapi
+
+	def webserver_modules():
+		return {k: id(m) for k, m in sys.modules.items() if k.split(".", 1)[0] in ROOTS}
 	"""
 )
 
@@ -78,12 +102,31 @@ def _run(body: str, tmp_path: Path) -> dict:
 	env["TD_API_TOKEN"] = "test-token"  # never write ~/.td_builder/api_token
 	env.pop(boot_mod.MODULES_ENV, None)
 	env.pop("TD_LIVE_READONLY", None)
+	# -S: no site-packages, like TouchDesigner's Python (which has no MCP SDK). The
+	# SDK case is covered by a pip-style `mcp` package in the user-modules test.
 	proc = subprocess.run(
-		[sys.executable, str(script), str(WEBSERVER / "import_modules.py"), str(WEBSERVER)],
+		[sys.executable, "-S", str(script), str(WEBSERVER / "import_modules.py"), str(WEBSERVER)],
 		capture_output=True, text=True, timeout=120, env=env, cwd=str(tmp_path),
 	)
 	assert proc.returncode == 0, proc.stdout + proc.stderr
 	return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
+@pytest.fixture
+def old_modules(tmp_path):
+	"""An OLDER webserver tree: today's files, but the pre-standalone
+	``bootstrap_mcp.setup(modules_path)`` signature and a marked version."""
+	old = tmp_path / "old_install" / "modules"
+	shutil.copytree(MODULES, old, ignore=shutil.ignore_patterns("__pycache__"))
+	boot_py = old / "bootstrap_mcp.py"
+	src = boot_py.read_text(encoding="utf-8")
+	src = re.sub(r"def setup\(modules_path[^)]*\):", "def setup(modules_path):", src)
+	src = src.replace("if schema_text is not None:", "if False:")
+	src = src.replace("mcp.modules_source = dict(source) if source else", "mcp.modules_source =")
+	boot_py.write_text(src, encoding="utf-8")
+	ver = old / "utils" / "version.py"
+	ver.write_text(ver.read_text(encoding="utf-8").replace('"1.4.1"', '"0.0-old"'), encoding="utf-8")
+	return old
 
 
 # --------------------------------------------------------------------------------
@@ -121,6 +164,13 @@ def test_find_disk_modules_first_with_marker_wins(tmp_path):
 	assert tried == [f"{empty} (first)"]
 
 
+def test_module_names_cover_packages_and_skip_the_legacy_callbacks():
+	names = boot_mod.module_names(boot_mod.read_folder(str(MODULES)))
+	assert names[:3] == ["bootstrap_mcp", "mcp", "utils"]
+	assert "mcp.controllers.api_controller" in names and "utils.glsl" in names
+	assert "mcp_webserver_script" not in names
+
+
 class _Dat:
 	def __init__(self, text):
 		self.text = text
@@ -156,17 +206,15 @@ def test_read_embedded_reports_an_old_thin_tox():
 def test_embedded_copy_boots_the_real_controller(tmp_path):
 	out = _run(
 		"""
-		files = gen.collect_module_files()
-		r = im.boot([], files, {"built_from": "test build"}, os.path.join(os.getcwd(), "modules [embedded in .tox]"))
+		r = boot_embedded()
 		import mcp
-		status, body = request("/api/td/nodes")
 		print(json.dumps({
-			"result": r,
+			"result": ours(r),
 			"source": mcp.modules_source,
 			"paths": len(mcp.openapi_schema.get("paths", {})),
 			"schema_error": mcp.schema_load_error,
-			"mcp_file": getattr(sys.modules["mcp.controllers.api_controller"], "__file__", ""),
-			"unauth_status": status,
+			"mcp_file": sys.modules["mcp.controllers.api_controller"].__file__,
+			"unauth": request(r["controller"])[0],
 		}))
 		""",
 		tmp_path,
@@ -176,8 +224,7 @@ def test_embedded_copy_boots_the_real_controller(tmp_path):
 	assert out["source"]["built_from"] == "test build"
 	assert out["paths"] >= 5 and out["schema_error"] is None
 	assert "modules [embedded in .tox]" in out["mcp_file"]
-	# The real controller is running: auth is enforced, so no token = 401.
-	assert out["unauth_status"] == 401
+	assert out["unauth"] == 401  # the real controller: auth is enforced
 
 
 def test_disk_modules_win_over_the_embedded_copy(tmp_path):
@@ -185,12 +232,14 @@ def test_disk_modules_win_over_the_embedded_copy(tmp_path):
 		f"""
 		r = im.boot([("beside", {str(MODULES)!r})], {{"x.py": ""}}, {{}}, "unused")
 		import mcp
-		print(json.dumps({{"result": r, "source": mcp.modules_source}}))
+		print(json.dumps({{"result": ours(r), "source": mcp.modules_source,
+		                  "file": sys.modules["mcp.controllers.api_controller"].__file__}}))
 		""",
 		tmp_path,
 	)
 	assert out["result"] == {"ok": True, "source": "disk", "path": str(MODULES), "message": None}
 	assert out["source"]["kind"] == "disk"
+	assert out["file"] == str(MODULES / "mcp" / "controllers" / "api_controller.py")
 
 
 def test_nothing_found_answers_503_naming_every_place(tmp_path):
@@ -199,7 +248,8 @@ def test_nothing_found_answers_503_naming_every_place(tmp_path):
 		f"""
 		r = im.boot([("beside the component's External .tox file", {str(missing)!r})],
 		            None, None, None, "no embedded copy inside this .tox")
-		print(json.dumps({{"result": r, "routes": [request(p) for p in ("/api/td/server/td", "/api/td/nodes")]}}))
+		c = r["controller"]
+		print(json.dumps({{"result": ours(r), "routes": [request(c, p) for p in ("/api/td/server/td", "/api/td/nodes")]}}))
 		""",
 		tmp_path,
 	)
@@ -219,7 +269,7 @@ def test_broken_disk_module_answers_503_with_the_error(tmp_path):
 	out = _run(
 		f"""
 		r = im.boot([("beside", {str(broken)!r})], {{"x.py": ""}}, {{}}, "unused")
-		print(json.dumps({{"result": r, "route": request("/api/td/nodes")}}))
+		print(json.dumps({{"result": ours(r), "route": request(r["controller"])}}))
 		""",
 		tmp_path,
 	)
@@ -229,23 +279,185 @@ def test_broken_disk_module_answers_503_with_the_error(tmp_path):
 	assert f"from {broken}" in body["error"] and "SyntaxError" in body["error"]
 
 
-def test_callbacks_script_survives_a_failed_boot(tmp_path):
-	"""The real callbacks script (embedded in the .tox) imports the controller at
-	module level; after a failed boot that import must still succeed and answer."""
+def test_callbacks_dat_serves_its_own_components_controller(tmp_path):
+	"""webserver_callbacks.py takes the controller from op('import_modules').module,
+	never from sys.modules by name."""
 	out = _run(
 		f"""
 		r = im.boot([], None, None, None, "no embedded copy inside this .tox")
-		sys.modules["import_modules"] = im
-		im._boot_result = r  # setup() is idempotent: the script's call is a no-op
-		ns = {{}}
-		exec(open({str(MODULES / "mcp_webserver_script.py")!r}, encoding="utf-8").read(), ns)
+		im._boot_result = r
+		class _Op:
+			module = im
+		ns = {{"op": lambda name: _Op if name == "import_modules" else None}}
+		exec(open({str(WEBSERVER / "webserver_callbacks.py")!r}, encoding="utf-8").read(), ns)
 		resp = ns["onHTTPRequest"](None, {{"method": "GET", "uri": "/api/td/nodes", "pars": {{}}, "data": ""}}, {{}})
-		print(json.dumps({{"status": resp["statusCode"], "body": json.loads(resp["data"])}}))
+		print(json.dumps({{"status": resp["statusCode"], "body": json.loads(resp["data"]),
+		                  "mcp_loaded": "mcp" in sys.modules}}))
 		""",
 		tmp_path,
 	)
 	assert out["status"] == 503
 	assert "modules folder not found" in out["body"]["error"]
+	assert out["mcp_loaded"] is False  # a failed boot leaves no stand-in behind
+
+
+# --------------------------------------------------------------------------------
+# Isolation in a shared process (an older component, user modules)
+# --------------------------------------------------------------------------------
+
+
+def test_new_boot_works_after_an_old_webserver_and_the_old_one_keeps_serving(tmp_path, old_modules):
+	out = _run(
+		f"""
+		old_ctrl = load_old({str(old_modules)!r})
+		old_ctrl_module = sys.modules["mcp.controllers.api_controller"]
+		r = boot_embedded()
+		import utils.version
+		print(json.dumps({{
+			"result": ours(r),
+			"new_is_new": r["controller"] is not old_ctrl,
+			"new_file": sys.modules["mcp.controllers.api_controller"].__file__,
+			"version_now": utils.version.MCP_API_VERSION,
+			"old_module_file": old_ctrl_module.__file__,
+			"old_still_answers": request(old_ctrl)[0],
+			"new_answers": request(r["controller"])[0],
+		}}))
+		""",
+		tmp_path,
+	)
+	assert out["result"]["ok"] is True, out
+	assert out["new_is_new"]
+	assert "modules [embedded in .tox]" in out["new_file"]
+	# After a successful new boot the NAMES belong to the new code...
+	assert out["version_now"] == "1.4.1"
+	# ...while the old component's controller object keeps its own old modules.
+	assert str(old_modules) in out["old_module_file"]
+	assert out["old_still_answers"] == 401 and out["new_answers"] == 401
+
+
+def test_failed_new_boot_leaves_an_old_webserver_exactly_as_it_was(tmp_path, old_modules):
+	out = _run(
+		f"""
+		old_ctrl = load_old({str(old_modules)!r})
+		before = webserver_modules()
+		path_before, meta_before = list(sys.path), [id(f) for f in sys.meta_path]
+		files = gen.collect_module_files()
+		files["mcp/controllers/openapi_router.py"] += "\\ndef oops(:\\n"
+		r = boot_embedded(files)
+		print(json.dumps({{
+			"ok": r["ok"],
+			"new": request(r["controller"])[0],
+			"modules_same": webserver_modules() == before,
+			"path_same": sys.path == path_before,
+			"meta_same": [id(f) for f in sys.meta_path] == meta_before,
+			"old_still_answers": request(old_ctrl)[0],
+		}}))
+		""",
+		tmp_path,
+	)
+	assert out == {
+		"ok": False, "new": 503, "modules_same": True, "path_same": True,
+		"meta_same": True, "old_still_answers": 401,
+	}
+
+
+def test_user_utils_and_a_pip_style_mcp_keep_their_names(tmp_path):
+	site = tmp_path / "site"
+	(site / "utils").mkdir(parents=True)
+	(site / "utils" / "__init__.py").write_text("WHOSE = 'user'\n", encoding="utf-8")
+	(site / "utils" / "helpers.py").write_text("X = 7\n", encoding="utf-8")
+	(site / "mcp").mkdir()
+	(site / "mcp" / "__init__.py").write_text("WHOSE = 'sdk'\n", encoding="utf-8")
+	out = _run(
+		f"""
+		sys.path.insert(0, {str(site)!r})
+		import utils, utils.helpers, mcp
+		user_utils, sdk = utils, mcp
+		path_before, meta_before = list(sys.path), list(sys.meta_path)
+		r = boot_embedded()
+		from utils.glsl import is_glsl_family   # a lazy import our code makes later
+		import utils.helpers as uh               # the user's own submodule
+		print(json.dumps({{
+			"ok": r["ok"],
+			"utils_is_users": sys.modules["utils"] is user_utils,
+			"mcp_is_sdk": sys.modules["mcp"] is sdk,
+			"glsl_is_ours": "modules [embedded in .tox]" in sys.modules["utils.glsl"].__file__,
+			"user_helper": uh.X,
+			"controller": request(r["controller"])[0],
+			"path_same": sys.path == path_before,
+			"meta_same": sys.meta_path == meta_before,
+		}}))
+		""",
+		tmp_path,
+	)
+	assert out == {
+		"ok": True, "utils_is_users": True, "mcp_is_sdk": True, "glsl_is_ours": True,
+		"user_helper": 7, "controller": 401, "path_same": True, "meta_same": True,
+	}
+
+
+def test_an_older_openapi_server_on_the_path_is_never_imported(tmp_path, old_modules):
+	"""The old bootstrap appended modules/td_server to sys.path. Nothing imports
+	from it (the schema is read as a file), and the new boot adds no path at all."""
+	for py in MODULES.rglob("*.py"):
+		for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
+			names = []
+			if isinstance(node, ast.Import):
+				names = [a.name for a in node.names]
+			elif isinstance(node, ast.ImportFrom) and node.module:
+				names = [node.module]
+			assert not any(n.split(".")[0] in ("openapi_server", "td_server") for n in names), py
+	pkg = old_modules / "td_server" / "openapi_server"
+	(pkg / "__init__.py").write_text("raise RuntimeError('old openapi_server imported')\n", encoding="utf-8")
+	out = _run(
+		f"""
+		load_old({str(old_modules)!r})
+		path_before = list(sys.path)
+		r = boot_embedded()
+		print(json.dumps({{"ok": r["ok"], "imported": "openapi_server" in sys.modules,
+		                  "path_same": sys.path == path_before}}))
+		""",
+		tmp_path,
+	)
+	assert out == {"ok": True, "imported": False, "path_same": True}
+
+
+def _readme_snippet(marker: str) -> str:
+	text = README.read_text(encoding="utf-8")
+	blocks = re.findall(r"```python\n(.*?)```", text, flags=re.S)
+	matching = [b for b in blocks if b.startswith(marker)]
+	assert len(matching) == 1, f"README needs exactly one python block starting with {marker!r}"
+	return matching[0]
+
+
+def test_readme_undo_snippet_puts_the_old_modules_back(tmp_path, old_modules):
+	snapshot = _readme_snippet("# 1. BEFORE")
+	undo = _readme_snippet("# 2. UNDO")
+	out = _run(
+		f"""
+		old_ctrl = load_old({str(old_modules)!r})
+		old_mods = webserver_modules()
+		path_before, meta_before = list(sys.path), list(sys.meta_path)
+		exec({snapshot!r}, {{}})
+		r = boot_embedded()
+		changed = webserver_modules() != old_mods
+		exec({undo!r}, {{}})
+		import utils.version
+		print(json.dumps({{
+			"ok": r["ok"], "changed": changed,
+			"restored": webserver_modules() == old_mods,
+			"version": utils.version.MCP_API_VERSION,
+			"path_same": sys.path == path_before,
+			"meta_same": sys.meta_path == meta_before,
+			"old_answers": request(old_ctrl)[0],
+		}}))
+		""",
+		tmp_path,
+	)
+	assert out == {
+		"ok": True, "changed": True, "restored": True, "version": "0.0-old",
+		"path_same": True, "meta_same": True, "old_answers": 401,
+	}
 
 
 # --------------------------------------------------------------------------------
@@ -259,7 +471,7 @@ def composed():
 	tox_files, toc = gen.compose_tox_dir(
 		files,
 		(WEBSERVER / "import_modules.py").read_text(encoding="utf-8"),
-		(MODULES / "mcp_webserver_script.py").read_text(encoding="utf-8"),
+		(WEBSERVER / "webserver_callbacks.py").read_text(encoding="utf-8"),
 		"test build",
 	)
 	return files, tox_files, toc
@@ -279,7 +491,7 @@ def test_every_module_file_is_embedded_verbatim(composed):
 		p.relative_to(MODULES).as_posix()
 		for p in MODULES.rglob("*")
 		if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"
-	}
+	} - set(boot_mod.NOT_IMPORTED)
 	assert set(manifest["files"]) == on_disk
 	assert "td_server/openapi_server/openapi/openapi.yaml" in on_disk
 	for rel, dat in manifest["files"].items():
@@ -290,8 +502,12 @@ def test_every_module_file_is_embedded_verbatim(composed):
 
 def test_bootstrap_and_callbacks_are_embedded_without_file_sync(composed):
 	_, tox_files, _ = composed
-	boot_text = gen.read_binary_text(tox_files[f"{gen.COMP}/import_modules.text"])
-	assert boot_text == (WEBSERVER / "import_modules.py").read_text(encoding="utf-8").replace("\r\n", "\n")
+
+	def disk(name):
+		return (WEBSERVER / name).read_text(encoding="utf-8").replace("\r\n", "\n")
+
+	assert gen.read_binary_text(tox_files[f"{gen.COMP}/import_modules.text"]) == disk("import_modules.py")
+	assert gen.read_binary_text(tox_files[f"{gen.COMP}/mcp_webserver_script.text"]) == disk("webserver_callbacks.py")
 	cb_parm = tox_files[f"{gen.COMP}/mcp_webserver_script.parm"].decode()
 	assert "syncfile" not in cb_parm and "file " not in cb_parm
 	assert "callbacks 32 mcp_webserver_script" in tox_files[f"{gen.COMP}/mpc_webserver.parm"].decode()

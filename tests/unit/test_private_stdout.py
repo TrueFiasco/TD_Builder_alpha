@@ -59,9 +59,8 @@ def test_a_print_during_a_call_never_reaches_the_client(tmp_path):
             if '"id":2' in line.replace(" ", ""):
                 break
     finally:
-        proc.stdin.close()
         try:
-            err = proc.communicate(timeout=20)[1]
+            err = proc.communicate(timeout=20)[1]      # also closes its input
         except subprocess.TimeoutExpired:
             proc.kill()
             err = proc.communicate()[1]

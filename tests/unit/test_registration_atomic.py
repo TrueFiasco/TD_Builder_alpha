@@ -434,6 +434,93 @@ def test_am8_a_file_inside_the_palette_folder_is_registered_portably(env):
 
 
 # ---------------------------------------------------------------------------
+# AM13 — a long parameter list is split into parts that fit the 256-token
+# embedding window; update and remove keep working across the split
+# ---------------------------------------------------------------------------
+def _many_pars(n):
+    out = []
+    for i in range(n):
+        p = {"name": f"Param{i}name", "label": f"Parameter number {i}", "page": "Main"}
+        if i % 3 == 0:
+            p["type_class"] = "menu"
+            p["menu"] = [{"token": t, "label": t} for t in ("over", "add", "screen")]
+            p["default"] = "over"
+        else:
+            p.update(type_class="number", default=0.5, min=0, max=1)
+        out.append(p)
+    return out
+
+
+def _entry(n_pars):
+    return {"summary": "s", "contained_operators": ["TOP:blur", "TOP:level"],
+            "custom_parameters": _many_pars(n_pars), "operator_count": 12,
+            "inputs": [{"in_op": "in1"}], "outputs": [{"out_op": "out1"}]}
+
+
+def test_am13_long_parameter_text_is_split_into_window_sized_parts():
+    rows = uc.component_block_rows("bloomish", _entry(21))
+    io = [r for r in rows if r["chunk_type"] == "block_io"]
+    assert len(io) > 1
+    assert [r["id"] for r in io] == ["user:block:bloomish:io"] + [
+        f"user:block:bloomish:io{k}" for k in range(2, len(io) + 1)]
+    for r in rows:
+        assert uc.approx_tokens(r["text"]) <= uc.IO_PART_TOKENS, r["id"]
+        assert "bloomish" in r["text"]
+        assert r["meta"]["name"] == "bloomish"
+    joined = " ".join(r["text"] for r in io)
+    for i in range(21):                       # every parameter is somewhere
+        assert f"Param{i}name" in joined
+    # late parts carry the verbatim menu tokens and the token rule
+    assert any("menu tokens: over|add|screen" in r["text"] for r in io[1:])
+    assert all("string TOKEN" in r["text"] for r in io)
+
+
+def test_am13_a_short_parameter_list_keeps_its_one_chunk():
+    rows = uc.component_block_rows("small", _entry(3))
+    io = [r for r in rows if r["chunk_type"] == "block_io"]
+    assert [r["id"] for r in io] == ["user:block:small:io"]
+    assert "part 1 of" not in io[0]["text"] and "continues" not in io[0]["text"]
+
+
+def test_am13_update_and_remove_cover_every_part(env, monkeypatch):
+    n_pars = {"n": 21}
+    monkeypatch.setattr(uc, "parse_component", lambda p: dict(
+        _skeleton("bloomish"), custom_parameters=_many_pars(n_pars["n"])))
+    spec = _spec(env, "bloomish.tox")
+    assert uc.commit_specs([spec], model=FakeModel())[0]["ok"] is True
+    assert "user:block:bloomish:io3" in env.coll.rows
+    # re-registered with a short list: the extra parts must not linger
+    n_pars["n"] = 2
+    assert uc.commit_specs([spec], model=FakeModel())[0]["ok"] is True
+    assert sorted(env.coll.rows) == ["user:block:bloomish:io",
+                                     "user:block:bloomish:overview",
+                                     "user:block:bloomish:usecase"]
+    # and remove takes every part
+    n_pars["n"] = 21
+    uc.commit_specs([spec], model=FakeModel())
+    uc.remove_component("bloomish")
+    assert env.coll.count() == 0
+
+
+def test_am13_a_store_written_before_the_split_is_named_as_outdated():
+    import importlib.util
+    p = REPO / "MCP" / "server_core" / "search" / "retrieval_stack.py"
+    spec = importlib.util.spec_from_file_location("rs_am13", str(p))
+    rs = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(REPO / "MCP" / "server_core"))
+    try:
+        spec.loader.exec_module(rs)
+    finally:
+        sys.path.remove(str(REPO / "MCP" / "server_core"))
+    new = uc.component_block_rows("fresh", _entry(21))
+    old_text = "USER COMPONENT I/O: legacy (User) — Custom parameters: " + "x; " * 400
+    metas = [r["meta"] for r in new] + [{"name": "legacy", "type": "block_io"},
+                                        {"name": "short", "type": "block_io"}]
+    docs = [r["text"] for r in new] + [old_text, "USER COMPONENT I/O: short"]
+    assert rs._outdated_io_names(metas, docs) == ["legacy"]
+
+
+# ---------------------------------------------------------------------------
 # AM6 — one failing spec never sinks or hides the others
 # ---------------------------------------------------------------------------
 def test_am6_os_error_on_one_spec_is_reported_and_the_rest_commit(env, monkeypatch):

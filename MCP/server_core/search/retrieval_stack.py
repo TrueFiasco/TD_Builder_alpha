@@ -138,15 +138,31 @@ class _UserStore:
     attribute assignment (W5 — GIL-atomic; concurrent anyio-dispatched searches
     see the old or the new state, never a torn mix)."""
 
-    __slots__ = ("collection", "count", "semantic_hash", "norm_names", "hidden")
+    __slots__ = ("collection", "count", "semantic_hash", "norm_names", "hidden",
+                 "outdated")
 
     def __init__(self, collection, count, semantic_hash, norm_names,
-                 hidden=frozenset()):
+                 hidden=frozenset(), outdated=()):
         self.collection = collection
         self.count = count
         self.semantic_hash = semantic_hash        # {name: sha} — the name registry
         self.norm_names = norm_names              # [(norm_key, name)] longest-first
         self.hidden = frozenset(hidden)           # AM9: names the registry lacks
+        self.outdated = tuple(outdated)           # AM13: unsplit long par lists
+
+
+# AM13: a block_io chunk stored before long parameter lists were split (no
+# `io_parts` in its metadata) and longer than this is past the embedding
+# model's 256-wordpiece window, so its late parameters cannot be found.
+_IO_OUTDATED_CHARS = 1000
+
+
+def _outdated_io_names(metas, docs) -> List[str]:
+    """Names whose block_io chunk predates the split and is too long to embed."""
+    return sorted({m["name"] for m, d in zip(metas, docs)
+                   if isinstance(m, dict) and isinstance(m.get("name"), str)
+                   and m.get("type") == "block_io" and "io_parts" not in m
+                   and isinstance(d, str) and len(d) > _IO_OUTDATED_CHARS})
 
 # Query tokenizer — MUST match kb_build/build_bm25.TOKENIZER_PATTERN exactly
 # (asserted against the value stored in the pickle at load time).
@@ -476,10 +492,13 @@ class RetrievalStack:
             hashes, path.parent / "user_components.json")
         # One metadata read names every component that has chunks — including
         # chunk-only names the manifest never recorded (tiny store: cheap).
+        outdated: List[str] = []
         try:
-            store_names = {m.get("name") for m in
-                           (coll.get(include=["metadatas"]).get("metadatas") or [])
+            got = coll.get(include=["metadatas", "documents"])
+            metas = got.get("metadatas") or []
+            store_names = {m.get("name") for m in metas
                            if isinstance(m, dict) and isinstance(m.get("name"), str)}
+            outdated = _outdated_io_names(metas, got.get("documents") or [])
         except Exception as e:
             store_names = set()
             print(f"[retrieval_stack] WARNING: user store names unreadable ({e}); "
@@ -506,6 +525,13 @@ class RetrievalStack:
                   f"store manifest (an interrupted commit); staleness cannot be "
                   f"checked — re-commit them with register_component or reindex_all",
                   file=sys.stderr)
+        outdated = [n for n in outdated if n not in set(hidden)]
+        if outdated:
+            print(f"[retrieval_stack] WARNING: user store OUTDATED for {outdated} — "
+                  f"stored before long parameter lists were split, so their late "
+                  f"parameters cannot be found; re-commit them with "
+                  f"register_component or run register_user_component.py "
+                  f"--reindex-all", file=sys.stderr)
         hashes = {k: v for k, v in hashes.items() if k not in set(hidden)}
         visible_names = set(hashes) | set(incomplete)
         # Name registry for exact-name direct-injection: normalize with the SAME
@@ -522,7 +548,7 @@ class RetrievalStack:
             print("[retrieval_stack] user-component search degraded — reranker "
                   "unavailable; injected user chunks rank by scaled dense score",
                   file=sys.stderr)
-        self._user = _UserStore(coll, count, hashes, norm_names, hidden)
+        self._user = _UserStore(coll, count, hashes, norm_names, hidden, outdated)
         print(f"[retrieval_stack] user store: {count} chunks, "
               f"{len(hashes)} component(s)", file=sys.stderr)
         return True, ""

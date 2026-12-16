@@ -130,7 +130,8 @@ def test_am4_expression_bound_number_par_records_its_expression(tmp_path):
     assert "off" not in json.dumps(mix)
     entry, _ = uc.build_entry(sk, source="project", tox_path="C:/p/q.tox",
                               summary="s")
-    io = uc.component_block_rows("quotefont", entry)[2]["text"]
+    io = " ".join(r["text"] for r in uc.component_block_rows("quotefont", entry)
+                  if r["chunk_type"] == "block_io")
     assert "default expression: me.par.iop2.eval().par.Play" in io
 
 

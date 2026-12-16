@@ -724,31 +724,93 @@ def component_block_rows(name: str, entry: dict,
     # inventory OR custom parameters are non-empty (Δ7 — for many user comps the
     # custom pars ARE the primary interface).
     if contained or custom_pars:
-        parts = [f"USER COMPONENT I/O: {name} ({category}) —"
-                 f" in ops: {ins or 'none'}; out ops: {outs or 'none'}."]
+        head = (f"USER COMPONENT I/O: {name} ({category}) —"
+                f" in ops: {ins or 'none'}; out ops: {outs or 'none'}.")
         if contained:
-            parts.append(f" Internal network of {op_count} operators"
-                         f" ({', '.join(contained[:18])}).")
-        if custom_pars:
-            # A5 honesty: the builder does NOT apply parameter values to a
-            # {"palette"} placeholder (it loads the .tox at open time with its
-            # saved defaults) — the old imperative "Set menu parameters by
-            # string token" induced exactly that silently-dropped call. Keep
-            # the verbatim-token rule; route value-setting to AFTER the build.
-            parts.append(" Custom parameters: "
-                         + "; ".join(_format_custom_par(p) for p in custom_pars)
-                         + ". Menu values by string TOKEN (verbatim, never "
-                           "index). The builder does not apply custom parameter "
-                           "values to {\"palette\"} instantiations — set them "
-                           "after the build (e.g. update_td_node_parameters).")
-        parts.append(f" Wire inner ops explicitly ('{name}/<op>'); a component "
-                     f"is never itself a data source.")
+            head += (f" Internal network of {op_count} operators"
+                     f" ({', '.join(contained[:18])}).")
+        # A5 honesty: the builder does NOT apply parameter values to a
+        # {"palette"} placeholder (it loads the .tox at open time with its
+        # saved defaults) — the old imperative "Set menu parameters by
+        # string token" induced exactly that silently-dropped call. Keep
+        # the verbatim-token rule; route value-setting to AFTER the build.
+        rules = (". Menu values by string TOKEN (verbatim, never "
+                 "index). The builder does not apply custom parameter "
+                 "values to {\"palette\"} instantiations — set them "
+                 "after the build (e.g. update_td_node_parameters).")
+        wire = (f" Wire inner ops explicitly ('{name}/<op>'); a component "
+                f"is never itself a data source.")
+        pars_txt = [_format_custom_par(p) for p in custom_pars]
         io_meta = dict(base_meta)
         if contained:
             io_meta["contained_operators"] = contained
-        rows.append(make_row(f"user:block:{slug(name)}:io", "".join(parts),
-                             "block_io", STORE_BLOCK, io_meta, parent=oid))
+        texts = _io_texts(name, category, head, pars_txt, rules, wire)
+        io_meta["io_parts"] = len(texts)     # AM13: marks the split layout
+        for k, text in enumerate(texts, 1):
+            rows.append(make_row(f"user:block:{slug(name)}:io" + (str(k) if k > 1 else ""),
+                                 text, "block_io", STORE_BLOCK, dict(io_meta),
+                                 parent=oid))
     return rows
+
+
+# AM13: the embedding model reads at most 256 wordpieces of a chunk (the
+# cross-encoder truncates too); text past that is silently ignored, so the late
+# parameters of a many-parameter component could never be found. A block_io
+# text over IO_PART_TOKENS (estimated) is split into parts that each name the
+# component. Text that fits is byte-identical to the unsplit form. Measured
+# against the real tokenizer, the estimate runs 0-20% above the real count on
+# plain words and about even on code-like names and numbers, so 245 estimated
+# tokens stays inside the window.
+IO_PART_TOKENS = 245
+_TOKEN_PIECE_RE = re.compile(r"[A-Za-z]+|\d+|[^\sA-Za-z\d]")
+
+
+def approx_tokens(text: str) -> int:
+    """Wordpiece estimate without a tokenizer: one token per punctuation mark,
+    one per started 4 letters of a word, one per started 2 digits."""
+    return sum(-(-len(w) // 2) if w.isdigit() else
+               -(-len(w) // 4) if w.isalpha() else 1
+               for w in _TOKEN_PIECE_RE.findall(text or ""))
+
+
+def _io_texts(name: str, category: str, head: str, pars_txt: List[str],
+              rules: str, wire: str) -> List[str]:
+    """The block_io text, split into parts of <= IO_PART_TOKENS (estimated)
+    when the whole is longer. Part 1 keeps the I/O summary, the rules and the
+    first parameters; later parts carry only parameters. A single parameter
+    longer than a part gets a part of its own (it is never cut)."""
+    if not pars_txt:
+        return [head + wire]
+    whole = head + " Custom parameters: " + "; ".join(pars_txt) + rules + wire
+    if approx_tokens(whole) <= IO_PART_TOKENS:
+        return [whole]
+
+    def cont_head(k, n):
+        return (f"USER COMPONENT I/O, part {k} of {n}: {name} ({category}) — "
+                f"custom parameters, continued: ")
+    cont_tail = ". Menu values by string TOKEN (verbatim, never index)."
+    more = " (list continues in part 2 of 99)"
+    budgets = [IO_PART_TOKENS - approx_tokens(head + " Custom parameters: " + more
+                                              + rules + wire),
+               IO_PART_TOKENS - approx_tokens(cont_head(99, 99) + cont_tail)]
+    groups: List[List[str]] = [[]]
+    used = 0
+    for t in pars_txt:
+        cost = approx_tokens(t) + 1
+        room = budgets[0] if len(groups) == 1 else budgets[1]
+        if groups[-1] and used + cost > room:
+            groups.append([])
+            used = 0
+        groups[-1].append(t)
+        used += cost
+    n = len(groups)
+    if n == 1:
+        return [whole]
+    out = [head + " Custom parameters: " + "; ".join(groups[0])
+           + f" (list continues in part 2 of {n})" + rules + wire]
+    for k, g in enumerate(groups[1:], 2):
+        out.append(cont_head(k, n) + "; ".join(g) + cont_tail)
+    return out
 
 
 # ---------------------------------------------------------------------------

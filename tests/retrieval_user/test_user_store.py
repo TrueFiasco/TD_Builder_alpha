@@ -636,3 +636,26 @@ def test_am9_chunk_only_orphan_is_named_and_hidden(stack, emb_model, tmp_path,
     assert "ORPHANED" in err and "ghostGlowComp" in err
     res = stack.search("ghostGlowComp ghost glow comp", 8)
     assert not _user_hits(res, "ghostGlowComp")
+
+
+def test_am13_every_chunk_of_a_many_parameter_comp_fits_the_window(
+        stack, emb_model, tmp_path, monkeypatch):
+    """AM13 with the real tokenizer: no user chunk is longer than the embedding
+    window, and a parameter late in a 24-parameter list is found by search."""
+    lines = [f'772935937 Par{i:02d}knob "Knob {i}" 1 1 0 0 1 1 1 2 0.25 "" "" Main {i}'
+             for i in range(23)]
+    lines.append('772935937 Glintscatter "Glint scatter amount" 1 1 0 0 1 1 1 2 '
+                 '0.25 "" "" Main 99')
+    cparm = "?\npages 1 Main\n" + "\n".join(lines) + "\n?"
+    _register(monkeypatch, tmp_path,
+              {"knobwall": ("A wall of knobs.", ["CHOP:constant"], cparm)}, emb_model)
+    ok, reason = stack.reload_user_store(tmp_path / "user_index")
+    assert ok, reason
+    got = stack._user.collection.get(where={"name": "knobwall"})
+    assert len(got["ids"]) > 3, "the parameter text should be split"
+    window = emb_model.max_seq_length
+    for doc in got["documents"]:
+        assert len(emb_model.tokenizer(doc)["input_ids"]) <= window
+    assert any("Glintscatter" in d for d in got["documents"])
+    res = stack.search("Glintscatter parameter", 8)
+    assert _user_hits(res, "knobwall"), "a late parameter must find its component"

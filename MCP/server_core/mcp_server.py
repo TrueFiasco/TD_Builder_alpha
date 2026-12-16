@@ -1037,6 +1037,63 @@ def _find_param_code(wiki_params, code: str):
     return None
 
 
+def _param_codes_of(wiki_params) -> list:
+    """The parameter codes of a wiki_parameters dict OR list (the shapes _find_param_code reads)."""
+    if isinstance(wiki_params, dict):
+        return [c for c in wiki_params if c]
+    if isinstance(wiki_params, list):
+        return [c for c in (p.get("code", p.get("name", "")) for p in wiki_params
+                            if isinstance(p, dict)) if c]
+    return []
+
+
+def _edit_distance(a: str, b: str) -> int:
+    """Edit distance counting a swap of two neighbouring letters as one edit."""
+    prev2, prev = None, list(range(len(b) + 1))
+    for i in range(1, len(a) + 1):
+        cur = [i] + [0] * len(b)
+        for j in range(1, len(b) + 1):
+            cost = 0 if a[i - 1] == b[j - 1] else 1
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+            if (prev2 is not None and i > 1 and j > 1
+                    and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]):
+                cur[j] = min(cur[j], prev2[j - 2] + 1)
+        prev2, prev = prev, cur
+    return prev[len(b)]
+
+
+def _nearest_param_codes(wiki_params, guess: str, limit: int = 5) -> list:
+    """Up to ``limit`` of the operator's own parameter codes nearest to ``guess``.
+
+    Used only after get_parameter_detail misses. Every result is drawn from the
+    operator's parameter list, never built from the guess. Two kinds of near, in
+    this order:
+      1. a small edit distance (one letter dropped, doubled or swapped; two for
+         longer names): 'outputresolutoin' -> 'outputresolution';
+      2. a shared opening of at least 4 letters and half the guess: 'sampler0top'
+         -> the 'sampler0...' block, 'size1' -> 'size...' names, 'resolutionh' ->
+         'resolution'.
+    Returns [] when nothing is near; the caller then says how many names exist.
+    """
+    if not guess:
+        return []
+    g = guess.lower()
+    max_edits = 1 if len(g) <= 5 else 2
+    by_edit, by_prefix = [], []
+    for code in _param_codes_of(wiki_params):
+        c = code.lower()
+        if c == g:
+            continue
+        shared = len(os.path.commonprefix([c, g]))
+        d = _edit_distance(g, c) if abs(len(c) - len(g)) <= max_edits else max_edits + 1
+        if d <= max_edits:
+            by_edit.append((d, -shared, code))
+        elif shared >= 4 and shared * 2 >= len(g):
+            by_prefix.append((-shared, abs(len(c) - len(g)), code))
+    ranked = [code for *_, code in sorted(by_edit)] + [code for *_, code in sorted(by_prefix)]
+    return ranked[:limit]
+
+
 async def td_build_project(design: Dict, project_name: str = None, output_dir: str = None) -> Dict:
     """
     Build a TouchDesigner .tox file from a network design specification.
@@ -2780,6 +2837,14 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 msg = f"Parameter '{parameter_name}' not found on operator '{operator_name}'"
                 if candidate:
                     msg += f" (also checked '{candidate}' as a possible compound parent; not found)"
+                # Ticket 19: offer the operator's own nearest names (never invented ones),
+                # or say how many there are, so a typo is not a dead end.
+                nearest = _nearest_param_codes(wiki_params, parameter_name)
+                if nearest:
+                    msg += f". Closest names on this operator: {', '.join(nearest)}."
+                else:
+                    msg += (f". No close match among its {len(_param_codes_of(wiki_params))} "
+                            f"parameters; call get_operator_info for the full list.")
                 return [TextContent(type="text", text=msg)]
 
             return [TextContent(

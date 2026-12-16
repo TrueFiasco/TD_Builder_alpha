@@ -88,6 +88,15 @@ def test_class_style_and_build_token_spellings_resolve():
     assert g["operator"] == "Geometry COMP" and g["parameters"]
 
 
+def test_python_class_spelling_from_kb_recipes_resolves():
+    # KB recipes tell the model to call find_parameter_usage('compositeTOP_Class', ...)
+    d = _json("find_parameter_usage", {"operator_type": "compositeTOP_Class",
+                                       "parameter_name": "operand"})
+    assert d["operator"] == "Composite TOP" and d["parameters"]
+    e = _json("find_operator_examples", {"operator": "feedbackTOP_Class"})
+    assert e["operator"] == "Feedback TOP" and e["examples"]
+
+
 def test_bare_name_says_which_operators_it_covered():
     d = _json("find_parameter_usage", {"operator_type": "noise", "parameter_name": "type"})
     assert d["_resolution"] == "multi-family"

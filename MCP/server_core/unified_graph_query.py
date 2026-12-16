@@ -20,6 +20,12 @@ def _compact_op_key(name: str) -> str:
     ('moviefileintop', 'artnetdat'): lower-cased, everything but letters and digits dropped."""
     return re.sub(r'[^a-z0-9]', '', (name or '').lower())
 
+def _strip_class_suffix(name: str) -> str:
+    """'feedbackTOP_Class' (the Python class name, as KB recipes spell it) ->
+    'feedbackTOP'."""
+    return name[:-len('_Class')] if isinstance(name, str) and name.endswith('_Class') else name
+
+
 # Docked-DAT specs (KB/docked_dats.json), loaded once and surfaced in get_operator_info
 # so experts see which helper DATs the builder auto-creates + docks for an op.
 _DOCKED_DATS_KB: Optional[Dict] = None
@@ -471,9 +477,9 @@ class UnifiedGraphQuery:
         bare name that names one operator in each of several families) or
         "unknown" (suggestions = up to 3 near documented names).
         """
-        q = (name or '').strip()
-        out: Dict[str, Any] = {"query": q, "status": "unknown", "operators": [],
-                               "suggestions": []}
+        q = _strip_class_suffix((name or '').strip())
+        out: Dict[str, Any] = {"query": (name or '').strip(), "status": "unknown",
+                               "operators": [], "suggestions": []}
         if not q:
             return out
         normalize = getattr(self, '_normalize_op_type', None)
@@ -868,6 +874,7 @@ class UnifiedGraphQuery:
         with the nearest documented names, never a bare [].
         """
         egq = self.enhanced_graph_query
+        operator_name = _strip_class_suffix(operator_name)
         doc_key = self._resolve_family_scoped_doc_key(operator_name, family)
         if doc_key is None:
             found = egq.find_examples_by_operator(operator_name, limit, family=family)

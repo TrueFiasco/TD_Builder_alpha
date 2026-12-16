@@ -20,6 +20,51 @@
   use says so in `warnings`. `pixel_shader`, `compute_shader` and `vertex_shader`
   are now accepted shader fields (they used to be ignored, leaving the stub), and
   the `td_build_project` description names these fields.
+- **`save_td_project(mode="increment")` saves unsaved work without a dialog**
+  (build-review ticket 08, owner ruling: scripts may save if the save cannot
+  raise a dialog). The only save tool copied the last file on disk, so a long
+  real-world build saved from scripts instead, 211 times, and met a surprise:
+  a save asked as `name.N.toe` landed as N+1 and TouchDesigner also rewrote the
+  unnumbered `name.toe`. The new mode saves the open project to the next free
+  numbered file beside it (N above every number on disk, so N and N+1 are both
+  free) and the project moves to it. It refuses an untitled project, a missing
+  folder and a target that exists, reads `project.name`/`project.folder` back
+  and reports the file really written (and a rewritten unnumbered file), and
+  calls it a failure if that file is not on disk. Warnings, never blocking and
+  time-limited: components with cooking off, large operator storage (biggest
+  named), the webserver component being saved in the project.
+  `mode="checkpoint"` stays the default and is unchanged; against an older
+  webserver the client says the project was not saved. The script tool now
+  refuses `project.save()` with no path and a save to a literal path that
+  exists, pointing at the new mode (a deterrent, not a wall); a save to a new
+  explicit path is allowed. The rule texts (`NON_NEGOTIABLES.md`,
+  `KNOWN_ISSUES.md`, the script tool's description) say the same, including
+  that a dialog a script opens blocks every later request until someone clicks
+  it. `test_no_save_dialog_guard.py` now allows exactly one `project.save` in
+  the webserver, in `api_service._save_to_new_file`. The webserver part takes
+  effect after the install tree is updated and TouchDesigner restarted.
+- **`create_td_node` places the node it creates** (build-review ticket 12,
+  part B). The live server's own instruction says to set `nodeX`/`nodeY` in
+  the creating call, and the tool had no way to do it. It now takes optional
+  whole-number `nodeX` and `nodeY`, set at creation; docked helper DATs move
+  with their host through the same `place()` the script tool gives scripts
+  (one implementation, now at module level in `api_service.py`). The answer
+  states the position read back from the node; without a position it says
+  where the node landed and how to place it. Against an older webserver that
+  ignores the arguments, the client says the node was not placed instead of
+  echoing the request. The webserver part takes effect after the install tree
+  is updated and TouchDesigner restarted.
+- **Live script answers fit the 24 KB answer budget** (build-review ticket 11,
+  item 4). In a long real-world build one `execute_python_script` answer was
+  211,018 characters of printed output: spent and unreadable. A whole
+  `execute_python_script` or `exec_node_method` answer (printed output, stderr,
+  `result`, and the failure text with output captured before the failure) now
+  stays under the offline server's budget (`TD_ANSWER_MAX_BYTES`, 24 KB,
+  measured in UTF-8 bytes). Over it, the start and the last 2 KB are kept (an
+  error often sits at the end), and the answer says how many bytes were cut and
+  to print less or write the output to a file and read the part needed. The cut
+  is in the live client, so it works with every webserver version; answers
+  under the budget are unchanged.
 - **`get_parameter_detail` offers the nearest real names when a parameter is not
   found** (build-review ticket 19). A wrong name, even a one-letter typo, used to
   get only `Parameter 'X' not found on operator 'Y'`. The answer still starts with

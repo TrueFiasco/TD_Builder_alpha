@@ -127,6 +127,14 @@
                   "nodeName": {
                     "type": "string",
                     "description": "Name of the new node (optional)"
+                  },
+                  "nodeX": {
+                    "type": "integer",
+                    "description": "Network-editor X position, set at creation; docked children move with the node (optional)"
+                  },
+                  "nodeY": {
+                    "type": "integer",
+                    "description": "Network-editor Y position, set at creation; docked children move with the node (optional)"
                   }
                 }
               }

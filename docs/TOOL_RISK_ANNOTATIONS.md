@@ -51,6 +51,20 @@ shape needs its own constant. That keeps `save_td_project` allow-under-auto with
 lying about read-only-ness — it is the pre-mutation safety primitive and must fire
 unattended.
 
+**`save_td_project(mode="increment")` (build-review ticket 08): class kept, with a known
+gap.** Annotations are per tool, not per mode. The increment mode writes a NEW file
+each call (so it is not idempotent: a second call writes the next number), and it
+moves the open project to that file; TouchDesigner has also been seen to rewrite the
+unnumbered `<name>.toe`. It never overwrites a file it chose (the target and the next
+number up must not exist) and does not change the live graph. The honest hint triple
+for that mode would be `readOnlyHint=False, destructiveHint=False,
+idempotentHint=False` (the shape of the offline `WRITE_ADDITIVE`), which the live
+vocabulary does not have: adding it means a new class in `MCP/live_tool_risk.json`,
+`tier_policy` and `tests/unit/test_live_tool_risk.py`. Until the owner decides, the
+tool stays `WRITE_CHECKPOINT`, so its `idempotentHint=True` is true of the default
+mode only. Read-only machines are unaffected: `WRITE_CHECKPOINT` is already denied
+there.
+
 ## Offline `td-builder` (18) — 16 read-only + 1 write-additive + 1 write-additive-idempotent
 
 | Tool | Class | Note |
@@ -94,7 +108,7 @@ unattended.
 | get_td_class_details | READ_ONLY | |
 | get_td_module_help | READ_ONLY | |
 | get_mutation_status | READ_ONLY | reports what committed since server start (post-timeout recovery) |
-| **save_td_project** | **WRITE_CHECKPOINT** | dialog-proof filesystem copy of the last-saved `.toe`; never mutates the graph; overwrites a stable target |
+| **save_td_project** | **WRITE_CHECKPOINT** | default `checkpoint` mode: dialog-proof filesystem copy of the last-saved `.toe`; never mutates the graph; overwrites a stable target. `increment` mode saves to a new numbered file and moves the project there (not idempotent; see above) |
 | **create_td_node** | **DESTRUCTIVE** | adds a node (auto-suffixes → not idempotent) |
 | **update_td_node_parameters** | **DESTRUCTIVE** | mutates params (may pulse / add sequence children); its W-A3 GLSL receipt may create+dock a persistent `<name>_info` Info DAT on the checked GLSL op if it lacks one (owner decision 2026-07-14 — within this class); the receipt resolves the consuming GLSL op via dock/sibling/capped project scan (read-only scan, no extra mutation) |
 | **delete_td_node** | **DESTRUCTIVE** | destroys a node + descendants |

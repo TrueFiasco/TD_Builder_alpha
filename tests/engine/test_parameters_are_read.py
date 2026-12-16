@@ -5,7 +5,8 @@ Found with one design sent through the real server. All of these answered SUCCES
   * {"value": 7} was written as the text "{'value': 7}";
   * on a GLSL TOP with uniforms every parameter was written raw, so {"expr": ...} and
     [1280, 720] became text, and the operator's `expressions` were dropped;
-  * a container's `expressions` were dropped;
+  * a container's `expressions` were dropped, and so was every expression listed at
+    design level, in the very form the designer expert teaches;
   * a misspelled key ("custom_parameters") had no effect.
 td_validate on its side refused every wire into a component that the design defines.
 """
@@ -26,6 +27,7 @@ import bootstrap  # noqa: E402
 bootstrap.setup()
 
 from core.format_converter import FormatConverter  # noqa: E402
+from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 from validation.logical_validator import LogicalValidator  # noqa: E402
 
@@ -84,10 +86,10 @@ def test_an_object_that_is_no_value_fails_in_words(tmp_path, bad):
             {"period": bad}, "TOP:noise", "noise", "p/n1", "p", "n1")
 
 
-@pytest.mark.parametrize("key", ["parameters", "params", "expressions"])
+@pytest.mark.parametrize("key", ["parameters", "params"])
 def test_parameters_that_are_a_list_fail_in_words(key):
     with pytest.raises(ValueError, match=f"'n1': \"{key}\" must be an object"):
-        ToxBuilder._parameters(_noise(**{key: [{"name": "period"}]}))
+        ToxBuilder(".", verbose=False)._parameters(_noise(**{key: [{"name": "period"}]}))
 
 
 def test_a_list_for_a_plain_parameter_is_said(tmp_path):
@@ -108,6 +110,54 @@ def test_a_glsl_top_with_uniforms_takes_parameters_like_any_operator(tmp_path, k
     assert got["resmult"] == "49 0 me.digits" and got["npasses"] == "49 0 me.digits"
     assert got["vec0name"] == "0 uTime" and got["pixeldat"] == "0 g1_pixel"
     assert b.build_warnings == []
+
+
+def _nested(**on_container):
+    return {"name": "c1", "type": "container", "family": "COMP", "operators": [_noise()], **on_container}
+
+
+@pytest.mark.parametrize("entry", [
+    {"operator": "c1/n1", "param": "period", "expression": "me.digits"},     # the expert's form
+    {"operator": "/project1/c1/n1", "param": "period", "expression": "me.digits"},
+    {"parameter": "c1/n1/period", "expression": "me.digits"},
+    {"parameter": "p/c1/n1/period", "expr": "me.digits"}])
+@pytest.mark.parametrize("kind", ["tox", "toe"])
+def test_an_expression_listed_at_design_level_reaches_its_operator(tmp_path, entry, kind):
+    design = {"operators": [_nested()], "expressions": [entry]}
+    if kind == "tox":
+        b, root = ToxBuilder(str(tmp_path), verbose=False), "p.tox.dir/p"
+        b.build_tox(design, "p")
+    else:
+        b, root = ToeBuilderBridge(str(tmp_path), verbose=False), "p.toe.dir/project1"
+        b.build_from_design(design, "p")
+    text = (tmp_path / root / "c1" / "n1.parm").read_text(encoding="utf-8")
+    assert "period 49 0 me.digits" in text and b.build_warnings == []
+
+
+@pytest.mark.parametrize("entry", [
+    {"operator": "n1", "param": "period", "expression": "me.digits"},
+    {"parameter": "c1/n1/period", "expression": "me.digits"}])
+def test_a_list_on_a_container_names_the_operators_inside(tmp_path, entry):
+    b = _build(tmp_path, _nested(expressions=[entry, {"param": "w", "expression": "me.digits"}]))
+    assert "period 49 0 me.digits" in (
+        tmp_path / "p.tox.dir/p/c1/n1.parm").read_text(encoding="utf-8")
+    assert _parm(tmp_path, "c1")["w"] == "49 0 me.digits" and b.build_warnings == []
+
+
+@pytest.mark.parametrize("entry, why", [
+    ({"operator": "nobody", "param": "period", "expression": "me.digits"}, "no operator"),
+    ({"operator": "n1", "expression": "me.digits"}, "cannot be read"), ("n1.period", "cannot be read")])
+def test_an_expression_for_nobody_is_said(tmp_path, entry, why):
+    b = ToxBuilder(str(tmp_path), verbose=False)
+    b.build_tox({"operators": [_noise()], "expressions": [entry]}, "p")
+    assert len(b.build_warnings) == 1 and why in b.build_warnings[0]
+
+
+def test_an_expression_keeps_the_constant_beside_it(tmp_path):
+    b = ToxBuilder(str(tmp_path), verbose=False)
+    b.build_tox({"operators": [_noise(parameters={"period": 3})],
+                 "expressions": [{"operator": "n1", "param": "period", "expression": "me.digits"}]}, "p")
+    assert _parm(tmp_path, "n1")["period"] == "49 3 me.digits"
 
 
 def test_expressions_of_a_container_are_written(tmp_path):

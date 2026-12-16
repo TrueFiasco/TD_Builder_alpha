@@ -42,6 +42,7 @@ def _tile(tmp_path, name):
 @pytest.mark.parametrize("position, tile", [
     ([300, -150], [300, -150]), ({"x": 300, "y": -150}, [300, -150]),
     ({"tile": [300, -150, 130, 90], "viewport": None}, [300, -150]),
+    (["300", "-150"], [300, -150]),
     ({"tile": None, "viewport": [0, 0, 1]}, [0, 0]), (None, [0, 0])])
 def test_every_usual_form_of_a_position_is_read(tmp_path, position, tile):
     b = _build(tmp_path, {"name": "n1", "type": "noise", "family": "TOP", "position": position})

@@ -959,7 +959,7 @@ class ToeBuilderBridge:
         # target_op -> one {"input", "label"} per entry of self.connections[target_op]:
         # the input number the wire asked for (None = next free input).
         self.wire_info = {}
-        self.expressions = {}  # op/param -> expression
+        self._design_exprs = {}  # id(operator) -> {param: expression}, see _sort_expressions
         self.palette_io_map = {}  # Maps palette_name -> {"inputs": [...], "outputs": [...], "path": ...}
         self.container_io_map = {}  # BUG-C FIX: Maps container_name -> {"outputs": [...]} for regular containers
         self.external_components = []  # Round-4 #1: external-tox refs, for the build-log summary
@@ -1010,22 +1010,23 @@ class ToeBuilderBridge:
         more = len(lines) - most
         return lines[:most] + ([f"... and {more} more"] if more > 0 else [])
 
-    @staticmethod
-    def _parameters(op: dict) -> dict:
+    def _parameters(self, op: dict) -> dict:
         """The parameters an operator or container asks for, as a copy: `parameters`, or
         `params` (td_convert's and td_validate's spelling), with its own `expressions`
-        ({"sx": "op('null1')['scale']"}) merged in."""
+        ({"sx": "op('null1')['scale']"}) and the ones listed elsewhere in the design
+        (_sort_expressions) merged in."""
         out = {}
-        for key in ("params", "parameters", "expressions"):
-            got = op.get(key)
-            if not got:
-                continue
+        listed = self._design_exprs.get(id(op))
+        for key in ("params", "parameters", "expressions", "listed"):
+            got = listed if key == "listed" else op.get(key)
+            if not got or (key == "expressions" and isinstance(got, (list, tuple))):
+                continue      # a list was read by _sort_expressions
             if not isinstance(got, dict):
                 raise ValueError(
                     f"'{op.get('name')}': \"{key}\" must be an object of parameter names, e.g. "
                     + ('{"tx": "absTime.seconds"}' if key == "expressions" else '{"period": 2}')
                     + f"; got {type(got).__name__}.")
-            if key != "expressions":
+            if key not in ("expressions", "listed"):
                 out.update(got)
                 continue
             for pname, expr in got.items():
@@ -1093,6 +1094,12 @@ class ToeBuilderBridge:
                 return list(default)
         else:
             got = pos
+        if isinstance(got, (list, tuple)):
+            try:                       # "100" is a number somebody quoted
+                got = [float(v) if isinstance(v, str) else v for v in got]
+                got = [int(v) if isinstance(v, float) and v.is_integer() else v for v in got]
+            except ValueError:
+                pass
         if isinstance(got, (list, tuple)) and len(got) >= 2 and all(
                 isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
                 for v in got[:2]):
@@ -1150,7 +1157,6 @@ class ToeBuilderBridge:
         self._prepass_component_io(network)
 
         # Build expression map
-        self._build_expression_map(network.get("expressions", []))
 
         # =================================================================
         # BUG-012 FIX: Extract table_data map for Table DAT operators
@@ -1245,14 +1251,59 @@ class ToeBuilderBridge:
                     if src not in self.connections[base_name]:
                         self.connections[base_name].append(src)
 
-    def _build_expression_map(self, expressions: list):
-        """Build a map of op/param -> expression."""
-        self.expressions = {}
-        for expr in expressions:
-            param_path = expr.get("parameter", "")
-            expression = expr.get("expression", "")
-            if param_path and expression:
-                self.expressions[param_path] = expression
+    def _sort_expressions(self, network: dict):
+        """Hand every expression listed apart from its operator to that operator.
+
+        The list may stand at design level or on a container. An entry is what the
+        designer expert writes, {"operator": "viz/level1", "param": "opacity",
+        "expression": "..."}, or {"parameter": "viz/level1/opacity", "expression": "..."}.
+        _parameters merges them like the operator's own `expressions`. An entry that
+        names no operator of the design is a warning: it used to vanish."""
+        self._design_exprs, at, lists = {}, {}, [("", network.get("expressions"))]
+
+        def walk(nodes, scope):
+            for n in nodes or []:
+                if not isinstance(n, dict) or not n.get("name"):
+                    continue
+                parent = str(n.get("parent") or "").strip("/") if not scope else ""
+                path = "/".join(p for p in (scope, parent, str(n["name"]).strip("/")) if p)
+                at[path] = n
+                if isinstance(n.get("expressions"), (list, tuple)):
+                    lists.append((path, n["expressions"]))
+                ops, _, nested = _WIRES.scope_parts(n)
+                walk(list(ops) + list(nested), path)
+
+        walk(list(network.get("operators") or []) + list(network.get("containers") or []), "")
+
+        def find(scope, path):
+            segs = [p for p in str(path).split("/") if p]
+            # as written; inside the container that holds the list; below a root segment
+            for tried in ("/".join([scope] + segs if scope else segs), "/".join(segs),
+                          "/".join(segs[1:]) if len(segs) > 1 else None):
+                if tried and tried in at:
+                    return at[tried]
+            return None
+
+        for scope, entries in lists:
+            if isinstance(entries, dict):      # design level {"viz/level1/opacity": "..."}
+                entries = [{"parameter": k, "expression": v} for k, v in entries.items()]
+            for e in entries or []:
+                node = par = expr = None
+                if isinstance(e, dict):
+                    expr = e.get("expression") or e.get("expr")
+                    par, path = e.get("param") or e.get("parameter"), e.get("operator") or e.get("op")
+                    if isinstance(par, str) and not path:
+                        path, par = par.rpartition("/")[::2]
+                    node = find(scope, path) if path else at.get(scope)
+                if node is None or not isinstance(par, str) or not par or not isinstance(expr, str):
+                    self._warn(
+                        f"expression {str(e)[:160]} had no effect: "
+                        + ("no operator of the design has that path."
+                           if isinstance(e, dict) and par and isinstance(expr, str) else
+                           "it cannot be read.")
+                        + ' Write {"operator": "viz/level1", "param": "opacity", "expression": "..."}.')
+                    continue
+                self._design_exprs.setdefault(id(node), {})[par] = expr
 
     def _write_system_files(self):
         """Write root-level system files for a `.toe` project (Round-4 #8 — make `.toe`
@@ -1568,12 +1619,7 @@ end
             # the shipped KB — the single source of truth. See quarantine/README.md.
             td_value = resolve_menu_value(td_param_name, param_value)
 
-            # Check if there's an expression for this param (inline or from expressions map)
-            expr_key = f"{full_path.replace('project1/', '')}/{param_name}"
-            alt_expr_key = f"{container_path.replace('project1/', '')}/{name}/{param_name}"
-
-            expression = inline_expression or self.expressions.get(expr_key) or self.expressions.get(alt_expr_key)
-
+            expression = inline_expression
             if expression:
                 # Mode 49 = Python expression (mode 17 is for CHOP expressions).
                 lines.append(_parm_line(td_param_name, 49, td_value, expression))
@@ -2393,6 +2439,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             raise ValueError(" ".join(problems[:3]) + more)
         top_ops = network.get("operators", []) or []
         self._warn_unread_keys(list(top_ops) + list(network.get("containers", []) or []))
+        self._sort_expressions(network)
         top = self._design_tree(None, top_ops, network.get("containers", []) or [])
         top_names = self._scope_names(top_ops, network.get("containers", []) or [])
         # ToxBuilder's `"parent"` field form: the named parents are containers too.

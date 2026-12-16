@@ -37,7 +37,8 @@
 - **Every way of writing a parameter reaches the file.** `params` (what `td_convert`
   returns) was ignored, `{"value": 7}` was written as that text, a container's
   `expressions` were dropped, and on a GLSL TOP with uniforms every expression and
-  `resolution` became text, all with SUCCESS. An object that is no value now fails
+  `resolution` became text, all with SUCCESS. So was every expression listed at design
+  level, in the form the designer expert teaches (`operator`, `param`, `expression`). An object that is no value now fails
   in words; a key the builder does not read is named in a warning.
 - **`noiseTOP` is a valid type**, as the tool's description always said: build and
   `td_validate` both refused it. Invented types are now found inside operators too.

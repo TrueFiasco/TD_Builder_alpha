@@ -14,6 +14,7 @@ from .models import (
     Input, ExtraFile, ParameterValue, ExpressionLanguage, ParameterMode
 )
 from .operator_registry import OperatorRegistry
+from .glsl_uniforms import design_uniform_findings
 
 
 def _short_type_is(node: Dict[str, Any], want: str) -> bool:
@@ -173,6 +174,9 @@ class FormatConverter:
         )
         # Container contents are flattened away above; keep the paths for the reference stage.
         network.declared_paths = declared_paths(builder_json, metadata.root_comp)
+        # Same reason for GLSL `uniforms`: judged on the design, at any depth, by the rule
+        # set the builder uses (core/glsl_uniforms.py); the td_rules stage reports them.
+        network.uniform_findings = design_uniform_findings(builder_json)
 
         return network
 

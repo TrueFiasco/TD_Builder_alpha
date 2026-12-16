@@ -178,15 +178,15 @@ def test_glsl_pop_spaced_expr_quoted_and_next_uniform_survives(tmp_path, read_pa
     assert codes.get("outputattrs") == ("0", "P")
 
 
-def test_glsl_pop_dict_form_spaced_string_value_contained(tmp_path):
-    """Dict-form uniforms with a garbage spaced string value: TD will reject the
-    uniform, but the FILE must stay parseable (value quoted, no desync)."""
+def test_glsl_pop_dict_form_spaced_string_value_refused(tmp_path):
+    """Dict-form uniforms with a garbage spaced string value used to be written (quoted,
+    no desync) for TD to reject at load. It is now refused before anything is written
+    (engine/core/glsl_uniforms.py): a text value is not a number, an expression goes in
+    `expr`."""
     design = {"operators": [{"name": "pg", "type": "glsl", "family": "POP",
                              "uniforms": {"uS": "a b"}}]}
-    parm_path = _build_parm(tmp_path, design, "w2b_pop_dict", "pg")
-    body = parm_path.read_text(encoding="utf-8")
-    assert 'vec0valuex 0 "a b"' in body, body
-    _assert_no_unquoted_space(body)
+    with pytest.raises(ValueError, match=r"operator 'pg'.*\"uS\".*'expr'"):
+        _build_parm(tmp_path, design, "w2b_pop_dict", "pg")
 
 
 # ---------------------------------------------------------------------------

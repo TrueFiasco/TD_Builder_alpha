@@ -37,6 +37,7 @@ class ToxBuilder(ToeBuilderBridge):
         # meant for one project) links files relatively instead, like a .toe.
         self.standalone = _truthy(network.get("standalone", True))
         self._linked_files = []
+        self._artifact = f"{component_name}.tox"
 
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.project_dir = self.output_dir / f"{component_name}.tox.dir"
@@ -212,14 +213,28 @@ end
     def _collapse_tox(self, component_name: str) -> Optional[Path]:
         self.log("[5/4] Collapsing to TOX...")
         tox_path = self.output_dir / f"{component_name}.tox"
-        if tox_path.exists():
-            tox_path.unlink()
 
+        # Resolve the tool BEFORE touching the previous .tox: no TouchDesigner, no change.
         toecollapse = resolve_td_tool("toecollapse")
         if toecollapse is None:
             self.log(f"[ERROR] {td_tool_missing_error('toecollapse')}")
             return None
 
+        # The previous .tox is set aside (kept under Backup/ if it was changed since the
+        # builder wrote it) and put back if the collapse does not produce one.
+        guard = self._guard(tox_path.name)
+        token = guard.set_aside(tox_path.name)
+        made = None
+        try:
+            made = self._run_tox_collapse(toecollapse, component_name, tox_path)
+        finally:
+            if made:
+                guard.settle(token, tox_path.name)
+            else:
+                guard.restore(token)
+        return made
+
+    def _run_tox_collapse(self, toecollapse, component_name: str, tox_path: Path) -> Optional[Path]:
         # Pass the .toc file path, not the .dir directory
         toc_path = self.output_dir / f"{component_name}.tox.toc"
         try:

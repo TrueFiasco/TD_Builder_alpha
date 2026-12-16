@@ -3,6 +3,19 @@
 ## Unreleased
 
 ### Fixed
+- **A rebuild no longer silently replaces work, and bad GLSL `uniforms` are refused.**
+  When a rebuild replaces a file the builder did not last write there (a hand-edited
+  shader or a DAT's `file`, a `.toe`/`.tox` opened and saved in TouchDesigner), the
+  old file is first kept as `Backup/<name>.<N><ext>` in the output folder and the
+  build's `warnings` name both; the design still wins. The builder records what it
+  wrote in `.td_builder_written.json` there (per built file, relative paths), so an
+  unchanged rebuild stays quiet. The previous `.toe`/`.tox` is no longer deleted
+  before `toecollapse` runs: without TouchDesigner, or when the collapse fails, it
+  stays. GLSL `uniforms` that were dropped or zeroed (a list of names, a bare string,
+  wrong keys, a text value, no value, more than four components, a bad or repeated
+  name) are now a `td_validate` error and a build error with the same message
+  (`MCP/engine/core/glsl_uniforms.py` decides for both); `uniforms` on an operator
+  that does not take them (GLSL MAT, ...) is a warning.
 - **The knowledge base keeps loading while the client is quiet** (Windows). The
   server's waiting read on standard input held the client's pipe, so the
   background load stopped at `import numpy` until the client sent its next

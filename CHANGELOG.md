@@ -3,6 +3,27 @@
 ## Unreleased
 
 ### Fixed
+- **Knowledge-base lookups take any spelling of an operator, answer short, and
+  say why they are empty.** `find_parameter_usage` and
+  `find_operator_combination` answered `[]` for "Noise TOP" or "noiseTOP" (only
+  "TOP:noise" matched); they now resolve names the way `get_operator_info` does,
+  including create tokens ("Geo COMP" -> Geometry COMP, which examples record as
+  `COMP:geo`). A bare name that means several operators
+  says which; an unknown operator, an operator in no example, a parameter no
+  example changes, and a parameter the operator does not have (with the nearest
+  real names) each say so. Parameters match exactly, not by substring.
+  `query_graph` and `get_parameter_detail` say when an operator is unknown.
+  Short answers by default: `find_parameter_usage` gives the parameters examples
+  change, how often, the common values and example ids (about 0.7 KB, was 20 KB
+  in parts); `find_operator_examples` gives each example's operators, wiring and
+  the queried operator's settings (`example_id=` returns one in full);
+  `query_graph` family lists every documented name (146 TOPs, was 93) and params
+  gives types, defaults and menu tokens. `compact=false` keeps the long forms.
+  `expand_toe_file(mode="full")` over the 24 KB answer budget comes in parts
+  (`part=`) or for one component (`component=`) instead of inline up to 256 KB
+  and nothing above it. `get_server_info` explains `dense_count`, which now keeps
+  the measured count when the search store fails to open. The GLSL expert no
+  longer lists the nonexistent "GLSL Create POP".
 - **The knowledge base keeps loading while the client is quiet** (Windows). The
   server's waiting read on standard input held the client's pipe, so the
   background load stopped at `import numpy` until the client sent its next

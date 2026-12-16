@@ -5,7 +5,8 @@
 one go, past the 24 KB a session can read. Over budget, each now answers in
 parts of WHOLE entries: every part fits, says which part it is and the exact
 call that returns the next, and the parts together are the whole answer. Under
-budget the answer is unchanged, byte for byte.
+budget the answer is unchanged, byte for byte. These are the long forms
+(compact=false); the short defaults are tested in test_kb_short_answers.py.
 
 Hermetic: the knowledge graph is faked at the module-global seam the handlers
 read; the real call_tool is driven.
@@ -52,7 +53,12 @@ class _FakeGraph:
                                           "TOP": [_example(i) for i in range(8)]}}
         return [_example(i) for i in range(self.n)][:limit if operator == "big" else 2]
 
-    def find_parameter_usage(self, operator_type, parameter_name, limit=10):
+    def resolve_operator(self, name, family=None):
+        return {"query": name, "status": "exact", "suggestions": [],
+                "operators": [{"name": "Thing TOP", "family": "TOP",
+                               "tokens": ["TOP:thing"]}]}
+
+    def find_parameter_usage(self, operator_type, parameter_name, limit=10, op_tokens=None):
         return [{"parameter_name": "amp", "parameter_value": i % 3,
                  "operator_instance": f"op{i}", "operator_type": "TOP:thing",
                  "example": _example(i)} for i in range(limit)]
@@ -101,12 +107,12 @@ def _all_parts(tool, args):
 
 
 def test_examples_under_budget_unchanged():
-    text = _call("find_operator_examples", {"operator": "small"})
+    text = _call("find_operator_examples", {"operator": "small", "compact": False})
     assert text == json.dumps(_FakeGraph().find_examples_by_operator("small"))
 
 
 def test_examples_over_budget_come_in_whole_parts_that_rebuild_the_answer():
-    args = {"operator": "big", "family": "TOP", "limit": 20}
+    args = {"operator": "big", "family": "TOP", "limit": 20, "compact": False}
     full = _FakeGraph().find_examples_by_operator("big", 20)
     assert _size(json.dumps(full)) > BUDGET
     parts = _all_parts("find_operator_examples", args)
@@ -121,7 +127,7 @@ def test_examples_over_budget_come_in_whole_parts_that_rebuild_the_answer():
 
 
 def test_multi_family_examples_regroup_by_family():
-    parts = _all_parts("find_operator_examples", {"operator": "multi"})
+    parts = _all_parts("find_operator_examples", {"operator": "multi", "compact": False})
     full = _FakeGraph().find_examples_by_operator("multi")
     rebuilt = {}
     for p in parts:
@@ -133,12 +139,14 @@ def test_multi_family_examples_regroup_by_family():
 
 
 def test_part_out_of_range_is_an_error_naming_the_count():
-    text = _call("find_operator_examples", {"operator": "big", "limit": 20, "part": 99})
+    text = _call("find_operator_examples", {"operator": "big", "limit": 20, "part": 99,
+                                            "compact": False})
     assert text.startswith("ERROR") and "part 99" in text and " of " in text
 
 
 def test_parameter_usage_over_budget_comes_in_parts():
-    args = {"operator_type": "TOP:thing", "parameter_name": "amp", "limit": 20}
+    args = {"operator_type": "TOP:thing", "parameter_name": "amp", "limit": 20,
+            "compact": False}
     parts = _all_parts("find_parameter_usage", args)
     joined = [h for p in parts for h in p["results"]]
     assert joined == _FakeGraph().find_parameter_usage("TOP:thing", "amp", 20)
@@ -146,10 +154,11 @@ def test_parameter_usage_over_budget_comes_in_parts():
 
 
 def test_query_graph_family_and_params_come_in_parts():
-    fam = _all_parts("query_graph", {"command": "family", "family": "TOP"})
+    fam = _all_parts("query_graph", {"command": "family", "family": "TOP", "compact": False})
     assert [o for p in fam for o in p["results"]] == _FakeGraph().get_operators_by_family("TOP")
     assert "compact=true" in fam[0]["_part"]["note"]
-    prm = _all_parts("query_graph", {"command": "params", "operator": "Thing TOP"})
+    prm = _all_parts("query_graph", {"command": "params", "operator": "Thing TOP",
+                                     "compact": False})
     rebuilt = {}
     for p in prm:
         rebuilt.update(p["results"])

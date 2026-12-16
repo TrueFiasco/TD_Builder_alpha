@@ -63,7 +63,7 @@ except ImportError:
 
 # Output budgets for the two flood-prone tools (W4b). server_core is on sys.path
 # (inserted above); output_budget is a pure json/os module — safe to import here.
-from output_budget import budget_full_expand, budget_hybrid_results  # noqa: E402
+from output_budget import budget_hybrid_results  # noqa: E402
 from output_budget import _cap as _budget_cap, sized as _sized  # noqa: E402
 from stdio_input import take_stdin  # noqa: E402
 
@@ -355,7 +355,7 @@ def _entry_label(item) -> str:
 
 
 def _paged_answer(result, tool: str, arguments: dict, part=1, note: str = "",
-                  max_bytes: Optional[int] = None):
+                  max_bytes: Optional[int] = None, list_key: Optional[str] = None):
     """One readable answer of a KB lookup that can outgrow the answer budget (TE1).
 
     The ``get_expert_prompt`` part mechanism, for JSON answers: an answer under
@@ -368,16 +368,22 @@ def _paged_answer(result, tool: str, arguments: dict, part=1, note: str = "",
     in part 1, which entries each part holds (``index``). ``note`` names a smaller form
     of the same answer, if the tool has one.
 
-    Shapes: a list (entries = items), a ``results_by_family`` dict (entries =
-    examples, regrouped by family per part) or any other dict (entries = its
-    key/value pairs). Returns the payload to emit, or an ``ERROR:`` string
-    for a part out of range.
+    Shapes: a list (entries = items), a dict whose ``list_key`` holds a list
+    (entries = that list's items; every part keeps the dict's other keys), a
+    ``results_by_family`` dict (entries = examples, regrouped by family per
+    part) or any other dict (entries = its key/value pairs). Returns the
+    payload to emit, or an ``ERROR:`` string for a part out of range.
     """
     limit = (ANSWER_MAX_BYTES - _ENVELOPE_MARGIN) if max_bytes is None else max_bytes
     full_bytes = _emitted_bytes(result)
     if full_bytes < limit and part in (1, None, "1"):
         return result
-    if isinstance(result, list):
+    if list_key and isinstance(result, dict) and isinstance(result.get(list_key), list):
+        entries = list(result[list_key])
+
+        def rebuild(chunk):
+            return {**result, list_key: list(chunk)}
+    elif isinstance(result, list):
         entries = list(result)
 
         def rebuild(chunk):
@@ -421,6 +427,8 @@ def _paged_answer(result, tool: str, arguments: dict, part=1, note: str = "",
     labels = [_entry_label(e) for e in entries]
     index_bytes = _emitted_bytes(labels) + 64
     header_bytes = 1024 + len(note.encode("utf-8")) + index_bytes
+    if list_key and isinstance(result, dict):
+        header_bytes += _emitted_bytes({k: v for k, v in result.items() if k != list_key})
     parts = _pack(max(limit - header_bytes, 1024))
     n = len(parts)
     try:
@@ -452,10 +460,198 @@ def _paged_answer(result, tool: str, arguments: dict, part=1, note: str = "",
     return {"_part": meta, "results": rebuild(parts[k - 1])}
 
 
-def _paged_text(result, tool: str, arguments: dict, note: str = "") -> str:
+def _paged_text(result, tool: str, arguments: dict, note: str = "",
+                list_key: Optional[str] = None) -> str:
     """``_paged_answer`` as the handler's text (a part out of range stays an ERROR line)."""
-    out = _paged_answer(result, tool, arguments, arguments.get("part", 1), note)
+    out = _paged_answer(result, tool, arguments, arguments.get("part", 1), note,
+                        list_key=list_key)
     return out if isinstance(out, str) else json.dumps(out)
+
+
+# --------------------------------------------------------------------------
+# Short KB answers and answers that say why they are empty
+# --------------------------------------------------------------------------
+def _unknown_operator(query: str, suggestions) -> dict:
+    """The answer for an operator name the knowledge base does not know."""
+    sugg = list(suggestions or [])
+    return {
+        "_resolution": "unknown-operator",
+        "_query": query,
+        "suggestions": sugg,
+        "message": (
+            f"'{query}' is not an operator the knowledge base knows"
+            + (f"; did you mean {', '.join(sugg)}?" if sugg else ".")
+            + " Name it as 'Noise TOP', 'noiseTOP' or 'TOP:noise'; "
+              "query_graph(command='family', family=<FAMILY>) lists a family's names."),
+    }
+
+
+def _conn_text(c: dict) -> str:
+    """'a -> b' for an example wire; ':N' marks the target input when it is not 0."""
+    to_in = str(c.get("to_input", "0") or "0")
+    return f"{c.get('from')} -> {c.get('to')}" + ("" if to_in == "0" else f":{to_in}")
+
+
+def _short_value(v, keep: int = 200):
+    if isinstance(v, str) and len(v) > keep:
+        return v[:keep] + f"… ({len(v) - keep} more chars)"
+    return v
+
+
+def _example_brief(ex: dict, tokens) -> dict:
+    """One example network without the full parameter dump: what it shows, every
+    operator (name: type), the wiring, and the queried operator's own settings."""
+    if not isinstance(ex, dict):
+        return ex
+    toks = {str(t).lower() for t in tokens or []}
+    ops = ex.get("operators") or []
+    out = {"example_id": ex.get("example_id")}
+    for k in ("label", "topic"):
+        if ex.get(k):
+            out[k] = ex[k]
+    text = (ex.get("text_explanation") or "").strip()
+    if text:
+        out["explanation"] = _short_value(text, 300)
+    out["operators"] = {o.get("name"): o.get("type") for o in ops if isinstance(o, dict)}
+    out["connections"] = [_conn_text(c) for c in ex.get("connections") or []
+                          if isinstance(c, dict)]
+    own = {o.get("name"): {p: _short_value(v) for p, v in (o.get("parameters") or {}).items()}
+           for o in ops if isinstance(o, dict)
+           and str(o.get("type", "")).lower() in toks and o.get("parameters")}
+    if own:
+        out["parameters"] = own
+    for k in ("match", "matched_operator"):
+        if k in ex:
+            out[k] = ex[k]
+    return out
+
+
+def _examples_short(result, tokens, operator: str, display: Optional[str]):
+    """find_operator_examples' default answer: every example in brief."""
+    call_op = display or operator
+    note = (
+        "Short form: each example's operators (name: type), its wiring ('a -> b', "
+        "':N' = input N) and the settings of the queried operator's own instances. "
+        f"One example in full, with every operator's parameters: "
+        f"find_operator_examples(operator='{call_op}', example_id='<example_id>'). "
+        "compact=false returns every example in full (large; comes in parts).")
+    if isinstance(result, list):
+        out = {"operator": call_op,
+               "examples": [_example_brief(e, tokens) for e in result]}
+        if not result:
+            out["message"] = (f"No example network in the knowledge base shows "
+                              f"'{operator}'. get_operator_info gives its parameters.")
+        out["_note"] = note
+        return out
+    if isinstance(result, dict) and isinstance(result.get("results_by_family"), dict):
+        out = dict(result)
+        out["results_by_family"] = {
+            fam: [_example_brief(e, tokens) for e in exs or []]
+            for fam, exs in result["results_by_family"].items()}
+        out["_note"] = note
+        return out
+    return result
+
+
+def _param_known_on(wiki_params, parameter_name: str) -> bool:
+    """Whether the operator documents `parameter_name` (or it is a compound
+    parent/leaf of a documented one)."""
+    if _find_param_code(wiki_params, parameter_name) is not None:
+        return True
+    parent = _strip_compound_leaf_suffix(parameter_name)
+    if parent and _find_param_code(wiki_params, parent) is not None:
+        return True
+    want = parameter_name.lower()
+    return any(c.lower().startswith(want)
+               and re.fullmatch(r"[xyzwrgbauv]|\d+", c.lower()[len(want):])
+               for c in _param_codes_of(wiki_params))
+
+
+def _why_no_usage(ref: dict, summary: dict, parameter_name: Optional[str]) -> None:
+    """Say, in `summary`, why it lists no parameters: the operator is in no
+    example, the parameter is never changed in them, or it does not exist."""
+    name, n = ref["name"], summary["used_in"]["instances"]
+    if n == 0:
+        summary["_resolution"] = "no-examples"
+        summary["message"] = (
+            f"No example network in the knowledge base uses {name}; this is a gap in "
+            f"the examples, not a failed search. get_operator_info('{name}') lists its "
+            f"parameters; get_parameter_detail gives one parameter's default and menu tokens.")
+        return
+    if not parameter_name:
+        summary["message"] = (f"{name} appears {n} time(s) in the examples, but none "
+                              f"changes any parameter from its default.")
+        return
+    info = knowledge_graph.get_operator_info(name) if knowledge_graph else None
+    wiki = (info or {}).get("wiki_parameters") or {}
+    if not wiki:
+        summary["_resolution"] = "parameter-not-set"
+        summary["message"] = (
+            f"None of the {n} use(s) of {name} in the example networks sets "
+            f"'{parameter_name}', and the KB has no parameter list for {name} to check "
+            f"the name against.")
+        return
+    if _param_known_on(wiki, parameter_name):
+        summary["_resolution"] = "parameter-not-set"
+        summary["message"] = (
+            f"'{parameter_name}' is a parameter of {name}, but none of its {n} use(s) "
+            f"in the example networks sets it (an example records only values changed "
+            f"from the default). get_parameter_detail('{name}', '{parameter_name}') "
+            f"gives its default, range and menu tokens.")
+        return
+    nearest = _nearest_param_codes(wiki, parameter_name)
+    summary["_resolution"] = "unknown-parameter"
+    summary["nearest"] = nearest
+    summary["message"] = (
+        f"{name} has no parameter '{parameter_name}'."
+        + (f" Closest names on this operator: {', '.join(nearest)}." if nearest else
+           f" No close match among its {len(_param_codes_of(wiki))} parameters; "
+           f"get_operator_info('{name}') lists them."))
+
+
+def _parameter_usage_short(refs, query: str, parameter_name: Optional[str]) -> dict:
+    """find_parameter_usage's default answer: per operator, which
+    parameters the examples set, how often, the common values and example ids."""
+    summaries = []
+    for ref in refs:
+        s = knowledge_graph.parameter_usage_summary(ref, parameter_name)
+        if not s["parameters"]:
+            _why_no_usage(ref, s, parameter_name)
+        summaries.append(s)
+    first = refs[0]["name"]
+    note = (
+        "Short form: the parameters the example networks change on this operator "
+        "(set_on = how many of its used_in.instances change it), the commonest values "
+        "with counts, and up to 3 example ids. One example in full: "
+        f"find_operator_examples(operator='{first}', example_id='<example_id>'). "
+        "Every hit with its whole example network: compact=false (large; comes in parts).")
+    if len(summaries) == 1:
+        ans = {"parameter_name": parameter_name, **summaries[0]}
+    else:
+        names = [r["name"] for r in refs]
+        ans = {
+            "_resolution": "multi-family",
+            "_query": query,
+            "_families": [r["family"] for r in refs],
+            "message": (f"'{query}' names {len(names)} operators ({', '.join(names)}); "
+                        f"this answer covers each of them. Name one (e.g. '{first}') "
+                        f"to ask about a single operator."),
+            "parameter_name": parameter_name,
+            "by_operator": summaries,
+        }
+    ans["_note"] = note
+    # Answer budget: drop the least-used parameters, saying how many and how to ask.
+    room = ANSWER_MAX_BYTES - _ENVELOPE_MARGIN
+    while _emitted_bytes(ans) > room:
+        biggest = max(summaries, key=lambda s: len(s["parameters"]))
+        if not biggest["parameters"]:
+            break
+        drop = max(1, len(biggest["parameters"]) // 4)
+        del biggest["parameters"][-drop:]
+        biggest["parameters_omitted"] = biggest.get("parameters_omitted", 0) + drop
+        biggest["omitted_hint"] = ("The least-used parameters are left out to fit the "
+                                   "answer budget; pass parameter_name='<name>' for one.")
+    return ans
 
 
 # --------------------------------------------------------------------------
@@ -519,8 +715,10 @@ hybrid_search = None
 #   failed   — knowledge_graph could not be loaded. No KB tools work.
 # _KB_REASON: human-readable detail for partial/failed states. Empty otherwise.
 # _DENSE_COUNT: vector-store document count measured at load. None = not measured
-#              (pending/warming, vector_db missing, init failed), 0 = measured
-#              empty (the trap above), N>0 = healthy. Surfaced by get_server_info.
+#              (pending/warming, vector_db missing, graph failed), 0 = measured
+#              empty (the trap above), N>0 = documents counted (healthy, or the
+#              search adapter failed to open them: kb_status says which).
+#              Surfaced by get_server_info with a dense_count_note.
 _KB_STATUS = "pending"
 _KB_REASON: str = ""
 _DENSE_COUNT: Optional[int] = None
@@ -624,6 +822,26 @@ def _kb_check(needs_semantic: bool = False) -> Optional[Dict[str, Any]]:
         "message": _KB_REASON or "KB unavailable; see server stderr.",
         "actionable": True,
     }
+
+
+def _dense_count_note() -> str:
+    """One sentence saying what get_server_info's dense_count (and a null) means now."""
+    n, st = _DENSE_COUNT, _KB_STATUS
+    if n is None:
+        if st in ("pending", "warming", "graph_ready"):
+            return ("null: not measured yet, the semantic-search store is still loading; "
+                    "ask again in 30 s.")
+        if st == "failed":
+            return "null: not measured, the KB failed to load; kb_reason says why."
+        return ("null: no store to count (vector_db or its chroma.sqlite3 is missing); "
+                "semantic search is off. kb_reason says how to fetch it.")
+    if n == 0:
+        return ("0: the store exists but holds no documents, so semantic search would "
+                "find nothing; it is off. kb_reason says how to re-fetch it.")
+    if st == "ready":
+        return f"{n} documents in the semantic-search store; semantic search is on."
+    return (f"{n} documents counted in the store, but semantic search did not start "
+            f"(kb_status '{st}'); kb_reason says why and how to repair it.")
 
 
 def _vector_db_ro_doc_count(vdb):
@@ -770,6 +988,9 @@ def _load_kb():
             )
         except Exception as e:
             _KB_STATUS = "partial"
+            # The store WAS measured (read-only, above); keep that count rather
+            # than leaving null, which reads as "never measured".
+            _DENSE_COUNT = _ro_count
             _KB_REASON = _kb_repair_message(
                 f"Semantic search init error: {e}. Graph tools still work. "
                 f"Check server stderr for the full traceback. The most common "
@@ -1597,7 +1818,12 @@ async def list_tools() -> list[Tool]:
         Tool(
             annotations=READ_ONLY,
             name="query_graph",
-            description="Query TouchDesigner knowledge graph. Use compact=true for 'family' queries to get just names (saves ~700K context).",
+            description=(
+                "Query the TouchDesigner knowledge graph. Short by default: 'family' gives "
+                "the family's operator names, 'params' each parameter's type, default and "
+                "menu tokens, 'related' related operators. compact=false gives the full "
+                "records (large; comes in parts)."
+            ),
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -1616,8 +1842,11 @@ async def list_tools() -> list[Tool]:
                     },
                     "compact": {
                         "type": "boolean",
-                        "description": "If true, returns only names for 'family' queries. Default: false",
-                        "default": False
+                        "description": (
+                            "Default true: 'family' = operator names, 'params' = type, "
+                            "default and menu tokens per parameter. false = full records."
+                        ),
+                        "default": True
                     },
                     "part": {
                         "type": "integer",
@@ -1648,8 +1877,10 @@ async def list_tools() -> list[Tool]:
             name="find_operator_examples",
             description=(
                 "Find real example networks demonstrating how to use a specific operator. "
-                "Returns parameter values, connections, and text explanations from working "
-                "TouchDesigner examples.\n"
+                "Short by default: per example what it shows, its operators (name: type), "
+                "its wiring and the queried operator's own settings. Pass `example_id` for "
+                "one example in full (every operator's parameters); compact=false returns "
+                "every example in full.\n"
                 "\n"
                 "Disambiguation: pass `family='TOP'` (etc.), or use the colon-form "
                 "('TOP:noise') / family-suffixed ('noiseTOP') / space-separated ('noise TOP') "
@@ -1657,7 +1888,7 @@ async def list_tools() -> list[Tool]:
                 "\n"
                 "Response shape (Wave 5 W5.2):\n"
                 "  - Single-family resolution (family supplied OR bare name matches one family) "
-                "    → flat list of example dicts.\n"
+                "    → {operator, examples: [...], _note} (compact=false: a flat list).\n"
                 "  - Bare name matching MULTIPLE families → bucketed dict:\n"
                 "      {_resolution: 'multi-family', _query: ..., _families: [...],\n"
                 "       results_by_family: {CHOP: [...], TOP: [...], ...}}\n"
@@ -1681,6 +1912,21 @@ async def list_tools() -> list[Tool]:
                         "description": "Maximum number of examples to return (default: 10). For bucketed multi-family responses, this is per-bucket.",
                         "default": 10
                     },
+                    "compact": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": (
+                            "Default true: each example without the full parameter dump. "
+                            "false = every example in full (large; comes in parts)."
+                        )
+                    },
+                    "example_id": {
+                        "type": "string",
+                        "description": (
+                            "Return this one example in full (e.g. 'TOP/noiseTOP/example1', "
+                            "from a short answer)."
+                        )
+                    },
                     "part": {
                         "type": "integer",
                         "minimum": 1,
@@ -1703,17 +1949,13 @@ async def list_tools() -> list[Tool]:
                 "how operators work together (e.g., 'CHOP:noise + CHOP:analyze', "
                 "'TOP:feedback + TOP:level').\n"
                 "\n"
-                "Wave 5 W5.1 — every entry in `operator_types` MUST encode a family scope. "
-                "Bare names like 'constant' or 'noise' are rejected with a structured error "
-                "(they previously matched across every family with the same name and could "
-                "surface cross-family false-positives silently). Accepted forms:\n"
-                "  TOP:constant   colon-form (family explicit)\n"
-                "  constantTOP    suffix-form (family explicit)\n"
-                "  constant TOP   space-separated wiki form\n"
-                "  ALL:constant   explicit opt-in for cross-family matching\n"
-                "\n"
-                "On bare-name input you get back {error, rejected, accepted_forms, hint} — "
-                "re-issue the call with one of the accepted forms."
+                "Each entry is an operator name in any form the other lookups accept: "
+                "'Noise TOP', 'noiseTOP', 'TOP:noise', the create token ('COMP:geo'), or "
+                "'ALL:noise' to match every family. A bare name ('geometry') is accepted "
+                "when it names one operator; one that names several ('noise') is refused "
+                "with the operators it could mean. Unknown names come back with the "
+                "nearest real ones; no match says whether the operators are used apart "
+                "but never together."
             ),
             inputSchema={
                 "type": "object",
@@ -1721,7 +1963,7 @@ async def list_tools() -> list[Tool]:
                     "operator_types": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "List of family-scoped operator types to find together. Each entry must be in one of: 'TOP:noise' (colon), 'noiseTOP' (suffix), 'noise TOP' (space), or 'ALL:noise' (opt-in any-family). Bare names like 'noise' are rejected."
+                        "description": "Operators to find together, e.g. ['Noise TOP', 'Level TOP'] or ['TOP:noise', 'TOP:level']. 'ALL:noise' opts into every family; a bare name that names several operators is refused."
                     },
                     "require_connection": {
                         "type": "boolean",
@@ -1740,27 +1982,43 @@ async def list_tools() -> list[Tool]:
         Tool(
             annotations=READ_ONLY,
             name="find_parameter_usage",
-            description="Find examples of parameter usage. Use compact=true to get just values (saves ~50K context).",
+            description=(
+                "How the KB's example networks set an operator's parameters. Short by "
+                "default: which parameters they change, how often, the commonest values "
+                "with counts, and example ids. An empty answer says why (operator unknown, "
+                "in no example, parameter never changed, or no such parameter with the "
+                "nearest real names). compact=false returns every hit with its whole "
+                "example network (large; comes in parts)."
+            ),
             inputSchema={
                 "type": "object",
                 "properties": {
                     "operator_type": {
                         "type": "string",
-                        "description": "Operator type (e.g., 'analyze', 'filter', 'noise')"
+                        "description": (
+                            "Operator: 'Noise TOP', 'noiseTOP', 'TOP:noise' or a bare name "
+                            "('noise' covers every family that has one, and says so)."
+                        )
                     },
                     "parameter_name": {
                         "type": "string",
-                        "description": "Parameter name (e.g., 'function', 'method', 'type')"
+                        "description": (
+                            "Optional parameter name (e.g. 'type'); exact, plus compound "
+                            "leaves ('t' -> tx/ty/tz). Omit for every parameter."
+                        )
                     },
                     "limit": {
                         "type": "integer",
-                        "description": "Maximum number of examples to return (default: 10)",
+                        "description": "compact=false only: maximum number of hits (default: 10)",
                         "default": 10
                     },
                     "compact": {
                         "type": "boolean",
-                        "description": "If true, returns only unique values found. Default: false",
-                        "default": False
+                        "description": (
+                            "Default true: parameters, values, counts and example ids. "
+                            "false = every hit with its full example network."
+                        ),
+                        "default": True
                     },
                     "part": {
                         "type": "integer",
@@ -2022,7 +2280,14 @@ async def list_tools() -> list[Tool]:
         Tool(
             annotations=READ_ONLY,
             name="get_server_info",
-            description="Return runtime identity of this MCP server: working directory, absolute script path, version, server name, Python version, and whether the live-TD client is enabled. Use this to confirm which copy/install of the server is actually running.",
+            description=(
+                "Return runtime identity of this MCP server: working directory, absolute "
+                "script path, version, server name, Python version, and whether the "
+                "live-TD client is enabled. Use this to confirm which copy/install of the "
+                "server is actually running. KB health: kb_status, kb_reason, and "
+                "retrieval_backend.dense_count (documents in the semantic-search store; "
+                "dense_count_note says what the number, or null, means)."
+            ),
             inputSchema={
                 "type": "object",
                 "properties": {},
@@ -2041,7 +2306,9 @@ async def list_tools() -> list[Tool]:
                 "interface manifest); then pass component='<path>' to open one component at a time. "
                 "mode='full' returns the complete "
                 "lossless JSON (operator positions + raw files + .toc) that round-trips back into a "
-                ".toe.dir/.tox. Also accepts an already-expanded .toe.dir/.tox.dir (skips toeexpand)."
+                ".toe.dir/.tox; over the budget it comes in parts of whole entries (`_part` "
+                "names the next call), and component='<path>' narrows it to one component. "
+                "Also accepts an already-expanded .toe.dir/.tox.dir (skips toeexpand)."
             ),
             inputSchema={
                 "type": "object",
@@ -2063,9 +2330,19 @@ async def list_tools() -> list[Tool]:
                     "component": {
                         "type": "string",
                         "description": (
-                            "summary mode only: the absolute path of one COMP (e.g. "
-                            "'/project1/scene'); summarizes that component and everything under it. "
-                            "Use a path from the overview's component_tree."
+                            "The absolute path of one COMP (e.g. '/project1/scene'): "
+                            "summary or full JSON of that component and everything under it. "
+                            "Use a path from the overview's component_tree or full mode's "
+                            "`components` list."
+                        )
+                    },
+                    "part": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "default": 1,
+                        "description": (
+                            "mode='full' only: a full JSON over the ~24 KB answer budget "
+                            "comes in parts; `_part` says 'part k of N' and gives the next call."
                         )
                     }
                 },
@@ -2353,7 +2630,7 @@ def _summary_view(summary: dict, component: Optional[str] = None,
         "answer budget, so per-operator parameters and the connection list are left "
         "out. Open one component at a time: expand_toe_file(toe_path=..., "
         "component='<a path from component_tree>'). mode='full' returns the lossless "
-        "JSON (also size-capped)."
+        "JSON (in parts when over the budget; component= narrows it too)."
     )
 
     def _build(tree, top):
@@ -2408,6 +2685,169 @@ def _summary_view(summary: dict, component: Optional[str] = None,
             " Operators are listed in full detail until the budget runs out; open a "
             "sub-component, or a single operator, by passing its path as component.")
     return out
+
+
+def _scope_lossless(data: dict, component: str) -> Optional[dict]:
+    """The lossless JSON of one component and everything under it.
+
+    Files (raw_files / toc entries) whose project-relative path is the COMP's
+    own ('proj/scene.n') or under it ('proj/scene/...'), its operators, and the
+    connections touching them. None when no operator has that path."""
+    comp = "/" + component.strip().strip("/")
+    ops = data.get("operators") or []
+    if not any(isinstance(o, dict) and o.get("path") == comp for o in ops):
+        return None
+    rel = comp[1:]
+
+    def in_file(k: str) -> bool:
+        k = str(k)
+        if k.startswith(rel + "/"):
+            return True
+        return k.startswith(rel + ".") and "/" not in k[len(rel) + 1:]
+
+    def in_op(p) -> bool:
+        return p == comp or str(p).startswith(comp + "/")
+
+    ld = data.get("lossless_data") or {}
+    scoped_ld = {
+        "raw_files": {k: v for k, v in (ld.get("raw_files") or {}).items() if in_file(k)},
+        "toc_order": [k for k in ld.get("toc_order") or [] if in_file(k)],
+        "toc_raw_lines": [ln for ln in ld.get("toc_raw_lines") or []
+                          if str(ln).startswith("#") or in_file(ln)],
+        "toc_disk_paths": {k: v for k, v in (ld.get("toc_disk_paths") or {}).items()
+                           if in_file(k)},
+    }
+    out = {k: data[k] for k in ("format_version", "format_layer", "metadata") if k in data}
+    out["component"] = comp
+    out["_scope"] = ("The lossless files of one component and everything under it: "
+                     "a part of the project, not a standalone .toe.dir.")
+    out["lossless_data"] = scoped_ld
+    out["operators"] = [o for o in ops if isinstance(o, dict) and in_op(o.get("path"))]
+    out["connections"] = [c for c in data.get("connections") or []
+                          if isinstance(c, dict)
+                          and (in_op(c.get("source")) or in_op(c.get("target")))]
+    return out
+
+
+def _full_view(data: dict, part=1, arguments: Optional[dict] = None,
+               max_bytes: Optional[int] = None):
+    """expand_toe_file(mode='full') within the answer budget.
+
+    Under the budget (and part 1) the lossless JSON is returned unchanged. Over
+    it, the answer comes in parts of whole entries, like the KB lookups: the
+    top-level fields, each toc line, each raw file, each operator record and
+    each connection is one entry; a single file bigger than a part comes in
+    consecutive chunks (`_chunk: [i, n]`, concatenate `content`). Joined in
+    order (lists concatenate, dicts merge), the parts are the full JSON.
+    Part 1 also lists the biggest components, to open one with `component=`.
+    Returns the payload, or an ``ERROR:`` string for a part out of range.
+    """
+    room = (ANSWER_MAX_BYTES - _ENVELOPE_MARGIN) if max_bytes is None else max_bytes
+    full_bytes = _emitted_bytes(data)
+    if full_bytes <= room and part in (1, None, "1"):
+        return data
+    arguments = dict(arguments or {})
+    body = max(room - 3072, room // 2)  # the rest: _part header, index, components
+    chunk_chars = max(body // 6, 1024)  # worst case: every char escaped as \uXXXX
+
+    entries = []  # (section, key, value)
+    for k in ("format_version", "format_layer", "metadata", "component", "_scope",
+              "statistics"):
+        if k in data:
+            entries.append((k, None, data[k]))
+    ld = data.get("lossless_data") or {}
+    for k in ("toc_order", "toc_raw_lines"):
+        for i, v in enumerate(ld.get(k) or []):
+            entries.append((f"lossless_data.{k}", i, v))
+    for k, v in (ld.get("toc_disk_paths") or {}).items():
+        entries.append(("lossless_data.toc_disk_paths", k, v))
+    for k, v in (ld.get("raw_files") or {}).items():
+        content = v.get("content") if isinstance(v, dict) else None
+        if isinstance(content, str) and _emitted_bytes(v) > body:
+            pieces = [content[i:i + chunk_chars] for i in range(0, len(content), chunk_chars)]
+            for i, piece in enumerate(pieces, 1):
+                entries.append(("lossless_data.raw_files", k,
+                                {**v, "content": piece, "_chunk": [i, len(pieces)]}))
+        else:
+            entries.append(("lossless_data.raw_files", k, v))
+    for i, o in enumerate(data.get("operators") or []):
+        if _emitted_bytes(o) > body:
+            o = {"path": o.get("path") if isinstance(o, dict) else None,
+                 "_omitted": (f"this parsed operator record is {_emitted_bytes(o)} bytes, over "
+                              f"one part; its files are in lossless_data.raw_files")}
+        entries.append(("operators", i, o))
+    for i, c in enumerate(data.get("connections") or []):
+        entries.append(("connections", i, c))
+
+    parts, cur, used = [], [], 0
+    for e in entries:
+        cost = _emitted_bytes(e[2]) + len(str(e[1])) + 8
+        if cur and used + cost > body:
+            parts.append(cur)
+            cur, used = [], 0
+        cur.append(e)
+        used += cost
+    if cur or not parts:
+        parts.append(cur)
+    n = len(parts)
+    try:
+        k = int(part or 1)
+    except (TypeError, ValueError):
+        k = 0
+    if not 1 <= k <= n:
+        return (f"ERROR: part {part!r} out of range: this expand_toe_file answer comes "
+                f"in part 1 of {n} to part {n} of {n}.")
+
+    def label(e):
+        return e[0] if e[1] is None else f"{e[0]}[{e[1]!s}]"
+
+    def rebuild(chunk):
+        out: Dict[str, Any] = {}
+        for sec, key, val in chunk:
+            if key is None:
+                out[sec] = val
+                continue
+            node = out
+            *heads, last = sec.split(".")
+            for h in heads:
+                node = node.setdefault(h, {})
+            if isinstance(key, int):
+                node.setdefault(last, []).append(val)
+            else:
+                node.setdefault(last, {})[key] = val
+        return out
+
+    call = ", ".join(f"{a}={v!r}" for a, v in arguments.items()
+                     if a != "part" and v is not None)
+    nxt = f"expand_toe_file({call}, part={k + 1})" if k < n else None
+    text = (f"Part {k} of {n}. The full lossless JSON is {full_bytes} bytes, over the "
+            f"{ANSWER_MAX_BYTES}-byte answer budget, so it comes in parts of whole "
+            f"entries (lists concatenate in part order, dicts merge; a file bigger than "
+            f"a part comes in consecutive `_chunk`s whose content concatenates). "
+            + (f"Next: {nxt}. " if nxt else "This is the last part. ")
+            + ("" if data.get("component") else
+               "To read less, pass component='<COMP path>' for one component; "
+               "mode='summary' gives the node/connection map."))
+    meta: Dict[str, Any] = {"part": k, "of": n, "full_bytes": full_bytes,
+                            "max_bytes": ANSWER_MAX_BYTES, "next": nxt, "note": text}
+    if k == 1:
+        meta["index"] = {str(i): f"{label(p[0])} .. {label(p[-1])}" if p else ""
+                         for i, p in enumerate(parts, 1)}
+        if len(json.dumps(meta["index"])) > 1500:
+            meta["index"] = {"first": meta["index"]["1"], "last": meta["index"][str(n)]}
+        if not data.get("component"):
+            sizes: Dict[str, int] = {}
+            comps = [o.get("path") for o in data.get("operators") or []
+                     if isinstance(o, dict) and str(o.get("family", "")).upper() == "COMP"
+                     and str(o.get("path", "")).count("/") <= 3]
+            fsize = {f: _emitted_bytes(v) for f, v in (ld.get("raw_files") or {}).items()}
+            for c in comps:
+                rel = str(c).strip("/")
+                sizes[c] = sum(b for f, b in fsize.items()
+                               if f.startswith(rel + "/") or f.startswith(rel + "."))
+            top = sorted(sizes.items(), key=lambda kv: -kv[1])[:20]
+            meta["components"] = [{"path": p, "bytes": b} for p, b in top]
+    return {"_part": meta, "data": rebuild(parts[k - 1])}
 
 
 def _summarize_td_network(network) -> dict:
@@ -2781,27 +3221,68 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 return [TextContent(type="text", text="ERROR: Knowledge graph not available")]
 
             command = arguments["command"]
-            compact = arguments.get("compact", False)
+            # Short by default: the long forms run to ~23-34 KB in parts.
+            compact = arguments.get("compact", True)
 
-            if command == "params":
+            if command in ("params", "related"):
                 operator = arguments.get("operator")
                 if not operator:
-                    return [TextContent(type="text", text="Error: 'operator' required for 'params' command")]
-                result = knowledge_graph.get_operator_parameters(operator)
-
-            elif command == "related":
-                operator = arguments.get("operator")
-                if not operator:
-                    return [TextContent(type="text", text="Error: 'operator' required for 'related' command")]
-                result = knowledge_graph.get_related_operators(operator)
+                    return [TextContent(type="text", text=f"Error: 'operator' required for '{command}' command")]
+                params = knowledge_graph.get_operator_parameters(operator)
+                if params is None:
+                    # An unknown name is said to be unknown, never `null` / `[]`.
+                    res = knowledge_graph.resolve_operator(operator)
+                    return [TextContent(type="text", text=json.dumps(
+                        _unknown_operator(operator, res.get("suggestions"))))]
+                if command == "params":
+                    result = params
+                    if compact and isinstance(params, dict):
+                        short = {}
+                        for code, p in params.items():
+                            p = p if isinstance(p, dict) else {}
+                            entry = {k: p[k] for k in ("type", "default") if k in p}
+                            if p.get("menuNames"):
+                                entry["menu"] = p["menuNames"]
+                            short[code] = entry
+                        return [TextContent(type="text", text=json.dumps({
+                            "operator": operator,
+                            "parameters": short,
+                            "_note": ("Short form: each parameter's type, default and menu "
+                                      "tokens. get_parameter_detail(operator_name, "
+                                      "parameter_name) gives one parameter's description; "
+                                      "compact=false gives every full record (large)."),
+                        }, default=str))]
+                else:
+                    result = knowledge_graph.get_related_operators(operator)
 
             elif command == "family":
                 family = arguments.get("family")
                 if not family:
                     return [TextContent(type="text", text="Error: 'family' required for 'family' command")]
+                if str(family).strip().upper() not in ("CHOP", "TOP", "SOP", "DAT", "COMP", "MAT", "POP"):
+                    return [TextContent(type="text", text=(
+                        f"Error: unknown family '{family}'. Use one of CHOP, TOP, SOP, "
+                        f"DAT, COMP, MAT, POP."))]
                 result = knowledge_graph.get_operators_by_family(family)
 
-                # Compact mode: return operators categorized by function
+                # Compact (default): the family's documented operator names.
+                if compact and hasattr(knowledge_graph, "operator_names_by_family"):
+                    names = knowledge_graph.operator_names_by_family(family)
+                    if names["operators"]:
+                        out = {"family": family.upper(),
+                               "count": len(names["operators"]),
+                               "operators": names["operators"]}
+                        if names["no_build_token"]:
+                            out["no_build_token"] = names["no_build_token"]
+                        out["_note"] = (
+                            "Names only. get_operator_info(name) gives one operator's "
+                            "parameters. 'no_build_token' lists documented names with "
+                            "no create token from the live TouchDesigner census "
+                            "(retired or renamed); do not build them. compact=false "
+                            "gives the raw records (large; comes in parts).")
+                        return [TextContent(type="text", text=json.dumps(out))]
+
+                # Legacy compact (documentation not loaded): names grouped by a name heuristic
                 if compact and isinstance(result, list):
                     # Group by function/category based on operator name patterns
                     categories = {}
@@ -2847,9 +3328,10 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
 
             # Answer budget (TE1): over it, the answer comes in parts.
             note = {
-                "family": "compact=true gives the family's operator names, grouped, in one answer.",
-                "params": ("get_parameter_detail(operator_name, parameter_name) gives one "
-                           "parameter; get_operator_info gives every name and type compactly."),
+                "family": "compact=true (the default) gives the family's operator names in one answer.",
+                "params": ("compact=true (the default) gives every parameter's type, default "
+                           "and menu tokens in one answer; get_parameter_detail(operator_name, "
+                           "parameter_name) gives one parameter."),
             }.get(command, "")
             return [TextContent(
                 type="text",
@@ -2882,6 +3364,20 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
         elif name == "find_operator_examples":
             if not knowledge_graph:
                 return [TextContent(type="text", text="ERROR: Knowledge graph not available")]
+            # One named example in full (the follow-up the short form points to).
+            example_id = (arguments.get("example_id") or "").strip()
+            if example_id:
+                ex = knowledge_graph.get_example(example_id)
+                if ex is None:
+                    return [TextContent(type="text", text=json.dumps({
+                        "_resolution": "unknown-example",
+                        "example_id": example_id,
+                        "message": (f"No example network has the id '{example_id}'. Ids look "
+                                    f"like 'TOP/noiseTOP/example1'; "
+                                    f"find_operator_examples(operator=...) lists them."),
+                    }))]
+                return [TextContent(type="text", text=_paged_text(
+                    ex, "find_operator_examples", arguments))]
             # Accept both `operator` (schema) and `operator_name` (consistent with
             # get_operator_info/get_parameter_detail) so callers using either work.
             operator = arguments.get("operator") or arguments.get("operator_name")
@@ -2895,6 +3391,17 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             result = knowledge_graph.find_examples_by_operator(
                 operator, limit, family=family,
             )
+            if arguments.get("compact", True):
+                # Short by default; one example in full by example_id.
+                res = knowledge_graph.resolve_operator(operator, family)
+                refs = res.get("operators") or []
+                tokens = [t for r in refs for t in r.get("tokens", [])]
+                display = refs[0]["name"] if len(refs) == 1 else None
+                return [TextContent(type="text", text=_paged_text(
+                    _examples_short(result, tokens, operator, display),
+                    "find_operator_examples", arguments,
+                    "A smaller `limit` returns fewer examples in one answer.",
+                    list_key="examples"))]
             # Answer budget (TE1): over it, whole examples come in parts.
             return [TextContent(
                 type="text",
@@ -2913,48 +3420,62 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             )
             return [TextContent(
                 type="text",
-                text=json.dumps(result)
+                text=_paged_text(result, "find_operator_combination", arguments,
+                                 "A smaller `limit` returns fewer examples in one answer.")
             )]
 
         elif name == "find_parameter_usage":
             if not knowledge_graph:
                 return [TextContent(type="text", text="ERROR: Knowledge graph not available")]
             operator_type = arguments.get("operator_type")
-            parameter_name = arguments.get("parameter_name")
+            parameter_name = (arguments.get("parameter_name") or "").strip() or None
             limit = arguments.get("limit", 10)
-            compact = arguments.get("compact", False)
+            # Short by default: the long form runs to ~20-50 KB in parts.
+            compact = arguments.get("compact", True)
+            if not operator_type:
+                return [TextContent(type="text", text=(
+                    "Error: 'operator_type' is required, e.g. 'Noise TOP', 'noiseTOP' "
+                    "or 'TOP:noise'."))]
+            # Same name resolution as get_operator_info / find_operator_examples:
+            # 'Noise TOP' and 'noiseTOP' used to match nothing and answer [].
+            res = knowledge_graph.resolve_operator(operator_type)
+            refs = res.get("operators") or []
+            if res.get("status") == "unknown" or not refs:
+                return [TextContent(type="text", text=json.dumps(
+                    _unknown_operator(operator_type, res.get("suggestions"))))]
+            if compact:
+                return [TextContent(type="text", text=json.dumps(
+                    _parameter_usage_short(refs, operator_type, parameter_name),
+                    default=str))]
+            tokens = [t for r in refs for t in r.get("tokens", [])]
             result = knowledge_graph.find_parameter_usage(
-                operator_type, parameter_name, limit
+                operator_type, parameter_name, limit, op_tokens=tokens
             )
-
-            # Compact mode: return only unique values to save context
-            if compact and isinstance(result, list):
-                unique_values = set()
-                for item in result:
-                    if isinstance(item, dict):
-                        # B19 — backend records use `parameter_value`, not `value`.
-                        # Keep `value` and `parameter_name` as graceful fallbacks for
-                        # any future backend-shape drift.
-                        val = item.get("parameter_value") or item.get("value") or item.get(parameter_name)
-                        if val is not None:
-                            unique_values.add(str(val))
-                compact_result = {
-                    "operator_type": operator_type,
-                    "parameter_name": parameter_name,
-                    "example_count": len(result),
-                    "unique_values": sorted(list(unique_values)),
-                    "_note": "Use compact=false for full example contexts"
+            if not result:
+                # Say why it is empty (no examples / parameter never set / no such
+                # parameter) instead of a bare [].
+                return [TextContent(type="text", text=json.dumps(
+                    _parameter_usage_short(refs, operator_type, parameter_name),
+                    default=str))]
+            if len(refs) > 1:
+                names = [r["name"] for r in refs]
+                result = {
+                    "_resolution": "multi-family",
+                    "_query": operator_type,
+                    "_families": [r["family"] for r in refs],
+                    "message": (f"'{operator_type}' names {len(names)} operators "
+                                f"({', '.join(names)}); these hits cover all of them. "
+                                f"Name one (e.g. '{names[0]}') to narrow them."),
+                    "results": result,
                 }
-                return [TextContent(
-                    type="text",
-                    text=json.dumps(compact_result)
-                )]
 
             # Answer budget (TE1): over it, whole hits come in parts.
             return [TextContent(
                 type="text",
                 text=_paged_text(result, "find_parameter_usage", arguments,
-                                 "compact=true gives only the distinct values, in one answer.")
+                                 "compact=true (the default) gives the parameters, "
+                                 "values, counts and example ids in one answer.",
+                                 list_key="results")
             )]
 
         elif name == "find_similar_networks":
@@ -2963,6 +3484,16 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             example_id = arguments.get("example_id")
             limit = arguments.get("limit", 5)
             result = knowledge_graph.find_similar_networks(example_id, limit)
+            if not result and hasattr(knowledge_graph, "get_example") \
+                    and knowledge_graph.get_example(example_id or "") is None:
+                result = {
+                    "_resolution": "unknown-example",
+                    "example_id": example_id,
+                    "similar": [],
+                    "message": (f"No example network has the id '{example_id}'. Ids look "
+                                f"like 'CHOP/analyzeCHOP/example1'; find_operator_examples "
+                                f"lists them."),
+                }
             return [TextContent(
                 type="text",
                 text=json.dumps(result)
@@ -2977,7 +3508,12 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             # Get operator info
             info = knowledge_graph.get_operator_info(operator_name)
             if not info:
-                return [TextContent(type="text", text=f"Operator '{operator_name}' not found")]
+                sugg = (knowledge_graph.suggest_operator_names(operator_name or "")
+                        if hasattr(knowledge_graph, "suggest_operator_names") else [])
+                return [TextContent(type="text", text=(
+                    f"Operator '{operator_name}' not found"
+                    + (f"; did you mean {', '.join(sugg)}?" if sugg else ".")
+                    + " Name it as 'Noise TOP', 'noiseTOP' or 'TOP:noise'."))]
 
             # Find the specific parameter - handle both dict and list formats.
             wiki_params = info.get("wiki_parameters", {})
@@ -3275,6 +3811,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                         "reranker_active": getattr(_rs, "_reranker", None) is not None,
                         "bm25_active": getattr(_rs, "_bm25", None) is not None,
                         "dense_count": _DENSE_COUNT,
+                        "dense_count_note": _dense_count_note(),
                         "vector_db_present": vectordb_path.exists(),
                     },
                     "kb_root": str(_KB_ROOT),
@@ -3317,8 +3854,6 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             if out_mode not in ("summary", "full"):
                 return _expand_err(f"Invalid mode '{out_mode}'. Use 'summary' or 'full'.")
             component_arg = (arguments.get("component") or "").strip() or None
-            if component_arg and out_mode != "summary":
-                return _expand_err("'component' applies to mode='summary' only.")
             src = Path(toe_path_arg)
             if not src.exists():
                 return _expand_err(f"Path not found: {src}",
@@ -3364,16 +3899,31 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                                    "Expected a .toe/.tox file or an expanded .toe.dir/.tox.dir.")
 
             expand_truncated = False
+            part_meta = None
             try:
                 from parsers.lossless_parser import parse_toe_lossless
                 network = parse_toe_lossless(toe_dir, registry=None, verbose=False)
                 if out_mode == "full":
                     from core.lossless_json import to_lossless_json_dict
                     data = to_lossless_json_dict(network)
-                    # Output budget (W4b): full lossless JSON round-trips, so an
-                    # oversized payload is withheld (not partially truncated) with an
-                    # explicit pointer. Stays ok=True so the scorer envelope is fine.
-                    data, expand_truncated, _ = budget_full_expand(data)
+                    if component_arg:
+                        data = _scope_lossless(data, component_arg)
+                        if data is None:
+                            return _expand_err(
+                                f"No operator at component path '{component_arg}'.",
+                                "Use a COMP path from mode='summary' (its component_tree) "
+                                "or from part 1's `components` list, e.g. '/project1/scene'.")
+                    # Answer budget: over it, the lossless JSON comes in
+                    # parts of whole entries (never withheld); joined, the parts
+                    # are the full round-trippable JSON.
+                    view = _full_view(data, arguments.get("part", 1), arguments)
+                    if isinstance(view, str):
+                        return _expand_err(view[len("ERROR: "):] if view.startswith("ERROR: ")
+                                           else view)
+                    if "_part" in view:
+                        part_meta, data = view["_part"], view["data"]
+                    else:
+                        data = view
                 else:
                     # Answer budget: over it, the summary becomes an overview
                     # that says how to open one component at a time.
@@ -3395,9 +3945,11 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             _meta = {"tool": "expand_toe_file", "server": SERVER_NAME, "mode": out_mode}
             if expand_truncated:
                 _meta["truncated"] = True
-            return [TextContent(type="text", text=json.dumps({
-                "ok": True, "data": data, "meta": _meta,
-            }, default=str))]
+            envelope = {"ok": True}
+            if part_meta is not None:
+                envelope["_part"] = part_meta
+            envelope.update({"data": data, "meta": _meta})
+            return [TextContent(type="text", text=json.dumps(envelope, default=str))]
 
         # (Live-TD tools are dispatched by the separate td-builder-live server;
         # this offline server has no live handlers.)

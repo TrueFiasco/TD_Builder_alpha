@@ -52,6 +52,7 @@ _real_stdout = sys.stdout
 sys.stdout = sys.stderr
 
 try:
+    import anyio  # the mcp package's own async layer
     from mcp.server import Server
     from mcp.server.stdio import stdio_server
     from mcp.types import Tool, TextContent, ImageContent, ToolAnnotations
@@ -64,6 +65,7 @@ except ImportError:
 # (inserted above); output_budget is a pure json/os module — safe to import here.
 from output_budget import budget_full_expand, budget_hybrid_results  # noqa: E402
 from output_budget import _cap as _budget_cap, sized as _sized  # noqa: E402
+from stdio_input import take_stdin  # noqa: E402
 
 # One budget for a DEFAULT answer a session must be able to read in full
 # (bytes, measured with output_budget.sized like the other budgets). In a long
@@ -3438,8 +3440,13 @@ async def main():
     def _delayed_kb_warmup():
         time.sleep(2.0)
         _ensure_kb()
+    # Before the warm-up and before the first read: on Windows the load would
+    # otherwise stop whenever the client is quiet (see stdio_input).
+    private_stdin = take_stdin()
     threading.Thread(target=_delayed_kb_warmup, name="kb-warmup", daemon=True).start()
-    async with stdio_server() as (read_stream, write_stream):
+    async with stdio_server(
+        stdin=anyio.wrap_file(private_stdin) if private_stdin is not None else None
+    ) as (read_stream, write_stream):
         await app.run(
             read_stream,
             write_stream,

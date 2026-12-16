@@ -271,3 +271,191 @@ def test_client_note_names_original_size():
                  "requested_resolution": "original"}) == " (the original size)"
     # An older webserver sends no original size: say nothing extra.
     assert note({"width": 640, "height": 480}) == ""
+
+
+# ---- capture_op_viewer on a TOP uses the same scaler (follow-up to part D) ----
+
+@pytest.mark.parametrize("prime_only", [False, True])
+def test_op_viewer_top_scales_to_the_size_asked(monkeypatch, prime_only):
+    svc, server, user_parent, top = _setup(monkeypatch)
+    r = svc.capture_op_viewer("/project1/noise1", resolution=512, prime_only=prime_only)
+    assert r["success"] is True, r.get("error")
+    d = r["data"]
+    assert d["type"] == "image" and d["family"] == "TOP"
+    assert not d.get("two_phase")
+    assert (d["width"], d["height"]) == (512, 288)
+    assert (d["original_width"], d["original_height"]) == (1280, 720)
+    assert d["scaled"] is True and d["bytes_raw"] == 10
+    assert len(server.created) == 1 and not user_parent.created
+    assert server.created[0].par.top == top.path
+    assert server.created[0].destroyed is True and not server.children
+
+
+def test_op_viewer_top_portrait(monkeypatch):
+    svc, _, _, _ = _setup(monkeypatch, width=400, height=900)
+    d = svc.capture_op_viewer("/project1/noise1", resolution=512)["data"]
+    assert (d["width"], d["height"]) == (228, 512)
+
+
+@pytest.mark.parametrize("value", [None, "original"])
+def test_op_viewer_top_without_a_size_keeps_its_own_size(monkeypatch, value):
+    # Existing callers that give no size keep getting the TOP's own size.
+    svc, server, user_parent, _ = _setup(monkeypatch)
+    d = svc.capture_op_viewer("/project1/noise1", resolution=value)["data"]
+    assert (d["width"], d["height"]) == (1280, 720)
+    assert d["scaled"] is False and d["requested_resolution"] == "original"
+    assert not server.created and not user_parent.created
+
+
+def test_op_viewer_top_default_argument_keeps_its_own_size(monkeypatch):
+    svc, server, _, _ = _setup(monkeypatch)
+    d = svc.capture_op_viewer("/project1/noise1")["data"]
+    assert (d["width"], d["height"]) == (1280, 720)
+    assert not server.created
+
+
+def test_op_viewer_top_never_enlarges(monkeypatch):
+    svc, server, _, _ = _setup(monkeypatch, width=640, height=480)
+    d = svc.capture_op_viewer("/project1/noise1", resolution=2048)["data"]
+    assert (d["width"], d["height"]) == (640, 480) and d["scaled"] is False
+    assert not server.created
+
+
+@pytest.mark.parametrize("bad", [0, -5, "640x400", "abc"])
+def test_op_viewer_top_nonsense_size_refused(monkeypatch, bad):
+    svc, server, user_parent, _ = _setup(monkeypatch)
+    r = svc.capture_op_viewer("/project1/noise1", resolution=bad)
+    assert r["success"] is False
+    assert "resolution" in r["error"] and "original" in r["error"]
+    assert not server.created and not user_parent.created
+
+
+def test_op_viewer_top_scaler_removed_when_capture_fails(monkeypatch):
+    svc, server, _, _ = _setup(monkeypatch, fail_save=True)
+    r = svc.capture_op_viewer("/project1/noise1", resolution=256)
+    assert r["success"] is False
+    assert server.created and server.created[0].destroyed is True
+    assert not server.children
+
+
+class _ViewerHost:
+    """A parent COMP for an op-viewer capture: records the viewer's resolution."""
+
+    def __init__(self):
+        self.path = "/project1"
+        self.children = {}
+        self.viewers = []
+
+    def op(self, name):
+        return self.children.get(name)
+
+    def create(self, optype, name):
+        assert optype == "opviewerTOP"
+        v = types.SimpleNamespace(path=f"/project1/{name}", name=name, valid=True,
+                                  width=512, height=512, par=types.SimpleNamespace(),
+                                  nodeX=0, nodeY=0)
+        v.cook = lambda force=False: None
+        v.saveByteArray = lambda ext, quality=1.0: b"v" * 5
+        v.destroy = lambda: self.children.pop(name, None)
+        self.children[name] = v
+        self.viewers.append(v)
+        return v
+
+
+@pytest.mark.parametrize("value,expected", [(None, 512), (300, 300)])
+def test_op_viewer_other_families_still_default_to_512(monkeypatch, value, expected):
+    host = _ViewerHost()
+    pop = types.SimpleNamespace(path="/project1/pts", name="pts", family="POP",
+                                OPType="pointgeneratorPOP", nodeX=0, nodeY=0,
+                                parent=lambda: host)
+    svc = _load(monkeypatch, {pop.path: pop}, FakeComp("/mcp_webserver_base"))
+    r = svc.capture_op_viewer(pop.path, resolution=value, prime_only=True)
+    assert r["success"] is True, r.get("error")
+    assert host.viewers[0].par.resolutionw == expected
+
+
+def _load_handlers_op(monkeypatch, seen):
+    if str(_MODULES_DIR) not in sys.path:
+        sys.path.append(str(_MODULES_DIR))
+    import mcp  # noqa: F401
+
+    def _stub(name, **attrs):
+        m = types.ModuleType(name)
+        for k, v in attrs.items():
+            setattr(m, k, v)
+        monkeypatch.setitem(sys.modules, name, m)
+        return m
+
+    class _Svc:
+        def capture_op_viewer(self, operator_path, resolution=None, format="jpeg",
+                              quality=0.85, prime_only=False):
+            seen.append(resolution)
+            return {"success": True}
+
+    _stub("mcp.services")
+    _stub("mcp.services.capture_service", capture_service=_Svc())
+    _stub("mcp.services.error_monitor", error_monitor=object())
+    _stub("mcp.services.glsl_status", glsl_status_service=object())
+    spec = importlib.util.spec_from_file_location("td_feedback_handlers_op_undertest", _HANDLERS_PY)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_op_viewer_handler_passes_the_size_through_untouched(monkeypatch):
+    seen = []
+    h = _load_handlers_op(monkeypatch, seen)
+    h.captureOpViewer(body={"operator_path": "/a", "resolution": 0})
+    h.captureOpViewer(body={"operator_path": "/a", "resolution": 512})
+    h.captureOpViewer(body={"operator_path": "/a", "resolution": "original"})
+    h.captureOpViewer(body={"operator_path": "/a"})
+    assert seen == [0, 512, "original", None]
+
+
+class _OpClient:
+    def __init__(self, payload):
+        self.payload = payload
+        self.posts = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def post(self, endpoint, json=None):
+        self.posts.append(json)
+        resp = types.SimpleNamespace(status_code=200)
+        resp.json = lambda: self.payload
+        return resp
+
+
+def _run_op_client(monkeypatch, arguments, payload):
+    import asyncio
+    mod = _load_live_client()
+    fake = _OpClient(payload)
+    monkeypatch.setattr(mod, "TDClient", lambda *a, **k: fake)
+    out = asyncio.run(mod.capture_op_viewer(arguments))
+    return fake.posts, out
+
+
+_TOP_IMAGE = {"type": "image", "image_base64": "AAAA", "format": "jpeg", "family": "TOP",
+              "operator_path": "/project1/noise1", "width": 512, "height": 288,
+              "original_width": 1280, "original_height": 720, "scaled": True,
+              "requested_resolution": 512}
+
+
+def test_op_viewer_client_sends_no_size_unless_asked(monkeypatch):
+    posts, _ = _run_op_client(monkeypatch, {"operator_path": "/project1/noise1"},
+                              {"success": True, "data": _TOP_IMAGE})
+    assert "resolution" not in posts[0]
+    posts, _ = _run_op_client(monkeypatch, {"operator_path": "/project1/noise1", "resolution": 512},
+                              {"success": True, "data": _TOP_IMAGE})
+    assert posts[0]["resolution"] == 512
+
+
+def test_op_viewer_client_caption_names_the_original_size(monkeypatch):
+    _, out = _run_op_client(monkeypatch, {"operator_path": "/project1/noise1", "resolution": 512},
+                            {"success": True, "data": _TOP_IMAGE})
+    caption = [i.text for i in out if type(i).__name__ == "TextContent"][0]
+    assert "512x288" in caption and "scaled from the original 1280x720" in caption

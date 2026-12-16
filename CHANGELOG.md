@@ -35,6 +35,15 @@
   quietly shadows a shipped component. Any error on one spec (an OS error
   included) is reported on that spec, and the other specs still commit.
   Chunk ids are unchanged, so existing user stores keep working.
+- **`capture_op_viewer` honours the size asked for when the operator is a TOP**
+  (build-review ticket 12, follow-up to part D). The TOP branch took
+  `resolution` and never read it, so every TOP came back at its own size. It
+  now goes through the same temporary Select TOP scaler as
+  `capture_top_output`: longest side, aspect kept, never enlarged, the answer
+  names the delivered and the original size, and no temporary operator is left
+  on any path. With no size a TOP still comes back at its own size (the client
+  no longer sends 512 when nothing was asked for) and the other families still
+  render at 512. A nonsense size is refused with a sentence.
 - **The `td-builder-howto` skill describes the tools as they now are**
   (build-review ticket 14). It still told a model that `create_td_node` takes
   no position, that scripts must never save, and to wait out a KB warm-up of

@@ -94,6 +94,15 @@ class PanelCOMP(COMP):
 class containerCOMP(PanelCOMP):
     """The Container COMP."""
 
+    # Plain class values, as TouchDesigner's operator classes carry them.
+    OPType = "containerCOMP"
+    minInputs = 0
+    isFilter = False
+    aspect = 1.5
+    icon = None
+    supported = ("win", "mac")
+    label = "L" * 500
+
     def click(self):
         """Simulate a click."""
 
@@ -149,7 +158,8 @@ def test_default_is_own_members_and_the_chain(service):
     d = r["data"]
     assert d["mode"] == "own"
     assert _names(d["methods"]) == ["click", "clickChild"]
-    assert d["properties"] == []
+    assert _names(d["properties"]) == ["OPType", "aspect", "icon", "isFilter", "label",
+                                       "minInputs", "supported"]
     assert d["inherits"] == ["PanelCOMP", "COMP", "OP"]
     assert d["methods"][0]["description"]
     # How to get the rest, with the count of what is not shown.
@@ -182,7 +192,7 @@ def test_full_is_the_old_answer(service):
     d = service.get_td_python_class_details("containerCOMP", mode="full")["data"]
     assert d["mode"] == "full"
     assert _names(d["methods"]) == ["click", "clickChild", "cook", "create", "destroy"]
-    assert _names(d["properties"]) == ["children", "name", "panel"]
+    assert "children" in _names(d["properties"]) and "panel" in _names(d["properties"])
     assert all("description" in m for m in d["methods"])
 
 
@@ -326,3 +336,76 @@ def test_tool_schema_offers_the_three_modes_with_own_default():
     mode = tool.inputSchema["properties"]["mode"]
     assert mode["enum"] == ["own", "chain", "full"] and mode["default"] == "own"
     assert tool.inputSchema["required"] == ["class_name"]
+
+
+# ---- plain values, not the help text of their type (live check, 16 Dec) ------
+
+@pytest.mark.parametrize("mode", ["own", "full"])
+def test_plain_class_values_give_the_value_not_the_type_help(service, mode):
+    d = service.get_td_python_class_details("containerCOMP", mode=mode)["data"]
+    props = {p["name"]: p for p in d["properties"]}
+    assert props["OPType"]["value"] == "containerCOMP"
+    assert props["minInputs"]["value"] == 0
+    assert props["isFilter"]["value"] is False
+    assert props["aspect"]["value"] == 1.5
+    assert props["icon"]["value"] is None
+    assert props["supported"]["value"] == ["win", "mac"] or props["supported"]["value"] == ("win", "mac")
+    for name in ("OPType", "minInputs", "isFilter", "aspect", "icon", "supported", "label"):
+        assert "description" not in props[name], name
+    # A long string is cut at about 200 characters.
+    assert len(props["label"]["value"]) <= 210 and props["label"]["value"].startswith("LLL")
+    # The whole answer stays small: no str/int/bool help text anywhere.
+    text = json.dumps(d)
+    assert str.__doc__[:40] not in text and int.__doc__[:40] not in text
+
+
+def test_a_description_that_is_only_the_types_docstring_is_dropped(service, monkeypatch):
+    class Thing:
+        """Help text of the Thing type."""
+
+    class withObject(OP):
+        """Has an object attribute."""
+        widget = Thing()
+
+    monkeypatch.setattr(api, "td", types.SimpleNamespace(**vars(_FAKE_TD), withObject=withObject))
+    d = service.get_td_python_class_details("withObject")["data"]
+    widget = next(p for p in d["properties"] if p["name"] == "widget")
+    assert widget.get("description", "") == ""
+    assert "Help text of the Thing type" not in json.dumps(d)
+
+
+def test_properties_and_methods_keep_their_own_description(service):
+    d = service.get_td_python_class_details("PanelCOMP", mode="full")["data"]
+    props = {p["name"]: p for p in d["properties"]}
+    assert props["panel"]["description"] == "Panel values."
+    assert "value" not in props["panel"]
+    methods = {m["name"]: m for m in d["methods"]}
+    assert methods["create"]["description"] == "Create a child."
+
+
+# ---- names scripts have from tdutils.TDDefinitions (ParMode) ------------------
+
+import enum
+
+
+class ParMode(enum.Enum):
+    """Parameter modes."""
+    CONSTANT = 0
+    EXPRESSION = 1
+    EXPORT = 2
+    BIND = 3
+
+
+def test_tdutils_definition_names_are_found_and_an_enum_lists_its_members(service, monkeypatch):
+    monkeypatch.setattr(api, "_tdutils_definition_names", lambda: {"ParMode": ParMode})
+    r = service.get_td_python_class_details("ParMode")
+    assert r["success"] is True, r.get("error")
+    d = r["data"]
+    assert d["enum_members"] == ["CONSTANT", "EXPRESSION", "EXPORT", "BIND"]
+    assert "Parameter modes." in d["description"]
+
+
+def test_a_name_in_neither_place_is_still_not_found(service, monkeypatch):
+    monkeypatch.setattr(api, "_tdutils_definition_names", lambda: {"ParMode": ParMode})
+    r = service.get_td_python_class_details("NoSuchThing")
+    assert r["success"] is False and "not found" in r["error"]

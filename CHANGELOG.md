@@ -14,7 +14,11 @@
   `chain` lists every member by name under the class that defines it; `full`
   is the old answer, cut at the 24 KB answer limit. Against an older webserver
   that ignores `mode` the client lists the members by name only, says why,
-  and stays under the limit.
+  and stays under the limit. A plain class value (`OPType`, `minInputs`,
+  `isFilter`, ...) is given as its `value`, not as Python's help text for
+  `str`/`int`/`bool`; no description is ever only the docstring of the
+  member's type. Names scripts get from `tdutils.TDDefinitions` (`ParMode`)
+  are found too, and an Enum lists its members.
 - **`capture_op_viewer` honours the size asked for when the operator is a TOP**
   (build-review ticket 12, follow-up to part D). The TOP branch took
   `resolution` and never read it, so every TOP came back at its own size. It

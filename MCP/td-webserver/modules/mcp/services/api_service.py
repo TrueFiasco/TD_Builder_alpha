@@ -6,6 +6,7 @@ Provides API functionality related to TouchDesigner
 import ast
 import contextlib
 import datetime
+import enum
 import hashlib
 import importlib
 import inspect
@@ -292,6 +293,42 @@ class _NoContextSentinel:
 
 	def __repr__(self):
 		return f"<unavailable: {self._name}>"
+
+
+_PLAIN_VALUE_TYPES = (str, int, float, bool, type(None))
+_PLAIN_STRING_MAX = 200
+
+
+def _plain_value(member):
+	"""(True, value) when ``member`` is a plain class value worth showing as-is.
+
+	A str/int/float/bool/None, or a tuple of those (as a list). A long string is
+	cut at about 200 characters. Anything else gives (False, None).
+	"""
+	if isinstance(member, _PLAIN_VALUE_TYPES):
+		if isinstance(member, str) and len(member) > _PLAIN_STRING_MAX:
+			return True, member[:_PLAIN_STRING_MAX] + "..."
+		return True, member
+	if isinstance(member, tuple) and all(isinstance(v, _PLAIN_VALUE_TYPES) for v in member):
+		return True, list(member)
+	return False, None
+
+
+def _own_description(member) -> str:
+	"""The member's own docstring, never only the docstring of its type.
+
+	inspect.getdoc falls back to the type's docstring, so a plain value would carry
+	Python's help text for str/int/bool. Properties and method descriptors carry
+	their own and keep it.
+	"""
+	doc = inspect.getdoc(member) or ""
+	if doc and not inspect.isclass(member):
+		try:
+			if doc == (inspect.getdoc(type(member)) or ""):
+				return ""
+		except Exception:
+			pass
+	return doc
 
 
 def _tdutils_definition_names() -> dict:
@@ -933,8 +970,13 @@ class TouchDesignerApiService(IApiService):
 			obj = getattr(td, class_name)
 			log_message(f"Found {class_name} in td module", LogLevel.DEBUG)
 		else:
-			log_message(f"Class not found: {class_name}", LogLevel.WARNING)
-			return error_result(f"Class or module not found: {class_name}")
+			# Names scripts have from tdutils.TDDefinitions (ParMode, PaneType, ...).
+			definitions = _tdutils_definition_names()
+			if class_name in definitions:
+				obj = definitions[class_name]
+			else:
+				log_message(f"Class not found: {class_name}", LogLevel.WARNING)
+				return error_result(f"Class or module not found: {class_name}")
 
 		# The real MRO, nearest first, without `object`. Non-classes have none.
 		mro = []
@@ -974,11 +1016,12 @@ class TouchDesignerApiService(IApiService):
 				].append(name)
 				if mode == "chain" or (mode == "own" and owner != class_name):
 					continue
-				info = {
-					"name": name,
-					"description": inspect.getdoc(member) or "",
-					"type": type(member).__name__,
-				}
+				info = {"name": name, "type": type(member).__name__}
+				plain, value = (False, None) if is_method else _plain_value(member)
+				if plain:
+					info["value"] = value
+				else:
+					info["description"] = _own_description(member)
 				if is_method:
 					methods.append(info)
 				else:
@@ -1001,6 +1044,12 @@ class TouchDesignerApiService(IApiService):
 			"description": inspect.getdoc(obj) or "",
 			"inherits": inherits,
 		}
+		# An Enum's members are what a caller needs (ParMode.CONSTANT, ...).
+		try:
+			if inspect.isclass(obj) and issubclass(obj, enum.Enum):
+				class_details["enum_members"] = [m.name for m in obj]
+		except Exception:
+			pass
 		if mode == "chain":
 			class_details["members_by_class"] = [
 				{"class": cls, **members} for cls, members in groups.items()

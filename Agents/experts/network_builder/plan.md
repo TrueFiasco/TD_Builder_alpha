@@ -37,7 +37,7 @@ When receiving {{design_spec}} produced by a td_designer step:
    - Families/types, parent paths, parameters (non-defaults only), connections.
    - Layout/naming conventions from `td_network_building.yaml`.
 4. Validation plan
-   - Which `td_validate` pipeline stages apply (blocking: schema, semantic, reference, logical, td_rules; advisory: grounding, component_wiring).
+   - Which `td_validate` pipeline stages apply (blocking: schema, semantic, reference, component_wiring, logical, td_rules; advisory: grounding).
    - Evidence pointers to back each choice (docs/snippets).
 5. Output plan by intent (with graceful degradation)
    - Choose the target by intent: whole project → `.toe` (mode="toe"); reusable component → `.tox` (mode="tox"). Fall back to Text DAT, then human instructions, only if a build actually errors.

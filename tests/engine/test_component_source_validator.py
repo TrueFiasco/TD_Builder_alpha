@@ -45,6 +45,10 @@ _REGISTRY = {
                          "harvest": {"method": "offline_manifest"}},     # name authority
         "noOut": {"tox_path": "tox/noOut.tox", "outputs": [],
                   "harvest": {"method": "offline_manifest+live"}},
+        "oneIn": {"tox_path": "tox/oneIn.tox",
+                  "inputs": [{"index": 0, "in_op": "in1", "family": "CHOP"}],
+                  "outputs": [{"index": 0, "out_op": "out1", "family": "CHOP"}],
+                  "harvest": {"method": "offline_manifest"}},
     }
 }
 
@@ -125,8 +129,8 @@ def test_single_out_palette_warns_valid(validator):
     assert rep.status == "PASS" and rep.errors == []          # stays VALID
     w = [w for w in rep.warnings if w.code == "COMPONENT_AS_SOURCE"]
     assert w, _codes(rep)
-    # Cluster C: the warning is informational and must NOT steer to the 'comp/out1' rewrite
-    # (the reference stage currently rejects that form — the advice would break a valid design).
+    # Cluster C: the warning is informational: the bare form is correct as written, so it
+    # carries no 'comp/out1' rewrite steer.
     assert not w[0].suggestion and "gen/out1" not in w[0].message, w[0].message
 
 
@@ -152,14 +156,18 @@ def test_explicit_inner_out_ref_quiet(validator):
 
 
 def test_external_tox_source_deferred_to_builder(validator):
-    # external_tox interface needs a build-time toeexpand; the validator defers (stays quiet)
-    # so the BUG-3 external_tox fixtures (resolvable single-out) are never falsely flagged.
+    # external_tox interface needs a build-time toeexpand; the validator defers (no error)
+    # so the BUG-3 external_tox fixtures (resolvable single-out) are never falsely flagged,
+    # but it says plainly which wires it could not check.
     design = {"operators": [
         {"name": "fx", "external_tox": "components/fx.tox"},
         {"name": "n1", "type": "null", "family": "CHOP"},
     ], "connections": [{"from": "fx", "to": "n1"}]}
     rep = validator.validate(design)
-    assert rep.status == "PASS" and rep.errors == [] and rep.warnings == []
+    assert rep.status == "PASS" and rep.errors == []
+    assert [w.code for w in rep.warnings] == ["EXTERNAL_TOX_NOT_CHECKED"]
+    assert "components/fx.tox" in rep.warnings[0].message
+    assert "'fx' -> 'n1'" in rep.warnings[0].message
 
 
 def test_non_component_source_quiet(validator):
@@ -172,14 +180,25 @@ def test_non_component_source_quiet(validator):
     assert rep.status == "PASS" and rep.errors == [] and rep.warnings == []
 
 
-def test_wiring_into_bare_comp_is_not_flagged(validator):
-    # only SOURCE position matters — wiring INTO a bare comp (target) is resolved separately.
+def test_wiring_into_bare_comp_with_one_in_op_is_clean(validator):
+    # a bare wire INTO a component binds its only In op, exactly as the builder does.
+    design = {"operators": [
+        {"name": "noise1", "type": "noise", "family": "CHOP"},
+        {"name": "gen", "palette": "oneIn"},
+    ], "connections": [{"from": "noise1", "to": "gen"}]}
+    rep = validator.validate(design)
+    assert rep.status == "PASS" and rep.errors == [] and rep.warnings == [], _codes(rep)
+
+
+def test_wiring_into_comp_without_in_ops_is_an_error(validator):
+    # the builder refuses this ("contains no in operators"); td_validate says so first.
     design = {"operators": [
         {"name": "noise1", "type": "noise", "family": "CHOP"},
         {"name": "gen", "palette": "offlineMulti"},
     ], "connections": [{"from": "noise1", "to": "gen"}]}
     rep = validator.validate(design)
-    assert rep.status == "PASS" and rep.errors == [], _codes(rep)
+    assert [e.code for e in rep.errors] == ["COMPONENT_HAS_NO_INPUTS"], _codes(rep)
+    assert "contains no in operators" in rep.errors[0].message
 
 
 # ===========================================================================

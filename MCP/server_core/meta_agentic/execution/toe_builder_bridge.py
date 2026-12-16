@@ -93,37 +93,50 @@ def _registry_file_sig(path) -> tuple:
         return (str(path), None, None)
 
 
+def _component_registry():
+    """The engine's core.component_registry — the merge, entry check and connector
+    resolution td_validate uses too, so validation and build read one registry the same
+    way. Loaded by file path when a foreign 'core' package shadows it (same reason as
+    _import_manifest_module)."""
+    global _COMPONENT_REGISTRY_MODULE
+    if _COMPONENT_REGISTRY_MODULE is None:
+        try:
+            from core import component_registry as cr
+            if not hasattr(cr, "merge_registries"):
+                raise ImportError("foreign core package")
+        except Exception:
+            import importlib.util
+            p = Path(__file__).resolve().parents[3] / "engine" / "core" / "component_registry.py"
+            spec = importlib.util.spec_from_file_location("td_builder_component_registry", str(p))
+            cr = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(cr)
+        _COMPONENT_REGISTRY_MODULE = cr
+    return _COMPONENT_REGISTRY_MODULE
+
+
+_COMPONENT_REGISTRY_MODULE = None
+
+
 def _valid_user_component(spec) -> bool:
-    """Shape-check ONE user-registry component so a malformed hand-edit is skipped at
-    MERGE time instead of crashing resolution (loader contract: a user registry must
-    never fail a build). Guards the crash vectors _palette_io_entry relies on: inputs/
-    outputs must be lists of dicts (its index-sort calls item.get(...)), and harvest,
-    if present, must be a dict (index_authority reads harvest.method). A natural bad
-    edit — inputs as a list of bare strings ["in1"] — is exactly what this rejects."""
-    if not isinstance(spec, dict):
-        return False
-    for key in ("inputs", "outputs"):
-        v = spec.get(key)
-        if v is None:
-            continue
-        if not isinstance(v, list) or not all(isinstance(it, dict) for it in v):
-            return False
-    h = spec.get("harvest")
-    if h is not None and not isinstance(h, dict):
-        return False
-    return True
+    """Shape-check ONE registry component so a malformed hand-edit is skipped at MERGE
+    time instead of crashing resolution (loader contract: a user registry must never
+    fail a build). See core.component_registry.entry_problem: inputs/outputs must be
+    lists of objects with a whole-number index ("1" reads as 1), harvest an object."""
+    return _component_registry().entry_problem(spec) is None
 
 
 def _load_palette_components() -> dict:
     """Load the component registry: shipped KB/palette_components.json merged with the
     USER registry (paths.user_components_path(), default ~/.td_builder/, override via
     TD_BUILDER_USER_DIR) — the ONE loader seam. User entries win per component name.
+    The merge itself is core.component_registry.read_registry, shared with td_validate.
 
     The cache is keyed on (path, mtime_ns, size) of BOTH files, so a registration made
     while the MCP server is running (register_user_component.py, an external process)
     is visible on the very next build — no restart. The merge builds a FRESH dict per
     (re)load; the shipped spec is never mutated in place. A malformed user file warns
-    and falls back to shipped-only (a user registry must never fail a build).
+    and falls back to shipped-only, and a damaged entry is skipped with a warning and
+    recorded under "skipped" (a user registry must never fail a build).
 
     Tests may still inject a registry by assigning _PALETTE_COMPONENTS_CACHE directly:
     an injected cache is returned as long as the underlying files haven't changed
@@ -136,47 +149,17 @@ def _load_palette_components() -> dict:
             _PALETTE_COMPONENTS_CACHE_KEY is None or _PALETTE_COMPONENTS_CACHE_KEY == key):
         return _PALETTE_COMPONENTS_CACHE
 
-    try:
-        with open(KB_PALETTE_COMPONENTS, "r", encoding="utf-8") as f:
-            shipped = json.load(f)
-    except Exception as e:
-        logger.warning("palette_components.json not loaded (%s); palette field disabled", e)
-        shipped = {"components": {}}
-
-    merged = dict(shipped)
-    merged["components"] = dict(shipped.get("components") or {})
-    if key[1][1] is not None:  # user file exists
-        try:
-            with open(user_path, "r", encoding="utf-8") as f:
-                user_spec = json.load(f)
-            user_components = user_spec.get("components")
-            if not isinstance(user_components, dict):
-                raise ValueError('missing/invalid top-level "components" object')
-            # Per-entry shape validation (G5): a malformed hand-edit must NOT crash a
-            # build (the loader contract). Skip bad entries with a warning so an
-            # unreferenced one is inert and a referenced one degrades to the clean
-            # unknown-component error instead of an AttributeError at resolution.
-            clean = {}
-            for cname, cspec in user_components.items():
-                if _valid_user_component(cspec):
-                    clean[cname] = cspec
-                else:
-                    logger.warning(
-                        "user registry entry %r is malformed (inputs/outputs must be "
-                        "lists of {index, in_op/out_op, family} objects, harvest must be "
-                        "an object); skipping it", cname)
-            collisions = set(clean) & set(merged["components"])
-            if collisions:
-                logger.info("user registry overrides %d shipped component(s): %s",
-                            len(collisions), sorted(collisions))
-            merged["components"].update(clean)
-        except Exception as e:
-            logger.warning("user component registry %s not loaded (%s); using shipped "
-                           "registry only", user_path, e)
-
+    merged = _component_registry().read_registry(KB_PALETTE_COMPONENTS, user_path)
     _PALETTE_COMPONENTS_CACHE = merged
     _PALETTE_COMPONENTS_CACHE_KEY = key
     return merged
+
+
+def _unknown_palette_error(component_name: str, op_name: str = None) -> ValueError:
+    """The unknown-component error, with the nearest registered names (shared text with
+    td_validate)."""
+    return ValueError(_component_registry().unknown_component_message(
+        component_name, _load_palette_components(), op_name))
 
 
 # BUG-3: build-time interface manifests for external_tox components. The manifest logic
@@ -913,11 +896,7 @@ class ToeBuilderBridge:
         NOT applied. Pre-Palette-v2 behavior silently discarded them while the
         registration chunk text told the assistant to set them: green build,
         wrong output. Loud, non-fatal; surfaced via the build-result envelope."""
-        w = (f"palette '{component_name}' as '{op_name}': parameter values "
-             f"{sorted(dropped)} are NOT applied by the builder — the placeholder "
-             f"loads the component's .tox at open time with its saved defaults. "
-             f"Set them after the build (e.g. update_td_node_parameters), by menu "
-             f"TOKEN for menu parameters.")
+        w = _component_registry().palette_param_drop_message(component_name, op_name, dropped)
         self.build_warnings.append(w)
         self.log(f"    WARNING: {w}")
 
@@ -2486,24 +2465,12 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         registry = _load_palette_components().get("components", {})
         spec = registry.get(component_name)
         if spec is None:
-            known = sorted(registry.keys())
-            hint = ", ".join(known[:10]) + ("..." if len(known) > 10 else "")
-            raise ValueError(
-                f"Unknown palette component '{component_name}': not in KB/palette_components.json "
-                f"({len(known)} registered{': ' + hint if known else ''}). Use an exact registered "
-                f"name, or reference an unregistered .tox file directly with 'external_tox'."
-            )
-        in_operators = []
-        for item in sorted(spec.get("inputs", []) or [], key=lambda x: x.get("index", 0)):
-            in_operators.append({"name": item.get("in_op"), "family": item.get("family", "")})
-        out_operators = []
-        for item in sorted(spec.get("outputs", []) or [], key=lambda x: x.get("index", 0)):
-            out_operators.append({"name": item.get("out_op"), "family": item.get("family", "")})
-        method = (spec.get("harvest") or {}).get("method", "")
-        offline_only = method == "offline_manifest"
+            raise _unknown_palette_error(component_name)
+        io = _component_registry().connectors(spec)  # shared with td_validate
+        offline_only = not io["index_authority"]
         return {
-            "inputs": in_operators,
-            "outputs": out_operators,
+            "inputs": io["inputs"],
+            "outputs": io["outputs"],
             "path": None,  # accurate container path recorded at op-write time
             "index_authority": not offline_only,
             "origin": "user_registry" if offline_only else "palette",
@@ -2631,13 +2598,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         registry = _load_palette_components().get("components", {})
         spec = registry.get(component_name)
         if spec is None:
-            known = sorted(registry.keys())
-            hint = ", ".join(known[:10]) + ("..." if len(known) > 10 else "")
-            raise ValueError(
-                f"Unknown palette component '{component_name}': not in KB/palette_components.json "
-                f"({len(known)} registered{': ' + hint if known else ''}). Use an exact registered "
-                f"name, or reference an unregistered .tox file directly with 'external_tox'."
-            )
+            raise _unknown_palette_error(component_name, target_name)
 
         source = spec.get("source", "derivative")
         tox_path = str(spec.get("tox_path", f"{component_name}.tox")).replace("\\", "/")

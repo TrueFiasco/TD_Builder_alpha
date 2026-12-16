@@ -14,6 +14,32 @@ from .models import (
     Input, ExtraFile, ParameterValue, ExpressionLanguage, ParameterMode
 )
 from .operator_registry import OperatorRegistry
+from .component_registry import (
+    connectors as _registry_connectors,
+    load_registry as _load_component_registry,
+    unknown_component_message,
+)
+
+_FAMILIES = tuple(f.value for f in OperatorFamily)
+_OPERATOR_FORM = '{"name": "noise1", "type": "TOP:noise"}'
+_COMPONENT_FORM = '{"name": "fx", "palette": "<component name>"}'
+
+
+class DesignError(ValueError):
+    """A builder design that cannot be read at all (an operator that is not an object,
+    has no name, no or an unknown family, ...). ``problems`` lists one sentence per
+    fault, each naming the node and the form to use; td_validate reports them as
+    ordinary validation errors."""
+
+    def __init__(self, problems: List[str]):
+        self.problems = list(problems)
+        super().__init__(" ".join(self.problems))
+
+
+def _is_component_node(node: Dict[str, Any]) -> bool:
+    """A palette or external .tox reference: the builder writes a COMP for it whatever
+    type/family the node carries, so validation treats it as a COMP too."""
+    return bool(node.get("palette") or node.get("external_tox") or node.get("externaltox"))
 
 
 def _short_type_is(node: Dict[str, Any], want: str) -> bool:
@@ -99,14 +125,19 @@ class FormatConverter:
     - Lossless → Extended: Extract structure
     """
 
-    def __init__(self, registry: Optional[OperatorRegistry] = None):
+    def __init__(self, registry: Optional[OperatorRegistry] = None, component_registry=None):
         """
         Initialize format converter.
 
         Args:
             registry: OperatorRegistry for validation and defaults
+            component_registry: zero-argument callable returning the merged component
+                registry ({"components", "skipped"}). Default: the shipped KB merged with
+                the user's registry, re-read when either file changes — the same merge the
+                builder uses (core.component_registry).
         """
         self.registry = registry or OperatorRegistry()
+        self.component_registry = component_registry or _load_component_registry
 
     # =========================================================================
     # Layer 1: Builder JSON ↔ Extended JSON
@@ -128,8 +159,12 @@ class FormatConverter:
         Returns:
             TDNetwork in Extended format
         """
-        meta = builder_json.get("meta", {})
-        operators_list = builder_json.get("operators", [])
+        if not isinstance(builder_json, dict):
+            raise DesignError(["The design must be an object such as "
+                               f'{{"operators": [{_OPERATOR_FORM}], "connections": []}}.'])
+        meta = builder_json.get("meta") or {}
+        if not isinstance(meta, dict):
+            meta = {}
 
         # Create metadata
         metadata = Metadata(
@@ -138,10 +173,46 @@ class FormatConverter:
             root_comp=meta.get("root_comp", "project1")
         )
 
+        # Every node is checked before conversion: a malformed one becomes a sentence in
+        # DesignError (reported as a validation error), never a Python exception.
+        problems: List[str] = []
+        nodes = []
+        for key in ("operators", "containers", "connections"):
+            if not isinstance(builder_json.get(key) or [], list):
+                problems.append(f'"{key}" must be a list.')
+        for idx, node in enumerate(builder_json.get("operators") or []
+                                   if isinstance(builder_json.get("operators"), list) else []):
+            problem = self._node_problem(node, f"operators[{idx}]")
+            if problem:
+                problems.append(problem)
+            else:
+                nodes.append(node)
+        # A top-level container that is a palette / external .tox reference is written as
+        # that component by the builder, so it is a component node here too.
+        for idx, node in enumerate(builder_json.get("containers") or []
+                                   if isinstance(builder_json.get("containers"), list) else []):
+            if isinstance(node, dict) and _is_component_node(node):
+                problem = self._node_problem(node, f"containers[{idx}]")
+                if problem:
+                    problems.append(problem)
+                else:
+                    nodes.append(node)
+
+        top_level = builder_json.get("connections") or []
+        if not isinstance(top_level, list):
+            top_level = []
+        for idx, conn in enumerate(top_level):
+            problem = self._connection_problem(conn, f"connections[{idx}]")
+            if problem:
+                problems.append(problem)
+        if problems:
+            raise DesignError(problems)
+
         # Convert operators list to Operator objects
+        registry_cache: Dict[str, Any] = {}
         operators = []
-        for node in operators_list:
-            operator = self._builder_node_to_operator(node, metadata.root_comp)
+        for node in nodes:
+            operator = self._builder_node_to_operator(node, metadata.root_comp, registry_cache)
             operators.append(operator)
 
         # Extract connections from per-operator inputs (existing path)
@@ -149,7 +220,6 @@ class FormatConverter:
 
         # Also accept top-level `connections` array — same shape ToeBuilderBridge accepts.
         # Purely additive: if absent, behavior is unchanged.
-        top_level = builder_json.get("connections") or []
         if top_level:
             seen = {(c.source, c.target, c.target_input) for c in connections}
             for conn_data in top_level:
@@ -207,7 +277,126 @@ class FormatConverter:
 
         return builder
 
-    def _builder_node_to_operator(self, node: Dict[str, Any], root_comp: str) -> Operator:
+    @staticmethod
+    def _split_family(node: Dict[str, Any]):
+        """(family, type) the way the builder reads them: explicit ``family`` (any case)
+        or the ``FAMILY:type`` colon form."""
+        family_str = str(node.get("family") or "").strip()
+        type_str = str(node.get("type") or "").strip()
+        if ":" in type_str:
+            pre, post = type_str.split(":", 1)
+            if not family_str or pre.strip().upper() == family_str.upper():
+                family_str, type_str = pre.strip(), post.strip()
+        return family_str.upper(), type_str
+
+    def _node_problem(self, node: Any, where: str) -> Optional[str]:
+        """One sentence naming what is wrong with a builder node and the form to use, or
+        None when it converts."""
+        if not isinstance(node, dict):
+            return (f"{where} is not an object. Write each operator as {_OPERATOR_FORM}, or "
+                    f"{_COMPONENT_FORM} for a palette component.")
+        name = node.get("path") or node.get("name")
+        if not isinstance(name, str) or not name.strip("/").strip():
+            return (f"{where} has no \"name\". Give every operator a unique name, e.g. "
+                    f"{_OPERATOR_FORM}.")
+        label = f"{where} ('{name}')"
+        if _is_component_node(node):
+            for key in ("palette", "external_tox", "externaltox"):
+                if node.get(key) and not isinstance(node.get(key), str):
+                    return (f"{label}: \"{key}\" must be a string: a registered component name "
+                            f"for \"palette\" (e.g. {_COMPONENT_FORM}), a .tox file path for "
+                            f"\"external_tox\".")
+            return None
+        for key in ("type", "family"):
+            if node.get(key) is not None and not isinstance(node.get(key), str):
+                return (f"{label}: \"{key}\" must be a string, e.g. \"type\": \"TOP:noise\" or "
+                        f"\"type\": \"noise\" with \"family\": \"TOP\".")
+        family_str, type_str = self._split_family(node)
+        prefix = type_str.split(":", 1)[0].strip().upper() if ":" in type_str else ""
+        if prefix in _FAMILIES:
+            return (f"{label}: \"type\" '{node.get('type')}' and \"family\" '{node.get('family')}' "
+                    f"disagree. Give the family once, e.g. \"type\": \"{prefix}:"
+                    f"{type_str.split(':', 1)[1]}\".")
+        if not family_str:
+            return (f"{label} has no operator family. Give \"type\": \"TOP:noise\" (or \"type\": "
+                    f"\"noise\" with \"family\": \"TOP\"); a palette component takes "
+                    f"\"palette\": \"<name>\" and an external .tox \"external_tox\": "
+                    f"\"<file>.tox\", with no type.")
+        if family_str not in _FAMILIES:
+            return (f"{label}: '{family_str}' is not an operator family. Use one of "
+                    f"{', '.join(_FAMILIES)}, e.g. \"type\": \"TOP:noise\".")
+        return None
+
+    @staticmethod
+    def _connection_problem(conn: Any, where: str) -> Optional[str]:
+        """One sentence for a top-level connection that cannot be read, or None."""
+        form = '{"from": "noise1", "to": "level1"}'
+        if not isinstance(conn, dict):
+            return f"{where} is not an object. Write each connection as {form}."
+        for key in ("from", "to", "source", "target"):
+            if conn.get(key) is not None and not isinstance(conn.get(key), str):
+                return f"{where}: \"{key}\" must be an operator name or path, e.g. {form}."
+        for key in ("to_input", "target_input", "index", "from_output", "source_output"):
+            v = conn.get(key)
+            if v is None:
+                continue
+            try:
+                int(v)
+            except (TypeError, ValueError):
+                return (f"{where}: \"{key}\" must be a whole number (connector index), "
+                        f"got {v!r}.")
+        return None
+
+    def _component_interface(self, node: Dict[str, Any], io: Dict[str, Any],
+                             registry_cache: Dict[str, Any]) -> Dict[str, Any]:
+        """What validation knows about a component's connectors, resolved the way the
+        builder resolves them (palette: the merged registry via the shared
+        ``connectors``; external_tox: unknown until the build reads the .tox; a COMP the
+        design defines: its own In/Out ops). Stored on
+        ``custom_data['component_interface']`` for the reference, component-wiring and
+        logical stages."""
+        kind = io.get("kind")
+        if kind == "palette":
+            if "registry" not in registry_cache:
+                try:
+                    registry_cache["registry"] = self.component_registry() or {}
+                except Exception:  # noqa: BLE001 - an unreadable registry knows nothing
+                    registry_cache["registry"] = {}
+            reg = registry_cache["registry"]
+            name = io.get("palette")
+            spec = (reg.get("components") or {}).get(name)
+            dropped = sorted({str(k) for key in ("parameters", "params", "expressions")
+                              for k in (node.get(key) or {})
+                              if isinstance(node.get(key), dict)})
+            if spec is None:
+                return {"kind": "palette", "palette": name, "known": False,
+                        "unknown_message": unknown_component_message(
+                            name, reg, node.get("name")),
+                        "dropped_params": dropped}
+            return {"kind": "palette", "palette": name, "known": True,
+                    "tox": str(spec.get("tox_path") or f"{name}.tox").replace("\\", "/"),
+                    "dropped_params": dropped, **_registry_connectors(spec)}
+        if kind == "external_tox":
+            tox = node.get("external_tox") or node.get("externaltox")
+            return {"kind": "external_tox", "known": False,
+                    "tox": str(tox).replace("\\", "/")}
+
+        def connector(c):
+            fam, _ = self._split_family(c)
+            return {"name": c.get("name"), "family": fam if fam in _FAMILIES else ""}
+
+        inner = [c for c in (node.get("operators") or node.get("children") or [])
+                 if isinstance(c, dict) and c.get("name")]
+        natural = lambda d: [int(t) if t.isdigit() else t.lower()  # noqa: E731
+                             for t in re.split(r"(\d+)", str(d["name"]))]
+        return {"kind": "comp", "known": True, "index_authority": False,
+                "inputs": sorted((connector(c) for c in inner if _short_type_is(c, "in")),
+                                 key=natural),
+                "outputs": sorted((connector(c) for c in inner if _short_type_is(c, "out")),
+                                  key=natural)}
+
+    def _builder_node_to_operator(self, node: Dict[str, Any], root_comp: str,
+                                  registry_cache: Optional[Dict[str, Any]] = None) -> Operator:
         """Convert builder node to Operator."""
         # Accept the AI-friendly builder shape: prefer explicit "path", but
         # fall back to "name" (what td_build_project accepts and what
@@ -227,15 +416,20 @@ class FormatConverter:
         name = path.split("/")[-1]
         parent = "/".join(path.split("/")[:-1]) if "/" in path and path.count("/") > 1 else None
 
-        # Parse family — accept either explicit `family` field or `family:type` colon-form
-        family_str = node.get("family", "")
-        type_str = node.get("type", "")
-        if not family_str and ":" in type_str:
-            family_str, type_str = type_str.split(":", 1)
+        # Parse family — accept either explicit `family` field or `family:type` colon-form,
+        # any case (the builder upper-cases it). A palette / external .tox reference is a
+        # COMP whatever it says: the builder writes the placeholder COMP for it.
+        family_str, type_str = self._split_family(node)
+        is_component = _is_component_node(node)
+        if is_component:
+            if family_str != "COMP" or not type_str:
+                type_str = "base"
+            family_str = "COMP"
         try:
             family = OperatorFamily(family_str)
         except ValueError:
-            raise ValueError(f"Invalid operator family: {family_str!r} (node: {node!r})")
+            raise DesignError([self._node_problem(node, f"operator '{path}'")
+                               or f"operator '{path}': unknown family '{family_str}'."])
 
         type_name = type_str
 
@@ -249,7 +443,10 @@ class FormatConverter:
         )
 
         # Get parameters
-        parameters = self._deserialize_parameters(node.get("params", {}))
+        # A palette placeholder takes no parameter values (the builder drops them with a
+        # warning, reported by the component-wiring stage), so none are checked here.
+        parameters = ({} if node.get("palette")
+                      else self._deserialize_parameters(node.get("params", {})))
 
         # Optional position (so builder JSON can preserve network layout)
         position = None
@@ -304,7 +501,10 @@ class FormatConverter:
         # ops are dropped by this conversion, blinding the component-source validator (BUG-3).
         component_io = extract_component_io(node, family)
         if component_io is not None:
-            custom_data = {**custom_data, "component_io": component_io}
+            custom_data = {**custom_data, "component_io": component_io,
+                           "component_interface": self._component_interface(
+                               node, component_io,
+                               registry_cache if registry_cache is not None else {})}
 
         return Operator(
             path=path,
@@ -342,6 +542,13 @@ class FormatConverter:
                 "tile": operator.position.tile,
                 "viewport": operator.position.viewport,
             }
+
+        # Keep a palette / external .tox reference (the COMP type above is only its stand-in)
+        cio = (operator.custom_data or {}).get("component_io") or {}
+        if cio.get("kind") == "palette":
+            node["palette"] = cio.get("palette")
+        elif cio.get("kind") == "external_tox":
+            node["external_tox"] = (operator.custom_data.get("component_interface") or {}).get("tox")
 
         # Preserve TD-specific metadata if present
         if operator.custom_data:

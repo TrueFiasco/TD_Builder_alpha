@@ -3156,7 +3156,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     }))]
 
                 # Validate
-                project_name = network_json.get("meta", {}).get("project_name", "network")
+                meta = network_json.get("meta") if isinstance(network_json, dict) else None
+                project_name = (meta.get("project_name") if isinstance(meta, dict) else None) or "network"
                 report = _validator.validate(network, project_name)
 
                 # Build response
@@ -3181,10 +3182,28 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
 
                 return [TextContent(type="text", text=json.dumps(result))]
             except Exception as e:
+                # A design that cannot be read is an ordinary verdict, one error per fault,
+                # each naming the node and the form to use.
+                problems = getattr(e, "problems", None)
+                if problems:
+                    return [TextContent(type="text", text=json.dumps({
+                        "valid": False,
+                        "total_errors": len(problems),
+                        "total_warnings": 0,
+                        "errors": [{"stage": "schema", "message": m, "severity": "error"}
+                                   for m in problems[:50]],
+                        "warnings": [],
+                    }))]
+                # Anything else is a fault of td_validate itself: the trace goes to the
+                # server log, never to the caller (it names local folders).
                 import traceback
+                from feedback import scrub_text
+                print(f"td_validate failed:\n{traceback.format_exc()}", file=sys.stderr)
                 return [TextContent(type="text", text=json.dumps({
-                    "error": f"Validation error: {str(e)}",
-                    "traceback": traceback.format_exc()
+                    "error": scrub_text(f"Validation error ({type(e).__name__}): {e}")[:2000],
+                    "hint": "td_validate could not check this design; this is a fault in the "
+                            "validator, not necessarily in the design. Fix any error it names, "
+                            "else build with td_build_project, which checks the design again.",
                 }))]
 
         elif name == "td_convert":

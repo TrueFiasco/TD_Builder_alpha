@@ -3,6 +3,27 @@
 ## Unreleased
 
 ### Fixed
+- **`td_validate` understands components.** A node with `palette` or
+  `external_tox` and no type used to return a Python traceback naming local
+  folders, and a wired palette design always failed, while `td_build_project`
+  built it. Such a node is now a COMP; wires into and out of it (bare `fx`, or
+  `fx/<In or Out op>`) validate exactly when the build writes them, judged
+  against the component's real In/Out ops and their families (a TOP component
+  feeding a CHOP is an error naming the Out op). Validation reads the same
+  merged registry as the build (shipped plus user, user wins), re-read when
+  either file changes, so a component registered while the server runs is
+  known at once; the merge and connector order live in one shared module
+  (`MCP/engine/core/component_registry.py`). An unknown name lists the nearest
+  real names (in the build error too); wires of an unregistered `external_tox`
+  pass with a warning saying they were not checked; parameters on a palette
+  node draw the build's "NOT applied" warning up front. A registry entry with
+  a damaged connector index (null, a word, missing) is skipped with the reason
+  instead of crashing a build or a validation ("1" reads as 1). A design
+  td_validate cannot read (an operator that is not an object, has no name, no
+  or an unknown family, a type and family that disagree) is a list of ordinary
+  validation errors naming the node and the form to use, never a traceback.
+  Validation now refuses two wires the build still writes but TouchDesigner
+  drops: an Out op name the component does not have, and a family mismatch.
 - **The knowledge base keeps loading while the client is quiet** (Windows). The
   server's waiting read on standard input held the client's pipe, so the
   background load stopped at `import numpy` until the client sent its next

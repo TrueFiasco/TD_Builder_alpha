@@ -38,6 +38,8 @@ class ReferenceValidator:
         errors = []
         warnings = []
 
+        component_roots = set()
+
         # Handle TDNetwork objects
         if isinstance(network_json, TDNetwork):
             operators_data = [self._operator_to_dict(op) for op in network_json.operators]
@@ -45,6 +47,14 @@ class ReferenceValidator:
             root_comp = f"/{network_json.metadata.root_comp}"
             # from_builder flattens containers away; it records what it dropped here.
             nested_paths = set(getattr(network_json, "declared_paths", None) or ())
+            # A palette / external .tox component's inside is not in the design: a wire to
+            # '<comp>/<In or Out op>' is judged against its real connectors by the
+            # component_wiring stage, not here.
+            for op in network_json.operators:
+                kind = ((op.custom_data or {}).get("component_io") or {}).get("kind")
+                if kind in ("palette", "external_tox"):
+                    component_roots.add(op.path.rstrip("/") + "/")
+                    component_roots.add(f"{root_comp}/{op.name}/")
         else:
             operators_data = network_json.get("operators", [])
             connections_data = network_json.get("connections", [])
@@ -93,10 +103,17 @@ class ReferenceValidator:
                         suggestion=f"Create parent operator or fix parent path"
                     ))
 
+        def inside_component(p) -> bool:
+            return bool(p) and any(p.startswith(r) for r in component_roots)
+
         # Validate connections
         for idx, connection in enumerate(connections_data):
             source = connection.get("from") or connection.get("source")
             target = connection.get("to") or connection.get("target")
+            if inside_component(source):
+                source = None
+            if inside_component(target):
+                target = None
 
             if source and source not in operator_paths:
                 errors.append(ValidationError(

@@ -200,7 +200,7 @@ For unregistered `.tox` files use `external_tox: <path>`; `embed_tox` is removed
    - Enforce naming/layout conventions from `td_network_building.yaml`.
 
 2. Validate spec
-   - Run the `td_validate` MCP tool (5 blocking stages: schema, semantic, reference, logical, td_rules; plus 2 advisory stages: grounding, component_wiring).
+   - Run the `td_validate` MCP tool (6 blocking stages: schema, semantic, reference, component_wiring, logical, td_rules; plus 1 advisory stage: grounding).
    - If FAIL: capture errors, attempt minimal safe fixes; if still failing, fall back to Text DAT plan.
 
 3. Build artifacts (by intent)

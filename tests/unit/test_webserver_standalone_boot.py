@@ -36,6 +36,8 @@ REPO = Path(__file__).resolve().parents[2]
 WEBSERVER = REPO / "MCP" / "td-webserver"
 MODULES = WEBSERVER / "modules"
 README = WEBSERVER / "README.md"
+# The webserver's MCP API version (modules/utils/version.py); bump both together.
+MCP_API_VERSION = "1.5.0"
 
 
 def _load(name: str, path: Path):
@@ -125,7 +127,9 @@ def old_modules(tmp_path):
 	src = src.replace("mcp.modules_source = dict(source) if source else", "mcp.modules_source =")
 	boot_py.write_text(src, encoding="utf-8")
 	ver = old / "utils" / "version.py"
-	ver.write_text(ver.read_text(encoding="utf-8").replace('"1.4.1"', '"0.0-old"'), encoding="utf-8")
+	ver_text = ver.read_text(encoding="utf-8")
+	assert f'"{MCP_API_VERSION}"' in ver_text, "bump MCP_API_VERSION in this test too"
+	ver.write_text(ver_text.replace(f'"{MCP_API_VERSION}"', '"0.0-old"'), encoding="utf-8")
 	return old
 
 
@@ -329,7 +333,7 @@ def test_new_boot_works_after_an_old_webserver_and_the_old_one_keeps_serving(tmp
 	assert out["new_is_new"]
 	assert "modules [embedded in .tox]" in out["new_file"]
 	# After a successful new boot the NAMES belong to the new code...
-	assert out["version_now"] == "1.4.1"
+	assert out["version_now"] == MCP_API_VERSION
 	# ...while the old component's controller object keeps its own old modules.
 	assert str(old_modules) in out["old_module_file"]
 	assert out["old_still_answers"] == 401 and out["new_answers"] == 401
@@ -545,3 +549,41 @@ def test_generated_tox_collapses(tmp_path):
 	               capture_output=True, timeout=120, cwd=str(tmp_path))
 	manifest = tmp_path / "mcp_webserver_base.tox.dir" / gen.COMP / gen.EMBEDDED_COMP / "manifest.text"
 	assert json.loads(gen.read_binary_text(manifest.read_bytes()))["built_from"] == "test build"
+
+
+# --------------------------------------------------------------------------------
+# The committed .tox carries the files on disk
+# --------------------------------------------------------------------------------
+
+REBUILD = "py -3.11 MCP/td-webserver/build_standalone_tox.py"
+
+
+def test_content_hashes_count_crlf_and_lf_as_equal():
+	lf = gen.content_hashes({"a.py": "x = 1\ny = 2\n"}, "boot\n", "cb\n")
+	crlf = gen.content_hashes({"a.py": "x = 1\r\ny = 2\r\n"}, "boot\r\n", "cb\r\n")
+	assert lf == crlf
+	assert set(lf) == {"modules/a.py", "import_modules.py", "webserver_callbacks.py"}
+	assert lf != gen.content_hashes({"a.py": "x = 2\n"}, "boot\n", "cb\n")
+
+
+def test_committed_tox_embeds_the_files_on_disk():
+	"""The shipped .tox carries a copy of modules/, the bootstrap and the callbacks.
+	Reading a .tox needs TouchDesigner's toeexpand, so the build writes a manifest of
+	content hashes beside it. Check that the manifest belongs to the committed .tox
+	and that every embedded file still matches the file on disk."""
+	how = f"Run `{REBUILD}` and commit the .tox together with {gen.HASHES_OUT.name}."
+	assert gen.HASHES_OUT.is_file(), f"{gen.HASHES_OUT.name} is missing. {how}"
+	recorded = json.loads(gen.HASHES_OUT.read_text(encoding="utf-8"))
+	assert recorded["tox_sha256"] == gen.sha256_bytes(gen.DEFAULT_OUT.read_bytes()), (
+		f"{gen.HASHES_OUT.name} was not written with the committed {gen.DEFAULT_OUT.name}. {how}"
+	)
+	now = gen.content_hashes(
+		gen.collect_module_files(),
+		gen.BOOTSTRAP.read_text(encoding="utf-8"),
+		gen.CALLBACKS.read_text(encoding="utf-8"),
+	)
+	differ = sorted(k for k in set(now) | set(recorded["files"]) if now.get(k) != recorded["files"].get(k))
+	assert not differ, (
+		f"{gen.DEFAULT_OUT.name} is out of date: its embedded copy differs from the files on "
+		f"disk ({', '.join(differ)}). {how}"
+	)

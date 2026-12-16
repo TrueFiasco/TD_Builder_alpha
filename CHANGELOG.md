@@ -3,6 +3,18 @@
 ## Unreleased
 
 ### Fixed
+- **The shipped webserver component now carries the code beside it** (MCP API
+  1.5.0). `MCP/td-webserver/mcp_webserver_base.tox` was still the thin component
+  from before the standalone rework, reporting the same version (1.4.1) as the
+  fixed code. It is regenerated from `modules/`, the version is bumped, and
+  `build_standalone_tox.py` now writes `mcp_webserver_base.hashes.json` (content
+  hashes of the `.tox` and every file it embeds, CRLF = LF); a unit test fails,
+  naming the rebuild command, when the committed `.tox` no longer matches the
+  files on disk. To update: restart TouchDesigner if your component loads from a
+  `modules` folder on disk (repo or install tree); drag the new `.tox` in by hand
+  if it runs its embedded copy, or if your component predates 1.5.0 (see the
+  README's "Updating"). The live client only displays the version, so an older
+  component keeps working.
 - **The agent eval's code fingerprint now covers the module that really
   builds** (issue 18, owner ruling PR7). The soft-warn identity field
   `engine_code_hash` hashed only `MCP/engine`, while `ToeBuilderBridge` lives in

@@ -19,6 +19,7 @@ import logging
 
 from .param_name_resolver import resolve_param_name, resolve_menu_value
 from .output_guard import OutputGuard
+from . import item_lists as _ITEM_LISTS
 
 logger = logging.getLogger(__name__)
 
@@ -1771,6 +1772,7 @@ end
         # Custom parameters (.cparm) and their values in `parameters`: checked by the rule
         # set td_validate shares; values leave `params` and are written below.
         custom, params, custom_lines = self._custom_pars(op, name, td_type, params)
+        list_cparm, params, list_lines = self._item_list(name, td_type, params)
 
         # Live create() auto-docks an op's helper DATs (GLSL shader/info DATs, callback
         # script DATs, table DATs, ...); the offline builder must replicate it. Driven by
@@ -1938,7 +1940,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # `parameters` the same way an operator does (BUG 2).
         parm_lines = ["?"]
         parm_lines += self._param_lines(params, td_type, op_type, full_path, container_path, name)
-        parm_lines += custom_lines
+        parm_lines += custom_lines + list_lines
 
         # Wire host -> its docked children (callbacks/pixeldat/computedat/dat/...). Raw =
         # bypasses param validation (builder-owned links, not authored params) to match
@@ -1993,6 +1995,25 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # BUG-003 FIX: custom parameters live in a .cparm beside the COMP's .parm
         if custom:
             self._write_custom_parameters(full_path, *custom)
+        if list_cparm:
+            self._write_file(f"{full_path}.cparm", list_cparm)
+
+    def _item_list(self, name, td_type, params):
+        """The points of a Line/Point/Primitive POP and the layers of a Layer Mix TOP:
+        -> (.cparm text or None, the other parameters, .parm lines). See item_lists.py."""
+        cparm, rest, values, problems = _ITEM_LISTS.take(td_type, params, name)
+        if problems:
+            raise ValueError(" ".join(problems))
+        lines = []
+        for code, value in values:
+            value, expr, promote = self._value_and_expr(name, code, value)
+            if not expr and promote and isinstance(value, str) and _is_expression(value, code):
+                value, expr = 0, value
+            if isinstance(value, bool):
+                value = "on" if value else "off"
+            lines.append(_parm_line(code, 67108977, value, expr) if expr
+                         else _parm_line(code, 67108928, value))
+        return cparm, rest, lines
 
     def _take_file_link(self, op: dict, params: dict, name: str):
         """Ticket 17: pull a DAT's file link out of the design -- the op fields

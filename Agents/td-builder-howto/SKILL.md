@@ -375,7 +375,7 @@ You cannot read keyboard input via the MCP. Keys 1/2/3 are for the user after ha
 | A Script operator cooks every frame | It reads a TOP that cooks every frame, so it does too. |
 | A GLSL TOP needs a 4th input | GLSL TOP has 3 inputs. GLSL Multi TOP starts with one connector that takes many. |
 | Constant TOP colour reads lower than set when alpha is below 1 | Its `premultrgbbyalpha` toggle is on by default, so colour is multiplied by alpha (1, 0.5, 0.25 at alpha 0.5 reads 0.5, 0.25, 0.125). |
-| A live tool says TD "accepted the connection but did not answer" | TD's main thread is blocked: the window is minimized, a long script is running, a script opened a dialog, or cooking is switched off. A paused timeline or a dialog the user opened from the menu does not cause it. Make one status check (`get_mutation_status` after a script), then tell the user; do not retry in a loop. |
+| A live tool says TD "accepted the connection but did not answer" | The message names the reason Windows sees: busy, frozen, a dialog a script opened, minimized, cooking switched off, or closed. Call `get_td_info` once (it says why within a few seconds), then tell the user; do not retry in a loop. After a script, `get_mutation_status` says whether it finished. |
 | Created op with name X but tool returned X1 | Name collision auto-suffix — use the returned name |
 | Re-imported `.tox` has all-broken references | Export wrote absolute paths — should have built with relative refs from the start (see rule 5) |
 | Project breaks when moved/zipped/opened elsewhere | Asset referenced by absolute path — copy assets into project folder, reference relatively |

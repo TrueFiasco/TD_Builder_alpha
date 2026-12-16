@@ -1,0 +1,310 @@
+{
+ "_about": "The 18 samples recorded live on 16 Dec 2026 (ticket 09), replayed through td_stall_probe.classify. Window titles are invented; the main window title, process ids and paths are left out. The no-op window message was not recorded then, so responds is unknown here.",
+ "samples": [
+  {
+   "label": "1 minimized",
+   "cpu": 0.0,
+   "windows": [
+    {
+     "cls": "TouchDesigner Window",
+     "title": null,
+     "minimized": true,
+     "hung": false,
+     "owned": false
+    }
+   ],
+   "answered": false,
+   "expect": "minimized"
+  },
+  {
+   "label": "1b restored",
+   "cpu": 0.0,
+   "windows": [
+    {
+     "cls": "TouchDesigner Window",
+     "title": null,
+     "minimized": true,
+     "hung": false,
+     "owned": false
+    }
+   ],
+   "answered": false,
+   "expect": "minimized"
+  },
+  {
+   "label": "1b restored",
+   "cpu": 0.0,
+   "windows": [
+    {
+     "cls": "TouchDesigner Window",
+     "title": null,
+     "minimized": true,
+     "hung": false,
+     "owned": false
+    }
+   ],
+   "answered": false,
+   "expect": "minimized"
+  },
+  {
+   "label": "2 busy, sample 1 at 02:21:30",
+   "cpu": 1.0,
+   "windows": [
+    {
+     "cls": "TouchDesigner Window",
+     "title": null,
+     "minimized": false,
+     "hung": true,
+     "owned": false
+    }
+   ],
+   "answered": false,
+   "expect": "busy"
+  },
+  {
+   "label": "2 busy, sample 2 at 02:21:42",
+   "cpu": 1.0,
+   "windows": [
+    {
+     "cls": "TouchDesigner Window",
+     "title": null,
+     "minimized": false,
+     "hung": true,
+     "owned": false
+    }
+   ],
+   "answered": false,
+   "expect": "busy"
+  },
+  {
+   "label": "2 busy, sample 3 at 02:21:53",
+   "cpu": 1.0,
+   "windows": [
+    {
+     "cls": "TouchDesigner Window",
+     "title": null,
+     "minimized": false,
+     "hung": true,
+     "owned": false
+    }
+   ],
+   "answered": true,
+   "expect": "answers"
+  },
+  {
+   "label": "3 timeline paused",
+   "cpu": 0.39,
+   "windows": [
+    {
+     "cls": "TouchDesigner Window",
+     "title": null,
+     "minimized": false,
+     "hung": false,
+     "owned": false
+    }
+   ],
+   "answered": true,
+   "expect": "answers"
+  },
+  {
+   "label": "2 busy, sample 4 at 02:22:01",
+   "cpu": 0.44,
+   "windows": [
+    {
+     "cls": "TouchDesigner Window",
+     "title": null,
+     "minimized": false,
+     "hung": false,
+     "owned": false
+    }
+   ],
+   "answered": true,
+   "expect": "answers"
+  },
+  {
+   "label": "2 busy, sample 5 at 02:22:09",
+   "cpu": 0.41,
+   "windows": [
+    {
+     "cls": "TouchDesigner Window",
+     "title": null,
+     "minimized": false,
+     "hung": false,
+     "owned": false
+    }
+   ],
+   "answered": true,
+   "expect": "answers"
+  },
+  {
+   "label": "2 busy, sample 6 at 02:22:17",
+   "cpu": 0.37,
+   "windows": [
+    {
+     "cls": "#32770",
+     "title": "Save as:",
+     "minimized": false,
+     "hung": false,
+     "owned": true
+    },
+    {
+     "cls": "TouchDesigner Window",
+     "title": null,
+     "minimized": false,
+     "hung": false,
+     "owned": false
+    }
+   ],
+   "answered": true,
+   "expect": "answers"
+  },
+  {
+   "label": "4 Save As dialog open",
+   "cpu": 0.41,
+   "windows": [
+    {
+     "cls": "#32770",
+     "title": "Save as:",
+     "minimized": false,
+     "hung": false,
+     "owned": true
+    },
+    {
+     "cls": "TouchDesigner Window",
+     "title": null,
+     "minimized": false,
+     "hung": false,
+     "owned": false
+    }
+   ],
+   "answered": true,
+   "expect": "answers"
+  },
+  {
+   "label": "4b dialog cancelled",
+   "cpu": 0.34,
+   "windows": [
+    {
+     "cls": "TouchDesigner Window",
+     "title": null,
+     "minimized": false,
+     "hung": false,
+     "owned": false
+    }
+   ],
+   "answered": true,
+   "expect": "answers"
+  },
+  {
+   "label": "4c dialog opened by a script",
+   "cpu": 0.33,
+   "windows": [
+    {
+     "cls": "TouchDesigner Window",
+     "title": "Example script message",
+     "minimized": false,
+     "hung": false,
+     "owned": true
+    },
+    {
+     "cls": "TouchDesigner Window",
+     "title": null,
+     "minimized": false,
+     "hung": false,
+     "owned": false
+    }
+   ],
+   "answered": false,
+   "expect": "dialog"
+  },
+  {
+   "label": "4d script dialog closed",
+   "cpu": 0.42,
+   "windows": [
+    {
+     "cls": "TouchDesigner Window",
+     "title": null,
+     "minimized": false,
+     "hung": false,
+     "owned": false
+    }
+   ],
+   "answered": true,
+   "expect": "answers"
+  },
+  {
+   "label": "5 cooking off",
+   "cpu": 0.0,
+   "windows": [
+    {
+     "cls": "TouchDesigner Window",
+     "title": null,
+     "minimized": false,
+     "hung": false,
+     "owned": false
+    }
+   ],
+   "answered": false,
+   "expect": "cooking_off"
+  },
+  {
+   "label": "5 cooking off, again",
+   "cpu": 0.03,
+   "windows": [
+    {
+     "cls": "TouchDesigner Window",
+     "title": null,
+     "minimized": false,
+     "hung": false,
+     "owned": false
+    }
+   ],
+   "answered": false,
+   "expect": "cooking_off"
+  },
+  {
+   "label": "5b cooking on again",
+   "cpu": 0.37,
+   "windows": [
+    {
+     "cls": "TouchDesigner Window",
+     "title": null,
+     "minimized": false,
+     "hung": false,
+     "owned": false
+    }
+   ],
+   "answered": true,
+   "expect": "answers"
+  },
+  {
+   "label": "6 floating viewer and floating pane open",
+   "cpu": 0.41,
+   "windows": [
+    {
+     "cls": "TouchDesigner Window",
+     "title": "demo_pane",
+     "minimized": false,
+     "hung": false,
+     "owned": true
+    },
+    {
+     "cls": "TouchDesigner Window",
+     "title": "/demo/null1 (128,128)",
+     "minimized": false,
+     "hung": false,
+     "owned": true
+    },
+    {
+     "cls": "TouchDesigner Window",
+     "title": null,
+     "minimized": false,
+     "hung": false,
+     "owned": false
+    }
+   ],
+   "answered": true,
+   "expect": "answers"
+  }
+ ]
+}

@@ -3,6 +3,17 @@
 ## Unreleased
 
 ### Fixed
+- **A live tool that gets no answer says why** (ticket 09). A timeout used to
+  end with four guesses (busy, a dialog, minimized, cooking off). Now the live
+  client asks Windows, from its own process and without touching TouchDesigner,
+  and names the one it sees: busy, frozen or waiting, a dialog a script opened,
+  minimized, cooking switched off, closed or crashed during the call, or not one
+  of the known causes. A refused connection keeps its text and adds whether
+  TouchDesigner is running and what owns the port. `get_td_info` now waits 5 s,
+  so one call after a timeout names the reason within a few seconds. The check
+  takes about one second, runs only after a failure, and is Windows-only; on
+  other systems, or with TouchDesigner on another machine, the old text stays.
+  New: `MCP/live_client/td_stall_probe.py` (run it by hand to see the verdict).
 - **The shipped webserver component now carries the code beside it** (MCP API
   1.5.0). `MCP/td-webserver/mcp_webserver_base.tox` was still the thin component
   from before the standalone rework, reporting the same version (1.4.1) as the

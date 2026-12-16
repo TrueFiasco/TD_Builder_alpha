@@ -550,3 +550,86 @@ def test_a7_failed_ingest_leaves_no_registry_entry_and_the_store_intact(
     ok, reason = stack.reload_user_store(tmp_path / "user_index")
     assert ok, reason
     assert stack._user.count == 3
+
+
+# ---------------------------------------------------------------------------
+# AM9 — orphans and an unreadable registry are loud; orphans are hidden
+# ---------------------------------------------------------------------------
+def test_am9_orphaned_component_is_reported_and_hidden(stack, emb_model, tmp_path,
+                                                       monkeypatch, capfd):
+    _register(monkeypatch, tmp_path,
+              {"keptComp": ("Kept comp for orphan test.", ["CHOP:math"], None),
+               "orphanGlowComp": ("Orphaned glow comp for orphan test.",
+                                  ["CHOP:lfo"], None)}, emb_model)
+    reg_p = tmp_path / "user_components.json"
+    spec = json.loads(reg_p.read_text("utf-8"))
+    del spec["components"]["orphanGlowComp"]          # a torn remove / hand edit
+    reg_p.write_text(json.dumps(spec), encoding="utf-8")
+    capfd.readouterr()
+    ok, reason = stack.reload_user_store(tmp_path / "user_index")
+    assert ok, reason
+    err = capfd.readouterr().err
+    assert "ORPHANED" in err and "orphanGlowComp" in err
+    assert set(stack._user.semantic_hash) == {"keptComp"}
+    res = stack.search("orphanGlowComp orphaned glow comp", 8)
+    assert not _user_hits(res, "orphanGlowComp"), "an unbuildable comp must not be offered"
+
+
+def test_am9_unreadable_registry_is_loud(stack, emb_model, tmp_path, monkeypatch,
+                                         capfd):
+    _register(monkeypatch, tmp_path,
+              {"regComp": ("Comp for unreadable-registry test.", [], None)}, emb_model)
+    (tmp_path / "user_components.json").write_text("{not json", encoding="utf-8")
+    capfd.readouterr()
+    ok, _ = stack.reload_user_store(tmp_path / "user_index")
+    assert ok
+    assert "registry UNREADABLE" in capfd.readouterr().err
+
+
+def _drop_manifest_hash(tmp_path, name):
+    mp = tmp_path / "user_index" / "manifest.json"
+    man = json.loads(mp.read_text("utf-8"))
+    del man["semantic_hash"][name]
+    mp.write_text(json.dumps(man), encoding="utf-8")
+
+
+def test_am9_registered_comp_without_manifest_entry_stays_searchable(
+        stack, emb_model, tmp_path, monkeypatch, capfd):
+    """The REGISTRY decides buildability: a registered component whose manifest
+    entry is missing (a store left by an old half-finished commit) stays
+    searchable, exact name included, and is reported as incomplete."""
+    _register(monkeypatch, tmp_path,
+              {"keptComp": ("Kept comp.", ["CHOP:math"], None),
+               "halfwrittenComp": ("Half written comp for manifest test.",
+                                   ["CHOP:lfo"], None)}, emb_model)
+    _drop_manifest_hash(tmp_path, "halfwrittenComp")
+    capfd.readouterr()
+    ok, reason = stack.reload_user_store(tmp_path / "user_index")
+    assert ok, reason
+    err = capfd.readouterr().err
+    assert "INCOMPLETE" in err and "halfwrittenComp" in err
+    assert "ORPHANED" not in err
+    res = stack.search("halfwrittenComp", 8)
+    assert _user_hits(res, "halfwrittenComp"), "registered comp must stay searchable"
+
+
+def test_am9_chunk_only_orphan_is_named_and_hidden(stack, emb_model, tmp_path,
+                                                    monkeypatch, capfd):
+    """Chunks whose name is in neither the manifest nor the registry are hidden
+    AND named in the ORPHANED warning (one metadata read at load)."""
+    _register(monkeypatch, tmp_path,
+              {"keptComp": ("Kept comp.", ["CHOP:math"], None),
+               "ghostGlowComp": ("Ghost glow comp for orphan test.",
+                                 ["CHOP:lfo"], None)}, emb_model)
+    _drop_manifest_hash(tmp_path, "ghostGlowComp")
+    reg_p = tmp_path / "user_components.json"
+    spec = json.loads(reg_p.read_text("utf-8"))
+    del spec["components"]["ghostGlowComp"]
+    reg_p.write_text(json.dumps(spec), encoding="utf-8")
+    capfd.readouterr()
+    ok, reason = stack.reload_user_store(tmp_path / "user_index")
+    assert ok, reason
+    err = capfd.readouterr().err
+    assert "ORPHANED" in err and "ghostGlowComp" in err
+    res = stack.search("ghostGlowComp ghost glow comp", 8)
+    assert not _user_hits(res, "ghostGlowComp")

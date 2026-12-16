@@ -249,6 +249,8 @@ def _extract_default(rec: dict, V: List[str], VQ: List[bool], typecode: int,
     if nonempty or typecode in _STRING_TYPECODES:
         rec["type_class"] = "string"
         rec["default"] = nonempty[0] if nonempty else ""
+        if _EXPR_DEFAULT_RE.match(rec["default"]):
+            rec["default_is_expression"] = True             # AM5
         return None
     if k < 0:
         return f".cparm par '{rec['name']}': no default field recognized"
@@ -355,6 +357,43 @@ def parse_cparm(text: str) -> Tuple[List[str], List[dict], List[str]]:
     return pages, pars, warnings
 
 
+# AM5: a string default of this shape is a Python EXPRESSION TD evaluates (the
+# relative_path_guard's app.samplesFolder/app.userPaletteFolder roots, me./op()/
+# parent() references, ...), not a literal value. A bare word such as 'app' or
+# 'operator' does not match: the root must be followed by '.', '(' or '['.
+_EXPR_DEFAULT_RE = re.compile(
+    r"^\s*(app|project|me|parent|op|ipar|iop|tdu|mod|ui|root|var|ext|absTime)"
+    r"\s*[.(\[]")
+
+# AM3: TD saves a multi-component custom parameter as one .parm line per
+# component, the base name plus a suffix (Tint -> Tintr/Tintg/Tintb).
+_MULTI_SUFFIX_SETS = ("xyzw", "rgba", "uvw", "wh")
+
+
+def _multi_override(rec: dict, overrides: Dict[str, str], declared: set):
+    """(value list | None, warning | None) for a multi-component par from its
+    suffixed .parm lines. A complete suffix set is reassembled; a partial one
+    means the saved value is known to differ but cannot be rebuilt, so the
+    default is omitted (Δ7 degrade contract) rather than left stale."""
+    name, n = rec["name"], len(rec.get("default") or [])
+    sets = [ss[:n] for ss in _MULTI_SUFFIX_SETS if len(ss) >= n]
+    sets.append([str(k) for k in range(1, n + 1)])
+    for ss in sets:
+        keys = [name + sfx for sfx in ss]
+        if all(k in overrides and k not in declared for k in keys):
+            return ([_num(overrides[k]) if _NUM_RE.match(overrides[k])
+                     else overrides[k] for k in keys], None)
+    stray = sorted(k for k in overrides
+                   if k not in declared and k.startswith(name)
+                   and len(k) == len(name) + 1
+                   and (k[-1] in "xyzwrgbauvh" or k[-1].isdigit()))
+    if stray:
+        return None, (f"custom par '{name}': saved component value(s) "
+                      f"{', '.join(stray)} do not form a complete set — "
+                      f"default omitted")
+    return None, None
+
+
 def custom_parameters_from_skeleton(skeleton: dict) -> Tuple[List[dict], List[str]]:
     """Custom parent parameters with EFFECTIVE defaults: the .cparm definition
     default, overridden by the interface COMP's saved .parm value when the .tox
@@ -365,11 +404,21 @@ def custom_parameters_from_skeleton(skeleton: dict) -> Tuple[List[dict], List[st
         return [], []
     _pages, pars, warnings = parse_cparm(text)
     overrides = files.get("parm_values") or {}
+    declared = {rec["name"] for rec in pars}
     for rec in pars:
+        if rec.get("type_class") == "multi":
+            vals, warn = _multi_override(rec, overrides, declared)
+            if vals is not None:
+                rec["default"] = vals
+            elif warn:
+                rec.pop("default", None)
+                warnings.append(warn)
+            continue
         ov = overrides.get(rec["name"])
         if ov is not None:
             rec["default"] = _num(ov) if (rec.get("type_class") == "number"
                                           and _NUM_RE.match(ov)) else ov
+            rec.pop("default_is_expression", None)   # a saved constant wins
     return pars, warnings
 
 
@@ -529,16 +578,20 @@ def shipped_component_names() -> set:
 _LOCK_STALE_S = 600.0
 
 
-def _lock_path() -> Path:
-    return user_components_path().parent / ".locks" / "user_index.lock"
+def _lock_path(registry_path=None) -> Path:
+    """The lock sits beside the registry it guards (AM10): every writer of one
+    registry — server, CLI, maintenance — contends on the same file."""
+    return _registry_path(registry_path).parent / ".locks" / "user_index.lock"
 
 
 @contextlib.contextmanager
-def commit_lock(timeout_s: float = 30.0):
+def commit_lock(timeout_s: float = 30.0, registry_path=None):
     """O_CREAT|O_EXCL lockfile with stale-lock age-out. Two concurrent commits
     would otherwise interleave a lost update (comp searchable but vanished from
-    the build registry)."""
-    lock = _lock_path()
+    the build registry). Not re-entrant: upsert_registry_entry does NOT take it
+    (its in-process callers already hold it); a separate-process writer such
+    as the CLI must wrap its call in this lock."""
+    lock = _lock_path(registry_path)
     lock.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + timeout_s
     fd = None
@@ -584,8 +637,10 @@ def _format_custom_par(p: dict) -> str:
         bits.append("menu tokens: " + "|".join(m["token"] for m in p["menu"]))
     if p.get("default") not in (None, ""):
         d = p["default"]
-        bits.append("default " + (", ".join(str(x) for x in d)
-                                  if isinstance(d, list) else str(d)))
+        shown = ", ".join(str(x) for x in d) if isinstance(d, list) else str(d)
+        # AM5: an expression default must not read as a literal value to copy
+        bits.append(("default expression: " if p.get("default_is_expression")
+                     else "default ") + shown)
     if p.get("min") is not None and p.get("max") is not None:
         bits.append(f"range {p['min']}..{p['max']}")
     s = p["name"] + (f" ({'; '.join(bits)})" if bits else "")
@@ -889,7 +944,7 @@ def remove_component(name: str, registry_path=None) -> dict:
     semantic_hash manifest entry, all under the commit lock. Empty-store branch
     is DEGRADE-IN-PLACE (rows deleted, semantic_hash map empty) — the directory
     is NEVER deleted while handles may be open (Windows WinError 32)."""
-    with commit_lock():
+    with commit_lock(registry_path=registry_path):
         spec = load_registry(registry_path)
         existed = name in spec["components"]
         if existed:
@@ -915,7 +970,7 @@ def remove_component(name: str, registry_path=None) -> dict:
 def reindex_all(model=None, registry_path=None) -> dict:
     """Recovery path (regime change, manifest corruption, bulk summary edits):
     drop every row in the user collection and re-embed the whole registry."""
-    with commit_lock():
+    with commit_lock(registry_path=registry_path):
         spec = load_registry(registry_path)
         comps = spec.get("components") or {}
         _client, coll = _open_user_collection(create=True)

@@ -85,18 +85,68 @@ def _semantic_hash_of_entry(entry: dict) -> str:
                                      ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
+def _registry_staleness(hashes: Dict[str, str], reg_p: Path):
+    """(stale, orphaned, error, registered) for the user store's manifest names
+    against the registry at reg_p (AM9 — fails CLOSED):
+      stale      — registered, but edited since ingest (hash differs);
+      orphaned   — in the manifest but NOT in the registry;
+      error      — the registry exists but cannot be read; staleness is then
+                   unknown and the caller must say so, never pass in silence;
+      registered — the registry's component names, or None when unreadable.
+    A missing registry means no component is registered: every name orphaned."""
+    if not reg_p.is_file():
+        return [], sorted(hashes), None, set()
+    try:
+        spec = json.loads(reg_p.read_text(encoding="utf-8"))
+        comps = spec.get("components") if isinstance(spec, dict) else None
+        if not isinstance(comps, dict):
+            raise ValueError('missing "components" object')
+    except Exception as e:
+        return [], [], f"{type(e).__name__}: {e}", None
+    stale, orphaned = [], []
+    for nm, h in hashes.items():
+        e = comps.get(nm)
+        if not isinstance(e, dict):
+            orphaned.append(nm)
+        elif _semantic_hash_of_entry(e) != h:
+            stale.append(nm)
+    registered = {k for k, v in comps.items() if isinstance(v, dict)}
+    return sorted(stale), sorted(orphaned), None, registered
+
+
+def _user_visibility(manifest_names, store_names, registered):
+    """(hidden, incomplete) — AM9: the REGISTRY decides what the builder can
+    instantiate, so it alone decides what search may offer.
+      hidden     — names with chunks or a manifest entry that the readable
+                   registry does not list (offering them sends the model to a
+                   {"palette": name} build that fails);
+      incomplete — registered names with chunks but no manifest entry (a store
+                   left by an interrupted commit): still searchable, but their
+                   staleness cannot be checked until they are re-committed.
+    An unreadable registry (registered is None) hides nothing."""
+    if registered is None:
+        return [], []
+    names = set(manifest_names) | set(store_names)
+    hidden = sorted(n for n in names if n not in registered)
+    incomplete = sorted(n for n in store_names
+                        if n in registered and n not in manifest_names)
+    return hidden, incomplete
+
+
 class _UserStore:
     """User-component store state, built complete and published via ONE
     attribute assignment (W5 — GIL-atomic; concurrent anyio-dispatched searches
     see the old or the new state, never a torn mix)."""
 
-    __slots__ = ("collection", "count", "semantic_hash", "norm_names")
+    __slots__ = ("collection", "count", "semantic_hash", "norm_names", "hidden")
 
-    def __init__(self, collection, count, semantic_hash, norm_names):
+    def __init__(self, collection, count, semantic_hash, norm_names,
+                 hidden=frozenset()):
         self.collection = collection
         self.count = count
         self.semantic_hash = semantic_hash        # {name: sha} — the name registry
         self.norm_names = norm_names              # [(norm_key, name)] longest-first
+        self.hidden = frozenset(hidden)           # AM9: names the registry lacks
 
 # Query tokenizer — MUST match kb_build/build_bm25.TOKENIZER_PATTERN exactly
 # (asserted against the value stored in the pickle at load time).
@@ -417,21 +467,42 @@ class RetrievalStack:
                   if isinstance(k, str)}
         # Staleness check (loud, still serves — stale text beats absent): compare
         # the manifest's semantic_hash against a recompute over the registry.
-        stale = []
-        reg_p = path.parent / "user_components.json"
+        stale, _orph, reg_err, registered = _registry_staleness(
+            hashes, path.parent / "user_components.json")
+        # One metadata read names every component that has chunks — including
+        # chunk-only names the manifest never recorded (tiny store: cheap).
         try:
-            comps = (json.loads(reg_p.read_text(encoding="utf-8")) or {}).get(
-                "components") or {}
-            for nm, h in hashes.items():
-                e = comps.get(nm)
-                if isinstance(e, dict) and _semantic_hash_of_entry(e) != h:
-                    stale.append(nm)
-        except Exception:
-            pass
+            store_names = {m.get("name") for m in
+                           (coll.get(include=["metadatas"]).get("metadatas") or [])
+                           if isinstance(m, dict) and isinstance(m.get("name"), str)}
+        except Exception as e:
+            store_names = set()
+            print(f"[retrieval_stack] WARNING: user store names unreadable ({e}); "
+                  f"chunk-only orphans cannot be named", file=sys.stderr)
+        hidden, incomplete = _user_visibility(set(hashes), store_names, registered)
+        if reg_err:
+            print(f"[retrieval_stack] WARNING: user registry UNREADABLE ({reg_err}) — "
+                  f"staleness of the user store cannot be checked and builds of "
+                  f"user components will fail; nothing hidden from search; fix or "
+                  f"remove user_components.json", file=sys.stderr)
         if stale:
-            print(f"[retrieval_stack] WARNING: user store STALE for {sorted(stale)} — "
+            print(f"[retrieval_stack] WARNING: user store STALE for {stale} — "
                   f"summaries edited since ingest; run register_component "
                   f"(re-commit) or reindex_all", file=sys.stderr)
+        if hidden:
+            print(f"[retrieval_stack] WARNING: user store ORPHANED {hidden} — "
+                  f"in the search store but not in the registry (not buildable); "
+                  f"hidden from search. Re-commit them with register_component, "
+                  f"or remove them (register_user_component.py --remove NAME)",
+                  file=sys.stderr)
+        if incomplete:
+            print(f"[retrieval_stack] WARNING: user store INCOMPLETE for "
+                  f"{incomplete} — registered and searchable, but missing from the "
+                  f"store manifest (an interrupted commit); staleness cannot be "
+                  f"checked — re-commit them with register_component or reindex_all",
+                  file=sys.stderr)
+        hashes = {k: v for k, v in hashes.items() if k not in set(hidden)}
+        visible_names = set(hashes) | set(incomplete)
         # Name registry for exact-name direct-injection: normalize with the SAME
         # regex as _route (:316) / the KB resolver (:268), longest-match-first.
         # The KB resolver's len>=5 short-name guard is deliberately DROPPED here
@@ -439,14 +510,14 @@ class RetrievalStack:
         # silently exclude legitimately short names ('glow') from the exact-name
         # recall guarantee.
         norm_names = sorted(
-            ((re.sub(r"[^a-z0-9]", "", n.lower()), n) for n in hashes),
+            ((re.sub(r"[^a-z0-9]", "", n.lower()), n) for n in visible_names),
             key=lambda t: len(t[0]), reverse=True)
         norm_names = [(k, n) for k, n in norm_names if k]
         if self._reranker is None:
             print("[retrieval_stack] user-component search degraded — reranker "
                   "unavailable; injected user chunks rank by scaled dense score",
                   file=sys.stderr)
-        self._user = _UserStore(coll, count, hashes, norm_names)
+        self._user = _UserStore(coll, count, hashes, norm_names, hidden)
         print(f"[retrieval_stack] user store: {count} chunks, "
               f"{len(hashes)} component(s)", file=sys.stderr)
         return True, ""
@@ -472,6 +543,8 @@ class RetrievalStack:
         failures, answered = [], 0
 
         def _add(cid, doc, meta, dscore):
+            if (meta or {}).get("name") in u.hidden:
+                return       # AM9: not in the registry — not buildable
             c = pool.get(cid)
             if c is None:
                 pool[cid] = {"id": cid, "content": doc, "metadata": meta or {},

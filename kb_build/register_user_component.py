@@ -37,8 +37,11 @@ bootstrap.setup()
 
 from paths import user_components_path  # noqa: E402
 from kb_build.user_components import (  # noqa: E402
-    ComponentManifestError, UserComponentError, build_entry, parse_component,
-    reindex_all, remove_component, upsert_registry_entry)
+    ComponentManifestError, UserComponentError, build_entry, commit_lock,
+    parse_component, reindex_all, remove_component, upsert_registry_entry)
+
+# AM10: how long a registration waits for a server commit holding the lock.
+_LOCK_TIMEOUT_S = 30.0
 
 
 def main(argv=None) -> int:
@@ -136,7 +139,10 @@ def main(argv=None) -> int:
 
     reg_path = (args.registry or user_components_path()).resolve()
     try:
-        replaced = upsert_registry_entry(name, entry, registry_path=reg_path)
+        # AM10: the registry write is an unlocked read-modify-write; a server
+        # commit landing in its window would be lost. Hold the same lock.
+        with commit_lock(timeout_s=_LOCK_TIMEOUT_S, registry_path=reg_path):
+            replaced = upsert_registry_entry(name, entry, registry_path=reg_path)
     except UserComponentError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

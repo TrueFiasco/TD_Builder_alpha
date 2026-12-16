@@ -60,6 +60,18 @@
   on any path. With no size a TOP still comes back at its own size (the client
   no longer sends 512 when nothing was asked for) and the other families still
   render at 512. A nonsense size is refused with a sentence.
+- **A registered component's details are reported honestly** (AM3, AM5, AM9,
+  AM10). A custom-parameter default that is an expression
+  (`app.samplesFolder + '/…'`, `me.par.…`, `op(…)…`) is marked
+  `default_is_expression` and its search text says "default expression:"
+  instead of presenting it as a literal value. A multi-component parameter's
+  saved value (`Tintr`/`Tintg`/`Tintb` in the `.parm`) is reassembled; a
+  partial set omits the default with a warning instead of keeping the stale
+  definition default. Loading the user store now reports components that are
+  in the search store but no longer in the registry (and hides them, since
+  they cannot be built) and says so loudly when the registry cannot be read,
+  where both used to pass in silence. `register_user_component.py` now writes
+  the registry under the same lock as the server.
 - **The `td-builder-howto` skill describes the tools as they now are**
   (build-review ticket 14). It still told a model that `create_td_node` takes
   no position, that scripts must never save, and to wait out a KB warm-up of

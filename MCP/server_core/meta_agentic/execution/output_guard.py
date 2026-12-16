@@ -81,15 +81,17 @@ class OutputGuard:
 
     # -- copies --------------------------------------------------------------
     def _backup_path(self, rel: str) -> Path:
-        """Backup/<same folders>/<stem>.<next free number><suffix> (TouchDesigner's own
-        Backup naming), so a copy never matches the file's own name in a glob."""
+        """Backup/<same folders>/<stem>.before-rebuild-<next free number><suffix>.
+        TouchDesigner keeps its own copies as Backup/<stem>.<N>.toe and may write over one
+        of those, so ours never use that form. The marker sits before the suffix, so a copy
+        does not match the file's own name in a glob."""
         relp = Path(rel)
         folder = self.root / BACKUP_DIR / relp.parent
         stem, suffix = relp.stem, relp.suffix
-        pat = re.compile(re.escape(stem) + r"\.(\d+)" + re.escape(suffix) + r"$")
+        pat = re.compile(re.escape(f"{stem}.before-rebuild-") + r"(\d+)" + re.escape(suffix) + r"$")
         taken = [int(m.group(1)) for p in (folder.iterdir() if folder.is_dir() else [])
                  if (m := pat.match(p.name))]
-        return folder / f"{stem}.{max(taken, default=0) + 1}{suffix}"
+        return folder / f"{stem}.before-rebuild-{max(taken, default=0) + 1}{suffix}"
 
     def _kept(self, rel: str, copy: Path):
         copy_rel = copy.relative_to(self.root).as_posix()

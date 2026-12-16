@@ -16,6 +16,7 @@ names the operator, the bad entry, and the right form.
 """
 
 import json
+import math
 import re
 
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -86,14 +87,12 @@ def _number(v):
     number, else None."""
     if isinstance(v, bool):
         return int(v)
-    if isinstance(v, (int, float)):
-        return v
     if isinstance(v, str):
         try:
-            return float(v.strip())
+            v = float(v.strip())
         except ValueError:
             return None
-    return None
+    return v if isinstance(v, (int, float)) and math.isfinite(v) else None
 
 
 def _entries(uniforms, op_name):

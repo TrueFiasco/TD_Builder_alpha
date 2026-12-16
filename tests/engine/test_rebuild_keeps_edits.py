@@ -3,7 +3,7 @@
 The offline builder writes files a person then works on: linked shader/script files
 (shaders/<op>_compute.glsl, a DAT's `file`) and the built <project>.toe/.tox (opened in
 TouchDesigner, worked on, saved). The design still wins on a rebuild, but a file that is
-not what the builder itself last wrote there is first kept as Backup/<name>.<N><ext>
+not what the builder itself last wrote there is first kept as Backup/<name>.before-rebuild-<N><ext>
 and the build's warnings name both. A file the builder wrote last, or one whose new
 content is identical, is replaced quietly. The previous .toe/.tox is never lost when
 toecollapse is missing or fails.
@@ -62,11 +62,24 @@ def test_changed_file_is_kept_before_the_design_replaces_it(tmp_path):
     (tmp_path / REL).write_bytes(b"hand edit 1")
     g.write(REL, b"built")
     assert (tmp_path / REL).read_bytes() == b"built", "the design must still win"
-    assert (tmp_path / "Backup/shaders/px_compute.1.glsl").read_bytes() == b"hand edit 1"
-    assert len(w) == 1 and REL in w[0] and "Backup/shaders/px_compute.1.glsl" in w[0], w
+    assert (tmp_path / "Backup/shaders/px_compute.before-rebuild-1.glsl").read_bytes() == b"hand edit 1"
+    assert len(w) == 1 and REL in w[0] and "Backup/shaders/px_compute.before-rebuild-1.glsl" in w[0], w
     (tmp_path / REL).write_bytes(b"hand edit 2")
     g.write(REL, b"built")
-    assert (tmp_path / "Backup/shaders/px_compute.2.glsl").read_bytes() == b"hand edit 2"
+    assert (tmp_path / "Backup/shaders/px_compute.before-rebuild-2.glsl").read_bytes() == b"hand edit 2"
+
+
+def test_a_copy_never_takes_a_name_touchdesigner_uses(tmp_path):
+    """TouchDesigner saves its own copies as Backup/<project>.<N>.toe and may write over
+    one later: ours must never have that form, or the kept work could be lost there."""
+    import re
+    (tmp_path / "Backup").mkdir()
+    (tmp_path / "Backup/p.1.toe").write_bytes(b"TouchDesigner's own copy")
+    (tmp_path / "p.toe").write_bytes(b"worked on")
+    g = og.OutputGuard(tmp_path, "p.toe", lambda w: None)
+    token = g.set_aside("p.toe")
+    assert not re.fullmatch(r"p\.\d+\.toe", token["aside"].name), token["aside"].name
+    assert (tmp_path / "Backup/p.1.toe").read_bytes() == b"TouchDesigner's own copy"
 
 
 def test_identical_content_needs_no_copy_even_without_a_record(tmp_path):
@@ -82,7 +95,7 @@ def test_a_file_with_no_record_counts_as_changed(tmp_path):
     (tmp_path / REL).write_bytes(b"from an older build")
     g, w = _guard(tmp_path)
     g.write(REL, b"new")
-    assert _backups(tmp_path) == ["Backup/shaders/px_compute.1.glsl"] and len(w) == 1
+    assert _backups(tmp_path) == ["Backup/shaders/px_compute.before-rebuild-1.glsl"] and len(w) == 1
 
 
 @pytest.mark.parametrize("damage", [b"{not json", b"[1, 2]", b'{"builds": 7}',
@@ -192,9 +205,9 @@ def test_a_saved_over_build_is_kept_and_named(tmp_path, monkeypatch, kind):
     (tmp_path / f"p.{kind}").write_bytes(b"opened in TouchDesigner, worked on, saved")
     b, out = _collapse(tmp_path, kind)
     assert out.read_bytes() == NEW
-    kept = tmp_path / "Backup" / f"p.1.{kind}"
+    kept = tmp_path / "Backup" / f"p.before-rebuild-1.{kind}"
     assert kept.read_bytes() == b"opened in TouchDesigner, worked on, saved"
-    assert len(b.build_warnings) == 1 and f"Backup/p.1.{kind}" in b.build_warnings[0]
+    assert len(b.build_warnings) == 1 and f"Backup/p.before-rebuild-1.{kind}" in b.build_warnings[0]
 
 
 @pytest.mark.parametrize("kind", ["tox", "toe"])
@@ -235,9 +248,9 @@ def test_rebuild_keeps_a_hand_edited_shader_as_a_copy(tmp_path):
     shader.write_text("// HAND_EDIT\n", encoding="utf-8")
     b = _toe(tmp_path, [POP])
     assert shader.read_text(encoding="utf-8") == POP["shader"], "the design still wins"
-    kept = tmp_path / "Backup/shaders/px_compute.1.glsl"
+    kept = tmp_path / "Backup/shaders/px_compute.before-rebuild-1.glsl"
     assert kept.read_text(encoding="utf-8") == "// HAND_EDIT\n"
-    assert [w for w in b.build_warnings if REL in w and "Backup/shaders/px_compute.1.glsl" in w]
+    assert [w for w in b.build_warnings if REL in w and "Backup/shaders/px_compute.before-rebuild-1.glsl" in w]
 
 
 @pytest.mark.requires_kb
@@ -248,5 +261,5 @@ def test_rebuild_keeps_a_hand_edited_dat_file_as_a_copy(tmp_path):
     (tmp_path / "scripts/sh.py").write_text("print('mine')\n", encoding="utf-8")
     b = _toe(tmp_path, [dat])
     assert (tmp_path / "scripts/sh.py").read_text(encoding="utf-8") == "print('design')\n"
-    assert (tmp_path / "Backup/scripts/sh.1.py").read_text(encoding="utf-8") == "print('mine')\n"
-    assert [w for w in b.build_warnings if "scripts/sh.py" in w and "Backup/scripts/sh.1.py" in w]
+    assert (tmp_path / "Backup/scripts/sh.before-rebuild-1.py").read_text(encoding="utf-8") == "print('mine')\n"
+    assert [w for w in b.build_warnings if "scripts/sh.py" in w and "Backup/scripts/sh.before-rebuild-1.py" in w]

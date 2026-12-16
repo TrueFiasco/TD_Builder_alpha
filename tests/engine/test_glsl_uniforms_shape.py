@@ -33,6 +33,7 @@ BAD = {
     "text value in list": [{"name": "uTime", "value": "fast"}],
     "five components": {"uV": [1, 2, 3, 4, 5]},
     "empty components": {"uV": []},
+    "not a finite number": {"uV": "nan"},
     "non-identifier name": {"u Scale": 1},
     "digit-first name": [{"name": "2u", "value": 1}],
     "duplicate names": [{"name": "uA", "value": 1}, {"name": "uA", "value": 2}],

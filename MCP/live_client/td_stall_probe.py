@@ -4,8 +4,12 @@ TouchDesigner's webserver runs on its single main thread, so when that thread is
 stuck it cannot report why. This module looks from the live client's own process,
 with the standard library only, and names the known reason:
 
-    busy, blocked, dialog, minimized, cooking_off, unknown, closed,
-    not_running, not_listening, listening, other_program, cannot_look
+    busy, blocked, dialog, minimized, cooking_off, unknown, closed, gone,
+    dropped, not_running, not_listening, listening, other_program, cannot_look
+
+Stages (which failure is explained): ``timeout`` (accepted, no answer in time),
+``lost`` (the connection dropped during the call), ``connect`` (no connection
+within the connect limit) and ``refused``.
 
 Three parts:
   * ``_WinApi``: the Windows calls, behind one small seam (``_system()``).
@@ -39,7 +43,7 @@ MAX_TITLES = 5
 TITLE_CHARS = 80
 DIALOG_CLASS = "#32770"
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
-STAGES = ("timeout", "refused", "lost")
+STAGES = ("timeout", "refused", "lost", "connect")
 
 
 @dataclass
@@ -352,18 +356,29 @@ def classify(signals: Dict[str, Any]) -> Diagnosis:
 
     stage = s.get("stage", "timeout")
     listener = s.get("listener")
-    if listener and not is_touchdesigner(listener):
+    other = bool(listener) and not is_touchdesigner(listener)
+    tds = s.get("td_processes")
+    # timeout and lost: something DID listen when the call began.
+    if tds and stage in ("timeout", "lost") and s.get("listener_known") and (
+            not listener or other):
+        return out("gone",
+                   f"Nothing listens on port {port} any more. Either the TouchDesigner that "
+                   "held this connection closed or crashed, so unsaved work may be lost (a "
+                   "TouchDesigner that is still open can be another one), or its webserver "
+                   "component was removed or had its cooking switched off. Ask the user to "
+                   "look.")
+    if other:
         return out("other_program", f"Port {port} belongs to {listener}, not TouchDesigner.")
-    if not s.get("td_processes"):
-        if stage == "refused":
+    if not tds:
+        if stage in ("refused", "connect"):
             return out("not_running", "No TouchDesigner process is running.")
         return out("closed", "TouchDesigner closed or crashed during the call, so unsaved "
-                             "work may be lost. Ask the owner to reopen the project.")
+                             "work may be lost. Ask the user to reopen the project.")
     if s.get("listener_known") and not listener:
         return out("not_listening",
                    f"TouchDesigner is running, but nothing listens on port {port}. It may "
                    "still be starting; otherwise the open project has no working webserver "
-                   "component.")
+                   "component, or cooking is switched off on it.")
     if stage == "refused":
         if not s.get("listener_known"):
             return out("cannot_look", f"(Could not look at TouchDesigner from here: could "
@@ -371,6 +386,16 @@ def classify(signals: Dict[str, Any]) -> Diagnosis:
         return out("listening", f"TouchDesigner listens on port {port} now; it may have "
                                 "just started. Call `get_td_info` once.")
 
+    found = _by_windows(s, out)
+    if stage == "lost" and found.verdict not in ("busy", "blocked", "minimized"):
+        return out("dropped", "TouchDesigner is still running and listening, but it dropped "
+                              "this connection. Call `get_td_info` once to see whether it "
+                              "answers.")
+    return found
+
+
+def _by_windows(s: Dict[str, Any], out) -> Diagnosis:
+    """The window and processor part of the rule, for a TouchDesigner that listens."""
     wins = s.get("windows") or []
     mains = [w for w in wins if not w.get("owned") and w.get("cls") != DIALOG_CLASS]
     extras = [w for w in wins if w.get("owned") or w.get("cls") == DIALOG_CLASS]
@@ -393,7 +418,7 @@ def classify(signals: Dict[str, Any]) -> Diagnosis:
                        "TouchDesigner is not handling its window messages and is using almost "
                        f"no processor time ({_num(cpu)} of a core), so it is frozen or waiting "
                        "for something (a file, a device, the network). It may recover by "
-                       "itself. Ask the owner to look at it.")
+                       "itself. Ask the user to look at it.")
         if full:
             load = f"and is using a full processor core ({_num(cpu)} of a core)"
         elif cpu is not None:
@@ -408,14 +433,14 @@ def classify(signals: Dict[str, Any]) -> Diagnosis:
     if all_min or (some_min and idle):
         if len(mains) == 1:
             text = ("The TouchDesigner window is minimized, and a minimized TouchDesigner "
-                    "stops cooking. Ask the owner to restore the window.")
+                    "stops cooking. Ask the user to restore the window.")
         elif all_min:
             text = (f"All {len(mains)} TouchDesigner windows are minimized, and a minimized "
-                    "TouchDesigner stops cooking. Ask the owner to restore them.")
+                    "TouchDesigner stops cooking. Ask the user to restore them.")
         else:
             text = ("One of the TouchDesigner windows is minimized and TouchDesigner is using "
                     f"almost no processor time ({_num(cpu)} of a core), so it has most likely "
-                    "stopped cooking. Ask the owner to restore the window.")
+                    "stopped cooking. Ask the user to restore the window.")
         return out("minimized", text)
 
     # 3. A full core while the window still replies.
@@ -430,14 +455,14 @@ def classify(signals: Dict[str, Any]) -> Diagnosis:
                    f"open: {_titles(extras)}. One of them may be a dialog a script opened; "
                    "TouchDesigner will not answer until that dialog is closed. Or it is busy "
                    "with a long cook. Floating viewers and panes also show up here and do no "
-                   "harm. Ask the owner to look for a dialog and close it.")
+                   "harm. Ask the user to look for a dialog and close it.")
 
     # 4. Cooking off.
     if idle:
         return out("cooking_off",
                    "TouchDesigner is running, is not minimized and is not busy, but it is "
                    f"using almost no processor time ({_num(cpu)} of a core). Cooking is most "
-                   "likely switched off (the power button). Ask the owner to switch it back on.")
+                   "likely switched off (the power button). Ask the user to switch it back on.")
 
     # 5. Extra windows.
     if extras:
@@ -450,7 +475,7 @@ def classify(signals: Dict[str, Any]) -> Diagnosis:
                    f"{lead} these extra windows open: {_titles(extras)}. One of them may be a "
                    "dialog a script opened. TouchDesigner will not answer until that dialog "
                    "is closed. Floating viewers and panes also show up here and do no harm. "
-                   "Ask the owner to close the dialog.")
+                   "Ask the user to close the dialog.")
 
     # 6. Nothing explains it.
     parts = [f"{_num(cpu)} of a core" if cpu is not None else "processor use unknown"]
@@ -459,7 +484,7 @@ def classify(signals: Dict[str, Any]) -> Diagnosis:
     parts.append("no extra windows")
     return out("unknown", f"TouchDesigner is running normally as far as Windows can tell "
                           f"({', '.join(parts)}), yet it does not answer. This is not one of "
-                          "the known causes; tell the owner.")
+                          "the known causes; tell the user.")
 
 
 def diagnose(url: str, stage: str = "timeout", system=None,

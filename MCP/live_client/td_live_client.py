@@ -197,12 +197,23 @@ def _stall_stage(exc: BaseException) -> Optional[str]:
     """Which failure the stall check should explain, or None for no check."""
     if isinstance(exc, httpx.ConnectError):
         return "refused"
+    if isinstance(exc, httpx.ConnectTimeout):
+        return "connect"
     if isinstance(exc, httpx.TimeoutException):
         return "timeout"
     if isinstance(exc, httpx.TransportError) and not isinstance(
             exc, (httpx.UnsupportedProtocol, httpx.LocalProtocolError)):
         return "lost"
     return None
+
+
+def _script_note(script: bool, verdict: Optional[str]) -> str:
+    """After a script call: it may still run. Not after TouchDesigner closed or
+    crashed, where that advice is wrong."""
+    if not script or verdict in ("closed", "gone"):
+        return ""
+    return (" The script may still be running or may have finished. Call "
+            "`get_mutation_status` before running it again.")
 
 
 def _exception_message(exc: BaseException, read_timeout: float = 20.0, script: bool = False,
@@ -242,17 +253,12 @@ def _exception_message(exc: BaseException, read_timeout: float = 20.0, script: b
             f"Error ({name}): TouchDesigner accepted the connection but did not answer "
             f"in {secs} s. {reason} Do not retry in a loop."
         )
-        if script:
-            text += (
-                " The script may still be running or may have finished. Call "
-                "`get_mutation_status` before running it again."
-            )
-        return text
+        return text + _script_note(script, verdict)
     detail = str(exc).strip()
     if said and _stall_stage(exc) == "lost":
         lost = f"Error ({name}): the connection to TouchDesigner was lost during the call"
         lost += f" ({detail})." if detail else "."
-        return f"{lost} {said} Do not retry in a loop."
+        return f"{lost} {said} Do not retry in a loop." + _script_note(script, verdict)
     return f"Error ({name}): {detail}" if detail else f"Error ({name}): no further detail from the exception."
 
 

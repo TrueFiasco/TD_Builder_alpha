@@ -7,9 +7,11 @@
   end with four guesses (busy, a dialog, minimized, cooking off). Now the live
   client asks Windows, from its own process and without touching TouchDesigner,
   and names the one it sees: busy, frozen or waiting, a dialog a script opened,
-  minimized, cooking switched off, closed or crashed during the call, or not one
-  of the known causes. A refused connection keeps its text and adds whether
-  TouchDesigner is running and what owns the port. `get_td_info` now waits 5 s,
+  minimized, cooking switched off, closed or crashed during the call, the port
+  gone, a dropped connection, or not one of the known causes. A refused
+  connection keeps its text and adds whether TouchDesigner is running and what
+  owns the port. After a crash, a script tool no longer suggests the script may
+  still be running. `get_td_info` now waits 5 s,
   so one call after a timeout names the reason within a few seconds. The check
   takes about one second, runs only after a failure, and is Windows-only; on
   other systems, or with TouchDesigner on another machine, the old text stays.

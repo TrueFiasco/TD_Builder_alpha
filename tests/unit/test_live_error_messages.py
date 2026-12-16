@@ -253,7 +253,7 @@ def test_refused_keeps_todays_text_byte_for_byte_at_the_start():
 
 def test_lost_connection_with_the_process_gone_says_so():
     d = _diag("closed", "TouchDesigner closed or crashed during the call, so unsaved work "
-                        "may be lost. Ask the owner to reopen the project.")
+                        "may be lost. Ask the user to reopen the project.")
     msg = live._exception_message(httpx.RemoteProtocolError("Server disconnected"), diagnosis=d)
     assert "RemoteProtocolError" in msg and "lost during the call" in msg
     assert "closed or crashed during the call" in msg and msg.endswith("Do not retry in a loop.")
@@ -295,7 +295,7 @@ def test_timeout_runs_the_check_off_the_event_loop_with_the_right_stage(monkeypa
 
 @pytest.mark.parametrize("exc,stage", [
     (httpx.ConnectError("refused"), "refused"),
-    (httpx.ConnectTimeout(""), "timeout"),
+    (httpx.ConnectTimeout(""), "connect"),
     (httpx.RemoteProtocolError("gone"), "lost"),
     (httpx.ReadError("reset"), "lost"),
 ])
@@ -345,3 +345,26 @@ def test_every_handler_goes_through_the_one_awaiting_helper():
 def test_get_td_info_description_says_to_call_it_once_after_a_timeout():
     desc = _tool("get_td_info").description
     assert "timeout" in desc and "once" in desc
+
+
+@pytest.mark.parametrize("verdict", ["closed", "gone"])
+def test_script_line_is_not_added_after_a_crash(verdict):
+    d = _diag(verdict, "Gone.")
+    for exc in (httpx.ReadTimeout(""), httpx.RemoteProtocolError("x")):
+        msg = live._exception_message(exc, read_timeout=120.0, script=True, diagnosis=d)
+        assert "get_mutation_status" not in msg and "may still be running" not in msg
+        assert msg.endswith("Gone. Do not retry in a loop.")
+
+
+def test_script_line_stays_for_a_lost_connection_that_is_not_a_crash():
+    d = _diag("dropped", "Dropped.")
+    msg = live._exception_message(httpx.RemoteProtocolError("x"), read_timeout=120.0, script=True,
+                                  diagnosis=d)
+    assert "get_mutation_status" in msg
+
+
+def test_connect_timeout_with_a_verdict_is_not_during_the_call():
+    d = _diag("not_listening", "Nothing listens.")
+    msg = live._exception_message(httpx.ConnectTimeout(""), diagnosis=d)
+    assert "could not open a connection" in msg and "during the call" not in msg
+    assert msg.endswith("Nothing listens. Do not retry in a loop.")

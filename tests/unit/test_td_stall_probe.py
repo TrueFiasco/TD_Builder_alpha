@@ -140,7 +140,7 @@ def test_blocked_when_not_handling_messages_and_idle():
     assert verdict(s) == "blocked"
     text = sentence(s)
     assert "frozen or waiting" in text and "file" in text and "network" in text
-    assert "recover" in text and "owner" in text
+    assert "recover" in text and "Ask the user" in text
     assert "full processor core" not in text
 
 
@@ -203,8 +203,71 @@ def test_lost_connection_with_the_process_gone_says_it_crashed():
     assert "unsaved work may be lost" in text
 
 
-def test_lost_connection_with_the_process_alive_is_classified_as_usual():
+def test_lost_connection_keeps_busy_blocked_and_minimized():
     assert verdict(sig(stage="lost", cpu=0.0, windows=[MAIN_MIN])) == "minimized"
+    assert verdict(sig(stage="lost", cpu=1.0, windows=[win(owned=False, hung=True)])) == "busy"
+    assert verdict(sig(stage="lost", cpu=0.01, responds=False)) == "blocked"
+
+
+@pytest.mark.parametrize("s", [
+    sig(stage="lost", cpu=0.4),                                   # would be unknown
+    sig(stage="lost", cpu=0.02),                                  # would be cooking off
+    sig(stage="lost", cpu=0.33, windows=[win("viewer"), MAIN]),   # would be dialog
+    sig(stage="lost", cpu=0.3, windows=[]),                       # no window seen
+])
+def test_lost_connection_alive_and_listening_otherwise_is_dropped(s):
+    assert verdict(s) == "dropped"
+    assert sentence(s) == ("TouchDesigner is still running and listening, but it dropped this "
+                           "connection. Call `get_td_info` once to see whether it answers.")
+
+
+GONE = ("Nothing listens on port 9981 any more. Either the TouchDesigner that held this "
+        "connection closed or crashed, so unsaved work may be lost (a TouchDesigner that is "
+        "still open can be another one), or its webserver component was removed or had its "
+        "cooking switched off. Ask the user to look.")
+
+
+@pytest.mark.parametrize("stage", ["lost", "timeout"])
+@pytest.mark.parametrize("listener", [None, "node.exe"])
+def test_port_gone_while_a_touchdesigner_runs_is_gone(stage, listener):
+    s = sig(stage=stage, cpu=None, windows=[], listener=listener, td_processes=1)
+    assert verdict(s) == "gone"
+    assert sentence(s) == GONE
+    assert "still be starting" not in sentence(s)
+
+
+def test_connect_stage_without_a_process_is_not_running():
+    s = sig(stage="connect", cpu=None, windows=[], td_processes=0, listener=None)
+    assert verdict(s) == "not_running"
+
+
+def test_connect_stage_without_a_listener_is_not_listening():
+    s = sig(stage="connect", cpu=None, windows=[], listener=None)
+    assert verdict(s) == "not_listening"
+    assert "still be starting" in sentence(s)
+
+
+def test_connect_stage_with_a_listener_is_classified_like_a_timeout():
+    assert verdict(sig(stage="connect", cpu=0.0, windows=[MAIN_MIN])) == "minimized"
+    assert verdict(sig(stage="connect", cpu=0.4)) == "unknown"
+
+
+def test_connect_stage_samples_processor_use_but_refused_does_not():
+    fake = FakeSystem(cpu={100: (1.0, 0.0)}, windows={100: [MAIN_MIN]})
+    assert probe.diagnose(URL, stage="connect", system=fake).verdict == "minimized"
+    assert "cpu_seconds" in fake.calls
+
+
+def test_no_sentence_says_owner():
+    cases = [sig(cpu=1.0, windows=[win(owned=False, hung=True)]), sig(cpu=0.02, responds=False),
+             sig(cpu=0.33, windows=[win("x"), MAIN]), sig(cpu=0.95, responds=True,
+             windows=[win("x"), MAIN]), sig(cpu=0.0, windows=[MAIN_MIN]),
+             sig(cpu=0.0, windows=[MAIN_MIN, MAIN_MIN]), sig(cpu=0.0, windows=[MAIN_MIN, MAIN]),
+             sig(cpu=0.02), sig(cpu=0.4), sig(stage="lost", cpu=None, windows=[], td_processes=0,
+             listener=None), sig(stage="lost", cpu=None, windows=[], listener=None),
+             sig(stage="refused", cpu=None, windows=[], listener=None)]
+    for c in cases:
+        assert "owner" not in sentence(c), sentence(c)
 
 
 def test_refused_and_no_process():
@@ -217,7 +280,9 @@ def test_refused_and_running_but_nothing_listens_may_still_be_starting():
     s = sig(stage="refused", cpu=None, windows=[], listener=None)
     assert verdict(s) == "not_listening"
     text = sentence(s)
-    assert "nothing listens on port 9981" in text and "still be starting" in text
+    assert text == ("TouchDesigner is running, but nothing listens on port 9981. It may still "
+                    "be starting; otherwise the open project has no working webserver "
+                    "component, or cooking is switched off on it.")
 
 
 def test_port_owned_by_another_program():

@@ -269,6 +269,7 @@ def test_a_number_that_disagrees_with_the_named_in_op_is_refused(tmp_path):
              "names In op 'in1' but asks for input 1, which is 'in2'")
 
 
+@pytest.mark.requires_kb
 def test_connectorder_decides_a_design_components_input_order(tmp_path):
     comp = _box("fx", [{"name": "in1", "type": "TOP:in", "parameters": {"connectorder": 2}},
                        {"name": "in2", "type": "TOP:in"}])

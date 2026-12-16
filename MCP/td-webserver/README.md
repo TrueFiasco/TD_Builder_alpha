@@ -132,5 +132,4 @@ To check a project is clean (prints `[]` when it is):
 print([c.path for c in root.findChildren(type=COMP) if c.op('mpc_webserver') and c.op('import_modules')])
 ```
 
-Last verified end-to-end against TD 099.2025.32460 with MCP API 1.4.1; 1.5.0
-is not yet checked in TouchDesigner.
+Last verified end-to-end against TD 099.2025.33070 with MCP API 1.5.0 (embedded copy).

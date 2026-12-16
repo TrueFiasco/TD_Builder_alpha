@@ -251,6 +251,26 @@ def _import_wires():
 _WIRES = _import_wires()
 
 
+def _import_input_limits():
+    """engine core.input_limits -- how many inputs each operator type takes, shared with
+    td_validate -- with the same by-file fallback as _import_wires."""
+    try:
+        from core import input_limits as il
+        if hasattr(il, "limits_for_token"):
+            return il
+    except Exception:
+        pass
+    import importlib.util
+    p = Path(__file__).resolve().parents[3] / "engine" / "core" / "input_limits.py"
+    spec = importlib.util.spec_from_file_location("td_builder_input_limits", str(p))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_INPUT_LIMITS = _import_input_limits()
+
+
 def _load_external_manifest(resolved_path: Path) -> dict:
     """manifest_from_tox with a (path, mtime_ns, size)-keyed cache — the MCP server
     process is long-lived and a rebuilt .tox at the same path must not serve a stale
@@ -2464,7 +2484,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # Every wire is read by the rules td_validate shares: a wire that cannot be read,
         # two wires on one input or an input a component does not have stops the build
         # with td_validate's words, before anything is written.
-        problems = _WIRES.design_wire_problems(network, self._component_inputs)
+        problems = _WIRES.design_wire_problems(network, self._component_inputs,
+                                               self._input_limits)
         if problems:
             more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
             raise ValueError(" ".join(problems[:3]) + more)
@@ -2484,6 +2505,21 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self._sort_scope_wires(None, network.get("connections", []) or [], top, top_names,
                                carriers)
         self._wires_normalized = True
+
+    def _input_limits(self, node: dict, scope_name=None):
+        """(OPType, minimum, maximum inputs, source parameter set from the first wire or
+        None) of an ordinary operator, for the shared wire check: the token this builder
+        writes for it (_map_op_type), taken to its OPType by core.input_limits; None when
+        that type is not known there (never judged). A conversion operator's first wire
+        sets its source parameter (BUG-013, CONVERSION_OP_REQUIRED_PARAMS)."""
+        if self._is_comp_with_children(node):
+            return None
+        token = self._map_op_type(str(node.get("type", "null")), scope_name or "",
+                                  node.get("family"))
+        got = _INPUT_LIMITS.limits_for_token(token)
+        if not got:
+            return None
+        return got + ((CONVERSION_OP_REQUIRED_PARAMS.get(token) or {}).get("required"),)
 
     def _component_inputs(self, node: dict):
         """(In op names in connector order, index authority, tox) of a palette or

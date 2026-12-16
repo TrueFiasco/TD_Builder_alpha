@@ -16,6 +16,7 @@ from .models import (
 from .operator_registry import OperatorRegistry
 from .glsl_uniforms import design_uniform_findings
 from .custom_pars import design_custom_par_findings
+from . import input_limits as _input_limits
 from . import wires as _wires
 from .component_registry import (
     connectors as _registry_connectors,
@@ -205,8 +206,10 @@ class FormatConverter:
         # Every wire, at any depth, read by the rules the builder uses (core/wires.py):
         # the same refusals in the same words.
         registry_cache: Dict[str, Any] = {}
+        input_notes: List[str] = []
         problems.extend(_wires.design_wire_problems(
-            builder_json, lambda node: self._wire_component_inputs(node, registry_cache)))
+            builder_json, lambda node: self._wire_component_inputs(node, registry_cache),
+            self._wire_input_limits, input_notes))
         if problems:
             raise DesignError(problems)
 
@@ -248,6 +251,8 @@ class FormatConverter:
         # set the builder uses (core/glsl_uniforms.py); the td_rules stage reports them.
         network.uniform_findings = design_uniform_findings(builder_json)
         network.custom_par_findings = design_custom_par_findings(builder_json)
+        # Operators wired below the inputs they need: a hint, never an error.
+        network.input_findings = input_notes
 
         return network
 
@@ -599,6 +604,19 @@ class FormatConverter:
                     target_input=inp.index
                 ))
         return connections
+
+    def _wire_input_limits(self, node: Dict[str, Any], scope_name=None):
+        """(OPType, minimum, maximum inputs, source parameter set from the first wire or
+        None) of an ordinary operator for the shared wire rules, from its type read as the
+        operator registry reads it (``FAMILY:type``, a build token or the display-derived
+        type); None when not known (never judged)."""
+        if _is_component_node(node):
+            return None
+        family_str, type_str = self._split_family(node)
+        if not family_str or not type_str:
+            return None
+        got = _input_limits.limits_for_token(f"{family_str}:{type_str}")
+        return got + (_input_limits.reference_param(got[0]),) if got else None
 
     def _wire_component_inputs(self, node: Dict[str, Any], registry_cache: Dict[str, Any]):
         """(In op names in connector order, index authority, tox) of a registered palette

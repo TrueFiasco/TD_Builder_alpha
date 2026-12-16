@@ -3,6 +3,17 @@
 ## Unreleased
 
 ### Fixed
+- **Live script answers fit the 24 KB answer budget** (build-review ticket 11,
+  item 4). In a long real-world build one `execute_python_script` answer was
+  211,018 characters of printed output: spent and unreadable. A whole
+  `execute_python_script` or `exec_node_method` answer (printed output, stderr,
+  `result`, and the failure text with output captured before the failure) now
+  stays under the offline server's budget (`TD_ANSWER_MAX_BYTES`, 24 KB,
+  measured in UTF-8 bytes). Over it, the start and the last 2 KB are kept (an
+  error often sits at the end), and the answer says how many bytes were cut and
+  to print less or write the output to a file and read the part needed. The cut
+  is in the live client, so it works with every webserver version; answers
+  under the budget are unchanged.
 - **`get_parameter_detail` offers the nearest real names when a parameter is not
   found** (build-review ticket 19). A wrong name, even a one-letter typo, used to
   get only `Parameter 'X' not found on operator 'Y'`. The answer still starts with

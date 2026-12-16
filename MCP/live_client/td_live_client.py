@@ -92,6 +92,72 @@ class TDClient:
         return await self._client.delete(endpoint, params=params)
 
 
+def _answer_budget(env_name: str, default: int) -> int:
+    """Read an int byte budget from the environment, ignoring blank/garbage values."""
+    raw = os.environ.get(env_name, "").strip()
+    if raw:
+        try:
+            return int(raw)
+        except ValueError:
+            pass
+    return default
+
+
+# One budget for an answer a session must be able to read in full: the same env var
+# and default as the offline server's ANSWER_MAX_BYTES (MCP/server_core/mcp_server.py).
+# Mirrored, not imported: live_server.py does not put server_core on sys.path, so
+# output_budget is not importable here. Measured in UTF-8 bytes.
+ANSWER_MAX_BYTES = _answer_budget("TD_ANSWER_MAX_BYTES", 24 * 1024)
+# The end of a cut answer is kept too (an error often sits there), but only a little.
+_ANSWER_TAIL_BYTES = 2048
+
+
+def _utf8_head(data: bytes, n: int) -> str:
+    return data[:max(n, 0)].decode("utf-8", errors="ignore")
+
+
+def _utf8_tail(data: bytes, n: int) -> str:
+    return data[len(data) - max(n, 0):].decode("utf-8", errors="ignore") if n > 0 else ""
+
+
+def _cut_answer(text: str, max_bytes: int = None) -> str:
+    """Keep a script answer under the budget: the start, a short end, and a note.
+
+    Unchanged when it fits. Otherwise the middle is cut and the answer says how many
+    bytes were cut and what to do instead (print less, or write to a file).
+    """
+    if max_bytes is None:
+        max_bytes = ANSWER_MAX_BYTES
+    data = text.encode("utf-8")
+    total = len(data)
+    if total <= max_bytes:
+        return text
+    tail_n = min(_ANSWER_TAIL_BYTES, max_bytes // 8)
+
+    def notes(cut: int):
+        marker = f"\n\n[... {cut} bytes cut here ...]\n\n"
+        footer = (
+            f"\n\n✂️ This answer was {total} bytes, over the {max_bytes}-byte answer "
+            f"limit (TD_ANSWER_MAX_BYTES), so {cut} bytes were cut from the middle; the "
+            "start and the end are shown. Print less (counts, a sample, the lines you "
+            "need), or write the output to a file in the script and read the part you need."
+        )
+        return marker, footer
+
+    # Size the note with the widest number it can report (cut <= total).
+    marker, footer = notes(total)
+    room = max_bytes - len(marker.encode("utf-8")) - len(footer.encode("utf-8"))
+    tail_n = min(tail_n, max(room, 0))
+    head = _utf8_head(data, room - tail_n)
+    tail = _utf8_tail(data, tail_n)
+    marker, footer = notes(total - len(head.encode("utf-8")) - len(tail.encode("utf-8")))
+    out = head + marker + tail + footer
+    # A tiny budget cannot hold the note; never exceed it.
+    if len(out.encode("utf-8")) > max_bytes:
+        out = _utf8_head(out.encode("utf-8"), max_bytes)
+    return out
+
+
 def _connection_error_message() -> str:
     return (
         "TouchDesigner not running or WebServer DAT not active.\n\n"
@@ -922,8 +988,8 @@ async def execute_python_script(arguments: dict) -> Sequence[TextContent]:
                 if result.get("stderr"):
                     text += f"\n**Stderr**:\n```\n{result['stderr']}\n```\n"
                 text += _restore_point_note(result)
-                return [TextContent(type="text", text=text)]
-            return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
+                return [TextContent(type="text", text=_cut_answer(text))]
+            return [TextContent(type="text", text=_cut_answer(f"Failed: {data.get('error')}"))]
 
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
@@ -957,8 +1023,8 @@ async def exec_node_method(arguments: dict) -> Sequence[TextContent]:
                     payload = {k: v for k, v in payload.items() if k != "restorePoint"}
                 text = json.dumps(payload, indent=2)
                 text += note
-                return [TextContent(type="text", text=text)]
-            return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
+                return [TextContent(type="text", text=_cut_answer(text))]
+            return [TextContent(type="text", text=_cut_answer(f"Failed: {data.get('error')}"))]
 
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
@@ -1465,6 +1531,8 @@ TD_LIVE_TOOLS: List[Tool] = [
         name="execute_python_script",
         description=(
             "Execute arbitrary Python script in TouchDesigner. Returns result, stdout, and stderr.\n"
+            "An answer over 24 KB (TD_ANSWER_MAX_BYTES) is cut in the middle: print counts or "
+            "samples, or write long output to a file and read the part you need.\n"
             "\n"
             "PERFORMANCE: prefer bulk DAT-read methods over cell-by-cell iteration.\n"
             "  Table DAT: op('/path').rows()    -> nested list of all rows\n"

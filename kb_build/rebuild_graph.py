@@ -19,14 +19,18 @@ nodes:
   3. CANONICAL IDENTITY — enrich Operator nodes with the spaced canonical name +
      python_class + .n token, joined from operators.json.
 
-Reads the shipped gpickle, writes the rebuilt one to Output/KB. Never commits a KB.
+Reads the shipped gpickle, writes the rebuilt one to the output folder it is
+given (build_kb passes its --out; the stand-alone command takes --out, default
+Output/KB). Never commits a KB.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import pickle
 import re
 from collections import Counter
+from pathlib import Path
 
 import common as C
 
@@ -75,7 +79,11 @@ def _polluted(sig: str) -> bool:
     return "dat:text" in s or "readme" in s
 
 
-def build(idn: C.Identity) -> dict:
+def build(idn: C.Identity, out_dir: Path | None = None) -> dict:
+    """Rebuild the graph into ``out_dir`` (default C.OUT, the stand-alone
+    command's folder). build_kb MUST pass its own output folder: writing to
+    the default instead left ``--out X`` without a graph while the default
+    folder was overwritten unasked."""
     src = C.SHIPPED_KB / "knowledge_graph_enhanced.gpickle"
     g = pickle.loads(src.read_bytes())
     nodes, edges = g["nodes"], g["edges"]
@@ -161,7 +169,9 @@ def build(idn: C.Identity) -> dict:
             n["optype"] = (rec.get("python_class") or "").replace("_Class", "")
             stats["operators_identity_enriched"] += 1
 
-    out = C.OUT / "knowledge_graph_enhanced.gpickle"
+    out_dir = Path(out_dir) if out_dir is not None else C.OUT
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / "knowledge_graph_enhanced.gpickle"
     out.write_bytes(pickle.dumps(g, protocol=pickle.HIGHEST_PROTOCOL))
 
     return {"out": str(out), "nodes": len(nodes), "edges": len(edges),
@@ -170,10 +180,19 @@ def build(idn: C.Identity) -> dict:
             "stats": dict(stats)}
 
 
-if __name__ == "__main__":
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="rebuild the knowledge graph into a staged KB")
+    ap.add_argument("--out", default=str(C.OUT),
+                    help="KB folder to write the gpickle + receipt to (default: Output/KB)")
+    args = ap.parse_args(argv)
+    out_dir = Path(args.out)
     idn = C.Identity()
-    res = build(idn)
+    res = build(idn, out_dir)
     print(json.dumps(res, indent=2))
     # standalone rebuild replaced the gpickle in the staged KB -> re-receipt it
     # (inside build_kb the final kb_build receipt covers this instead)
-    C.write_kb_receipt(C.OUT, "rebuild_graph")
+    C.write_kb_receipt(out_dir, "rebuild_graph")
+
+
+if __name__ == "__main__":
+    main()

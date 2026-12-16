@@ -110,13 +110,14 @@ def preflight(census_path: Path, op_types_path: Path) -> list[str]:
     return problems
 
 
-def stage_graph(idn) -> dict:
+def stage_graph(idn, out_dir: Path) -> dict:
     """Rebuild the graph (canonical identity + OPType normalization + readMe
-    filter, §6.11). A failure FAILS THE BUILD: this used to catch it, copy the
+    filter, §6.11) into ``out_dir`` -- the build's own --out, never the default
+    folder. A failure FAILS THE BUILD: this used to catch it, copy the
     stale shipped gpickle into the output and receipt those bytes as success."""
     import rebuild_graph
     try:
-        return rebuild_graph.build(idn)["stats"]
+        return rebuild_graph.build(idn, out_dir)["stats"]
     except Exception as e:
         raise RuntimeError(f"graph rebuild failed ({e!r}); no graph staged -- "
                            f"the shipped gpickle is NOT a substitute") from e
@@ -219,7 +220,7 @@ def main():
               f"({len(json.loads(dd_defaults.read_text(encoding='utf-8')))} unique templates)")
     gp = C.SHIPPED_KB / "knowledge_graph_enhanced.gpickle"
     if gp.exists():
-        print(f"[graph] rebuilt gpickle: {stage_graph(idn)}")
+        print(f"[graph] rebuilt gpickle: {stage_graph(idn, out_dir)}")
 
     if not args.no_vectordb:
         print("\n[embed] building vector_db (MiniLM, single-thread)...")

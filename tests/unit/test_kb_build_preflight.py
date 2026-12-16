@@ -161,7 +161,7 @@ def test_failed_graph_rebuild_raises_and_stages_no_stale_graph(tmp_path, monkeyp
     (shipped / "knowledge_graph_enhanced.gpickle").write_bytes(b"stale shipped bytes")
     monkeypatch.setattr(C, "SHIPPED_KB", shipped)
 
-    def _boom(idn):
+    def _boom(idn, out_dir):
         raise ValueError("graph rebuild exploded")
     monkeypatch.setitem(sys.modules, "rebuild_graph",
                         types.SimpleNamespace(build=_boom))
@@ -169,7 +169,7 @@ def test_failed_graph_rebuild_raises_and_stages_no_stale_graph(tmp_path, monkeyp
     out = tmp_path / "out"
     out.mkdir()
     with pytest.raises(RuntimeError, match="graph rebuild failed"):
-        build_kb.stage_graph(object())
+        build_kb.stage_graph(object(), out)
     assert not (out / "knowledge_graph_enhanced.gpickle").exists()
 
 
@@ -178,6 +178,12 @@ def test_successful_graph_rebuild_returns_stats(tmp_path, monkeypatch):
     shipped.mkdir()
     (shipped / "knowledge_graph_enhanced.gpickle").write_bytes(b"x")
     monkeypatch.setattr(C, "SHIPPED_KB", shipped)
-    monkeypatch.setitem(sys.modules, "rebuild_graph",
-                        types.SimpleNamespace(build=lambda idn: {"stats": {"nodes": 3}}))
-    assert build_kb.stage_graph(object()) == {"nodes": 3}
+    seen = []
+
+    def _ok(idn, out_dir):
+        seen.append(out_dir)
+        return {"stats": {"nodes": 3}}
+    monkeypatch.setitem(sys.modules, "rebuild_graph", types.SimpleNamespace(build=_ok))
+    out = tmp_path / "out"
+    assert build_kb.stage_graph(object(), out) == {"nodes": 3}
+    assert seen == [out], "the graph must go to the build's own output folder"

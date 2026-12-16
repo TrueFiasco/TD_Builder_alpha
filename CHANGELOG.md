@@ -3,6 +3,16 @@
 ## Unreleased
 
 ### Fixed
+- **`kb_build/build_kb.py --out X` puts the graph in X.** The graph rebuild
+  always wrote to the default `Output/KB`, so X got no graph (or kept an old
+  one) while the build reported success, and the default folder was
+  overwritten unasked. `rebuild_graph.build` now takes the output folder and
+  `build_kb` passes its own; the stand-alone `rebuild_graph.py` gains `--out`
+  (default unchanged) and writes its receipt there. Every other stage already
+  took the folder. `reembed.py` now refuses, before loading or deleting
+  anything, when an arm's output folder is its source folder (resolved paths,
+  case-insensitive on Windows): it deletes `<out>/vector_db` and copies files
+  over, which would have destroyed the source.
 - **The `td-builder-howto` skill describes the tools as they now are**
   (build-review ticket 14). It still told a model that `create_td_node` takes
   no position, that scripts must never save, and to wait out a KB warm-up of

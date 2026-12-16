@@ -357,6 +357,82 @@ def test_a7_overwritten_palette_file_is_restored_on_failure(env):
     assert target.read_text(encoding="utf-8") == "the user's previous file"
 
 
+def test_a7_failed_answer_does_not_claim_builds_now_resolve_to_the_user(env):
+    """The shadow note said builds 'now resolve to your component' even after
+    the commit failed and was rolled back."""
+    res = uc.commit_specs([_spec(env, "bloom.tox")], model=FakeModel(fail=True))
+    assert res[0]["ok"] is False and res[0]["shadows_shipped"] is True
+    assert "now resolve" not in json.dumps(res)
+    assert "nothing was registered" in res[0]["shadow_note"]
+    assert "palette_target" not in res[0] and "tox_path_note" not in res[0]
+
+
+def test_a7_success_still_carries_the_shadow_note(env):
+    res = uc.commit_specs([_spec(env, "bloom.tox")], model=FakeModel())
+    assert res[0]["ok"] is True
+    assert "now resolve to your component" in res[0]["shadow_note"]
+
+
+# ---------------------------------------------------------------------------
+# AN2 — the palette copy is atomic: a kill mid-copy never truncates the file
+# ---------------------------------------------------------------------------
+def test_an2_kill_mid_copy_leaves_the_previous_palette_file_whole(env, monkeypatch):
+    target = env.pal / "TD_Builder" / "glow.tox"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"previous good component " * 100)
+    spec = _spec(env, "glow.tox")
+    Path(spec["tox_path"]).write_bytes(b"new component bytes " * 100)
+    real = uc.shutil.copy2
+
+    def killed(src, dst, *a, **k):
+        if Path(src) == Path(spec["tox_path"]):
+            Path(dst).write_bytes(Path(src).read_bytes()[:37])
+            raise KeyboardInterrupt("simulated: process killed mid-copy")
+        return real(src, dst, *a, **k)
+    monkeypatch.setattr(uc.shutil, "copy2", killed)
+    with pytest.raises(KeyboardInterrupt):
+        uc.commit_specs([spec], save_to_palette=True, overwrite=True,
+                        model=FakeModel())
+    assert target.read_bytes() == b"previous good component " * 100
+    assert [p.name for p in target.parent.iterdir()] == ["glow.tox"]
+
+
+# ---------------------------------------------------------------------------
+# AM8 — the answer says where the file went and what its path means
+# ---------------------------------------------------------------------------
+def test_am8_palette_save_reports_its_target(env):
+    res = uc.commit_specs([_spec(env, "glow.tox")], save_to_palette=True,
+                          model=FakeModel())
+    assert res[0]["ok"] is True
+    assert Path(res[0]["palette_target"]) == (env.pal / "TD_Builder" / "glow.tox").resolve()
+    assert Path(res[0]["palette_target"]).is_file()
+
+
+def test_am8_absolute_registration_says_it_is_machine_bound(env):
+    res = uc.commit_specs([_spec(env, "glow.tox")], model=FakeModel())
+    assert res[0]["ok"] is True
+    assert "absolute path" in res[0]["tox_path_note"]
+    assert "save_to_palette=true" in res[0]["tox_path_note"]
+    assert Path(_registry(env)["glow"]["tox_path"]).is_absolute()
+
+
+def test_am8_a_file_inside_the_palette_folder_is_registered_portably(env):
+    f = env.pal / "Mine" / "glow.tox"
+    f.parent.mkdir(parents=True)
+    f.write_text("stub", encoding="utf-8")
+    # registered earlier by its absolute path (as before this change) ...
+    res = uc.commit_specs([{"tox_path": str(f), "summary": "s", "source": "project"}],
+                          model=FakeModel())
+    assert Path(_registry(env)["glow"]["tox_path"]).is_absolute()
+    # ... re-registering it is an update that stores the portable form
+    res = uc.commit_specs([{"tox_path": str(f), "summary": "again"}],
+                          model=FakeModel())
+    assert res[0]["ok"] is True and res[0]["replaced_registry_entry"] is True
+    assert "palette-relative" in res[0]["tox_path_note"]
+    entry = _registry(env)["glow"]
+    assert (entry["source"], entry["tox_path"]) == ("user", "Mine/glow.tox")
+
+
 # ---------------------------------------------------------------------------
 # AM6 — one failing spec never sinks or hides the others
 # ---------------------------------------------------------------------------

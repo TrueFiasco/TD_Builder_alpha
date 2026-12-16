@@ -1202,6 +1202,47 @@ def _name_collisions(names: List[Optional[str]], registered) -> Dict[int, str]:
     return out
 
 
+def _atomic_copy(src: Path, target: Path) -> None:
+    """AN2: copy into a temporary file beside the target, then os.replace — a
+    kill or a full disk mid-copy leaves the previous file whole (at worst a
+    stray hidden '.tmp' next to it), never a truncated .tox."""
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    try:
+        shutil.copy2(src, tmp)
+        os.replace(tmp, target)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        raise
+
+
+def _palette_relative(path: Path) -> Optional[str]:
+    """AM8: the path of `path` relative to TouchDesigner's palette folder, when
+    the file lies inside it — then the registry can store the portable
+    app.userPaletteFolder-relative form instead of an absolute machine path."""
+    try:
+        root = user_palette_dir().resolve()
+        return path.resolve().relative_to(root).as_posix()
+    except (OSError, ValueError):
+        return None
+
+
+def _failed_answer_notes(results: List[dict]) -> List[dict]:
+    """A7: a failed result must not claim a change. The shadow note promised
+    that builds 'now resolve to your component' — false once nothing was
+    registered; say what is true instead."""
+    for res in results:
+        if res.get("ok"):
+            continue
+        if res.pop("shadow_note", None) is not None:
+            res["shadow_note"] = (f"nothing was registered, so builds of "
+                                  f"{{palette: '{res.get('name')}'}} resolve as "
+                                  f"before")
+        res.pop("tox_path_note", None)
+        res.pop("palette_target", None)
+    return results
+
+
 class _CommitFailed(Exception):
     """One component's commit failed after its transaction began."""
 
@@ -1262,7 +1303,7 @@ def _commit_one(coll, emb_model, regime: dict, name: str, entry: dict,
                     shutil.copy2(target, Path(backup_dir) / target.name)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 copied = True
-                shutil.copy2(src, target)
+                _atomic_copy(src, target)                     # AN2
             coll.delete(where={"name": name})
             coll.upsert(
                 ids=ids, embeddings=vecs, documents=[r["text"] for r in rows],
@@ -1299,7 +1340,7 @@ def _commit_one(coll, emb_model, regime: dict, name: str, entry: dict,
                 src, target = palette_copy
                 try:
                     if backup_dir is not None:
-                        shutil.copy2(Path(backup_dir) / target.name, target)
+                        _atomic_copy(Path(backup_dir) / target.name, target)
                     else:
                         target.unlink(missing_ok=True)
                 except Exception as re_:
@@ -1385,8 +1426,26 @@ def commit_specs(specs: List[dict], *, save_to_palette: bool = False,
                 palette_copy = (src_file, target)   # copied inside the commit unit
                 source = "user"
                 emitted = f"{folder}/{name}.tox"
+                res["palette_target"] = str(target)  # AM8: where the file goes
             elif emitted is None:
-                emitted = str(src_file.resolve())
+                # AM8: a file already inside the palette folder gets TD's own
+                # portable form (app.userPaletteFolder-relative, like a
+                # palette save); anywhere else only an absolute path can name
+                # it, and the answer says what that means for a built .toe.
+                rel = None if spec.get("source") else _palette_relative(src_file)
+                if rel is not None:
+                    source, emitted = "user", rel
+                    res["tox_path_note"] = (
+                        f"the file is inside TouchDesigner's palette folder, so it "
+                        f"is registered palette-relative ('{rel}'); a built .toe "
+                        f"finds it wherever that palette folder is")
+                else:
+                    emitted = str(src_file.resolve())
+                    res["tox_path_note"] = (
+                        "registered by its absolute path on this machine: a .toe "
+                        "built with it loads the component only where that file "
+                        "exists. save_to_palette=true copies it into the palette "
+                        "folder and registers a portable palette-relative path")
             # G6 fail-fast (mirrors the old CLI): reject a bad source/tox_path
             # combination BEFORE the expensive toeexpand parse.
             relative_path_guard(source, emitted)
@@ -1427,7 +1486,7 @@ def commit_specs(specs: List[dict], *, save_to_palette: bool = False,
             res["error"] = _spec_error(e)
 
     if not staged:
-        return results
+        return _failed_answer_notes(results)
 
     with commit_lock():
         # A8: refuse a regime-changing commit up front — before any write.
@@ -1470,4 +1529,4 @@ def commit_specs(specs: List[dict], *, save_to_palette: bool = False,
                 res.pop("replaced", None)
                 res.pop("replaced_component_file", None)
                 res["error"] = _spec_error(e)
-    return results
+    return _failed_answer_notes(results)

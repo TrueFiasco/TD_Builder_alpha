@@ -437,6 +437,9 @@ def validate_design(design: dict) -> dict:
 #   - `perform` (windowCOMP) - /perform
 #
 #   _2 of 2 node(s) shown._
+#
+# Since MCP API 1.7.0 a wired node is followed by its own line "  in: 0←a, ..."
+# so the node line still ends with the path.
 _LIVE_FOOTER_RE = re.compile(r"^_(\d+) of (\d+) node\(s\) shown\._", re.MULTILINE)
 _LIVE_NODE_RE = re.compile(r"^- `[^`]*` \([^)]*\) - (\S+)$", re.MULTILINE)
 

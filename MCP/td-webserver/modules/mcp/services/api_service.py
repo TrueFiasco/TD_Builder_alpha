@@ -34,8 +34,12 @@ from utils.td_errors import (
 	engine_message,
 	engine_status,
 	find_engine_comps,
+	repeats_script_error,
+	script_error_text,
+	script_errors,
 	split_messages,
 )
+from utils.td_wires import wires_into
 from utils.types import LogLevel, Result
 from utils.version import get_mcp_api_version
 
@@ -127,6 +131,42 @@ def _plain(value):
 	if value is None or isinstance(value, (bool, int, float, str)):
 		return value
 	return str(value)
+
+
+def _modified_flag(proj) -> Optional[bool]:
+	"""``project.modified`` as True/False: a bool in older builds, a LIST of the
+	changed operators' paths in 2025.33070 (non-empty = unsaved work). None when
+	TouchDesigner offers no such attribute or it cannot be read."""
+	try:
+		value = getattr(proj, "modified")
+	except Exception:  # noqa: BLE001 - missing attribute
+		return None
+	if value is None or callable(value):
+		return None
+	if isinstance(value, bool):
+		return value
+	try:
+		return len(value) > 0
+	except TypeError:
+		return bool(value)
+
+
+def _wired_inputs(node) -> list:
+	"""get_td_nodes: the wires into ``node``, short: ``{"from", "input"}`` plus
+	``"output"`` when the source's output is not 0 and ``"kind": "comp"`` for a
+	COMP's top connector. Empty for a node without wires. Never raises."""
+	out = []
+	try:
+		for w in wires_into(node):
+			entry = {"from": w["from_path"], "input": w["to_input"]}
+			if w.get("from_output"):
+				entry["output"] = w["from_output"]
+			if w.get("kind"):
+				entry["kind"] = w["kind"]
+			out.append(entry)
+	except Exception:  # noqa: BLE001 - a listing must not fail on one node
+		return []
+	return out
 
 
 def _same_value(asked, got) -> bool:
@@ -576,16 +616,37 @@ class TouchDesignerApiService(IApiService):
 			"mcpApiVersion": get_mcp_api_version(),
 			"restorePoint": restore_point,
 			"project": self._project_state(),
+			"timeline": self._timeline_state(),
 		}
 
 		return success_result(server_info)
+
+	@staticmethod
+	def _timeline_state() -> dict:
+		"""The root timeline (current frame, rate, playing or paused) and the
+		project's cook rate. Like ``project``, the controller drops this block for
+		a caller without the token. A value TouchDesigner does not offer is None."""
+		def read(get):
+			try:
+				return _plain(get())
+			except Exception:  # noqa: BLE001 - one missing value must not fail the call
+				return None
+
+		time_comp = getattr(getattr(td, "root", None), "time", None)
+		play = read(lambda: time_comp.play)
+		return {
+			"frame": read(lambda: time_comp.frame),
+			"rate": read(lambda: time_comp.rate),
+			"playing": None if play is None else bool(play),
+			"cookRate": read(lambda: td.project.cookRate),
+		}
 
 	def _project_state(self) -> dict:
 		"""Which project file is open, at which save number, and whether there is
 		unsaved work, as far as TouchDesigner says. ``saveVersion``/``saveBuild``
 		are the TouchDesigner version that last saved the file (not a save
 		counter); the save number is the ``.N`` in the file name. ``modified`` is
-		TouchDesigner's own flag, None where it offers none.
+		TouchDesigner's own answer as True/False, None where it offers none.
 		``api_dirty_since_snapshot`` is this webserver's own view (as in
 		get_mutation_status): it changed something since the last save_td_project;
 		a save by hand is not seen there. The
@@ -609,7 +670,7 @@ class TouchDesignerApiService(IApiService):
 			"saveVersion": read("saveVersion"),
 			"saveBuild": read("saveBuild"),
 			"saveTime": read("saveTime"),
-			"modified": read("modified"),
+			"modified": _modified_flag(proj),
 			"api_dirty_since_snapshot": bool(self._dirty_since_snapshot),
 		}
 
@@ -1393,8 +1454,32 @@ class TouchDesignerApiService(IApiService):
 					}
 				)
 
+		# Failed Python callbacks: errors()/warnings() stay empty for them; the
+		# traceback is only in scriptErrors() of the callbacks DAT. Asked for a
+		# Script CHOP, the DATs docked to it are read too. One entry each, and a
+		# copy of the same failure elsewhere is dropped.
+		callback_errors: list[dict[str, Any]] = []
+		scripts = script_errors(node, td, recurse=recurse)
+		for entry in scripts:
+			callback_errors.append(
+				{
+					"nodePath": entry["dat"],
+					"nodeName": entry["dat"].rsplit("/", 1)[-1],
+					"opType": entry["type"],
+					"dockedTo": entry["docked_to"],
+					"message": script_error_text(entry),
+					"severity": "error",
+					"isCallbackError": True,
+				}
+			)
+		if scripts:
+			all_errors = [e for e in all_errors if not repeats_script_error(
+				e["nodePath"], e["message"], scripts)]
+			warnings_list = [w for w in warnings_list if not repeats_script_error(
+				w["nodePath"], w["message"], scripts)]
+
 		# Promoted compile failures are errors and listed first.
-		errors_out = compile_failures + engine_errors + all_errors
+		errors_out = compile_failures + engine_errors + callback_errors + all_errors
 		data = {
 			"nodePath": node.path,
 			"nodeName": node.name,
@@ -2119,6 +2204,9 @@ class TouchDesignerApiService(IApiService):
 				"opType": node.OPType,
 				"properties": {},  # Empty properties for lightweight response
 			}
+			inputs = _wired_inputs(node)
+			if inputs:
+				node_info["inputs"] = inputs
 
 			return node_info
 		except Exception as e:
@@ -2138,6 +2226,9 @@ class TouchDesignerApiService(IApiService):
 				"opType": node.OPType,
 				"properties": params,
 			}
+			inputs = _wired_inputs(node)
+			if inputs:
+				node_info["inputs"] = inputs
 			# B23 — only surface the sidecar when at least one param has
 			# expr/mode/eval_error. Normal nodes pay zero overhead.
 			if expressions:

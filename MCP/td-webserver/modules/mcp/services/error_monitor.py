@@ -1,10 +1,13 @@
 """Error Monitor Service for Network Editor MCP.
 
-Aggregates TouchDesigner errors from three sources:
+Aggregates TouchDesigner errors from these sources:
   1. Every Error DAT in the project (no hardcoded paths).
   2. `op.errors(recurse=True)` rolled up from the root (catches
      parameter-expression errors, missing-input errors, cook errors).
-  3. (Reserved for the in-app cook-error stream if/when wired.)
+  3. `op.warnings(recurse=True)` (GLSL compile failures are promoted).
+  4. The Info CHOPs docked to Engine COMPs.
+  5. `op.scriptErrors(recurse=True)`: failed Python callbacks, which leave
+     errors() and warnings() empty (see utils.td_errors).
 
 Wave 3 (B11/B12/B13): the previous implementation only checked a 4-path
 hardcoded list for an Error DAT and never called `op.errors()`, so:
@@ -31,6 +34,9 @@ from utils.td_errors import (
     engine_status,
     find_engine_comps,
     is_interface_path,
+    repeats_script_error,
+    script_error_text,
+    script_errors,
     split_messages,
 )
 from utils.types import LogLevel, Result
@@ -331,6 +337,33 @@ class ErrorMonitorService:
             log_message(f"Engine COMP status scan failed: {e}", LogLevel.WARNING)
             notes["engine_scan_error"] = str(e)
 
+        # Source 5: failed Python callbacks. errors()/warnings() stay empty for
+        # them; the traceback is only in scriptErrors() of the callbacks DAT.
+        scripts: List[Dict[str, Any]] = []
+        try:
+            if scope_op is not None:
+                scripts = script_errors(scope_op, td)
+            notes["script_errors"] = len(scripts)
+        except Exception as e:
+            log_message(f"scriptErrors() roll-up failed: {e}", LogLevel.WARNING)
+            notes["script_errors_scan_error"] = str(e)
+        if scripts:
+            # The callback record carries the whole traceback: drop a row that
+            # says the same (an Error DAT row, or a copy in errors()/warnings()).
+            all_records = [r for r in all_records if not repeats_script_error(
+                r.get("source"), r.get("message"), scripts)]
+            for entry in scripts:
+                all_records.append({
+                    "source": entry["dat"],
+                    "docked_to": entry["docked_to"],
+                    "message": script_error_text(entry),
+                    "absframe": 0,
+                    "frame": 0,
+                    "severity": "error",
+                    "type": entry["type"],
+                    "kind": "script_error",
+                })
+
         # Dedup by (source, message, absframe). DAT-sourced records win over
         # op_errors-sourced when they share a key (they carry severity).
         deduped: Dict[Tuple[str, str, int], Dict[str, Any]] = {}
@@ -362,11 +395,7 @@ class ErrorMonitorService:
         """
         try:
             records, notes = self._collect_all_errors()
-            interface_left_out = 0
-            if not include_interface:
-                kept = [r for r in records if not is_interface_path(r.get("source"))]
-                interface_left_out = len(records) - len(kept)
-                records = kept
+            records, interface_left_out = self._leave_out_interface(records, include_interface)
 
             # W-A1: order so a GLSL compile failure is FIRST (and never pushed past
             # the limit), then other errors/fatals, then warnings/info.
@@ -409,10 +438,23 @@ class ErrorMonitorService:
             log_message(f"get_cook_errors failed: {e}", LogLevel.ERROR)
             return {"success": False, "error": f"Exception aggregating errors: {e}"}
 
-    def get_error_summary(self) -> Result:
-        """Bucket aggregated errors by severity; return counts and latest per bucket."""
+    @staticmethod
+    def _leave_out_interface(records: List[Dict[str, Any]], include_interface: bool):
+        """``(records kept, how many were TouchDesigner's own /ui, /sys)``."""
+        if include_interface:
+            return records, 0
+        kept = [r for r in records if not is_interface_path(r.get("source"))]
+        return kept, len(records) - len(kept)
+
+    def get_error_summary(self, include_interface: bool = True) -> Result:
+        """Bucket aggregated errors by severity; return counts and latest per bucket.
+
+        ``include_interface=False`` leaves out TouchDesigner's own interface
+        (``/ui``, ``/sys``) and counts it (``interface_left_out``), as
+        get_cook_errors does. The default stays True for an older client."""
         try:
             records, notes = self._collect_all_errors()
+            records, interface_left_out = self._leave_out_interface(records, include_interface)
 
             summary = {
                 "info":    {"count": 0, "latest": None},
@@ -436,6 +478,7 @@ class ErrorMonitorService:
                 "data": {
                     "summary": summary,
                     "total_count": len(records),
+                    "interface_left_out": interface_left_out,
                     "notes": notes,
                 },
             }
@@ -443,10 +486,13 @@ class ErrorMonitorService:
             log_message(f"get_error_summary failed: {e}", LogLevel.ERROR)
             return {"success": False, "error": f"Exception summarizing errors: {e}"}
 
-    def get_python_exceptions(self, limit: int = 50) -> Result:
-        """Filter aggregated records for Python-flavored exceptions."""
+    def get_python_exceptions(self, limit: int = 50, include_interface: bool = True) -> Result:
+        """Filter aggregated records for Python-flavored exceptions (failed
+        callbacks first). ``include_interface`` as in get_cook_errors."""
         try:
             records, notes = self._collect_all_errors()
+            records, interface_left_out = self._leave_out_interface(records, include_interface)
+            records = sorted(records, key=lambda r: r.get("kind") != "script_error")
 
             exceptions: List[Dict[str, Any]] = []
             for rec in records:
@@ -485,6 +531,7 @@ class ErrorMonitorService:
                 "data": {
                     "exceptions": exceptions,
                     "total_count": len(exceptions),
+                    "interface_left_out": interface_left_out,
                     "notes": notes,
                 },
             }

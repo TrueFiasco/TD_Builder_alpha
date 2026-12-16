@@ -6,8 +6,8 @@
 - **A rebuild no longer silently replaces work, and bad GLSL `uniforms` are refused.**
   When a rebuild replaces a file the builder did not last write there (a hand-edited
   shader or a DAT's `file`, a `.toe`/`.tox` opened and saved in TouchDesigner), the
-  old file is first kept as `Backup/<name>.<N><ext>` in the output folder and the
-  build's `warnings` name both; the design still wins. The builder records what it
+  old file is first kept as `Backup/<name>.before-rebuild-<N><ext>` in the output
+  folder and the build's `warnings` name both; the design still wins. The builder records what it
   wrote in `.td_builder_written.json` there (per built file, relative paths), so an
   unchanged rebuild stays quiet. The previous `.toe`/`.tox` is no longer deleted
   before `toecollapse` runs: without TouchDesigner, or when the collapse fails, it

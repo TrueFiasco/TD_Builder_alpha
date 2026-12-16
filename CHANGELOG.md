@@ -76,9 +76,11 @@
   `MCP/td-webserver/build_standalone_tox.py`. A `modules` folder beside the
   `.tox`, or one named by `TD_BUILDER_WEBSERVER_MODULES`, still wins, so editing
   the files on disk keeps working. If nothing loads, every route answers 503
-  with a sentence naming each place it looked. The disk path also now wins over
-  a pip-installed MCP SDK (also called `mcp`). The README says how to remove the
-  component before saving a show file. **Takes effect once the `.tox` is
+  with a sentence naming each place it looked. Loading is isolated: the new
+  component works beside an older one already running in the same
+  TouchDesigner, a failed load leaves the older one exactly as it was, and a
+  user's own `utils` or a pip-installed MCP SDK (also called `mcp`) keeps its
+  name. The README says how to remove the component before saving a show file. **Takes effect once the `.tox` is
   regenerated and loaded in TouchDesigner.**
   `TOP:out` (it was only found for the plain type `out`). Every wire is now
   settled to one spelling before writing: `level1/in1` (or `/input1`) as a

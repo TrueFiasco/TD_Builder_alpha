@@ -19,6 +19,7 @@ embedded copy to match (at least once per release). The boot banner and
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import shutil
@@ -32,7 +33,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 MODULES_DIR = HERE / "modules"
 BOOTSTRAP = HERE / "import_modules.py"
-CALLBACKS = MODULES_DIR / "mcp_webserver_script.py"
+CALLBACKS = HERE / "webserver_callbacks.py"
 DEFAULT_OUT = HERE / "mcp_webserver_base.tox"
 
 COMP = "mcp_webserver_base"
@@ -40,9 +41,14 @@ EMBEDDED_COMP = "embedded"
 MANIFEST_DAT = "manifest"
 TOC_HEADER = "# 4 0 0 0 1"
 
-# Files under modules/ that are never embedded.
-_SKIP_DIRS = {"__pycache__"}
-_SKIP_SUFFIXES = {".pyc", ".pyo"}
+
+
+def _bootstrap_module():
+	"""``import_modules.py`` loaded by path: it owns the file-reading rules."""
+	spec = importlib.util.spec_from_file_location("_td_webserver_bootstrap", BOOTSTRAP)
+	module = importlib.util.module_from_spec(spec)
+	spec.loader.exec_module(module)
+	return module
 
 _BUILD = (
 	"version 099\nbuild 2025.32820\ntime Thu Jul  2 14:54:50 2026\n"
@@ -105,17 +111,12 @@ def _normalize(text: str) -> str:
 
 
 def collect_module_files(modules_dir: Path = MODULES_DIR) -> dict[str, str]:
-	"""``{relpath: text}`` for every file under ``modules_dir`` (``/`` separators),
-	sorted, skipping caches."""
-	files = {}
-	for path in sorted(modules_dir.rglob("*")):
-		if not path.is_file() or path.suffix in _SKIP_SUFFIXES:
-			continue
-		rel = path.relative_to(modules_dir)
-		if _SKIP_DIRS.intersection(rel.parts):
-			continue
-		files[rel.as_posix()] = _normalize(path.read_text(encoding="utf-8"))
-	return files
+	"""``{relpath: text}`` for every file under ``modules_dir`` that the .tox
+	embeds: the bootstrap's own reading rules, minus the legacy callbacks script
+	(the .tox's callbacks DAT comes from ``webserver_callbacks.py``)."""
+	boot = _bootstrap_module()
+	files = boot.read_folder(str(modules_dir))
+	return {rel: text for rel, text in files.items() if rel not in boot.NOT_IMPORTED}
 
 
 def dat_name_for(relpath: str) -> str:
@@ -149,9 +150,9 @@ def compose_tox_dir(
 	put(f"{COMP}/import_modules.n", _text_n(1550, 325, 650, 360, " activate on"))
 	put(f"{COMP}/import_modules.parm", _PYTHON_PARM)
 	put(f"{COMP}/import_modules.text", binary_text(_normalize(bootstrap_text)))
-	# The callbacks DAT is embedded with NO file sync: a relative `file` path is
-	# resolved against the .toe's folder, not the .tox's, so it would point at
-	# the wrong place (or nowhere) in most projects.
+	# The callbacks DAT (webserver_callbacks.py) is embedded with NO file sync: a
+	# relative `file` path is resolved against the .toe's folder, not the .tox's,
+	# so it would point at the wrong place (or nowhere) in most projects.
 	put(f"{COMP}/mcp_webserver_script.n", _text_n(825, 300, 644, 380, " activate on"))
 	put(f"{COMP}/mcp_webserver_script.parm", _PYTHON_PARM)
 	put(f"{COMP}/mcp_webserver_script.text", binary_text(_normalize(callbacks_text)))

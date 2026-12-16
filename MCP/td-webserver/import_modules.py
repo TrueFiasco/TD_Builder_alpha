@@ -12,8 +12,22 @@ Where the modules come from, first match wins:
    (either the ``modules`` folder itself or the folder that holds it);
 3. the copy embedded in the .tox (whatever was on disk when it was generated).
 
-If none of them loads, every HTTP route answers 503 with a sentence naming each
-place it looked and the error, instead of TouchDesigner's silent 404.
+Isolation. Other code in the same TouchDesigner process may already have loaded
+modules under the same names: an OLDER webserver component, a user's own
+``utils``, a pip-installed MCP SDK (also called ``mcp``). ``boot()`` therefore
+reads the chosen source into memory, sets aside every cached module under its
+top-level names, imports ALL of its modules eagerly through its own loader, and
+then puts ``sys.path`` and ``sys.meta_path`` back exactly as they were:
+
+- on success, modules that belong to a webserver (judged by where their files
+  are) stay replaced by the new ones; any other module set aside gets its name
+  back, except where a new module now holds the very same dotted name;
+- on failure, every module under those names is restored, so an older component
+  keeps working, and this component answers 503 with a sentence naming each
+  place it looked and the error, instead of TouchDesigner's silent 404.
+
+``setup()`` hands the controller object straight to this component's callbacks
+DAT, so each component serves its own code, whatever ``sys.modules`` holds.
 
 This on-disk file is the CANONICAL SOURCE for the embedded DAT text; the
 generator copies it verbatim. ``setup()`` is the only function that touches
@@ -21,23 +35,30 @@ TouchDesigner (``parent()``, ``project``); everything else is plain Python and
 unit-tested offline (tests/unit/test_webserver_standalone_boot.py).
 """
 
+import importlib
 import importlib.abc
-import importlib.machinery
 import importlib.util
 import json
 import os
 import sys
 import traceback
-import types
 
 MODULES_ENV = "TD_BUILDER_WEBSERVER_MODULES"
-# A folder counts as the modules folder when this file is in it.
+# A folder counts as a webserver modules folder when this file is in it.
 MARKER_FILE = "bootstrap_mcp.py"
 # Inside the .tox: the COMP holding the module DATs, and its manifest DAT.
 EMBEDDED_COMP = "embedded"
 MANIFEST_DAT = "manifest"
 # Path of the OpenAPI schema, relative to the modules folder.
 SCHEMA_RELPATH = "td_server/openapi_server/openapi/openapi.yaml"
+# Files in the modules folder that boot() never imports: the legacy callbacks
+# script (it is a WebServer DAT callbacks file, not a library module).
+NOT_IMPORTED = ("mcp_webserver_script.py",)
+# The controller the callbacks DAT serves.
+CONTROLLER_MODULE = "mcp.controllers.api_controller"
+
+_SKIP_DIRS = ("__pycache__",)
+_SKIP_SUFFIXES = (".pyc", ".pyo")
 
 _boot_result = None
 
@@ -82,22 +103,54 @@ def find_disk_modules(candidates):
 	return None, tried
 
 
+def read_folder(folder):
+	"""``{relpath: text}`` for every file under ``folder`` (``/`` separators,
+	sorted, CRLF folded to LF), skipping caches. Shared with the generator."""
+	files = {}
+	for dirpath, dirnames, filenames in os.walk(folder):
+		dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)
+		for name in sorted(filenames):
+			if name.endswith(_SKIP_SUFFIXES):
+				continue
+			full = os.path.join(dirpath, name)
+			rel = os.path.relpath(full, folder).replace(os.sep, "/")
+			with open(full, "r", encoding="utf-8") as f:
+				files[rel] = f.read().replace("\r\n", "\n")
+	return dict(sorted(files.items()))
+
+
 # --------------------------------------------------------------------------------
-# Importing from the embedded copy
+# Importing from memory
 # --------------------------------------------------------------------------------
 
 
-class EmbeddedModuleFinder(importlib.abc.MetaPathFinder, importlib.abc.InspectLoader):
+def module_names(files):
+	"""Every importable dotted module name in ``{relpath: text}``, packages first."""
+	names = set()
+	for rel in files:
+		if not rel.endswith(".py") or rel in NOT_IMPORTED:
+			continue
+		parts = rel[: -len(".py")].split("/")
+		if parts[-1] == "__init__":
+			parts = parts[:-1]
+		for i in range(1, len(parts) + 1):
+			names.add(".".join(parts[:i]))
+	return sorted(names, key=lambda n: (n.count("."), n))
+
+
+class ModuleSourceFinder(importlib.abc.MetaPathFinder, importlib.abc.InspectLoader):
 	"""Imports modules from ``{relpath: source}`` (relpaths use ``/``).
 
-	Folders without an ``__init__.py`` become empty packages, matching the
-	namespace packages (``mcp``, ``utils``) the disk layout relies on. Modules get a
-	``__file__`` under ``virtual_root`` so tracebacks read like the disk layout.
+	Used for both sources: the embedded copy, and a modules folder read into
+	memory. Folders without an ``__init__.py`` become ordinary empty packages
+	with a fixed ``__path__``, never namespace packages (those re-scan
+	``sys.path`` and lose to any same-named regular package, such as a
+	pip-installed MCP SDK). Modules get ``__file__`` under ``root``.
 	"""
 
-	def __init__(self, files, virtual_root):
+	def __init__(self, files, root):
 		self._files = dict(files)
-		self._root = virtual_root
+		self._root = root
 		self._dirs = set()
 		for rel in self._files:
 			parts = rel.split("/")[:-1]
@@ -108,7 +161,7 @@ class EmbeddedModuleFinder(importlib.abc.MetaPathFinder, importlib.abc.InspectLo
 		base = fullname.replace(".", "/")
 		if base + "/__init__.py" in self._files:
 			return base + "/__init__.py", True
-		if base + ".py" in self._files:
+		if base + ".py" in self._files and base + ".py" not in NOT_IMPORTED:
 			return base + ".py", False
 		if base in self._dirs:
 			return base + "/__init__.py", True  # package with no __init__.py
@@ -136,7 +189,7 @@ class EmbeddedModuleFinder(importlib.abc.MetaPathFinder, importlib.abc.InspectLo
 	def get_source(self, fullname):
 		rel, _ = self._lookup(fullname)
 		if rel is None:
-			raise ImportError(f"no embedded module {fullname!r}", name=fullname)
+			raise ImportError(f"no module {fullname!r} in this source", name=fullname)
 		return self._files.get(rel, "")
 
 	def get_code(self, fullname):
@@ -148,7 +201,7 @@ class EmbeddedModuleFinder(importlib.abc.MetaPathFinder, importlib.abc.InspectLo
 		return self._origin(rel)
 
 	def read_text(self, relpath):
-		"""Return an embedded non-Python file (e.g. the schema), or None."""
+		"""Return a non-Python file of this source (e.g. the schema), or None."""
 		return self._files.get(relpath)
 
 
@@ -172,33 +225,76 @@ def read_embedded(comp):
 	return files, manifest
 
 
-class FolderModuleFinder(importlib.abc.MetaPathFinder):
-	"""Resolves the top-level names in a modules folder from that folder FIRST.
-
-	``mcp`` and ``utils`` are folders without ``__init__.py``, and Python always
-	prefers a regular package of the same name anywhere on ``sys.path`` (a
-	pip-installed MCP SDK is also called ``mcp``), whatever the path order. This
-	finder claims those names for the modules folder; submodules then follow the
-	package's own ``__path__``.
-	"""
-
-	def __init__(self, folder):
-		self.folder = folder
-
-	def find_spec(self, fullname, path=None, target=None):
-		if "." in fullname:
-			return None
-		return importlib.machinery.PathFinder.find_spec(fullname, [self.folder])
+# --------------------------------------------------------------------------------
+# Keeping the process's import state intact
+# --------------------------------------------------------------------------------
 
 
-def _install_finder(finder):
-	"""Put ``finder`` first on ``sys.meta_path``, replacing an earlier boot's."""
-	sys.meta_path[:] = [
-		f
-		for f in sys.meta_path
-		if not isinstance(f, (EmbeddedModuleFinder, FolderModuleFinder))
-	]
-	sys.meta_path.insert(0, finder)
+def _under(name, roots):
+	return name.split(".", 1)[0] in roots
+
+
+def belongs_to_a_webserver(module):
+	"""True when ``module`` was loaded by a TD Builder webserver: by this loader,
+	or from a folder (or a parent folder) holding ``bootstrap_mcp.py``.
+
+	Used to decide which cached modules a new boot may replace for good; anything
+	else (a user's own ``utils``, a pip MCP SDK) gets its name back."""
+	if isinstance(getattr(module, "__loader__", None), ModuleSourceFinder):
+		return True
+	dirs = []
+	file = getattr(module, "__file__", None)
+	if file:
+		dirs.append(os.path.dirname(file))
+	dirs.extend(str(p) for p in (getattr(module, "__path__", None) or []))
+	for d in dirs:
+		for _ in range(4):  # mcp/controllers/x.py is three levels below the marker
+			if os.path.isfile(os.path.join(d, MARKER_FILE)):
+				return True
+			parent = os.path.dirname(d)
+			if parent == d:
+				break
+			d = parent
+	return False
+
+
+class ImportState:
+	"""A snapshot of ``sys.path``, ``sys.meta_path`` and the ``sys.modules``
+	entries under some top-level names, so a boot can undo itself."""
+
+	def __init__(self, roots):
+		self.roots = set(roots)
+		self.path = list(sys.path)
+		self.meta_path = list(sys.meta_path)
+		self.modules = {k: m for k, m in sys.modules.items() if _under(k, self.roots)}
+
+	def set_aside(self):
+		"""Remove every cached module under the roots (they stay in ``self.modules``)."""
+		for key in list(self.modules):
+			sys.modules.pop(key, None)
+
+	def restore_machinery(self):
+		sys.path[:] = self.path
+		sys.meta_path[:] = self.meta_path
+
+	def restore_all(self):
+		"""Undo a failed boot: machinery and every module under the roots."""
+		self.restore_machinery()
+		for key in [k for k in sys.modules if _under(k, self.roots)]:
+			del sys.modules[key]
+		sys.modules.update(self.modules)
+
+	def give_back_foreign(self):
+		"""After a successful boot: return names to modules that are not a
+		webserver's, unless a new module now holds that exact dotted name and the
+		name is not top-level (the new code needs its submodules by name; a bare
+		``utils`` or ``mcp`` goes back to its owner)."""
+		for key, module in self.modules.items():
+			if belongs_to_a_webserver(module):
+				continue
+			if key in sys.modules and "." in key:
+				continue
+			sys.modules[key] = module
 
 
 # --------------------------------------------------------------------------------
@@ -206,52 +302,32 @@ def _install_finder(finder):
 # --------------------------------------------------------------------------------
 
 
-def _forget_mcp_modules():
-	"""Drop half-imported ``mcp``/``utils``/``bootstrap_mcp`` modules so the next
-	import starts clean (and a failed embedded import cannot shadow a later one)."""
-	for name in list(sys.modules):
-		root = name.split(".", 1)[0]
-		if root in ("mcp", "utils", "bootstrap_mcp"):
-			del sys.modules[name]
-
-
 def boot(
 	candidates,
 	embedded_files=None,
 	embedded_manifest=None,
-	virtual_root=None,
+	embedded_root=None,
 	embedded_missing=None,
 ):
-	"""Load the modules from the first working source and import the controller.
+	"""Load the modules from the first working source and return the controller.
 
 	``embedded_missing`` is the reason there is no embedded copy (for the message).
-	Returns a dict describing the outcome (``ok``, ``source``, ``path``, ``message``).
-	Never raises: on failure it installs a stand-in controller that answers every
-	route with 503 and the reason, then returns ``ok: False``.
+	Returns ``{ok, source, path, message, controller}``. Never raises: on failure
+	``controller`` answers every route with 503 and the reason, and the process's
+	import state is exactly as it was before the call.
 	"""
 	modules_path, tried = find_disk_modules(candidates)
+	state = None
 	try:
 		if modules_path is not None:
+			files = read_folder(modules_path)
+			root = modules_path
 			source = {"kind": "disk", "path": modules_path}
-			for p in (modules_path, os.path.join(modules_path, "td_server")):
-				if p not in sys.path:
-					sys.path.append(p)
-			_install_finder(FolderModuleFinder(modules_path))
-			import bootstrap_mcp
-
-			bootstrap_mcp.setup(modules_path, source=source)
 		elif embedded_files:
+			files = embedded_files
+			root = embedded_root
 			built_from = (embedded_manifest or {}).get("built_from", "unknown")
-			source = {"kind": "embedded", "path": virtual_root, "built_from": built_from}
-			finder = EmbeddedModuleFinder(embedded_files, virtual_root)
-			_install_finder(finder)
-			import bootstrap_mcp
-
-			bootstrap_mcp.setup(
-				virtual_root,
-				schema_text=finder.read_text(SCHEMA_RELPATH),
-				source=source,
-			)
+			source = {"kind": "embedded", "path": embedded_root, "built_from": built_from}
 		else:
 			looked = "; ".join(tried) if tried else "no folder on disk was named"
 			raise ModuleNotFoundError(
@@ -261,10 +337,21 @@ def boot(
 				f"use a standalone .tox made by build_standalone_tox.py; then restart "
 				f"TouchDesigner."
 			)
-		# Import the controller here so a broken module is reported as a sentence
-		# on every route, not as TouchDesigner's 404.
-		import mcp.controllers.api_controller  # noqa: F401
+		names = module_names(files)
+		state = ImportState({n.split(".", 1)[0] for n in names})
+		state.set_aside()
+		finder = ModuleSourceFinder(files, root)
+		sys.meta_path.insert(0, finder)
+		bootstrap = importlib.import_module("bootstrap_mcp")
+		bootstrap.setup(root, schema_text=finder.read_text(SCHEMA_RELPATH), source=source)
+		# Import EVERYTHING now: some modules import others lazily at request
+		# time, and by then this loader is off sys.meta_path again.
+		for name in names:
+			importlib.import_module(name)
+		controller = sys.modules[CONTROLLER_MODULE].api_controller_openapi
 	except Exception as e:  # noqa: BLE001 — boot must always leave a responder
+		if state is not None:
+			state.restore_all()
 		if modules_path is not None:
 			where = f" from {modules_path}"
 		elif embedded_files:
@@ -275,11 +362,24 @@ def boot(
 			f"TD Builder webserver failed to load{where}: {e.__class__.__name__}: {e}"
 		)
 		_print_banner(message, traceback.format_exc())
-		install_failure_responder(message)
-		return {"ok": False, "source": None, "path": modules_path, "message": message}
+		return {
+			"ok": False,
+			"source": None,
+			"path": modules_path,
+			"message": message,
+			"controller": FailureController(message),
+		}
 
+	state.restore_machinery()
+	state.give_back_foreign()
 	print(f"[MCP] webserver modules loaded {_describe(source)}")
-	return {"ok": True, "source": source["kind"], "path": source["path"], "message": None}
+	return {
+		"ok": True,
+		"source": source["kind"],
+		"path": source["path"],
+		"message": None,
+		"controller": controller,
+	}
 
 
 def _describe(source):
@@ -317,25 +417,10 @@ class FailureController:
 		return response
 
 
-def install_failure_responder(message):
-	"""Make ``from mcp.controllers.api_controller import api_controller_openapi``
-	return a :class:`FailureController`, so the callbacks DAT answers every route."""
-	_forget_mcp_modules()
-	pkg = types.ModuleType("mcp")
-	pkg.__path__ = []
-	controllers = types.ModuleType("mcp.controllers")
-	controllers.__path__ = []
-	api = types.ModuleType("mcp.controllers.api_controller")
-	api.api_controller_openapi = FailureController(message)
-	pkg.controllers = controllers
-	controllers.api_controller = api
-	sys.modules["mcp"] = pkg
-	sys.modules["mcp.controllers"] = controllers
-	sys.modules["mcp.controllers.api_controller"] = api
-
-
 def setup():
-	"""TouchDesigner entry point, called by the callbacks DAT. Idempotent."""
+	"""TouchDesigner entry point, called by the callbacks DAT. Idempotent.
+
+	Returns the boot result; its ``controller`` serves this component's routes."""
 	global _boot_result
 	if _boot_result is not None:
 		return _boot_result
@@ -359,6 +444,6 @@ def setup():
 		if files is None:
 			files, manifest, missing = None, None, manifest  # read_embedded's reason
 	base = os.path.dirname(externaltox) if externaltox else (project_folder or os.getcwd())
-	virtual_root = os.path.join(base, "modules [embedded in .tox]")
-	_boot_result = boot(candidates, files, manifest, virtual_root, missing)
+	embedded_root = os.path.join(base, "modules [embedded in .tox]")
+	_boot_result = boot(candidates, files, manifest, embedded_root, missing)
 	return _boot_result

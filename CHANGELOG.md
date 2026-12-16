@@ -149,6 +149,10 @@
   re-render, keeps the parameter rows in the component's order, and refuses
   rather than drop text it cannot place. Track C's search check credits a
   recipe built around the intended operator, not only its overview chunk.
+- **A failed call to the offline server is marked as failed** (`isError: true`,
+  same text). Before, a failed build came back like any other answer. A crash now
+  says what broke in one sentence; its traceback goes to the server log only. A
+  design found invalid or a name without a match is still an ordinary result.
 - **The knowledge base keeps loading while the client is quiet** (Windows). The
   server's waiting read on standard input held the client's pipe, so the
   background load stopped at `import numpy` until the client sent its next

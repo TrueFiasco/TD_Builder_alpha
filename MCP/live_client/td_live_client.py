@@ -591,6 +591,8 @@ def _render_op_capture(result: dict) -> Sequence[Union[TextContent, ImageContent
                 caption += f" | bounds min={bounds.get('min')} max={bounds.get('max')}"
         if result.get("two_phase"):
             caption += f" | pulls={result.get('pulls')} sizes={result.get('pull_sizes')}"
+        if result.get("family") == "TOP":
+            caption += _top_capture_size_note(result)
         return [
             ImageContent(
                 type="image",
@@ -632,13 +634,17 @@ async def capture_op_viewer(arguments: dict) -> Sequence[Union[TextContent, Imag
     try:
         async with TDClient(read_timeout=60.0) as client:
             # Phase 1 — prime (or a full direct result for TOP/DAT/CHOP/SOP).
-            resp1 = await client.post("/api/feedback/capture/op", json={
+            prime = {
                 "operator_path": arguments["operator_path"],
-                "resolution": arguments.get("resolution", 512),
                 "format": arguments.get("format", "jpeg"),
                 "quality": arguments.get("quality", 0.85),
                 "phase": "prime",
-            })
+            }
+            # Sent only when asked for: with no size a TOP comes back at its own
+            # size and the op-viewer families at 512 (the server's defaults).
+            if arguments.get("resolution") is not None:
+                prime["resolution"] = arguments["resolution"]
+            resp1 = await client.post("/api/feedback/capture/op", json=prime)
 
             if resp1.status_code != 200:
                 return [TextContent(type="text", text=_status_message(resp1))]
@@ -1444,8 +1450,14 @@ TD_LIVE_TOOLS: List[Tool] = [
                 },
                 "resolution": {
                     "type": "integer",
-                    "default": 512,
-                    "description": "Output resolution in pixels"
+                    "minimum": 1,
+                    "description": (
+                        "Longest side in pixels. A TOP comes back at its own size "
+                        "unless a smaller size is asked for (aspect kept, never "
+                        "enlarged; the answer names the original size). Other "
+                        "operators render a square viewer of this size, 512 when "
+                        "omitted."
+                    )
                 },
                 "format": {
                     "type": "string",

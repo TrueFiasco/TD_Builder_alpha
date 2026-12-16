@@ -413,7 +413,7 @@ class CaptureService:
     def capture_op_viewer(
         self,
         operator_path: str,
-        resolution: int = 512,
+        resolution=None,
         format: str = "jpeg",
         quality: float = 0.85,
         prime_only: bool = False,
@@ -439,7 +439,11 @@ class CaptureService:
 
         Args:
             operator_path: Full path to any operator
-            resolution: Output resolution (width in pixels)
+            resolution: Longest side in pixels, or None / "original". A TOP is
+                captured at its own size unless a smaller size is asked for
+                (aspect kept, never enlarged, same scaler as capture_top_output);
+                the op-viewer families render a square of this size (512 when
+                none is given).
             format: Image format - "jpeg" or "png"
             quality: JPEG quality 0.1-1.0
             prime_only: op-viewer branch only — prime + return a handle (phase 1)
@@ -465,7 +469,7 @@ class CaptureService:
             log_message(f"Operator family: {family}, type: {op_type}", LogLevel.DEBUG)
 
             if family == 'TOP':
-                return self._capture_top_direct(target_op, format, quality)
+                return self._capture_top_direct(target_op, resolution, format, quality)
             elif family == 'DAT':
                 return self._capture_dat_data(target_op)
             elif family == 'CHOP':
@@ -475,6 +479,10 @@ class CaptureService:
                 # capable). SOPs render a real shaded, auto-framed image this way
                 # (proven live 2026-07-14: box/torus render fully) — the old
                 # text-only geometry info now rides along as a sidecar, like POPs.
+                try:
+                    resolution = _parse_capture_size(resolution) or 512
+                except ValueError as e:
+                    return {'success': False, 'error': str(e)}
                 if prime_only:
                     return self._prime_op_viewer(target_op, resolution, format)
                 # Legacy single-shot (kept for direct / no-phase HTTP callers). A POP
@@ -489,35 +497,23 @@ class CaptureService:
             log_message(f"Error in capture_op_viewer: {str(e)}", LogLevel.ERROR)
             return {'success': False, 'error': f"Exception in capture_op_viewer: {str(e)}"}
 
-    def _capture_top_direct(self, top_op, format: str, quality: float) -> Result:
-        """Capture a TOP directly using saveByteArray."""
-        try:
-            width, height = top_op.width, top_op.height
-            if width == 0 or height == 0:
-                return {'success': False, 'error': f"TOP has zero dimensions: {top_op.path}"}
+    def _capture_top_direct(self, top_op, resolution, format: str, quality: float) -> Result:
+        """Capture a TOP directly, at the size asked for.
 
-            top_op.cook(force=True)
-
-            if format.lower() == 'png':
-                file_ext, img_quality, mime_format = '.png', 1.0, 'png'
-            else:
-                file_ext, img_quality, mime_format = '.jpg', max(0.1, min(1.0, quality)), 'jpeg'
-
-            img_bytes = top_op.saveByteArray(file_ext, quality=img_quality)
-            if img_bytes is None or len(img_bytes) == 0:
-                return {'success': False, 'error': f"Failed to capture TOP: {top_op.path}"}
-
-            image_base64 = base64.b64encode(img_bytes).decode('utf-8')
-            return {
-                'success': True,
-                'data': {
-                    'type': 'image', 'image_base64': image_base64,
-                    'width': width, 'height': height, 'format': mime_format,
-                    'family': 'TOP', 'operator_path': top_op.path, 'bytes_raw': len(img_bytes)
-                }
-            }
-        except Exception as e:
-            return {'success': False, 'error': str(e)}
+        The same capture as ``capture_top_output`` (temporary Select TOP scaler,
+        longest side, aspect kept, never enlarged, removed on every path), with the
+        op-viewer answer's ``type`` and ``family`` added. No size means the TOP's
+        own size, as this branch always returned.
+        """
+        result = self.capture_top_output(
+            top_op.path,
+            resolution if resolution is not None else "original",
+            format,
+            quality,
+        )
+        if result.get('success') and isinstance(result.get('data'), dict):
+            result['data'].update({'type': 'image', 'family': 'TOP'})
+        return result
 
     def _capture_dat_data(self, dat_op) -> Result:
         """Capture a DAT's data - text content and table structure."""

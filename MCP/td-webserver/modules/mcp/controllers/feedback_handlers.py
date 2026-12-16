@@ -305,7 +305,8 @@ def captureOpViewer(**kwargs) -> Result:
     Request body:
         {
             "operator_path": "/project1/noise1",
-            "resolution": 512,           // optional: output resolution
+            "resolution": 512,           // optional: longest side in pixels or "original";
+                                         // absent = a TOP's own size, else 512
             "format": "jpeg",            // optional: "jpeg" or "png"
             "quality": 0.85              // optional: JPEG quality 0.1-1.0
         }
@@ -350,7 +351,13 @@ def captureOpViewer(**kwargs) -> Result:
         body = {}
 
     operator_path = body.get("operator_path") or body.get("operatorPath") or kwargs.get("operator_path") or kwargs.get("operatorPath")
-    resolution = int(body.get("resolution") or kwargs.get("resolution", 512))
+    # Passed through as sent; the service reads it. Absent = None: a TOP keeps its
+    # own size, the op-viewer families render at 512. Key presence, not
+    # truthiness, so a 0 is refused there rather than quietly becoming a default.
+    if "resolution" in body:
+        resolution = body["resolution"]
+    else:
+        resolution = kwargs.get("resolution")
     format = body.get("format") or kwargs.get("format", "jpeg")
     quality = float(body.get("quality") or kwargs.get("quality", 0.85))
     # W-B two-phase routing: phase="prime" (create+wire+prime, return handle),

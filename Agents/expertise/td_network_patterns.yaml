@@ -195,10 +195,16 @@ workflows:
     - operator: noiseTOP
       param: offset
       value: -1.0
+    # Design `uniforms`: an expression goes in `expr` (one per component), never as the value.
     uniforms:
-      uMousePos: "op('mouse_select')['tx'], op('mouse_select')['ty']"
-      uDeltaTime: "0.016 (constant, absTime.step unreliable)"
-      uTime: "absTime.seconds"
+    - name: uMousePos
+      value: [0, 0]
+      expr: ["op('mouse_select')['tx']", "op('mouse_select')['ty']"]
+    - name: uDeltaTime
+      value: 0.016  # a constant: absTime.step is unreliable here
+    - name: uTime
+      value: 0
+      expr: absTime.seconds
   patterns:
     python:
       count: 20

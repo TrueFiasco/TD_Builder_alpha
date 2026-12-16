@@ -16,6 +16,7 @@ import yaml
 import logging
 
 from .param_name_resolver import resolve_param_name, resolve_menu_value
+from .output_guard import OutputGuard
 
 logger = logging.getLogger(__name__)
 
@@ -185,6 +186,26 @@ def _import_manifest_module():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def _import_glsl_uniforms():
+    """Import engine core.glsl_uniforms -- the one rule set td_validate shares -- with the
+    same by-file fallback as _import_manifest_module (sys.path-minimal contexts)."""
+    try:
+        from core import glsl_uniforms as gu
+        if hasattr(gu, "check_uniforms"):
+            return gu
+    except Exception:
+        pass
+    import importlib.util
+    p = Path(__file__).resolve().parents[3] / "engine" / "core" / "glsl_uniforms.py"
+    spec = importlib.util.spec_from_file_location("td_builder_glsl_uniforms", str(p))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_GLSL_UNIFORMS = _import_glsl_uniforms()
 
 
 def _load_external_manifest(resolved_path: Path) -> dict:
@@ -885,11 +906,25 @@ class ToeBuilderBridge:
         # Each build entry point sets it from the design (.tox default True, .toe False).
         self.standalone = False
         self._linked_files = []        # relative paths a project build links (warning text)
+        # The built file's name ("<project>.toe"/".tox"): keys this build's entries in the
+        # output folder's record of what the builder wrote (output_guard.OutputGuard).
+        self._artifact = None
 
     def log(self, msg: str):
         if self.verbose:
             print(msg)
         logger.info(msg)
+
+    def _guard(self, artifact: str = None) -> OutputGuard:
+        """The output folder as this build sees it: replacing a file the builder did not
+        last write keeps a Backup/ copy first and says so in build_warnings."""
+        return OutputGuard(self.output_dir, artifact or self._artifact or "(unnamed)",
+                           self._warn, self.log)
+
+    def _warn(self, w: str):
+        """Record (and log) a loud non-fatal finding for the build-result `warnings`."""
+        self.build_warnings.append(w)
+        self.log(f"    WARNING: {w}")
 
     def _warn_palette_param_drop(self, component_name: str, op_name: str, dropped: dict):
         """A5 — record (and log) that parameter values on a palette reference are
@@ -922,6 +957,7 @@ class ToeBuilderBridge:
         # design asks for "standalone": true (text embedded, nothing linked).
         self.standalone = _truthy(network.get("standalone", False))
         self._linked_files = []
+        self._artifact = f"{project_name}.toe"
 
         # Setup directories
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -1417,6 +1453,8 @@ end
             # a green build produce wrong output.
             if params:
                 self._warn_palette_param_drop(palette_component, name, params)
+            if _GLSL_UNIFORMS.has_uniforms(op.get("uniforms")):
+                self._warn(_GLSL_UNIFORMS.no_effect_message(name, f"palette '{palette_component}'"))
             self._embed_palette_v2(palette_component, name, container_path, position)
             return
 
@@ -1475,14 +1513,23 @@ end
                 self.log(f"              Hint: Add \"{req_param}\": \"<source_operator_name>\" to parameters")
 
         # Check for GLSL TOP with uniforms - use special parm builder
-        glsl_uniforms = op.get("uniforms", [])
-        is_glsl_top = td_type in ("TOP:glsl", "TOP:glslmulti", "TOP:glslTOP")
         # BUG 4: a GLSL POP's `uniforms` must also become Vectors-page uniforms. Unlike the
         # GLSL TOP (which uses the _build_glsl_parm early-return path), a glslPOP keeps its
         # normal parm flow (outputattrs / Create-Attributes / computedat wiring) and we
         # append the uniform lines into it below. GLSL POP + GLSL Advanced POP carry the
-        # Vectors page.
-        is_glsl_pop = td_type in ("POP:glsl", "POP:glsladv")
+        # Vectors page. Which ops, and which `uniforms` shapes, are decided by the rule set
+        # td_validate shares (engine/core/glsl_uniforms.py): a malformed value fails the
+        # build with td_validate's message instead of being dropped or zeroed.
+        uniform_host = _GLSL_UNIFORMS.uniform_host(td_type)
+        is_glsl_top = uniform_host == "TOP"
+        is_glsl_pop = uniform_host == "POP"
+        glsl_uniforms = []
+        if uniform_host:
+            glsl_uniforms, problems = _GLSL_UNIFORMS.check_uniforms(op.get("uniforms"), name)
+            if problems:
+                raise ValueError(" ".join(problems))
+        elif _GLSL_UNIFORMS.has_uniforms(op.get("uniforms")):
+            self._warn(_GLSL_UNIFORMS.no_effect_message(name, td_type))
 
         # Live create() auto-docks an op's helper DATs (GLSL shader/info DATs, callback
         # script DATs, table DATs, ...); the offline builder must replicate it. Driven by
@@ -1626,7 +1673,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # host's docked-DAT links (e.g. pixeldat -> <op>_pixel) land in its .parm without
         # mutating the caller's design dict.
         if is_glsl_top and glsl_uniforms:
-            self._build_glsl_parm(op, full_path, docked_wiring)
+            self._build_glsl_parm(op, full_path, docked_wiring, glsl_uniforms)
             return  # Skip regular parm generation
 
         # Build .parm file content using ground truth validation. The per-param loop is
@@ -1742,13 +1789,14 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         if link["sync"]:
             parm_lines.append(_parm_line("syncfile", 0, "on"))
             parm_lines.append(_parm_line("loadonstart", 0, "on"))
-        fpath.parent.mkdir(parents=True, exist_ok=True)
+        # The design's text wins, but a file changed since the builder wrote it is kept
+        # as a Backup/ copy first (output_guard), and the build's warnings say where.
         if text is not None:
-            fpath.write_bytes(text.encode("utf-8"))
+            self._guard().write(rel, text.encode("utf-8"))
         elif fpath.exists():
             self.log(f"    {name}: keeping existing {rel} (design gives no text)")
         else:
-            fpath.write_bytes(b"")
+            self._guard().write(rel, b"")
         self._linked_files.append(rel)
         return script
 
@@ -1835,17 +1883,18 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 else:
                     rel = f"{spec['file_dir']}/{child}.{spec['file_ext']}"
                     fpath = self.output_dir / rel
-                    fpath.parent.mkdir(parents=True, exist_ok=True)
                     # Design-authored content is the source of truth. When the design carries
                     # none, an existing on-disk file is syncfile-authored work (a hand-edited
                     # shader/script from a prior build) -- preserve it, never re-stub it.
+                    # Replacing a file the builder did not last write keeps a Backup/ copy
+                    # first (output_guard) and the build's warnings say where.
                     if authored:
-                        fpath.write_text(authored, encoding="utf-8", newline="\n")
+                        self._guard().write(rel, authored.encode("utf-8"))
                     elif fpath.exists():
                         self.log(f"    [docking] {host_name}: keeping existing {fpath.name} "
                                  f"(design authors no {spec.get('role') or dat} content; not re-stubbing)")
                     else:
-                        fpath.write_text(spec.get("stub", ""), encoding="utf-8", newline="\n")
+                        self._guard().write(rel, spec.get("stub", "").encode("utf-8"))
                     # Relative path (ticket 17): TD resolves it against the open project's
                     # folder. _parm_line still quotes it if the name carries a space.
                     self._linked_files.append(rel)
@@ -1938,7 +1987,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self._write_file(f"{info_rel}.parm", parm_content)
         self.log(f"    [F6] Auto-added docked Info DAT '{host_name}_info' -> {host_name}")
 
-    def _build_glsl_parm(self, op: dict, full_path: str, docked_wiring: dict = None):
+    def _build_glsl_parm(self, op: dict, full_path: str, docked_wiring: dict,
+                         uniforms: list):
         """Build .parm file for GLSL TOP with uniforms.
 
         GLSL TOP uniforms use special format in .parm files (Bug #8 fix):
@@ -1966,16 +2016,9 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         params = dict(op.get("parameters", {}))
         if docked_wiring:
             params.update(docked_wiring)
-        # Accept the dict form {name: value} exactly like the GLSL POP path
-        # (_glsl_pop_uniform_lines): the loop below expects [{"name","value",...}] and
-        # crashed on a dict ('str' object has no attribute 'get').
-        uniforms = op.get("uniforms", [])
-        if isinstance(uniforms, dict):
-            uniforms = [{"name": k, "value": v} for k, v in uniforms.items()]
-        elif isinstance(uniforms, list):
-            uniforms = [u for u in uniforms if isinstance(u, dict)]
-        else:
-            uniforms = []
+        # `uniforms` arrives checked and normalised by glsl_uniforms.check_uniforms (both
+        # the dict and the list form; a malformed value already failed the build):
+        # [{"name", "values", "exprs", "type"}], one value/expression per component.
 
         self.log(f"    Building GLSL parm with {len(uniforms)} uniforms")
 
@@ -1999,33 +2042,14 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
 
         # Process uniforms array -> vec#name, vec#valuex/y/z/w format
         for idx, uni in enumerate(uniforms):
-            name = uni.get("name", f"uniform{idx}")
-            value = uni.get("value", 0)
-            expr = uni.get("expr") or uni.get("expression")
-
-            # Normalize value to 4-component list
-            if isinstance(value, (int, float)):
-                values = [value, 0, 0, 0]
-            elif isinstance(value, (list, tuple)):
-                values = list(value) + [0] * (4 - len(value))
-            else:
-                values = [0, 0, 0, 0]
-
             # Uniform name: vec{N}name
-            lines.append(_parm_line(f"vec{idx}name", 0, name))
+            lines.append(_parm_line(f"vec{idx}name", 0, uni["name"]))
 
             # Value components: vec{N}valuex, vec{N}valuey, vec{N}valuez, vec{N}valuew
+            # (all four written; components the uniform does not give are 0)
             for i, comp in enumerate(['x', 'y', 'z', 'w']):
-                v = values[i] if i < len(values) else 0
-
-                # Check for expression (single string applies to first component)
-                comp_expr = None
-                if isinstance(expr, str) and i == 0:
-                    comp_expr = expr
-                elif isinstance(expr, dict):
-                    comp_expr = expr.get(comp)
-                elif isinstance(expr, list) and i < len(expr):
-                    comp_expr = expr[i]
+                v = uni["values"][i] if i < len(uni["values"]) else 0
+                comp_expr = uni["exprs"][i] if i < len(uni["exprs"]) else None
 
                 if comp_expr:
                     # Mode 49 = Python expression (quoted -- a spaced expression
@@ -2041,45 +2065,27 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
     def _glsl_pop_uniform_lines(self, uniforms) -> list:
         """Build GLSL POP Vectors-page uniform .parm lines (BUG 4).
 
-        Accepts the dict form ``{name: value}`` (what the GAPS report passes) and the list
-        form ``[{"name","value"[, "type","expr"]}]``. Scalars and component lists are both
-        supported. Emits, per uniform N:
+        Takes the list glsl_uniforms.check_uniforms returns for the design's `uniforms`
+        (dict form ``{name: value}`` or list form ``[{"name","value"[, "type","expr"]}]``,
+        already checked). Emits, per uniform N:
             vec{N}name 0 <name>
             vec{N}type 0 <float|vec2|vec3|vec4>     # inferred from #components unless given
             vec{N}value{x,y,z,w} <mode> <value> [expr]
         `vec{N}type` is required on a GLSL POP to declare the uniform (the GLSL TOP path in
         _build_glsl_parm omits it). Returns the lines (no leading/trailing `?`)."""
-        if isinstance(uniforms, dict):
-            items = [{"name": k, "value": v} for k, v in uniforms.items()]
-        elif isinstance(uniforms, list):
-            items = [u for u in uniforms if isinstance(u, dict)]
-        else:
-            return []
-
         type_by_n = {1: "float", 2: "vec2", 3: "vec3", 4: "vec4"}
         suffixes = ["x", "y", "z", "w"]
         lines = []
-        for idx, uni in enumerate(items):
-            name = uni.get("name", f"uniform{idx}")
-            value = uni.get("value", 0)
-            expr = uni.get("expr") or uni.get("expression")
+        for idx, uni in enumerate(uniforms):
+            comps = uni["values"]
+            utype = uni["type"] or type_by_n[len(comps)]
 
-            comps = list(value) if isinstance(value, (list, tuple)) else [value]
-            comps = comps[:4] if comps else [0]
-            utype = uni.get("type") or type_by_n.get(len(comps), "float")
-
-            lines.append(_parm_line(f"vec{idx}name", 0, name))
+            lines.append(_parm_line(f"vec{idx}name", 0, uni["name"]))
             lines.append(_parm_line(f"vec{idx}type", 0, utype))
             for i, comp in enumerate(comps):
-                # Per-component expression: a single string applies to x; a list/dict maps
-                # by index/component (mode 49 = Python expression, else mode 0 = constant).
-                comp_expr = None
-                if isinstance(expr, str) and i == 0:
-                    comp_expr = expr
-                elif isinstance(expr, (list, tuple)) and i < len(expr):
-                    comp_expr = expr[i]
-                elif isinstance(expr, dict):
-                    comp_expr = expr.get(suffixes[i])
+                # Per-component expression (mode 49 = Python expression, else mode 0 =
+                # constant); check_uniforms already mapped str/list/dict `expr` by component.
+                comp_expr = uni["exprs"][i]
                 if comp_expr:
                     lines.append(_parm_line(f"vec{idx}value{suffixes[i]}", 49, comp, comp_expr))
                 else:
@@ -3373,14 +3379,28 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self.log("\n[5/5] Collapsing to TOE...")
 
         toe_path = self.output_dir / f"{project_name}.toe"
-        if toe_path.exists():
-            toe_path.unlink()
 
+        # Resolve the tool BEFORE touching the previous .toe: no TouchDesigner, no change.
         toecollapse = resolve_td_tool("toecollapse")
         if toecollapse is None:
             self.log(f"[ERROR] {td_tool_missing_error('toecollapse')}")
             return None
 
+        # The previous .toe is set aside (kept under Backup/ if it was opened and saved
+        # since the builder wrote it) and put back if the collapse does not produce one.
+        guard = self._guard(toe_path.name)
+        token = guard.set_aside(toe_path.name)
+        made = None
+        try:
+            made = self._run_toecollapse(toecollapse, project_name, toe_path)
+        finally:
+            if made:
+                guard.settle(token, toe_path.name)
+            else:
+                guard.restore(token)
+        return made
+
+    def _run_toecollapse(self, toecollapse, project_name: str, toe_path: Path) -> Optional[Path]:
         # Pass the .toc file path, not the .dir directory
         toc_path = self.output_dir / f"{project_name}.toe.toc"
         result = subprocess.run(

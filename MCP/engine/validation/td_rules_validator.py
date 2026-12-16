@@ -10,6 +10,7 @@ sys.path.insert(0, str(PathLib(__file__).parent.parent))
 from typing import List, Dict, Any, Tuple
 from core.models import ValidationError, StageReport, TDNetwork, OperatorFamily
 from core.operator_registry import OperatorRegistry
+from core.glsl_uniforms import design_uniform_findings
 
 
 class TDRulesValidator:
@@ -79,6 +80,22 @@ class TDRulesValidator:
             op_errors, op_warnings = self._validate_operator_rules(operator, idx)
             errors.extend(op_errors)
             warnings.extend(op_warnings)
+
+        # GLSL `uniforms`: the builder refuses a malformed value with these same messages
+        # (core/glsl_uniforms.py decides for both), and ignores `uniforms` on other ops.
+        if isinstance(network_json, TDNetwork):
+            findings = getattr(network_json, "uniform_findings", None) or []
+        else:
+            findings = design_uniform_findings(network_json)
+        for severity, message in findings:
+            (errors if severity == "error" else warnings).append(ValidationError(
+                code="GLSL_UNIFORMS_INVALID" if severity == "error" else "GLSL_UNIFORMS_NO_EFFECT",
+                stage="td_rules",
+                severity=severity,
+                message=message,
+                location="uniforms",
+                suggestion=None,
+            ))
 
         status = "PASS" if len(errors) == 0 else "FAIL"
 

@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 
-IDLE_CPU = 0.10   # cooking off measured 0.00-0.03; the lightest healthy project 0.27
+IDLE_CPU = 0.10   # cooking off measured 0.00-0.05; the lightest healthy TouchDesigner 0.16 (Perform mode)
 BUSY_CPU = 0.90   # a busy script pins one core (1.00)
 SAMPLE_S = 1.0    # the processor-use sample
 NOOP_S = 1.0      # the no-op window message's limit

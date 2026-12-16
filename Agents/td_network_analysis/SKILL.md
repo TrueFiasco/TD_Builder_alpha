@@ -71,7 +71,7 @@ This skill enables AI agents to analyze, understand, and explain TouchDesigner n
 **POP (Point Operators)** - GPU-based 3D point data, including particle systems
 - Data: Point/vertex/primitive attributes (position, velocity, life, color) on the GPU
 - Generators: Point Generator, Particle, Grid, Line, SOP to POP, File In
-- Forces: Force, Force Radial, Field
+- Forces: Force Radial, Field
 - Modifiers: Limit, Delete, Noise, Math, Feedback
 
 ### Network Structure (what `expand_toe_file` parses for you)

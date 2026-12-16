@@ -1,0 +1,107 @@
+# Retrieval-PR — path-filtered, ADVISORY pre-merge run of the retrieval suites
+# (see docs/CI.md, "retrieval-pr"). Owner ruling 2026-07-18 (gate policy):
+# PATH-FILTERED, ADVISORY-FIRST.
+#
+# Why a separate workflow and not a step: a step in an existing job can be
+# suppressed by an earlier red step (kb-full's Lane R silently never ran for
+# 11 days that way). A job of its own cannot. And it must not join engine-kb:
+# that job's light-deps install is the import-hygiene canary ("builders must
+# never need the ML stack"), while these suites need the full .[dev] stack.
+#
+# Why a separate FILE: GitHub's `paths:` filter applies to a whole workflow.
+# Putting it on ci.yml would filter the three fast lanes too.
+#
+# What it runs: tests/retrieval_user (floor 12) + the KF1 chroma guard
+# (floor 6), the same two suites and floors as kb-full. Retrieval eval
+# (~80 min) and acceptance stay nightly-only.
+#
+# PROMOTION (runs-based, not calendar-based): most PRs skip this workflow, and
+# skipped is not green. After it has RUN and PASSED on two PRs that actually
+# matched the path filter, delete the one line `continue-on-error: true` below.
+# Do NOT add it to branch protection's required checks while the filter is
+# workflow-level: a PR that skips it never reports the check, so a required
+# check would wait forever.
+name: Retrieval-PR
+
+on:
+  pull_request:
+    branches: [main]
+    # The retrieval / KB surface. W7's 40-defect cluster touched
+    # MCP/server_core, so it would have matched.
+    paths:
+      - "MCP/server_core/**"          # search stack, KB integrity, server
+      - "MCP/server.py"
+      - "paths.py"                    # KB path seam
+      - "kb_build/**"                 # user_components (imported by retrieval_user)
+      - "KB/**"                       # tracked KB registry files
+      - "scripts/fetch_vector_db.py"  # KB fetch + vector_db health probe
+      - "scripts/vector_db_release.json"
+      - "tests/retrieval_user/**"
+      - "tests/engine/test_chroma_guard.py"
+      - "tests/fixtures/user_components/**"
+      - "tests/conftest.py"           # the `probe` fixture
+      - "tests/measure/_server.py"
+      - "tests/measure/probe.py"
+      - "pyproject.toml"
+      - ".github/workflows/retrieval-pr.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: retrieval-pr-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  retrieval-pr:
+    name: retrieval-pr (advisory, full deps + cached KB)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    continue-on-error: true   # ADVISORY at bring-up; see PROMOTION above
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install full deps (pyproject + dev extra)
+        run: pip install ".[dev]"
+      # Same key and fetched-artifacts-only path list as ci.yml / kb-full.yml
+      # (never the whole KB/ dir: tracked KB files must come from the checkout).
+      - name: Restore KB (release asset, keyed by the pinned sha256)
+        uses: actions/cache@v4
+        with:
+          key: kb-v1-${{ hashFiles('scripts/vector_db_release.json') }}
+          path: |
+            KB/operators.json
+            KB/knowledge_graph_enhanced.gpickle
+            KB/vector_db
+            KB/lexical_index
+            KB/models
+            KB/sources.lock.json
+            KB/docked_contents.json
+      - name: Fetch KB on cache miss (sha256-verified before extract)
+        run: python scripts/fetch_vector_db.py
+      - name: HuggingFace model cache
+        uses: actions/cache@v4
+        with:
+          key: hf-minilm-v1
+          path: ~/.cache/huggingface
+
+      - name: KF1 chroma guard (floor 6)
+        shell: bash
+        run: |
+          python -m pytest tests/engine/test_chroma_guard.py -q | tee chroma_guard.log
+          passed=$(grep -Eo '[0-9]+ passed' chroma_guard.log | grep -Eo '[0-9]+' | head -1)
+          echo "chroma guard passed: ${passed:-0} (floor 6)"
+          test "${passed:-0}" -ge 6
+
+      - name: Retrieval user-store suite (floor 12; t1b self-skips without TD)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          python -m pytest tests/retrieval_user -q | tee retrieval_user.log
+          passed=$(grep -Eo '[0-9]+ passed' retrieval_user.log | grep -Eo '[0-9]+' | head -1)
+          echo "retrieval_user passed: ${passed:-0} (floor 12 = 13 tests minus t1b's TD-binary skip on hosted runners)"
+          test "${passed:-0}" -ge 12

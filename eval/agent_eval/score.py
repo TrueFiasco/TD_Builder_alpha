@@ -81,6 +81,12 @@ OFFLINE_TOOLS = KB_LOOKUP_TOOLS + (
 
 TRACE_ALIASES = {"kb_lookup_any": KB_LOOKUP_TOOLS}
 
+# Built-in Claude Code tools a scenario may opt in to with `builtin_tools`,
+# SCOPED TO ITS RUN DIR (ticket 26 / the s17 v3 file-first ruling: the agent
+# edits shader FILES and uses TD only to check). Nothing else can be opted in:
+# Bash/Grep/Glob would reopen the KB-off-disk route the Lane-M denylist closes.
+RUN_DIR_SCOPABLE_BUILTINS = ("Read", "Write", "Edit")
+
 
 # ---------------------------------------------------------------------------
 # Normalized run — the lane-independent shape both lanes score against
@@ -92,6 +98,7 @@ class ToolCall:
     ok: bool                  # envelope-level success (see _envelope_ok)
     result_text: str = ""
     live: bool = False        # True when the call went to td-builder-live
+    builtin: bool = False     # True for a built-in Claude Code tool (name unprefixed)
 
     @property
     def result_json(self):
@@ -109,6 +116,7 @@ class NormalizedRun:
     connection_evidence: str | None = None    # "init_event"|"tool_result"|"in_process"|None
     live_connection_evidence: str | None = None  # same vocabulary, td-builder-live server
     unexpected_tools: list = field(default_factory=list)  # non-td-builder tool_use names
+    builtin_calls: list = field(default_factory=list)     # [ToolCall] for those same tool_uses
     runner_error: str | None = None           # timeout / spawn / spend_cap / truncated...
     num_turns: int | None = None
     cost_usd: float | None = None
@@ -186,6 +194,10 @@ def parse_stream_json(lines) -> NormalizedRun:
                         calls_by_id[part.get("id") or ""] = tc
                     else:
                         run.unexpected_tools.append(full)
+                        tc = ToolCall(name=full, args=part.get("input") or {}, ok=True,
+                                      builtin=True)
+                        run.builtin_calls.append(tc)
+                        calls_by_id[part.get("id") or ""] = tc
         elif etype == "user":
             msg = ev.get("message") or {}
             content = msg.get("content")
@@ -218,7 +230,9 @@ def parse_stream_json(lines) -> NormalizedRun:
                 # connected server that returns only errors as a harness ERROR
                 # instead of the real model FAIL it is. Evidence is per-server:
                 # a live-prefixed result vouches for td-builder-live only.
-                if tc.live:
+                if tc.builtin:
+                    pass        # a built-in's result proves nothing about our servers
+                elif tc.live:
                     if run.live_connection_evidence is None:
                         run.live_connection_evidence = "tool_result"
                 elif run.connection_evidence is None:
@@ -584,12 +598,31 @@ def score_scenario(scenario: dict, run: NormalizedRun, work_dir: Path,
         return res
 
     # Harness-config leak: a built-in tool executing despite --disallowedTools
-    # is a runner fault, not a model capability fact.
+    # is a runner fault, not a model capability fact. A scenario's opted-in
+    # `builtin_tools` are tolerated ONLY while their path stays inside the run
+    # dir -- checked here whatever the CLI enforced, so a Read of the KB off
+    # disk is still an ERROR.
     tolerated = set(scenario.get("_tolerated_builtin_tools") or ())
-    leaked = [t for t in run.unexpected_tools if t not in tolerated]
-    if leaked:
+    scoped = set(scenario.get("builtin_tools") or ())
+    leaked, escaped = [], []
+    for tc in run.builtin_calls:
+        if tc.name in tolerated:
+            continue
+        if tc.name in scoped:
+            target = tc.args.get("file_path")
+            if target and _inside(Path(str(target)), work_dir):
+                continue
+            escaped.append(f"{tc.name}({target!r})")
+            continue
+        leaked.append(tc.name)
+    if leaked or escaped:
         res.verdict = "ERROR"
-        res.error = f"non-td-builder tool_use leaked through config: {sorted(set(leaked))}"
+        parts = []
+        if leaked:
+            parts.append(f"non-td-builder tool_use leaked through config: {sorted(set(leaked))}")
+        if escaped:
+            parts.append(f"opted-in built-in used outside the run dir: {escaped}")
+        res.error = "; ".join(parts)
         return res
 
     expect = scenario.get("expect") or {}
@@ -613,6 +646,19 @@ def score_scenario(scenario: dict, run: NormalizedRun, work_dir: Path,
     if res.failures:
         res.verdict = "FAIL"
     return res
+
+
+def _inside(p: Path, run_dir: Path) -> bool:
+    """`p` (relative paths resolve against `run_dir`) is the run dir or under it.
+    is_relative_to, not a string prefix: a sibling 'work_evil' is NOT inside
+    'work'. Windows-case-insensitive via casefold."""
+    try:
+        rd = run_dir.resolve()
+        rp = (p if p.is_absolute() else rd / p).resolve()
+        return rp == rd or Path(rp.as_posix().casefold()).is_relative_to(
+            Path(rd.as_posix().casefold()))
+    except (ValueError, OSError):
+        return False
 
 
 def _fail(res: ScoreResult, assertion: str, detail: str):
@@ -656,6 +702,32 @@ def _score_trace(items, run: NormalizedRun, res: ScoreResult):
                          for tc in hits):
                 _fail(res, f"trace.tool_result_re[{spec['tool']}:{pat}]",
                       f"no match in {len(hits)} result(s)")
+        elif "tool_args_re" in item:
+            # >= min_count (default 1) SUCCESSFUL calls to `tool` whose argument
+            # `arg` (or, with no `arg`, any string argument value) matches `re`.
+            # Covers td-builder calls AND opted-in built-ins: a successful
+            # Write/Edit on the shader file is the harness's own on-disk witness.
+            # Values are matched one by one, never as serialised JSON, so the
+            # result cannot depend on separators.
+            spec = item["tool_args_re"]
+            names = set(_names_for(spec["tool"]))
+            pat, key = spec["re"], spec.get("arg")
+            need = int(spec.get("min_count", 1))
+            tag = f"trace.tool_args_re[{spec['tool']}:{key or '*'}:{pat}]"
+            calls = [tc for tc in run.tool_calls + run.builtin_calls if tc.name in names]
+            if not calls:
+                _fail(res, tag, "tool never called")
+                continue
+            def _values(tc):
+                if key is not None:
+                    return [tc.args.get(key)]
+                return list(tc.args.values())
+            hits = sum(1 for tc in calls if tc.ok and any(
+                isinstance(v, str) and re.search(pat, v, re.MULTILINE)
+                for v in _values(tc)))
+            if hits < need:
+                _fail(res, tag, f"{hits} of {need} successful matching call(s) "
+                                f"({len(calls)} call(s) to the tool)")
         else:
             _fail(res, f"trace.unknown[{sorted(item)}]", "unknown trace assertion key")
 
@@ -980,6 +1052,11 @@ def load_scenario(path: Path) -> dict:
     # never SKIP, so it would drag the heavy live-server import — and a
     # guaranteed ERROR — into the light-deps CI lanes. Refuse at LOAD time
     # rather than let it surface as a mystery ERROR mid-sweep.
+    bad = sorted(set(sc.get("builtin_tools") or ()) - set(RUN_DIR_SCOPABLE_BUILTINS))
+    if bad:
+        raise ValueError(
+            f"scenario {Path(path).name}: builtin_tools may only opt in "
+            f"{list(RUN_DIR_SCOPABLE_BUILTINS)} (run-dir scoped), not {bad}")
     if (sc.get("expect") or {}).get("live") and sc.get("surface") != "live":
         raise ValueError(
             f"scenario {Path(path).name}: expect.live needs surface:'live' "

@@ -48,6 +48,23 @@
   (`NON_NEGOTIABLES.md`, delivered as the server instructions) now allows a
   live read while the KB is still loading or has no answer (working ruling,
   ticket 16); the live payload is 1,983 of 2,000 bytes.
+- **KB lookups fit the answer budget and say each thing once** (TE1, TE3, TE5,
+  AM11). `find_operator_examples` (up to 47 KB), `find_parameter_usage` (up to
+  97 KB) and `query_graph` (up to 42 KB) now answer in parts when over the 24 KB
+  answer budget: whole entries only (every example keeps its operators' names,
+  types and parameter values), a `_part` block with `part k of N`, the exact
+  call for the next part and, in part 1, an index of what each part holds; a
+  new `part` argument fetches the others. Under budget an answer is unchanged.
+  `find_parameter_usage` returns each example body once; later hits in the same
+  example carry its `example_id` and `_body_in_earlier_hit` (97 KB -> 62 KB in
+  total for the worst case). `get_operator_info` drops `wiki_description` when it
+  is the same text as `summary` (662 of 663 operators). `hybrid_search` reports
+  `user_store_active: false` with a `user_store_error` when this search could not
+  query the user component store, instead of claiming it active. The
+  `kb_warming` answers no longer forbid a live read: they say to retry after
+  the given seconds, that exact lookups answer before semantic search, and that
+  a live read of the operator is allowed while the KB is still loading (owner
+  ruling, ticket 16).
 - **Offline builds no longer tie shaders to the build machine** (build-review
   ticket 17). Every docked shader/script DAT was linked to an absolute path on
   the machine that ran the build. A `.tox` is now standalone by default: shader
@@ -110,6 +127,42 @@
   to print less or write the output to a file and read the part needed. The cut
   is in the live client, so it works with every webserver version; answers
   under the budget are unchanged.
+- **Teaching files no longer name operators that do not exist.** The agent
+  expertise files and the network-analysis skill listed operators that are not
+  creatable in TouchDesigner (a "Force" POP, `glslcreate`, `linethick`,
+  `scaleTOP`, retired and misparsed wiki names). Checked against the live census
+  (`eval/ground_truth/td_census.json`): `td_operators_v2.yaml`'s
+  `operator_index` is now generated from the census (it had 57 phantom entries
+  and lacked 39 real operators), 17 phantom entries are gone from
+  `td_operators.yaml`, and the skill, `td_file_formats.yaml` and
+  `cg_concepts.yaml` are corrected. New tests derive "real" from the census, so
+  a new phantom in any of these files fails the build.
+- **Retrieval suites run before merge on PRs that touch the retrieval/KB
+  surface.** `tests/retrieval_user` and the KF1 chroma guard ran only in the
+  nightly kb-full lane, so a regression there merged green and showed up up to
+  a day later. New workflow `.github/workflows/retrieval-pr.yml`: path-filtered,
+  full deps + cached KB, same floors as kb-full (12 / 6). Advisory at bring-up;
+  docs/CI.md gives the one-line promotion after two passing runs on PRs that
+  matched the filter.
+- **The KB build refuses stale ground truth before it deletes anything, and a
+  failed graph rebuild fails the build.** `kb_build/build_kb.py` reads its
+  ground truth from the main tree; with the main tree checked out on an old
+  branch it would rebuild from the old 685-entry wiki scrape and re-create
+  phantom operator tokens, with every gate green. It now stops first, changing
+  nothing, when `td_census.json` is missing or the `operator_types.json` it
+  would read does not name exactly the census's operators. A failed graph
+  rebuild used to copy the old shipped graph file into the output and report
+  success; it now stops the build with the error.
+- **Agent eval: a scenario can let the agent edit files in its own run
+  folder, and the scorer can check what a tool was called with.** Every file
+  tool is blocked in model runs, so the GLSL file-sync scenario had to tell the
+  agent to rewrite the shader through a Python script and could only check that
+  some script ran. A scenario may now list `builtin_tools` (Read, Write, Edit
+  only): the runner allows them only under the run folder and still denies
+  reading the KB, and the scorer books any such call outside the run folder as
+  an error, whatever the CLI allowed. The new trace check `tool_args_re` counts
+  successful calls whose arguments match, so a successful Write/Edit on the
+  shader file counts as the on-disk evidence. No scenario uses either yet.
 - **`get_parameter_detail` offers the nearest real names when a parameter is not
   found** (build-review ticket 19). A wrong name, even a one-letter typo, used to
   get only `Parameter 'X' not found on operator 'Y'`. The answer still starts with

@@ -142,3 +142,58 @@ def test_get_expert_prompt_default_fits_and_names_the_next_part(probe):
     assert r.ok, r.text[:200]
     assert _size(r.text) < BUDGET
     assert "part=2" in r.text.split("\n", 1)[0]
+
+
+# --------------------------------------------------------------------------
+# find_operator_examples / find_parameter_usage / query_graph (TE1, TE3)
+# --------------------------------------------------------------------------
+
+# The heaviest default answers on the current KB (41-97 KB before parts).
+HEAVY_LOOKUPS = [
+    ("find_operator_examples", {"operator": "Script"}),
+    ("find_operator_examples", {"operator": "renderTOP"}),
+    ("find_parameter_usage", {"operator_type": "COMP:light", "parameter_name": "tz"}),
+    ("find_parameter_usage", {"operator_type": "TOP:render", "parameter_name": "resolutionw"}),
+    ("query_graph", {"command": "family", "family": "CHOP"}),
+    ("query_graph", {"command": "params", "operator": "timerCHOP"}),
+]
+
+
+@pytest.mark.parametrize("tool,args", HEAVY_LOOKUPS)
+def test_heavy_lookup_comes_in_parts_that_fit(probe, tool, args):
+    first = probe.call(tool, args)
+    assert first.ok, first.text[:300]
+    assert _size(first.text) < BUDGET, _size(first.text)
+    meta = first.json()["_part"]
+    assert meta["of"] >= 2 and "part=2" in meta["next"]
+    entries = 0
+    for k in range(1, meta["of"] + 1):
+        r = first if k == 1 else probe.call(tool, {**args, "part": k})
+        assert r.ok and _size(r.text) < BUDGET, (k, _size(r.text))
+        results = r.json()["results"]
+        if isinstance(results, dict) and "results_by_family" in results:
+            results = [e for exs in results["results_by_family"].values() for e in exs]
+        entries += len(results)
+        for e in results if isinstance(results, list) else []:
+            ex = e.get("example", e)
+            for op in ex.get("operators", []):  # whole examples: name, type, values
+                assert {"name", "type"} <= set(op), op
+    assert entries == sum(len(v) for v in meta["index"].values())
+
+
+def test_parameter_usage_returns_each_example_body_once(probe):
+    r = probe.call("find_parameter_usage",
+                   {"operator_type": "COMP:light", "parameter_name": "tz", "part": 1})
+    seen = set()
+    meta = r.json()["_part"]
+    for k in range(1, meta["of"] + 1):
+        page = r if k == 1 else probe.call(
+            "find_parameter_usage",
+            {"operator_type": "COMP:light", "parameter_name": "tz", "part": k})
+        for hit in page.json()["results"]:
+            ex = hit["example"]
+            if "operators" in ex:
+                assert ex["example_id"] not in seen, ex["example_id"]
+                seen.add(ex["example_id"])
+            else:
+                assert ex["_body_in_earlier_hit"] and ex["example_id"] in seen

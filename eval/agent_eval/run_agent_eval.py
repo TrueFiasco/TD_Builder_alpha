@@ -315,6 +315,48 @@ def allowed_tools(live: bool) -> list:
     return names
 
 
+def rule_path(path: Path) -> str:
+    """Absolute path in Claude Code permission-rule form: `//` + POSIX path,
+    with a Windows drive as `/c/...` (C:\\x -> //c/x). The CLI splits tool lists
+    on commas AND spaces, so a path holding either cannot be a rule: refuse."""
+    posix = Path(path).as_posix()
+    m = re.match(r"^([A-Za-z]):/(.*)$", posix)
+    out = f"//{m.group(1).lower()}/{m.group(2)}" if m else "//" + posix.lstrip("/")
+    if re.search(r"[\s,]", out):
+        raise ValueError(f"cannot express {posix!r} as a CLI permission rule "
+                         f"(whitespace or comma)")
+    return out
+
+
+def kb_deny_roots() -> list[Path]:
+    """KB directories an opted-in Read must never reach: this checkout's and,
+    from a worktree, the main tree's."""
+    roots = [kb_root()]
+    mt = main_tree()
+    if mt is not None and (mt / "KB") not in roots:
+        roots.append(mt / "KB")
+    return roots
+
+
+def builtin_tool_flags(scenario: dict, deny_roots) -> tuple[list, list]:
+    """(extra --allowedTools rules, --disallowedTools list) for the built-ins.
+
+    Default: nothing allowed, the whole Lane-M denylist. A scenario listing
+    `builtin_tools` (Read/Write/Edit only -- load_scenario enforces it) gets
+    those tools released from the denylist and allowed ONLY as `Tool(./**)`,
+    i.e. under the CLI's cwd, which is the run dir; Read of each KB root is
+    denied explicitly on top. score.py re-checks every such call's path
+    against the run dir, so this is the first line, not the only one."""
+    opted = [t for t in (scenario.get("builtin_tools") or ())]
+    if not opted:
+        return [], list(DISALLOWED_BUILTINS)
+    allowed = [f"{t}(./**)" for t in opted]
+    disallowed = [t for t in DISALLOWED_BUILTINS if t not in opted]
+    if "Read" in opted:
+        disallowed += [f"Read({rule_path(r)}/**)" for r in deny_roots]
+    return allowed, disallowed
+
+
 def run_model_once(scenario: dict, trial_dir: Path, cfg: dict, model_id: str,
                    guided: bool, tvars: dict) -> tuple[NormalizedRun, Path]:
     work = trial_dir / "work"
@@ -362,8 +404,9 @@ def run_model_once(scenario: dict, trial_dir: Path, cfg: dict, model_id: str,
     cfg_path = trial_dir / "mcp.eval.json"
     cfg_path.write_text(mcp_cfg, encoding="utf-8")
 
-    allowed = ",".join(allowed_tools(live))
-    disallowed = ",".join(DISALLOWED_BUILTINS)
+    extra_allowed, denied = builtin_tool_flags(scenario, kb_deny_roots())
+    allowed = ",".join(allowed_tools(live) + extra_allowed)
+    disallowed = ",".join(denied)
     cmd = [_cli_exe(cfg), "-p", "--model", model_id,
            "--output-format", "stream-json", "--verbose",
            "--mcp-config", str(cfg_path), "--strict-mcp-config",

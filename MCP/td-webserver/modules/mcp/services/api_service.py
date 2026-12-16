@@ -6,6 +6,7 @@ Provides API functionality related to TouchDesigner
 import ast
 import contextlib
 import datetime
+import enum
 import hashlib
 import importlib
 import inspect
@@ -252,7 +253,7 @@ class IApiService(Protocol):
 
 	def get_td_info(self) -> Result: ...
 	def get_td_python_classes(self, mode: str = "full") -> Result: ...
-	def get_td_python_class_details(self, class_name: str) -> Result: ...
+	def get_td_python_class_details(self, class_name: str, mode: str = "own") -> Result: ...
 	def get_module_help(self, module_name: str, mode: str = "summary") -> Result: ...
 	def get_node_detail(self, node_path: str) -> Result: ...
 	def get_node_errors(self, node_path: str, recurse: bool = True) -> Result: ...
@@ -292,6 +293,42 @@ class _NoContextSentinel:
 
 	def __repr__(self):
 		return f"<unavailable: {self._name}>"
+
+
+_PLAIN_VALUE_TYPES = (str, int, float, bool, type(None))
+_PLAIN_STRING_MAX = 200
+
+
+def _plain_value(member):
+	"""(True, value) when ``member`` is a plain class value worth showing as-is.
+
+	A str/int/float/bool/None, or a tuple of those (as a list). A long string is
+	cut at about 200 characters. Anything else gives (False, None).
+	"""
+	if isinstance(member, _PLAIN_VALUE_TYPES):
+		if isinstance(member, str) and len(member) > _PLAIN_STRING_MAX:
+			return True, member[:_PLAIN_STRING_MAX] + "..."
+		return True, member
+	if isinstance(member, tuple) and all(isinstance(v, _PLAIN_VALUE_TYPES) for v in member):
+		return True, list(member)
+	return False, None
+
+
+def _own_description(member) -> str:
+	"""The member's own docstring, never only the docstring of its type.
+
+	inspect.getdoc falls back to the type's docstring, so a plain value would carry
+	Python's help text for str/int/bool. Properties and method descriptors carry
+	their own and keep it.
+	"""
+	doc = inspect.getdoc(member) or ""
+	if doc and not inspect.isclass(member):
+		try:
+			if doc == (inspect.getdoc(type(member)) or ""):
+				return ""
+		except Exception:
+			pass
+	return doc
 
 
 def _tdutils_definition_names() -> dict:
@@ -904,35 +941,88 @@ class TouchDesignerApiService(IApiService):
 			classes.append({"name": name, "description": description})
 		return success_result({"mode": "full", "classes": classes})
 
-	def get_td_python_class_details(self, class_name: str) -> Result:
-		"""Get detailed information about a specific Python class or module"""
+	def get_td_python_class_details(self, class_name: str, mode: str = "own") -> Result:
+		"""Get detailed information about a specific Python class or module.
+
+		``mode`` (follows ``get_td_python_classes``'s summary/names/full):
+		  "own" (default): the members the class defines itself, with
+		    descriptions, plus ``inherits`` (its MRO, nearest first) and a line
+		    saying how to get the rest. One operator class can inherit another
+		    operator's class (pointfileinTOP -> moviefileinTOP -> TOP -> OP), so
+		    the chain is the real MRO, never a fixed depth.
+		  "chain": every member, names only, grouped under the class that
+		    defines it (an override is listed under the most derived definer).
+		  "full": every member with its description, inherited ones included
+		    (the old answer; about 80 KB for containerCOMP).
+		A module or other non-class object has no chain: all its members are
+		its own.
+		"""
+		mode = (mode or "own").strip().lower()
+		if mode not in ("own", "chain", "full"):
+			return error_result(
+				f"Invalid mode {mode!r}; use 'own' (default: the class's own members "
+				"and its chain), 'chain' (every member by defining class, names "
+				"only) or 'full' (every member with its description)."
+			)
 
 		obj = None
 		if hasattr(td, class_name):
 			obj = getattr(td, class_name)
 			log_message(f"Found {class_name} in td module", LogLevel.DEBUG)
 		else:
-			log_message(f"Class not found: {class_name}", LogLevel.WARNING)
-			return error_result(f"Class or module not found: {class_name}")
+			# Names scripts have from tdutils.TDDefinitions (ParMode, PaneType, ...).
+			definitions = _tdutils_definition_names()
+			if class_name in definitions:
+				obj = definitions[class_name]
+			else:
+				log_message(f"Class not found: {class_name}", LogLevel.WARNING)
+				return error_result(f"Class or module not found: {class_name}")
+
+		# The real MRO, nearest first, without `object`. Non-classes have none.
+		mro = []
+		if inspect.isclass(obj):
+			try:
+				mro = [c for c in inspect.getmro(obj) if c is not object]
+			except Exception:
+				mro = [obj]
+
+		def defined_in(name: str) -> str:
+			for cls in mro:
+				try:
+					if name in vars(cls):
+						return cls.__name__
+				except TypeError:
+					continue
+			return class_name
 
 		methods = []
 		properties = []
+		groups = {c.__name__: {"methods": [], "properties": []} for c in mro}
+		groups.setdefault(class_name, {"methods": [], "properties": []})
 
 		for name, member in inspect.getmembers(obj):
 			if name.startswith("_"):
 				continue
 
 			try:
-				info = {
-					"name": name,
-					"description": inspect.getdoc(member) or "",
-					"type": type(member).__name__,
-				}
-				if (
+				is_method = (
 					inspect.isfunction(member)
 					or inspect.ismethod(member)
 					or inspect.ismethoddescriptor(member)
-				):
+				)
+				owner = defined_in(name)
+				groups.setdefault(owner, {"methods": [], "properties": []})[
+					"methods" if is_method else "properties"
+				].append(name)
+				if mode == "chain" or (mode == "own" and owner != class_name):
+					continue
+				info = {"name": name, "type": type(member).__name__}
+				plain, value = (False, None) if is_method else _plain_value(member)
+				if plain:
+					info["value"] = value
+				else:
+					info["description"] = _own_description(member)
+				if is_method:
 					methods.append(info)
 				else:
 					properties.append(info)
@@ -946,14 +1036,43 @@ class TouchDesignerApiService(IApiService):
 		else:
 			type_info = type(obj).__name__
 
+		inherits = [c.__name__ for c in mro[1:]]
 		class_details = {
 			"name": class_name,
 			"type": type_info,
+			"mode": mode,
 			"description": inspect.getdoc(obj) or "",
-			"methods": methods,
-			"properties": properties,
+			"inherits": inherits,
 		}
+		# An Enum's members are what a caller needs (ParMode.CONSTANT, ...).
+		try:
+			if inspect.isclass(obj) and issubclass(obj, enum.Enum):
+				class_details["enum_members"] = [m.name for m in obj]
+		except Exception:
+			pass
+		if mode == "chain":
+			class_details["members_by_class"] = [
+				{"class": cls, **members} for cls, members in groups.items()
+				if members["methods"] or members["properties"] or cls == class_name
+			]
+			return success_result(class_details)
 
+		class_details["methods"] = methods
+		class_details["properties"] = properties
+		if mode == "own":
+			inherited = sum(
+				len(m["methods"]) + len(m["properties"])
+				for cls, m in groups.items() if cls != class_name
+			)
+			class_details["inherited_count"] = inherited
+			if inherited:
+				class_details["more"] = (
+					f"{inherited} inherited members not shown (from "
+					f"{' -> '.join(inherits)}). get_td_class_details("
+					f"class_name='{class_name}', mode='chain') lists them by name under "
+					f"the class that defines each; mode='full' adds every description; "
+					f"or ask for a base class by name, e.g. class_name='{inherits[0]}'."
+				)
 		return success_result(class_details)
 
 	def get_module_help(self, module_name: str, mode: str = "summary") -> Result:

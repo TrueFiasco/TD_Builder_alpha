@@ -3,6 +3,16 @@
 ## Unreleased
 
 ### Fixed
+- **Teaching files no longer name operators that do not exist.** The agent
+  expertise files and the network-analysis skill listed operators that are not
+  creatable in TouchDesigner (a "Force" POP, `glslcreate`, `linethick`,
+  `scaleTOP`, retired and misparsed wiki names). Checked against the live census
+  (`eval/ground_truth/td_census.json`): `td_operators_v2.yaml`'s
+  `operator_index` is now generated from the census (it had 57 phantom entries
+  and lacked 39 real operators), 17 phantom entries are gone from
+  `td_operators.yaml`, and the skill, `td_file_formats.yaml` and
+  `cg_concepts.yaml` are corrected. New tests derive "real" from the census, so
+  a new phantom in any of these files fails the build.
 - **`get_parameter_detail` offers the nearest real names when a parameter is not
   found** (build-review ticket 19). A wrong name, even a one-letter typo, used to
   get only `Parameter 'X' not found on operator 'Y'`. The answer still starts with

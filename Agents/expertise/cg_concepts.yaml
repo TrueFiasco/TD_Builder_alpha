@@ -338,7 +338,7 @@ optimization_strategies:
     description: "Render at lower resolution, upscale"
     use_case: "GPU-bound effects like ray marching"
     td_implementation:
-      operators: ["resolution settings", "scaleTOP"]
+      operators: ["resolution settings", "resolutionTOP"]
     confidence: 0.9
 
 # Audio analysis for reactive graphics

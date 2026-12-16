@@ -36,7 +36,8 @@ CAP = si.MAX_BYTES  # 2 KB
 
 # Text that identifies each [live-only] rule; MUST be absent from the offline
 # payload and present in the live payload.
-LIVE_ONLY_MARKERS = ("GLSL COMPILE", "execute_python_script", "SAVE OFTEN", "PLACE EVERY NODE")
+LIVE_ONLY_MARKERS = ("GLSL COMPILE", "execute_python_script", "SAVE OFTEN", "PLACE EVERY NODE",
+                     "BUILD BY JOB", "get_error_summary")
 # [always] grounding/build rules; present in BOTH payloads.
 ALWAYS_MARKERS = ("KB-FIRST", "STRING TOKENS", "EVERY BUILD", "RELATIVE PATHS")
 
@@ -75,6 +76,14 @@ def test_live_scope_payload():
     assert 0 <= p.find("INVISIBLE") < 512, "GLSL-invisible must be in the live first 512"
     assert 0 <= p.find("NEXT FRAME") < 512, "next-frame-reads rule must be in the live first 512"
     assert "CAPABILITY:" in p
+
+
+def test_live_build_rule_allows_scripts():
+    """Building live with a script is allowed, so the td_build_project rule must say it
+    is about files; unscoped, it told a live session that a script was a failure."""
+    rule = next(line for line in si.load_instructions(REPO, scope="live").splitlines()
+                if line.startswith("EVERY BUILD"))
+    assert rule.startswith("EVERY BUILD of a .toe/.tox goes through td_build_project")
 
 
 def test_default_scope_is_live():

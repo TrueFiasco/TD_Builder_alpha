@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Changed
+- **How to build is chosen by the job** (owner ruling, ticket 16). A new project
+  or self-contained component is built offline; several nodes in an open project
+  live, with a script; one or two nodes or a few settings with the node tools;
+  nothing live while a project runs a show, unless the user says so. However it
+  was built, the piece is checked for errors once it is in TouchDesigner, before
+  it is called done, and no build script is left in the user's project. The skill
+  has the full rules (this replaces "a build script kept in a file"); the live
+  server's always-on rules have a one-line version. The rule "every build goes
+  through `td_build_project`" now says it is about `.toe`/`.tox` files: on the
+  live server it read as forbidding scripts. Session primers and the two builder
+  expert prompts match.
+
 ### Fixed
 - **The knowledge base keeps loading while the client is quiet** (Windows). The
   server's waiting read on standard input held the client's pipe, so the

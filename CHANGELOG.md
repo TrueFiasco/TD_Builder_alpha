@@ -15,7 +15,11 @@
   total for the worst case). `get_operator_info` drops `wiki_description` when it
   is the same text as `summary` (662 of 663 operators). `hybrid_search` reports
   `user_store_active: false` with a `user_store_error` when this search could not
-  query the user component store, instead of claiming it active.
+  query the user component store, instead of claiming it active. The
+  `kb_warming` answers no longer forbid a live read: they say to retry after
+  the given seconds, that exact lookups answer before semantic search, and that
+  a live read of the operator is allowed while the KB is still loading (owner
+  ruling, ticket 16).
 - **Offline builds no longer tie shaders to the build machine** (build-review
   ticket 17). Every docked shader/script DAT was linked to an absolute path on
   the machine that ran the build. A `.tox` is now standalone by default: shader

@@ -132,3 +132,16 @@ def test_before_graph_every_kb_tool_waits():
                        ("hybrid_search", {"query": "noise"})):
         out = json.loads(_call(tool, args))
         assert out["error"]["status"] == "kb_warming", tool
+
+
+def test_warming_messages_allow_a_live_read_while_loading():
+    """Owner ruling (ticket 16): the KB comes first, but while it is still
+    loading a live read of the operator is allowed. Both warming answers say
+    so, and say to retry after the given seconds."""
+    for status, semantic in (("graph_ready", True), ("warming", False)):
+        srv._KB_STATUS = status
+        err = srv._kb_check(needs_semantic=semantic)
+        msg = err["message"]
+        assert "fall back" not in msg and "do NOT" not in msg, msg
+        assert "live read" in msg and "retry" in msg.lower(), msg
+        assert str(err["retry_after_seconds"]) in msg, msg

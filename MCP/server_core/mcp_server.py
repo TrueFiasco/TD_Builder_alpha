@@ -590,10 +590,10 @@ def _kb_check(needs_semantic: bool = False) -> Optional[Dict[str, Any]]:
             "status": "kb_warming",
             "message": (
                 "Semantic search is still loading (it can take several minutes "
-                "after server start). Exact lookups ALREADY WORK: use "
+                "after server start). Exact lookups already work: use "
                 "get_operator_info, get_parameter_detail, query_graph, "
-                "find_operator_examples now, and retry this call later. Do NOT "
-                "fall back to live introspection — the answer is in the KB."
+                "find_operator_examples now, and retry this call after 30 s. "
+                "While the KB is still loading, a live read of the operator is allowed."
             ),
             "retry_after_seconds": 30,
         }
@@ -601,10 +601,10 @@ def _kb_check(needs_semantic: bool = False) -> Optional[Dict[str, Any]]:
         return {
             "status": "kb_warming",
             "message": (
-                "KB is still loading. The knowledge graph (exact lookups) is "
-                "usually ready within seconds of server start; semantic search "
-                "takes several minutes more. Wait and retry; do NOT fall back to "
-                "live introspection — the answer is in the KB."
+                "KB is still loading. Wait and retry after 10 s; exact lookups "
+                "answer within seconds of server start, semantic search takes "
+                "several minutes more. While the KB is still loading, a live read "
+                "of the operator is allowed."
             ),
             "retry_after_seconds": 10,
         }

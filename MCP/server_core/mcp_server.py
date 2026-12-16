@@ -1562,6 +1562,8 @@ async def td_build_project(design: Dict, project_name: str = None, output_dir: s
             # A5: loud non-fatal drops (palette parameter values) reach the caller
             if builder.build_warnings:
                 result["warnings"] = list(builder.build_warnings)
+            if builder.adjusted():
+                result["adjusted"] = builder.adjusted()
             return result
         else:
             return {
@@ -1668,6 +1670,7 @@ async def _run_build(network_design, design, table_data, project_name, output_di
                     # A5: loud non-fatal drops (palette parameter values)
                     **({"warnings": list(bridge.build_warnings)}
                        if bridge.build_warnings else {}),
+                    **({"adjusted": bridge.adjusted()} if bridge.adjusted() else {}),
                     "features_used": {
                         "containers": len(network_design.get("containers", [])) > 0,
                         "palette": any(

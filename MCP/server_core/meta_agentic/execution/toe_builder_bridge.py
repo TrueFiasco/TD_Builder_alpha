@@ -6,6 +6,7 @@ Uses the file-driven pattern from build_teardrop.py.
 Uses ground truth for parameter validation.
 """
 
+import math
 import shutil
 import subprocess
 import re
@@ -939,6 +940,9 @@ class ToeBuilderBridge:
         self.container_io_map = {}  # BUG-C FIX: Maps container_name -> {"outputs": [...]} for regular containers
         self.external_components = []  # Round-4 #1: external-tox refs, for the build-log summary
         self.build_warnings = []  # A5: loud non-fatal drops, surfaced in the tool envelope
+        # "comp1: operand 'multiply' written as 'mult'" -- parameters stored under another
+        # name or value than the design gave; a dict as an ordered set. See adjusted().
+        self._adjusted = {}
         # Components the design defines itself (containers with children). Primed by
         # _prepass_design_comps; see _write_design_comp_network for the wiring policy.
         self.design_comp_io = {}       # id(container dict) -> interface entry
@@ -974,6 +978,34 @@ class ToeBuilderBridge:
         """Record (and log) a loud non-fatal finding for the build-result `warnings`."""
         self.build_warnings.append(w)
         self.log(f"    WARNING: {w}")
+
+    def adjusted(self, most: int = 20) -> list:
+        """The build result's `adjusted` lines: what was written differently from what
+        the design asked for, so a caller can compare. Empty for most builds."""
+        lines = list(self._adjusted)
+        more = len(lines) - most
+        return lines[:most] + ([f"... and {more} more"] if more > 0 else [])
+
+    def _position(self, op: dict, default) -> list:
+        """[x, y] of an operator. A design may write [x, y], {"x", "y"}, or the
+        {"tile": [x, y, ...]} that td_convert gives. Where a node sits never fails a
+        build: anything else takes the default place, with a warning."""
+        pos = op.get("position")
+        if pos is None:
+            return list(default)
+        if isinstance(pos, dict):
+            got = pos.get("tile") if "tile" in pos else [pos.get("x"), pos.get("y")]
+            if got is None:         # td_convert's {"tile": null, "viewport": ...}
+                return list(default)
+        else:
+            got = pos
+        if isinstance(got, (list, tuple)) and len(got) >= 2 and all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+                for v in got[:2]):
+            return list(got[:2])
+        self._warn(f"'{op.get('name')}': position {str(pos)[:60]!r} is not [x, y], so the node "
+                   f"was placed at {list(default)}. Write \"position\": [0, 0].")
+        return list(default)
 
     def _warn_palette_param_drop(self, component_name: str, op_name: str, dropped: dict):
         """A5 — record (and log) that parameter values on a palette reference are
@@ -1214,7 +1246,7 @@ end
     def _write_container(self, container: dict, parent_path: str):
         """Write a container and its operators."""
         name = container.get("name", "container")
-        position = container.get("position", [0, 0])
+        position = self._position(container, [0, 0])
 
         # Support flat, nested, and children formats:
         # Flat: {"operators": [...], "connections": [...]}
@@ -1454,6 +1486,15 @@ end
             else:
                 # Mode 0 = constant
                 lines.append(_parm_line(td_param_name, 0, td_value))
+            renamed = str(td_param_name).lower() != str(param_name).lower()
+            revalued = (not expression and not isinstance(param_value, bool)
+                        and str(td_value).lower() != str(param_value).lower())
+            if renamed or revalued:
+                self._adjusted[
+                    f"{name}: {param_name}"
+                    + (f" written as {td_param_name}" if renamed else "")
+                    + (f"{' with' if renamed else ''} value {str(param_value)[:40]!r} "
+                       f"written as {str(td_value)[:40]!r}" if revalued else "")] = True
 
         return lines
 
@@ -1463,7 +1504,7 @@ end
         op_type = op.get("type", "null")
         op_family = op.get("family")  # Extract explicit family field
         params = op.get("parameters", {}).copy()  # Copy to avoid mutating original
-        position = op.get("position", [idx * 150, 0])
+        position = self._position(op, [idx * 150, 0])
 
         # =================================================================
         # BUG-002 FIX PART 2: Detect COMP operators with children

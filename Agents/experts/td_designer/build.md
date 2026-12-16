@@ -515,6 +515,11 @@ operators:
 
 ## Connection Types
 
+Only `wire` connections go into the `connections` of a `td_build_project` design; the build
+refuses the other two there. A reference or an export is a parameter of the target operator:
+write it in that operator's `parameters`, e.g. `"instanceop": "grid1"` or
+`"amp": {"expr": "op('slider1')['v1']"}`.
+
 ### Wire Connections
 Direct data flow between operators.
 ```yaml

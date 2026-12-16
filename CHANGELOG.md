@@ -29,6 +29,11 @@
 - **Text files linked to a DAT are read as UTF-8.** The builder writes them as
   UTF-8 but never told TouchDesigner; a DAT that reads them as `cp1252` garbles
   accents and dashes, and with sync on writes the garbled text back.
+- **A position never breaks a build.** `{"x": 0, "y": 0}` and td_convert's
+  `{"tile": [...]}` are read; before, they crashed the build with the message "0".
+  Anything else takes the default place with a warning.
+- **The build says what it wrote differently.** A parameter stored under another name
+  or value than the design gave is listed under `adjusted` in the answer.
 - **`td_validate` understands components.** A node with `palette` or
   `external_tox` and no type used to return a Python traceback naming local
   folders, and a wired palette design always failed, while `td_build_project`

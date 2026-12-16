@@ -115,7 +115,7 @@ end
                     # type:"geometry" -> COMP:geo (not COMP:geometry).
                     op_type = parent_op.get("type", "base")
                     family = parent_op.get("family", "COMP")
-                    position = parent_op.get("position", [0, 0])
+                    position = self._position(parent_op, [0, 0])
                     td_type = self._map_op_type(op_type, component_name, family)
 
                     # Write container .n file (honor the parent COMP's render/display flags — BUG-2)

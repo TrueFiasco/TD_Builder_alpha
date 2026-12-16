@@ -80,6 +80,12 @@
   a pip-installed MCP SDK (also called `mcp`). The README says how to remove the
   component before saving a show file. **Takes effect once the `.tox` is
   regenerated and loaded in TouchDesigner.**
+  `TOP:out` (it was only found for the plain type `out`). Every wire is now
+  settled to one spelling before writing: `level1/in1` (or `/input1`) as a
+  target and `noise1/out1` as a source on an ordinary operator, a leading `/`
+  or `project1/`, and a wire declared outside the container both its ends sit
+  in all build correctly, inside containers too (several were silently lost
+  before); a source that names no operator fails the build.
 - **Pinned `mcp>=1.0.0,<2`** (pyproject + `.github/requirements-light.txt`). The
   `mcp` 2.x line removed `Server.list_tools`, so every install since 2.0.0
   shipped (early August) failed at import with

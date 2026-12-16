@@ -133,6 +133,19 @@ code + mode + value). Assertion vocabulary (closed set, in `score.py`):
   find_parameter_usage, find_similar_networks, get_parameter_detail,
   get_network_patterns`; it deliberately EXCLUDES `get_expert_prompt` and
   `get_server_info`) or an any-of list.
+  `tool_args_re` (`{"tool": ..., "re": ..., "arg": optional key, "min_count":
+  optional, default 1}`) — at least `min_count` SUCCESSFUL calls to `tool` whose
+  argument `arg` (or, with no `arg`, any string argument value) matches `re`.
+  Values are matched one by one, never as serialised JSON. It also sees the
+  scenario's opted-in built-ins (below), so a successful `Write`/`Edit` on a
+  run-dir file is the harness's own on-disk witness.
+- `builtin_tools` (top-level, optional): `["Read", "Write", "Edit"]` or a subset,
+  nothing else (`load_scenario` refuses it). Releases those tools from the Lane-M
+  denylist **scoped to the run dir** (`Tool(./**)`, the CLI's cwd; Read of the KB
+  roots denied explicitly). The scorer re-checks every such call: a path outside
+  the run dir books ERROR like any other built-in leak, whatever the CLI allowed.
+  For the file-first workflow (edit shader files, use TD only to check). The
+  replay lane does not re-execute built-in calls yet.
 - `artifact`: `tox`/`toe` (existence + expanded `.dir`), `ops_present`/`ops_absent`
   (type + min-count), `wires` (type-adjacency), `params` (code/mode/value/
   value_contains/value_re), `parm_line_re`, `network_has` (block/regex),

@@ -183,6 +183,22 @@ def _normalise_top_resolution(value):
     raise ValueError
 
 
+def _top_capture_size_note(img_data: dict) -> str:
+    """capture_top_output: name the original size beside the delivered one.
+
+    Older webservers send no original size (and never scaled), so nothing is added.
+    """
+    ow, oh = img_data.get("original_width"), img_data.get("original_height")
+    if ow is None or oh is None:
+        return ""
+    if img_data.get("scaled"):
+        return f" (scaled from the original {ow}x{oh})"
+    asked = img_data.get("requested_resolution")
+    if asked not in (None, "original"):
+        return f" (the original size: {asked} is not smaller than {ow}x{oh}, and captures are never enlarged)"
+    return " (the original size)"
+
+
 def _restore_point_note(data: dict) -> str:
     """OBS-1 (D3): a one-line warning appended to a mutator's rendered result when
     the pre-mutation restore point was NOT taken (skipped = untitled project;
@@ -301,6 +317,7 @@ async def capture_top_output(arguments: dict) -> Sequence[Union[TextContent, Ima
                     TextContent(
                         type="text",
                         text=f"Captured {img_data['width']}x{img_data['height']} {img_data['format'].upper()} from {img_data['operator_path']}"
+                        + _top_capture_size_note(img_data)
                     )
                 ]
             return [TextContent(type="text", text=f"Capture failed: {data.get('error', 'Unknown error')}")]
@@ -1146,7 +1163,7 @@ TD_LIVE_TOOLS: List[Tool] = [
                         {"type": "string", "enum": ["original", "256", "512", "1024"]}
                     ],
                     "default": "original",
-                    "description": "Output size: a whole number (longest side in pixels, like capture_op_viewer) or \"original\". The strings \"256\"/\"512\"/\"1024\" still work."
+                    "description": "Output size: a whole number (longest side in pixels, aspect kept, never enlarged beyond the TOP's own size) or \"original\". The strings \"256\"/\"512\"/\"1024\" still work. The answer states the delivered and the original size."
                 },
                 "format": {
                     "type": "string",

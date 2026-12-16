@@ -24,9 +24,18 @@
   any other status with its code and body. Connection-refused keeps its text.
 - **`capture_top_output` takes a whole number or `"original"`**, like
   `capture_op_viewer`; `"256"`/`"512"`/`"1024"` still work and anything else is
-  refused with a sentence saying what is accepted. Client side only: the
-  TouchDesigner webserver's TOP capture does not resize yet (it returns the
-  original size whatever is sent), so the number is accepted and passed through.
+  refused with a sentence saying what is accepted. The webserver now uses it
+  (see the next entry).
+- **`capture_top_output` returns the size asked for** (build-review ticket 12,
+  part D). The webserver took `resolution` and never read it, so every TOP
+  capture came back at full size. It now scales so the longest side is the
+  number asked for, keeps the aspect ratio, never enlarges, and the answer
+  states the delivered size and the original one. `"original"` or nothing
+  keeps the full size; a size that makes no sense (0, `"640x400"`, `"abc"`) is
+  refused with a sentence. Scaling uses a temporary Select TOP built in the
+  webserver's own component (the user's network is not touched) and removed on
+  every path, errors included. Takes effect after the install tree is updated
+  and TouchDesigner restarted.
 - **`td_validate` no longer rejects wires that touch a container.** A design with
   `containers` and a wire such as `A/out1` -> `B/in1` (or `A` -> `B`) failed the
   reference stage with "Connection source ... does not exist" while the same

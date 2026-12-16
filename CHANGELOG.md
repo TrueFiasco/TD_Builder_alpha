@@ -3,6 +3,19 @@
 ## Unreleased
 
 ### Fixed
+- **KB lookups fit the answer budget and say each thing once** (TE1, TE3, TE5,
+  AM11). `find_operator_examples` (up to 47 KB), `find_parameter_usage` (up to
+  97 KB) and `query_graph` (up to 42 KB) now answer in parts when over the 24 KB
+  answer budget: whole entries only (every example keeps its operators' names,
+  types and parameter values), a `_part` block with `part k of N`, the exact
+  call for the next part and, in part 1, an index of what each part holds; a
+  new `part` argument fetches the others. Under budget an answer is unchanged.
+  `find_parameter_usage` returns each example body once; later hits in the same
+  example carry its `example_id` and `_body_in_earlier_hit` (97 KB -> 62 KB in
+  total for the worst case). `get_operator_info` drops `wiki_description` when it
+  is the same text as `summary` (662 of 663 operators). `hybrid_search` reports
+  `user_store_active: false` with a `user_store_error` when this search could not
+  query the user component store, instead of claiming it active.
 - **Offline builds no longer tie shaders to the build machine** (build-review
   ticket 17). Every docked shader/script DAT was linked to an absolute path on
   the machine that ran the build. A `.tox` is now standalone by default: shader

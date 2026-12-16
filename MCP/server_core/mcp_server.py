@@ -331,6 +331,131 @@ def _expert_prompt_part(text: str, expert_name: str, phase: str, part=1) -> str:
     return head + "]\n" + parts[k - 1]
 
 
+def _emitted_bytes(obj) -> int:
+    """Bytes of ``obj`` as the KB-lookup handlers emit it (``json.dumps`` defaults)."""
+    return len(json.dumps(obj, default=str).encode("utf-8"))
+
+
+def _entry_label(item) -> str:
+    """A short name for one entry of a paged answer, for the part index."""
+    if isinstance(item, tuple):  # (bucket or key, value)
+        key, val = item
+        return _entry_label(val) if isinstance(val, dict) and (
+            "example_id" in val or "example" in val) else str(key)
+    if isinstance(item, dict):
+        ex = item.get("example")
+        if isinstance(ex, dict) and "operator_instance" in item:
+            return f"{item['operator_instance']} in {ex.get('example_id')}"
+        for k in ("example_id", "name", "code"):
+            if item.get(k):
+                return str(item[k])
+    return "?"
+
+
+def _paged_answer(result, tool: str, arguments: dict, part=1, note: str = "",
+                  max_bytes: Optional[int] = None):
+    """One readable answer of a KB lookup that can outgrow the answer budget (TE1).
+
+    The ``get_expert_prompt`` part mechanism, for JSON answers: an answer under
+    ``ANSWER_MAX_BYTES`` (and ``part`` 1) is returned unchanged. Over it, the
+    entries are packed in order into parts that each fit, and the answer is
+    ``{"_part": {...}, "results": <this part's entries, in the full answer's
+    shape>}``. Entries are never cut, so every example keeps its operators'
+    names, types and parameter values; joined, the parts are the full answer.
+    ``_part`` says which part this is, the exact call that returns the next, and,
+    in part 1, which entries each part holds (``index``). ``note`` names a smaller form
+    of the same answer, if the tool has one.
+
+    Shapes: a list (entries = items), a ``results_by_family`` dict (entries =
+    examples, regrouped by family per part) or any other dict (entries = its
+    key/value pairs). Returns the payload to emit, or an ``ERROR:`` string
+    for a part out of range.
+    """
+    limit = (ANSWER_MAX_BYTES - _ENVELOPE_MARGIN) if max_bytes is None else max_bytes
+    full_bytes = _emitted_bytes(result)
+    if full_bytes < limit and part in (1, None, "1"):
+        return result
+    if isinstance(result, list):
+        entries = list(result)
+
+        def rebuild(chunk):
+            return list(chunk)
+    elif isinstance(result, dict) and isinstance(result.get("results_by_family"), dict):
+        entries = [(fam, ex) for fam, exs in result["results_by_family"].items()
+                   for ex in (exs or [])]
+
+        def rebuild(chunk):
+            out = {k: v for k, v in result.items() if k != "results_by_family"}
+            groups: Dict[str, list] = {}
+            for fam, ex in chunk:
+                groups.setdefault(fam, []).append(ex)
+            out["results_by_family"] = groups
+            return out
+    elif isinstance(result, dict):
+        entries = list(result.items())
+
+        def rebuild(chunk):
+            return dict(chunk)
+    else:
+        return result
+
+    def _cost(e):
+        return _emitted_bytes(list(e) if isinstance(e, tuple) else e) + 2
+
+    def _pack(room):
+        parts, cur, used = [], [], 0
+        for e in entries:
+            c = _cost(e)
+            if cur and used + c > room:
+                parts.append(cur)
+                cur, used = [], 0
+            cur.append(e)
+            used += c
+        if cur or not parts:
+            parts.append(cur)
+        return parts
+
+    # Room for the header: its fixed text plus an index naming every entry.
+    labels = [_entry_label(e) for e in entries]
+    index_bytes = _emitted_bytes(labels) + 64
+    header_bytes = 1024 + len(note.encode("utf-8")) + index_bytes
+    parts = _pack(max(limit - header_bytes, 1024))
+    n = len(parts)
+    try:
+        k = int(part or 1)
+    except (TypeError, ValueError):
+        k = 0
+    if not 1 <= k <= n:
+        return (f"ERROR: part {part!r} out of range: this {tool} answer comes in "
+                f"part 1 of {n} to part {n} of {n}.")
+
+    call_args = ", ".join(f"{a}={v!r}" for a, v in arguments.items()
+                          if a != "part" and v is not None)
+    nxt = (f"{tool}({call_args}{', ' if call_args else ''}part={k + 1})"
+           if k < n else None)
+    index, i = {}, 0
+    for p_no, chunk in enumerate(parts, 1):
+        index[str(p_no)] = labels[i:i + len(chunk)]
+        i += len(chunk)
+    text = (f"Part {k} of {n}. The full answer is {full_bytes} bytes, over the "
+            f"{ANSWER_MAX_BYTES}-byte answer budget, so it comes in parts of whole "
+            f"entries" + ("; `index` lists what each part holds. " if k == 1 else ". ")
+            + (f"Next: {nxt}." if nxt else "This is the last part."))
+    if note:
+        text += " " + note
+    meta = {"part": k, "of": n, "full_bytes": full_bytes,
+            "max_bytes": ANSWER_MAX_BYTES, "next": nxt, "note": text}
+    if k == 1:
+        meta["index"] = index
+    return {"_part": meta, "results": rebuild(parts[k - 1])}
+
+
+def _paged_text(result, tool: str, arguments: dict, note: str = "") -> str:
+    """``_paged_answer`` as the handler's text (a part out of range stays an ERROR line)."""
+    out = _paged_answer(result, tool, arguments, arguments.get("part", 1), note)
+    return out if isinstance(out, str) else json.dumps(out)
+
+
 # --------------------------------------------------------------------------
 # Lazy knowledge-base init  (FAST STARTUP — fixes Desktop init timeouts)
 # --------------------------------------------------------------------------
@@ -1491,6 +1616,16 @@ async def list_tools() -> list[Tool]:
                         "type": "boolean",
                         "description": "If true, returns only names for 'family' queries. Default: false",
                         "default": False
+                    },
+                    "part": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "default": 1,
+                        "description": (
+                            "Answers over the ~24 KB answer budget come in parts of whole "
+                            "entries; the answer's `_part` says 'part k of N' and gives the "
+                            "exact call for the next."
+                        )
                     }
                 },
                 "required": ["command"]
@@ -1543,6 +1678,16 @@ async def list_tools() -> list[Tool]:
                         "type": "integer",
                         "description": "Maximum number of examples to return (default: 10). For bucketed multi-family responses, this is per-bucket.",
                         "default": 10
+                    },
+                    "part": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "default": 1,
+                        "description": (
+                            "Answers over the ~24 KB answer budget come in parts of whole "
+                            "entries; the answer's `_part` says 'part k of N' and gives the "
+                            "exact call for the next."
+                        )
                     }
                 },
                 "required": ["operator"]
@@ -1614,6 +1759,16 @@ async def list_tools() -> list[Tool]:
                         "type": "boolean",
                         "description": "If true, returns only unique values found. Default: false",
                         "default": False
+                    },
+                    "part": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "default": 1,
+                        "description": (
+                            "Answers over the ~24 KB answer budget come in parts of whole "
+                            "entries; the answer's `_part` says 'part k of N' and gives the "
+                            "exact call for the next."
+                        )
                     }
                 },
                 "required": ["operator_type"]
@@ -2688,9 +2843,15 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             else:
                 return [TextContent(type="text", text=f"Error: Unknown command '{command}'")]
 
+            # Answer budget (TE1): over it, the answer comes in parts.
+            note = {
+                "family": "compact=true gives the family's operator names, grouped, in one answer.",
+                "params": ("get_parameter_detail(operator_name, parameter_name) gives one "
+                           "parameter; get_operator_info gives every name and type compactly."),
+            }.get(command, "")
             return [TextContent(
                 type="text",
-                text=json.dumps(result)
+                text=_paged_text(result, "query_graph", arguments, note)
             )]
         
         elif name == "list_pop_operators":
@@ -2732,9 +2893,11 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             result = knowledge_graph.find_examples_by_operator(
                 operator, limit, family=family,
             )
+            # Answer budget (TE1): over it, whole examples come in parts.
             return [TextContent(
                 type="text",
-                text=json.dumps(result)
+                text=_paged_text(result, "find_operator_examples", arguments,
+                                 "A smaller `limit` returns fewer examples in one answer.")
             )]
 
         elif name == "find_operator_combination":
@@ -2785,9 +2948,11 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     text=json.dumps(compact_result)
                 )]
 
+            # Answer budget (TE1): over it, whole hits come in parts.
             return [TextContent(
                 type="text",
-                text=json.dumps(result)
+                text=_paged_text(result, "find_parameter_usage", arguments,
+                                 "compact=true gives only the distinct values, in one answer.")
             )]
 
         elif name == "find_similar_networks":

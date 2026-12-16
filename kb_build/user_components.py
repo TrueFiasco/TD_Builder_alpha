@@ -397,16 +397,30 @@ def _multi_override(rec: dict, overrides: Dict[str, str], declared: set):
 def custom_parameters_from_skeleton(skeleton: dict) -> Tuple[List[dict], List[str]]:
     """Custom parent parameters with EFFECTIVE defaults: the .cparm definition
     default, overridden by the interface COMP's saved .parm value when the .tox
-    carries a non-default (values live in .parm, definitions in .cparm)."""
+    carries a non-default (values live in .parm, definitions in .cparm). A par
+    whose saved line carries an expression records that expression as its
+    default (default_is_expression), never the cached constant beside it."""
     files = skeleton.get("interface_files") or {}
     text = files.get("cparm")
     if not text:
         return [], []
     _pages, pars, warnings = parse_cparm(text)
     overrides = files.get("parm_values") or {}
+    # AM4: pars whose saved .parm line carries an expression (or bind) field.
+    # Their constant is TD's stale cache of the last value, never the truth.
+    exprs = files.get("parm_expressions") or {}
     declared = {rec["name"] for rec in pars}
     for rec in pars:
         if rec.get("type_class") == "multi":
+            by_expr = sorted(k for k in exprs
+                             if k not in declared and k.startswith(rec["name"])
+                             and len(k) == len(rec["name"]) + 1)
+            if by_expr:
+                rec.pop("default", None)
+                warnings.append(f"custom par '{rec['name']}': component(s) "
+                                f"{', '.join(by_expr)} are set by expression — "
+                                f"default omitted")
+                continue
             vals, warn = _multi_override(rec, overrides, declared)
             if vals is not None:
                 rec["default"] = vals
@@ -414,10 +428,21 @@ def custom_parameters_from_skeleton(skeleton: dict) -> Tuple[List[dict], List[st
                 rec.pop("default", None)
                 warnings.append(warn)
             continue
+        expr = exprs.get(rec["name"])
+        if expr is not None:
+            rec["default"] = expr                    # the expression, verbatim
+            rec["default_is_expression"] = True
+            continue
         ov = overrides.get(rec["name"])
         if ov is not None:
-            rec["default"] = _num(ov) if (rec.get("type_class") == "number"
-                                          and _NUM_RE.match(ov)) else ov
+            if rec.get("type_class") == "number" and not _NUM_RE.match(ov):
+                # a number par cannot hold a word: never commit an impossible
+                # record (number with default 'off') — omit, and say so
+                rec.pop("default", None)
+                warnings.append(f"custom par '{rec['name']}': saved value {ov!r} "
+                                f"is not a number — default omitted")
+                continue
+            rec["default"] = _num(ov) if rec.get("type_class") == "number" else ov
             rec.pop("default_is_expression", None)   # a saved constant wins
     return pars, warnings
 

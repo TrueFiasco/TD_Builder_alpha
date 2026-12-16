@@ -2112,7 +2112,9 @@ async def list_tools() -> list[Tool]:
                     "specs": {
                         "type": "array",
                         "description": (
-                            "1..N component specs: {tox_path (required), name?, "
+                            "1..N component specs: {tox_path (required), name? "
+                            "(default: the file name without '.tox'; each result "
+                            "names the one used), "
                             "source? ('project' default), category?, summary? "
                             "(required at commit), use_cases?: [str], "
                             "parameter_descriptions?: {parName: one-liner}}."
@@ -2141,12 +2143,17 @@ async def list_tools() -> list[Tool]:
                     "overwrite": {
                         "type": "boolean",
                         "default": False,
-                        "description": "Allow save_to_palette to replace an existing .tox (reported as 'replaced')."
+                        "description": "Allow save_to_palette to replace an existing .tox (reported as 'replaced'), and allow a name already registered from a different file to be replaced (reported as 'replaced_component_file')."
                     },
                     "confirm_shadow": {
                         "type": "boolean",
                         "default": False,
                         "description": "Required for save_to_palette adds whose name shadows a shipped Derivative palette component."
+                    },
+                    "part": {
+                        "type": "integer",
+                        "default": 1,
+                        "description": "prepare=true only: a prepare answer over the 24 KB answer budget comes in parts of whole component skeletons; its _part field gives the exact call for the next part."
                     }
                 },
                 "required": []
@@ -2614,15 +2621,26 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                         prepared = eng.prepare_specs(specs)
                     except Exception as e:
                         return _reg_err(getattr(e, "kind", "prepare_failed"), str(e))
-                    return [TextContent(type="text", text=json.dumps({
+                    # CM1: a folder of components can outgrow the answer
+                    # budget; whole skeletons come in parts (never cut), like
+                    # the other KB answers, and the answer names the next call.
+                    paged = _paged_answer(prepared, name, arguments,
+                                          arguments.get("part", 1))
+                    if isinstance(paged, str):
+                        return _reg_err("bad_part", paged)
+                    answer = {
                         "ok": True,
-                        "prepared": prepared,
+                        "prepared": paged if paged is prepared else paged["results"],
                         "next": ("author a discriminating one-line 'summary' (+ optional "
                                  "'use_cases' and per-parameter one-line "
                                  "'parameter_descriptions') for each spec, then call "
                                  "register_component again with prepare=false to commit"),
                         "meta": {"tool": name, "server": SERVER_NAME},
-                    }, ensure_ascii=False))]
+                    }
+                    if paged is not prepared:
+                        answer["_part"] = paged["_part"]
+                    return [TextContent(type="text", text=json.dumps(
+                        answer, ensure_ascii=False))]
 
                 # Commit. Pass the server's query encoder into the engine — it unwraps
                 # the raw sentence-transformer itself (passages must NEVER be embedded

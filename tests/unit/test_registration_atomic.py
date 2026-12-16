@@ -193,11 +193,11 @@ def test_a6_slug_twin_of_a_registered_name_is_refused(env):
 
 
 def test_a6_names_that_collide_inside_one_batch_are_all_refused(env):
-    """particle.v2.tox and particle.v3.tox both derive the name 'particle'; the
-    old code let the second silently replace the first. Both are refused (which
-    one was meant is not knowable); a distinct third spec still commits."""
-    res = uc.commit_specs([_spec(env, "particle.v2.tox"),
-                           _spec(env, "particle.v3.tox"),
+    """Two specs that name the same component in one call: which one was meant
+    is not knowable, so neither is committed; a distinct third spec still
+    commits."""
+    res = uc.commit_specs([_spec(env, "a.tox", name="particle"),
+                           _spec(env, "b.tox", name="particle"),
                            _spec(env, "glow.tox")], model=FakeModel())
     assert [r["ok"] for r in res] == [False, False, True]
     for r in res[:2]:
@@ -205,6 +205,76 @@ def test_a6_names_that_collide_inside_one_batch_are_all_refused(env):
         assert "name" in r["error"]["message"]
     assert set(_registry(env)) == {"glow"}
     assert _names_in_store(env) == ["glow"]
+
+
+def test_a6_dotted_file_names_are_distinct_components(env):
+    """particle.v2.tox and particle.v3.tox used to both derive 'particle', so
+    the later call replaced the earlier one with ok:true. The name is now the
+    file name minus '.tox', and the answer says which name was used."""
+    r2 = uc.commit_specs([_spec(env, "particle.v2.tox")], model=FakeModel())
+    r3 = uc.commit_specs([_spec(env, "particle.v3.tox")], model=FakeModel())
+    assert (r2[0]["ok"], r3[0]["ok"]) == (True, True)
+    assert (r2[0]["name"], r3[0]["name"]) == ("particle.v2", "particle.v3")
+    assert r3[0]["replaced_registry_entry"] is False
+    assert '{"palette": "particle.v3"}' in r3[0]["name_note"]
+    assert set(_registry(env)) == {"particle.v2", "particle.v3"}
+    assert _names_in_store(env) == ["particle.v2", "particle.v3"]
+
+
+def test_a6_file_name_minus_tox_suffix_only():
+    assert uc._file_component_name("x/particle.v2.tox") == "particle.v2"
+    assert uc._file_component_name("x/pulseglow.tox.dir") == "pulseglow"
+    assert uc._file_component_name("glow.TOX") == "glow"
+
+
+def test_a6_same_name_from_another_file_is_refused_unless_overwrite(env):
+    a = env.tmp / "a"
+    b = env.tmp / "b"
+    a.mkdir()
+    b.mkdir()
+    for d in (a, b):
+        (d / "glow.tox").write_text("stub", encoding="utf-8")
+    uc.commit_specs([{"tox_path": str(a / "glow.tox"), "summary": "first"}],
+                    model=FakeModel())
+    before = _snapshot(env)
+    res = uc.commit_specs([{"tox_path": str(b / "glow.tox"), "summary": "second"}],
+                          model=FakeModel())
+    assert res[0]["ok"] is False and res[0]["error"]["kind"] == "name_taken"
+    assert "nothing was changed" in res[0]["error"]["message"]
+    assert "overwrite=true" in res[0]["error"]["message"]
+    assert _snapshot(env) == before
+    res = uc.commit_specs([{"tox_path": str(b / "glow.tox"), "summary": "second"}],
+                          overwrite=True, model=FakeModel())
+    assert res[0]["ok"] is True and res[0]["replaced_registry_entry"] is True
+    assert "/a/glow.tox" in res[0]["replaced_component_file"].replace("\\", "/")
+    assert _registry(env)["glow"]["tox_path"].endswith("/b/glow.tox")
+
+
+def test_a6_prepare_warns_that_the_name_belongs_to_another_file(env):
+    a = env.tmp / "a"
+    a.mkdir()
+    (a / "glow.tox").write_text("stub", encoding="utf-8")
+    uc.commit_specs([{"tox_path": str(a / "glow.tox"), "summary": "s"}],
+                    model=FakeModel())
+    out = uc.prepare_specs([{"tox_path": _tox(env, "glow.tox")}])
+    assert "already registered from another file" in out[0]["name_note"]
+
+
+def test_a6_a_file_registered_under_its_old_first_dot_name_keeps_it(env):
+    """Existing registrations keep working: a file the old rule registered as
+    'particle' is updated in place under that name, not duplicated."""
+    spec = _spec(env, "particle.v2.tox", summary="old")
+    uc.commit_specs([dict(spec, name="particle")], model=FakeModel())
+    res = uc.commit_specs([dict(spec, summary="new")], model=FakeModel())
+    assert res[0]["ok"] is True and res[0]["name"] == "particle"
+    assert res[0]["replaced_registry_entry"] is True
+    assert "kept the name 'particle'" in res[0]["name_note"]
+    assert set(_registry(env)) == {"particle"}
+    # another dotted file next to it is a different component, not an update
+    res = uc.commit_specs([_spec(env, "particle.v3.tox")], model=FakeModel())
+    assert res[0]["name"] == "particle.v3"
+    assert "is another file and is unchanged" in res[0]["name_note"]
+    assert set(_registry(env)) == {"particle", "particle.v3"}
 
 
 def test_a6_case_variants_inside_one_batch_are_refused(env):
@@ -285,6 +355,169 @@ def test_a7_overwritten_palette_file_is_restored_on_failure(env):
                           overwrite=True, model=FakeModel(fail=True))
     assert res[0]["ok"] is False
     assert target.read_text(encoding="utf-8") == "the user's previous file"
+
+
+def test_a7_failed_answer_does_not_claim_builds_now_resolve_to_the_user(env):
+    """The shadow note said builds 'now resolve to your component' even after
+    the commit failed and was rolled back."""
+    res = uc.commit_specs([_spec(env, "bloom.tox")], model=FakeModel(fail=True))
+    assert res[0]["ok"] is False and res[0]["shadows_shipped"] is True
+    assert "now resolve" not in json.dumps(res)
+    assert "nothing was registered" in res[0]["shadow_note"]
+    assert "palette_target" not in res[0] and "tox_path_note" not in res[0]
+
+
+def test_a7_success_still_carries_the_shadow_note(env):
+    res = uc.commit_specs([_spec(env, "bloom.tox")], model=FakeModel())
+    assert res[0]["ok"] is True
+    assert "now resolve to your component" in res[0]["shadow_note"]
+
+
+# ---------------------------------------------------------------------------
+# AN2 — the palette copy is atomic: a kill mid-copy never truncates the file
+# ---------------------------------------------------------------------------
+def test_an2_kill_mid_copy_leaves_the_previous_palette_file_whole(env, monkeypatch):
+    target = env.pal / "TD_Builder" / "glow.tox"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"previous good component " * 100)
+    spec = _spec(env, "glow.tox")
+    Path(spec["tox_path"]).write_bytes(b"new component bytes " * 100)
+    real = uc.shutil.copy2
+
+    def killed(src, dst, *a, **k):
+        if Path(src) == Path(spec["tox_path"]):
+            Path(dst).write_bytes(Path(src).read_bytes()[:37])
+            raise KeyboardInterrupt("simulated: process killed mid-copy")
+        return real(src, dst, *a, **k)
+    monkeypatch.setattr(uc.shutil, "copy2", killed)
+    with pytest.raises(KeyboardInterrupt):
+        uc.commit_specs([spec], save_to_palette=True, overwrite=True,
+                        model=FakeModel())
+    assert target.read_bytes() == b"previous good component " * 100
+    assert [p.name for p in target.parent.iterdir()] == ["glow.tox"]
+
+
+# ---------------------------------------------------------------------------
+# AM8 — the answer says where the file went and what its path means
+# ---------------------------------------------------------------------------
+def test_am8_palette_save_reports_its_target(env):
+    res = uc.commit_specs([_spec(env, "glow.tox")], save_to_palette=True,
+                          model=FakeModel())
+    assert res[0]["ok"] is True
+    assert Path(res[0]["palette_target"]) == (env.pal / "TD_Builder" / "glow.tox").resolve()
+    assert Path(res[0]["palette_target"]).is_file()
+
+
+def test_am8_absolute_registration_says_it_is_machine_bound(env):
+    res = uc.commit_specs([_spec(env, "glow.tox")], model=FakeModel())
+    assert res[0]["ok"] is True
+    assert "absolute path" in res[0]["tox_path_note"]
+    assert "save_to_palette=true" in res[0]["tox_path_note"]
+    assert Path(_registry(env)["glow"]["tox_path"]).is_absolute()
+
+
+def test_am8_a_file_inside_the_palette_folder_is_registered_portably(env):
+    f = env.pal / "Mine" / "glow.tox"
+    f.parent.mkdir(parents=True)
+    f.write_text("stub", encoding="utf-8")
+    # registered earlier by its absolute path (as before this change) ...
+    res = uc.commit_specs([{"tox_path": str(f), "summary": "s", "source": "project"}],
+                          model=FakeModel())
+    assert Path(_registry(env)["glow"]["tox_path"]).is_absolute()
+    # ... re-registering it is an update that stores the portable form
+    res = uc.commit_specs([{"tox_path": str(f), "summary": "again"}],
+                          model=FakeModel())
+    assert res[0]["ok"] is True and res[0]["replaced_registry_entry"] is True
+    assert "palette-relative" in res[0]["tox_path_note"]
+    entry = _registry(env)["glow"]
+    assert (entry["source"], entry["tox_path"]) == ("user", "Mine/glow.tox")
+
+
+# ---------------------------------------------------------------------------
+# AM13 — a long parameter list is split into parts that fit the 256-token
+# embedding window; update and remove keep working across the split
+# ---------------------------------------------------------------------------
+def _many_pars(n):
+    out = []
+    for i in range(n):
+        p = {"name": f"Param{i}name", "label": f"Parameter number {i}", "page": "Main"}
+        if i % 3 == 0:
+            p["type_class"] = "menu"
+            p["menu"] = [{"token": t, "label": t} for t in ("over", "add", "screen")]
+            p["default"] = "over"
+        else:
+            p.update(type_class="number", default=0.5, min=0, max=1)
+        out.append(p)
+    return out
+
+
+def _entry(n_pars):
+    return {"summary": "s", "contained_operators": ["TOP:blur", "TOP:level"],
+            "custom_parameters": _many_pars(n_pars), "operator_count": 12,
+            "inputs": [{"in_op": "in1"}], "outputs": [{"out_op": "out1"}]}
+
+
+def test_am13_long_parameter_text_is_split_into_window_sized_parts():
+    rows = uc.component_block_rows("bloomish", _entry(21))
+    io = [r for r in rows if r["chunk_type"] == "block_io"]
+    assert len(io) > 1
+    assert [r["id"] for r in io] == ["user:block:bloomish:io"] + [
+        f"user:block:bloomish:io{k}" for k in range(2, len(io) + 1)]
+    for r in rows:
+        assert uc.approx_tokens(r["text"]) <= uc.IO_PART_TOKENS, r["id"]
+        assert "bloomish" in r["text"]
+        assert r["meta"]["name"] == "bloomish"
+    joined = " ".join(r["text"] for r in io)
+    for i in range(21):                       # every parameter is somewhere
+        assert f"Param{i}name" in joined
+    # late parts carry the verbatim menu tokens and the token rule
+    assert any("menu tokens: over|add|screen" in r["text"] for r in io[1:])
+    assert all("string TOKEN" in r["text"] for r in io)
+
+
+def test_am13_a_short_parameter_list_keeps_its_one_chunk():
+    rows = uc.component_block_rows("small", _entry(3))
+    io = [r for r in rows if r["chunk_type"] == "block_io"]
+    assert [r["id"] for r in io] == ["user:block:small:io"]
+    assert "part 1 of" not in io[0]["text"] and "continues" not in io[0]["text"]
+
+
+def test_am13_update_and_remove_cover_every_part(env, monkeypatch):
+    n_pars = {"n": 21}
+    monkeypatch.setattr(uc, "parse_component", lambda p: dict(
+        _skeleton("bloomish"), custom_parameters=_many_pars(n_pars["n"])))
+    spec = _spec(env, "bloomish.tox")
+    assert uc.commit_specs([spec], model=FakeModel())[0]["ok"] is True
+    assert "user:block:bloomish:io3" in env.coll.rows
+    # re-registered with a short list: the extra parts must not linger
+    n_pars["n"] = 2
+    assert uc.commit_specs([spec], model=FakeModel())[0]["ok"] is True
+    assert sorted(env.coll.rows) == ["user:block:bloomish:io",
+                                     "user:block:bloomish:overview",
+                                     "user:block:bloomish:usecase"]
+    # and remove takes every part
+    n_pars["n"] = 21
+    uc.commit_specs([spec], model=FakeModel())
+    uc.remove_component("bloomish")
+    assert env.coll.count() == 0
+
+
+def test_am13_a_store_written_before_the_split_is_named_as_outdated():
+    import importlib.util
+    p = REPO / "MCP" / "server_core" / "search" / "retrieval_stack.py"
+    spec = importlib.util.spec_from_file_location("rs_am13", str(p))
+    rs = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(REPO / "MCP" / "server_core"))
+    try:
+        spec.loader.exec_module(rs)
+    finally:
+        sys.path.remove(str(REPO / "MCP" / "server_core"))
+    new = uc.component_block_rows("fresh", _entry(21))
+    old_text = "USER COMPONENT I/O: legacy (User) — Custom parameters: " + "x; " * 400
+    metas = [r["meta"] for r in new] + [{"name": "legacy", "type": "block_io"},
+                                        {"name": "short", "type": "block_io"}]
+    docs = [r["text"] for r in new] + [old_text, "USER COMPONENT I/O: short"]
+    assert rs._outdated_io_names(metas, docs) == ["legacy"]
 
 
 # ---------------------------------------------------------------------------

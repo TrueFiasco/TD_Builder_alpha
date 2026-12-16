@@ -166,6 +166,7 @@ def budget_hybrid_results(results, max_bytes: int = HYBRID_SEARCH_MAX_BYTES):
 
     # Stage 3 — trim hit content to a stub. Last resort: content is the grounding
     # snippet the caller reads, so it goes only when the envelope is still over.
+    user_trimmed = False
     if sized(results) > max_bytes:
         trimmed = 0
         for h in hits:
@@ -174,6 +175,10 @@ def budget_hybrid_results(results, max_bytes: int = HYBRID_SEARCH_MAX_BYTES):
                 h["content_chars_omitted"] = len(c) - SHED_CONTENT_KEEP
                 h["content"] = c[:SHED_CONTENT_KEEP] + " …"
                 trimmed += 1
+                hint = _user_hit_hint(h)
+                if hint:
+                    h["content_hint"] = hint
+                    user_trimmed = True
         if trimmed:
             stages.append(f"content trimmed to {SHED_CONTENT_KEEP} chars on {trimmed} hit(s)")
 
@@ -187,6 +192,27 @@ def budget_hybrid_results(results, max_bytes: int = HYBRID_SEARCH_MAX_BYTES):
             "Call get_operator_info(operator_name, compact=false) or "
             "get_parameter_detail(operator_name, parameter_name) for full parameters. "
             "Per-hit parameter_names / score_kind / parameters_capped are never shed."
+            + (" Those tools do not know the user's own registered components: a "
+               "trimmed user-component hit carries a content_hint with the search "
+               "that returns its full text." if user_trimmed else "")
         ),
     }
     return results, True
+
+
+def _user_hit_hint(hit) -> str:
+    """AM12: the recovery call for a trimmed hit of the user's OWN component.
+    get_operator_info / get_parameter_detail cannot look those up; a search
+    naming the component returns all of its chunks (exact-name injection), and
+    a small n_results keeps that answer far under the budget. "" otherwise."""
+    meta = hit.get("metadata") if isinstance(hit.get("metadata"), dict) else {}
+    if meta.get("license_tier") != "user" or not meta.get("name"):
+        return ""
+    try:
+        n = 2 + max(int(meta.get("io_parts") or 1), 1)
+    except (TypeError, ValueError):
+        n = 3
+    name = str(meta["name"])
+    return (f"user component '{name}': its full text (custom parameters with "
+            f"their menu tokens) comes back with hybrid_search(query={name!r}, "
+            f"n_results={min(n, 10)})")

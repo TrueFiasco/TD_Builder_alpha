@@ -59,6 +59,28 @@
   not know, naming the nearest real one (read-only tools answer and add a note),
   and `create_td_node` takes `name` for `node_name`. The webserver component is
   unchanged.
+- **Registering your own components (`register_component`) is more honest.**
+  A file named `particle.v2.tox` is now registered as `particle.v2` (the name
+  used to stop at the first dot, so `particle.v3.tox` silently replaced it);
+  every derived name is echoed in `name_note`, and a file registered under its
+  old first-dot name keeps it. A name already registered from another file is
+  refused (`name_taken`, nothing changed) unless `overwrite=true`. A parameter
+  driven by an expression records that expression, not TouchDesigner's stale
+  cached value. A failed registration no longer says builds "now resolve to
+  your component". The palette copy is atomic (temporary file, then replace);
+  a palette save reports `palette_target`; a file already in the palette
+  folder is registered palette-relative (portable), and other files are
+  flagged as stored by an absolute machine path. When the Windows Documents
+  lookup fails, the palette folder that already holds `Derivative/Palette` is
+  preferred and a guess is reported (`palette_note`, override
+  `TD_USER_PALETTE_DIR`). Long parameter lists are split into search chunks
+  that fit the 256-token embedding window: components registered before this
+  keep their old chunk until re-registered or
+  `py -3.11 kb_build/register_user_component.py --reindex-all` is run
+  (`hybrid_search` says so in `_retrieval_backend.user_store_note`). A
+  `prepare` answer over 24 KB comes in parts (`part`), a trimmed user hit in
+  an oversized search answer says how to read it whole (`content_hint`), and
+  a broken user store warns on stderr once per cause.
 - **The knowledge base keeps loading while the client is quiet** (Windows). The
   server's waiting read on standard input held the client's pipe, so the
   background load stopped at `import numpy` until the client sent its next

@@ -42,6 +42,40 @@ def _pars(lines, parm_values=None):
 
 
 # ---------------------------------------------------------------------------
+# AM4 — a saved expression is the default; a number par never holds a word
+# ---------------------------------------------------------------------------
+MIX = '772935937 Mix Mix 1 1 0 0 1 1 1 2 0.25 "" "" Main 3'
+
+
+def _pars_x(lines, parm_values=None, parm_expressions=None):
+    sk = {"interface_files": {"cparm": "?\npages 1 Main\n" + "\n".join(lines) + "\n?",
+                              "parm_values": dict(parm_values or {}),
+                              "parm_expressions": dict(parm_expressions or {})}}
+    pars, warns = uc.custom_parameters_from_skeleton(sk)
+    return {p["name"]: p for p in pars}, warns
+
+
+def test_am4_expression_wins_over_the_cached_constant():
+    by, warns = _pars_x([MIX], {"Mix": "off"}, {"Mix": "me.par.iop2.eval().par.Play"})
+    assert warns == []
+    assert by["Mix"]["default"] == "me.par.iop2.eval().par.Play"
+    assert by["Mix"]["default_is_expression"] is True
+
+
+def test_am4_number_par_with_a_word_constant_omits_the_default():
+    by, warns = _pars_x([MIX], {"Mix": "off"})
+    assert "default" not in by["Mix"] and by["Mix"]["type_class"] == "number"
+    assert any("'Mix'" in w and "not a number" in w for w in warns)
+
+
+def test_am4_multi_component_par_set_by_expression_omits_the_default():
+    by, warns = _pars_x([TINT], {"Tintr": "1", "Tintg": "0", "Tintb": "0"},
+                        {"Tintg": "me.par.Tintr"})
+    assert "default" not in by["Tint"]
+    assert any("Tintg" in w and "expression" in w for w in warns)
+
+
+# ---------------------------------------------------------------------------
 # AM5 — expression defaults are marked, never presented as literal values
 # ---------------------------------------------------------------------------
 def test_am5_expression_default_is_marked():

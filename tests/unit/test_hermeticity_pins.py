@@ -121,3 +121,34 @@ def test_agent_eval_substitutes_every_token_its_templates_declare():
         for token in sorted(set(re.findall(r"\{\{[A-Z_]+\}\}", raw))):
             assert f'"{token}"' in runner, \
                 f"{name} declares {token} but run_agent_eval.py never substitutes it"
+
+
+# ---------------------------------------------------------------------------
+# The build gate (eval/build_gate) pins TD_BUILDER_USER_DIR only as a side
+# effect of importing run_eval; nothing asserted it (CN2). A fresh process with
+# a "real" user dir in its environment must come out of the import pinned to a
+# throwaway temp dir, so the builder's registry merge never reads the real one.
+# ---------------------------------------------------------------------------
+def test_build_gate_pins_the_user_dir():
+    import shutil
+    import subprocess
+    real = str(Path(tempfile.gettempdir()) / "not_a_pin_real_user_dir")
+    env = {k: v for k, v in os.environ.items() if k != "TD_BUILDER_USER_DIR"}
+    env["TD_BUILDER_USER_DIR"] = real
+    code = ("import sys, os; sys.path.insert(0, sys.argv[1]); import gate_common, "
+            "paths; print(os.environ['TD_BUILDER_USER_DIR']); "
+            "print(paths.user_components_path().parent)")
+    out = subprocess.run([sys.executable, "-c", code,
+                          str(REPO / "eval" / "build_gate")],
+                         cwd=str(REPO), env=env, capture_output=True, text=True,
+                         timeout=120)
+    assert out.returncode == 0, out.stderr[-2000:]
+    pinned, registry_dir = out.stdout.strip().splitlines()[-2:]
+    try:
+        assert pinned != real, "importing the build gate must re-pin the user dir"
+        assert Path(pinned).resolve().is_relative_to(
+            Path(tempfile.gettempdir()).resolve()), pinned
+        assert Path(registry_dir) == Path(pinned), "the registry must follow the pin"
+    finally:
+        if pinned != real and Path(pinned).name.startswith("td_eval_user_pin_"):
+            shutil.rmtree(pinned, ignore_errors=True)

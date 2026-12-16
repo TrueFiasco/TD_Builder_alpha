@@ -35,6 +35,14 @@ def _curator_index() -> dict[str, str]:
     return out
 
 
+def _is_primary(ty: str, optype: str) -> bool:
+    """True if op type token 'DAT:text' is the example's own operator 'textDAT'.
+    The helper filters must never strip it: a Text DAT (or Null CHOP, In DAT...)
+    example is mostly that operator, and stripping it dropped the example."""
+    fam, _, base = ty.partition(":")
+    return bool(base) and (base + fam).lower() == optype.lower()
+
+
 def _op_for_optype(idn: C.Identity, optype: str):
     """Resolve an OPSnippet optype (e.g. 'analyzeCHOP') to an operators.json record."""
     return idn.by_pyclass.get(optype + "_Class")
@@ -66,7 +74,9 @@ def build(idn: C.Identity) -> list[dict]:
                 nm = (op.get("name") or "").lower()
                 ty = op.get("type") or ""
                 base = ty.split(":")[-1].lower()
-                if nm in _HELPER_NAMES or ty in _HELPER_TYPES or base in _HELPER_BASES:
+                if nm in _HELPER_NAMES or (
+                        (ty in _HELPER_TYPES or base in _HELPER_BASES)
+                        and not _is_primary(ty, optype)):
                     continue
                 if ty and ty not in co_types:
                     co_types.append(ty)

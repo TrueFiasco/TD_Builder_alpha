@@ -391,6 +391,23 @@
   - A known operator with no examples (e.g. GLSL POP) returned a bare `[]`. It
     now returns `{"_resolution": "no-examples", ...}` with a message pointing at
     `get_operator_info` and `hybrid_search`. Unknown names still return `[]`.
+- **A knowledge-base rebuild states only what its sources support** (code only;
+  the installed KB changes at the next rebuild). A create token is given only if
+  the operator census lists it: stripping `_Class` from a retired operator's
+  class used to invent 8 tokens TouchDesigner cannot create (`freedCHOP`,
+  `fontSOP`, `svgTOP`, ...); the 23 operators without one are listed in the
+  build output and `manifest.json`. The graph gets an operator node for every
+  census operator (178 were missing, including Text, Trace, Triangulate and
+  Alembic Out POP, so `list_pop_operators` never showed them) and fails the
+  build if a family stays short; nodes the census lacks are listed, not
+  deleted. Grouped parameters with letter suffixes (`t` -> `tx`/`ty`/`tz`,
+  `resolution` -> `resolutionw`/`resolutionh`) get their components from the
+  parameter capture, which must show the same label and page for each (869
+  groups, 2,367 components), and a grouped header is marked `tuple_group` with
+  its `tuple_components`. Text DAT examples are no longer dropped as helpers.
+  The `td_build` stamp comes from the census (`099.2025.32820`, was a hard-coded
+  `0.99.2025.32460`), and the build stops when the census and
+  `operator_types.json` name different builds.
 
 ## 0.2.1 — honesty pass: census-true ground truth, honest parsers, guarded KB
 

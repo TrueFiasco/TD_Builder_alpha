@@ -3,6 +3,16 @@
 ## Unreleased
 
 ### Fixed
+- **Agent eval: a scenario can let the agent edit files in its own run
+  folder, and the scorer can check what a tool was called with.** Every file
+  tool is blocked in model runs, so the GLSL file-sync scenario had to tell the
+  agent to rewrite the shader through a Python script and could only check that
+  some script ran. A scenario may now list `builtin_tools` (Read, Write, Edit
+  only): the runner allows them only under the run folder and still denies
+  reading the KB, and the scorer books any such call outside the run folder as
+  an error, whatever the CLI allowed. The new trace check `tool_args_re` counts
+  successful calls whose arguments match, so a successful Write/Edit on the
+  shader file counts as the on-disk evidence. No scenario uses either yet.
 - **`get_parameter_detail` offers the nearest real names when a parameter is not
   found** (build-review ticket 19). A wrong name, even a one-letter typo, used to
   get only `Parameter 'X' not found on operator 'Y'`. The answer still starts with

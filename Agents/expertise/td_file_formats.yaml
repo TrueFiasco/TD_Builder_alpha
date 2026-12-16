@@ -372,7 +372,7 @@ custom_parameters:
 
         '
       type_ids:
-        772805121: XY parameter (vec2)
+        772805121: Float parameter with 2 values (Name1, Name2); a real XY is 772813313 (Namex, Namey)
         772804865: Float parameter
       example: '?
 
@@ -456,17 +456,11 @@ custom_parameters:
     vec2valuey 17 0 parent().par.Poixy2
 
     '
-  CRITICAL_NAMING_CONVENTION: "Multi-value parameters use NUMERIC suffixes (1, 2,\
-    \ 3, 4), NOT letter suffixes (x, y, z, w)!\n\nCORRECT:\n  - parent().par.Poixy1\
-    \  (first component)\n  - parent().par.Poixy2  (second component)\n  - parent().par.Poixy3\
-    \  (third component for XYZ/XYZW)\n  - parent().par.Poixy4  (fourth component\
-    \ for XYZW)\n\nWRONG:\n  - parent().par.Poixyx  (this does NOT exist!)\n  - parent().par.Poixyy\
-    \  (this does NOT exist!)\n\nThis applies to all multi-value parameter types:\n\
-    \  - XY parameters → ParamName1, ParamName2\n  - XYZ parameters → ParamName1,\
-    \ ParamName2, ParamName3\n  - XYZW parameters → ParamName1, ParamName2, ParamName3,\
-    \ ParamName4\n  - RGB parameters → ParamName1, ParamName2, ParamName3\n  - RGBA\
-    \ parameters → ParamName1, ParamName2, ParamName3, ParamName4\n\nSource: User\
-    \ validation from human-edited TOX files (2025-12-17)\n"
+  CRITICAL_NAMING_CONVENTION: "Multi-value custom parameters name their values by\
+    \ type (counted in the TouchDesigner palette .parm files):\n  - Float/Int with\
+    \ size 2-4 -> Name1, Name2, Name3, Name4\n  - XY/XYZ -> Namex, Namey, Namez\n\
+    \  - UV -> Nameu, Namev\n  - WH -> Namew, Nameh\n  - RGB/RGBA -> Namer, Nameg,\
+    \ Nameb, Namea\nThe builder writes them from a list value: {\"Tint\": [1, 0, 0]}.\n"
   confidence: 0.99
 unknowns:
 - area: Binary header format in .n files

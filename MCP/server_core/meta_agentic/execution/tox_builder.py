@@ -125,12 +125,18 @@ flags =  {self._flags_tokens(parent_op.get("flags", {}) or {})}parlanguage 0
 end
 """
                     self._write_file(f"{container_path}.n", n_content)
-                    # Apply the parent container's own parameters (instancing/material/...).
+                    # Apply the parent container's own parameters (instancing/material/...),
+                    # its custom parameters split off first (BUG-K).
+                    custom, parent_params, custom_lines = self._custom_pars(
+                        parent_op, parent_name, td_type, dict(parent_op.get("parameters", {}) or {}))
                     parm_lines = ["?"]
-                    parm_lines += self._param_lines(parent_op.get("parameters", {}) or {}, td_type,
+                    parm_lines += self._param_lines(parent_params, td_type,
                                                     op_type, container_path, component_name, parent_name)
+                    parm_lines += custom_lines
                     parm_lines.append("?")
                     self._write_file(f"{container_path}.parm", "\n".join(parm_lines) + "\n")
+                    if custom:
+                        self._write_custom_parameters(container_path, *custom)
 
                     # Create container directory
                     (self.project_dir / container_path).mkdir(parents=True, exist_ok=True)

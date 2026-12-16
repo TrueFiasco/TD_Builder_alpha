@@ -15,6 +15,7 @@ from .models import (
 )
 from .operator_registry import OperatorRegistry
 from .glsl_uniforms import design_uniform_findings
+from .custom_pars import design_custom_par_findings
 
 
 def _short_type_is(node: Dict[str, Any], want: str) -> bool:
@@ -177,6 +178,7 @@ class FormatConverter:
         # Same reason for GLSL `uniforms`: judged on the design, at any depth, by the rule
         # set the builder uses (core/glsl_uniforms.py); the td_rules stage reports them.
         network.uniform_findings = design_uniform_findings(builder_json)
+        network.custom_par_findings = design_custom_par_findings(builder_json)
 
         return network
 

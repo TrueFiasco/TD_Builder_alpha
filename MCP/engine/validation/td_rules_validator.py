@@ -11,6 +11,7 @@ from typing import List, Dict, Any, Tuple
 from core.models import ValidationError, StageReport, TDNetwork, OperatorFamily
 from core.operator_registry import OperatorRegistry
 from core.glsl_uniforms import design_uniform_findings
+from core.custom_pars import design_custom_par_findings
 
 
 class TDRulesValidator:
@@ -83,17 +84,22 @@ class TDRulesValidator:
 
         # GLSL `uniforms`: the builder refuses a malformed value with these same messages
         # (core/glsl_uniforms.py decides for both), and ignores `uniforms` on other ops.
+        # Custom parameters (customPars/customPages) the same way (core/custom_pars.py).
         if isinstance(network_json, TDNetwork):
-            findings = getattr(network_json, "uniform_findings", None) or []
+            findings = [("GLSL_UNIFORMS", f) for f in
+                        getattr(network_json, "uniform_findings", None) or []]
+            findings += [("CUSTOM_PARS", f) for f in
+                         getattr(network_json, "custom_par_findings", None) or []]
         else:
-            findings = design_uniform_findings(network_json)
-        for severity, message in findings:
+            findings = [("GLSL_UNIFORMS", f) for f in design_uniform_findings(network_json)]
+            findings += [("CUSTOM_PARS", f) for f in design_custom_par_findings(network_json)]
+        for kind, (severity, message) in findings:
             (errors if severity == "error" else warnings).append(ValidationError(
-                code="GLSL_UNIFORMS_INVALID" if severity == "error" else "GLSL_UNIFORMS_NO_EFFECT",
+                code=f"{kind}_INVALID" if severity == "error" else f"{kind}_NO_EFFECT",
                 stage="td_rules",
                 severity=severity,
                 message=message,
-                location="uniforms",
+                location="uniforms" if kind == "GLSL_UNIFORMS" else "customPars",
                 suggestion=None,
             ))
 

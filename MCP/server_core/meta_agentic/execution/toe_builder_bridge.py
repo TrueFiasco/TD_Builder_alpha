@@ -225,6 +225,26 @@ def _import_glsl_uniforms():
 _GLSL_UNIFORMS = _import_glsl_uniforms()
 
 
+def _import_custom_pars():
+    """engine core.custom_pars -- the custom-parameter rules td_validate shares -- with
+    the same by-file fallback as _import_glsl_uniforms."""
+    try:
+        from core import custom_pars as cp
+        if hasattr(cp, "check_custom_pars"):
+            return cp
+    except Exception:
+        pass
+    import importlib.util
+    p = Path(__file__).resolve().parents[3] / "engine" / "core" / "custom_pars.py"
+    spec = importlib.util.spec_from_file_location("td_builder_custom_pars", str(p))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_CUSTOM_PARS = _import_custom_pars()
+
+
 def _load_external_manifest(resolved_path: Path) -> dict:
     """manifest_from_tox with a (path, mtime_ns, size)-keyed cache — the MCP server
     process is long-lived and a rebuilt .tox at the same path must not serve a stale
@@ -1208,6 +1228,8 @@ end
                 dropped.setdefault(k, None)
             if dropped:
                 self._warn_palette_param_drop(palette_name, name, dropped)
+            if _CUSTOM_PARS.has_custom_pars(container):
+                self._warn(_CUSTOM_PARS.no_effect_message(name, f"palette '{palette_name}'"))
             self.log(f"  Palette component '{palette_name}' as '{name}'")
             self._embed_palette_v2(palette_name, name, parent_path, position)
             return
@@ -1229,17 +1251,17 @@ end
 """)
 
         # Write container .parm file (apply the container's own parameters via the shared loop)
-        container_params = container.get("parameters", {}) or {}
+        # Custom parameters (.cparm) and their values are split off first (BUG-K).
+        custom, container_params, custom_lines = self._custom_pars(
+            container, name, td_type, dict(container.get("parameters", {}) or {}))
         parm_lines = ["?"]
         parm_lines += self._param_lines(container_params, td_type, container.get("type", "container"),
                                         container_path, parent_path, name)
+        parm_lines += custom_lines
         parm_lines.append("?")
         self._write_file(f"{container_path}.parm", "\n".join(parm_lines) + "\n")
-
-        # BUG-K FIX: Write custom parameters if specified
-        custom_pars = container.get("customPars", []) or container.get("custom_pars", [])
-        if custom_pars:
-            self._write_custom_parameters(container_path, custom_pars)
+        if custom:
+            self._write_custom_parameters(container_path, *custom)
 
         # Create container directory
         (self.project_dir / container_path).mkdir(parents=True, exist_ok=True)
@@ -1476,6 +1498,8 @@ end
                 self._warn_palette_param_drop(palette_component, name, params)
             if _GLSL_UNIFORMS.has_uniforms(op.get("uniforms")):
                 self._warn(_GLSL_UNIFORMS.no_effect_message(name, f"palette '{palette_component}'"))
+            if _CUSTOM_PARS.has_custom_pars(op):
+                self._warn(_CUSTOM_PARS.no_effect_message(name, f"palette '{palette_component}'"))
             self._embed_palette_v2(palette_component, name, container_path, position)
             return
 
@@ -1551,6 +1575,10 @@ end
                 raise ValueError(" ".join(problems))
         elif _GLSL_UNIFORMS.has_uniforms(op.get("uniforms")):
             self._warn(_GLSL_UNIFORMS.no_effect_message(name, td_type))
+
+        # Custom parameters (.cparm) and their values in `parameters`: checked by the rule
+        # set td_validate shares; values leave `params` and are written below.
+        custom, params, custom_lines = self._custom_pars(op, name, td_type, params)
 
         # Live create() auto-docks an op's helper DATs (GLSL shader/info DATs, callback
         # script DATs, table DATs, ...); the offline builder must replicate it. Driven by
@@ -1702,6 +1730,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # `parameters` the same way an operator does (BUG 2).
         parm_lines = ["?"]
         parm_lines += self._param_lines(params, td_type, op_type, full_path, container_path, name)
+        parm_lines += custom_lines
 
         # Wire host -> its docked children (callbacks/pixeldat/computedat/dat/...). Raw =
         # bypasses param validation (builder-owned links, not authored params) to match
@@ -1753,13 +1782,9 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         if content and "DAT" in td_type and isinstance(content, list):
             self._write_binary_table(f"{full_path}.table", content)
 
-        # BUG-003 FIX: Write custom parameters if operator is a base COMP
-        # Custom parameters are stored in .cparm files and only apply to base COMPs
-        if td_type == "COMP:base" or "base" in td_type.lower():
-            custom_pars = op.get("customPages", []) or op.get("customPars", [])
-            if custom_pars:
-                self._write_custom_parameters(full_path, custom_pars)
-                self.log(f"    Created {len(custom_pars)} custom parameters on {name}")
+        # BUG-003 FIX: custom parameters live in a .cparm beside the COMP's .parm
+        if custom:
+            self._write_custom_parameters(full_path, *custom)
 
     def _take_file_link(self, op: dict, params: dict, name: str):
         """Ticket 17: pull a DAT's file link out of the design -- the op fields
@@ -2942,97 +2967,32 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             f"data source; name its Out op. '{source}' has {len(names)} Out ops: {names}. "
             f"Use an explicit source, e.g. \"from\": \"{source}/{names[0]}\".")
 
-    def _write_custom_parameters(self, container_path: str, custom_pars: list):
-        """Write .cparm file for custom parameters on a container.
+    def _custom_pars(self, op: dict, name: str, td_type: str, params: dict):
+        """Check an operator's custom parameters (customPars / custom_pars / customPages)
+        with the rules td_validate shares (engine/core/custom_pars.py) and split their
+        values out of `params` (a local copy). Returns (custom, params, value_lines):
+        custom = (pars, pages) for _write_custom_parameters, or None. A malformed
+        definition or value fails the build with td_validate's message; custom
+        parameters on an operator that is not a COMP are a warning (no effect)."""
+        if not _CUSTOM_PARS.has_custom_pars(op):
+            return None, params, []
+        pars, pages, problems = _CUSTOM_PARS.check_custom_pars(op, name)
+        if problems:
+            raise ValueError(" ".join(problems))
+        entries, rest, problems = _CUSTOM_PARS.value_entries(pars, params, name)
+        if problems:
+            raise ValueError(" ".join(problems))
+        if not td_type.startswith("COMP:"):
+            self._warn(_CUSTOM_PARS.no_effect_message(name, td_type))
+            return None, params, []
+        lines = [_parm_line(code, mode, value, expr) for code, mode, value, expr in entries]
+        return (pars, pages), rest, lines
 
-        BUG-K FIX: Implements custom parameter support for base COMPs.
-
-        Format based on TD's .cparm file structure:
-        ?
-        pages N Page1 Page2 ...
-        hash ParamName "DisplayName" type subtype min_norm max_norm ... default "" "" PageName order
-        ?
-
-        Supported parameter types in JSON input:
-        - Float: {"name": "Speed", "type": "Float", "default": 1.0, "min": 0, "max": 10, "page": "Controls"}
-        - Int: {"name": "Count", "type": "Int", "default": 5, "min": 1, "max": 100, "page": "Controls"}
-        - Toggle: {"name": "Active", "type": "Toggle", "default": True, "page": "Controls"}
-        - String: {"name": "Label", "type": "String", "default": "Hello", "page": "Controls"}
-        - Menu: {"name": "Mode", "type": "Menu", "default": 0, "menuItems": ["Off", "On", "Auto"], "page": "Controls"}
-        """
-        if not custom_pars:
-            return
-
-        # Collect pages
-        pages = {}
-        for idx, par in enumerate(custom_pars):
-            page = par.get("page", "Custom")
-            if page not in pages:
-                pages[page] = []
-            pages[page].append((idx, par))
-
-        # Build cparm content
-        lines = ["?"]
-
-        # Pages line
-        page_names = list(pages.keys())
-        page_str = " ".join(f'"{p}"' if " " in p else p for p in page_names)
-        lines.append(f"pages {len(page_names)} {page_str}")
-
-        # Type hashes (observed from TD files)
-        TYPE_HASH = {
-            "float": 772804865,
-            "int": 772804865,
-            "toggle": -1374678781,
-            "string": 772804868,
-            "menu": 772804865,
-        }
-
-        # Parameter lines
-        for page_name, pars in pages.items():
-            for order, (global_idx, par) in enumerate(pars):
-                name = par.get("name", f"Par{global_idx}")
-                display = par.get("label", par.get("display", name))
-                par_type = par.get("type", "Float").lower()
-                default = par.get("default", 0)
-                min_val = par.get("min", 0)
-                max_val = par.get("max", 1)
-                enable_expr = par.get("enable", "")
-
-                hash_val = TYPE_HASH.get(par_type, 772804865)
-
-                if par_type == "float":
-                    # Float: hash Name "Display" 1 3 min_norm max_norm 1 min max 2 default "" "" Page order
-                    line = f'{hash_val} {name} "{display}" 1 3 {min_val} {min_val} 1 {max_val} {max_val} 2 {default} "" "" "{page_name}" {order}'
-                elif par_type == "int":
-                    # Int: similar to float but with integer values
-                    line = f'{hash_val} {name} "{display}" 1 1 {int(min_val)} {int(min_val)} 1 {int(max_val)} {int(max_val)} 2 {int(default)} "" "" "{page_name}" {order}'
-                elif par_type == "toggle":
-                    # Toggle: hash Name "Display" 1 1 0 0 1 1 1 2 default "" "" Page order
-                    def_val = 1 if default else 0
-                    line = f'{hash_val} {name} "{display}" 1 1 0 0 1 1 1 2 {def_val} "" "" "{page_name}" {order}'
-                elif par_type == "string":
-                    # String: hash Name "Display" 1 1 0 0 1 1 1 2 0 "default" "" Page order
-                    line = f'{hash_val} {name} "{display}" 1 1 0 0 1 1 1 2 0 "{default}" "" "{page_name}" {order}'
-                elif par_type == "menu":
-                    # Menu: More complex, need menu items
-                    menu_items = par.get("menuItems", par.get("menu_items", ["Option1", "Option2"]))
-                    # For now, use simplified format
-                    line = f'{hash_val} {name} "{display}" 1 1 0 0 1 {len(menu_items)-1} {len(menu_items)-1} 2 {int(default)} "" "" "{page_name}" {order}'
-                else:
-                    # Default to float
-                    line = f'{hash_val} {name} "{display}" 1 3 {min_val} {min_val} 1 {max_val} {max_val} 2 {default} "" "" "{page_name}" {order}'
-
-                # Add enable expression if provided
-                if enable_expr:
-                    line += f" {enable_expr}"
-
-                lines.append(line)
-
-        lines.append("?")
-
-        self._write_file(f"{container_path}.cparm", "\n".join(lines) + "\n")
-        self.log(f"    Created custom parameters: {len(custom_pars)} params on {len(pages)} page(s)")
+    def _write_custom_parameters(self, comp_path: str, pars: list, pages: list):
+        """Write a COMP's .cparm (custom parameter definitions) in TouchDesigner's own
+        layout -- see engine/core/custom_pars.py for the format and its evidence."""
+        self._write_file(f"{comp_path}.cparm", _CUSTOM_PARS.cparm_text(pars, pages))
+        self.log(f"    Created custom parameters: {len(pars)} on {len(pages)} page(s)")
 
     # Internal name overrides - user name -> TD internal name (BUG-011 fix)
     # These are operators where the user-friendly name differs from TD's internal name

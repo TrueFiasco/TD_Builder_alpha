@@ -34,7 +34,7 @@ import json
 import re
 import sys
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 AGENT_EVAL_DIR = Path(__file__).resolve().parent
 EVAL_DIR = AGENT_EVAL_DIR.parent
@@ -815,22 +815,27 @@ def _score_artifact(spec, run: NormalizedRun, work_dir: Path, res: ScoreResult) 
                   "block/pattern absent")
 
     for req in spec.get("work_file_re") or []:
-        # docked content DATs are FILE-BACKED (shaders/<host>_pixel.glsl beside
-        # the artifact, not inside the .dir) — glob the whole run work dir
-        hits = sorted(work_dir.rglob(req["file_glob"]))
-        if not hits:
-            _fail(res, f"artifact.work_file_re[{req['file_glob']}]", "no file matched glob")
+        # Docked content DATs live in one of two places (ticket 17): a PROJECT
+        # build links them as files beside the artifact (shaders/<host>_pixel.glsl,
+        # glob the whole run work dir); a STANDALONE .tox embeds the text in the
+        # DAT itself (<any container>/<host>_pixel.text inside the expanded .dir).
+        # Either counts; re / not_re apply to whichever text is found.
+        texts = [(h.name, h.read_text(encoding="utf-8", errors="replace"))
+                 for h in sorted(work_dir.rglob(req["file_glob"]))]
+        texts += _embedded_dat_texts(artifacts, req["file_glob"])
+        if not texts:
+            stem = PurePosixPath(req["file_glob"].replace("\\", "/")).stem
+            _fail(res, f"artifact.work_file_re[{req['file_glob']}]",
+                  f"no file matched glob beside the build, and no embedded DAT text "
+                  f"({stem}.text/.table) inside the artifact")
             continue
-        if "re" in req and not any(
-                re.search(req["re"], h.read_text(encoding="utf-8", errors="replace"),
-                          re.MULTILINE) for h in hits):
+        if "re" in req and not any(re.search(req["re"], t, re.MULTILINE) for _, t in texts):
             _fail(res, f"artifact.work_file_re[{req['file_glob']}:{req['re']}]", "no match")
         if "not_re" in req:
-            for h in hits:
-                if re.search(req["not_re"], h.read_text(encoding="utf-8", errors="replace"),
-                             re.MULTILINE):
+            for name, t in texts:
+                if re.search(req["not_re"], t, re.MULTILINE):
                     _fail(res, f"artifact.work_file_re[{req['file_glob']}:!{req['not_re']}]",
-                          f"matched in {h.name}")
+                          f"matched in {name}")
 
     for req in spec.get("n_file") or []:
         hits = _glob_all(artifacts, req["file_glob"])
@@ -848,6 +853,46 @@ def _score_artifact(spec, run: NormalizedRun, work_dir: Path, res: ScoreResult) 
             if "not_re" in req and re.search(req["not_re"], text, re.MULTILINE):
                 _fail(res, f"artifact.n_file[{req['file_glob']}:!{req['not_re']}]", "matched")
     return artifacts
+
+
+def _decode_dat_text(path: Path) -> str:
+    """Text of an expanded DAT `.text`/`.table`. `.text` is TD's binary form
+    (b"2\\n*" + 5 x u32 + u32 length + utf-8 body); `.table` is b"1\\n*" + pad +
+    4 x u32 (?, rows, cols, ?) then cells (u32 type, u8 len, bytes, 3 pad),
+    returned as tab-separated rows. Anything else is read as plain utf-8."""
+    import struct
+    raw = path.read_bytes()
+    try:
+        if path.suffix == ".text" and raw[:3] == b"2\n*" and len(raw) >= 27:
+            (n,) = struct.unpack(">I", raw[23:27])
+            return raw[27:27 + n].decode("utf-8", errors="replace")
+        if path.suffix == ".table" and raw[:3] == b"1\n*" and len(raw) >= 22:
+            _, rows, cols, _ = struct.unpack("<4I", raw[6:22])
+            pos, out = 22, []
+            for _r in range(rows):
+                row = []
+                for _c in range(cols):
+                    ln = raw[pos + 4]
+                    row.append(raw[pos + 5:pos + 5 + ln].decode("utf-8", errors="replace"))
+                    pos += 5 + ln + 3
+                out.append("\t".join(row))
+            return "\n".join(out) + "\n"
+    except (struct.error, IndexError):
+        pass
+    return raw.decode("utf-8", errors="replace")
+
+
+def _embedded_dat_texts(artifacts, file_glob: str) -> list:
+    """(name, text) for every DAT inside the expanded artifacts whose name
+    matches the file glob's last segment without its extension:
+    `**/shaders/*_pixel.glsl` -> `<any container>/*_pixel.text` (or `.table`)."""
+    stem = PurePosixPath(file_glob.replace("\\", "/")).stem
+    out = []
+    for art in artifacts:
+        for ext in (".text", ".table"):
+            for h in sorted(art.dir.rglob(stem + ext)):
+                out.append((h.relative_to(art.dir).as_posix(), _decode_dat_text(h)))
+    return out
 
 
 def _glob_all(artifacts, pattern):

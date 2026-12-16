@@ -131,6 +131,32 @@ class _NoContextSentinel:
 		return f"<unavailable: {self._name}>"
 
 
+def _tdutils_definition_names() -> dict:
+	"""Public names DEFINED in TD's `tdutils.TDDefinitions` (ParMode, PaneType, ...).
+
+	TD exposes these to a Text DAT through `__main__`, not through `td`. Only objects
+	whose ``__module__`` starts with "tdutils" are returned, so the stdlib names that
+	module imports (sys, re, math, typing, ...) are not injected. Returns {} when the
+	module cannot be imported (older TD builds, unit tests).
+	"""
+	try:
+		defs = importlib.import_module("tdutils.TDDefinitions")
+	except Exception:
+		return {}
+	names = {}
+	for name in dir(defs):
+		if name.startswith("_"):
+			continue
+		try:
+			obj = getattr(defs, name)
+		except Exception:
+			continue
+		module = getattr(obj, "__module__", None)
+		if isinstance(module, str) and module.startswith("tdutils"):
+			names[name] = obj
+	return names
+
+
 class TouchDesignerApiService(IApiService):
 	"""Implementation of the TouchDesigner API service"""
 
@@ -1077,12 +1103,18 @@ class TouchDesignerApiService(IApiService):
 
 		self._ensure_restore_point_tracked()
 
-		# Script namespace rule: start from the public names of the `td` module (the
-		# same set `from td import *` gives a Text DAT: ParMode, run, the operator
-		# classes such as textDAT/glslTOP/TOP, ...), then lay the entries below on top.
-		# `me` and `parent` get sentinels -- td.me / td.parent would otherwise leak in
-		# and point at the webserver component (td.parent() resolves to
-		# /mcp_webserver_base). `result` and `place` are this tool's own.
+		# Script namespace rule, lowest layer first (a later layer wins on a clash):
+		#   1. the public names DEFINED in `tdutils.TDDefinitions` -- TD's value types
+		#      such as ParMode, PaneType, JustifyType, Bounds, ParChange. A Text DAT sees
+		#      these because TD puts them in `__main__`; they are NOT attributes of `td`.
+		#      Only objects whose __module__ starts with "tdutils" are taken (the module
+		#      also re-exports sys/re/math/typing names). Skipped if the module is absent.
+		#   2. the public names of the `td` module (what `from td import *` gives: run,
+		#      the operator classes such as textDAT/glslTOP/TOP, OP, Par, ...);
+		#   3. the entries below. `me` and `parent` get sentinels -- td.me / td.parent
+		#      would otherwise leak in and point at the webserver component
+		#      (td.parent() resolves to /mcp_webserver_base). `result` and `place` are
+		#      this tool's own.
 
 		# place(host, x, y): position an op AND its docked children as a group. TD has no
 		# native group-move (only op.docked + per-op nodeX/nodeY), so this is injected as a
@@ -1093,10 +1125,11 @@ class TouchDesignerApiService(IApiService):
 				child.nodeX, child.nodeY = x + i * 160, y - 120
 			return host
 
+		local_vars = _tdutils_definition_names()
 		_td_names = getattr(td, "__all__", None) or [
 			n for n in dir(td) if not n.startswith("_")
 		]
-		local_vars = {n: getattr(td, n) for n in _td_names if hasattr(td, n)}
+		local_vars.update({n: getattr(td, n) for n in _td_names if hasattr(td, n)})
 		local_vars.update({
 			# Workhorse functions
 			"op":        td.op,

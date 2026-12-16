@@ -82,6 +82,9 @@
   not know, naming the nearest real one (read-only tools answer and add a note),
   and `create_td_node` takes `name` for `node_name`. The webserver component is
   unchanged.
+- **A stray `print` can no longer break the connection.** The offline server
+  keeps its answer channel to itself for as long as it runs; everything else that
+  prints during a call goes to stderr.
 - **Registering your own components (`register_component`) is more honest.**
   A file named `particle.v2.tox` is now registered as `particle.v2` (the name
   used to stop at the first dot, so `particle.v3.tox` silently replaced it);

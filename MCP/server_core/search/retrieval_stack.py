@@ -740,7 +740,8 @@ class RetrievalStack:
             if not getattr(self, "_inject_warned", False):
                 self._inject_warned = True
                 print(f"[retrieval_stack] WARNING: chunk injection failed ({e}); "
-                      f"named-operator results degraded for this session")
+                      f"named-operator results degraded for this session",
+                      file=sys.stderr)
             return
         for cid, doc, meta in zip(got.get("ids", []), got.get("documents", []), got.get("metadatas", [])):
             if cid not in pool:

@@ -13,7 +13,9 @@ import uuid
 from pathlib import Path
 from typing import Any, Sequence, Dict, Callable, List, Optional, Union
 import base64
+import contextlib
 import threading
+from io import TextIOWrapper
 import time
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -41,9 +43,9 @@ if str(_REPO_PHYS) not in sys.path:
 # to stdout and pollute the protocol — Claude Desktop then surfaces those
 # as "Unexpected token ... is not valid JSON" warnings to the user.
 #
-# Solution: redirect sys.stdout -> sys.stderr for the entire import and
-# module-level initialization phase. Restored to the real stdout in main()
-# right before stdio_server() takes over the protocol channel.
+# Solution: sys.stdout is sys.stderr from here on, for the life of the
+# process. Only stdio_server() gets the real stdout, as a private stream
+# (main()), so a print() during any later call cannot land between answers.
 #
 # mcp_server.py's own prints already use file=sys.stderr explicitly, so
 # this change doesn't affect them. It only catches the bare print() calls
@@ -670,11 +672,9 @@ def _load_kb():
     # CRITICAL stdout-pollution guard: KB/search submodules
     # (UnifiedGraphQuery / UnifiedSearchAdapter / sentence-transformers /
     # chromadb) emit bare print() progress like "🔍 Loading ..." to stdout.
-    # _ensure_kb() runs at RUNTIME on the first KB-dependent tool call —
-    # AFTER main() restored the real stdout, which IS the MCP JSON-RPC
-    # channel. Any such print corrupts the protocol and the client
-    # ("... is not valid JSON" -> server disconnected). Force every byte of
-    # this lazy load to stderr, then restore stdout for MCP responses.
+    # main() keeps the JSON-RPC channel private, so in the server such a print
+    # already goes to stderr; this swap covers a process that imports this
+    # module with its own stdout in place (tests, scripts).
     _saved_stdout = sys.stdout
     sys.stdout = sys.stderr
     try:
@@ -2574,13 +2574,10 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             )]
 
         elif name == "register_component":
-            # F2 stdout protocol invariant: this is the only tool that runs the
-            # heavy ingest machinery (chromadb + sentence-transformers via the
-            # user-components engine, then reload_user_store) MID-SESSION —
-            # after main() restored the real stdout, which IS the JSON-RPC
-            # channel. One bare print() from those libraries corrupts the
-            # protocol and disconnects the client, so the ENTIRE handler body
-            # runs under the same stdout->stderr swap _load_kb uses (~:390).
+            # This tool runs the heavy ingest machinery (chromadb +
+            # sentence-transformers via the user-components engine, then
+            # reload_user_store), which prints. Same stdout->stderr swap as
+            # _load_kb, for a process that imports this module.
             _saved_stdout = sys.stdout
             sys.stdout = sys.stderr
             try:
@@ -3458,9 +3455,10 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
 
 async def main():
     """Run the MCP server"""
-    # Restore real stdout for MCP JSON-RPC protocol. See top-of-file
-    # stdout-pollution guard.
-    sys.stdout = _real_stdout
+    # The real stdout belongs to the JSON-RPC protocol alone: it is wrapped for
+    # stdio_server() the way the library wraps it, and sys.stdout stays stderr.
+    # See top-of-file stdout-pollution guard.
+    protocol_out = TextIOWrapper(_real_stdout.buffer, encoding="utf-8")
     print(
         f"[td-builder] {SERVER_NAME} v{SERVER_VERSION} starting | "
         f"script={Path(__file__).resolve()} | cwd={os.getcwd()} | "
@@ -3472,12 +3470,9 @@ async def main():
     # ~4 min). Non-blocking: get_server_info / live-TD stay instant; a first
     # KB call either finds it already warm or briefly waits on _kb_lock.
     #
-    # Delay 2s before kicking off the load: _load_kb() mutates sys.stdout
-    # process-wide for the duration of the load (see stdout-pollution guard
-    # at line 446), so if it fires before the MCP `initialize` response is
-    # flushed, that response gets written to stderr and Claude Desktop's
-    # 60s handshake timeout fires. The sleep ensures stdio_server has
-    # already completed the handshake by the time the swap happens.
+    # Delay 2s before kicking off the load, so the MCP `initialize` answer is
+    # out before the imports compete for the interpreter (clients give the
+    # handshake 60s).
     def _delayed_kb_warmup():
         time.sleep(2.0)
         _ensure_kb()
@@ -3485,14 +3480,20 @@ async def main():
     # otherwise stop whenever the client is quiet (see stdio_input).
     private_stdin = take_stdin()
     threading.Thread(target=_delayed_kb_warmup, name="kb-warmup", daemon=True).start()
-    async with stdio_server(
-        stdin=anyio.wrap_file(private_stdin) if private_stdin is not None else None
-    ) as (read_stream, write_stream):
-        await app.run(
-            read_stream,
-            write_stream,
-            app.create_initialization_options()
-        )
+    try:
+        async with stdio_server(
+            stdin=anyio.wrap_file(private_stdin) if private_stdin is not None else None,
+            stdout=anyio.wrap_file(protocol_out),
+        ) as (read_stream, write_stream):
+            await app.run(
+                read_stream,
+                write_stream,
+                app.create_initialization_options()
+            )
+    finally:
+        # Give the stream back: dropping the wrapper would close the real stdout.
+        with contextlib.suppress(OSError, ValueError):
+            protocol_out.detach()
 
 if __name__ == "__main__":
     asyncio.run(main())

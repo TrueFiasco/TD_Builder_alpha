@@ -66,6 +66,16 @@ PARAMS_GT = GT / "params"               # live-TD param captures ({FAM}_{Name}_d
 # merged -- which is the intended contract, not an oversight.
 GT_OPERATOR_TYPES = MAIN / "eval" / "ground_truth" / "operator_types.json"
 GT_OPERATOR_TYPES_LEGACY = GT / "operator_types.json"
+# The live census operator_types.json is generated from. build_kb.preflight()
+# refuses to build unless both exist and agree (same MAIN anchor as above).
+GT_CENSUS = MAIN / "eval" / "ground_truth" / "td_census.json"
+
+
+def operator_types_path() -> Path:
+    """The operator_types.json a build actually reads: the tracked file, else
+    the legacy corpus copy. Identity and build_kb.preflight() both use this, so
+    the preflight checks the very file the build consumes."""
+    return GT_OPERATOR_TYPES if GT_OPERATOR_TYPES.exists() else GT_OPERATOR_TYPES_LEGACY
 CONFIG = RES / "Config"
 WIKI = RES / "Learn" / "OfflineHelp"
 WIKI_DOCS = WIKI / "https.docs.derivative.ca"      # Write_a_*.htm guide pages
@@ -500,8 +510,7 @@ class Identity:
         self.pyclass_to_n: dict[str, str] = {}
         self.name_norm_to_n: dict[str, str] = {}
         gt_by_fam_name: dict[tuple[str, str], str] = {}
-        gt_path = (GT_OPERATOR_TYPES if GT_OPERATOR_TYPES.exists()
-                   else GT_OPERATOR_TYPES_LEGACY)
+        gt_path = operator_types_path()
         gt = json.loads(gt_path.read_text(encoding="utf-8"))
         for fam, entries in (gt.get("operators") or {}).items():
             for e in entries:

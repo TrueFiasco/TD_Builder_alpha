@@ -119,6 +119,15 @@
   full deps + cached KB, same floors as kb-full (12 / 6). Advisory at bring-up;
   docs/CI.md gives the one-line promotion after two passing runs on PRs that
   matched the filter.
+- **The KB build refuses stale ground truth before it deletes anything, and a
+  failed graph rebuild fails the build.** `kb_build/build_kb.py` reads its
+  ground truth from the main tree; with the main tree checked out on an old
+  branch it would rebuild from the old 685-entry wiki scrape and re-create
+  phantom operator tokens, with every gate green. It now stops first, changing
+  nothing, when `td_census.json` is missing or the `operator_types.json` it
+  would read does not name exactly the census's operators. A failed graph
+  rebuild used to copy the old shipped graph file into the output and report
+  success; it now stops the build with the error.
 - **`get_parameter_detail` offers the nearest real names when a parameter is not
   found** (build-review ticket 19). A wrong name, even a one-letter typo, used to
   get only `Parameter 'X' not found on operator 'Y'`. The answer still starts with

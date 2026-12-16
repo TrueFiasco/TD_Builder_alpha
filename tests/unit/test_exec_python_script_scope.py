@@ -238,3 +238,62 @@ def test_script_namespace_has_td_names_and_sentinels(fake_service):
     assert "LEAKED" not in me_msg + parent_msg
     assert "outside any node" in me_msg
     assert "mcp_webserver_base" in parent_msg
+
+
+# --- ParMode & co. live in tdutils.TDDefinitions, NOT in td (live TD 2025.33070) ---
+
+def _fake_tddefinitions():
+    defs = types.ModuleType("tdutils.TDDefinitions")
+    ParMode = type("ParMode", (), {"EXPRESSION": "EXPRESSION"})
+    ParMode.__module__ = "tdutils.TDDefinitions"
+    PaneType = type("PaneType", (), {})
+    PaneType.__module__ = "tdutils.TDDefinitions"
+    defs.ParMode = ParMode
+    defs.PaneType = PaneType
+    # Stdlib re-exports that must NOT be injected.
+    import math as _math, collections as _collections
+    defs.math = _math
+    defs.OrderedDict = _collections.OrderedDict
+    # A tdutils-defined name that td also has: td's must win.
+    clash = type("run", (), {})
+    clash.__module__ = "tdutils.TDDefinitions"
+    defs.run = clash
+    return defs
+
+
+@pytest.fixture()
+def service_td_without_parmode(monkeypatch):
+    module = _load_api_service_module()
+    fake = _make_fake_td()
+    del fake.ParMode  # real td has no ParMode
+    monkeypatch.setattr(module, "td", fake)
+    monkeypatch.setattr(module, "tdu", object())
+    return module
+
+
+def test_parmode_comes_from_tddefinitions_when_td_lacks_it(service_td_without_parmode, monkeypatch):
+    module = service_td_without_parmode
+    defs = _fake_tddefinitions()
+    pkg = types.ModuleType("tdutils")
+    pkg.TDDefinitions = defs
+    monkeypatch.setitem(sys.modules, "tdutils", pkg)
+    monkeypatch.setitem(sys.modules, "tdutils.TDDefinitions", defs)
+    svc = module.TouchDesignerApiService()
+    script = (
+        "result = [ParMode.EXPRESSION, PaneType.__name__, run(),\n"
+        "          'math' in dir(), 'OrderedDict' in dir()]\n"
+    )
+    r = svc.exec_python_script(script)
+    assert r["success"] is True, r.get("error")
+    assert r["data"]["result"] == ["EXPRESSION", "PaneType", "ran", False, False]
+
+
+def test_missing_tddefinitions_does_not_break_scripts(service_td_without_parmode, monkeypatch):
+    module = service_td_without_parmode
+    monkeypatch.setitem(sys.modules, "tdutils.TDDefinitions", None)  # import -> ImportError
+    svc = module.TouchDesignerApiService()
+    r = svc.exec_python_script("result = run()\n")
+    assert r["success"] is True, r.get("error")
+    assert r["data"]["result"] == "ran"
+    r = svc.exec_python_script("result = ParMode\n")
+    assert r["success"] is False and "ParMode" in r["error"]

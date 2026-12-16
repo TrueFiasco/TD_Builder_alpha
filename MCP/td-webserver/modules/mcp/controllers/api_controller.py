@@ -46,6 +46,8 @@ class ApiServiceProtocol(Protocol):
 		node_type: str,
 		node_name: Optional[str] = None,
 		parameters: Optional[dict[str, Any]] = None,
+		node_x: Optional[int] = None,
+		node_y: Optional[int] = None,
 	) -> Result: ...
 
 	def delete_node(self, node_path: str) -> Result: ...

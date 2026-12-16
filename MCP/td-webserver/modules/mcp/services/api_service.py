@@ -84,6 +84,31 @@ def _glsl_sidecar_summary(node):
 		return None
 
 
+def place(host, x, y):
+	"""Position an op AND its docked children as a group.
+
+	TD has no native group-move (only op.docked + per-op nodeX/nodeY). One
+	implementation for both callers: create_node's nodeX/nodeY and the ``place``
+	helper injected into execute_python_script. See the td-builder-howto skill,
+	"Place every node".
+	"""
+	host.nodeX, host.nodeY = x, y
+	for i, child in enumerate(host.docked):
+		child.nodeX, child.nodeY = x + i * 160, y - 120
+	return host
+
+
+def _whole_number(value) -> Optional[int]:
+	"""A network-editor coordinate: an int, or a float with no fraction. Else None."""
+	if isinstance(value, bool):
+		return None
+	if isinstance(value, int):
+		return value
+	if isinstance(value, float) and value.is_integer():
+		return int(value)
+	return None
+
+
 class IApiService(Protocol):
 	"""API service interface"""
 
@@ -973,8 +998,28 @@ class TouchDesignerApiService(IApiService):
 		node_type: str,
 		node_name: Optional[str] = None,
 		parameters: Optional[dict[str, Any]] = None,
+		node_x: Optional[int] = None,
+		node_y: Optional[int] = None,
 	) -> Result:
-		"""Create a new node under the specified parent path"""
+		"""Create a new node under the specified parent path.
+
+		``node_x``/``node_y`` (whole numbers, optional) place it at creation, with its
+		docked children, through the shared ``place``; a missing one keeps the node's
+		own coordinate. The answer always carries the node's position read back
+		(``nodeX``/``nodeY``) and whether it was placed.
+		"""
+
+		coords = {}
+		for label, value in (("nodeX", node_x), ("nodeY", node_y)):
+			if value is None:
+				continue
+			whole = _whole_number(value)
+			if whole is None:
+				return error_result(
+					f"{label} must be a whole number (network-editor units), got {value!r}. "
+					"Nothing was created."
+				)
+			coords[label] = whole
 
 		self._ensure_restore_point_tracked()
 		parent_node = td.op(parent_path)
@@ -1014,6 +1059,13 @@ class TouchDesignerApiService(IApiService):
 						LogLevel.WARNING,
 					)
 
+		if coords:
+			place(
+				new_node,
+				coords.get("nodeX", new_node.nodeX),
+				coords.get("nodeY", new_node.nodeY),
+			)
+
 		node_info = self._get_node_summary(new_node)
 		# W6.3 (B36) — surface path/name/type at top-level data so existing
 		# clients (td_live_client.py:436-438 reads data['path']) get a useful
@@ -1024,6 +1076,10 @@ class TouchDesignerApiService(IApiService):
 			"name": new_node.name,
 			"type": new_node.OPType,
 			"result": node_info,
+			# Read back from the node, never echoed from the request.
+			"nodeX": new_node.nodeX,
+			"nodeY": new_node.nodeY,
+			"placed": bool(coords),
 		}
 		sidecars = _glsl_sidecar_summary(new_node)
 		if sidecars is not None:
@@ -1116,15 +1172,6 @@ class TouchDesignerApiService(IApiService):
 		#      (td.parent() resolves to /mcp_webserver_base). `result` and `place` are
 		#      this tool's own.
 
-		# place(host, x, y): position an op AND its docked children as a group. TD has no
-		# native group-move (only op.docked + per-op nodeX/nodeY), so this is injected as a
-		# built-in layout helper. See the td-builder-howto skill, "Place every node".
-		def place(host, x, y):
-			host.nodeX, host.nodeY = x, y
-			for i, child in enumerate(host.docked):
-				child.nodeX, child.nodeY = x + i * 160, y - 120
-			return host
-
 		local_vars = _tdutils_definition_names()
 		_td_names = getattr(td, "__all__", None) or [
 			n for n in dir(td) if not n.startswith("_")
@@ -1165,7 +1212,8 @@ class TouchDesignerApiService(IApiService):
 			),
 			# Output channel
 			"result":    None,
-			# Layout helper (def'd above): move an op + its docked children as a group.
+			# Layout helper (module level, shared with create_node): move an op + its
+			# docked children as a group.
 			"place":     place,
 		})
 

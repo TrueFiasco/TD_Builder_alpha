@@ -880,14 +880,67 @@ async def get_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
         return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
 
 
+def _node_position(arguments: dict):
+    """create_td_node's optional nodeX/nodeY: whole numbers. Returns (dict, error)."""
+    out = {}
+    for key in ("nodeX", "nodeY"):
+        value = arguments.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not (
+            isinstance(value, int) or (isinstance(value, float) and value.is_integer())
+        ):
+            return None, (
+                f"{key} must be a whole number (network-editor units), got {value!r}. "
+                "Nothing was created."
+            )
+        out[key] = int(value)
+    return out, None
+
+
+def _create_position_note(node: dict, asked: dict) -> str:
+    """Where the created node is, from the position the SERVER returned.
+
+    Never echoes the request: an older webserver ignores nodeX/nodeY and returns
+    no position, and then the node must not be reported as placed.
+    """
+    x, y = node.get("nodeX"), node.get("nodeY")
+    path = node.get("path", "unknown")
+    how = f"place(op('{path}'), x, y) in execute_python_script"
+    if x is None or y is None:
+        if asked:
+            return (
+                "\n⚠️ Not placed: this webserver did not report a position, so it is an "
+                "older version that ignores nodeX/nodeY. Place the node (and its docked "
+                f"helpers) with {how}."
+            )
+        return (
+            "\nPosition not reported by this webserver. Place the node with "
+            f"nodeX/nodeY in the creating call, or with {how}."
+        )
+    if node.get("placed"):
+        return f"\nPlaced at ({x}, {y}); docked helpers moved with it."
+    text = f"\nLanded at ({x}, {y}), not placed."
+    if asked:
+        return text + f" The webserver did not apply nodeX/nodeY; place it with {how}."
+    return text + (
+        " Pass nodeX/nodeY in the creating call to place a node (docked helpers move "
+        f"with it), or move it now with {how}."
+    )
+
+
 async def create_td_node(arguments: dict) -> Sequence[TextContent]:
     """Create a new operator under a parent path."""
+    position, error = _node_position(arguments)
+    if error:
+        return [TextContent(type="text", text=error)]
     try:
         async with TDClient(read_timeout=60.0) as client:
             response = await client.post("/api/nodes", json={
                 "parentPath": arguments["parent_path"],
                 "nodeType": arguments["node_type"],
-                "nodeName": arguments.get("node_name")
+                "nodeName": arguments.get("node_name"),
+                **position,
             })
 
             if response.status_code != 200:
@@ -900,6 +953,7 @@ async def create_td_node(arguments: dict) -> Sequence[TextContent]:
                 op_type = node.get("type", "unknown")
                 path = node.get("path", "unknown")
                 text = f"Created node: {name} ({op_type}) at {path}"
+                text += _create_position_note(node, position)
                 text += _glsl_sidecar_note(node.get("glsl_sidecars"))
                 text += _restore_point_note(node)
                 return [TextContent(type="text", text=text)]
@@ -1463,7 +1517,9 @@ TD_LIVE_TOOLS: List[Tool] = [
             "GLSL-family ops (glslTOP/glslPOP/glslMAT) ship with docked sidecars "
             "TD creates automatically — the reply names the shader DAT(s) to "
             "write code into, the <name>_info DAT where compile errors land, and "
-            "the pre-wired shader-source pars; use those, do not create your own."
+            "the pre-wired shader-source pars; use those, do not create your own. "
+            "Pass nodeX/nodeY to place the node at creation (docked helpers move with "
+            "it); the reply states the position the node really has."
         ),
         inputSchema={
             "type": "object",
@@ -1479,6 +1535,14 @@ TD_LIVE_TOOLS: List[Tool] = [
                 "node_name": {
                     "type": "string",
                     "description": "Optional name for the new node"
+                },
+                "nodeX": {
+                    "type": "integer",
+                    "description": "Optional network-editor X position, set at creation"
+                },
+                "nodeY": {
+                    "type": "integer",
+                    "description": "Optional network-editor Y position, set at creation"
                 }
             },
             "required": ["parent_path", "node_type"]

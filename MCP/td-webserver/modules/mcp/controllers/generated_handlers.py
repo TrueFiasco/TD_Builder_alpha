@@ -160,6 +160,8 @@ def create_node(**kwargs) -> Result:
         - parentPath: Required. Path to parent node.
         - nodeType: Required. Type of node to create (e.g., "noiseTOP").
         - nodeName: Optional. Name for the new node.
+        - nodeX, nodeY: Optional. Whole numbers; place the node (and its docked
+          children) at creation.
     """
     log_message(f"create_node called with kwargs: {kwargs}", LogLevel.DEBUG)
 
@@ -186,7 +188,9 @@ def create_node(**kwargs) -> Result:
         parent_path=parent_path,
         node_type=node_type,
         node_name=node_name,
-        parameters=parameters
+        parameters=parameters,
+        node_x=body.get("nodeX"),
+        node_y=body.get("nodeY"),
     )
 
 

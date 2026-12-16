@@ -3,6 +3,17 @@
 ## Unreleased
 
 ### Fixed
+- **`create_td_node` places the node it creates** (build-review ticket 12,
+  part B). The live server's own instruction says to set `nodeX`/`nodeY` in
+  the creating call, and the tool had no way to do it. It now takes optional
+  whole-number `nodeX` and `nodeY`, set at creation; docked helper DATs move
+  with their host through the same `place()` the script tool gives scripts
+  (one implementation, now at module level in `api_service.py`). The answer
+  states the position read back from the node; without a position it says
+  where the node landed and how to place it. Against an older webserver that
+  ignores the arguments, the client says the node was not placed instead of
+  echoing the request. The webserver part takes effect after the install tree
+  is updated and TouchDesigner restarted.
 - **Live script answers fit the 24 KB answer budget** (build-review ticket 11,
   item 4). In a long real-world build one `execute_python_script` answer was
   211,018 characters of printed output: spent and unreadable. A whole

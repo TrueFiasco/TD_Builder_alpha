@@ -172,18 +172,25 @@ def getCookErrors(**kwargs) -> Result:
     source_filter = kwargs.get("source_filter") or kwargs.get("sourceFilter")
     severity_filter = kwargs.get("severity_filter") or kwargs.get("severityFilter")
     limit = int(kwargs.get("limit", 100))
-    include_interface = kwargs.get("include_interface", True)
-    if isinstance(include_interface, str):
-        include_interface = include_interface.strip().lower() not in ("false", "0", "no", "off")
+    include_interface = _include_interface(kwargs)
 
     result = error_monitor.get_cook_errors(
         source_filter=source_filter,
         severity_filter=severity_filter,
         limit=limit,
-        include_interface=bool(include_interface),
+        include_interface=include_interface,
     )
 
     return result
+
+
+def _include_interface(kwargs) -> bool:
+    """The include_interface query parameter: absent means True (every entry, as
+    an older client expects); "false", "0", "no", "off" mean False."""
+    value = kwargs.get("include_interface", True)
+    if isinstance(value, str):
+        return value.strip().lower() not in ("false", "0", "no", "off")
+    return bool(value)
 
 
 def getErrorSummary(**kwargs) -> Result:
@@ -202,13 +209,17 @@ def getErrorSummary(**kwargs) -> Result:
                     "error": {"count": 1, "latest": {...}},
                     "fatal": {"count": 0, "latest": null}
                 },
-                "total_count": 3
+                "total_count": 3,
+                "interface_left_out": 0
             }
         }
+
+    Query parameters:
+        - include_interface: as for /api/feedback/errors/cook
     """
     log_message("getErrorSummary called", LogLevel.DEBUG)
 
-    result = error_monitor.get_error_summary()
+    result = error_monitor.get_error_summary(include_interface=_include_interface(kwargs))
 
     return result
 
@@ -274,6 +285,7 @@ def getPythonExceptions(**kwargs) -> Result:
 
     Query parameters:
         - limit: Maximum exceptions to return (default: 50)
+        - include_interface: as for /api/feedback/errors/cook
 
     Response:
         {
@@ -296,7 +308,8 @@ def getPythonExceptions(**kwargs) -> Result:
 
     limit = int(kwargs.get("limit", 50))
 
-    result = error_monitor.get_python_exceptions(limit=limit)
+    result = error_monitor.get_python_exceptions(
+        limit=limit, include_interface=_include_interface(kwargs))
 
     return result
 

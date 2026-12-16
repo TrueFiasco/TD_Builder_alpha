@@ -437,10 +437,13 @@ class APIControllerOpenAPI(IController):
 	@staticmethod
 	def _withhold_project(result) -> None:
 		"""The public route answers "is TouchDesigner up, which version" to anyone;
-		which project file is open (name, folder) is for a caller with the token."""
+		which project file is open (name, folder) and its timeline are for a caller
+		with the token."""
 		data = result.get("data") if isinstance(result, dict) else None
 		if isinstance(data, dict) and "project" in data:
 			data["project"] = {"withheld": "send the token to see the open project"}
+		if isinstance(data, dict):
+			data.pop("timeline", None)
 
 	def _read_only_denial(self, method: str, path: str) -> Optional[str]:
 		"""Read-only policy checkpoint (D3). Returns a denial reason string when the

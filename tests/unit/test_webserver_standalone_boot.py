@@ -37,7 +37,7 @@ WEBSERVER = REPO / "MCP" / "td-webserver"
 MODULES = WEBSERVER / "modules"
 README = WEBSERVER / "README.md"
 # The webserver's MCP API version (modules/utils/version.py); bump both together.
-MCP_API_VERSION = "1.6.0"
+MCP_API_VERSION = "1.7.0"
 
 
 def _load(name: str, path: Path):
@@ -233,19 +233,21 @@ def test_embedded_copy_boots_the_real_controller(tmp_path):
 
 def test_public_info_route_gives_the_open_project_only_with_the_token(tmp_path):
 	"""get_td_info's route answers without a token ("is TouchDesigner up"); which
-	project file is open is only for a caller with the token."""
+	project file is open, and the timeline, are only for a caller with the token."""
 	out = _run(
 		"""
 		import types
 		td = sys.modules["td"]
 		td.app = types.SimpleNamespace(version="099", build="2025.1", osName="W", osVersion="10")
-		td.project = types.SimpleNamespace(name="show.3.toe", folder="D:/work")
+		td.project = types.SimpleNamespace(name="show.3.toe", folder="D:/work", cookRate=60)
+		td.root = types.SimpleNamespace(time=types.SimpleNamespace(frame=7, rate=60, play=True))
 		r = boot_embedded()
 		c = r["controller"]
 		def info(headers):
 			req = {"method": "GET", "uri": "/api/td/server/td", "pars": {}, "data": "", **headers}
 			resp = c.onHTTPRequest(None, req, {})
-			return resp.get("statusCode"), json.loads(resp.get("data"))["data"]["project"]
+			data = json.loads(resp.get("data"))["data"]
+			return resp.get("statusCode"), data["project"], data.get("timeline")
 		print(json.dumps({
 			"tokenless": info({}),
 			"with_token": info({"Authorization": "Bearer test-token"}),
@@ -253,10 +255,11 @@ def test_public_info_route_gives_the_open_project_only_with_the_token(tmp_path):
 		""",
 		tmp_path,
 	)
-	code, project = out["tokenless"]
-	assert code == 200 and set(project) == {"withheld"}
-	code, project = out["with_token"]
+	code, project, timeline = out["tokenless"]
+	assert code == 200 and set(project) == {"withheld"} and timeline is None
+	code, project, timeline = out["with_token"]
 	assert code == 200 and project["name"] == "show.3.toe" and project["saveNumber"] == 3
+	assert timeline == {"frame": 7, "rate": 60, "playing": True, "cookRate": 60}
 
 
 def test_disk_modules_win_over_the_embedded_copy(tmp_path):

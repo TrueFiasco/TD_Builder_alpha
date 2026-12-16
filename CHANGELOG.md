@@ -18,6 +18,30 @@
   expert prompts match.
 
 ### Fixed
+- **Live tools after the TouchDesigner 2025.33070 upgrade** (webserver component
+  MCP API 1.7.0; swap the component as for 1.6.0 below). A failed Python callback
+  (a Script CHOP/DAT `onCook`, an Execute DAT) leaves `errors()` and `warnings()`
+  empty; its traceback is only in `scriptErrors()` of the DAT holding it.
+  `get_cook_errors`, `get_error_summary`, `get_td_node_errors` and
+  `get_python_exceptions` now list it once, with the DAT, the operator it is
+  docked to and the whole traceback; asked for the Script CHOP itself,
+  `get_td_node_errors` reads its callbacks DAT. `get_error_summary` and
+  `get_python_exceptions` leave TouchDesigner's own interface (`/ui`, `/sys`) out
+  and count it, as `get_cook_errors` does (`include_interface=true` keeps it).
+  `capture_op_viewer` gave POP bounds of zero: it read `computeBounds()`, which is
+  all zeros on a POP; it reads `bounds()` now. `get_td_info` adds the timeline
+  (frame, rate, playing or paused) and the cook rate, only with the token, and
+  reads `project.modified` as a bool or as the list of changed operators that
+  2025.33070 gives. `get_td_nodes` gives each node's wired inputs on a line of its
+  own (`in: 0←ramp1, 1←noise1(out 1)`): a 200-node chain went from 8,834 to
+  13,507 bytes. `get_glsl_status` tells a failed compile apart from an op that
+  compiled but has other errors, names the shader DAT and file to edit in both
+  of its forms, and its description says what it really does. The Engine COMP
+  note names the Info CHOP channels 2025.33070 has. `eval/build_gate/
+  confirm_custom_pars.py` expected the wrong style names (TouchDesigner reports
+  RGB as RGBA, XY and XYZ as XYZW, UV as UVW). The skill gained rows on fresh POP
+  reads, checking a uniform, the reference search, Script operator state,
+  binding to a menu and callback errors.
 - **A wire's input number decides the input.** The builder ignored `to_input`: two
   numbered wires into a Composite TOP were built swapped and a lone wire to input 1
   landed on input 0, with SUCCESS; `{source, target}` wires were not written at all

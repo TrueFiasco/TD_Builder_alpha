@@ -46,6 +46,13 @@ class _BBox:
         self.size = _Vec(2, 2, 2)
 
 
+class _ZeroBBox:
+    """What computeBounds() gives on a POP in 2025.33070: zeros."""
+
+    def __init__(self):
+        self.min = self.max = self.center = self.size = _Vec(0, 0, 0)
+
+
 class FakeViewer:
     """A temp opviewerTOP whose saveByteArray yields a scripted size progression."""
 
@@ -106,7 +113,12 @@ class FakePop:
     def numPoints(self, delayed=False, max=False):
         return self._num_points
 
+    # Measured in 2025.33070: computeBounds() is all zeros on a POP, always;
+    # bounds() is right.
     def computeBounds(self, delayed=False):
+        return _ZeroBBox()
+
+    def bounds(self, delayed=False):
         return self._bbox
 
     def parent(self):
@@ -322,7 +334,7 @@ def test_pop_num_points_method_is_called_not_serialized(monkeypatch):
     # bound method, and the sidecar serialized
     # "<built-in method numPoints of td.pointgeneratorPOP object at 0x...>".
     # The service must CALL it and ship an int; bounds must come from
-    # computeBounds()/bounds because pointBoundingBox does not exist on POPs.
+    # bounds() (pointBoundingBox does not exist on POPs; computeBounds() is zeros).
     registry = {}
     parent = FakeParent(registry)
     pop = FakePop("/project1/pts", parent, num_points=10000)

@@ -22,6 +22,17 @@ JSON report; read it against the questions below.
    above the range clamped?
 5. engine: the operators docked to a new Engine COMP and the channel names of
    its Info CHOP (initialize_fail / engine_error / component_error present?).
+
+Answers read in TouchDesigner 2025.33070 (MCP API 1.7.0 is built on them):
+``project.modified`` is a list of operator paths, not a bool; the Engine COMP's
+Info CHOP has engine_launching, engine_running, engine_none, engine_error,
+component_loading, component_loaded, component_unloading, component_none,
+component_error, crash_reload_count and no initialize_fail; a failed Python
+callback leaves errors() and warnings() empty and is only in scriptErrors() of
+its DAT (twice, as "Error:" and "Warning:"; ``root.scriptErrors(recurse=True)``
+about 3 ms); on a POP computeBounds() is all zeros and bounds() is right;
+custom parameter ``style`` is reported by family (RGB -> RGBA, XY/XYZ -> XYZW,
+UV -> UVW).
 """
 import json
 

@@ -35,7 +35,7 @@ KB_IDENTITY_FIELDS = ("kb_manifest_version", "kb_sha")
 # dirty run (or a pin regression) therefore REFUSES --compare instead of
 # silently measuring KB ∪ user-store under a KB-only identity.
 AGENT_IDENTITY_FIELDS = (
-    "scenario_set_version", "model_id", "cli_version", "server_version",
+    "scenario_set_version", "model_id", "cli_version",
     "kb_manifest_version", "kb_sha", "tool_inventory_hash",
     "live_tool_inventory_hash", "guidance_hash", "user_store",
 )
@@ -54,7 +54,12 @@ AGENT_IDENTITY_FIELDS = (
 # pipeline each snapshot actually ran on. Current main runs SEVEN stages
 # (MCP/engine/validation/pipeline.py appends 7); the "2.5"/"3.5" stage labels
 # in that file's comments are why 5 and 6 keep being miscounted.
-AGENT_IDENTITY_WARN_FIELDS = ("engine_code_hash",)
+# server_version joined this tier at the 0.2.1 bump: it is the release label of
+# the code under test, not part of the yardstick. In the refuse tier every
+# version bump switched the nightly replay compare off until a hand refresh,
+# though the replay re-measures exactly that code; engine_code_hash, the finer
+# code fingerprint, already only warns.
+AGENT_IDENTITY_WARN_FIELDS = ("engine_code_hash", "server_version")
 
 
 def redact_path(p, extra_roots: tuple[Path, ...] = ()) -> str:

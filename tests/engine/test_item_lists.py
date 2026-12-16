@@ -131,7 +131,9 @@ def test_what_nobody_can_read_fails_validate_and_build_in_the_same_words(
     ({"pt1linebreak": True}, "multiplelinestrips"),
     ({"pt0tanin": [1, 2, 3]}, 'interpmethod to "cubicbeziertang"'),
     ({"pt0position": [1, 2]}, "has no such field; it has pt0posx"),
-    ({"pt0pointscale": 2, "attr0name": "pointscale"}, "does not know how TouchDesigner stores"),
+    ({"pt0pointrepeat": 2, "enablepointrepeat": True}, 'interpmethod "bspline"'),
+    ({"pt0foo": 2, "attr0customname": "foo", "attr0type": "matrix"},
+     "does not know how TouchDesigner stores"),
 ])
 def test_a_field_the_operator_lacks_is_left_out_and_said(tmp_path, parameters, words):
     b, root = _build(tmp_path, _line(pt0posx=1, **parameters))
@@ -186,7 +188,8 @@ def test_the_fields_follow_the_settings_as_in_touchdesigner():
         'none None sym Symmetric aligned Aligned 2',
         '235942657 pt:pt0tanin "Tangent In" 2 -0.5 "" "" 2 0 "" "" 2 0 "" "" Points 3',
         '235942657 pt:pt0tanout "Tangent Out" 2 0.5 "" "" 2 0 "" "" 2 0 "" "" Points 4']
-    assert lines("POP:line", enableweights="on", divmethod="defpersegment")[::2] == [
+    assert lines("POP:line", enableweights="on", interpmethod="cardinal",
+                 divmethod="defpersegment")[::2] == [
         '772804866 pt:pt0divs Divisions 1 3 1 1 1 1 10 2 1 "" "" Points 1',
         '772804865 pt:pt0weight Weight 1 3 0.0001 0.0001 1 1 10 2 1 "" "" Points 3']
     assert lines("POP:line", multiplelinestrips=True, attr0name="color") == [
@@ -194,6 +197,96 @@ def test_the_fields_follow_the_settings_as_in_touchdesigner():
         '235938817 pt:pt0color Color 2 1 "" "" 2 1 "" "" 2 1 "" "" 2 1 "" "" Points 3']
     assert lines("POP:point", createp="off", attr0customname="LSInfo", attr0type="uint",
                  attr0numcomps=2) == ['235934210 pt:pt0lsinfo Lsinfo 2 0 "" "" 2 0 "" "" Points 1']
+
+
+def test_a_line_with_everything_on_is_what_touchdesigner_saved():
+    fields, _ = item_lists.point_fields("POP:line", dict(
+        multiplelinestrips=True, interpmethodpersegment=True, enableweights=True,
+        enabletangent=True, enablepointrepeat=True, interpmethod="cubicbeziertang",
+        divmethod="defpersegment", attr0name="color"))
+    assert item_lists.cparm_text("pt", fields) == """?
+pages 1 Points
+202379544 pt Point Points 0
+235933955 pt:pt0linebreak "Line Break" 2 0 "" "" Points 1
+772804866 pt:pt0divs Divisions 1 3 1 1 1 1 10 2 1 "" "" Points 2
+235942657 pt:pt0pos Position 2 0 "" "" 2 0 "" "" 2 0 "" "" Points 3
+235933967 pt:pt0method Method 2 0 "" "" Points 4097 4 linear Linear cardinal \
+"Cardinal (Interpolating)" bspline BSpline cubicbeziertang "Cubic Bezier With Tangents" 4
+772804865 pt:pt0weight Weight 1 3 0.0001 0.0001 1 1 10 2 1 "" "" Points 5
+235933967 pt:pt0taninconstraint "In Tangent Constraint" 2 1 "" "" Points 4097 3 \
+none None sym Symmetric aligned Aligned 6
+235942657 pt:pt0tanin "Tangent In" 2 -0.5 "" "" 2 0 "" "" 2 0 "" "" Points 7
+235942657 pt:pt0tanout "Tangent Out" 2 0.5 "" "" 2 0 "" "" 2 0 "" "" Points 8
+235938817 pt:pt0color Color 2 1 "" "" 2 1 "" "" 2 1 "" "" 2 1 "" "" Points 9
+772804866 pt:pt0pointrepeat "Point Repeat" 1 3 1 1 1 1 10 2 1 "" "" Points 10
+?
+""".replace("\\\n", "")
+
+
+@pytest.mark.parametrize("curve, fields", [
+    ("linear", []), ("cardinal", ["weight"]), ("bspline", ["weight", "pointrepeat"]),
+    ("cubicbeziertang", ["taninconstraint", "tanin", "tanout"]), ("cubicbezier", ["weight"]),
+    ("quadraticbezier", ["weight"])])
+def test_the_curve_type_decides_as_measured_in_touchdesigner(curve, fields):
+    on = dict(interpmethod=curve, enableweights=1, enabletangent=1, enablepointrepeat=1)
+    assert list(item_lists.point_fields("POP:line", on)[0]) == ["pos"] + fields
+    assert list(item_lists.point_fields("POP:line", dict(on, interpmethodpersegment=1))[0]) == [
+        "pos", "method", "weight", "taninconstraint", "tanin", "tanout", "pointrepeat"]
+    assert list(item_lists.point_fields("POP:line", dict(
+        interpmethod=curve, interpmethodpersegment=1))[0]) == ["pos", "method"]
+
+
+@pytest.mark.parametrize("kind, size, code", [
+    ("double", 3, 235934465), ("int", 3, 235934466), ("uint", 3, 235934466),
+    ("dir", 3, 235934465), ("ddir", 3, 235934465), ("color", 4, 235934721),
+    ("dcolor", 4, 235934721), ("quat", 4, 235934721), ("dquat", 4, 235934721)])
+def test_the_type_of_an_attribute_decides_its_size(kind, size, code):
+    fields, unknown = item_lists.point_fields("POP:point", dict(
+        attr0customname="foo", attr0type=kind, attr0numcomps="3"))
+    assert item_lists.cparm_text("pt", fields).splitlines()[4] == (
+        f"{code} pt:pt0foo Foo " + " ".join(['2 0 "" ""'] * size) + " Points 2")
+    assert unknown == []
+
+
+@pytest.mark.parametrize("pop, left_out, definition", [
+    ("POP:line", 0.4, "2 0.4"), ("POP:primitive", 0.4, "2 0"), ("POP:point", 0, "2 0")])
+def test_a_point_left_out_takes_the_value_of_its_custom_attribute(pop, left_out, definition):
+    cparm, _r, values, _e, _w = item_lists.take(
+        pop, {"attr0customname": "foo", "attr0value0": 0.4, "pt1foo": 2, "addpts": 1}, "l1")
+    assert dict(values)["pt0foo"] == left_out and dict(values)["pt1foo"] == 2
+    assert f"pt:pt0foo Foo {definition} " in cparm
+
+
+def test_a_built_in_attribute_keeps_its_own_default():
+    _c, _r, values, _e, _w = item_lists.take(
+        "POP:line", {"attr0name": "color", "attr0value0": 0.2, "pt1color": [0, 0, 0, 1]}, "l1")
+    assert dict(values)["pt0colorr"] == 1
+
+
+@pytest.mark.parametrize("name, settings", [
+    ("pointrepeat", {"enablepointrepeat": 1, "interpmethod": "bspline"}),
+    ("weight", {"enableweights": 1, "interpmethod": "cardinal"}), ("pos", {})])
+def test_an_attribute_named_like_a_setting_of_the_points_is_refused(name, settings):
+    params = dict(settings, attr0customname=name, pt0posx=1)
+    errors = item_lists.take("POP:line", params, "l1")[3]
+    assert any(f"pt0{name}" in e and "rename the attribute" in e for e in errors)
+    if settings:    # the setting is off: the name is free
+        assert item_lists.take("POP:line", {"attr0customname": name, "pt0posx": 1}, "l1")[3] == []
+
+
+def test_a_point_pop_is_not_told_to_use_line_settings():
+    _c, _r, _v, _e, warnings = item_lists.take(
+        "POP:point", {"pt0weight": 2, "pt0pointrepeat": 2, "pt0linebreak": 1, "pt0posx": 1}, "p1")
+    assert len(warnings) == 3
+    assert all("only the points of a Line POP have it" in w for w in warnings)
+
+
+def test_divisions_follow_an_output_that_cannot_be_judged():
+    def has(output, used=frozenset()):
+        return "divs" in item_lists.point_fields(
+            "POP:line", {"divmethod": "defpersegment", "output": output}, used)[0]
+    assert has("subdivlines") and not has("ctrlpoints")
+    assert not has({"expr": "me.name"}) and has({"expr": "me.name"}, frozenset({"divs"}))
 
 
 @pytest.mark.requires_kb

@@ -47,20 +47,24 @@
   beside the operator defines the fields. The builder never wrote it, so
   TouchDesigner dropped every value and opened the operator with its default items,
   while the build said SUCCESS. It writes the definition now, worked out from the
-  operator's settings as TouchDesigner does (colour, texture, normal, custom
-  attributes, line breaks, weights, tangents; equal to the file of all 1,639 such POPs
-  in TouchDesigner's samples). A whole point may be a list (`pt0pos: [1, 2, 3]`) and
+  operator's settings as TouchDesigner does (every attribute type, line breaks,
+  weights, tangents, point repeat; equal to the file of 1,636 of the 1,639 such POPs in
+  TouchDesigner's samples, the other three differ in one default, and of one operator
+  per field type saved from 2025.33070; built points were read back there). A whole point may be a list (`pt0pos: [1, 2, 3]`) and
   `pt: 4` asks for four points. `td_validate` and the builder share the rules
   (`MCP/engine/core/item_lists.py`): a value nobody can read is refused, and a field
   the operator is not set up for (a colour without a `color` attribute) is left out
-  with a warning that names the setting.
+  with a warning that names the setting. A Layer Mix TOP without a wire and with its
+  default size is a warning too: TouchDesigner shows only an error there.
+- **The search for what still refers to a renamed channel finds exports.** The script in
+  the skill printed the value of the exporting channel instead of its name.
 - **A parameter label nobody knows is left out and named.** The builder wrote it into
   the file as it stood, spaces included, which TouchDesigner cannot read.
 - **SOP captures report their bounds.** They asked for `pointBoundingBox`, which the
   SOP class does not have, so the bounds were always left out.
 - **A wire to an input an operator does not have is refused.** A second wire into a
   Level TOP or a fourth into a GLSL TOP validated and built with SUCCESS, and
-  TouchDesigner dropped or misplaced it on open. The input counts of all 650
+  TouchDesigner left it out on open, without an error. The input counts of all 650
   operators, read from TouchDesigner 2025.33070 (`scripts/capture_op_inputs.py`),
   ship in `MCP/engine/core/op_inputs.json`; builder and `td_validate` refuse such a
   wire with the same words, numbered or placed in order. A wire that only repeats a

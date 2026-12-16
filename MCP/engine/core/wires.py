@@ -298,8 +298,8 @@ def input_problem(target: str, optype: str, max_inputs: int, slot: int, w: dict,
                 f"in order), so it would take input {slot}")
     others = f" ({more} more wire(s) past the last input)" if more else ""
     return (f"Connection {w['label']} {how} of '{target}' ({optype}), which {from_core}; "
-            f"that is an input it does not have{others}. TouchDesigner drops or misplaces "
-            f"such a wire when the file opens. Remove the wire, or wire it into an "
+            f"that is an input it does not have{others}. TouchDesigner leaves such a wire "
+            f"out when the file opens, without an error. Remove the wire, or wire it into an "
             f"operator that takes more inputs.")
 
 
@@ -325,6 +325,25 @@ def input_note(target: str, optype: str, min_inputs: int, wired: int) -> str:
     return (f"'{target}' ({optype}) has {wired} of the {min_inputs} input wire(s) it needs; "
             f"TouchDesigner shows it with an error until it is wired. Fine while the "
             f"network is being built.")
+
+
+def layer_mix_note(target: str, node: dict) -> Optional[str]:
+    """A Layer Mix TOP without a wire whose Size is left at "firstinput": it shows nothing but
+    an error, also when its layers are named by parameter (lay0top), measured in 2025.33070."""
+    size = None
+    for key in ("params", "parameters", "expressions"):
+        for k, v in (node[key] if isinstance(node.get(key), dict) else {}).items():
+            if str(k).lower() == "size":
+                if key == "expressions" or (isinstance(v, dict) and (
+                        v.get("expr") or v.get("expression"))):
+                    return None  # only TouchDesigner can say what it is
+                size = v.get("value") if isinstance(v, dict) else v
+    if str(size or "firstinput").replace(" ", "").lower() != "firstinput":
+        return None
+    return (f"'{target}' (layermixTOP) has no wire, and its size \"firstinput\" (the default) is "
+            f"taken from the first wire; TouchDesigner shows it with an error. Layers named by "
+            f"parameter (lay0top) do not count: set size to \"outputres\", or wire its first "
+            f"layer.")
 
 
 def natural_key(name) -> list:
@@ -532,9 +551,13 @@ def design_wire_problems(design: dict,
                     continue  # a locked operator keeps its content without a wire
                 lim = limits_of(o, scope_name)
                 wired = len(groups.get(name, []))
+                shown = name if top else f"{scope_label}/{name}"
                 if lim is not None and wired < lim[1]:
-                    shown = name if top else f"{scope_label}/{name}"
                     short.append((name, input_note(shown, lim[0], lim[1], wired)))
+                elif lim is not None and lim[0] == "layermixTOP" and not wired:
+                    hint = layer_mix_note(shown, o)
+                    if hint:
+                        short.append((name, hint))
         for (comp, in_op), by_src in claims.items():
             if len(by_src) > 1:
                 shown = comp if top else f"{scope_label}/{comp}"

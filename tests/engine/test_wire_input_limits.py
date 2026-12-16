@@ -27,7 +27,8 @@ from core import input_limits, wires  # noqa: E402
 
 LIMITS = {"level": ("levelTOP", 1, 1), "add": ("addTOP", 2, 2),
           "glsl": ("glslTOP", 0, 3), "noise": ("noiseTOP", 0, 0),
-          "sopto": ("soptoCHOP", 0, 0), "base": ("baseCOMP", 0, 1)}
+          "sopto": ("soptoCHOP", 0, 0), "base": ("baseCOMP", 0, 1),
+          "layermix": ("layermixTOP", 0, 9999)}
 
 
 def _limits(node, scope=None):
@@ -148,6 +149,28 @@ def test_fewer_wires_than_needed_is_only_a_note():
 
 
 # -- td_validate and the builder (knowledge base) -------------------------------------
+
+@pytest.mark.parametrize("where", ["params", "parameters"])
+def test_a_layer_mix_without_a_wire_needs_a_size_of_its_own(where):
+    def notes(conns=(), **params):
+        got = []
+        ops = _ops(("a", "noise"), ("m", "layermix"))
+        ops[1][where] = params
+        assert _problems({"operators": ops, "connections": list(conns)}, got) == []
+        return got
+
+    # measured in TouchDesigner 2025.33070: an error with "firstinput", none with "outputres"
+    for params in ({"lay0top": "a"}, {"lay0top": "a", "size": "firstinput"}, {},
+                   {"size": "First Input"}, {"size": None}, {"size": {"value": "firstinput"}}):
+        hint, = notes(**params)
+        assert "'m' (layermixTOP) has no wire" in hint and 'set size to "outputres"' in hint
+    assert notes(lay0top="a", size="outputres") == []
+    assert notes(lay0top="a", size={"expr": "me.name"}) == []
+    assert notes([{"from": "a", "to": "m"}]) == []
+    ops = _ops(("a", "noise"), ("m", "layermix"))
+    ops[1]["expressions"], got = {"size": "'outputres'"}, []
+    assert _problems({"operators": ops}, got) == [] and got == []
+
 
 def _validate(design):
     from core.format_converter import DesignError, FormatConverter

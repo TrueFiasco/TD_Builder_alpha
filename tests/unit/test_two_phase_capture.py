@@ -442,6 +442,16 @@ def test_client_two_phase_sleeps_then_pulls(client_mod, monkeypatch):
     assert "POP points: 10000" in caption
 
 
+def test_client_caption_names_the_family_whose_points_it_counts(client_mod, monkeypatch):
+    fake = _PhaseClient({"success": True, "data": {
+        "type": "image", "image_base64": "AAAA", "format": "png", "width": 512, "height": 512,
+        "family": "SOP", "operator_path": "/project1/box1", "num_points": 24}})
+    monkeypatch.setattr(client_mod, "TDClient", lambda *a, **k: fake)
+    out = asyncio.run(client_mod.capture_op_viewer({"operator_path": "/project1/box1"}))
+    caption = [i.text for i in out if type(i).__name__ == "TextContent"][0]
+    assert "| SOP points: 24" in caption and "POP" not in caption
+
+
 def test_client_direct_family_no_sleep_no_pull(client_mod, monkeypatch):
     # A TOP returns a full image on phase 1 (no two_phase) -> no wait, no 2nd request.
     prime = {"success": True, "data": {"type": "image", "image_base64": "BBBB", "format": "jpeg",

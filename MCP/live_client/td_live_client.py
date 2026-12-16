@@ -774,7 +774,7 @@ def _render_op_capture(result: dict) -> Sequence[Union[TextContent, ImageContent
             f"{result.get('width')}x{result.get('height')}"
         )
         if result.get("num_points") is not None:
-            caption += f" | POP points: {result['num_points']}"
+            caption += f" | {result.get('family')} points: {result['num_points']}"
             bounds = result.get("bounds")
             if isinstance(bounds, dict):
                 caption += f" | bounds min={bounds.get('min')} max={bounds.get('max')}"

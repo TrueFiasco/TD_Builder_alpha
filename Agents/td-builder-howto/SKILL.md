@@ -289,7 +289,7 @@ for o in op('/project1').findChildren():      # a very large project: one branch
     for p in o.pars():
         texts = [p.expr, p.bindExpr, p.val]
         if p.mode == ParMode.EXPORT and p.exportOP:
-            texts.append(f'{p.exportOP.path} {p.exportSource}')
+            texts.append(f'{p.exportOP.path} {p.exportSource!r}')  # !r: the channel's name, not its value
         for s in texts:
             if isinstance(s, str) and old.search(s):
                 hits.append(f'{o.path}.{p.name}: {s[:120]}')
@@ -439,8 +439,8 @@ You cannot read keyboard input via the MCP. Keys 1/2/3 are for the user after ha
 | Need to know what a uniform holds on the GPU | No call reads it back (a GLSL TOP offers only `compileResult`). Write it into a pixel (`fragColor = vec4(uMyValue);`) and read `op.sample(x=0, y=0)`; on a GLSL POP write it into an attribute and read `points()`. |
 | Script operator needs state between cooks | `me.store()` / `me.fetch()` in the callbacks (`me` is the callbacks DAT). `scriptOp.store()` on the Script CHOP itself gives "Cook dependency loop detected". |
 | Bind a parameter to a menu | Bind to the parameter itself: `par.index.bindExpr = "op('ctl').par.Mode"` (an integer parameter gets the menu's index). `.par.Mode.menuIndex` is a plain number: use it in an expression; binding it fails ("Unsupported bind type"). |
-| Points of a Line/Point/Primitive POP (`pt0pos`, `pt0color`), layers of a Layer Mix TOP (`lay0top`) | The names are real, but TouchDesigner lists them only a moment after the op is created, or once the list is that long: create the op, set the count (`op('line1').seq.pt.numBlocks = 4`), and set `pt0posx` in a SEPARATE call. In an offline design write `pt0pos: [x, y, z]`. Other fields exist only once the op is set up for them: `pt0color` needs `attr0name: "color"`, `pt0linebreak` needs `multiplelinestrips`. A Primitive POP makes its points only with `addpts` on. |
-| A Script CHOP/DAT or Execute DAT callback does nothing, `errors()` is clean | The callback raised: `get_td_node_errors` on the op (or `get_cook_errors`) shows the traceback from `scriptErrors()` of its DAT. |
+| Points of a Line/Point/Primitive POP (`pt0pos`, `pt0color`), layers of a Layer Mix TOP (`lay0top`) | The names are real, but TouchDesigner lists them only once the op has cooked and the list is that long: create the op, `o.cook(force=True)`, set the count (`o.seq.pt.numBlocks = 4`), then `o.par.pt0posx`. In an offline design write `pt0pos: [x, y, z]`. Other fields exist only once the op is set up for them: `pt0color` needs `attr0name: "color"`, `pt0linebreak` needs `multiplelinestrips`; after switching one on, cook again. A Primitive POP makes its points only with `addpts` on. A Layer Mix TOP without a wire needs `size: "outputres"`: its default takes the size from the first wire and shows an error. |
+| A Script CHOP/DAT or Execute DAT callback does nothing, `errors()` is clean | The callback raised: `get_td_node_errors` on the op (or `get_cook_errors`) shows the traceback from `scriptErrors()` of its DAT. If your own script made the op cook, the traceback is in that script's Stderr instead. |
 | Execute DAT callback never fires, button looks dead | NOT the edit source — `onValueChange` fires for scripted/bind/UI changes alike. Check the `op`/`pars` scope (next row); for pulse pars use `onPulse` + `par.pulse()` (a value write doesn't pulse a button) |
 | Parameter/DAT Execute DAT wired but nothing happens, no error | Empty `op`/`pars` scope matches nothing and fails silently; check `op` (`.`=self, `..`=parent) and `pars` are non-empty |
 | Pulse callback silent even though "enabled" | Toggle is named `onpulse`, not `pulse` — check the actual par name |

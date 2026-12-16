@@ -849,6 +849,7 @@ class ToeBuilderBridge:
         self._declared_wires = set()
         self._written_wires = set()
         self.wires_written = 0         # wire rows written (.n inputs lines + compinputs rows)
+        self._wires_normalized = False # set once _prepass_design_comps rebuilt self.connections
 
     def log(self, msg: str):
         if self.verbose:
@@ -1155,7 +1156,14 @@ end
         # Expand local names to full paths and add to global connection map
         # Support both flat and nested network format
         container_connections = container.get("connections", []) or network.get("connections", [])
-        for conn in container_connections:
+        # Both builders settle every wire up front (_prepass_design_comps rebuilds the
+        # connection map from each wire's one spelling); this registration is only for
+        # a direct call that skipped the pre-pass.
+        if getattr(self, "_wires_normalized", False):
+            container_connections_to_add = []
+        else:
+            container_connections_to_add = container_connections
+        for conn in container_connections_to_add:
             src = conn.get("from", "")
             dst = conn.get("to", "")
             if src and dst:
@@ -2051,9 +2059,18 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self._written_wires = set()
         self.wires_written = 0
         self.container_io_map = {}
-        top = self._design_tree(None, network.get("operators", []) or [],
-                                network.get("containers", []) or [])
-        self._sort_scope_wires(None, network.get("connections", []) or [], top)
+        top_ops = network.get("operators", []) or []
+        top = self._design_tree(None, top_ops, network.get("containers", []) or [])
+        top_names = self._scope_names(top_ops, network.get("containers", []) or [])
+        # ToxBuilder's `"parent"` field form: the named parents are containers too.
+        for o in top_ops:
+            if isinstance(o, dict) and o.get("parent"):
+                top_names[str(o["parent"]).strip("/").split("/")[-1]] = "comp"
+        # The connection map is rebuilt here from each wire's one settled spelling, so
+        # the wire the builder writes and the wire it declared are the same pair.
+        self.connections = {}
+        self._sort_scope_wires(None, network.get("connections", []) or [], top, top_names)
+        self._wires_normalized = True
 
     def _design_tree(self, scope_name, ops, containers) -> dict:
         """name -> interface entry for the design-defined components directly inside a
@@ -2087,6 +2104,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 "in_names": [d["name"] for d in ins],
                 "out_names": [d["name"] for d in outs],
                 "inbound": [], "connections": c_conns,
+                "names": self._scope_names(c_ops, c_nested),
             }
             entry["children"] = self._design_tree(name, c_ops, c_nested)
             self.design_comp_io[id(c)] = entry
@@ -2101,36 +2119,94 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             children[name] = entry
         return children
 
-    def _sort_scope_wires(self, scope_name, conns, children: dict):
-        """Record each wire declared in one scope and queue the ones INTO a component."""
+    def _scope_names(self, ops, containers) -> dict:
+        """name -> 'comp' | 'plain' for the operators directly inside one scope. 'comp'
+        is anything with an inside of its own (design containers, palette and
+        external_tox components); everything else is an ordinary operator."""
+        names = {}
+        for o in ops or []:
+            if isinstance(o, dict) and o.get("name"):
+                comp = (self._is_comp_with_children(o) or o.get("palette")
+                        or o.get("external_tox") or o.get("externaltox"))
+                names[o["name"]] = "comp" if comp else "plain"
+        for c in containers or []:
+            if isinstance(c, dict):
+                names[c.get("name", "container")] = "comp"
+        return names
+
+    def _names_an_operator(self, name: str, names: dict) -> bool:
+        """True when `name` is an operator of the scope, or a helper DAT the builder docks
+        onto one (`<host><suffix>`, e.g. glsl1_pixel)."""
+        if name in names:
+            return True
+        suffixes = {"_info"}
+        for specs in (_load_docked_dats() or {}).values():
+            for spec in specs or []:
+                if isinstance(spec, dict) and spec.get("suffix"):
+                    suffixes.add(spec["suffix"])
+        return any(name == host + sfx for host in names for sfx in suffixes)
+
+    _IN_SUFFIX = re.compile(r"in(?:put)?\d*")
+    _OUT_SUFFIX = re.compile(r"out(?:put)?\d*")
+
+    def _sort_scope_wires(self, scope_name, conns, children: dict, names: dict):
+        """Settle each wire declared in one scope to one spelling, record it, add it to
+        the connection map, and queue the ones INTO a component."""
         for conn in conns:
             if not isinstance(conn, dict):
                 continue
             src, dst = conn.get("from", ""), conn.get("to", "")
             if not (src and dst):
                 continue
-            # The connection-map form (_build_connection_map / _write_container).
-            key_src = src if (scope_name is None or "/" in src) else f"{scope_name}/{src}"
-            key_dst = dst if (scope_name is None or "/" in dst) else f"{scope_name}/{dst}"
-            self._declared_wires.add((key_dst, key_src))
-            self._queue_wire_into_comp(scope_name, children, src, dst, (key_dst, key_src))
+            key, key_src = self._settle_wire(scope_name, children, names, src, dst)
+            if key is None:
+                continue
+            self._declared_wires.add((key, key_src))
+            bucket = self.connections.setdefault(key, [])
+            # Top-level duplicates were always kept (and written twice); container-local
+            # ones de-duplicated — both as before.
+            if scope_name is None or key_src not in bucket:
+                bucket.append(key_src)
         for entry in children.values():
-            self._sort_scope_wires(entry["name"], entry["connections"], entry["children"])
+            self._sort_scope_wires(entry["name"], entry["connections"], entry["children"],
+                                   entry["names"])
 
-    def _queue_wire_into_comp(self, scope_name, children, src, dst, pair):
+    def _settle_wire(self, scope_name, children, names, src, dst):
+        """One wire -> (connection-map key, source) in the builder's single spelling:
+        both ends relative to the scope the wire really lives in, written
+        '<immediate container>/<path>' inside a container and '<path>' at the top.
+
+        Accepted spellings: a leading '/', 'project1/' or the scope's own name; a wire
+        declared outside the container both its ends sit in; 'op/in1' as a target and
+        'op/out1' as a source on an ORDINARY operator (it has one set of connectors).
+        A source that names no operator, or a wire that reaches inside a component
+        other than through its In / Out ops, fails loudly. Wires INTO a design-defined
+        component are queued for its .network."""
         s = [p for p in src.split("/") if p]
         d = [p for p in dst.split("/") if p]
         if not s or not d:
-            return
-        if scope_name is None:  # '/project1/A/out1' addressing at the top level
-            for parts in (s, d):
-                if len(parts) > 1 and parts[0] == "project1" and "project1" not in children:
-                    del parts[0]
+            return None, None
+        if s[0] == "..":  # parent-relative source: written as given, never checked
+            return (self._scoped(scope_name, d), src)
+        root = "project1" if scope_name is None else scope_name
+        for parts in (s, d):
+            if len(parts) > 1 and parts[0] == root and root not in names:
+                del parts[0]
         # A wire whose two ends sit inside the same component belongs to that scope.
         node, scope = children, scope_name
         while len(s) > 1 and len(d) > 1 and s[0] == d[0] and s[0] in node:
-            scope, node = s[0], node[s[0]]["children"]
+            scope, names = s[0], node[s[0]]["names"]
+            node = node[s[0]]["children"]
             s, d = s[1:], d[1:]
+
+        if not self._names_an_operator(s[0], names):
+            where = f"inside '{scope}'" if scope else "at the top level"
+            raise ValueError(
+                f"Connection '{src}' -> '{dst}': the source '{s[0]}' names no operator "
+                f"{where}, so TouchDesigner would drop the wire. Operators there: "
+                f"{sorted(names) if names else 'none'}.")
+        if names.get(s[0]) == "plain" and len(s) == 2 and self._OUT_SUFFIX.fullmatch(s[1]):
+            s = s[:1]  # 'noise1/out1' on an ordinary operator is 'noise1'
 
         src_comp = node.get(s[0])
         if src_comp is not None and len(s) > 1 and (len(s) > 2 or s[1] not in src_comp["out_names"]):
@@ -2141,8 +2217,15 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 f"\"{s[0]}/<Out op>\", adding an Out op inside '{s[0]}' if needed.")
 
         comp = node.get(d[0])
+        if comp is not None and s[0] == d[0] and len(s) == 1:
+            raise ValueError(
+                f"Connection '{src}' -> '{dst}' wires component '{d[0]}' into itself.")
         if comp is None or s[0] == d[0]:
-            return  # an ordinary wire between siblings; _write_operator writes it
+            # An ordinary wire between siblings; _write_operator writes it.
+            if names.get(d[0]) == "plain" and len(d) == 2 and self._IN_SUFFIX.fullmatch(d[1]):
+                d = d[:1]  # 'level1/in1' on an ordinary operator is 'level1'
+            return self._scoped(scope, d), self._scoped(scope, s)
+        pair = (self._scoped(scope, d), self._scoped(scope, s))
         rest = d[1:]
         if len(rest) > 1 or (rest and rest[0] not in comp["in_names"]):
             ins = comp["in_names"]
@@ -2155,6 +2238,13 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             "in_op": rest[0] if rest else None, "src": s, "scope": scope, "node": node,
             "pair": pair, "label": f"'{src}' -> '{dst}'",
         })
+        return pair
+
+    @staticmethod
+    def _scoped(scope, parts) -> str:
+        """The connection-map spelling of a scope-relative path."""
+        path = "/".join(parts)
+        return f"{scope}/{path}" if scope else path
 
     def _design_row_source(self, wire: dict, comp_name: str) -> str:
         """A compinputs source: relative to the component's parent; a bare component

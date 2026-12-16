@@ -228,3 +228,110 @@ def test_in_op_keeps_a_wire_from_inside_its_own_component(tmp_path):
     d = _build_toe(tmp_path, design)
     assert "inputs\n{\n0\tmoviein1\n}\n" in _read(d / "B" / "in1.n")
     assert "0 \tA/out1\n\tin1\n\tTOP\n" in _read(d / "B.network")
+
+
+# ---------------------------------------------------------------------------
+# Spellings a model writes often. Each must build, write the wire where TD reads it,
+# and count it once — or fail loudly when it cannot.
+# ---------------------------------------------------------------------------
+
+def _flat(conns, containers=None):
+    return {"operators": [_op("noise1", "TOP:noise"), _op("level1", "TOP:level", 200),
+                          _op("comp1", "TOP:composite", 400)],
+            "containers": containers or [], "connections": conns}
+
+
+def _build_both(tmp_path: Path, design: dict, mode: str):
+    """Build via the .toe or the .tox route; return (root dir, bridge)."""
+    import copy
+    design = copy.deepcopy(design)
+    if mode == "toe":
+        b = ToeBuilderBridge(tmp_path, verbose=False)
+        b.build_from_design(design, "pw")
+        d = tmp_path / "pw.toe.dir" / "project1"
+    else:
+        b = ToxBuilder(tmp_path, verbose=False)
+        b.build_tox(design, "pw")
+        d = tmp_path / "pw.tox.dir" / "pw"
+    assert d.exists(), "builder produced no expanded directory"
+    return d, b
+
+
+def _inputs(n_file: Path) -> list:
+    """The source names in an .n file's inputs block, in order."""
+    text = _read(n_file)
+    if "inputs\n{\n" not in text:
+        return []
+    body = text.split("inputs\n{\n", 1)[1].split("}", 1)[0]
+    return [line.split("\t")[-1].strip() for line in body.splitlines() if line.strip()]
+
+
+MODES = ["toe", "tox"]
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_target_with_input_suffix_on_an_ordinary_operator(tmp_path, mode):
+    d, b = _build_both(tmp_path, _flat([{"from": "noise1", "to": "level1/in1"}]), mode)
+    assert _inputs(d / "level1.n") == ["noise1"]
+    assert b.wires_written == 1
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_input_suffixes_mixed_with_a_bare_target_keep_declaration_order(tmp_path, mode):
+    d, b = _build_both(tmp_path, _flat([{"from": "noise1", "to": "comp1"},
+                                        {"from": "level1", "to": "comp1/in2"}]), mode)
+    assert _inputs(d / "comp1.n") == ["noise1", "level1"]
+    assert b.wires_written == 2
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_target_with_input_suffix_inside_a_container(tmp_path, mode):
+    inner = [_op("noise1", "TOP:noise"), _op("level1", "TOP:level", 200)]
+    design = _flat([], containers=[_comp("A", inner, conns=[{"from": "noise1", "to": "level1/in1"}])])
+    d, b = _build_both(tmp_path, design, mode)
+    assert _inputs(d / "A" / "level1.n") == ["noise1"]
+    assert b.wires_written == 1
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_source_with_output_suffix_on_an_ordinary_operator(tmp_path, mode):
+    d, b = _build_both(tmp_path, _flat([{"from": "noise1/out1", "to": "level1"}]), mode)
+    assert _inputs(d / "level1.n") == ["noise1"]
+    assert b.wires_written == 1
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_source_that_names_no_operator_fails_loud(tmp_path, mode):
+    with pytest.raises(ValueError) as ei:
+        _build_both(tmp_path, _flat([{"from": "nope1", "to": "level1"}]), mode)
+    assert "nope1" in str(ei.value) and "no operator" in str(ei.value)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_wire_declared_at_top_level_inside_a_nested_container(tmp_path, mode):
+    inner = [_op("noise1", "TOP:noise"), _op("level1", "TOP:level", 200)]
+    a = _comp("A", [_op("n1", "TOP:null")], containers=[_comp("B", inner)])
+    d, b = _build_both(tmp_path, _flat([{"from": "A/B/noise1", "to": "A/B/level1"}],
+                                       containers=[a]), mode)
+    assert _inputs(d / "A" / "B" / "level1.n") == ["noise1"]
+    assert b.wires_written == 1
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("prefix", ["project1/", "/project1/", "/"])
+def test_project_root_prefixes_are_accepted(tmp_path, mode, prefix):
+    inner = [_op("noise1", "TOP:noise"), _op("level1", "TOP:level", 200)]
+    design = _flat([{"from": f"{prefix}noise1", "to": f"{prefix}level1"},
+                    {"from": f"{prefix}A/noise1", "to": f"{prefix}A/level1"}],
+                   containers=[_comp("A", inner)])
+    d, b = _build_both(tmp_path, design, mode)
+    assert _inputs(d / "level1.n") == ["noise1"]
+    assert _inputs(d / "A" / "level1.n") == ["noise1"]
+    assert b.wires_written == 2
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_long_input_and_output_suffixes_on_ordinary_operators(tmp_path, mode):
+    d, b = _build_both(tmp_path, _flat([{"from": "noise1/output1", "to": "level1/input1"}]), mode)
+    assert _inputs(d / "level1.n") == ["noise1"]
+    assert b.wires_written == 1

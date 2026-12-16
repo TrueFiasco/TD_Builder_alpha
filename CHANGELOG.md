@@ -14,7 +14,12 @@
   fails naming the candidates. Any declared wire the builder cannot write now
   fails the build instead of vanishing, so the receipt counts only wires in the
   file. A bare `"from": "A"` also now finds `A`'s Out op when it is typed
-  `TOP:out` (it was only found for the plain type `out`).
+  `TOP:out` (it was only found for the plain type `out`). Every wire is now
+  settled to one spelling before writing: `level1/in1` (or `/input1`) as a
+  target and `noise1/out1` as a source on an ordinary operator, a leading `/`
+  or `project1/`, and a wire declared outside the container both its ends sit
+  in all build correctly, inside containers too (several were silently lost
+  before); a source that names no operator fails the build.
 - **Pinned `mcp>=1.0.0,<2`** (pyproject + `.github/requirements-light.txt`). The
   `mcp` 2.x line removed `Server.list_tools`, so every install since 2.0.0
   shipped (early August) failed at import with

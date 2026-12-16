@@ -183,6 +183,12 @@ When td_glsl_expert provides shader code, embed in glslTOP/glslMAT:
 
 The "content" field populates the .text file for glslTOP/glslMAT operators.
 
+### Which input a wire takes
+
+`to_input` decides it (0 = first input; into a component, its In ops in connector order);
+in an operator's `inputs` list the position is the input number. Wires without a number
+take the free inputs in the order given; two wires on one input fail the build.
+
 ### Palette Components — pre-built building blocks
 
 Per-operator `palette` fields build an external-tox placeholder that loads the component

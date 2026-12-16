@@ -1,0 +1,448 @@
+"""How a design's wires are read: the one rule set td_build_project and td_validate share.
+
+A design holds wires in two places: ``connections`` lists (at the top and inside any
+container, at any depth) and an operator's own ``inputs`` list. A wire may give the input
+it goes to as a number (0 = first input). TouchDesigner stores that number itself: an
+operator's ``.n`` file lists ``<input number>\\t<source>`` rows, and gaps are real (a saved
+file may hold only ``1\\t<source>``). A component's inputs are its In ops, in connector
+order: TouchDesigner sorts them by their ``connectororder`` parameter, then by name in
+natural order (``in2`` before ``in10``); every saved ``compinputs`` block in the shipped
+palette follows that order.
+
+Accepted spellings (anything else in a wire is refused, never dropped):
+  * source: ``from`` or ``source``; target: ``to`` or ``target``;
+  * input number: ``to_input``, ``target_input``, ``index`` or ``input_index`` (the
+    designer expert's spelling); on an ordinary operator the
+    target ``"op/in2"`` means input 1 (``in1`` is the first input);
+  * output number: ``from_output`` / ``source_output``, 0 only: a ``.n`` row stores the
+    source path and no output number (no saved operator in the shipped palette has one),
+    so a component's output is chosen by naming its Out op, ``"comp/out2"``;
+  * an operator's ``inputs``: ``["noise1", "ramp1"]`` (position = input number, ``null``
+    leaves an input empty) or ``[{"src": "noise1", "index": 1}]``;
+  * free text beside a wire (``reason``, ``comment``, ``note``, ...) is ignored, and so is
+    ``"type": "wire"``; the designer's other connection types (``reference``, ``export``)
+    are parameter settings, not wires, and are refused here.
+
+Numbers decide the input. Wires without a number fill the free inputs in the order they
+are given, lowest first, so a design without numbers builds exactly as before; two wires
+on one input are refused. How many inputs an ordinary operator type takes is not known
+offline (the knowledge base and the census carry no input counts), so such a number is
+not judged; a component's In ops are known, so a number past them is refused.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+SOURCE_KEYS = ("from", "source")
+TARGET_KEYS = ("to", "target")
+INPUT_KEYS = ("to_input", "target_input", "index", "input_index")
+OUTPUT_KEYS = ("from_output", "source_output")
+TEXT_KEYS = ("reason", "comment", "comments", "note", "notes", "description", "label", "why")
+_WIRE_KEYS = set(SOURCE_KEYS + TARGET_KEYS + INPUT_KEYS + OUTPUT_KEYS + TEXT_KEYS + ("type",))
+_ITEM_KEYS = set(("src",) + SOURCE_KEYS + INPUT_KEYS + OUTPUT_KEYS + TEXT_KEYS)
+
+FORM = '{"from": "noise1", "to": "comp1", "to_input": 1}'
+INPUTS_FORM = '["noise1", "ramp1"] or [{"src": "noise1", "index": 1}]'
+
+# COMP types that hold operators of their own (the builder writes them as containers).
+COMP_TYPES = ("container", "panel", "geo", "geometry", "base", "light", "camera",
+              "null_comp", "window", "widget", "field", "button", "slider", "list")
+
+_IN_SUFFIX = re.compile(r"in(?:put)?(\d*)")
+
+
+def label(src, dst) -> str:
+    return f"'{src}' -> '{dst}'"
+
+
+def _number(value) -> Tuple[Optional[int], bool]:
+    """(number, ok): a whole number 0 or more, as an int, a whole float or a digit string."""
+    if value is None:
+        return None, True
+    if isinstance(value, bool):
+        return None, False
+    if isinstance(value, int):
+        return (value, True) if value >= 0 else (None, False)
+    if isinstance(value, float):
+        return (int(value), True) if value.is_integer() and value >= 0 else (None, False)
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip()), True
+    return None, False
+
+
+def _keys(keys) -> str:
+    return ", ".join(repr(k) for k in keys) + (" is" if len(keys) == 1 else " are")
+
+
+def _bad_number(where: str, key: str, value) -> str:
+    return (f"{where}: \"{key}\" must be a whole number 0 or more (0 = the first input), "
+            f"got {value!r}. Fix the number or leave it out to take the next free input.")
+
+
+def output_problem(where: str, key: str, n: int) -> str:
+    return (f"{where}: \"{key}\": {n} cannot be built. TouchDesigner stores a wire's "
+            f"source by path only, with no output number, so only 0 is possible. To take "
+            f"another output of a component, name its Out op, e.g. \"from\": \"comp1/out2\".")
+
+
+def _one_of(d: dict, keys, where: str, what: str) -> Tuple[Any, Optional[str]]:
+    """The one value given under any of ``keys`` (None when none), or a problem when two
+    spellings disagree."""
+    given = [(k, d[k]) for k in keys if d.get(k) is not None]
+    if len({repr(v) for _, v in given}) > 1:
+        shown = ", ".join(f"\"{k}\": {v!r}" for k, v in given)
+        return None, (f"{where} gives the {what} twice and the values differ ({shown}). "
+                      f"Give it once.")
+    return (given[0] if given else (None, None)), None
+
+
+def _read_numbers(d: dict, where: str, input_keys) -> Tuple[Optional[int], Optional[str]]:
+    got, problem = _one_of(d, input_keys, where, "input number")
+    if problem:
+        return None, problem
+    key, value = got if got != (None, None) else (None, None)
+    if key is None:
+        number = None
+    else:
+        number, ok = _number(value)
+        if not ok:
+            return None, _bad_number(where, key, value)
+    got, problem = _one_of(d, OUTPUT_KEYS, where, "output number")
+    if problem:
+        return None, problem
+    if got != (None, None):
+        okey, ovalue = got
+        n, ok = _number(ovalue)
+        if not ok:
+            return None, _bad_number(where, okey, ovalue)
+        if n:
+            return None, output_problem(where, okey, n)
+    return number, None
+
+
+def read_wire(conn, where: str) -> Tuple[Optional[dict], Optional[str]]:
+    """One ``connections`` entry -> ({"from", "to", "input", "label"}, None) or
+    (None, problem). ``input`` is the number the wire gives, or None."""
+    if not isinstance(conn, dict):
+        return None, f"{where} is not an object. Write each connection as {FORM}."
+    kind = conn.get("type")
+    if kind is not None and str(kind).strip().lower() != "wire":
+        return None, (f"{where} has \"type\": {kind!r}: only wires are connections here. "
+                      f"A reference or an export is a parameter of the target operator: set "
+                      f"it in that operator's \"parameters\" (e.g. \"instanceop\": "
+                      f"\"grid1\", or an expression) and remove this entry.")
+    unknown = sorted(str(k) for k in conn if k not in _WIRE_KEYS)
+    if unknown:
+        return None, (f"{where}: {_keys(unknown)} not part of a connection, so the wire "
+                      f"could not be built as meant. A connection takes \"from\" and \"to\" "
+                      f"(or \"source\" and \"target\") and an optional input number "
+                      f"\"to_input\" (or \"target_input\", \"index\", \"input_index\"), "
+                      f"e.g. {FORM}.")
+    ends = []
+    for keys, what in ((SOURCE_KEYS, "source"), (TARGET_KEYS, "target")):
+        got, problem = _one_of(conn, keys, where, what)
+        if problem:
+            return None, problem
+        value = got[1] if got != (None, None) else None
+        if not isinstance(value, str) or not value.strip("/").strip():
+            if value is not None and not isinstance(value, str):
+                return None, (f"{where}: \"{keys[0]}\" must be an operator name or path, "
+                              f"e.g. {FORM}.")
+            return None, (f"{where} has no {what}, so no wire can be built. Write each "
+                          f"connection as {FORM}.")
+        ends.append(value)
+    number, problem = _read_numbers(conn, where, INPUT_KEYS)
+    if problem:
+        return None, problem
+    return {"from": ends[0], "to": ends[1], "input": number, "label": label(*ends)}, None
+
+
+def read_op_inputs(op: dict, where: str) -> Tuple[List[dict], List[str]]:
+    """An operator's own ``inputs`` list -> (wires into it, problems)."""
+    items = op.get("inputs")
+    if items is None or items == []:
+        return [], []
+    name = op.get("name") or op.get("path")
+    if not isinstance(items, list):
+        return [], [f"{where}: \"inputs\" must be a list of the operators wired into "
+                    f"'{name}', in input order: {INPUTS_FORM}."]
+    wires, problems = [], []
+    for i, item in enumerate(items):
+        w = f"{where}.inputs[{i}]"
+        if item is None:
+            continue  # an empty input
+        if isinstance(item, str):
+            if not item.strip("/").strip():
+                problems.append(f"{w} is empty. Name the source operator, or write null "
+                                f"to leave input {i} empty.")
+                continue
+            wires.append({"from": item, "to": name, "input": i, "label": label(item, name)})
+            continue
+        if not isinstance(item, dict):
+            problems.append(f"{w} must be a source operator name or an object, e.g. "
+                            f"{INPUTS_FORM}.")
+            continue
+        unknown = sorted(str(k) for k in item if k not in _ITEM_KEYS)
+        if unknown:
+            problems.append(f"{w}: {_keys(unknown)} not part of an input, so the wire "
+                            f"could not be built as meant. Write {INPUTS_FORM}.")
+            continue
+        got, problem = _one_of(item, ("src",) + SOURCE_KEYS, w, "source")
+        src = got[1] if got != (None, None) else None
+        if problem or not isinstance(src, str) or not src.strip("/").strip():
+            problems.append(problem or f"{w} has no source operator. Write {INPUTS_FORM}.")
+            continue
+        number, problem = _read_numbers(item, w, INPUT_KEYS)
+        if problem:
+            problems.append(problem)
+            continue
+        wires.append({"from": src, "to": name, "input": number, "label": label(src, name)})
+    return wires, problems
+
+
+def in_suffix(segment: str) -> Tuple[bool, Optional[int], Optional[str]]:
+    """``"in2"`` after an ordinary operator's name: (is an input suffix, its number, problem).
+    ``in``/``input`` carry no number; ``in1`` is input 0; ``in0`` is refused."""
+    m = _IN_SUFFIX.fullmatch(str(segment))
+    if not m:
+        return False, None, None
+    if not m.group(1):
+        return True, None, None
+    n = int(m.group(1))
+    if n == 0:
+        return True, None, (f"'{segment}' counts from 1 ('in1' is the first input), so "
+                            f"'{segment}' names no input. Use \"to_input\": 0 for the first "
+                            f"input.")
+    return True, n - 1, None
+
+
+def suffix_conflict(lbl: str, segment: str, suffix_n: int, n: int) -> str:
+    return (f"Connection {lbl}: '{segment}' is input {suffix_n} but the wire also asks for "
+            f"input {n}. Give the input once.")
+
+
+def place(target: str, wires: List[dict]) -> Tuple[List[Tuple[int, dict]], Optional[str]]:
+    """Inputs for the wires into one operator -> ([(input number, wire)] by number, problem).
+    A numbered wire takes its input; the rest take the free inputs in the order given,
+    lowest first. Two wires on one input are refused."""
+    taken: Dict[int, dict] = {}
+    for w in wires:
+        n = w.get("input")
+        if n is None:
+            continue
+        if n in taken:
+            return [], two_wires(target, f"input {n}", [taken[n], w])
+        taken[n] = w
+    nxt = 0
+    for w in wires:
+        if w.get("input") is not None:
+            continue
+        while nxt in taken:
+            nxt += 1
+        taken[nxt] = w
+    return sorted(taken.items(), key=lambda kv: kv[0]), None
+
+
+def two_wires(target: str, which: str, wires: List[dict]) -> str:
+    shown = ", ".join(w["label"] for w in wires[:3])
+    return (f"{which[:1].upper()}{which[1:]} of '{target}' is wired {len(wires)} times "
+            f"({shown}); an input takes one wire. Give each wire its own \"to_input\" "
+            f"(0 = the first input), or remove one.")
+
+
+def component_input(comp: str, tox: str, in_names: List[str], index_authority: bool,
+                    n: int, named: Optional[str], lbl: str) -> Tuple[Optional[str], Optional[str]]:
+    """The In op input ``n`` of a component is -> (In op name, None) or (None, problem)."""
+    what = f"'{comp}' ({tox})" if tox else f"'{comp}'"
+    if not in_names:
+        return None, (f"Connection {lbl} asks for input {n} of component {what}, which has "
+                      f"no In ops, so it takes no wires. Add an In op inside it or remove "
+                      f"the wire.")
+    if n >= len(in_names):
+        return None, (f"Connection {lbl} asks for input {n} of component {what}, which has "
+                      f"{len(in_names)} input(s): {in_names}, numbered from 0 in that order. "
+                      f"Use a smaller number or name the In op, e.g. \"to\": "
+                      f"\"{comp}/{in_names[0]}\".")
+    if not index_authority and len(in_names) > 1:
+        return None, (f"Connection {lbl} asks for input {n} of component {what}, but the "
+                      f"order of its In ops {in_names} is not known before TouchDesigner "
+                      f"loads it. Name the In op instead, e.g. \"to\": "
+                      f"\"{comp}/{in_names[0]}\".")
+    name = in_names[n]
+    if named and named != name:
+        return None, (f"Connection {lbl} names In op '{named}' but asks for input {n}, "
+                      f"which is '{name}' on component {what}. Give one of them, or make "
+                      f"them agree.")
+    return name, None
+
+
+def natural_key(name) -> list:
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", str(name))]
+
+
+def connector_key(op: dict) -> tuple:
+    """Where an In / Out op sits among its component's connectors: its constant
+    ``connectorder`` parameter (0 when not set), then its name in natural order."""
+    params = op.get("parameters") or op.get("params") or {}
+    order = params.get("connectorder", 0) if isinstance(params, dict) else 0
+    if isinstance(order, dict):
+        order = order.get("value", 0) if not (order.get("expr") or order.get("expression")) else 0
+    n, ok = _number(order)
+    if not ok:
+        try:
+            n = float(order)
+        except (TypeError, ValueError):
+            n = 0
+    return (n or 0, natural_key(op.get("name", "")))
+
+
+def _short_type(node: dict) -> str:
+    t = str(node.get("type") or "")
+    t = t.split(":", 1)[1] if ":" in t else t
+    for fam in ("TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP"):
+        if t.endswith(fam) and len(t) > len(fam):
+            t = t[:-len(fam)]
+            break
+    return t.lower()
+
+
+def is_comp_with_children(op) -> bool:
+    """A COMP operator listing its own children: the builder writes it as a container,
+    unless it is an external_tox placeholder."""
+    if not isinstance(op, dict):
+        return False
+    op_type = str(op.get("type", "null")).lower()
+    family = op.get("family")
+    has_children = op.get("children", []) or op.get("operators", []) or op.get("network", {})
+    is_comp_type = (op_type in COMP_TYPES or op_type.startswith("comp:")
+                    or (family and str(family).upper() == "COMP"))
+    return bool(is_comp_type and has_children
+                and not (op.get("external_tox") or op.get("externaltox")))
+
+
+def scope_parts(node: dict):
+    """(operators, connections, nested containers) of a container, as the builder reads them."""
+    net = node.get("network", {}) or {}
+    ops = node.get("operators", []) or net.get("operators", []) or node.get("children", [])
+    conns = node.get("connections", []) or net.get("connections", [])
+    nested = node.get("containers", []) or net.get("containers", [])
+    return ops or [], conns or [], nested or []
+
+
+def design_wire_problems(design: dict,
+                         component_inputs: Optional[Callable[[dict], Any]] = None) -> List[str]:
+    """Every wire problem in a builder design, at any depth: wires that cannot be read,
+    two wires on one input, an input number a component does not have.
+    ``component_inputs(node)`` -> (In op names in connector order, index authority, tox)
+    for a palette / external_tox node, or None when its In ops are not known here."""
+    problems: List[str] = []
+    if not isinstance(design, dict):
+        return problems
+
+    def walk(scope_label, scope_name, ops, conns, nested, top, carried):
+        ops = [o for o in ops if isinstance(o, dict)] if isinstance(ops, list) else []
+        nested = [c for c in nested if isinstance(c, dict)] if isinstance(nested, list) else []
+        nodes = {}
+        for o in ops:
+            if o.get("name"):
+                nodes.setdefault(o["name"], o)
+        for c in nested:
+            nodes.setdefault(c.get("name", "container"), c)
+        nested_ids = {id(c) for c in nested}
+        inside = {n for n, o in nodes.items()
+                  if not o.get("palette") and (is_comp_with_children(o) or id(o) in nested_ids)}
+        if top:
+            for o in ops:  # the "parent" form: named parents are containers too
+                if o.get("parent"):
+                    inside.add(str(o["parent"]).strip("/").split("/")[-1])
+        wires = list(carried)
+        prefix = "connections" if top else f"{scope_label}.connections"
+        for i, conn in enumerate(conns if isinstance(conns, list) else []):
+            w, problem = read_wire(conn, f"{prefix}[{i}]")
+            if problem:
+                problems.append(problem)
+            elif w:
+                wires.append(w)
+        for o in ops + nested:
+            where = f"'{o.get('name')}'" + ("" if top else f" in '{scope_label}'")
+            got, probs = read_op_inputs(o, f"operator {where}")
+            problems.extend(probs)
+            wires.extend(got)
+        groups: Dict[str, List[dict]] = {}
+        carry: Dict[str, List[dict]] = {}
+        claims: Dict[tuple, Dict[str, dict]] = {}
+        root = "project1" if top else scope_name
+        for w in wires:
+            s = [p for p in w["from"].split("/") if p]
+            d = [p for p in w["to"].split("/") if p]
+            if not s or not d or s[0] == "..":
+                continue
+            for parts in (s, d):
+                if len(parts) > 1 and parts[0] == root and root not in nodes:
+                    del parts[0]
+            if len(s) > 1 and len(d) > 1 and s[0] == d[0] and s[0] in inside:
+                # both ends inside one component: judged with that component's wires
+                carry.setdefault(s[0], []).append(
+                    dict(w, **{"from": "/".join(s[1:]), "to": "/".join(d[1:])}))
+                continue
+            node = nodes.get(d[0])
+            if node is None:
+                continue  # an unknown name: the build and the reference stage say so
+            n = w["input"]
+            if d[0] in inside or node.get("palette") or node.get("external_tox") \
+                    or node.get("externaltox"):
+                named = d[1] if len(d) == 2 else None
+                if n is not None:
+                    if d[0] in inside:
+                        c_ops = scope_parts(node)[0]
+                        ins = sorted((c for c in c_ops if isinstance(c, dict) and c.get("name")
+                                      and not is_comp_with_children(c)
+                                      and _short_type(c) == "in"), key=connector_key)
+                        io = ([c["name"] for c in ins], True, "")
+                    else:
+                        io = component_inputs(node) if component_inputs else None
+                    if io is not None:
+                        named, problem = component_input(d[0], io[2], io[0], io[1], n, named,
+                                                         w["label"])
+                        if problem:
+                            problems.append(problem)
+                            continue
+                if named:  # an In op takes one wire
+                    claims.setdefault((d[0], named), {}).setdefault(w["from"], w)
+                continue
+            if len(d) > 2:
+                continue
+            if len(d) == 2:
+                is_in, sn, problem = in_suffix(d[1])
+                if not is_in:
+                    continue
+                if problem:
+                    problems.append(f"Connection {w['label']}: {problem}")
+                    continue
+                if sn is not None and n is not None and sn != n:
+                    problems.append(suffix_conflict(w["label"], d[1], sn, n))
+                    continue
+                if sn is not None:
+                    w = dict(w, input=sn)
+            groups.setdefault(d[0], []).append(w)
+        for target, ws in groups.items():
+            shown = target if top else f"{scope_label}/{target}"
+            _, problem = place(shown, ws)
+            if problem:
+                problems.append(problem)
+        for (comp, in_op), by_src in claims.items():
+            if len(by_src) > 1:
+                shown = comp if top else f"{scope_label}/{comp}"
+                problems.append(two_wires(shown, f"In op '{in_op}'", list(by_src.values())))
+        for name in sorted(inside):
+            node = nodes.get(name)
+            if node is None or node.get("palette"):
+                continue
+            c_ops, c_conns, c_nested = scope_parts(node)
+            walk(name if top else f"{scope_label}/{name}", name, c_ops, c_conns, c_nested,
+                 False, carry.get(name, []))
+
+    walk(None, None, design.get("operators") or [], design.get("connections") or [],
+         design.get("containers") or [], True, [])
+    return problems

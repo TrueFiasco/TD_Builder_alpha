@@ -1309,7 +1309,9 @@ async def td_build_project(design: Dict, project_name: str = None, output_dir: s
                 "output_file": str(tox_path),
                 "file_size": tox_path.stat().st_size,
                 "operators": len(design.get('operators', [])),
-                "connections": len(design.get('connections', []))
+                # wires really written (.n inputs rows + compinputs rows); a declared wire
+                # the builder could not write has already failed the build
+                "connections": builder.wires_written,
             }
             # A5: loud non-fatal drops (palette parameter values) reach the caller
             if builder.build_warnings:
@@ -1397,11 +1399,11 @@ async def _run_build(network_design, design, table_data, project_name, output_di
                 bridge = ToeBuilderBridge(Path(output_dir))
                 result_path = bridge.build_from_design(network_design, project_name)
             op_count = len(network_design.get("operators", []))
-            conn_count = len(network_design.get("connections", []))
+            # The wires really written (.n inputs rows + compinputs rows), at any depth
+            # and in any spelling; a declared wire that is not written fails the build.
+            conn_count = bridge.wires_written
             for container in network_design.get("containers", []):
                 op_count += len(container.get("operators", []))
-                conn_count += len(container.get("connections", []))
-                conn_count += len(container.get("network", {}).get("connections", []))
             if result_path and Path(result_path).exists():
                 # BUG-1 (fail loud): never report SUCCESS with a different extension than the
                 # requested mode. The branch above already picks the builder by mode, so this is
@@ -1838,7 +1840,9 @@ async def list_tools() -> list[Tool]:
                 "Build a TouchDesigner project (.toe, mode='toe') or component (.tox, mode='tox') from a network design.\n"
                 "Required args: `design` (or `network_design` for containers). "
                 "Operators take `{name, type, family?, parameters?, uniforms?}`. "
-                "Connections take `{from, to}`. Use `table_data` to populate Table DATs.\n"
+                "Connections take `{from, to}`; `to_input` picks the input (0 = first; "
+                "wires without it take the free inputs in order). "
+                "Use `table_data` to populate Table DATs.\n"
                 "Caveats:\n"
                 "1. Disambiguate types that exist in multiple families: pass `family` "
                 "(or use the colon-form `'CHOP:noise'` / suffix `'noiseCHOP'`). "

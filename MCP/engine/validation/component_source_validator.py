@@ -72,6 +72,7 @@ sys.path.insert(0, str(_Path(__file__).parent.parent))
 from core.component_registry import (  # noqa: E402
     connectors, load_registry, palette_param_drop_message, unknown_component_message)
 from core.models import StageReport, TDNetwork, ValidationError  # noqa: E402
+from core.wires import two_wires  # noqa: E402
 
 _OUT_ALNUM = "out"
 
@@ -427,6 +428,15 @@ class ComponentSourceValidator:
                 f"in operators; it accepts no wired inputs.", f"connections[{i}].to")
             return
         claimed_srcs = set()
+        by_in_op: dict = {}
+        for i, suffix, src in explicit:
+            by_in_op.setdefault(suffix, {}).setdefault(src, i)
+        for suffix, srcs in by_in_op.items():
+            if suffix in in_names and len(srcs) > 1:
+                add("error", "TWO_WIRES_ON_ONE_INPUT", two_wires(
+                    comp, f"In op '{suffix}'",
+                    [{"label": f"'{s}' -> '{comp}/{suffix}'"} for s in srcs]),
+                    f"connections[{list(srcs.values())[1]}].to")
         for i, suffix, src in explicit:
             claimed_srcs.add(src)
             if suffix not in in_names:

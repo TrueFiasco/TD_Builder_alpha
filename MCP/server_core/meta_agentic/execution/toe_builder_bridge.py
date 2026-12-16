@@ -228,6 +228,26 @@ def _import_custom_pars():
 _CUSTOM_PARS = _import_custom_pars()
 
 
+def _import_wires():
+    """engine core.wires -- how a design's wires are read, shared with td_validate --
+    with the same by-file fallback as _import_glsl_uniforms."""
+    try:
+        from core import wires as wr
+        if hasattr(wr, "design_wire_problems"):
+            return wr
+    except Exception:
+        pass
+    import importlib.util
+    p = Path(__file__).resolve().parents[3] / "engine" / "core" / "wires.py"
+    spec = importlib.util.spec_from_file_location("td_builder_wires", str(p))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_WIRES = _import_wires()
+
+
 def _load_external_manifest(resolved_path: Path) -> dict:
     """manifest_from_tox with a (path, mtime_ns, size)-keyed cache — the MCP server
     process is long-lived and a rebuilt .tox at the same path must not serve a stale
@@ -905,6 +925,9 @@ class ToeBuilderBridge:
         self.toc_entries = []
         self.project_dir = None
         self.connections = {}  # target_op -> [source_ops]
+        # target_op -> one {"input", "label"} per entry of self.connections[target_op]:
+        # the input number the wire asked for (None = next free input).
+        self.wire_info = {}
         self.expressions = {}  # op/param -> expression
         self.palette_io_map = {}  # Maps palette_name -> {"inputs": [...], "outputs": [...], "path": ...}
         self.container_io_map = {}  # BUG-C FIX: Maps container_name -> {"outputs": [...]} for regular containers
@@ -1069,6 +1092,8 @@ class ToeBuilderBridge:
         """
         self.connections = {}
         for conn in connections:
+            if not isinstance(conn, dict):
+                continue  # refused by the pre-pass, which rebuilds this map from every wire
             src = conn.get("from", "")
             dst = conn.get("to", "")
             if dst and src:
@@ -1602,6 +1627,11 @@ end
                 inputs = list(self.connections[key])
                 input_key = key
                 break
+        # The input number each wire asked for (None = next free input), in step with
+        # `inputs`; a direct call that skipped the pre-pass has none.
+        infos = list(self.wire_info.get(input_key, [])) if input_key else []
+        if len(infos) != len(inputs):
+            infos = [{"input": None, "label": f"'{s}' -> '{name}'"} for s in inputs]
 
         # A wire into a component the design defines comes from OUTSIDE the component,
         # so it is not its In op's own input: TD stores it as a compinputs row in
@@ -1612,14 +1642,23 @@ end
         design_owner = self._design_comp_at.get(container_path)
         if design_owner is not None and name in design_owner["in_names"]:
             into_comp = {w["pair"] for w in design_owner["inbound"]}
-            inputs = [s for s in inputs if (input_key, s) not in into_comp]
+            kept = [(s, i) for s, i in zip(inputs, infos) if (input_key, s) not in into_comp]
+            inputs, infos = [s for s, _ in kept], [i for _, i in kept]
 
         # BUG-3: an external-tox placeholder's own .n must carry NO inputs block — TD
         # silently drops sibling-name inputs on a COMP whose connectors don't exist until
         # its external tox loads (palette parity). Its in-wires serialize instead as the
         # TD-native compinputs block in <name>.network, written after the .parm below.
         if external_tox:
-            inputs = []
+            inputs, infos = [], []
+
+        # Which input each wire goes to: the number it gives, else the next free one in
+        # the order given (a design without numbers: 0, 1, 2 ... as always). TD keeps
+        # gaps: a .n may hold only "1\t<source>".
+        placed, problem = _WIRES.place(input_key or name,
+                                       [dict(inf, i=i) for i, inf in enumerate(infos)])
+        if problem:
+            raise ValueError(problem)
 
         for src in inputs:
             self._written_wires.add((input_key, src))
@@ -1628,6 +1667,7 @@ end
         # Resolve palette sources to internal output operators
         if inputs:
             inputs = [self._resolve_palette_source(src, consumer=name) for src in inputs]
+        rows = [(slot, inputs[w["i"]]) for slot, w in placed]
 
         # =================================================================
         # BUG-013 FIX: Auto-populate conversion operator params from wire inputs
@@ -1640,8 +1680,8 @@ end
             param_keys_lower = [p.lower() for p in params.keys()]
 
             if req_param not in params and req_param.lower() not in param_keys_lower:
-                # Extract source operator name from first input
-                source_path = inputs[0]
+                # Extract source operator name from the first input
+                source_path = rows[0][1]
                 source_name = source_path.split("/")[-1] if "/" in source_path else source_path
                 # REGRESSION FIX: Wrap in op('...') for expression mode (mode 49)
                 # Conversion operator params (dat, sop, chop, top) need expression syntax
@@ -1671,9 +1711,9 @@ tile {position[0]} {position[1]} 130 90
 flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
 """
 
-        if inputs:
+        if rows:
             n_content += "inputs\n{\n"
-            for i, src in enumerate(inputs):
+            for i, src in rows:
                 # Convert connection path to relative within container
                 # container_path is like "project1/two_chops"
                 # src from YAML is like "two_chops/noise1" or "julia1/out1"
@@ -2169,21 +2209,13 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
     # COMPONENTS THE DESIGN DEFINES ITSELF (containers with children)
     # =========================================================================
 
-    _COMP_TYPES = ("container", "panel", "geo", "geometry", "base", "light", "camera",
-                   "null_comp", "window", "widget", "field", "button", "slider", "list")
+    _COMP_TYPES = _WIRES.COMP_TYPES
 
     def _is_comp_with_children(self, op) -> bool:
         """BUG-002: a COMP operator listing its own children is written as a container
-        (_write_container), unless it is an external_tox placeholder."""
-        if not isinstance(op, dict):
-            return False
-        op_type = str(op.get("type", "null")).lower()
-        family = op.get("family")
-        has_children = op.get("children", []) or op.get("operators", []) or op.get("network", {})
-        is_comp_type = (op_type in self._COMP_TYPES or op_type.startswith("comp:")
-                        or (family and str(family).upper() == "COMP"))
-        return bool(is_comp_type and has_children
-                    and not (op.get("external_tox") or op.get("externaltox")))
+        (_write_container), unless it is an external_tox placeholder. The rule td_validate
+        shares (core/wires.py)."""
+        return _WIRES.is_comp_with_children(op)
 
     @staticmethod
     def _container_parts(container: dict):
@@ -2223,6 +2255,14 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self._written_wires = set()
         self.wires_written = 0
         self.container_io_map = {}
+        self.wire_info = {}
+        # Every wire is read by the rules td_validate shares: a wire that cannot be read,
+        # two wires on one input or an input a component does not have stops the build
+        # with td_validate's words, before anything is written.
+        problems = _WIRES.design_wire_problems(network, self._component_inputs)
+        if problems:
+            more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
+            raise ValueError(" ".join(problems[:3]) + more)
         top_ops = network.get("operators", []) or []
         top = self._design_tree(None, top_ops, network.get("containers", []) or [])
         top_names = self._scope_names(top_ops, network.get("containers", []) or [])
@@ -2233,8 +2273,25 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # The connection map is rebuilt here from each wire's one settled spelling, so
         # the wire the builder writes and the wire it declared are the same pair.
         self.connections = {}
-        self._sort_scope_wires(None, network.get("connections", []) or [], top, top_names)
+        carriers = list(top_ops) + list(network.get("containers", []) or [])
+        self._sort_scope_wires(None, network.get("connections", []) or [], top, top_names,
+                               carriers)
         self._wires_normalized = True
+
+    def _component_inputs(self, node: dict):
+        """(In op names in connector order, index authority, tox) of a palette or
+        external_tox node, for the shared wire check; None when not known here (an
+        unknown palette name fails on its own, an unreadable .tox when it is wired)."""
+        if node.get("palette"):
+            try:
+                e = self._palette_io_entry(node["palette"])
+            except ValueError:
+                return None
+            return [d["name"] for d in e["inputs"]], e["index_authority"], e["tox"]
+        e = self.palette_io_map.get(node.get("name"))
+        if e is not None and e.get("origin") == "external_tox" and e.get("inputs") is not None:
+            return [d["name"] for d in e["inputs"]], False, e["tox"]
+        return None
 
     def _design_tree(self, scope_name, ops, containers) -> dict:
         """name -> interface entry for the design-defined components directly inside a
@@ -2256,11 +2313,14 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 family, _, base = token.partition(":")
                 io = {"name": o.get("name", f"op{idx}"), "family": family}
                 if base == "in":
-                    ins.append(io)
+                    ins.append((io, o))
                 elif base == "out":
-                    outs.append(io)
-            ins.sort(key=lambda d: self._natural_key(d["name"]))
-            outs.sort(key=lambda d: self._natural_key(d["name"]))
+                    outs.append((io, o))
+            # TD's connector order: the connectorder parameter, then the name (natural).
+            ins = [io for io, o in sorted(ins, key=lambda p: _WIRES.connector_key(
+                dict(p[1], name=p[0]["name"])))]
+            outs = [io for io, o in sorted(outs, key=lambda p: _WIRES.connector_key(
+                dict(p[1], name=p[0]["name"])))]
             rel = f"{scope_name}/{name}" if scope_name else name
             entry = {
                 "name": name, "rel_path": rel,
@@ -2268,6 +2328,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 "in_names": [d["name"] for d in ins],
                 "out_names": [d["name"] for d in outs],
                 "inbound": [], "connections": c_conns,
+                "carriers": list(c_ops) + list(c_nested),
                 "names": self._scope_names(c_ops, c_nested),
             }
             entry["children"] = self._design_tree(name, c_ops, c_nested)
@@ -2313,30 +2374,45 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
     _IN_SUFFIX = re.compile(r"in(?:put)?\d*")
     _OUT_SUFFIX = re.compile(r"out(?:put)?\d*")
 
-    def _sort_scope_wires(self, scope_name, conns, children: dict, names: dict):
-        """Settle each wire declared in one scope to one spelling, record it, add it to
-        the connection map, and queue the ones INTO a component."""
-        for conn in conns:
-            if not isinstance(conn, dict):
-                continue
-            src, dst = conn.get("from", ""), conn.get("to", "")
-            if not (src and dst):
-                continue
-            key, key_src = self._settle_wire(scope_name, children, names, src, dst)
+    def _sort_scope_wires(self, scope_name, conns, children: dict, names: dict,
+                          carriers=()):
+        """Settle each wire declared in one scope (its connections, then its operators'
+        own `inputs`) to one spelling, record it, add it to the connection map with the
+        input number it asks for, and queue the ones INTO a component."""
+        wires = []
+        for i, conn in enumerate(conns):
+            w, problem = _WIRES.read_wire(conn, f"connections[{i}]")
+            if problem:
+                raise ValueError(problem)
+            wires.append(w)
+        for o in carriers or ():
+            if isinstance(o, dict):
+                got, problems = _WIRES.read_op_inputs(o, f"operator '{o.get('name')}'")
+                if problems:
+                    raise ValueError(problems[0])
+                wires.extend(got)
+        for w in wires:
+            key, key_src, number = self._settle_wire(scope_name, children, names, w["from"],
+                                                     w["to"], w["input"], w["label"])
             if key is None:
                 continue
             self._declared_wires.add((key, key_src))
             bucket = self.connections.setdefault(key, [])
+            info = self.wire_info.setdefault(key, [])
             # Top-level duplicates were always kept (and written twice); container-local
-            # ones de-duplicated — both as before.
-            if scope_name is None or key_src not in bucket:
+            # ones de-duplicated — both as before (a duplicate is the same source AND input).
+            if scope_name is None or not any(
+                    s == key_src and inf["input"] == number for s, inf in zip(bucket, info)):
                 bucket.append(key_src)
+                info.append({"input": number, "label": w["label"]})
         for entry in children.values():
             self._sort_scope_wires(entry["name"], entry["connections"], entry["children"],
-                                   entry["names"])
+                                   entry["names"], entry.get("carriers"))
 
-    def _settle_wire(self, scope_name, children, names, src, dst):
-        """One wire -> (connection-map key, source) in the builder's single spelling:
+    def _settle_wire(self, scope_name, children, names, src, dst, number=None, lbl=None):
+        """One wire -> (connection-map key, source, input number) in the builder's single
+        spelling. A number into a component becomes the In op it names (number None);
+        'op/in2' on an ordinary operator becomes input 1. The spelling:
         both ends relative to the scope the wire really lives in, written
         '<immediate container>/<path>' inside a container and '<path>' at the top.
 
@@ -2348,10 +2424,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         component are queued for its .network."""
         s = [p for p in src.split("/") if p]
         d = [p for p in dst.split("/") if p]
+        lbl = lbl or _WIRES.label(src, dst)
         if not s or not d:
-            return None, None
+            return None, None, None
         if s[0] == "..":  # parent-relative source: written as given, never checked
-            return (self._scoped(scope_name, d), src)
+            return (self._scoped(scope_name, d), src, number)
         root = "project1" if scope_name is None else scope_name
         for parts in (s, d):
             if len(parts) > 1 and parts[0] == root and root not in names:
@@ -2386,11 +2463,27 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 f"Connection '{src}' -> '{dst}' wires component '{d[0]}' into itself.")
         if comp is None or s[0] == d[0]:
             # An ordinary wire between siblings; _write_operator writes it.
-            if names.get(d[0]) == "plain" and len(d) == 2 and self._IN_SUFFIX.fullmatch(d[1]):
-                d = d[:1]  # 'level1/in1' on an ordinary operator is 'level1'
-            return self._scoped(scope, d), self._scoped(scope, s)
+            if names.get(d[0]) == "plain" and len(d) == 2:
+                is_in, suffix_n, problem = _WIRES.in_suffix(d[1])
+                if is_in:  # 'level1/in2' on an ordinary operator is 'level1', input 1
+                    if problem:
+                        raise ValueError(f"Connection {lbl}: {problem}")
+                    if suffix_n is not None and number is not None and suffix_n != number:
+                        raise ValueError(_WIRES.suffix_conflict(lbl, d[1], suffix_n, number))
+                    number = suffix_n if suffix_n is not None else number
+                    d = d[:1]
+            elif names.get(d[0]) == "comp" and number is not None:
+                d = [d[0], self._placeholder_input(scope, d, number, lbl)]
+                number = None
+            return self._scoped(scope, d), self._scoped(scope, s), number
         pair = (self._scoped(scope, d), self._scoped(scope, s))
         rest = d[1:]
+        if number is not None:
+            in_op, problem = _WIRES.component_input(d[0], "", comp["in_names"], True, number,
+                                                    rest[0] if rest else None, lbl)
+            if problem:
+                raise ValueError(problem)
+            rest, number = [in_op], None
         if len(rest) > 1 or (rest and rest[0] not in comp["in_names"]):
             ins = comp["in_names"]
             raise ValueError(
@@ -2402,7 +2495,27 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             "in_op": rest[0] if rest else None, "src": s, "scope": scope, "node": node,
             "pair": pair, "label": f"'{src}' -> '{dst}'",
         })
-        return pair
+        return pair + (None,)
+
+    def _placeholder_input(self, scope, d, number, lbl) -> str:
+        """The In op a numbered wire into a palette / external_tox component takes."""
+        entry = self.palette_io_map.get(d[0])
+        if entry is None or entry.get("rel_path") != self._scoped(scope, d[:1]):
+            raise ValueError(
+                f"Connection {lbl} asks for input {number} of component '{d[0]}', but the "
+                f"builder cannot tell which component that is (another component in the "
+                f"design has the same name). Give the components distinct names, or name "
+                f"the In op, e.g. \"to\": \"{d[0]}/<In op>\".")
+        if entry.get("inputs") is None:
+            raise ValueError(entry.get("unavailable_message")
+                             or f"component '{d[0]}' is wired but its interface is "
+                                f"unavailable at build time.")
+        in_op, problem = _WIRES.component_input(
+            d[0], entry.get("tox") or "", [x["name"] for x in entry["inputs"]],
+            entry.get("index_authority", True), number, d[1] if len(d) == 2 else None, lbl)
+        if problem:
+            raise ValueError(problem)
+        return in_op
 
     @staticmethod
     def _scoped(scope, parts) -> str:
@@ -2806,6 +2919,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                         f"({tox}) has {len(in_ops)} in ops: {in_names}. Name the target "
                         f"explicitly, e.g. \"to\": \"{comp_name}/{in_names[0]}\".")
 
+        for n, srcs in assign.items():
+            if len(srcs) > 1:
+                raise ValueError(_WIRES.two_wires(
+                    comp_name, f"In op '{n}'",
+                    [{"label": _WIRES.label(s, origin.get((n, s), comp_name))} for s in srcs]))
         rows = []
         for d in in_ops:
             for src in assign[d["name"]]:

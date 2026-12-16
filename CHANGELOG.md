@@ -18,6 +18,14 @@
   expert prompts match.
 
 ### Fixed
+- **A wire's input number decides the input.** The builder ignored `to_input`: two
+  numbered wires into a Composite TOP were built swapped and a lone wire to input 1
+  landed on input 0, with SUCCESS; `{source, target}` wires were not written at all
+  but counted. Now builder and `td_validate` read every wire with one shared rule set
+  (any depth, an operator's own `inputs` list, palette and design components); wires
+  without numbers build byte for byte as before. Two wires on one input, a bad number,
+  an input a component lacks, an output number, or anything else in a wire is refused
+  with the same words in both. The answer counts wires really written.
 - **`td_validate` understands components.** A node with `palette` or
   `external_tox` and no type used to return a Python traceback naming local
   folders, and a wired palette design always failed, while `td_build_project`

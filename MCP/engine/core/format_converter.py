@@ -16,6 +16,7 @@ from .models import (
 from .operator_registry import OperatorRegistry
 from .glsl_uniforms import design_uniform_findings
 from .custom_pars import design_custom_par_findings
+from . import wires as _wires
 from .component_registry import (
     connectors as _registry_connectors,
     load_registry as _load_component_registry,
@@ -203,33 +204,33 @@ class FormatConverter:
         top_level = builder_json.get("connections") or []
         if not isinstance(top_level, list):
             top_level = []
-        for idx, conn in enumerate(top_level):
-            problem = self._connection_problem(conn, f"connections[{idx}]")
-            if problem:
-                problems.append(problem)
+        # Every wire, at any depth, read by the rules the builder uses (core/wires.py):
+        # the same refusals in the same words.
+        registry_cache: Dict[str, Any] = {}
+        problems.extend(_wires.design_wire_problems(
+            builder_json, lambda node: self._wire_component_inputs(node, registry_cache)))
         if problems:
             raise DesignError(problems)
 
         # Convert operators list to Operator objects
-        registry_cache: Dict[str, Any] = {}
         operators = []
         for node in nodes:
             operator = self._builder_node_to_operator(node, metadata.root_comp, registry_cache)
             operators.append(operator)
+
+        # The input each wire goes to, decided as the builder decides it (per-operator
+        # `inputs` and top-level `connections` together).
+        top_wires = self._place_top_level_wires(top_level, nodes, operators,
+                                                metadata.root_comp, registry_cache)
 
         # Extract connections from per-operator inputs (existing path)
         connections = self._extract_connections_from_operators(operators)
 
         # Also accept top-level `connections` array — same shape ToeBuilderBridge accepts.
         # Purely additive: if absent, behavior is unchanged.
-        if top_level:
+        if top_wires:
             seen = {(c.source, c.target, c.target_input) for c in connections}
-            for conn_data in top_level:
-                resolved = self._resolve_top_level_connection(
-                    conn_data, operators, metadata.root_comp
-                )
-                if resolved is None:
-                    continue
+            for resolved in top_wires:
                 key = (resolved.source, resolved.target, resolved.target_input)
                 if key not in seen:
                     connections.append(resolved)
@@ -281,6 +282,14 @@ class FormatConverter:
             node = self._operator_to_builder_node(operator)
             builder["operators"].append(node)
 
+        # Wires an operator's own `inputs` do not already carry (top-level connections,
+        # a canonical network's wires), each with its input number.
+        carried = {(op.path, inp.index) for op in network.operators for inp in op.inputs}
+        wires = [{"from": c.source, "to": c.target, "to_input": c.target_input}
+                 for c in network.connections if (c.target, c.target_input) not in carried]
+        if wires:
+            builder["connections"] = wires
+
         return builder
 
     @staticmethod
@@ -331,26 +340,6 @@ class FormatConverter:
         if family_str not in _FAMILIES:
             return (f"{label}: '{family_str}' is not an operator family. Use one of "
                     f"{', '.join(_FAMILIES)}, e.g. \"type\": \"TOP:noise\".")
-        return None
-
-    @staticmethod
-    def _connection_problem(conn: Any, where: str) -> Optional[str]:
-        """One sentence for a top-level connection that cannot be read, or None."""
-        form = '{"from": "noise1", "to": "level1"}'
-        if not isinstance(conn, dict):
-            return f"{where} is not an object. Write each connection as {form}."
-        for key in ("from", "to", "source", "target"):
-            if conn.get(key) is not None and not isinstance(conn.get(key), str):
-                return f"{where}: \"{key}\" must be an operator name or path, e.g. {form}."
-        for key in ("to_input", "target_input", "index", "from_output", "source_output"):
-            v = conn.get(key)
-            if v is None:
-                continue
-            try:
-                int(v)
-            except (TypeError, ValueError):
-                return (f"{where}: \"{key}\" must be a whole number (connector index), "
-                        f"got {v!r}.")
         return None
 
     def _component_interface(self, node: Dict[str, Any], io: Dict[str, Any],
@@ -492,16 +481,9 @@ class FormatConverter:
                     encoding=file_data.get("encoding", "utf-8"),
                 )
 
-        # Get inputs (convert to Input objects)
-        inputs_data = node.get("inputs", [])
+        # Inputs: filled by _place_top_level_wires, which reads an operator's own
+        # `inputs` with the builder's rules and numbers them with its top-level wires.
         inputs = []
-        if isinstance(inputs_data, list):
-            for inp in inputs_data:
-                if isinstance(inp, dict):
-                    inputs.append(Input(
-                        index=inp.get("index", 0),
-                        src=inp.get("src", "")
-                    ))
 
         # Preserve the component interface BEFORE the network is flattened — a COMP's inner
         # ops are dropped by this conversion, blinding the component-source validator (BUG-3).
@@ -615,39 +597,77 @@ class FormatConverter:
                 ))
         return connections
 
-    def _resolve_top_level_connection(
-        self,
-        conn_data: Dict[str, Any],
-        operators: List[Operator],
-        root_comp: str,
-    ) -> Optional[Connection]:
-        """Resolve a top-level builder connection ({from, to, [to_input]}) into a Connection.
-
-        Accepts `from`/`to` (ToeBuilderBridge shape) or `source`/`target` (Connection-model
-        shape). Returns None for malformed entries so the caller can skip silently —
-        consistent with the rest of this module's tolerant parsing.
-        """
-        src_name = conn_data.get("from") or conn_data.get("source")
-        dst_name = conn_data.get("to") or conn_data.get("target")
-        if not src_name or not dst_name:
+    def _wire_component_inputs(self, node: Dict[str, Any], registry_cache: Dict[str, Any]):
+        """(In op names in connector order, index authority, tox) of a registered palette
+        node, for the shared wire rules; None when unknown here (an external .tox is read
+        only by the build)."""
+        if not node.get("palette"):
             return None
+        if "registry" not in registry_cache:
+            try:
+                registry_cache["registry"] = self.component_registry() or {}
+            except Exception:  # noqa: BLE001 - an unreadable registry knows nothing
+                registry_cache["registry"] = {}
+        spec = (registry_cache["registry"].get("components") or {}).get(node.get("palette"))
+        if spec is None:
+            return None
+        io = _registry_connectors(spec)
+        tox = str(spec.get("tox_path") or f"{node.get('palette')}.tox").replace("\\", "/")
+        return [d["name"] for d in io["inputs"]], io["index_authority"], tox
 
-        target_input = int(
-            conn_data.get("to_input",
-            conn_data.get("target_input",
-            conn_data.get("index", 0)))
-        )
-        source_output = int(
-            conn_data.get("from_output",
-            conn_data.get("source_output", 0))
-        )
-
-        return Connection(
-            source=self._resolve_name_to_path(src_name, operators, root_comp),
-            target=self._resolve_name_to_path(dst_name, operators, root_comp),
-            source_output=source_output,
-            target_input=target_input,
-        )
+    def _place_top_level_wires(self, top_level, nodes, operators, root_comp: str,
+                               registry_cache: Dict[str, Any]) -> List[Connection]:
+        """Top-level wires and the top-level operators' own `inputs`, numbered the way
+        the builder numbers them (core/wires.py): a wire's number decides its input,
+        'op/in2' on an ordinary operator is input 1, a number into a registered palette
+        component names its In op, and wires without a number take the free inputs in
+        the order given. Fills each operator's `inputs`; returns the top-level wires as
+        Connections. Only readable wires arrive here (the rest are DesignErrors)."""
+        by_name = {op.name: (node, op) for node, op in zip(nodes, operators)}
+        plain = {n for n, (_, op) in by_name.items()
+                 if not (op.custom_data or {}).get("component_io")}
+        wires = []
+        for conn in top_level:
+            w, _ = _wires.read_wire(conn, "")
+            if w:
+                wires.append(dict(w, op=None))
+        for node, op in zip(nodes, operators):
+            got, _ = _wires.read_op_inputs(node, "")
+            wires.extend(dict(w, op=op) for w in got)
+        groups: Dict[str, List[dict]] = {}
+        for w in wires:
+            d = [p for p in w["to"].split("/") if p]
+            if len(d) > 1 and d[0] == root_comp and root_comp not in by_name:
+                d = d[1:]
+            n = w["input"]
+            w["slot"] = n or 0
+            if w["op"] is None and d and d[0] in plain and len(d) == 2:
+                is_in, sn, problem = _wires.in_suffix(d[1])
+                if is_in and not problem:
+                    w["to"], n = d[0], (sn if sn is not None else n)
+                    w["input"] = n
+            if d and d[0] in plain and (w["op"] is not None or len(d) == 1 or w["to"] == d[0]):
+                groups.setdefault(d[0], []).append(w)
+            elif w["op"] is None and n is not None and d and d[0] in by_name:
+                io = self._wire_component_inputs(by_name[d[0]][0], registry_cache)
+                if io is not None:
+                    name, problem = _wires.component_input(
+                        d[0], io[2], io[0], io[1], n, d[1] if len(d) == 2 else None, "")
+                    if name and not problem:
+                        w["to"], w["slot"] = f"{d[0]}/{name}", 0
+        for target, ws in groups.items():
+            placed, _ = _wires.place(target, ws)
+            for slot, w in placed:
+                w["slot"] = slot
+        for w in wires:
+            if w["op"] is not None:
+                w["op"].inputs.append(Input(index=w["slot"], src=w["from"]))
+        for op in operators:
+            op.inputs.sort(key=lambda i: i.index)
+        return [Connection(source=self._resolve_name_to_path(w["from"], operators, root_comp),
+                           target=self._resolve_name_to_path(w["to"], operators, root_comp),
+                           source_output=0, target_input=w["slot"])
+                for w in wires if w["op"] is None]
 
     def _resolve_name_to_path(
         self,

@@ -816,6 +816,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # MCP/ (for server
 from server_instructions import load_instructions, scope_for_server  # noqa: E402
 # D4 feedback spine (opt-in, local-only). Pure module; a cheap no-op when the flag
 # is off. MCP/ is on sys.path (inserted just above), same as server_instructions.
+import feedback_classify  # noqa: E402
 from feedback import feedback_recorded  # noqa: E402
 
 # TD_LIVE_ENABLED is pinned False on this offline server (co-load removed), so this
@@ -1221,6 +1222,30 @@ def _nearest_param_codes(wiki_params, guess: str, limit: int = 5) -> list:
     return ranked[:limit]
 
 
+# Slips in our own code, never a way to refuse an input: their text alone ("0" for a
+# KeyError) says nothing to a caller.
+_OUR_FAULTS = (LookupError, TypeError, AttributeError, AssertionError, NameError,
+               ArithmeticError, RecursionError)
+
+
+def _what_failed(tool: str, exc: BaseException) -> str:
+    """What to tell the caller about an exception. The traceback goes to the server
+    log only: it is long and names local folders.
+
+    The builder and the converter refuse a design with an exception that explains
+    itself, so its own words are the answer. A slip in our code says so and where."""
+    import traceback
+    print(f"{tool} failed:\n{''.join(traceback.format_exception(exc))}", file=sys.stderr)
+    said = str(exc).strip()
+    if said and not isinstance(exc, _OUR_FAULTS):
+        return said
+    where = traceback.extract_tb(exc.__traceback__)
+    at = f" at {Path(where[-1].filename).name}:{where[-1].lineno}" if where else ""
+    return (f"{feedback_classify.INTERNAL_ERROR}{tool}: {type(exc).__name__}: {said or '(no message)'}"
+            f"{at}. This is a fault in TD Builder that this input triggered: check the "
+            f"shape of the arguments, or report it. The server log has the details.")
+
+
 async def td_build_project(design: Dict, project_name: str = None, output_dir: str = None) -> Dict:
     """
     Build a TouchDesigner .tox file from a network design specification.
@@ -1322,12 +1347,7 @@ async def td_build_project(design: Dict, project_name: str = None, output_dir: s
             }
 
     except Exception as e:
-        import traceback
-        return {
-            "status": "ERROR",
-            "message": str(e),
-            "traceback": traceback.format_exc()
-        }
+        return {"status": "ERROR", "message": _what_failed("td_build_project", e)}
 
 
 # ---------------------------------------------------------------------------
@@ -1451,12 +1471,10 @@ async def _run_build(network_design, design, table_data, project_name, output_di
                 "attempted_path": str(result_path) if result_path else None,
             }
         except Exception as e:
-            import traceback
             return {
                 "status": "ERROR",
                 "builder": "ToeBuilderBridge",
-                "message": str(e),
-                "traceback": traceback.format_exc(),
+                "message": _what_failed("td_build_project", e),
             }
 
     # Simple design path
@@ -1495,11 +1513,10 @@ def _start_build_job(network_design, design, table_data, project_name, output_di
                     _build_jobs[job_id].update({"status": "done", "result": res,
                                                 "finished": time.time()})
         except Exception as e:  # noqa: BLE001
-            import traceback
+            failed = _what_failed("td_build_project", e)
             with _build_lock:
                 if job_id in _build_jobs:
-                    _build_jobs[job_id].update({"status": "error", "error": str(e),
-                                                "traceback": traceback.format_exc(),
+                    _build_jobs[job_id].update({"status": "error", "error": failed,
                                                 "finished": time.time()})
 
     threading.Thread(target=_worker, name=f"build-{job_id}", daemon=True).start()
@@ -2469,7 +2486,6 @@ def _feedback_tool_names():
         return ()
 
 
-@app.call_tool()
 @feedback_recorded(
     server="td-builder",
     server_version=SERVER_VERSION,
@@ -2514,6 +2530,42 @@ async def call_tool(name: str, arguments: dict) -> Sequence[Union[TextContent, I
             }),
         )]
     return result
+
+
+class ToolFailed(Exception):
+    """A failed call on its way to the client: the MCP library answers a raised
+    exception with ``isError: true`` and ``str(exception)`` as the text."""
+
+
+def _is_failed_answer(content) -> bool:
+    """True when the answer says the call itself failed. A design found invalid, an
+    empty search or a name the KB lacks (``found: false``) is a result, not a failure."""
+    text = getattr(content[0], "text", None) if content else None
+    if not isinstance(text, str):
+        return False
+    if text.startswith(("ERROR", "Error:")):
+        return True
+    if not text.startswith("{"):
+        return False
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return False
+    if data.get("status") == "done" and isinstance(data.get("result"), dict):
+        data = data["result"]                          # td_build_status: the build's own
+    return (data.get("ok") is False or data.get("success") is False or bool(data.get("error"))
+            or str(data.get("status", "")).upper() in ("ERROR", "NOT_IMPLEMENTED"))
+
+
+@app.call_tool()
+async def answer_call(name: str, arguments: dict) -> Sequence[Union[TextContent, ImageContent]]:
+    """The one place an answer becomes an MCP result: a failed call is marked as an
+    error (same text), so the caller cannot mistake it for a result. In-process
+    callers (tests, the evals) use call_tool and read the text themselves."""
+    content = await call_tool(name, arguments)
+    if _is_failed_answer(content):
+        raise ToolFailed("\n\n".join(getattr(c, "text", "") for c in content))
+    return content
 
 
 async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextContent, ImageContent]]:
@@ -3231,10 +3283,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
 
                 return [TextContent(type="text", text=json.dumps(result_json))]
             except Exception as e:
-                import traceback
                 return [TextContent(type="text", text=json.dumps({
-                    "error": f"Conversion error: {str(e)}",
-                    "traceback": traceback.format_exc()
+                    "error": f"Conversion error: {_what_failed('td_convert', e)}",
                 }))]
 
         elif name == "get_expert_prompt":
@@ -3408,11 +3458,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             )]
             
     except Exception as e:
-        import traceback
-        return [TextContent(
-            type="text",
-            text=f"Error: {str(e)}\n{traceback.format_exc()}"
-        )]
+        return [TextContent(type="text", text=f"Error: {_what_failed(name, e)}")]
 
 
 async def main():

@@ -57,7 +57,10 @@ class LogicalValidator:
             root = (network_json.metadata.root_comp or "").strip("/")
             for op in network_json.operators:
                 iface = (op.custom_data or {}).get("component_interface") or {}
-                if iface.get("kind") in ("palette", "external_tox"):
+                # ... and a COMP the design defines with In or Out ops inside it
+                if iface.get("kind") in ("palette", "external_tox") or (
+                        iface.get("kind") == "comp"
+                        and (iface.get("inputs") or iface.get("outputs"))):
                     components[_norm_identity(op.path, root)] = iface
             if components:
                 ends = component_wire_ends(components, [
@@ -129,6 +132,15 @@ class LogicalValidator:
         for path, head, end, kind in ((source, heads[0], end_pair[0], "Out"),
                                       (target, heads[1], end_pair[1], "In")):
             if head in components:
+                if components[head].get("kind") == "comp":
+                    conns = components[head].get("outputs" if kind == "Out" else "inputs") or []
+                    if not conns:
+                        return None
+                    inner = _norm_identity(path, root).split("/")[1:]
+                    fits = [c for c in conns if not inner or c["name"] == "/".join(inner)]
+                    # Bare: which connector it takes is the wiring stage's business; the
+                    # family is certain only when every candidate has the same one.
+                    end = fits[0] if len({c["family"] for c in fits}) == 1 else None
                 if end is None or not end.get("family"):
                     return False
                 sides.append((end["family"],
@@ -139,6 +151,10 @@ class LogicalValidator:
                     return False
                 sides.append((op["family"], f"'{_norm_identity(path, root)}' ({op['family']})"))
         (sf, s_desc), (tf, t_desc) = sides
+        # A design component wired to a COMP with nothing inside it: an empty COMP, or one
+        # joined COMP to COMP. Which one is not known here, so nothing is claimed.
+        if "COMP" in (sf, tf) and any(components.get(h, {}).get("kind") == "comp" for h in heads):
+            return False
         if self._are_families_compatible(sf, tf):
             return False
         return ValidationError(

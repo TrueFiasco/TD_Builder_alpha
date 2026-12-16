@@ -48,9 +48,7 @@ def _is_component_node(node: Dict[str, Any]) -> bool:
 def _short_type_is(node: Dict[str, Any], want: str) -> bool:
     """True when a builder node's operator type is `want` ('out'/'in'), any family form
     ('out', 'CHOP:out', 'outCHOP')."""
-    t = str(node.get("type") or "")
-    t = t.split(":", 1)[1] if ":" in t else t
-    return re.sub(r"[^a-z0-9]", "", t.lower()) == want
+    return re.sub(r"[^a-z0-9]", "", _wires._short_type(node)) == want
 
 
 def extract_component_io(node: Dict[str, Any], family: "OperatorFamily") -> Optional[Dict[str, Any]]:
@@ -76,7 +74,7 @@ def extract_component_io(node: Dict[str, Any], family: "OperatorFamily") -> Opti
         return None
     # a component's OUT interface is its DIRECT children typed 'out' (nested containers own
     # their own outs); same shape the offline builder's container_io_map resolves against.
-    inner = [c for c in (node.get("operators") or node.get("children") or []) if isinstance(c, dict)]
+    inner = [c for c in _wires.scope_parts(node)[0] if isinstance(c, dict)]
     return {
         "kind": "comp",
         "out_ops": [c.get("name") for c in inner if c.get("name") and _short_type_is(c, "out")],
@@ -294,14 +292,19 @@ class FormatConverter:
 
     @staticmethod
     def _split_family(node: Dict[str, Any]):
-        """(family, type) the way the builder reads them: explicit ``family`` (any case)
-        or the ``FAMILY:type`` colon form."""
+        """(family, type) the way the builder reads them: explicit ``family`` (any case),
+        the ``FAMILY:type`` colon form, or TouchDesigner's own ``noiseTOP`` spelling."""
         family_str = str(node.get("family") or "").strip()
         type_str = str(node.get("type") or "").strip()
         if ":" in type_str:
             pre, post = type_str.split(":", 1)
             if not family_str or pre.strip().upper() == family_str.upper():
                 family_str, type_str = pre.strip(), post.strip()
+        for fam in _FAMILIES:
+            if (type_str.endswith(fam) and len(type_str) > len(fam)
+                    and family_str.upper() in ("", fam)):
+                family_str, type_str = fam, type_str[:-len(fam)].strip()
+                break
         return family_str.upper(), type_str
 
     def _node_problem(self, node: Any, where: str) -> Optional[str]:
@@ -380,7 +383,7 @@ class FormatConverter:
             fam, _ = self._split_family(c)
             return {"name": c.get("name"), "family": fam if fam in _FAMILIES else ""}
 
-        inner = [c for c in (node.get("operators") or node.get("children") or [])
+        inner = [c for c in _wires.scope_parts(node)[0]
                  if isinstance(c, dict) and c.get("name")]
         natural = lambda d: [int(t) if t.isdigit() else t.lower()  # noqa: E731
                              for t in re.split(r"(\d+)", str(d["name"]))]

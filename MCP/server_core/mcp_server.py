@@ -143,6 +143,8 @@ try:
     from api.network_builder import NetworkBuilder
     from api.validate import build_validation_stack
     from builders.toe_builder import TOEBuilder
+    from core import wires as _wires
+    from core.models import OperatorFamily as _OperatorFamily
 
     # Initialize validation/conversion components via the engine's single
     # construction seam (api/validate.py).
@@ -1609,6 +1611,46 @@ def _reject_design_level_palette(design_like) -> Optional[Dict]:
     return None
 
 
+def _unknown_types(design: Dict) -> tuple:
+    """(type strings no operator has, whether one of them lacks its family), at any depth.
+
+    A type is read as td_validate reads it ("TOP:noise", "noiseTOP", or type + family).
+    An operator INSIDE another operator may leave its family out when the name exists in
+    some family: such designs have always built, the builder picks the family.
+    """
+    unknown, no_family = [], False
+    families = list(_OperatorFamily)
+
+    def walk(nodes, inside_op):
+        nonlocal no_family
+        for op in nodes or []:
+            if not isinstance(op, dict):
+                continue
+            ops, _, nested = _wires.scope_parts(op)
+            component = op.get("palette") or op.get("external_tox") or op.get("externaltox")
+            if str(op.get("type") or "").strip() and not component:
+                fam, short = _converter._split_family(op)
+                if not fam and inside_op and any(
+                        _registry.get_operator(f, short) for f in families):
+                    pass
+                elif not fam:
+                    unknown.append(str(op["type"]).strip())
+                    no_family = True
+                elif not _registry.get_operator_by_type(f"{fam}:{short}"):
+                    unknown.append(f"{fam}:{short}")
+            walk(ops, True)
+            walk(nested, inside_op)
+
+    design = design or {}
+    walk(design.get("operators"), False)
+    for c in design.get("containers") or []:
+        if isinstance(c, dict):
+            ops, _, nested = _wires.scope_parts(c)
+            walk(ops, False)
+            walk(nested, False)
+    return unknown, no_family
+
+
 async def _run_build(network_design, design, table_data, project_name, output_dir, mode) -> dict:
     """Build a .tox/.toe and return the result envelope dict (callers run B08 pre-validation
     first). network_design -> ToeBuilderBridge advanced path; otherwise the simple
@@ -2147,7 +2189,7 @@ async def list_tools() -> list[Tool]:
                 "its DATs, no files linked); design-level `\"standalone\": false`, and every "
                 ".toe, link files by relative path instead. GLSL ops take the shader in "
                 "`shader`/`pixel_shader`, `compute_shader`, `vertex_shader` (unknown names "
-                "get the stub shader). A DAT may take `\"file\": \"shaders/sim.glsl\", \"sync\": true`; "
+                "get the stub shader). Custom parameters of a COMP go in `customPars`. A DAT may take `\"file\": \"shaders/sim.glsl\", \"sync\": true`; "
                 "absolute, drive or `..` paths are refused.\n"
                 "Non-negotiables (KB-first params, string menu tokens, place/save, relative "
                 "paths): see docs/NON_NEGOTIABLES.md or the td-builder-howto skill."
@@ -3656,42 +3698,18 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
 
             # B08 — pre-validate operator types against OperatorRegistry. Catches
             # invented type strings (e.g. "POP:sourcePOP") before producing a broken .tox.
-            # Walks both the flat `operators` list and any nested `containers[*].operators` /
-            # `containers[*].network.operators`. Accepts colon-form ("CHOP:noise") and
-            # separate-family form ({"family":"CHOP","type":"noise"}).
+            # At any depth, and in every spelling the tool's description offers.
             if UNIFIED_SYSTEM_ENABLED:
-                def _collect_ops(design_dict):
-                    d = design_dict or {}
-                    ops = list(d.get("operators", []) or [])
-                    for c in d.get("containers", []) or []:
-                        ops.extend(c.get("operators", []) or [])
-                        net = c.get("network", {}) or {}
-                        ops.extend(net.get("operators", []) or [])
-                    return ops
-
-                unknown = []
-                for op in _collect_ops(network_design or design):
-                    if not isinstance(op, dict):
-                        continue
-                    raw = (op.get("type") or "").strip()
-                    if not raw:
-                        continue
-                    if ":" in raw:
-                        full = raw
-                    else:
-                        fam = (op.get("family") or "").strip()
-                        if not fam:
-                            unknown.append(raw)
-                            continue
-                        full = f"{fam}:{raw}"
-                    if not _registry.get_operator_by_type(full):
-                        unknown.append(full)
+                unknown, no_family = _unknown_types(network_design or design)
                 if unknown:
                     return [TextContent(type="text", text=json.dumps({
                         "status": "ERROR",
                         "message": "Unknown operator types — not in registry",
                         "unknown_types": sorted(set(unknown)),
-                        "hint": "Use query_graph(command='family') or hybrid_search to look up valid types.",
+                        "hint": (("Give the family: \"TOP:noise\", \"noiseTOP\", or \"type\": \"noise\" "
+                                  "with \"family\": \"TOP\". " if no_family else "")
+                                 + "Use query_graph(command='family') or hybrid_search to look "
+                                   "up valid types."),
                     }))]
 
             # Opt-in async (R2-A): run the build in a background thread and return a job id

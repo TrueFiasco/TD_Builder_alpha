@@ -128,7 +128,7 @@ end
                     # Apply the parent container's own parameters (instancing/material/...),
                     # its custom parameters split off first (BUG-K).
                     custom, parent_params, custom_lines = self._custom_pars(
-                        parent_op, parent_name, td_type, dict(parent_op.get("parameters", {}) or {}))
+                        parent_op, parent_name, td_type, self._parameters(parent_op))
                     parm_lines = ["?"]
                     parm_lines += self._param_lines(parent_params, td_type,
                                                     op_type, container_path, component_name, parent_name)

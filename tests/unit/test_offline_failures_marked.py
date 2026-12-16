@@ -101,9 +101,11 @@ def test_a_refusal_speaks_for_itself():
 
 
 @pytest.mark.requires_kb
-def test_a_build_that_crashes_answers_in_words(tmp_path):
+def test_a_build_that_crashes_answers_in_words(tmp_path, monkeypatch):
+    from meta_agentic.execution.tox_builder import ToxBuilder
+    monkeypatch.setattr(ToxBuilder, "build_tox", lambda *a, **k: [][0])
     out = asyncio.run(srv.td_build_project(
-        {"operators": [{"name": "n1", "type": "noiseTOP", "position": object()}]}, "x", str(tmp_path)))
+        {"operators": [{"name": "n1", "type": "noiseTOP"}]}, "x", str(tmp_path)))
     assert out["status"] == "ERROR" and "traceback" not in out
     assert "internal error in td_build_project" in out["message"]
 

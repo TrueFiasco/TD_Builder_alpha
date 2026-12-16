@@ -6,6 +6,7 @@ Uses the file-driven pattern from build_teardrop.py.
 Uses ground truth for parameter validation.
 """
 
+import difflib
 import math
 import shutil
 import subprocess
@@ -876,6 +877,29 @@ def _is_expression(value: str, *param_names: str) -> bool:
 # loadonstart; TD resolves a relative `file` against the folder of the OPEN project.
 # Never an absolute path from either.
 _DAT_FILE_LINK_PARAMS = ("file", "syncfile", "loadonstart")
+
+# Which design fields carry the text of an op's docked DAT, by the DAT's role.
+_ROLE_FIELDS = {
+    "pixel":     ["shader", "pixel", "pixelshader", "pixel_shader", "fragment", "frag",
+                  "content", "text"],
+    "compute":   ["compute", "computeshader", "compute_shader"],
+    "vertex":    ["vertex", "vertexshader", "vertex_shader", "vert"],
+    "callbacks": ["callbacks", "script", "callback"],
+    "rules":     ["rules"],
+}
+# Every key of an operator or container that the builder reads, plus the ones a design
+# may carry as remarks or that td_convert writes. Anything else is named in a warning:
+# a misspelled key used to vanish without a word.
+_NODE_KEYS = frozenset((
+    "name", "type", "family", "path", "parent", "position", "tile", "viewport", "flags",
+    "parameters", "params", "expressions", "uniforms", "inputs",
+    "operators", "children", "containers", "connections", "network",
+    "palette", "external_tox", "externaltox", "embed_tox", "palette_runtime",
+    "customPars", "custom_pars", "customPages",
+    "content", "text", "textContent", "script", "rows", "data", "tableData", "file", "sync",
+    "shader_dat", "python_class", "build_token", "td", "extra_files",
+    "id", "role", "purpose", "reason", "comment", "comments", "note", "notes",
+    "description", "label", "why")) | frozenset(f for fs in _ROLE_FIELDS.values() for f in fs)
 # The files are written as UTF-8 without a byte order mark. A DAT that has the Default
 # Read Encoding menu is told so: left to a guess, or on the cp1252 many projects carry, a
 # non-ASCII character is garbled on load and, with sync on, written back garbled.
@@ -985,6 +1009,76 @@ class ToeBuilderBridge:
         lines = list(self._adjusted)
         more = len(lines) - most
         return lines[:most] + ([f"... and {more} more"] if more > 0 else [])
+
+    @staticmethod
+    def _parameters(op: dict) -> dict:
+        """The parameters an operator or container asks for, as a copy: `parameters`, or
+        `params` (td_convert's and td_validate's spelling), with its own `expressions`
+        ({"sx": "op('null1')['scale']"}) merged in."""
+        out = {}
+        for key in ("params", "parameters", "expressions"):
+            got = op.get(key)
+            if not got:
+                continue
+            if not isinstance(got, dict):
+                raise ValueError(
+                    f"'{op.get('name')}': \"{key}\" must be an object of parameter names, e.g. "
+                    + ('{"tx": "absTime.seconds"}' if key == "expressions" else '{"period": 2}')
+                    + f"; got {type(got).__name__}.")
+            if key != "expressions":
+                out.update(got)
+                continue
+            for pname, expr in got.items():
+                old = out.get(pname, 0)
+                # an existing constant value is kept beside the expression
+                out[pname] = (dict(old, expr=expr) if isinstance(old, dict)
+                              else {"expr": expr, "value": old})
+        return out
+
+    @staticmethod
+    def _value_and_expr(owner, pname, v) -> tuple:
+        """One parameter value of a design -> (value, expression or None, may be promoted).
+        A value is written plainly, as {"expr": ...} / {"expression": ...}, or the way
+        td_convert gives it ({"value": ..., "mode": "constant"|"expression"}). Any other
+        object would land in the file as its own Python text, so it fails the build."""
+        if not isinstance(v, dict):
+            return v, None, True
+        mode, value = str(v.get("mode") or "").lower(), v.get("value")
+        expr = v.get("expr") or v.get("expression")
+        if not expr and mode in ("expression", "expr") and isinstance(value, str):
+            expr, value = value, 0
+        if expr:
+            return (0 if value is None else value), expr, False
+        if value is None or isinstance(value, dict):
+            raise ValueError(
+                f"'{owner}': parameter '{pname}' is {str(v)[:80]}. Write the value itself, "
+                f"or {{\"expr\": \"absTime.seconds\"}} for an expression; give each "
+                f"component of a vector its own parameter or write a list.")
+        return value, None, mode != "constant"
+
+    def _warn_unread_keys(self, nodes):
+        """Name every key of an operator or container the builder does not read."""
+        known = set(_NODE_KEYS)
+        for specs in _load_docked_dats().values():
+            known.update(s["content"] for s in specs if isinstance(s.get("content"), str))
+        for node in nodes or []:
+            if not isinstance(node, dict):
+                continue
+            unread = [k for k in node if isinstance(k, str) and k not in known
+                      and not k.startswith("_")]
+            if unread:
+                shown = []
+                for k in unread[:8]:
+                    near = difflib.get_close_matches(k.replace("_", "").lower(),
+                                                     [n.lower() for n in known], 1, 0.7)
+                    near = next((n for n in sorted(known) if near and n.lower() == near[0]), None)
+                    if "custom" in k.lower():
+                        near = "customPars"
+                    shown.append(f"'{k}'" + (f" (did you mean '{near}'?)" if near else ""))
+                self._warn(f"'{node.get('name')}': the builder does not read "
+                           f"{', '.join(shown)}, so it had no effect.")
+            ops, _, nested = _WIRES.scope_parts(node)
+            self._warn_unread_keys(list(ops) + list(nested))
 
     def _position(self, op: dict, default) -> list:
         """[x, y] of an operator. A design may write [x, y], {"x", "y"}, or the
@@ -1265,9 +1359,7 @@ end
         palette_name = container.get("palette")
         if palette_name:
             # A5 fail-loud: same drop as the operator-level palette branch
-            dropped = dict(container.get("parameters") or {})
-            for k in (container.get("expressions") or {}):
-                dropped.setdefault(k, None)
+            dropped = self._parameters(container)
             if dropped:
                 self._warn_palette_param_drop(palette_name, name, dropped)
             if _CUSTOM_PARS.has_custom_pars(container):
@@ -1295,7 +1387,7 @@ end
         # Write container .parm file (apply the container's own parameters via the shared loop)
         # Custom parameters (.cparm) and their values are split off first (BUG-K).
         custom, container_params, custom_lines = self._custom_pars(
-            container, name, td_type, dict(container.get("parameters", {}) or {}))
+            container, name, td_type, self._parameters(container))
         parm_lines = ["?"]
         parm_lines += self._param_lines(container_params, td_type, container.get("type", "container"),
                                         container_path, parent_path, name)
@@ -1373,6 +1465,8 @@ end
         fed_codes_lower = {str(k).lower() for k in params}
 
         for param_name, param_value in params.items():
+            param_value, inline_expression, promote = self._value_and_expr(
+                name, param_name, param_value)
             # Handle resolution specially
             if param_name.lower() == "resolution" and isinstance(param_value, (list, tuple)):
                 lines.append(_parm_line("resolutionw", 0, param_value[0]))
@@ -1414,9 +1508,12 @@ end
                 component_names = vector_params[param_name.lower()]
                 for i, comp_name in enumerate(component_names):
                     if i < len(param_value):
-                        comp_value = param_value[i]
+                        comp_value, expr, auto = self._value_and_expr(
+                            name, comp_name, param_value[i])
                         # Check if component value is an expression
-                        if isinstance(comp_value, str) and _is_expression(comp_value):
+                        if expr:
+                            lines.append(_parm_line(comp_name, 49, comp_value, expr))
+                        elif auto and isinstance(comp_value, str) and _is_expression(comp_value):
                             lines.append(_parm_line(comp_name, 49, 0, comp_value))
                         else:
                             td_value = self._format_param_value(comp_value)
@@ -1428,7 +1525,10 @@ end
                 base_name = indexed_params[param_name.lower()]
                 for i, val in enumerate(param_value):
                     indexed_name = f"{base_name}{i+1}"
-                    if isinstance(val, str) and _is_expression(val):
+                    val, expr, auto = self._value_and_expr(name, indexed_name, val)
+                    if expr:
+                        lines.append(_parm_line(indexed_name, 49, val, expr))
+                    elif auto and isinstance(val, str) and _is_expression(val):
                         lines.append(_parm_line(indexed_name, 49, 0, val))
                     else:
                         td_value = self._format_param_value(val)
@@ -1451,14 +1551,8 @@ end
                     and str(td_param_name).lower() != str(param_name).lower()):
                 td_param_name = param_name
 
-            # Handle expression dict format: {"expr": "...", "value": ...} or {"expression": "..."}
-            inline_expression = None
-            if isinstance(param_value, dict):
-                inline_expression = param_value.get("expr") or param_value.get("expression")
-                if inline_expression:
-                    # Extract the constant value if provided, otherwise use 0
-                    param_value = param_value.get("value", 0)
-            elif isinstance(param_value, str):
+            # {"expr": "...", "value": ...} was taken apart above (_value_and_expr).
+            if promote and isinstance(param_value, str):
                 # Auto-detect expression strings containing TD Python patterns; both
                 # the raw and resolved names are checked against _NEVER_EXPR_PARAMS
                 # so constant file paths (externaltox) are never promoted.
@@ -1486,6 +1580,10 @@ end
             else:
                 # Mode 0 = constant
                 lines.append(_parm_line(td_param_name, 0, td_value))
+            if isinstance(param_value, (list, tuple)) and not expression:
+                self._warn(f"'{name}': '{param_name}' was given a list, which the builder cannot "
+                           f"split for this parameter; it was written as the text "
+                           f"{str(td_value)[:60]!r}. Set each component by its own name.")
             renamed = str(td_param_name).lower() != str(param_name).lower()
             revalued = (not expression and not isinstance(param_value, bool)
                         and str(td_value).lower() != str(param_value).lower())
@@ -1503,7 +1601,6 @@ end
         name = op.get("name", f"op{idx}")
         op_type = op.get("type", "null")
         op_family = op.get("family")  # Extract explicit family field
-        params = op.get("parameters", {}).copy()  # Copy to avoid mutating original
         position = self._position(op, [idx * 150, 0])
 
         # =================================================================
@@ -1520,17 +1617,7 @@ end
         # OPERATOR-LEVEL EXPRESSIONS - Merge into params with expression mode
         # Supports: {"expressions": {"sx": "op('null1')['scale']", ...}}
         # =================================================================
-        op_expressions = op.get("expressions", {})
-        for param_name, expr in op_expressions.items():
-            if param_name not in params:
-                # New param with expression, default value 0
-                params[param_name] = {"expr": expr, "value": 0}
-            elif isinstance(params[param_name], dict):
-                # Already a dict, add/override expression
-                params[param_name]["expr"] = expr
-            else:
-                # Preserve existing constant value, add expression
-                params[param_name] = {"expr": expr, "value": params[param_name]}
+        params = self._parameters(op)  # a copy: the design is never written to
 
         # =================================================================
         # PALETTE / PRE-BUILT COMPONENT REFERENCE
@@ -1788,7 +1875,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # host's docked-DAT links (e.g. pixeldat -> <op>_pixel) land in its .parm without
         # mutating the caller's design dict.
         if is_glsl_top and glsl_uniforms:
-            self._build_glsl_parm(op, full_path, docked_wiring, glsl_uniforms)
+            self._build_glsl_parm(op, full_path, docked_wiring, glsl_uniforms,
+                                  params, td_type, container_path)
             return  # Skip regular parm generation
 
         # Build .parm file content using ground truth validation. The per-param loop is
@@ -1951,8 +2039,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             # TD's last-wins leaves the host pointing at our stub. (The shader-field path
             # doesn't set the link param, so it still auto-docks normally.)
             hp = spec.get("host_param")
-            if hp and (op.get("parameters") or {}).get(hp):
-                self.log(f"    [docking] {host_name}: design sets {hp}={op['parameters'][hp]}; "
+            if hp and self._parameters(op).get(hp):
+                self.log(f"    [docking] {host_name}: design sets {hp}={self._parameters(op)[hp]}; "
                          f"skipping auto-dock of {spec['suffix']}")
                 continue
             ox, oy = offsets[i] if i < len(offsets) else (160 * i, -120)
@@ -2051,15 +2139,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         already accepts `shader`). It is gated off for ops that also have a separate pixel
         DAT (a GLSL TOP) so a TOP's pixel `shader` is never duplicated into its compute
         DAT -- the caller passes allow_generic=not has_pixel (see _write_docked_dats)."""
-        role_fields = {
-            "pixel":     ["shader", "pixel", "pixelshader", "pixel_shader", "fragment", "frag",
-                          "content", "text"],
-            "compute":   ["compute", "computeshader", "compute_shader"],
-            "vertex":    ["vertex", "vertexshader", "vertex_shader", "vert"],
-            "callbacks": ["callbacks", "script", "callback"],
-            "rules":     ["rules"],
-        }
-        fields = list(role_fields.get(role, [role]))
+        fields = list(_ROLE_FIELDS.get(role, [role]))
         if allow_generic and role == "compute":
             fields += ["shader", "content", "text"]
         for field in fields:
@@ -2105,7 +2185,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self.log(f"    [F6] Auto-added docked Info DAT '{host_name}_info' -> {host_name}")
 
     def _build_glsl_parm(self, op: dict, full_path: str, docked_wiring: dict,
-                         uniforms: list):
+                         uniforms: list, params: dict, td_type: str, container_path: str):
         """Build .parm file for GLSL TOP with uniforms.
 
         GLSL TOP uniforms use special format in .parm files (Bug #8 fix):
@@ -2130,7 +2210,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # Local view only — never mutate the caller's design dict. docked_wiring carries the
         # builder-owned docked-DAT links (host_param -> child), which _write_docked_dats only
         # emits for children the design didn't already provide, so a plain merge is safe.
-        params = dict(op.get("parameters", {}))
+        params = dict(params)
         if docked_wiring:
             params.update(docked_wiring)
         # `uniforms` arrives checked and normalised by glsl_uniforms.check_uniforms (both
@@ -2144,18 +2224,14 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         if shader_dat:
             lines.append(_parm_line("pixeldat", 0, shader_dat))
 
-        # Resolution
-        if "resolutionw" in params:
-            lines.append(_parm_line("resolutionw", 0, params["resolutionw"]))
-        if "resolutionh" in params:
-            lines.append(_parm_line("resolutionh", 0, params["resolutionh"]))
-
-        # Other standard parameters. Raw = no KB validation/auto-promotion (this early-
-        # return path deliberately bypasses _param_lines); serialization stays
-        # quoting-aware via _parm_line so a spaced value can't desync the file.
-        for pname, pval in params.items():
-            if pname not in ("pixeldat", "shader_dat", "resolutionw", "resolutionh"):
-                lines.append(_parm_line(pname, 0, pval))
+        # Other parameters, written the way every operator's are: expressions, vectors and
+        # names included. (They went out raw here, so {"expr": ...} became its own text.)
+        wired = set(docked_wiring or {}) | {"pixeldat", "shader_dat"}
+        lines += self._param_lines({k: v for k, v in params.items() if k not in wired}, td_type,
+                                   op.get("type", "glsl"), full_path, container_path,
+                                   op.get("name", ""))
+        for pname in wired - {"pixeldat", "shader_dat"}:
+            lines.append(_parm_line(pname, 0, params[pname]))
 
         # Process uniforms array -> vec#name, vec#valuex/y/z/w format
         for idx, uni in enumerate(uniforms):
@@ -2316,6 +2392,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
             raise ValueError(" ".join(problems[:3]) + more)
         top_ops = network.get("operators", []) or []
+        self._warn_unread_keys(list(top_ops) + list(network.get("containers", []) or []))
         top = self._design_tree(None, top_ops, network.get("containers", []) or [])
         top_names = self._scope_names(top_ops, network.get("containers", []) or [])
         # ToxBuilder's `"parent"` field form: the named parents are containers too.
@@ -2738,7 +2815,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             else:
                 man = res.get("manifest") or {}
                 has_subcomp = any(k.lower() == "subcompname"
-                                  for k in (op.get("parameters") or {}))
+                                  for k in self._parameters(op))
                 if man.get("wrapper") and not has_subcomp:
                     inner = (res.get("subcompname")
                              or (man.get("interface_path") or "").split("/")[-1])

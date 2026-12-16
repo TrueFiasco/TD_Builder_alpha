@@ -25,6 +25,19 @@
   An Out op name the component does not have is refused by validation and by
   the build: TouchDesigner dropped that wire without a word. A wire between two
   families (TOP into CHOP) is refused by validation only.
+- **Custom parameters of a COMP are written the way TouchDesigner writes them.** A menu
+  lost its entries (a default given by name crashed the build), an int got a float's
+  type code, an unknown type became a float, the grouped `customPages` form wrote one
+  junk parameter and lost the rest, and quotes, bad or repeated names and enable
+  expressions were written raw, while `td_validate` said valid. The `.cparm` layout and
+  type codes are now copied from about 61,000 lines TouchDesigner saved in its palette
+  (`MCP/engine/core/custom_pars.py`, shared by `td_validate` and the builder): 28 types,
+  menus with names and labels, `menuItems`, pages, clamps, enable and help; values in
+  `parameters` are written as TouchDesigner writes custom values, by menu name and by
+  component (`Tint` -> `Tintr`...). Anything without a real example is refused with the
+  list of supported types. Custom parameters now work on any COMP and in a `.tox`
+  parent container; on other operators they are a warning.
+  `eval/build_gate/confirm_custom_pars.py` checks a built file in TouchDesigner.
 - **A rebuild no longer silently replaces work, and bad GLSL `uniforms` are refused.**
   When a rebuild replaces a file the builder did not last write there (a hand-edited
   shader or a DAT's `file`, a `.toe`/`.tox` opened and saved in TouchDesigner), the

@@ -472,6 +472,13 @@ class UnifiedGraphQuery:
                 if not merged.get('summary'):
                     merged['summary'] = enriched['summary']
 
+        # TE5: the description arrives under both keys, nearly always the same
+        # text (662 of 663 operators). `summary` is the field readers use
+        # (compact mode, tests, the skill); drop a byte-identical duplicate.
+        if merged.get('wiki_description') is not None and \
+                merged.get('wiki_description') == merged.get('summary'):
+            del merged['wiki_description']
+
         # Add data source flags
         merged['has_wiki_docs'] = result['has_wiki_docs']
         merged['has_enriched'] = result.get('has_enriched', False)
@@ -722,8 +729,27 @@ class UnifiedGraphQuery:
 
     def find_parameter_usage(self, operator_type: str, parameter_name: str,
                             limit: int = 10) -> List[Dict]:
-        """Find parameter usage examples (from enhanced graph only)"""
-        return self.enhanced_graph_query.find_parameter_examples(operator_type, parameter_name, limit)
+        """Find parameter usage examples (from enhanced graph only).
+
+        Several hits often sit in the same example (three lights in one scene).
+        Each example body is returned once, with the first hit in it; a later
+        hit in the same example carries ``{"example_id", "_body_in_earlier_hit":
+        True}`` instead of the body (TE3). Every hit keeps its own operator
+        instance, type and value.
+        """
+        hits = self.enhanced_graph_query.find_parameter_examples(
+            operator_type, parameter_name, limit)
+        seen = set()
+        for hit in hits:
+            ex = hit.get('example') if isinstance(hit, dict) else None
+            eid = ex.get('example_id') if isinstance(ex, dict) else None
+            if eid is None:
+                continue
+            if eid in seen:
+                hit['example'] = {'example_id': eid, '_body_in_earlier_hit': True}
+            else:
+                seen.add(eid)
+        return hits
 
     def get_network_patterns(self, min_frequency: int = 2) -> List[Dict]:
         """Get common network patterns (from enhanced graph only)"""

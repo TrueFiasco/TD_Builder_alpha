@@ -153,6 +153,35 @@ def test_an_expression_for_nobody_is_said(tmp_path, entry, why):
     assert len(b.build_warnings) == 1 and why in b.build_warnings[0]
 
 
+def test_a_wrong_path_never_lands_on_another_operator_of_the_same_name(tmp_path):
+    """"c9/n1" must not reach the top-level n1, nor a container's list leave it."""
+    b = ToxBuilder(str(tmp_path), verbose=False)
+    b.build_tox({"operators": [_noise(), dict(_noise(), name="n2"),
+                               _nested(expressions=[{"operator": "n2", "param": "period",
+                                                     "expression": "me.digits"}])],
+                 "expressions": [{"operator": "c9/n1", "param": "period",
+                                  "expression": "me.digits"}]}, "p")
+    assert len(b.build_warnings) == 2 and all("no operator" in w for w in b.build_warnings)
+    assert "period" not in _parm(tmp_path, "n1") and "period" not in _parm(tmp_path, "n2")
+
+
+@pytest.mark.parametrize("path", ["s1", "g1/s1"])
+def test_the_flat_parent_form_is_found_by_name_or_path(tmp_path, path):
+    b = ToxBuilder(str(tmp_path), verbose=False)
+    b.build_tox({"operators": [{"name": "g1", "type": "geometry", "family": "COMP"},
+                               {"name": "s1", "type": "sphere", "family": "SOP", "parent": "g1"}],
+                 "expressions": [{"operator": path, "param": "freq", "expression": "me.digits"}]}, "p")
+    assert "freq 49 0 me.digits" in (
+        tmp_path / "p.tox.dir/p/g1/s1.parm").read_text(encoding="utf-8")
+    assert b.build_warnings == []
+
+
+def test_an_expression_for_the_shader_dat_of_a_glsl_top(tmp_path):
+    _build(tmp_path, {"name": "g1", "type": "glsl", "family": "TOP", "uniforms": {"uTime": 1.0},
+                      "expressions": {"pixeldat": "me.digits"}})
+    assert _parm(tmp_path, "g1")["pixeldat"] == "49 0 me.digits"
+
+
 def test_an_expression_keeps_the_constant_beside_it(tmp_path):
     b = ToxBuilder(str(tmp_path), verbose=False)
     b.build_tox({"operators": [_noise(parameters={"period": 3})],

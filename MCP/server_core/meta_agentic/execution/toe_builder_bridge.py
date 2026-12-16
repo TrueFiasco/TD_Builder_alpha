@@ -1260,6 +1260,8 @@ class ToeBuilderBridge:
         _parameters merges them like the operator's own `expressions`. An entry that
         names no operator of the design is a warning: it used to vanish."""
         self._design_exprs, at, lists = {}, {}, [("", network.get("expressions"))]
+        by_parent = {}         # name -> its operators in the flat `"parent": "geo1"` form
+        roots = ("project1", (self._artifact or "").rpartition(".")[0])
 
         def walk(nodes, scope):
             for n in nodes or []:
@@ -1268,6 +1270,8 @@ class ToeBuilderBridge:
                 parent = str(n.get("parent") or "").strip("/") if not scope else ""
                 path = "/".join(p for p in (scope, parent, str(n["name"]).strip("/")) if p)
                 at[path] = n
+                if parent:
+                    by_parent.setdefault(str(n["name"]), []).append(n)
                 if isinstance(n.get("expressions"), (list, tuple)):
                     lists.append((path, n["expressions"]))
                 ops, _, nested = _WIRES.scope_parts(n)
@@ -1277,12 +1281,16 @@ class ToeBuilderBridge:
 
         def find(scope, path):
             segs = [p for p in str(path).split("/") if p]
-            # as written; inside the container that holds the list; below a root segment
-            for tried in ("/".join([scope] + segs if scope else segs), "/".join(segs),
-                          "/".join(segs[1:]) if len(segs) > 1 else None):
-                if tried and tried in at:
-                    return at[tried]
-            return None
+            whole = "/".join(segs)
+            if scope and f"{scope}/{whole}" in at:
+                return at[f"{scope}/{whole}"]
+            # the full path, with or without the project's own root in front; a list on a
+            # container speaks of that container only
+            for full in (whole, "/".join(segs[1:]) if segs and segs[0] in roots else ""):
+                if full in at and (not scope or f"{full}/".startswith(f"{scope}/")):
+                    return at[full]
+            flat = by_parent.get(whole, []) if not scope else []
+            return flat[0] if len(flat) == 1 else None
 
         for scope, entries in lists:
             if isinstance(entries, dict):      # design level {"viz/level1/opacity": "..."}
@@ -2268,7 +2276,9 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # Shader DAT reference (pixeldat or shader_dat)
         shader_dat = params.get("pixeldat") or params.get("shader_dat") or op.get("shader_dat")
         if shader_dat:
-            lines.append(_parm_line("pixeldat", 0, shader_dat))
+            value, expr, _ = self._value_and_expr(op.get("name"), "pixeldat", shader_dat)
+            lines.append(_parm_line("pixeldat", 49, value, expr) if expr
+                         else _parm_line("pixeldat", 0, value))
 
         # Other parameters, written the way every operator's are: expressions, vectors and
         # names included. (They went out raw here, so {"expr": ...} became its own text.)

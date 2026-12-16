@@ -3,6 +3,29 @@
 ## Unreleased
 
 ### Fixed
+- **`save_td_project(mode="increment")` saves unsaved work without a dialog**
+  (build-review ticket 08, owner ruling: scripts may save if the save cannot
+  raise a dialog). The only save tool copied the last file on disk, so a long
+  real-world build saved from scripts instead, 211 times, and met a surprise:
+  a save asked as `name.N.toe` landed as N+1 and TouchDesigner also rewrote the
+  unnumbered `name.toe`. The new mode saves the open project to the next free
+  numbered file beside it (N above every number on disk, so N and N+1 are both
+  free) and the project moves to it. It refuses an untitled project, a missing
+  folder and a target that exists, reads `project.name`/`project.folder` back
+  and reports the file really written (and a rewritten unnumbered file), and
+  calls it a failure if that file is not on disk. Warnings, never blocking and
+  time-limited: components with cooking off, large operator storage (biggest
+  named), the webserver component being saved in the project.
+  `mode="checkpoint"` stays the default and is unchanged; against an older
+  webserver the client says the project was not saved. The script tool now
+  refuses `project.save()` with no path and a save to a literal path that
+  exists, pointing at the new mode (a deterrent, not a wall); a save to a new
+  explicit path is allowed. The rule texts (`NON_NEGOTIABLES.md`,
+  `KNOWN_ISSUES.md`, the script tool's description) say the same, including
+  that a dialog a script opens blocks every later request until someone clicks
+  it. `test_no_save_dialog_guard.py` now allows exactly one `project.save` in
+  the webserver, in `api_service._save_to_new_file`. The webserver part takes
+  effect after the install tree is updated and TouchDesigner restarted.
 - **`create_td_node` places the node it creates** (build-review ticket 12,
   part B). The live server's own instruction says to set `nodeX`/`nodeY` in
   the creating call, and the tool had no way to do it. It now takes optional

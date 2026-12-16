@@ -11,8 +11,11 @@ import importlib
 import inspect
 import io
 import os
+import pickle
 import pydoc
+import re
 import shutil
+import time
 from typing import Any, Optional, Protocol
 
 import td
@@ -107,6 +110,141 @@ def _whole_number(value) -> Optional[int]:
 	if isinstance(value, float) and value.is_integer():
 		return int(value)
 	return None
+
+
+# --- save_td_project(mode="increment") (build-review ticket 08) -----------------
+# Pre-save checks are warnings only and stop after this many seconds, so a large
+# project is never stalled by them.
+_SAVE_CHECK_SECONDS = 2.0
+# Operator storage above this (pickled bytes, all operators together) is warned about:
+# storage is saved inside the .toe (a long real-world build shipped 35 MB of bench
+# frames that way).
+_STORAGE_WARN_BYTES = 1024 * 1024
+_NUMBERED_TOE = re.compile(r"^(?P<base>.+?)(?:\.(?P<n>\d+))?\.toe$", re.IGNORECASE)
+
+
+def _split_numbered(name: str):
+	"""``show.7.toe`` -> ("show", 7); ``show.toe`` -> ("show", None); else (None, None)."""
+	m = _NUMBERED_TOE.match(name or "")
+	if not m:
+		return None, None
+	n = m.group("n")
+	return m.group("base"), (int(n) if n is not None else None)
+
+
+def _next_numbered_path(folder: str, base: str) -> str:
+	"""``<folder>/<base>.<N>.toe`` with N above every number on disk for that base.
+
+	TouchDesigner has been seen to write N+1 when asked for N, so N+1 must be free
+	too: both are, because N is above every existing number. The loop is belt and
+	braces for a file appearing in between.
+	"""
+	pattern = re.compile(r"^" + re.escape(base) + r"\.(\d+)\.toe$", re.IGNORECASE)
+	highest = 0
+	for entry in os.listdir(folder):
+		m = pattern.match(entry)
+		if m:
+			highest = max(highest, int(m.group(1)))
+	n = highest + 1
+	while (os.path.exists(os.path.join(folder, f"{base}.{n}.toe"))
+			or os.path.exists(os.path.join(folder, f"{base}.{n + 1}.toe"))):
+		n += 1
+	return os.path.join(folder, f"{base}.{n}.toe")
+
+
+def _file_state(path: str):
+	"""(exists, mtime_ns, size) — to tell whether a file was written."""
+	try:
+		st = os.stat(path)
+		return True, st.st_mtime_ns, st.st_size
+	except OSError:
+		return False, None, None
+
+
+def _storage_bytes(storage) -> int:
+	"""Approximate saved size of an operator's storage (pickled, as TD saves it)."""
+	try:
+		return len(pickle.dumps(dict(storage), protocol=pickle.HIGHEST_PROTOCOL))
+	except Exception:  # noqa: BLE001 — unpicklable values: fall back to repr size
+		try:
+			return len(repr(storage))
+		except Exception:  # noqa: BLE001
+			return 0
+
+
+def _pre_save_warnings(seconds: float):
+	"""Warnings about what a save would write. Never blocks, never raises.
+
+	Components with cooking switched off, large operator storage (the biggest named),
+	and the webserver component itself being part of the project. Stops after
+	``seconds``; returns (warnings, complete).
+	"""
+	warnings = []
+	deadline = time.monotonic() + seconds
+	complete = True
+	try:
+		host = td.parent()
+		host_path = getattr(host, "path", None)
+		if host_path:
+			warnings.append(
+				f"The webserver component {host_path} is part of this project and is "
+				"saved with it. Remove it from a file you ship."
+			)
+	except Exception:  # noqa: BLE001
+		pass
+	cooking_off = []
+	storage = []
+	checked = total = 0
+	try:
+		root = td.op("/")
+		ops = list(root.findChildren()) if root is not None else []
+		total = len(ops)
+		for o in ops:
+			if time.monotonic() >= deadline:
+				complete = False
+				break
+			checked += 1
+			try:
+				if getattr(o, "isCOMP", False) and getattr(o, "allowCooking", True) is False:
+					cooking_off.append(o.path)
+				st = getattr(o, "storage", None)
+				if st:
+					storage.append((_storage_bytes(st), o.path))
+			except Exception:  # noqa: BLE001
+				continue
+	except Exception as e:  # noqa: BLE001
+		warnings.append(f"Pre-save checks could not run: {e}")
+		complete = False
+	if cooking_off:
+		shown = ", ".join(cooking_off[:5])
+		more = f" and {len(cooking_off) - 5} more" if len(cooking_off) > 5 else ""
+		warnings.append(
+			f"Cooking is switched off on {len(cooking_off)} component(s): {shown}{more}. "
+			"They are saved that way."
+		)
+	stored = sum(b for b, _ in storage)
+	if stored > _STORAGE_WARN_BYTES:
+		storage.sort(reverse=True)
+		biggest = ", ".join(f"{p} ({b // 1024} KB)" for b, p in storage[:3])
+		warnings.append(
+			f"Operator storage totals about {stored // 1024} KB and is saved in the file. "
+			f"Biggest: {biggest}."
+		)
+	if not complete and total:
+		warnings.append(
+			f"Pre-save checks stopped after {seconds:g} s ({checked} of {total} operators "
+			"checked); the save went ahead."
+		)
+	return warnings, complete
+
+
+def _save_to_new_file(target: str):
+	"""The ONE ``project.save`` call in the webserver (CI-pinned by
+	tests/unit/test_no_save_dialog_guard.py). Always an explicit path, and the caller
+	has made sure the path, and the next number up, do not exist: a save with no path
+	or onto an existing file is what raises TouchDesigner's dialogs.
+	"""
+	return td.project.save(target)
 
 
 class IApiService(Protocol):
@@ -486,8 +624,11 @@ class TouchDesignerApiService(IApiService):
 		targets.append(os.path.join(base, f"{stem}.{key}.tdbuilder-restore.toe"))
 		return targets
 
-	def save_project(self) -> Result:
-		"""Client-callable checkpoint (D3): a dialog-proof filesystem copy of the
+	def save_project(self, mode: str = "checkpoint") -> Result:
+		"""save_td_project. ``mode="checkpoint"`` (default): below. ``mode="increment"``:
+		``_save_increment`` — save unsaved work to the next free numbered file.
+
+		Checkpoint — client-callable (D3): a dialog-proof filesystem copy of the
 		last-saved .toe. Wraps the shared _snapshot_toe primitive — NEVER
 		project.save(), never an inline copyfile — so it cannot raise a TD modal in
 		ANY project state. Writes to <project_folder>/Backup/ (falls back to the
@@ -498,6 +639,14 @@ class TouchDesignerApiService(IApiService):
 		Captures LAST-MANUAL-SAVE state only — there is no dialog-safe way to flush
 		in-memory edits — so source_mtime discloses exactly how stale the copy is.
 		"""
+		mode = (mode or "checkpoint").strip().lower()
+		if mode == "increment":
+			return self._save_increment()
+		if mode != "checkpoint":
+			return error_result(
+				f"Unknown save mode {mode!r}: use \"checkpoint\" (copy the last-saved "
+				"file) or \"increment\" (save unsaved work to the next numbered file)."
+			)
 		try:
 			src = os.path.join(td.project.folder, td.project.name)
 		except Exception as e:  # noqa: BLE001
@@ -577,6 +726,113 @@ class TouchDesignerApiService(IApiService):
 		if warning:
 			data["warning"] = warning
 		return success_result(data)
+
+	def _save_increment(self) -> Result:
+		"""save_td_project(mode="increment") (build-review ticket 08).
+
+		Saves the open project, unsaved work included, to the next free numbered file
+		beside it, and the project moves to that file (owner ruling: intended). Only a
+		save that cannot raise a dialog is attempted: an explicit path that does not
+		exist, with the next number up free too. Refuses an untitled project, a missing
+		folder, and a target that exists. Pre-save checks only warn. After saving, the
+		file really written is read back from project.name/project.folder; if it is
+		not on disk, the save failed.
+		"""
+		try:
+			folder = td.project.folder
+			name = td.project.name
+		except Exception as e:  # noqa: BLE001
+			return error_result(f"Cannot resolve the project path: {e}")
+		if not folder or not os.path.isdir(folder):
+			return error_result(
+				f"The project folder {folder!r} does not exist, so there is nowhere to "
+				"save beside it. Nothing was saved."
+			)
+		src = os.path.join(folder, name)
+		if not os.path.isfile(src):
+			return error_result(
+				"The project has never been saved to disk (untitled), so it has no "
+				"name or folder to number from, and saving it would open a dialog. Ask "
+				"the user to save it once (Ctrl+S), then retry. Nothing was saved."
+			)
+		base, _n = _split_numbered(name)
+		if base is None:
+			return error_result(
+				f"The project file {name!r} is not a .toe, so it cannot be numbered. "
+				"Nothing was saved."
+			)
+		try:
+			target = _next_numbered_path(folder, base)
+		except OSError as e:
+			return error_result(f"Cannot list the project folder: {e}. Nothing was saved.")
+		if os.path.exists(target):
+			return error_result(
+				f"{target} already exists; saving onto it could open TouchDesigner's "
+				"overwrite dialog. Nothing was saved."
+			)
+
+		warnings, complete = _pre_save_warnings(_SAVE_CHECK_SECONDS)
+
+		unnumbered = os.path.join(folder, f"{base}.toe")
+		before = _file_state(unnumbered)
+		try:
+			returned = _save_to_new_file(target)
+		except Exception as e:  # noqa: BLE001
+			return error_result(f"The save to {target} failed: {e}")
+		try:
+			now_folder, now_name = td.project.folder, td.project.name
+		except Exception as e:  # noqa: BLE001
+			return error_result(
+				f"Asked TouchDesigner to save to {target}, but the project path cannot be "
+				f"read back to confirm it: {e}"
+			)
+		written = os.path.join(now_folder, now_name)
+		moved = os.path.normcase(os.path.abspath(written)) != os.path.normcase(os.path.abspath(src))
+		if not moved or not os.path.isfile(written):
+			return error_result(
+				f"The save failed: asked for {target}, and TouchDesigner reports the "
+				f"project as {written}, which is "
+				+ ("still the old file" if not moved else "not on disk")
+				+ f" (save returned {returned!r}). Nothing new was written."
+			)
+		def same(a, b):
+			return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+		after = _file_state(unnumbered)
+		# Seen in a long real-world build: TouchDesigner also rewrote <base>.toe.
+		unnumbered_rewritten = bool(after[0] and after != before and not same(unnumbered, written))
+		landed = same(written, target)
+
+		mtime = self._iso_mtime(os.path.getmtime(written))
+		self._last_snapshot = {
+			"path": written,
+			"source_mtime": mtime,
+			"at_seq": self._mutation_seq,
+			"captured": "in_memory",
+		}
+		self._dirty_since_snapshot = False
+
+		message = f"Saved to {written}; the open project is now that file."
+		if not landed:
+			message += f" Asked for {target}; TouchDesigner wrote {written} instead."
+		if unnumbered_rewritten:
+			message += f" TouchDesigner also rewrote {unnumbered}."
+		return success_result({
+			"saved": True,
+			"mode": "increment",
+			"captured": "in_memory",
+			"path": written,
+			"asked_path": target,
+			"landed_as_asked": landed,
+			"previous_path": src,
+			"rebound": True,
+			"unnumbered_path": unnumbered,
+			"unnumbered_rewritten": unnumbered_rewritten,
+			"warnings": warnings,
+			"checks_complete": complete,
+			"mutation_seq": self._mutation_seq,
+			"message": message,
+		})
 
 	def get_mutation_status(self) -> Result:
 		"""Post-timeout reconciliation surface (D3). AUTHENTICATED — deliberately NOT
@@ -1243,6 +1499,12 @@ class TouchDesignerApiService(IApiService):
 				"multiple tool calls instead."
 			)
 
+		# Same kind of guard for the save forms that can raise a dialog (owner ruling,
+		# build-review ticket 08: scripts may save, never through a dialog).
+		save_refusal = self._script_save_refusal(tree)
+		if save_refusal:
+			return error_result(save_refusal)
+
 		if (
 			tree.body
 			and isinstance(tree.body[-1], ast.Expr)
@@ -1333,6 +1595,56 @@ class TouchDesignerApiService(IApiService):
 			if isinstance(func, ast.Name) and func.id == "sleep":
 				return True
 		return False
+
+	@staticmethod
+	def _script_save_refusal(tree: ast.Module) -> Optional[str]:
+		"""Refuse the ``project.save`` forms that can raise a TouchDesigner dialog.
+
+		``project.save()`` / ``td.project.save()`` with no path (it can ask to
+		overwrite), and a save to a LITERAL path that already exists (overwrite
+		dialog). A save to a new explicit path is allowed. A deterrent, NOT a wall,
+		like the time.sleep guard: an aliased receiver (``p = project; p.save()``), a
+		computed path or ``getattr`` passes. A relative literal is checked against
+		the project folder.
+		"""
+		for node in ast.walk(tree):
+			if not isinstance(node, ast.Call):
+				continue
+			func = node.func
+			if not (isinstance(func, ast.Attribute) and func.attr == "save"):
+				continue
+			recv = func.value
+			if not (
+				(isinstance(recv, ast.Name) and recv.id == "project")
+				or (isinstance(recv, ast.Attribute) and recv.attr == "project")
+			):
+				continue
+			advice = (
+				'Use the save_td_project tool with mode="increment" '
+				'(save_td_project(mode="increment")): it saves to the next free '
+				"numbered file and reports the file really written. Or save to a new "
+				"path that does not exist yet. A dialog opened by a script blocks every "
+				"later request until someone clicks it."
+			)
+			if not node.args and not node.keywords:
+				return (
+					"project.save() with no path is not allowed in execute_python_script: "
+					"it can open TouchDesigner's overwrite dialog. " + advice
+				)
+			first = node.args[0] if node.args else None
+			if isinstance(first, ast.Constant) and isinstance(first.value, str):
+				path = first.value
+				if not os.path.isabs(path):
+					try:
+						path = os.path.join(td.project.folder, path)
+					except Exception:  # noqa: BLE001
+						pass
+				if os.path.exists(path):
+					return (
+						f"project.save({first.value!r}) targets a file that already exists, "
+						"which can open TouchDesigner's overwrite dialog. " + advice
+					)
+		return None
 
 	@staticmethod
 	def _script_assigns_result(tree: ast.Module) -> bool:

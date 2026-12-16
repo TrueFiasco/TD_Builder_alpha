@@ -1188,14 +1188,44 @@ async def get_td_module_help(arguments: dict) -> Sequence[TextContent]:
         return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
 
 
+def _render_increment_save(d: dict) -> str:
+    """save_td_project(mode="increment"): the file really written, read back by the
+    webserver from project.name/folder, never the one asked for."""
+    text = "## Saved to the next numbered file\n\n"
+    text += f"- **Written**: `{d.get('path')}` (read back from the project)\n"
+    if not d.get("landed_as_asked", True):
+        text += (
+            f"- **Asked for**: `{d.get('asked_path')}`; TouchDesigner wrote the file "
+            "above instead\n"
+        )
+    text += f"- **The open project is now**: `{d.get('path')}` (was `{d.get('previous_path')}`)\n"
+    if d.get("unnumbered_rewritten"):
+        text += f"- **Also rewritten by TouchDesigner**: `{d.get('unnumbered_path')}`\n"
+    text += f"- **mutation_seq** (receipt): {d.get('mutation_seq')}\n"
+    warnings = d.get("warnings") or []
+    if warnings:
+        text += "\n⚠️ Warnings (the save went ahead):\n"
+        text += "".join(f"- {w}\n" for w in warnings)
+    return text
+
+
 async def save_td_project(arguments: dict) -> Sequence[TextContent]:
-    """Take a dialog-proof checkpoint of the last-saved .toe (D3)."""
+    """mode="checkpoint" (default): a dialog-proof checkpoint of the last-saved .toe
+    (D3). mode="increment": save unsaved work to the next free numbered file."""
+    mode = arguments.get("mode") or "checkpoint"
+    if mode not in ("checkpoint", "increment"):
+        return [TextContent(type="text", text=(
+            f"Unknown save mode {mode!r}: use \"checkpoint\" (copy the last-saved file) "
+            "or \"increment\" (save unsaved work to the next numbered file)."
+        ))]
     try:
-        # The copy blocks TD's single main thread; a realistically large project can
-        # take a moment. Generous read timeout so a big-project copy doesn't look
-        # like a hang.
+        # The copy (or save) blocks TD's single main thread; a realistically large
+        # project can take a moment. Generous read timeout so a big-project save
+        # doesn't look like a hang.
         async with TDClient(read_timeout=60.0) as client:
-            response = await client.post("/api/td/server/save", json={})
+            # Checkpoint keeps the old empty body, so every webserver answers as before.
+            body = {"mode": "increment"} if mode == "increment" else {}
+            response = await client.post("/api/td/server/save", json=body)
 
             if response.status_code != 200:
                 return [TextContent(type="text", text=_status_message(response))]
@@ -1203,6 +1233,17 @@ async def save_td_project(arguments: dict) -> Sequence[TextContent]:
             data = response.json()
             if data.get("success") and data.get("data"):
                 d = data["data"]
+                if mode == "increment":
+                    if d.get("mode") == "increment":
+                        return [TextContent(type="text", text=_render_increment_save(d))]
+                    # An older webserver ignores the mode and copies the last-saved file.
+                    return [TextContent(type="text", text=(
+                        "⚠️ The project was NOT saved: this webserver does not support "
+                        "mode=\"increment\" (it is older than this client) and made a "
+                        f"checkpoint copy of the last-saved file instead: `{d.get('path')}`. "
+                        "Unsaved work is only in TouchDesigner. Ask the user to save "
+                        "(Ctrl+S), or update the webserver component."
+                    ))]
                 text = "## Checkpoint saved\n\n"
                 text += f"- **Snapshot**: `{d.get('path')}`\n"
                 text += f"- **Source**: `{d.get('source_path')}`\n"
@@ -1250,7 +1291,9 @@ async def get_mutation_status(arguments: dict) -> Sequence[TextContent]:
 #                     cook, which is not a persistent mutation).
 #   WRITE_CHECKPOINT — writes a file to disk (an honest readOnlyHint=False), does NOT
 #                     mutate the live graph, and overwrites a stable target
-#                     (checkpoint-idempotent). D3's save_td_project only. Distinct
+#                     (checkpoint-idempotent). D3's save_td_project only (its
+#                     default mode; mode="increment" is not idempotent — see
+#                     docs/TOOL_RISK_ANNOTATIONS.md, owner decision pending). Distinct
 #                     from DESTRUCTIVE (no graph mutation) and from the offline
 #                     WRITE_ADDITIVE (which pins idempotentHint=False).
 #   DESTRUCTIVE     — mutates/destroys live graph state or runs arbitrary code
@@ -1612,9 +1655,12 @@ TD_LIVE_TOOLS: List[Tool] = [
             "`me` and `parent` are sentinels in this context (scripts run outside any node) "
             "and raise a clear RuntimeError on access pointing you to op('/abs/path').\n"
             "\n"
-            "DO NOT call ui.* (messageBox/chooseFile/chooseFolder/…) or project.save() inside "
-            "the script — they block TD's single main thread and hang the live connection "
-            "(~60 s, no timeout rescue). To checkpoint, use the save_td_project tool instead.\n"
+            "SAVING: never ui.* (messageBox/chooseFile/chooseFolder/…), and never "
+            "project.save() with no path or onto an existing file: a dialog opened by a "
+            "script blocks every later request until someone clicks it (no timeout "
+            "rescue). Both save forms are refused. To save work, use the save_td_project "
+            "tool with mode=\"increment\" (next free numbered file, reports the file "
+            "really written); a save to a new path that does not exist yet is allowed.\n"
             "\n"
             "EXECUTE DAT CALLBACKS: onValueChange fires for scripted par.val= writes from "
             "this tool, bind-driven changes, and UI edits alike — a value diff at the frame "
@@ -1751,31 +1797,45 @@ TD_LIVE_TOOLS: List[Tool] = [
         annotations=WRITE_CHECKPOINT,
         name="save_td_project",
         description=(
-            "Take a dialog-proof CHECKPOINT of the running project: a pure filesystem "
-            "copy of the last-saved .toe to the project's Backup/ folder (falls back to "
-            "~/.td_builder/restore_points/). Never raises a TD save/overwrite dialog and "
-            "never rebinds the project — safe to call unattended before a risky edit "
-            "batch. Argless.\n"
+            "Save the running project, never through a dialog. Two modes.\n"
             "\n"
-            "CAPTURES LAST-MANUAL-SAVE STATE ONLY. It copies what is on disk, not unsaved "
-            "in-memory edits — there is no dialog-safe way to flush those. The returned "
-            "`source_mtime` tells you exactly how stale the snapshot is.\n"
+            "mode=\"checkpoint\" (default): a pure filesystem copy of the last-saved .toe "
+            "to the project's Backup/ folder (falls back to ~/.td_builder/restore_points/). "
+            "Never rebinds the project; safe to call unattended before a risky edit batch. "
+            "CAPTURES LAST-MANUAL-SAVE STATE ONLY, not unsaved in-memory edits; the "
+            "returned `source_mtime` tells you how stale the snapshot is.\n"
             "\n"
-            "FRESH-CHECKPOINT RECIPE (before a risky exec batch):\n"
-            "  1. Ask the artist to save (Ctrl+S).\n"
-            "  2. Call save_td_project.\n"
-            "  3. VERIFY: compare the returned `source_mtime` to the prior value "
-            "(get_mutation_status.last_snapshot / a previous receipt). If it did NOT "
-            "advance, the artist did not save — re-ask; do NOT proceed.\n"
-            "  4. Proceed. This bounds any rollback loss to the batch itself.\n"
+            "mode=\"increment\": saves the project WITH unsaved work to the next free "
+            "numbered file beside it (<name>.<N>.toe, N above every number on disk), and "
+            "the open project MOVES to that file. Refused for an untitled project, a "
+            "missing folder, or a target that exists. Reports the file really written "
+            "(read back from the project; TouchDesigner has been seen to write N+1 and to "
+            "rewrite the unnumbered <name>.toe) and warns, without blocking, about "
+            "components with cooking off, large operator storage and the webserver "
+            "component being saved in the project. Use this, not project.save() in a "
+            "script, to save work.\n"
+            "\n"
+            "FRESH-CHECKPOINT RECIPE (before a risky exec batch): save with "
+            "mode=\"increment\", or ask the artist to save (Ctrl+S) and call "
+            "save_td_project; VERIFY that `source_mtime` advanced, else re-ask.\n"
             "\n"
             "On timeout/recovery, poll get_mutation_status. Rolling back to a snapshot "
-            "restores last-saved state and loses EVERY API mutation since that save — "
-            "surface that (source_mtime + seq delta) before recommending it."
+            "restores that saved state and loses EVERY API mutation since it — surface "
+            "that (source_mtime + seq delta) before recommending it."
         ),
         inputSchema={
             "type": "object",
-            "properties": {},
+            "properties": {
+                "mode": {
+                    "type": "string",
+                    "enum": ["checkpoint", "increment"],
+                    "default": "checkpoint",
+                    "description": (
+                        "checkpoint: copy the last-saved file (default). increment: save "
+                        "unsaved work to the next numbered file; the project moves to it."
+                    ),
+                }
+            },
             "required": []
         }
     ),

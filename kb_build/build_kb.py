@@ -107,6 +107,14 @@ def preflight(census_path: Path, op_types_path: Path) -> list[str]:
     if missing:
         problems.append(f"{len(missing)} census operators missing from operator_types.json: "
                         f"{', '.join(missing[:10])}{' ...' if len(missing) > 10 else ''}")
+    # Both files name the TouchDesigner build they come from; the KB is stamped
+    # with it, so they must agree.
+    cb = census.get("td_build")
+    tb = (op_types.get("provenance") or {}).get("td_build")
+    if cb and tb and str(cb) != str(tb):
+        problems.append(f"the census is from TouchDesigner {cb} but operator_types.json "
+                        f"from {tb}; regenerate it from the census "
+                        f"(py -3.11 kb_build/gen_operator_types.py) before building")
     return problems
 
 
@@ -123,7 +131,7 @@ def stage_graph(idn, out_dir: Path) -> dict:
                            f"the shipped gpickle is NOT a substitute") from e
 
 
-def write_sources_lock(inputs: list[Path], out_dir: Path):
+def write_sources_lock(inputs: list[Path], out_dir: Path, td_build: str):
     recs = []
     for p in sorted(set(inputs), key=lambda x: str(x)):
         if p.exists() and p.is_file():
@@ -132,7 +140,7 @@ def write_sources_lock(inputs: list[Path], out_dir: Path):
         else:
             recs.append({"path": str(p), "missing": True})
     lock = {
-        "td_build": C.TD_BUILD,
+        "td_build": td_build,
         "corpus_root": str(C.RES),
         "embedding_model": C.MODEL_ID,
         "generated": datetime.now(timezone.utc).isoformat(),
@@ -157,6 +165,12 @@ def main():
         for prob in problems:
             print(f"  - {prob}")
         sys.exit(2)
+    td_build = C.source_td_build(C.GT_CENSUS)
+    if not td_build:
+        print(f"[preflight] REFUSED -- the census names no TouchDesigner build "
+              f"(td_build): {C.GT_CENSUS}. Recapture it with "
+              f"scripts/capture_td_census.py. Nothing was changed.")
+        sys.exit(2)
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -173,9 +187,15 @@ def main():
         # Not an error: a populated value disagreeing with the derivation is
         # REPORTED, never overwritten, until it is arbitrated against live TD.
         print(f"  ! python_class unverified: {fam} {name}: {cur!r} != derived {derived!r}")
+    print(f"  TouchDesigner build (from the census): {td_build}")
+    # Not an error either: these operators are not in the census, so they get
+    # no create token. Listed so a missing token is never silent.
+    print(f"  create token: none for {len(idn.n_token_missing)} operators not in the census"
+          + (f": {', '.join(f'{n} ({f})' for f, n, _ in idn.n_token_missing)}"
+             if idn.n_token_missing else ""))
 
     rows: list[dict] = []
-    inputs: list[Path] = [idn.source_path, C.GT_OPERATOR_TYPES]
+    inputs: list[Path] = [idn.source_path, C.GT_OPERATOR_TYPES, C.GT_CENSUS]
     section_counts: dict[str, int] = {}
 
     for mod_name, label in SECTION_ORDER:
@@ -249,9 +269,10 @@ def main():
     manifest = {
         "phase": "2-retrieval-stack",
         "generated": datetime.now(timezone.utc).isoformat(),
-        "td_build": C.TD_BUILD,
+        "td_build": td_build,
         "embedding_model": C.MODEL_ID,
         "collection": C.COLLECTION,
+        "operators_without_create_token": [f"{n} ({f})" for f, n, _ in idn.n_token_missing],
         "chunk_count": len(rows),
         "vectordb_count": count,
         "sections": section_counts,
@@ -270,7 +291,7 @@ def main():
                  "back the Phase-2 retrieval stack in MCP/server_core/search/retrieval_stack.py.",
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    write_sources_lock(inputs, out_dir)
+    write_sources_lock(inputs, out_dir, td_build)
     # W2d: receipt the staged pickles LAST so it hashes the final bytes
     # (graph rebuilt above, bm25 built above). Without this the runtime
     # refuses to unpickle a maintainer-built KB.

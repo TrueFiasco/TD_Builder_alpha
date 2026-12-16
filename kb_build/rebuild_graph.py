@@ -18,6 +18,10 @@ nodes:
      long canonical form.
   3. CANONICAL IDENTITY — enrich Operator nodes with the spaced canonical name +
      python_class + .n token, joined from operators.json.
+  4. CENSUS NODES — give every operator in the live census an Operator node
+     (keyed on family + OPType), so an operator new since the graph was made is
+     not invisible to list_pop_operators / query_graph(family=...). Nodes for
+     operators the census no longer has are reported, never deleted.
 
 Reads the shipped gpickle, writes the rebuilt one to the output folder it is
 given (build_kb passes its --out; the stand-alone command takes --out, default
@@ -55,9 +59,15 @@ _HELPER_NAME = re.compile(r"(readme|annotate|comment)", re.I)
 _HELPER_TYPES = {"COMP:annotate"}
 
 
-def _is_helper(op: dict) -> bool:
+def _is_helper(op: dict, primary: str = "") -> bool:
+    """``primary`` is the example's own operator ('DAT/textDAT'): there only a
+    readMe of that type is a helper, or an Annotate COMP example loses its
+    annotates and a Text DAT example its Text DATs."""
     name = str(op.get("name") or "")
     ty = str(op.get("type") or "")
+    fam, _, base = ty.partition(":")
+    if base and (base + fam).lower() == primary.rpartition("/")[2].lower():
+        return "readme" in name.lower()
     if ty in _HELPER_TYPES:
         return True
     if ty == "DAT:text" and _HELPER_NAME.search(name):
@@ -77,6 +87,60 @@ def _norm_type(ty: str) -> str:
 def _polluted(sig: str) -> bool:
     s = (sig or "").lower()
     return "dat:text" in s or "readme" in s
+
+
+def add_census_operator_nodes(nodes: dict, census: dict[str, list[str]],
+                              idn: C.Identity) -> dict:
+    """Create an Operator node for each census operator that has none, then
+    check every family's census operators all have a node. Mutates ``nodes``;
+    returns {family: {census, had, created, not_in_census}}. An Operator node
+    is matched on (family, name == OPType), the shape the graph tools read.
+
+    Raises RuntimeError if a family still misses a census operator afterwards,
+    which fails the build (build_kb.stage_graph)."""
+    by_token: dict[str, dict] = {}
+    for o in idn.operators:
+        t = idn.n_token(o)
+        if t:
+            by_token.setdefault(t, o)
+    have: dict[str, set] = {}
+    for n in nodes.values():
+        if n.get("type") == "Operator":
+            have.setdefault(n.get("family") or "", set()).add(n.get("name"))
+    report: dict[str, dict] = {}
+    for fam in sorted(set(census) | set(have)):
+        real = list(census.get(fam) or [])
+        had = have.get(fam, set())
+        created = []
+        for t in real:
+            if t in had:
+                continue
+            rec = by_token.get(t)
+            nid = f"op:{fam}/{t}"
+            if nid in nodes:                    # id taken by a differently named node
+                nid = f"op:{fam}/{t}#census"
+            nodes[nid] = {
+                "type": "Operator", "id": nid, "name": t, "family": fam,
+                "full_key": f"{fam}/{t}", "example_count": 0,
+                "has_text_knowledge": False, "has_network_knowledge": False,
+                "canonical_name": rec.get("name") if rec else None,
+                "python_class": rec.get("python_class") if rec else None,
+                "n_token": t, "optype": t, "source": "census",
+            }
+            created.append(t)
+        report[fam] = {"census": len(real), "had": len(set(real) & had),
+                       "created": created,
+                       "not_in_census": sorted(x for x in had if x and x not in set(real))}
+    after: dict[str, set] = {}
+    for n in nodes.values():
+        if n.get("type") == "Operator":
+            after.setdefault(n.get("family") or "", set()).add(n.get("name"))
+    short = {f: len(set(v) - after.get(f, set())) for f, v in census.items()
+             if set(v) - after.get(f, set())}
+    if short:
+        raise RuntimeError(f"graph lacks Operator nodes for census operators {short}; "
+                           f"the census node pass is broken -- fix it before staging a graph")
+    return report
 
 
 def build(idn: C.Identity, out_dir: Path | None = None) -> dict:
@@ -111,7 +175,7 @@ def build(idn: C.Identity, out_dir: Path | None = None) -> dict:
         ops = n.get("operators", []) or []
         kept = []
         for op in ops:
-            if _is_helper(op):
+            if _is_helper(op, str(n.get("operator_type") or "")):
                 stats["ex_helpers_dropped"] += 1
                 continue
             new_ty = _norm_type(op.get("type", ""))
@@ -166,8 +230,23 @@ def build(idn: C.Identity, out_dir: Path | None = None) -> dict:
             n["canonical_name"] = rec.get("name")
             n["python_class"] = rec.get("python_class")
             n["n_token"] = idn.n_token(rec)
-            n["optype"] = (rec.get("python_class") or "").replace("_Class", "")
+            n["optype"] = n["n_token"] or ""      # census-gated, never a stripped class
             stats["operators_identity_enriched"] += 1
+
+    # --- every census operator gets a node; ones the census lacks are reported ---
+    census = idn.census
+    if not census:
+        raise RuntimeError("no live census to check the graph's operators against; "
+                           "restore eval/ground_truth/td_census.json in the main tree")
+    census_report = add_census_operator_nodes(nodes, census, idn)
+    stats["operator_nodes_created"] = sum(len(r["created"]) for r in census_report.values())
+    stats["operator_nodes_not_in_census"] = sum(len(r["not_in_census"])
+                                                for r in census_report.values())
+    for fam, r in census_report.items():
+        print(f"[graph] {fam}: census {r['census']}, had {r['had']}, "
+              f"created {len(r['created'])} {r['created'][:8]}"
+              f"{' ...' if len(r['created']) > 8 else ''}; "
+              f"not in census (kept, owner decides): {r['not_in_census']}")
 
     out_dir = Path(out_dir) if out_dir is not None else C.OUT
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -177,6 +256,7 @@ def build(idn: C.Identity, out_dir: Path | None = None) -> dict:
     return {"out": str(out), "nodes": len(nodes), "edges": len(edges),
             "abbrev_applied": {f"{k[0]}:{k[1]}": v for k, v in applied.items()},
             "abbrev_skipped": {f"{k[0]}:{k[1]}": v for k, v in dropped_abbrev.items()},
+            "census": census_report,
             "stats": dict(stats)}
 
 

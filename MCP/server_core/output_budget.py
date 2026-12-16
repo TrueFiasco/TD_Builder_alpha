@@ -4,7 +4,8 @@ Two `td-builder` tools can blow past the model's context window:
 
   * ``expand_toe_file(mode='full')`` returns the complete *lossless* JSON (operators
     + raw files + ``.toc``) so it round-trips back into a ``.toe.dir``. On a large
-    project this is megabytes.
+    project this is megabytes. (Now paged in mcp_server._full_view under the
+    answer budget, like the KB lookups; nothing is withheld.)
   * ``hybrid_search`` returns ranked hits, and the handler enriches each hit with the
     operator's full ``wiki_parameters`` — for a heavy op across several results that
     balloons the envelope.
@@ -36,7 +37,6 @@ def _cap(env_name: str, default: int) -> int:
 
 # Generous defaults: a normal component/query serialises well under these; only a
 # genuinely huge network or heavy multi-result enrichment trips the budget.
-EXPAND_FULL_MAX_BYTES = _cap("TD_EXPAND_FULL_MAX_BYTES", 256 * 1024)     # 256 KB
 HYBRID_SEARCH_MAX_BYTES = _cap("TD_HYBRID_SEARCH_MAX_BYTES", 96 * 1024)  # 96 KB
 
 # Stage-3 shed: chars of a hit's `content` snippet kept (enough for the
@@ -47,43 +47,6 @@ SHED_CONTENT_KEEP = 280
 def sized(obj) -> int:
     """Serialized UTF-8 byte length under the same encoder the handlers use."""
     return len(json.dumps(obj, default=str, ensure_ascii=False).encode("utf-8"))
-
-
-def budget_full_expand(data, max_bytes: int = EXPAND_FULL_MAX_BYTES):
-    """Cap ``expand_toe_file(mode='full')`` output.
-
-    Returns ``(payload, truncated, info)``.
-
-    * Under budget → ``(data, False, {})`` — returned unchanged (byte-identical).
-    * Over budget → a compact stub (NOT a partial lossless blob, which would be a
-      *broken* round-trip) plus ``truncated=True``. The caller keeps ``ok=True`` and
-      flags ``meta['truncated']``.
-    """
-    if not isinstance(data, dict):
-        return data, False, {}
-    size = sized(data)
-    if size <= max_bytes:
-        return data, False, {}
-
-    ops = data.get("operators")
-    node_count = len(ops) if isinstance(ops, (list, dict)) else None
-    info = {"full_bytes": size, "max_bytes": max_bytes, "node_count": node_count}
-    stub = {
-        "_truncated": True,
-        "full_bytes": size,
-        "max_bytes": max_bytes,
-        "node_count": node_count,
-        "reason": (
-            f"full lossless JSON is {size} bytes, over the {max_bytes}-byte "
-            f"output budget"
-        ),
-        "hint": (
-            "Truncating lossless JSON would break its round-trip, so it is withheld. "
-            "Use mode='summary' for an inline node/connection map, or pass an "
-            "already-expanded .toe.dir/.tox.dir and read the lossless files from disk."
-        ),
-    }
-    return stub, True, info
 
 
 def budget_hybrid_results(results, max_bytes: int = HYBRID_SEARCH_MAX_BYTES):

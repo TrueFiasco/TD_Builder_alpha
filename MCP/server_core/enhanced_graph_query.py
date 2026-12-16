@@ -6,6 +6,7 @@ Uses the new enhanced knowledge graph with ExampleNetwork, OperatorInstance, etc
 
 import json
 import pickle
+import re
 import sys
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Set, Tuple, Union
@@ -82,6 +83,19 @@ def _normalize_op_type_for_filter(name: str) -> Tuple[Optional[str], str]:
         if s.endswith(fam) and len(s) > len(fam):
             return fam, s[: -len(fam)].lower()
     return None, s.lower()
+
+
+_LEAF_SUFFIX = re.compile(r'^(?:[xyzwrgbauv]|\d+)$')
+
+
+def _param_matches(wanted: str, actual: str) -> bool:
+    """Exact parameter-name match (case-insensitive), or one of `wanted`'s
+    compound leaves: 't' -> tx/ty/tz, 'color' -> colorr/g/b, 'name' -> name0.
+    A substring match ('type' inside 'outputtype') is not a match."""
+    w, a = (wanted or '').strip().lower(), (actual or '').lower()
+    if not w:
+        return True
+    return a == w or (a.startswith(w) and bool(_LEAF_SUFFIX.match(a[len(w):])))
 
 
 class EnhancedGraphQuery:
@@ -268,6 +282,39 @@ class EnhancedGraphQuery:
                     break
         return out
 
+    def examples_with_operator_sets(self, token_sets: List[Set[str]],
+                                    require_connection: bool = True,
+                                    limit: int = 5) -> List[Dict]:
+        """Useful examples containing one operator of EACH set (exact, lower-cased
+        'FAMILY:type' tokens), optionally with two of them wired together."""
+        sets = [{t.lower() for t in s} for s in token_sets]
+        results: List[Dict] = []
+        for node in self.nodes.values():
+            if node.get('type') != 'ExampleNetwork' or not node.get('is_useful'):
+                continue
+            by_set: List[Set[str]] = [set() for _ in sets]
+            for op in node.get('operators', []):
+                t = (op.get('type') or '').lower()
+                for i, s in enumerate(sets):
+                    if t in s:
+                        by_set[i].add(op.get('name'))
+            if not all(by_set):
+                continue
+            if require_connection and len(sets) > 1:
+                wired = False
+                for conn in node.get('connections', []):
+                    src = {i for i, names in enumerate(by_set) if conn.get('from') in names}
+                    dst = {i for i, names in enumerate(by_set) if conn.get('to') in names}
+                    if any(a != b for a in src for b in dst):
+                        wired = True
+                        break
+                if not wired:
+                    continue
+            results.append(self._enrich_example(node))
+            if len(results) >= limit:
+                break
+        return results
+
     def find_examples_by_operator_combination(self, operator_types: List[str],
                                               require_connection: bool = True,
                                               limit: int = 5) -> Union[List[Dict], Dict]:
@@ -355,18 +402,29 @@ class EnhancedGraphQuery:
         return results
 
     def find_parameter_examples(self, operator_type: str, parameter_name: str,
-                               limit: int = 10) -> List[Dict]:
-        """Find examples showing how a parameter is used"""
+                               limit: int = 10,
+                               op_tokens: Optional[List[str]] = None) -> List[Dict]:
+        """Find examples showing how a parameter is used.
+
+        With `op_tokens` (the resolved 'FAMILY:type' strings of one or more
+        operators) the operator and the parameter match exactly (a parameter
+        also matches its compound leaves: 't' -> tx/ty/tz). Without it, the
+        legacy substring match on both."""
 
         results = []
+        toks = {t.lower() for t in op_tokens} if op_tokens else None
 
         # Find all parameter configs matching the criteria
         for node in self.nodes.values():
             if node['type'] != 'ParameterConfig':
                 continue
 
-            if parameter_name and parameter_name.lower() not in node['parameter_name'].lower():
-                continue
+            if parameter_name:
+                if toks is not None:
+                    if not _param_matches(parameter_name, node['parameter_name']):
+                        continue
+                elif parameter_name.lower() not in node['parameter_name'].lower():
+                    continue
 
             # Get the operator instance
             instance_id = node['operator_instance']
@@ -376,7 +434,10 @@ class EnhancedGraphQuery:
                 continue
 
             # Check if instance matches operator type
-            if operator_type and operator_type.lower() not in instance_node['operator_type'].lower():
+            if toks is not None:
+                if (instance_node.get('operator_type') or '').lower() not in toks:
+                    continue
+            elif operator_type and operator_type.lower() not in instance_node['operator_type'].lower():
                 continue
 
             # Get the example
@@ -398,6 +459,50 @@ class EnhancedGraphQuery:
                     break
 
         return results
+
+    def parameter_census(self, op_tokens: List[str],
+                         parameter_name: Optional[str] = None) -> Dict[str, Any]:
+        """Every use of an operator in the useful example networks, and every
+        parameter value set on it (exact operator match; `parameter_name`
+        matches as in find_parameter_examples). Light records, no bodies."""
+        toks = {t.lower() for t in op_tokens or []}
+        insts: Dict[str, Dict] = {}
+        for nid, n in self.nodes.items():
+            if n.get('type') != 'OperatorInstance':
+                continue
+            if (n.get('operator_type') or '').lower() not in toks:
+                continue
+            ex = self.nodes.get(f"ex:{n.get('in_example')}")
+            if ex and ex.get('is_useful'):
+                insts[nid] = n
+        configs = []
+        if insts:
+            for n in self.nodes.values():
+                if n.get('type') != 'ParameterConfig':
+                    continue
+                inst = insts.get(n.get('operator_instance'))
+                if inst is None:
+                    continue
+                if parameter_name and not _param_matches(parameter_name,
+                                                         n.get('parameter_name', '')):
+                    continue
+                configs.append({
+                    'parameter_name': n.get('parameter_name'),
+                    'value': n.get('value'),
+                    'instance_id': n.get('operator_instance'),
+                    'example_id': inst.get('in_example'),
+                })
+        return {'instances': len(insts),
+                'examples': sorted({i.get('in_example') for i in insts.values()}),
+                'configs': configs}
+
+    def get_example(self, example_id: str) -> Optional[Dict]:
+        """One useful example network by id ('TOP/noiseTOP/example1' or 'ex:...')."""
+        eid = (example_id or '').strip()
+        node = self.nodes.get(eid if eid.startswith('ex:') else f"ex:{eid}")
+        if not node or node.get('type') != 'ExampleNetwork' or not node.get('is_useful'):
+            return None
+        return self._enrich_example(node)
 
     def find_similar_patterns(self, example_id: str, limit: int = 5) -> List[Dict]:
         """Find examples similar to `example_id` (Round-4 #5).
@@ -581,11 +686,11 @@ class EnhancedGraphQuery:
         examples = served[:3]
 
         # Collect common parameters
-        common_params = defaultdict(set)
+        common_params = defaultdict(dict)  # values in the order the examples give them
         for example in examples:
             for op in example.get('operators', []):
                 for param_name, param_value in op.get('parameters', {}).items():
-                    common_params[param_name].add(str(param_value))
+                    common_params[param_name][str(param_value)] = True
 
         return {
             'operator_name': op_node['name'],

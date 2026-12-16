@@ -20,8 +20,7 @@ from pathlib import Path
 UNIFIED_SYSTEM_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(UNIFIED_SYSTEM_ROOT))
 
-from core.operator_registry import OperatorRegistry
-from core.format_converter import FormatConverter
+from api.validate import build_converter
 
 
 def main():
@@ -105,8 +104,7 @@ Exit codes:
 
     # Initialize converter
     try:
-        registry = OperatorRegistry()
-        converter = FormatConverter(registry)
+        registry, converter = build_converter()
     except Exception as e:
         print(f"Error: Failed to initialize converter: {e}", file=sys.stderr)
         return 2

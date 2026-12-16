@@ -747,8 +747,7 @@ def build_toe_from_json(json_path: Path, output_name: str, verbose: bool = True)
         Path to created .toc file
     """
     import json
-    from core.format_converter import FormatConverter
-    from core.operator_registry import OperatorRegistry
+    from api.validate import build_converter
 
     # Load JSON
     with open(json_path, encoding='utf-8') as f:
@@ -756,8 +755,7 @@ def build_toe_from_json(json_path: Path, output_name: str, verbose: bool = True)
 
     # Convert to TDNetwork if needed
     if 'nodes' in json_data:  # Builder JSON
-        registry = OperatorRegistry()
-        converter = FormatConverter(registry)
+        _registry, converter = build_converter()
         network = converter.from_builder(json_data)
     else:  # Already TDNetwork-like
         # TODO: Implement proper deserialization

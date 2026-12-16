@@ -296,3 +296,55 @@ def test_network_analysis_skill_family_lists_are_creatable():
                 bad.append(f"{fam}: {name}")
     assert seen > 30, f"parser found only {seen} names -- section layout changed?"
     assert bad == [], "the skill names operators that do not exist:\n  " + "\n  ".join(bad)
+
+
+# ---------------------------------------------------------------------------
+# Spaced display names. The sweep above matches OPType-shaped tokens
+# ('glslcreatePOP'), so a phantom written the way people write operator names
+# ('GLSL Create POP', in an expert's table of GLSL POPs) passed it. This sweep
+# reads '<Capitalised Words> FAMILY' runs. To stay quiet on prose ('This TOP',
+# 'The CHOP'), a run is only judged from a word that starts a real operator's
+# name in that family ('GLSL' for GLSL POP), and only when that part has two or
+# more words: then no trailing part of the run naming a creatable operator
+# means the name is invented. Display names come from the tracked
+# operator_types.json (TouchDesigner's own page names), not from the KB.
+# ---------------------------------------------------------------------------
+OPERATOR_TYPES = json.loads(
+    (REPO / "eval" / "ground_truth" / "operator_types.json").read_text(encoding="utf-8"))
+FIRST_WORDS = {fam: {e["name"].split("_")[0].lower() for e in entries}
+               for fam, entries in OPERATOR_TYPES["operators"].items()}
+_SPACED_RX = re.compile(
+    r"((?:\b[A-Z0-9][A-Za-z0-9]*(?:[ \-][A-Z0-9][A-Za-z0-9]*)*) )(%s)\b" % "|".join(FAMILIES))
+# Quoted from TouchDesigner's own text, not a claim that an operator exists.
+SPACED_NOT_A_CLAIM = {
+    ("td_operators.yaml", "Depth Only MAT"): "the Depth MAT's documented summary",
+}
+
+
+def _spaced_phantoms(text: str):
+    for m in _SPACED_RX.finditer(text):
+        words, fam = m.group(1).split(), m.group(2)
+        starts = [k for k, w in enumerate(words) if w.lower() in FIRST_WORDS.get(fam, ())]
+        if not starts or len(words) - starts[0] < 2:
+            continue
+        if any(_is_creatable(" ".join(words[k:]), fam) for k in range(len(words))):
+            continue
+        yield " ".join(words[starts[0]:]) + " " + fam
+
+
+def test_spaced_sweep_catches_an_invented_display_name():
+    assert list(_spaced_phantoms("| GLSL POP / GLSL Create POP |")) == ["GLSL Create POP"]
+    assert list(_spaced_phantoms("This TOP feeds the GLSL Advanced POP and a Noise TOP")) == []
+
+
+def test_no_spaced_display_name_phantom_in_teaching_files():
+    hits = []
+    for path in _teaching_files():
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for i, line in enumerate(text.splitlines(), 1):
+            for name in _spaced_phantoms(line):
+                if (path.name, name) in SPACED_NOT_A_CLAIM:
+                    continue
+                hits.append(f"{path.relative_to(REPO).as_posix()}:{i}: {name}")
+    assert hits == [], (
+        "operator display names not creatable in the census:\n  " + "\n  ".join(hits))

@@ -29,7 +29,7 @@ your target:
 | Target op | Read this file |
 |---|---|
 | GLSL TOP / GLSL Multi TOP (pixel OR compute) | `<REPO_ROOT>/KB/wiki_supplemental/Write_a_GLSL_TOP.md` |
-| GLSL POP / GLSL Advanced POP / GLSL Copy POP / GLSL Create POP / GLSL Select POP | `<REPO_ROOT>/KB/wiki_supplemental/Write_GLSL_POPs.md` |
+| GLSL POP / GLSL Advanced POP / GLSL Copy POP / GLSL Select POP | `<REPO_ROOT>/KB/wiki_supplemental/Write_GLSL_POPs.md` |
 | GLSL MAT (vertex + fragment shader for rendering) | `<REPO_ROOT>/KB/wiki_supplemental/Write_a_GLSL_Material.md` |
 
 **`<REPO_ROOT>` is the project root** — the directory containing `KB/`, `MCP/`,

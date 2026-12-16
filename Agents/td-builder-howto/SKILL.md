@@ -343,7 +343,7 @@ The KB is the source of truth for per-operator setup — exemplars, parameter de
 Concretely: before you call `create_td_node` for any op type, OR set non-trivial parameters in `execute_python_script`, OR write a shader for a GLSL TOP/POP — you must first run a KB query for an exemplar. Param names are routinely non-obvious (menu params vs custom-name params, sequence counts that gate child params, type fields that silently change how a value is interpreted) and guessing them is the #1 cause of wasted cycles in prior sessions.
 
 **Search order:**
-1. `find_operator_examples(operator=...)` — working snippets
+1. `find_operator_examples(operator=...)` — working snippets, short by default (operators, wiring, that op's settings); add `example_id=` for one example with every parameter
 2. `find_operator_combination(operator_types=['CHOP:noise', 'TOP:level'])` — multi-op patterns
 3. `find_similar_networks(example_id=...)` — broader pattern match
 4. `get_operator_info(operator_name=..., compact=True)` — params, families, descriptions

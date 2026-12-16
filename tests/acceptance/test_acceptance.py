@@ -169,7 +169,8 @@ def test_p02e_has_examples_invariant_and_multiword_lookup(probe):
     # F6d: a multi-word wiki name now resolves servable examples (was [] pre-fix).
     ex = probe.call("find_operator_examples", {"operator_name": "SOP to CHOP"})
     assert ex.ok, ex.text[:200]
-    assert isinstance(ex.json(), list) and len(ex.json()) > 0, ex.text[:200]
+    d = ex.json()  # short form by default: {"operator", "examples": [...], "_note"}
+    assert isinstance(d, dict) and d.get("examples"), ex.text[:200]
 
 
 def test_p02f_expand_toe_file_path_alias(probe):

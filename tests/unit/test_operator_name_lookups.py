@@ -153,8 +153,13 @@ def test_known_operator_without_examples_says_so(kg, name, kw):
     assert "get_operator_info" in r["message"] and "hybrid_search" in r["message"]
 
 
-def test_unknown_operator_still_returns_empty_list(kg):
-    assert _examples(kg, "notarealoperatorTOP") == []
+def test_unknown_operator_is_said_to_be_unknown(kg):
+    # A bare [] read as "nobody uses this"; an unknown name now says so.
+    r = _examples(kg, "notarealoperatorTOP")
+    assert isinstance(r, dict) and r["_resolution"] == "unknown-operator"
+    assert r["examples"] == [] and "not an operator" in r["message"]
+    near = _examples(kg, "Noize TOP")
+    assert "Noise TOP" in near["suggestions"]
 
 
 def test_multiword_name_still_serves_examples(kg):

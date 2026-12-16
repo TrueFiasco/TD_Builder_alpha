@@ -53,6 +53,75 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def _load_json(path: Path, what: str, problems: list[str]):
+    if not path.is_file():
+        problems.append(f"{what} missing: {path}")
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        problems.append(f"{what} unreadable: {path} ({e})")
+        return None
+
+
+def preflight(census_path: Path, op_types_path: Path) -> list[str]:
+    """Problems that make a build unsafe; [] means go.
+
+    Runs BEFORE main() creates, overwrites or deletes anything. The build reads
+    its ground truth from the MAIN tree (common.py), so a main tree checked out
+    on an old branch feeds it a missing census and the old 685-entry wiki
+    scrape as operator_types.json -- and a build on that re-fabricates phantom
+    create tokens with every gate green. The census is the creatable authority;
+    operator_types.json is generated from it and must name exactly its OPTypes.
+    """
+    problems: list[str] = []
+    census = _load_json(census_path, "census", problems)
+    op_types = _load_json(op_types_path, "operator_types.json", problems)
+    if census is None or op_types is None:
+        return problems
+
+    real = {t for names in (census.get("operators") or {}).values() for t in names}
+    if not real:
+        return problems + [f"census lists no operators: {census_path}"]
+
+    listed: list[str] = []
+    untyped = 0
+    for entries in (op_types.get("operators") or {}).values():
+        for e in entries:
+            t = e.get("td_create") if isinstance(e, dict) else None
+            if t:
+                listed.append(t)
+            else:
+                untyped += 1
+    if untyped:
+        problems.append(f"operator_types.json: {untyped} entries carry no td_create "
+                        f"(not generated from the census): {op_types_path}")
+    if len(listed) + untyped != len(real):
+        problems.append(f"operator_types.json has {len(listed) + untyped} entries, "
+                        f"the census {len(real)}: {op_types_path}")
+    extra = sorted(set(listed) - real)
+    if extra:
+        problems.append(f"operator_types.json names {len(extra)} operators not in the "
+                        f"census: {', '.join(extra[:10])}{' ...' if len(extra) > 10 else ''}")
+    missing = sorted(real - set(listed))
+    if missing:
+        problems.append(f"{len(missing)} census operators missing from operator_types.json: "
+                        f"{', '.join(missing[:10])}{' ...' if len(missing) > 10 else ''}")
+    return problems
+
+
+def stage_graph(idn) -> dict:
+    """Rebuild the graph (canonical identity + OPType normalization + readMe
+    filter, §6.11). A failure FAILS THE BUILD: this used to catch it, copy the
+    stale shipped gpickle into the output and receipt those bytes as success."""
+    import rebuild_graph
+    try:
+        return rebuild_graph.build(idn)["stats"]
+    except Exception as e:
+        raise RuntimeError(f"graph rebuild failed ({e!r}); no graph staged -- "
+                           f"the shipped gpickle is NOT a substitute") from e
+
+
 def write_sources_lock(inputs: list[Path], out_dir: Path):
     recs = []
     for p in sorted(set(inputs), key=lambda x: str(x)):
@@ -78,6 +147,15 @@ def main():
     ap.add_argument("--no-vectordb", action="store_true", help="assemble rows + report only (no embed)")
     ap.add_argument("--no-models", action="store_true", help="skip the one-time cross-encoder fetch/bundle")
     args = ap.parse_args()
+
+    # Before ANYTHING under --out is created, overwritten or deleted.
+    problems = preflight(C.GT_CENSUS, C.operator_types_path())
+    if problems:
+        print("[preflight] REFUSED -- ground truth is missing or stale "
+              "(is the main tree on `main`?). Nothing was changed.")
+        for prob in problems:
+            print(f"  - {prob}")
+        sys.exit(2)
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -141,15 +219,7 @@ def main():
               f"({len(json.loads(dd_defaults.read_text(encoding='utf-8')))} unique templates)")
     gp = C.SHIPPED_KB / "knowledge_graph_enhanced.gpickle"
     if gp.exists():
-        # Rebuild the graph (canonical identity + OPType normalization + readMe filter,
-        # §6.11) rather than reuse the stale shipped one. Falls back to a plain copy.
-        try:
-            import rebuild_graph
-            gres = rebuild_graph.build(idn)
-            print(f"[graph] rebuilt gpickle: {gres['stats']}")
-        except Exception as e:
-            print(f"[graph] rebuild failed ({e}); copying shipped gpickle")
-            shutil.copy2(gp, out_dir / "knowledge_graph_enhanced.gpickle")
+        print(f"[graph] rebuilt gpickle: {stage_graph(idn)}")
 
     if not args.no_vectordb:
         print("\n[embed] building vector_db (MiniLM, single-thread)...")

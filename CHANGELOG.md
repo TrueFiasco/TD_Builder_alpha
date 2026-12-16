@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Fixed
+- **Live tools say when a call failed.** A live call that failed (the script
+  raised or was refused, TouchDesigner did not answer or refused the request, the
+  node was not found, parameters were only partly set) is now an MCP error
+  result (`isError`) with the same text; reports of errors in the project and
+  empty lists stay successes. A live tool now refuses an argument name it does
+  not know, naming the nearest real one (read-only tools answer and add a note),
+  and `create_td_node` takes `name` for `node_name`. The webserver component is
+  unchanged.
 - **The knowledge base keeps loading while the client is quiet** (Windows). The
   server's waiting read on standard input held the client's pipe, so the
   background load stopped at `import numpy` until the client sent its next

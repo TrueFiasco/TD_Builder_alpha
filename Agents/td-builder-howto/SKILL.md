@@ -273,7 +273,7 @@ Always prefer `td-builder` / `td-builder-live` namespace tools over generic ones
 
 `capture_top_output` uses parameter name `operator_path` (not `node_path`). Getting this wrong returns "Input validation error".
 
-`create_td_node` auto-suffixes on name collision — if you ask for `cloudSurf_compute` and one exists, you'll get `cloudSurf_compute1` silently. Check the returned name.
+`create_td_node` auto-suffixes on name collision — if you ask for `cloudSurf_compute` and one exists, you'll get `cloudSurf_compute1`; the answer warns and names it. Use the returned name.
 
 ### Offline tools — do not forget these
 

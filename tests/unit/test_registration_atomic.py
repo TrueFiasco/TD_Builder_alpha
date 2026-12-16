@@ -1,0 +1,353 @@
+"""A6 / A7 / AM6 — register_component commits are collision-safe, all-or-nothing
+per component, and one failing component never sinks or hides the others.
+
+Hermetic (KB-free CI lane): the user Chroma collection is an in-memory fake with
+the same get/delete/upsert surface, the passage embedder is a fake, and
+parse_component is stubbed — no chromadb, no sentence-transformers, no TD
+binary. The real-Chroma counterparts live in tests/retrieval_user.
+
+  * A6  — two names that slug to the same chunk ids ('Pulse Glow' / 'pulse_glow',
+          or two '.tox' files that derive the same name) are refused, never
+          allowed to overwrite each other's search chunks.
+  * A7  — the registry is written LAST, after the store and the manifest; any
+          failure on the way rolls the store, the manifest and a palette copy
+          back, so a failed commit leaves no registry entry behind.
+  * AM6 — any error on one spec (an OS error included) is reported on that
+          spec; the other specs still commit.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+np = pytest.importorskip("numpy")
+
+REPO = Path(__file__).resolve().parents[2]
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from kb_build import user_components as uc  # noqa: E402
+
+REGIME = {"model_id": "all-MiniLM-L6-v2", "normalize": False, "query_prefix": ""}
+
+
+# ---------------------------------------------------------------------------
+# fakes
+# ---------------------------------------------------------------------------
+class FakeCollection:
+    """In-memory stand-in for the chromadb collection surface the engine uses."""
+
+    def __init__(self):
+        self.rows = {}               # id -> (embedding list, document, metadata)
+        self.fail_upserts = 0         # fail this many upserts, then recover
+
+    def _match(self, where):
+        if not where:
+            return list(self.rows)
+        (k, v), = where.items()
+        return [i for i, (_e, _d, m) in self.rows.items() if m.get(k) == v]
+
+    def get(self, ids=None, where=None, include=None):
+        sel = [i for i in ids if i in self.rows] if ids is not None else self._match(where)
+        return {"ids": sel,
+                "embeddings": [list(self.rows[i][0]) for i in sel],
+                "documents": [self.rows[i][1] for i in sel],
+                "metadatas": [dict(self.rows[i][2]) for i in sel]}
+
+    def delete(self, ids=None, where=None):
+        for i in (list(ids) if ids is not None else self._match(where)):
+            self.rows.pop(i, None)
+
+    def upsert(self, ids, embeddings, documents, metadatas):
+        if self.fail_upserts:
+            self.fail_upserts -= 1
+            raise RuntimeError("simulated store write failure")
+        for i, e, d, m in zip(ids, embeddings, documents, metadatas):
+            self.rows[i] = (list(e), d, dict(m))
+
+    def count(self):
+        return len(self.rows)
+
+
+class FakeModel:
+    def __init__(self, fail=False):
+        self.fail = fail
+
+    def encode(self, texts, **_kw):
+        if self.fail:
+            raise OSError("simulated: embedding model not cached and offline")
+        return np.array([[float(len(t)), 1.0] for t in texts])
+
+
+def _skeleton(name):
+    sk = {
+        "manifest": {
+            "inputs": [{"name": "in1", "op_type": "CHOP:in"}],
+            "outputs": [{"name": "out1", "op_type": "CHOP:out"}],
+            "families": {"CHOP": 3}, "operator_count": 4, "connection_count": 2,
+            "interface_path": f"/{name}", "wrapper": False, "summary": "",
+        },
+        "inner_type": "COMP:base", "subcompname": None,
+        "contained_operators": ["CHOP:lfo", "CHOP:math"],
+        "interface_files": {"cparm": None, "parm_values": {}},
+    }
+    sk["custom_parameters"], sk["parse_warnings"] = [], []
+    return sk
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    """Pinned user dir + palette dir, fake store, fake parse."""
+    user = tmp_path / "user"
+    pal = tmp_path / "palette"
+    pal.mkdir()
+    monkeypatch.setenv("TD_BUILDER_USER_DIR", str(user))
+    monkeypatch.setenv("TD_USER_PALETTE_DIR", str(pal))
+    coll = FakeCollection()
+    monkeypatch.setattr(uc, "_open_user_collection",
+                        lambda create=False: (None, coll))
+    monkeypatch.setattr(uc, "_resolve_user_regime", lambda: dict(REGIME))
+    monkeypatch.setattr(uc, "_kb_sha", lambda: None)
+    monkeypatch.setattr(uc, "parse_component",
+                        lambda p: _skeleton(Path(p).name.split(".")[0]))
+
+    class E:
+        pass
+    e = E()
+    e.user, e.pal, e.coll, e.tmp = user, pal, coll, tmp_path
+    e.reg = user / "user_components.json"
+    e.manifest = user / "user_index" / "manifest.json"
+    return e
+
+
+def _tox(env, fname):
+    f = env.tmp / fname
+    f.write_text("stub", encoding="utf-8")
+    return str(f)
+
+
+def _spec(env, fname, name=None, summary="A test component."):
+    s = {"tox_path": _tox(env, fname), "summary": summary}
+    if name is not None:
+        s["name"] = name
+    return s
+
+
+def _registry(env):
+    if not env.reg.is_file():
+        return {}
+    return json.loads(env.reg.read_text(encoding="utf-8"))["components"]
+
+
+def _names_in_store(env):
+    return sorted({m["name"] for _e, _d, m in env.coll.rows.values()})
+
+
+def _snapshot(env):
+    return (env.reg.read_bytes() if env.reg.is_file() else None,
+            env.manifest.read_bytes() if env.manifest.is_file() else None,
+            json.dumps(env.coll.rows, sort_keys=True, default=str))
+
+
+# ---------------------------------------------------------------------------
+# happy path — the order change keeps the observable contract
+# ---------------------------------------------------------------------------
+def test_commit_writes_store_manifest_and_registry(env):
+    res = uc.commit_specs([_spec(env, "glow.tox")], model=FakeModel())
+    assert res[0]["ok"] is True and res[0]["chunk_count"] == 3
+    assert res[0]["replaced_registry_entry"] is False
+    assert set(_registry(env)) == {"glow"}
+    assert _names_in_store(env) == ["glow"] and env.coll.count() == 3
+    man = json.loads(env.manifest.read_text(encoding="utf-8"))
+    assert set(man["semantic_hash"]) == {"glow"}
+
+
+def test_existing_store_recommit_same_name_replaces_in_place(env):
+    """Existing user stores keep working: the chunk ids are unchanged, so a
+    component stored by an earlier version is replaced in place on re-commit."""
+    uc.commit_specs([_spec(env, "glow.tox", summary="old")], model=FakeModel())
+    old_ids = set(env.coll.rows)
+    res = uc.commit_specs([_spec(env, "glow.tox", summary="new summary")],
+                          model=FakeModel())
+    assert res[0]["ok"] is True and res[0]["replaced_registry_entry"] is True
+    assert set(env.coll.rows) == old_ids
+    assert all("new summary" in d for _e, d, m in env.coll.rows.values()
+               if m["type"] == "block_overview")
+
+
+# ---------------------------------------------------------------------------
+# A6 — the chunk-id namespace is never shared by two names
+# ---------------------------------------------------------------------------
+def test_a6_slug_twin_of_a_registered_name_is_refused(env):
+    uc.commit_specs([_spec(env, "a.tox", name="Pulse Glow")], model=FakeModel())
+    before = _snapshot(env)
+    res = uc.commit_specs([_spec(env, "b.tox", name="pulse_glow")], model=FakeModel())
+    assert res[0]["ok"] is False
+    assert res[0]["error"]["kind"] == "name_collision"
+    assert "Pulse Glow" in res[0]["error"]["message"]
+    assert _snapshot(env) == before, "the first component's chunks must survive"
+    assert _names_in_store(env) == ["Pulse Glow"] and env.coll.count() == 3
+
+
+def test_a6_names_that_collide_inside_one_batch_are_all_refused(env):
+    """particle.v2.tox and particle.v3.tox both derive the name 'particle'; the
+    old code let the second silently replace the first. Both are refused (which
+    one was meant is not knowable); a distinct third spec still commits."""
+    res = uc.commit_specs([_spec(env, "particle.v2.tox"),
+                           _spec(env, "particle.v3.tox"),
+                           _spec(env, "glow.tox")], model=FakeModel())
+    assert [r["ok"] for r in res] == [False, False, True]
+    for r in res[:2]:
+        assert r["error"]["kind"] == "name_collision"
+        assert "name" in r["error"]["message"]
+    assert set(_registry(env)) == {"glow"}
+    assert _names_in_store(env) == ["glow"]
+
+
+def test_a6_case_variants_inside_one_batch_are_refused(env):
+    res = uc.commit_specs([_spec(env, "a.tox", name="Glow"),
+                           _spec(env, "b.tox", name="glow")], model=FakeModel())
+    assert [r["error"]["kind"] for r in res] == ["name_collision"] * 2
+    assert _registry(env) == {} and env.coll.count() == 0
+
+
+def test_a6_chunk_ids_owned_by_another_name_in_the_store_are_never_overwritten(env):
+    """A store written before this fix may hold chunks under a name the registry
+    no longer lists (an orphan). Their ids are someone else's: refuse, and leave
+    them untouched."""
+    env.coll.upsert(ids=["user:block:glow:overview"], embeddings=[[1.0, 1.0]],
+                    documents=["orphan"], metadatas=[{"name": "Glow"}])
+    res = uc.commit_specs([_spec(env, "glow.tox")], model=FakeModel())
+    assert res[0]["ok"] is False and res[0]["error"]["kind"] == "name_collision"
+    assert "remove" in res[0]["error"]["message"]
+    assert env.coll.rows["user:block:glow:overview"][1] == "orphan"
+    assert _registry(env) == {}
+
+
+# ---------------------------------------------------------------------------
+# A7 — no registry entry survives a failed commit; nothing half-written
+# ---------------------------------------------------------------------------
+def test_a7_embedding_failure_writes_nothing(env):
+    res = uc.commit_specs([_spec(env, "bloom.tox")], model=FakeModel(fail=True))
+    assert res[0]["ok"] is False
+    assert res[0]["error"]["kind"] == "ingest_failed"
+    assert "embedding model not cached" in res[0]["error"]["message"]
+    assert res[0]["error"]["rolled_back"] is True
+    assert not env.reg.exists(), "no registry entry may shadow a shipped comp"
+    assert not env.manifest.exists() and env.coll.count() == 0
+
+
+def test_a7_store_write_failure_restores_the_previous_chunks(env):
+    uc.commit_specs([_spec(env, "glow.tox", summary="first")], model=FakeModel())
+    before = _snapshot(env)
+    env.coll.fail_upserts = 1
+    res = uc.commit_specs([_spec(env, "glow.tox", summary="second")],
+                          model=FakeModel())
+    assert res[0]["ok"] is False and res[0]["error"]["kind"] == "ingest_failed"
+    assert res[0]["error"]["rolled_back"] is True
+    assert _snapshot(env) == before, "registry, manifest and chunks all as before"
+
+
+def test_a7_registry_write_failure_rolls_back_store_and_manifest(env, monkeypatch):
+    uc.commit_specs([_spec(env, "glow.tox", summary="first")], model=FakeModel())
+    before = _snapshot(env)
+
+    def boom(*_a, **_k):
+        raise PermissionError("simulated: registry file locked")
+    monkeypatch.setattr(uc, "upsert_registry_entry", boom)
+    res = uc.commit_specs([_spec(env, "glow.tox", summary="second"),
+                           _spec(env, "other.tox")], model=FakeModel())
+    assert [r["ok"] for r in res] == [False, False]
+    assert res[0]["error"]["kind"] == "ingest_failed"
+    assert "registry file locked" in res[0]["error"]["message"]
+    assert _snapshot(env) == before
+
+
+def test_a7_palette_copy_is_undone_so_the_retry_is_not_blocked(env):
+    spec = _spec(env, "glow.tox")
+    res = uc.commit_specs([spec], save_to_palette=True, model=FakeModel(fail=True))
+    assert res[0]["ok"] is False and res[0]["error"]["kind"] == "ingest_failed"
+    assert not any(env.pal.rglob("*.tox")), "the palette copy must be rolled back"
+    # identical-args retry (idempotentHint) now succeeds — no palette_collision
+    res = uc.commit_specs([spec], save_to_palette=True, model=FakeModel())
+    assert res[0]["ok"] is True, res[0]
+    assert (env.pal / "TD_Builder" / "glow.tox").is_file()
+
+
+def test_a7_overwritten_palette_file_is_restored_on_failure(env):
+    target = env.pal / "TD_Builder" / "glow.tox"
+    target.parent.mkdir(parents=True)
+    target.write_text("the user's previous file", encoding="utf-8")
+    res = uc.commit_specs([_spec(env, "glow.tox")], save_to_palette=True,
+                          overwrite=True, model=FakeModel(fail=True))
+    assert res[0]["ok"] is False
+    assert target.read_text(encoding="utf-8") == "the user's previous file"
+
+
+# ---------------------------------------------------------------------------
+# AM6 — one failing spec never sinks or hides the others
+# ---------------------------------------------------------------------------
+def test_am6_os_error_on_one_spec_is_reported_and_the_rest_commit(env, monkeypatch):
+    real = uc.parse_component
+
+    def parse(p):
+        if Path(p).name.startswith("locked"):
+            raise PermissionError(13, "Permission denied", str(p))
+        return real(p)
+    monkeypatch.setattr(uc, "parse_component", parse)
+    res = uc.commit_specs([_spec(env, "locked.tox"), _spec(env, "glow.tox")],
+                          model=FakeModel())
+    assert res[0]["ok"] is False
+    assert res[0]["error"]["kind"] == "os_error"
+    assert "Permission denied" in res[0]["error"]["message"]
+    assert res[1]["ok"] is True
+    assert set(_registry(env)) == {"glow"}
+
+
+def test_am6_unexpected_error_is_named_per_spec(env, monkeypatch):
+    def parse(_p):
+        raise KeyError("manifest")
+    monkeypatch.setattr(uc, "parse_component", parse)
+    res = uc.commit_specs([_spec(env, "x.tox")], model=FakeModel())
+    assert res[0]["ok"] is False
+    assert res[0]["error"]["kind"] == "unexpected_error"
+    assert "KeyError" in res[0]["error"]["message"]
+
+
+def test_am6_prepare_reports_an_os_error_per_spec(env, monkeypatch):
+    real = uc.parse_component
+
+    def parse(p):
+        if Path(p).name.startswith("locked"):
+            raise FileNotFoundError(2, "No such file or directory", str(p))
+        return real(p)
+    monkeypatch.setattr(uc, "parse_component", parse)
+    out = uc.prepare_specs([{"tox_path": _tox(env, "locked.tox")},
+                            {"tox_path": _tox(env, "glow.tox")}])
+    assert out[0]["ok"] is False and out[0]["error"]["kind"] == "os_error"
+    assert out[1]["ok"] is True
+
+
+def test_am6_one_failed_ingest_does_not_hide_a_good_one(env):
+    """Each component is its own transaction: a store failure on one leaves the
+    one committed before it in place, reported ok."""
+    calls = {"n": 0}
+    real_upsert = env.coll.upsert
+
+    def flaky(**kw):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("simulated store write failure")
+        return real_upsert(**kw)
+    env.coll.upsert = flaky
+    res = uc.commit_specs([_spec(env, "glow.tox"), _spec(env, "fade.tox")],
+                          model=FakeModel())
+    assert [r["ok"] for r in res] == [True, False]
+    assert res[1]["error"]["kind"] == "ingest_failed"
+    assert set(_registry(env)) == {"glow"}
+    assert _names_in_store(env) == ["glow"]
+    man = json.loads(env.manifest.read_text(encoding="utf-8"))
+    assert set(man["semantic_hash"]) == {"glow"}

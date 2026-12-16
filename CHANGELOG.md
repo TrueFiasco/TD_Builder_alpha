@@ -22,6 +22,19 @@
   anything, when an arm's output folder is its source folder (resolved paths,
   case-insensitive on Windows): it deletes `<out>/vector_db` and copies files
   over, which would have destroyed the source.
+- **Registering a component can no longer destroy another one or leave a
+  half-written registration behind** (A6, A7, AM6). Two names that share
+  search-chunk ids (`Pulse Glow` / `pulse_glow`, `Glow` / `glow`, or
+  `particle.v2.tox` and `particle.v3.tox` in one call, which both derive
+  `particle`) are now refused with `name_collision` instead of the second
+  silently overwriting the first's search entries. Each component commits as a
+  unit with the registry written last: if the embedding, the store write, the
+  manifest or the registry write fails, the previous chunks, manifest and
+  palette file are restored and the spec reports `ingest_failed` with
+  `rolled_back`, so a failed commit no longer leaves a registry entry that
+  quietly shadows a shipped component. Any error on one spec (an OS error
+  included) is reported on that spec, and the other specs still commit.
+  Chunk ids are unchanged, so existing user stores keep working.
 - **The `td-builder-howto` skill describes the tools as they now are**
   (build-review ticket 14). It still told a model that `create_td_node` takes
   no position, that scripts must never save, and to wait out a KB warm-up of

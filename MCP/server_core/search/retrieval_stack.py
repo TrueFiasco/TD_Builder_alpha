@@ -240,6 +240,7 @@ class RetrievalStack:
         # W7: user-component store (candidate injection). None = user search off;
         # with no user store configured the search path is byte-identical to today.
         self._user: Optional[_UserStore] = None
+        self._user_query_error: Optional[str] = None  # AM11: last search's user-store failure
         self._user_store_path: Optional[Path] = Path(user_store) if user_store else None
 
         self._load_bm25()
@@ -459,10 +460,16 @@ class RetrievalStack:
           1. dense pre-select (RS_USER_TOP cap bounds cross-encoder cost);
           2. exact-name direct-injection (W1 — scale-invariant, bypasses the
              cap; ASSIGNED dense_score=1.0 per R2.2-1: Chroma get() returns no
-             distances, and the no-CE fallback needs a real signal there)."""
+             distances, and the no-CE fallback needs a real signal there).
+
+        AM11: when every query to the user store fails, the error is kept in
+        ``_user_query_error`` (None once a query succeeds) so the search can
+        report the store as not active instead of silently dropping it."""
         u = self._user
+        self._user_query_error = None
         if u is None:
             return
+        failures, answered = [], 0
 
         def _add(cid, doc, meta, dscore):
             c = pool.get(cid)
@@ -484,7 +491,9 @@ class RetrievalStack:
             for cid, doc, meta, dist in zip(res["ids"][0], res["documents"][0],
                                             res["metadatas"][0], res["distances"][0]):
                 _add(cid, doc, meta, 1.0 - dist)
+            answered += 1
         except Exception as e:
+            failures.append(f"dense pre-select failed ({e})")
             print(f"[retrieval_stack] WARNING: user dense pre-select failed ({e})",
                   file=sys.stderr)
 
@@ -498,10 +507,14 @@ class RetrievalStack:
                                               got.get("documents", []),
                                               got.get("metadatas", [])):
                         _add(cid, doc, meta, 1.0)
+                    answered += 1
                 except Exception as e:
+                    failures.append(f"exact-name injection failed ({e})")
                     print(f"[retrieval_stack] WARNING: user exact-name injection "
                           f"failed ({e})", file=sys.stderr)
                 break
+        if failures and not answered:
+            self._user_query_error = "; ".join(failures)
 
     # -- channels ------------------------------------------------------------
     def _dense(self, query: str, k: int) -> List[dict]:

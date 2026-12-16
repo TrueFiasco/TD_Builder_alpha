@@ -278,8 +278,16 @@ class UnifiedSearchAdapter:
         retrieval_backend = {
             'reranker_active': getattr(stack, '_reranker', None) is not None,
             'bm25_active': getattr(stack, '_bm25', None) is not None,
-            'user_store_active': getattr(stack, '_user', None) is not None,
+            # AM11: loaded is not enough -- false when this search's queries
+            # to the user store all failed, with the reason alongside.
+            'user_store_active': (getattr(stack, '_user', None) is not None
+                                  and not getattr(stack, '_user_query_error', None)),
         }
+        if getattr(stack, '_user_query_error', None):
+            retrieval_backend['user_store_error'] = (
+                f"user component store loaded but could not be queried: "
+                f"{stack._user_query_error}. The user's registered components are "
+                f"missing from these results.")
 
         return {
             'query': query,

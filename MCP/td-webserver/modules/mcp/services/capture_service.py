@@ -40,6 +40,53 @@ def _temp_viewer_name(target_op) -> str:
 _PULL_MAX_ATTEMPTS = 6
 
 
+# Ticket 12 part D — capture_top_output scales to the size asked for. The scaling is
+# done by a temporary Select TOP that points at the target by path and has a custom
+# output resolution; Select TOP reaches across COMPs, so it is built in the
+# webserver's own component (td.parent() from the webserver context) and the user's
+# network is never touched. Proven live (TD 099.2025.33070): a Select TOP created,
+# cooked and read in the same call returns the scaled pixels (byte-identical to a
+# settled one), from a different COMP than the source.
+_TEMP_SCALER_PREFIX = "temp_capture_scale_"
+
+_SIZE_ERROR = (
+    "Invalid resolution {value!r}: use a whole number above 0 (the longest side in "
+    "pixels, e.g. 512) or \"original\"."
+)
+
+
+def _parse_capture_size(value) -> Optional[int]:
+    """The longest side asked for, or None for "original".
+
+    Accepts a whole number, a numeric string ("512", " 512 ") or a whole float
+    (512.0, as JSON may send). None, "" and "original" mean the TOP's own size.
+    Anything else raises ValueError with a sentence naming what is accepted.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if text in ("", "original"):
+            return None
+        if text.isdigit() and int(text) > 0:
+            return int(text)
+        raise ValueError(_SIZE_ERROR.format(value=value))
+    if isinstance(value, bool):
+        raise ValueError(_SIZE_ERROR.format(value=value))
+    if isinstance(value, int) and value > 0:
+        return value
+    if isinstance(value, float) and value.is_integer() and value > 0:
+        return int(value)
+    raise ValueError(_SIZE_ERROR.format(value=value))
+
+
+def _scaled_size(width: int, height: int, longest: int) -> tuple:
+    """Width and height with the longest side at ``longest``, aspect kept (min 1 px)."""
+    if width >= height:
+        return longest, max(1, round(height * longest / width))
+    return max(1, round(width * longest / height)), longest
+
+
 class CaptureService:
     """
     Service for capturing visual output from TouchDesigner operators.
@@ -64,18 +111,27 @@ class CaptureService:
 
         Args:
             operator_path: Full path to the TOP operator (e.g., "/project1/null1")
-            resolution: Target resolution - "original", "256", "512", or "1024"
+            resolution: Longest side in pixels (whole number or numeric string), or
+                "original" / None for the TOP's own size. Aspect is kept and the
+                image is never enlarged beyond the TOP's size.
             format: Image format - "jpeg" (smaller, lossy) or "png" (larger, lossless)
             quality: JPEG quality 0.0-1.0 (ignored for PNG)
 
         Returns:
             Result containing:
             - success: bool
-            - data: {image_base64, width, height, format} on success
+            - data: {image_base64, width, height (delivered), original_width,
+              original_height, scaled, requested_resolution, format} on success
             - error: error message on failure
         """
         try:
-            log_message(f"Capturing TOP output: {operator_path} (format={format}, quality={quality})", LogLevel.INFO)
+            longest = _parse_capture_size(resolution)
+        except ValueError as e:
+            return {'success': False, 'error': str(e)}
+
+        scaler = None
+        try:
+            log_message(f"Capturing TOP output: {operator_path} (resolution={resolution}, format={format}, quality={quality})", LogLevel.INFO)
 
             # Get reference to the TOP operator
             top_op = td.op(operator_path)
@@ -117,9 +173,15 @@ class CaptureService:
                 img_quality = max(0.1, min(1.0, quality))
                 mime_format = 'jpeg'
 
+            # Scale only when a smaller size is asked for; never enlarge.
+            source = top_op
+            if longest is not None and longest < max(width, height):
+                scaler = self._create_scaler(top_op, *_scaled_size(width, height, longest))
+                source = scaler
+
             # Capture to bytearray
             # saveByteArray(filetype, quality=1.0, metadata=[])
-            img_bytes = top_op.saveByteArray(file_ext, quality=img_quality)
+            img_bytes = source.saveByteArray(file_ext, quality=img_quality)
 
             if img_bytes is None or len(img_bytes) == 0:
                 return {
@@ -127,11 +189,13 @@ class CaptureService:
                     'error': f"Failed to capture image from TOP: {operator_path}"
                 }
 
+            out_width, out_height = source.width, source.height
+
             # Base64 encode for JSON transport
             image_base64 = base64.b64encode(img_bytes).decode('utf-8')
 
             log_message(
-                f"Captured {width}x{height} {mime_format.upper()} ({len(img_bytes)} bytes raw, {len(image_base64)} bytes b64) from {operator_path}",
+                f"Captured {out_width}x{out_height} (original {width}x{height}) {mime_format.upper()} ({len(img_bytes)} bytes raw, {len(image_base64)} bytes b64) from {operator_path}",
                 LogLevel.INFO
             )
 
@@ -139,8 +203,12 @@ class CaptureService:
                 'success': True,
                 'data': {
                     'image_base64': image_base64,
-                    'width': width,
-                    'height': height,
+                    'width': out_width,
+                    'height': out_height,
+                    'original_width': width,
+                    'original_height': height,
+                    'scaled': scaler is not None,
+                    'requested_resolution': longest if longest is not None else 'original',
                     'format': mime_format,
                     'operator_path': operator_path,
                     'bytes_raw': len(img_bytes),
@@ -154,6 +222,53 @@ class CaptureService:
                 'success': False,
                 'error': f"Exception during capture: {str(e)}"
             }
+        finally:
+            # The temporary scaler is removed on every path, errors included.
+            if scaler is not None:
+                try:
+                    scaler.destroy()
+                except Exception:
+                    pass
+
+    def _create_scaler(self, top_op, width: int, height: int):
+        """Build, size and cook the temporary Select TOP that scales ``top_op``.
+
+        Hosted in the webserver's own component; falls back to the target's
+        parent only if that component cannot be found. A scaler left by a crashed
+        call (same name) is removed first so create() does not auto-suffix.
+        """
+        host = None
+        try:
+            host = td.parent()
+        except Exception:
+            host = None
+        if host is None or not getattr(host, 'valid', False) or not hasattr(host, 'create'):
+            host = top_op.parent()
+
+        name = f"{_TEMP_SCALER_PREFIX}{getattr(top_op, 'name', '') or 'op'}"
+        stale = host.op(name)
+        if stale is not None and getattr(stale, 'valid', False):
+            try:
+                stale.destroy()
+            except Exception:
+                pass
+
+        scaler = host.create('selectTOP', name)
+        try:
+            scaler.par.top = top_op.path
+            scaler.par.outputresolution = 'custom'
+            scaler.par.resolutionw = width
+            scaler.par.resolutionh = height
+            scaler.par.outputaspect = 'resolution'
+            scaler.par.inputfiltertype = 'mipmap'  # clean large reductions
+            scaler.cook(force=True)
+        except Exception:
+            try:
+                scaler.destroy()
+            except Exception:
+                pass
+            raise
+        return scaler
 
     def get_top_info(self, operator_path: str) -> Result:
         """

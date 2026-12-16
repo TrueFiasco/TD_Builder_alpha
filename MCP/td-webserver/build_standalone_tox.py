@@ -11,14 +11,17 @@ Usage (TouchDesigner does not need to be open; ``toecollapse`` ships with it)::
     py -3.11 MCP/td-webserver/build_standalone_tox.py            # -> mcp_webserver_base.tox
     py -3.11 MCP/td-webserver/build_standalone_tox.py --out X.tox
 
-Re-run it whenever ``modules/`` or ``import_modules.py`` changes and you want the
-embedded copy to match (at least once per release). The boot banner and
+It also writes ``mcp_webserver_base.hashes.json`` (content hashes of the .tox and
+of every file it embeds); commit both. Re-run it whenever ``modules/``,
+``import_modules.py`` or ``webserver_callbacks.py`` changes: a unit test fails
+while the committed .tox no longer matches the files on disk. The boot banner and
 ``mcp.modules_source`` say which copy is running and what it was built from.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import re
@@ -35,6 +38,9 @@ MODULES_DIR = HERE / "modules"
 BOOTSTRAP = HERE / "import_modules.py"
 CALLBACKS = HERE / "webserver_callbacks.py"
 DEFAULT_OUT = HERE / "mcp_webserver_base.tox"
+# Content hashes of what DEFAULT_OUT embeds, so a test can tell the committed .tox
+# is stale without TouchDesigner's toeexpand (see hashes_path_for).
+HASHES_OUT = HERE / "mcp_webserver_base.hashes.json"
 
 COMP = "mcp_webserver_base"
 EMBEDDED_COMP = "embedded"
@@ -189,6 +195,24 @@ def compose_tox_dir(
 	return out, toc
 
 
+def sha256_bytes(blob: bytes) -> str:
+	return hashlib.sha256(blob).hexdigest()
+
+
+def content_hashes(files: dict[str, str], bootstrap_text: str, callbacks_text: str) -> dict[str, str]:
+	"""``{path: sha256}`` of every file the .tox embeds (UTF-8, CRLF folded to LF):
+	``modules/<relpath>`` for each module, plus the bootstrap and the callbacks."""
+	texts = {f"modules/{rel}": text for rel, text in files.items()}
+	texts[BOOTSTRAP.name] = bootstrap_text
+	texts[CALLBACKS.name] = callbacks_text
+	return {k: sha256_bytes(_normalize(v).encode("utf-8")) for k, v in sorted(texts.items())}
+
+
+def hashes_path_for(out_path: Path) -> Path:
+	"""``X.tox`` -> ``X.hashes.json`` beside it."""
+	return out_path.with_name(out_path.stem + ".hashes.json")
+
+
 def built_from_label() -> str:
 	"""``<MCP API version> @ <git commit>``, flagged when modules/ has local edits."""
 	sys.path.insert(0, str(MODULES_DIR))
@@ -223,12 +247,9 @@ def write_tox(out_path: Path, built_from: str | None = None) -> Path:
 
 	files = collect_module_files()
 	built_from = built_from or built_from_label()
-	tox_files, toc = compose_tox_dir(
-		files,
-		BOOTSTRAP.read_text(encoding="utf-8"),
-		CALLBACKS.read_text(encoding="utf-8"),
-		built_from,
-	)
+	bootstrap_text = BOOTSTRAP.read_text(encoding="utf-8")
+	callbacks_text = CALLBACKS.read_text(encoding="utf-8")
+	tox_files, toc = compose_tox_dir(files, bootstrap_text, callbacks_text, built_from)
 	with tempfile.TemporaryDirectory(prefix="standalone_tox_") as tmp:
 		tmp = Path(tmp)
 		tox_dir = tmp / f"{COMP}.tox.dir"
@@ -248,6 +269,19 @@ def write_tox(out_path: Path, built_from: str | None = None) -> Path:
 			)
 		out_path.parent.mkdir(parents=True, exist_ok=True)
 		shutil.copyfile(built, out_path)
+	hashes = {
+		"about": (
+			"Written by build_standalone_tox.py beside the .tox it built: sha256 of the "
+			".tox and of each file it embeds (CRLF folded to LF). Checked by "
+			"tests/unit/test_webserver_standalone_boot.py."
+		),
+		"built_from": built_from,
+		"tox_sha256": sha256_bytes(out_path.read_bytes()),
+		"files": content_hashes(files, bootstrap_text, callbacks_text),
+	}
+	hashes_path_for(out_path).write_text(
+		json.dumps(hashes, indent=1) + "\n", encoding="utf-8", newline="\n"
+	)
 	print(
 		f"Wrote {out_path} ({out_path.stat().st_size} bytes): {len(files)} embedded "
 		f"files, built from {built_from}"

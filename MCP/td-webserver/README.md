@@ -44,10 +44,25 @@ At start-up the component uses the first of these that exists:
 3. the copy embedded in the `.tox`.
 
 The textport says which one loaded, e.g.
-`[MCP] webserver modules loaded from the copy embedded in the .tox (built from MCP API 1.4.1 @ 1a2b3c4)`.
+`[MCP] webserver modules loaded from the copy embedded in the .tox (built from MCP API 1.5.0 @ 1a2b3c4)`.
 If nothing loads (a broken module, or an old `.tox` with no embedded copy), every
 route answers **503** with a sentence naming each place it looked and the error —
 not TouchDesigner's bare 404.
+
+## Updating
+
+Which of the two you need depends on where the component in your project gets
+its code (the textport line above says which):
+
+- **Restart TouchDesigner** after updating the files, when the component loads
+  from a `modules` folder on disk (rule 1 or 2): it reads that code at start-up.
+  This updates the webserver code only; the bootstrap and callbacks DATs inside
+  the component stay as they were.
+- **Drag the new `mcp_webserver_base.tox` in by hand** (delete the old component
+  first, keep the same `Port`) when the component runs its embedded copy (rule 3,
+  e.g. a `.tox` copied into a project folder), and whenever `import_modules.py`
+  or `webserver_callbacks.py` changed. Components shipped before MCP API 1.5.0
+  have no embedded copy and no 503 message: drag the new one in once.
 
 ## Two components in one TouchDesigner
 
@@ -91,9 +106,14 @@ py -3.11 MCP/td-webserver/build_standalone_tox.py
 ```
 
 TouchDesigner does not need to be open (`toecollapse`, which ships with it, does
-the packing). Then load the new `.tox` once in TouchDesigner to check it. Without
-a regeneration, a repo or install tree still runs the latest code (rule 1 above);
-only copies of the `.tox` carried elsewhere run the older embedded copy.
+the packing). It also writes `mcp_webserver_base.hashes.json`; commit it with the
+`.tox`. A unit test fails, naming the command above, while the committed `.tox`
+no longer matches `modules/`, `import_modules.py` or `webserver_callbacks.py`.
+The stamp names the commit it was built from, so commit the source changes
+first, then build, then commit the `.tox`. Then load the new `.tox` once in
+TouchDesigner to check it. A repo or install tree runs the code on disk either
+way (rule 1 above); only copies of the `.tox` carried elsewhere run the embedded
+copy.
 
 ## Before you save a show file: remove the component
 
@@ -112,4 +132,5 @@ To check a project is clean (prints `[]` when it is):
 print([c.path for c in root.findChildren(type=COMP) if c.op('mpc_webserver') and c.op('import_modules')])
 ```
 
-Verified working end-to-end against TD 099.2025.32460 (MCP API 1.4.1).
+Last verified end-to-end against TD 099.2025.32460 with MCP API 1.4.1; 1.5.0
+is not yet checked in TouchDesigner.

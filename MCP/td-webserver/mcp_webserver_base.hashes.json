@@ -1,7 +1,7 @@
 {
  "about": "Written by build_standalone_tox.py beside the .tox it built: sha256 of the .tox and of each file it embeds (CRLF folded to LF). Checked by tests/unit/test_webserver_standalone_boot.py.",
- "built_from": "MCP API 1.6.0 @ daf7f1c",
- "tox_sha256": "edb7e841aa95f6788efdcd1805a6358bed79f1722a8277d912cdaaff5da1f43a",
+ "built_from": "MCP API 1.6.0 @ 0eb61fd",
+ "tox_sha256": "7160f7fa9cd0f0ffb89a78ce9130c164253ab2602bd7561a114112a033122568",
  "files": {
   "import_modules.py": "1dc4b48352f7e8899d891b3870597aed50545f5ece35a2c36c1ea7cfff2ddac8",
   "modules/bootstrap_mcp.py": "ef6dda4b08a17a5f6e41ffa570b0971dd2d771215ec56f1c4aaaa91b4e47f6cd",
@@ -13,7 +13,7 @@
   "modules/mcp/controllers/session_handlers.py": "2cd9a348bcdc68481c2fa4b0828c25688169a697faa740a2492d53d145a9ed72",
   "modules/mcp/controllers/tier_policy.py": "3daa17a2a2ca70b3833d0885a0ccd8def0b3ad4508eabc9ab3808d738ebce945",
   "modules/mcp/services/__init__.py": "aaf6189009c7e6043230c7d692af9e30ee07f44dcea307a189d19ffe2d7b4c5c",
-  "modules/mcp/services/api_service.py": "065024cbee6577953af53e9f14c28e22e0eba66b99b0e127a9740b71dc9b0264",
+  "modules/mcp/services/api_service.py": "b02a266a0b661f680d599f20531fb1706154b6a9dc059dc93d1ffe2ec85ef9b0",
   "modules/mcp/services/capture_service.py": "5d4c49e7bc09ef03b536412182eb3b978d696811040095d7d4aa30ee093d4159",
   "modules/mcp/services/error_monitor.py": "2d7dcb6d4b005615c0b453be6aff2d971a86432ed329b259f95ee991194184c0",
   "modules/mcp/services/glsl_status.py": "b4dcd7997741d3530092dc5de13b3455f2447806f7d6e5f7f148ca9dbb1d9e62",

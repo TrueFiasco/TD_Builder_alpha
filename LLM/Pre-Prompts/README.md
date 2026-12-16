@@ -29,8 +29,9 @@ the model how to use the tools; the deep domain knowledge comes from `get_expert
 > `update_td_node_parameters`; to add or change several nodes use one `execute_python_script`;
 > build a self-contained component offline and bring it in. If the project is running a show, work
 > offline or in a copy unless I say otherwise. Use `capture_top_output` to *see* the result and
-> iterate. Before you say a piece is done, call `get_error_summary`, then `get_cook_errors` with
-> `source_filter` set to that piece. Do not save build scripts in my project unless I ask.
+> iterate. Before you say a piece is done, call `get_td_node_errors` on its component. If you renamed
+> or deleted anything, check the whole project with `get_cook_errors` and search it for the old name.
+> Do not save build scripts in my project unless I ask.
 
 *(Expand this set as you find prompts that work well. The expert prompts in `Agents/experts/` are a
 good source.)*

@@ -265,7 +265,32 @@ When a job fits more than one row:
 - **It depends on nodes already in the project:** build it live.
 - **The project is running a show:** build and test offline or in a copy. Do not touch the live project unless the user says so.
 
-**Check for errors before you say a piece is done**, however it was built: once per finished piece, when it is in TouchDesigner, not after every small edit. `get_error_summary` gives the counts for the whole project, including warnings from TouchDesigner's own `/ui`; `get_cook_errors(source_filter="/project1/your_piece")` lists the ones in your piece. Both report warnings and GLSL compile failures that `errors()` misses. If the piece is not in TouchDesigner yet, say that this check is still to do.
+**Check for errors before you say a piece is done**, however it was built: once per finished piece, when it is in TouchDesigner, not after every small edit. How widely depends on what you changed:
+
+| What you changed | Check |
+|---|---|
+| Only created nodes or edited parameters | The component you worked on: `get_td_node_errors(node_path="/project1/your_piece")`, which includes everything inside it |
+| Renamed or deleted an op, renamed a channel, or changed anything that could be referenced from outside the component | The whole project: `get_cook_errors()`, **and** a search for the old name (below) |
+
+Both report warnings and GLSL compile failures that `errors()` misses. The whole-project list also holds warnings from TouchDesigner's own `/ui`, and problems that were there before: read it before and after a rename or delete, and compare. (`get_error_summary` gives the same totals as counts only.) If the piece is not in TouchDesigner yet, say that this check is still to do.
+
+**A rename or delete needs the search too.** Renaming an op or channel from a script does not update what refers to it, and a broken reference is reported only once the node holding it cooks, or the script holding it runs. A node nobody is viewing can stay silent. Look for the old name before the change, and fix what you find:
+
+```python
+import re
+old = re.compile(r'(?<!\w)' + re.escape('old_name') + r'(?!\w)')
+hits = []
+for o in op('/project1').findChildren():      # a very large project: one branch per call
+    for p in o.pars():
+        s = {ParMode.EXPRESSION: p.expr, ParMode.BIND: p.bindExpr}.get(p.mode, p.val)
+        if isinstance(s, str) and old.search(s):
+            hits.append(f'{o.path}.{p.name}: {s[:120]}')
+    if o.family == 'DAT' and old.search(o.text):
+        hits.append(f'{o.path} (text)')
+result = hits[:200]
+```
+
+It cannot find a name that a script or a wildcard pattern builds.
 
 **Leave no build scripts in the user's project.** Send a script straight to TouchDesigner; the session transcript keeps it. A long script you rerun again and again may sit in the session's temporary folder: write it so a second run changes nothing it already made, and run it with `exec(open(path, encoding='utf-8').read())` (without the encoding Windows garbles non-ASCII text). Save one in the project only when the user asks.
 
@@ -279,7 +304,7 @@ Always prefer `td-builder` / `td-builder-live` namespace tools over generic ones
 | Create one or two ops | `create_td_node` with `nodeX`/`nodeY` | `execute_python_script` for a single `op('/path').create(...)` |
 | Add or change several nodes live | `execute_python_script`, sent directly (see *How to build* above) | One node-tool call per node; a script file left in the project |
 | Save work | `save_td_project(mode="increment")` | `project.save()` in a script |
-| Before you say a piece is done | `get_error_summary`, then `get_cook_errors(source_filter=...)` for your piece | Calling `errors()` by hand on each op |
+| Before you say a piece is done | `get_td_node_errors` on the component; after a rename or delete `get_cook_errors()` for the whole project (see *How to build* above) | Calling `errors()` by hand on each op |
 | Set one or a few params | `update_td_node_parameters` | A script |
 | Set many params at once | `execute_python_script` (one script, one call) | N separate `update_td_node_parameters` calls |
 | Read one param | `get_td_node_parameters` | A script |

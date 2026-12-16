@@ -8,7 +8,9 @@
   live, with a script; one or two nodes or a few settings with the node tools;
   nothing live while a project runs a show, unless the user says so. However it
   was built, the piece is checked for errors once it is in TouchDesigner, before
-  it is called done, and no build script is left in the user's project. The skill
+  it is called done: its own component, or the whole project plus a search for
+  the old name after a rename or delete (a broken reference is reported only once
+  its node cooks). No build script is left in the user's project. The skill
   has the full rules (this replaces "a build script kept in a file"); the live
   server's always-on rules have a one-line version. The rule "every build goes
   through `td_build_project`" now says it is about `.toe`/`.tox` files: on the

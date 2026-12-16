@@ -3,6 +3,26 @@
 ## Unreleased
 
 ### Fixed
+- **The `td-builder-howto` skill describes the tools as they now are**
+  (build-review ticket 14). It still told a model that `create_td_node` takes
+  no position, that scripts must never save, and to wait out a KB warm-up of
+  5–10 minutes rather than read the live op. It now teaches
+  `save_td_project(mode="increment")` and trusting the file name it reports,
+  `nodeX`/`nodeY` on `create_td_node` and the `place()` every script has,
+  exact KB lookups that work while semantic search loads, standalone `.tox`
+  shader embedding, a build script kept in a file beside the `create_td_node`
+  row, and `get_error_summary` as a recommended call after a change. A
+  script example that called `parent()` (a sentinel that raises in the script
+  tool) now uses an absolute path. TouchDesigner facts checked live on build
+  2025.33070 are added as rows: wiring a component into a component input
+  needs its output connector, PIL and scipy are absent, `inspect.getsource`
+  fails on DAT modules, file-synced modules reset their globals on reload,
+  when Script operators cook, GLSL TOP inputs, Constant TOP premultiply,
+  Panel Execute DAT defaults, a container's Background TOP path, and which
+  stalls stop every live answer. The knowledge-base-first rule
+  (`NON_NEGOTIABLES.md`, delivered as the server instructions) now allows a
+  live read while the KB is still loading or has no answer (working ruling,
+  ticket 16); the live payload is 1,983 of 2,000 bytes.
 - **Offline builds no longer tie shaders to the build machine** (build-review
   ticket 17). Every docked shader/script DAT was linked to an absolute path on
   the machine that ran the build. A `.tox` is now standalone by default: shader

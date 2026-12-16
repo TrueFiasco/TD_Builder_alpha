@@ -142,6 +142,10 @@ def _same_value(asked, got) -> bool:
 				return None
 		return None
 
+	if isinstance(got, bool) and isinstance(asked, str):  # a toggle written as "on"/"off"
+		word = asked.strip().lower()
+		if word in ("on", "true", "off", "false"):
+			return got == (word in ("on", "true"))
 	a, g = number(asked), number(got)
 	if a is not None and g is not None:
 		return abs(a - g) <= 1e-6 * max(1.0, abs(a))
@@ -316,65 +320,6 @@ class IApiService(Protocol):
 	def get_module_help(self, module_name: str, mode: str = "summary") -> Result: ...
 	def get_node_detail(self, node_path: str) -> Result: ...
 	def get_node_errors(self, node_path: str, recurse: bool = True) -> Result: ...
-	def _write_properties(self, node, properties) -> tuple:
-		"""Write ``{name: value}`` onto a node's parameters (or plain attributes).
-
-		Returns ``(updated, failed, differs)``: the names written, ``{name, reason}``
-		for each one not written, and ``{name: value read back}`` for each written
-		one whose value now is not the one asked for (a menu label stored as its
-		token, a clamped number, ...).
-		"""
-		updated, failed, differs = [], [], {}
-		if not isinstance(properties, dict):
-			failed.append({
-				"name": "(all)",
-				"reason": "parameters must be an object of name: value, got "
-				f"{type(properties).__name__}",
-			})
-			return updated, failed, differs
-		for prop_name, prop_value in properties.items():
-			try:
-				if hasattr(node.par, prop_name):
-					par = getattr(node.par, prop_name)
-					if hasattr(par, "val"):
-						# W6.1 (B33) — _apply_property handles scalar AND
-						# dict-shape {mode, expr/val/bindExpr/bindMaster} writes.
-						self._apply_property(par, prop_value)
-						updated.append(prop_name)
-						target = par
-					else:
-						failed.append({"name": prop_name, "reason": "Not a settable parameter"})
-						continue
-				elif hasattr(node, prop_name):
-					prop = getattr(node, prop_name)
-					if isinstance(prop, (int, float, str)):
-						setattr(node, prop_name, prop_value)
-						updated.append(prop_name)
-						target = None
-					else:
-						failed.append({"name": prop_name, "reason": "Not a settable property"})
-						continue
-				else:
-					failed.append({"name": prop_name, "reason": "Property not found on node"})
-					continue
-			except Exception as e:
-				log_message(
-					f"Error updating property {prop_name}: {str(e)}", LogLevel.ERROR
-				)
-				failed.append({"name": prop_name, "reason": str(e)})
-				continue
-			try:
-				if target is None:
-					got = _plain(getattr(node, prop_name))
-					same = _same_value(prop_value, got)
-				else:
-					same, got = _read_back(target, prop_value)
-				if not same:
-					differs[prop_name] = got
-			except Exception as e:  # noqa: BLE001 - a read-back must not undo a write
-				differs[prop_name] = f"(could not read back: {e})"
-		return updated, failed, differs
-
 	def update_node(self, node_path: str, properties: dict[str, Any]) -> Result: ...
 	def exec_node_method(
 		self, node_path: str, method: str, args: list, kwargs: dict
@@ -1996,6 +1941,65 @@ class TouchDesignerApiService(IApiService):
 			return
 		# Scalar path — existing behavior, unchanged.
 		par.val = value
+
+	def _write_properties(self, node, properties) -> tuple:
+		"""Write ``{name: value}`` onto a node's parameters (or plain attributes).
+
+		Returns ``(updated, failed, differs)``: the names written, ``{name, reason}``
+		for each one not written, and ``{name: value read back}`` for each written
+		one whose value now is not the one asked for (a menu label stored as its
+		token, a clamped number, ...).
+		"""
+		updated, failed, differs = [], [], {}
+		if not isinstance(properties, dict):
+			failed.append({
+				"name": "(all)",
+				"reason": "parameters must be an object of name: value, got "
+				f"{type(properties).__name__}",
+			})
+			return updated, failed, differs
+		for prop_name, prop_value in properties.items():
+			try:
+				if hasattr(node.par, prop_name):
+					par = getattr(node.par, prop_name)
+					if hasattr(par, "val"):
+						# W6.1 (B33) — _apply_property handles scalar AND
+						# dict-shape {mode, expr/val/bindExpr/bindMaster} writes.
+						self._apply_property(par, prop_value)
+						updated.append(prop_name)
+						target = par
+					else:
+						failed.append({"name": prop_name, "reason": "Not a settable parameter"})
+						continue
+				elif hasattr(node, prop_name):
+					prop = getattr(node, prop_name)
+					if isinstance(prop, (int, float, str)):
+						setattr(node, prop_name, prop_value)
+						updated.append(prop_name)
+						target = None
+					else:
+						failed.append({"name": prop_name, "reason": "Not a settable property"})
+						continue
+				else:
+					failed.append({"name": prop_name, "reason": "Property not found on node"})
+					continue
+			except Exception as e:
+				log_message(
+					f"Error updating property {prop_name}: {str(e)}", LogLevel.ERROR
+				)
+				failed.append({"name": prop_name, "reason": str(e)})
+				continue
+			try:
+				if target is None:
+					got = _plain(getattr(node, prop_name))
+					same = _same_value(prop_value, got)
+				else:
+					same, got = _read_back(target, prop_value)
+				if not same:
+					differs[prop_name] = got
+			except Exception as e:  # noqa: BLE001 - a read-back must not undo a write
+				differs[prop_name] = f"(could not read back: {e})"
+		return updated, failed, differs
 
 	def update_node(self, node_path: str, properties: dict[str, Any]) -> Result:
 		"""Update properties of the node at the specified path"""

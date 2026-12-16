@@ -401,6 +401,12 @@ def test_update_reads_back_and_names_what_differs(api, service, monkeypatch):
     assert d["readBackDiffers"] == {"type": "harmonic", "gain": 1.0}
 
 
+def test_a_toggle_written_as_a_word_reads_back_as_asked(api):
+    assert api._same_value("on", True) and api._same_value("Off", False)
+    assert not api._same_value("on", False)
+    assert api._same_value(1, True) and api._same_value("over", "over")
+
+
 def test_nothing_set_keeps_each_reason(api, service, monkeypatch):
     node = _Node()
     monkeypatch.setattr(api.td, "op", lambda p: node)

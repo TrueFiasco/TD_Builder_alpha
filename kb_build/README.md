@@ -66,10 +66,14 @@ callback/concept chunks carry `class`/`method`/`name`/`term` only.
 `PersistentClient(vector_db)`, `get_collection("td_unified")`, embeds queries with
 raw `all-MiniLM-L6-v2` (no normalization, default L2 space), `score = 1 - distance`.
 Metadata must be flat scalars (lists → pipe-joined, dicts → JSON, None dropped).
-`build_kb` copies the shipped `knowledge_graph_enhanced.gpickle` into the output so
-the adapter constructs (the harness scores only `semantic_results`, which is pure
-vector search — the graph content does not affect the metrics; a re-grounded graph
-rebuild is a separate pass).
+`build_kb` rebuilds the shipped `knowledge_graph_enhanced.gpickle` (`rebuild_graph`)
+into its own output folder so the adapter constructs (the harness scores only
+`semantic_results`, which is pure vector search — the graph content does not affect
+the metrics). Every stage writes to `--out`: the graph, vector DB, BM25 index,
+models, manifest, lock and receipt; the default `Output/KB` is only touched when it
+is the folder asked for. Stand-alone, `rebuild_graph.py --out <KB>` does the same
+(default `Output/KB`). `reembed.py` refuses, before loading or deleting anything,
+when an arm's output folder is its source folder.
 
 **Trust receipt (W2d):** every staging path (`build_kb`, standalone `build_bm25`
 / `rebuild_graph`, `reembed` arms) finishes with `common.write_kb_receipt`, which

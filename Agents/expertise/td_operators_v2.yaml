@@ -2,7 +2,7 @@ schema_version: '2.0'
 last_updated: '2025-12-20T23:30:00Z'
 validated_against: td_universal_parsed.json
 usage_note: |
-  IMPORTANT: 670+ operators are available, not just the Sweet 16 below!
+  IMPORTANT: 647 creatable operators (eval/ground_truth/td_census.json), not just the Sweet 16 below!
   Sweet 16 = commonly used operators with full parameter documentation.
   All operators in operator_index are valid build targets.
   For any operator not in Sweet 16, use it directly - the builder supports all TD operators.
@@ -799,10 +799,8 @@ sweet_16:
       - preroll
 operator_index:
   CHOP:
-  - ' class'
   - abletonlink
   - analyze
-  - anatomyofa
   - angle
   - attribute
   - audiobandeq
@@ -822,8 +820,8 @@ operator_index:
   - audiospectrum
   - audiostreamin
   - audiostreamout
+  - audiovst
   - audiowebrender
-  - bandeq
   - beat
   - bind
   - blacktrax
@@ -847,7 +845,6 @@ operator_index:
   - dmxin
   - dmxout
   - envelope
-  - etherdream
   - event
   - expression
   - extend
@@ -857,13 +854,13 @@ operator_index:
   - filein
   - fileout
   - filter
-  - freed
+  - freedin
   - freedout
   - function
   - gesture
   - handle
-  - heliosdac
   - hog
+  - hokuyo
   - hold
   - importselect
   - in
@@ -892,7 +889,7 @@ operator_index:
   - merge
   - midiin
   - midiinmap
-  - midiout class
+  - midiout
   - mosys
   - mousein
   - mouseout
@@ -910,11 +907,10 @@ operator_index:
   - oscout
   - out
   - override
-  - panelcomp class
+  - panel
   - pangolin
   - pantilt
-  - par class
-  - parametriceq
+  - parameter
   - pattern
   - perform
   - phaser
@@ -923,7 +919,6 @@ operator_index:
   - popto
   - posistagenet
   - pulse
-  - realsense
   - record
   - rename
   - renderpick
@@ -931,12 +926,11 @@ operator_index:
   - reorder
   - replace
   - resample
-  - scan
+  - script
   - scurve
   - select
-  - send midi messages
   - sequencer
-  - serialdat
+  - serial
   - sharedmemin
   - sharedmemout
   - shift
@@ -949,13 +943,13 @@ operator_index:
   - spring
   - st2110device
   - stretch
-  - stype
+  - stypein
+  - stypeout
   - switch
   - syncin
   - syncout
   - tablet
-  - timecode class
-  - timecode object
+  - timecode
   - timeline
   - timer
   - timeslice
@@ -969,9 +963,6 @@ operator_index:
   - trim
   - warp
   - wave
-  - writeacplusplus
-  - writeasharedmemory
-  - wrnchai
   - zed
   COMP:
   - actor
@@ -987,24 +978,23 @@ operator_index:
   - camerablend
   - constraint
   - container
-  - dependency class
   - engine
   - environmentlight
   - fbx
   - field
-  - flowemitter
   - force
   - geometry
   - geotext
   - glsl
   - handle
-  - impulseforce
   - light
   - list
   - 'null'
   - nvidiaflexsolver
+  - nvidiaflowemitter
   - opviewer
   - parameter
+  - replicator
   - select
   - sharedmemin
   - sharedmemout
@@ -1016,32 +1006,30 @@ operator_index:
   - widget
   - window
   DAT:
-  - ' class'
-  - <code>.sendosc()</code>
   - artnet
   - audiodevices
+  - chopexecute
   - chopto
   - clip
   - convert
   - cplusplus
   - datexecute
-  - default python method
-  - default python method placeholders
   - dmxmap
   - error
   - etherdream
   - evaluate
   - examine
+  - execute
+  - fifo
   - filein
   - fileout
   - folder
   - in
-  - indices
   - info
   - insert
   - json
+  - keyboardin
   - lookup
-  - matching python method
   - mediafileinfo
   - merge
   - midievent
@@ -1049,19 +1037,20 @@ operator_index:
   - monitors
   - mpcdi
   - mqttclient
+  - multitouchin
   - ndi
   - 'null'
+  - opexecute
   - opfind
+  - oscin
+  - oscout
   - out
-  - panelcomp
-  - par
+  - panelexecute
   - parameter
   - parameterexecute
-  - peer class
+  - pargroupexecute
   - perform
-  - point class
   - popto
-  - python callback in the attached script
   - renderpick
   - reorder
   - script
@@ -1069,22 +1058,22 @@ operator_index:
   - serial
   - serialdevices
   - socketio
+  - sopto
   - sort
   - substitute
   - switch
   - table
+  - tcpip
   - text
   - touchin
   - touchout
   - transpose
   - tuioin
+  - udpin
   - udpout
-  - udtin
-  - udtout
   - videodevices
-  - web
   - webclient
-  - webrtc class
+  - webrtc
   - webserver
   - websocket
   - xml
@@ -1104,7 +1093,8 @@ operator_index:
   - wireframe
   POP:
   - accumulate
-  - alembic
+  - alembicin
+  - alembicout
   - analyze
   - attribute
   - attributecombine
@@ -1132,12 +1122,10 @@ operator_index:
   - field
   - filein
   - fileout
-  - force
   - forceradial
   - glsl
   - glsladvanced
   - glslcopy
-  - glslcreate
   - glslselect
   - grid
   - group
@@ -1151,7 +1139,6 @@ operator_index:
   - linemetrics
   - lineresample
   - linesmooth
-  - linethick
   - lookupattribute
   - lookupchannel
   - lookuptexture
@@ -1192,16 +1179,18 @@ operator_index:
   - sprinkle
   - subdivide
   - switch
+  - text
   - texturemap
   - topology
   - topto
   - torus
+  - trace
   - trail
   - transform
+  - triangulate
   - trig
   - tube
   - twist
-  - writeacplusplus
   - zed
   SOP:
   - add
@@ -1241,7 +1230,6 @@ operator_index:
   - filein
   - fillet
   - fit
-  - font
   - force
   - fractal
   - grid
@@ -1272,8 +1260,7 @@ operator_index:
   - openvr
   - out
   - particle
-  - point class
-  - points
+  - point
   - polyloft
   - polypatch
   - polyreduce
@@ -1290,12 +1277,14 @@ operator_index:
   - refine
   - resample
   - revolve
+  - script
   - select
   - sequenceblend
   - skin
   - sort
   - sphere
   - spring
+  - sprinkle
   - sprite
   - stitch
   - subdivide
@@ -1317,7 +1306,6 @@ operator_index:
   - wireframe
   - zed
   TOP:
-  - ' class'
   - add
   - analyze
   - antialias
@@ -1338,7 +1326,6 @@ operator_index:
   - crop
   - cross
   - cubemap
-  - cuda
   - depth
   - difference
   - directdisplayout
@@ -1349,9 +1336,7 @@ operator_index:
   - emboss
   - feedback
   - fit
-  - flex
   - flip
-  - flow
   - function
   - glsl
   - glslmulti
@@ -1362,12 +1347,11 @@ operator_index:
   - inside
   - kinect
   - kinectazure
-  - kinectazure class
   - kinectazureselect
-  - layer
   - layermix
   - layout
   - leapmotion
+  - lensdistort
   - level
   - limit
   - lookup
@@ -1391,6 +1375,8 @@ operator_index:
   - 'null'
   - nvidiabackground
   - nvidiadenoise
+  - nvidiaflex
+  - nvidiaflow
   - nvidiartxvideo
   - nvidiaupscaler
   - oakselect
@@ -1431,11 +1417,11 @@ operator_index:
   - scalabledisplay
   - screen
   - screengrab
+  - script
   - select
   - sharedmemin
   - sharedmemout
   - sick
-  - simplerender
   - slope
   - spectrum
   - ssao
@@ -1445,7 +1431,6 @@ operator_index:
   - substance
   - substanceselect
   - subtract
-  - svg
   - switch
   - syphonspoutin
   - syphonspoutout
@@ -1465,8 +1450,5 @@ operator_index:
   - videostreamout
   - vioso
   - webrender
-  - writeacplusplus
-  - writeaglsl
-  - writeasharedmemory
   - zed
   - zedselect

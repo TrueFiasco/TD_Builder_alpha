@@ -2821,7 +2821,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             multiple candidates fail loud listing them;
           - zero out ops, or a wired comp whose interface is unavailable (missing/
             unreadable .tox, unresolved wrapper): fail loud;
-          - explicit '<comp>/<op>' paths never reach the maps — verbatim pass-through.
+          - explicit '<comp>/<op>' paths pass through verbatim, once <op> is known to be
+            one of the component's Out ops (_check_explicit_component_output).
         Container-qualified sources ('C/comp' from container-local connection
         expansion) resolve only when the qualified path EQUALS the comp's recorded
         rel_path (stamped in the pre-pass), so a plain op whose basename collides with a
@@ -2872,7 +2873,27 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         if design is not None:
             return f"{source}/{self._design_single_output(design, source, consumer)}"
 
+        self._check_explicit_component_output(source, consumer)
         return source
+
+    def _check_explicit_component_output(self, source: str, consumer: str = None):
+        """'<comp>/<op>' must name one of the component's Out ops: TouchDesigner drops any
+        other wire at load, so the build would succeed and the connection be missing. Only a
+        palette/external component at exactly that path with a known interface is judged."""
+        comp, _, inner = source.rpartition("/")
+        entry = self.palette_io_map.get(comp.rsplit("/", 1)[-1]) if comp else None
+        if entry is None or entry.get("rel_path") != comp or entry.get("outputs") is None:
+            return
+        names = [d["name"] for d in entry["outputs"]]
+        if inner in names:
+            return
+        who = f"'{consumer}'" if consumer else "consumer"
+        fix = (f"Use \"from\": \"{comp}/{names[0]}\"." if names
+               else f"'{comp}' has no Out ops, so nothing can be wired from it.")
+        raise ValueError(
+            f"Cannot wire {who} from '{source}': component '{comp}' ({entry.get('tox') or ''}) "
+            f"has no out op named '{inner}', so TouchDesigner would drop the wire. "
+            f"Its out ops: {names}. {fix}")
 
     def _design_single_output(self, entry: dict, source: str, consumer: str = None) -> str:
         """The one Out op a bare reference to a design-defined component binds to, or a

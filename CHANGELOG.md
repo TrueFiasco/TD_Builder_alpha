@@ -22,8 +22,9 @@
   td_validate cannot read (an operator that is not an object, has no name, no
   or an unknown family, a type and family that disagree) is a list of ordinary
   validation errors naming the node and the form to use, never a traceback.
-  Validation now refuses two wires the build still writes but TouchDesigner
-  drops: an Out op name the component does not have, and a family mismatch.
+  An Out op name the component does not have is refused by validation and by
+  the build: TouchDesigner dropped that wire without a word. A wire between two
+  families (TOP into CHOP) is refused by validation only.
 - **The knowledge base keeps loading while the client is quiet** (Windows). The
   server's waiting read on standard input held the client's pipe, so the
   background load stopped at `import numpy` until the client sent its next

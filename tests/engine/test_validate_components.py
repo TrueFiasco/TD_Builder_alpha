@@ -2,7 +2,7 @@
 registered, and external_tox references.
 
 The rule these tests hold: a design validates exactly when td_build_project would write it
-(validation may be stricter only where the build writes a wire TouchDesigner drops), and a
+(validation may be stricter only for a family mismatch, a wire TouchDesigner drops), and a
 design td_validate cannot read is a normal validation error, never a Python traceback.
 Every builder comparison runs the real ToeBuilderBridge offline with the final collapse
 step stubbed, so no TouchDesigner program runs. KB-gated (reads the shipped registry and
@@ -167,6 +167,7 @@ def test_component_into_component_uses_both_connectors(build):
 @pytest.mark.parametrize("conn, phrase", [
     ({"from": "src", "to": "fx/nope"}, "has no in op named 'nope'"),
     ({"from": "fx/nope", "to": "dst"}, "has no out op named 'nope'"),
+    ({"from": "/project1/fx/nope", "to": "/project1/dst"}, "has no out op named 'nope'"),
 ])
 def test_wrong_inner_name_is_an_error_naming_the_real_ones(conn, phrase, build):
     d = {"operators": [_null("src", "TOP"), {"name": "fx", "palette": "convolve"},
@@ -174,9 +175,29 @@ def test_wrong_inner_name_is_an_error_naming_the_real_ones(conn, phrase, build):
     errs = _errors(_validate(d))
     assert any(phrase in m and ("in1" in m or "out1" in m) for m in errs), errs
     assert not any("does not exist" in m for m in errs), "one error per fault, not two"
-    if conn["to"] == "fx/nope":  # the builder refuses this one too
-        ok, msg = build(d)
-        assert not ok and "has no in op named 'nope'" in msg
+    ok, msg = build(d)  # the builder refuses it too: TouchDesigner would drop the wire
+    assert not ok and phrase in msg
+
+
+def test_wrong_output_name_is_refused_inside_a_container(build):
+    def d(source):
+        return {"containers": [{"name": "box", "family": "COMP", "type": "base", "operators": [
+            {"name": "fx", "palette": "convolve"}, _null("dst", "TOP")],
+            "connections": [{"from": source, "to": "dst"}]}]}
+    assert build(d("fx/out1")) == (True, "")
+    ok, msg = build(d("fx/nope"))
+    assert not ok and "has no out op named 'nope'" in msg
+
+
+def test_a_plain_path_is_not_judged_as_a_component(build):
+    """A container's own op named like a palette component elsewhere stays untouched."""
+    d = {"containers": [{"name": "box", "family": "COMP", "type": "base", "operators": [
+            {"name": "fx", "type": "base", "family": "COMP", "operators": [
+                {"name": "mine", "type": "out", "family": "TOP"}]},
+            _null("dst", "TOP")], "connections": [{"from": "fx/mine", "to": "dst"}]}],
+         "operators": [{"name": "fx", "palette": "convolve"}]}
+    ok, msg = build(d)
+    assert ok, msg
 
 
 def test_too_many_bare_inputs_errors_with_the_builder_words(build):

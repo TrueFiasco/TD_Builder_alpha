@@ -505,7 +505,8 @@ class RetrievalStack:
         failures, answered = [], 0
 
         def _add(cid, doc, meta, dscore):
-            if (meta or {}).get("name") not in u.semantic_hash:
+            nm = (meta or {}).get("name")
+            if nm is not None and nm not in u.semantic_hash:
                 return       # AM9: orphaned / unregistered — not buildable
             c = pool.get(cid)
             if c is None:

@@ -328,6 +328,12 @@ def get_td_python_class_details(**kwargs) -> Result:
 
     Path parameters:
         - className: Required. Name of the class.
+
+    Query parameters:
+        - mode (optional): "own" (default: the class's own members, its MRO
+          chain and how to get the rest), "chain" (every member, names only,
+          grouped by defining class) or "full" (every member with its
+          description; about 80 KB for containerCOMP).
     """
     log_message(f"get_td_python_class_details called with kwargs: {kwargs}", LogLevel.DEBUG)
 
@@ -338,7 +344,13 @@ def get_td_python_class_details(**kwargs) -> Result:
             "error": "Missing required parameter: className"
         }
 
-    return api_service.get_td_python_class_details(class_name)
+    mode = (kwargs.get("mode") or "own").strip().lower()
+    if mode not in ("own", "chain", "full"):
+        return {
+            "success": False,
+            "error": f"Invalid mode {mode!r}; must be one of 'own', 'chain', 'full'",
+        }
+    return api_service.get_td_python_class_details(class_name, mode=mode)
 
 
 def get_module_help(**kwargs) -> Result:

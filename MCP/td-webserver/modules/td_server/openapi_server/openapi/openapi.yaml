@@ -493,6 +493,17 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "description": "own (default): the class's own members, its inheritance chain and how to get the rest. chain: every member, names only, grouped by the class that defines it. full: every member with its description.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["own", "chain", "full"],
+              "default": "own"
+            }
           }
         ],
         "responses": {
@@ -927,14 +938,42 @@
       },
       "TdPythonClassDetails": {
         "type": "object",
-        "description": "Detailed information about a Python class or module",
+        "description": "Detailed information about a Python class or module. methods and properties are present in modes own and full; members_by_class replaces them in mode chain.",
         "required": [
           "name",
-          "type",
-          "methods",
-          "properties"
+          "type"
         ],
         "properties": {
+          "mode": {
+            "type": "string",
+            "enum": ["own", "chain", "full"],
+            "description": "The detail level answered"
+          },
+          "inherits": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "The classes this class inherits from (its MRO, nearest first, without object); empty for a module"
+          },
+          "inherited_count": {
+            "type": "integer",
+            "description": "mode own: how many inherited members are not shown"
+          },
+          "more": {
+            "type": "string",
+            "description": "mode own: how to get the inherited members"
+          },
+          "members_by_class": {
+            "type": "array",
+            "description": "mode chain: every member name, grouped under the class that defines it, nearest class first",
+            "items": {
+              "type": "object",
+              "properties": {
+                "class": {"type": "string"},
+                "methods": {"type": "array", "items": {"type": "string"}},
+                "properties": {"type": "array", "items": {"type": "string"}}
+              }
+            }
+          },
           "name": {
             "type": "string",
             "description": "Name of the class or module"

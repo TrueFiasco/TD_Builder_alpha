@@ -1,0 +1,328 @@
+"""``get_td_class_details`` answers with a class's own members by default.
+
+One call for ``containerCOMP`` used to return about 80,000 characters, about 95 %
+of them members inherited from ``PanelCOMP``/``COMP``/``OP`` with no word of where
+they come from. It now takes a ``mode``, following ``get_td_classes``:
+
+* ``own`` (default): the members the class defines itself, the chain of classes it
+  inherits from (the real Python MRO, so an operator class that inherits another
+  operator's class shows both) and a line saying how to get the rest;
+* ``chain``: every member, names only, grouped under the class that defines it;
+* ``full``: the old answer, cut at the answer limit.
+
+An older webserver ignores ``mode`` and sends everything: the client still keeps the
+answer under the limit and says so.
+
+Seams: ``TouchDesignerApiService.get_td_python_class_details`` with a faked ``td``
+holding plain Python classes; the HTTP handler with a stubbed service; the client
+handler with a faked HTTP client.
+"""
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import json
+import os
+import sys
+import types
+from unittest import mock
+
+import httpx
+import pytest
+
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_MODULES_DIR = os.path.join(_REPO_ROOT, "MCP", "td-webserver", "modules")
+_API_SERVICE_PY = os.path.join(_MODULES_DIR, "mcp", "services", "api_service.py")
+_HANDLERS_PY = os.path.join(_MODULES_DIR, "mcp", "controllers", "generated_handlers.py")
+_LIVE_PY = os.path.join(_REPO_ROOT, "MCP", "live_client", "td_live_client.py")
+
+
+def _load_api_service():
+    if str(_MODULES_DIR) not in sys.path:
+        sys.path.append(str(_MODULES_DIR))
+    sys.modules.setdefault("td", mock.MagicMock(name="td"))
+    sys.modules.setdefault("tdu", mock.MagicMock(name="tdu"))
+    spec = importlib.util.spec_from_file_location(
+        "td_webserver_api_service_class_details", _API_SERVICE_PY
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+api = _load_api_service()
+
+
+# ---- a small class tree shaped like TouchDesigner's --------------------------
+
+class OP:
+    """Base operator."""
+
+    def cook(self):
+        """Cook the operator."""
+
+    def destroy(self):
+        """Destroy the operator."""
+
+    @property
+    def name(self):
+        """The operator's name."""
+        return ""
+
+
+class COMP(OP):
+    """A component."""
+
+    def create(self):
+        """Create a child."""
+
+    @property
+    def children(self):
+        """Child operators."""
+        return []
+
+
+class PanelCOMP(COMP):
+    """A panel component."""
+
+    @property
+    def panel(self):
+        """Panel values."""
+        return None
+
+
+class containerCOMP(PanelCOMP):
+    """The Container COMP."""
+
+    def click(self):
+        """Simulate a click."""
+
+    def clickChild(self):
+        """Click a child panel."""
+
+
+class TOP(OP):
+    """A texture operator."""
+
+    @property
+    def width(self):
+        """Width in pixels."""
+        return 0
+
+    def cook(self):
+        """Cook the TOP (overrides OP.cook)."""
+
+
+class moviefileinTOP(TOP):
+    """Movie File In TOP."""
+
+    def preload(self):
+        """Preload frames."""
+
+
+class pointfileinTOP(moviefileinTOP):
+    """Point File In TOP."""
+
+
+_FAKE_TD = types.SimpleNamespace(
+    OP=OP, COMP=COMP, PanelCOMP=PanelCOMP, containerCOMP=containerCOMP,
+    TOP=TOP, moviefileinTOP=moviefileinTOP, pointfileinTOP=pointfileinTOP,
+    tdu=types.SimpleNamespace(clamp=lambda v: v, version="1"),
+)
+
+
+@pytest.fixture
+def service(monkeypatch):
+    monkeypatch.setattr(api, "td", _FAKE_TD)
+    return api.TouchDesignerApiService()
+
+
+def _names(members):
+    return sorted(m["name"] if isinstance(m, dict) else m for m in members)
+
+
+# ---- service -----------------------------------------------------------------
+
+def test_default_is_own_members_and_the_chain(service):
+    r = service.get_td_python_class_details("containerCOMP")
+    assert r["success"] is True, r.get("error")
+    d = r["data"]
+    assert d["mode"] == "own"
+    assert _names(d["methods"]) == ["click", "clickChild"]
+    assert d["properties"] == []
+    assert d["inherits"] == ["PanelCOMP", "COMP", "OP"]
+    assert d["methods"][0]["description"]
+    # How to get the rest, with the count of what is not shown.
+    assert d["inherited_count"] == 6
+    assert "mode='chain'" in d["more"] and "mode='full'" in d["more"]
+
+
+def test_operator_class_inheriting_another_operators_class(service):
+    d = service.get_td_python_class_details("pointfileinTOP")["data"]
+    assert d["inherits"] == ["moviefileinTOP", "TOP", "OP"]
+    assert d["methods"] == [] and d["properties"] == []
+
+
+def test_chain_groups_every_member_under_its_defining_class_names_only(service):
+    d = service.get_td_python_class_details("pointfileinTOP", mode="chain")["data"]
+    assert d["mode"] == "chain"
+    groups = {g["class"]: g for g in d["members_by_class"]}
+    assert [g["class"] for g in d["members_by_class"]] == [
+        "pointfileinTOP", "moviefileinTOP", "TOP", "OP"]
+    assert groups["moviefileinTOP"]["methods"] == ["preload"]
+    # An override is listed once, under the most derived class that defines it.
+    assert groups["TOP"]["methods"] == ["cook"]
+    assert "cook" not in groups["OP"]["methods"]
+    assert groups["TOP"]["properties"] == ["width"]
+    assert groups["OP"]["methods"] == ["destroy"] and groups["OP"]["properties"] == ["name"]
+    assert "description" not in json.dumps(d["members_by_class"])
+
+
+def test_full_is_the_old_answer(service):
+    d = service.get_td_python_class_details("containerCOMP", mode="full")["data"]
+    assert d["mode"] == "full"
+    assert _names(d["methods"]) == ["click", "clickChild", "cook", "create", "destroy"]
+    assert _names(d["properties"]) == ["children", "name", "panel"]
+    assert all("description" in m for m in d["methods"])
+
+
+def test_a_module_has_no_chain_and_all_its_members_are_its_own(service):
+    d = service.get_td_python_class_details("tdu")["data"]
+    assert d["inherits"] == []
+    assert _names(d["methods"]) + _names(d["properties"]) == ["clamp", "version"]
+
+
+def test_unknown_mode_is_refused_in_words(service):
+    r = service.get_td_python_class_details("OP", mode="everything")
+    assert r["success"] is False
+    assert "own" in r["error"] and "chain" in r["error"] and "full" in r["error"]
+
+
+# ---- HTTP handler --------------------------------------------------------------
+
+def _load_handlers(monkeypatch, seen):
+    if str(_MODULES_DIR) not in sys.path:
+        sys.path.append(str(_MODULES_DIR))
+
+    class _Svc:
+        def get_td_python_class_details(self, class_name, mode="own"):
+            seen.append((class_name, mode))
+            return {"success": True}
+
+    for name, attrs in (("mcp.services", {}),
+                        ("mcp.services.api_service", {"api_service": _Svc()})):
+        m = types.ModuleType(name)
+        for k, v in attrs.items():
+            setattr(m, k, v)
+        monkeypatch.setitem(sys.modules, name, m)
+    spec = importlib.util.spec_from_file_location("td_generated_handlers_class_modes", _HANDLERS_PY)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_handler_passes_the_mode_and_defaults_to_own(monkeypatch):
+    seen = []
+    h = _load_handlers(monkeypatch, seen)
+    h.get_td_python_class_details(className="OP")
+    h.get_td_python_class_details(className="OP", mode="Chain ")
+    h.get_td_python_class_details(className="OP", mode="full")
+    assert seen == [("OP", "own"), ("OP", "chain"), ("OP", "full")]
+    r = h.get_td_python_class_details(className="OP", mode="all")
+    assert r["success"] is False and "own" in r["error"]
+
+
+def test_openapi_lists_the_mode():
+    schema = json.loads(open(os.path.join(
+        _MODULES_DIR, "td_server", "openapi_server", "openapi", "openapi.yaml"),
+        encoding="utf-8").read())
+    params = schema["paths"]["/api/td/classes/{className}"]["get"]["parameters"]
+    mode = next(p for p in params if p["name"] == "mode")
+    assert mode["in"] == "query"
+    assert mode["schema"]["enum"] == ["own", "chain", "full"]
+    assert mode["schema"]["default"] == "own"
+
+
+# ---- client --------------------------------------------------------------------
+
+def _load_live():
+    spec = importlib.util.spec_from_file_location("td_live_client_class_modes", _LIVE_PY)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+live = _load_live()
+
+
+class _Client:
+    def __init__(self, data, sent):
+        self.data, self.sent = data, sent
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return None
+
+    async def get(self, endpoint, params=None):
+        self.sent.append((endpoint, params))
+        return httpx.Response(200, json={"success": True, "data": self.data})
+
+
+def _call(monkeypatch, args, data):
+    sent = []
+    monkeypatch.setattr(live, "TDClient", lambda **kw: _Client(data, sent))
+    text = asyncio.run(live.get_td_class_details({"class_name": "containerCOMP", **args}))[0].text
+    return text, sent
+
+
+def _old_answer(n_members=220, desc_len=360):
+    """The flattened answer an older webserver sends: about 80 KB for 220 members."""
+    members = [{"name": f"member{i}", "description": "x" * desc_len, "type": "method_descriptor"}
+               for i in range(n_members)]
+    return {"name": "containerCOMP", "type": "class", "description": "The Container COMP.",
+            "methods": members[: n_members // 2], "properties": members[n_members // 2:]}
+
+
+def test_client_asks_for_own_by_default(monkeypatch):
+    own = {"name": "containerCOMP", "mode": "own", "inherits": ["PanelCOMP", "COMP", "OP"],
+           "methods": [{"name": "click", "description": "Simulate a click.", "type": "f"}],
+           "properties": [], "inherited_count": 218, "more": "218 inherited members not shown"}
+    text, sent = _call(monkeypatch, {}, own)
+    assert sent[0][1] == {"mode": "own"}
+    assert "PanelCOMP" in text and "click" in text and "218 inherited" in text
+
+
+def test_client_passes_chain_and_full(monkeypatch):
+    for mode in ("chain", "full"):
+        _, sent = _call(monkeypatch, {"mode": mode}, {"mode": mode, "methods": [], "properties": []})
+        assert sent[0][1] == {"mode": mode}
+
+
+def test_full_is_cut_at_the_answer_limit_and_says_how_to_ask_for_less(monkeypatch):
+    data = {**_old_answer(), "mode": "full"}
+    assert len(json.dumps(data, indent=2)) > 70_000
+    text, _ = _call(monkeypatch, {"mode": "full"}, data)
+    assert len(text.encode("utf-8")) <= live.ANSWER_MAX_BYTES
+    assert "bytes were cut" in text
+    assert "mode='own'" in text or "mode='chain'" in text
+    assert "script" not in text.split("bytes were cut")[-1]
+
+
+@pytest.mark.parametrize("mode", [None, "own", "chain"])
+def test_an_older_webserver_still_answers_under_the_limit_and_says_so(monkeypatch, mode):
+    args = {} if mode is None else {"mode": mode}
+    text, _ = _call(monkeypatch, args, _old_answer())  # no "mode": ignored by the server
+    assert len(text.encode("utf-8")) <= live.ANSWER_MAX_BYTES
+    assert "older webserver" in text.lower()
+    # The names survive even when the descriptions do not fit.
+    assert "member0" in text and "member219" in text
+
+
+def test_tool_schema_offers_the_three_modes_with_own_default():
+    tool = next(t for t in live.TD_LIVE_TOOLS if t.name == "get_td_class_details")
+    mode = tool.inputSchema["properties"]["mode"]
+    assert mode["enum"] == ["own", "chain", "full"] and mode["default"] == "own"
+    assert tool.inputSchema["required"] == ["class_name"]

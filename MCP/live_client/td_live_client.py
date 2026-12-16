@@ -120,11 +120,18 @@ def _utf8_tail(data: bytes, n: int) -> str:
     return data[len(data) - max(n, 0):].decode("utf-8", errors="ignore") if n > 0 else ""
 
 
-def _cut_answer(text: str, max_bytes: int = None) -> str:
-    """Keep a script answer under the budget: the start, a short end, and a note.
+_SCRIPT_CUT_ADVICE = (
+    "Print less (counts, a sample, the lines you need), or write the output to a "
+    "file in the script and read the part you need."
+)
+
+
+def _cut_answer(text: str, max_bytes: int = None, advice: str = _SCRIPT_CUT_ADVICE) -> str:
+    """Keep an answer under the budget: the start, a short end, and a note.
 
     Unchanged when it fits. Otherwise the middle is cut and the answer says how many
-    bytes were cut and what to do instead (print less, or write to a file).
+    bytes were cut and what to do instead (``advice``; by default the script tool's:
+    print less, or write to a file).
     """
     if max_bytes is None:
         max_bytes = ANSWER_MAX_BYTES
@@ -139,8 +146,7 @@ def _cut_answer(text: str, max_bytes: int = None) -> str:
         footer = (
             f"\n\n✂️ This answer was {total} bytes, over the {max_bytes}-byte answer "
             f"limit (TD_ANSWER_MAX_BYTES), so {cut} bytes were cut from the middle; the "
-            "start and the end are shown. Print less (counts, a sample, the lines you "
-            "need), or write the output to a file in the script and read the part you need."
+            f"start and the end are shown. {advice}"
         )
         return marker, footer
 
@@ -1144,18 +1150,67 @@ async def get_td_classes(arguments: dict) -> Sequence[TextContent]:
         return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
 
 
+_CLASS_DETAIL_MODES = ("own", "chain", "full")
+
+
+def _class_cut_advice(class_name: str) -> str:
+    return (
+        f"Ask for less: get_td_class_details(class_name='{class_name}') gives its own "
+        "members and its inheritance chain; mode='chain' lists every member by name "
+        "under the class that defines it."
+    )
+
+
+def _render_class_details(details: dict, asked: str, class_name: str) -> str:
+    """The answer for get_td_class_details, always under the answer limit.
+
+    An older webserver ignores ``mode`` and sends every member with its description
+    (about 80 KB for containerCOMP) with no ``mode`` key. For ``own``/``chain`` the
+    client then lists the members by name only and says why.
+    """
+    if "mode" not in details and asked != "full":
+        names = lambda key: [m.get("name") for m in details.get(key) or [] if isinstance(m, dict)]
+        details = {
+            "name": details.get("name", class_name),
+            "type": details.get("type"),
+            "description": details.get("description", ""),
+            "methods": names("methods"),
+            "properties": names("properties"),
+        }
+        note = (
+            f"Note: this is an older webserver; it ignores mode='{asked}' and sends "
+            "every member, inherited ones included, with no word of the class that "
+            "defines each. Listed by name only to keep the answer short. Update the "
+            "webserver component for the class's own members and its chain.\n\n"
+        )
+        return _cut_answer(note + json.dumps(details, indent=2),
+                           advice=_class_cut_advice(class_name))
+    return _cut_answer(json.dumps(details, indent=2), advice=_class_cut_advice(class_name))
+
+
 async def get_td_class_details(arguments: dict) -> Sequence[TextContent]:
-    """Get details of a specific TouchDesigner class."""
+    """Get details of a specific TouchDesigner class.
+
+    ``mode``: "own" (default) = the class's own members, its MRO chain and how to
+    get the rest; "chain" = every member by defining class, names only; "full" =
+    every member with its description, cut at the answer limit.
+    """
     try:
+        class_name = arguments["class_name"]
+        mode = (arguments.get("mode") or "own").strip().lower()
+        if mode not in _CLASS_DETAIL_MODES:
+            return [TextContent(type="text", text=(
+                f"Invalid mode {mode!r}: use 'own' (default), 'chain' or 'full'."
+            ))]
         async with TDClient() as client:
-            response = await client.get(f"/api/td/classes/{arguments['class_name']}")
+            response = await client.get(f"/api/td/classes/{class_name}", params={"mode": mode})
 
             if response.status_code != 200:
                 return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success") and data.get("data"):
-                return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
+                return [TextContent(type="text", text=_render_class_details(data["data"], mode, class_name))]
             return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
 
     except httpx.ConnectError:
@@ -1766,13 +1821,27 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_td_class_details",
-        description="Get details of a specific TouchDesigner Python class.",
+        description=(
+            "Get details of a specific TouchDesigner Python class. Default "
+            "`mode='own'`: the members the class defines itself plus the chain of "
+            "classes it inherits from (e.g. containerCOMP -> PanelCOMP -> COMP -> OP). "
+            "`mode='chain'` lists every member by name under the class that defines "
+            "it; `mode='full'` returns every member with its description (about 80 KB "
+            "for containerCOMP, cut at the answer limit). Ask for a base class by name "
+            "(e.g. 'OP') to read its members once."
+        ),
         inputSchema={
             "type": "object",
             "properties": {
                 "class_name": {
                     "type": "string",
                     "description": "Name of the class (e.g., 'OP', 'CHOP', 'TOP')"
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": ["own", "chain", "full"],
+                    "default": "own",
+                    "description": "own: the class's own members and its inheritance chain. chain: every member, names only, grouped by defining class. full: every member with its description."
                 }
             },
             "required": ["class_name"]

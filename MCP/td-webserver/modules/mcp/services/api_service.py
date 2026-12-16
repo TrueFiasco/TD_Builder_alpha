@@ -252,7 +252,7 @@ class IApiService(Protocol):
 
 	def get_td_info(self) -> Result: ...
 	def get_td_python_classes(self, mode: str = "full") -> Result: ...
-	def get_td_python_class_details(self, class_name: str) -> Result: ...
+	def get_td_python_class_details(self, class_name: str, mode: str = "own") -> Result: ...
 	def get_module_help(self, module_name: str, mode: str = "summary") -> Result: ...
 	def get_node_detail(self, node_path: str) -> Result: ...
 	def get_node_errors(self, node_path: str, recurse: bool = True) -> Result: ...
@@ -904,8 +904,29 @@ class TouchDesignerApiService(IApiService):
 			classes.append({"name": name, "description": description})
 		return success_result({"mode": "full", "classes": classes})
 
-	def get_td_python_class_details(self, class_name: str) -> Result:
-		"""Get detailed information about a specific Python class or module"""
+	def get_td_python_class_details(self, class_name: str, mode: str = "own") -> Result:
+		"""Get detailed information about a specific Python class or module.
+
+		``mode`` (follows ``get_td_python_classes``'s summary/names/full):
+		  "own" (default): the members the class defines itself, with
+		    descriptions, plus ``inherits`` (its MRO, nearest first) and a line
+		    saying how to get the rest. One operator class can inherit another
+		    operator's class (pointfileinTOP -> moviefileinTOP -> TOP -> OP), so
+		    the chain is the real MRO, never a fixed depth.
+		  "chain": every member, names only, grouped under the class that
+		    defines it (an override is listed under the most derived definer).
+		  "full": every member with its description, inherited ones included
+		    (the old answer; about 80 KB for containerCOMP).
+		A module or other non-class object has no chain: all its members are
+		its own.
+		"""
+		mode = (mode or "own").strip().lower()
+		if mode not in ("own", "chain", "full"):
+			return error_result(
+				f"Invalid mode {mode!r}; use 'own' (default: the class's own members "
+				"and its chain), 'chain' (every member by defining class, names "
+				"only) or 'full' (every member with its description)."
+			)
 
 		obj = None
 		if hasattr(td, class_name):
@@ -915,24 +936,50 @@ class TouchDesignerApiService(IApiService):
 			log_message(f"Class not found: {class_name}", LogLevel.WARNING)
 			return error_result(f"Class or module not found: {class_name}")
 
+		# The real MRO, nearest first, without `object`. Non-classes have none.
+		mro = []
+		if inspect.isclass(obj):
+			try:
+				mro = [c for c in inspect.getmro(obj) if c is not object]
+			except Exception:
+				mro = [obj]
+
+		def defined_in(name: str) -> str:
+			for cls in mro:
+				try:
+					if name in vars(cls):
+						return cls.__name__
+				except TypeError:
+					continue
+			return class_name
+
 		methods = []
 		properties = []
+		groups = {c.__name__: {"methods": [], "properties": []} for c in mro}
+		groups.setdefault(class_name, {"methods": [], "properties": []})
 
 		for name, member in inspect.getmembers(obj):
 			if name.startswith("_"):
 				continue
 
 			try:
+				is_method = (
+					inspect.isfunction(member)
+					or inspect.ismethod(member)
+					or inspect.ismethoddescriptor(member)
+				)
+				owner = defined_in(name)
+				groups.setdefault(owner, {"methods": [], "properties": []})[
+					"methods" if is_method else "properties"
+				].append(name)
+				if mode == "chain" or (mode == "own" and owner != class_name):
+					continue
 				info = {
 					"name": name,
 					"description": inspect.getdoc(member) or "",
 					"type": type(member).__name__,
 				}
-				if (
-					inspect.isfunction(member)
-					or inspect.ismethod(member)
-					or inspect.ismethoddescriptor(member)
-				):
+				if is_method:
 					methods.append(info)
 				else:
 					properties.append(info)
@@ -946,14 +993,37 @@ class TouchDesignerApiService(IApiService):
 		else:
 			type_info = type(obj).__name__
 
+		inherits = [c.__name__ for c in mro[1:]]
 		class_details = {
 			"name": class_name,
 			"type": type_info,
+			"mode": mode,
 			"description": inspect.getdoc(obj) or "",
-			"methods": methods,
-			"properties": properties,
+			"inherits": inherits,
 		}
+		if mode == "chain":
+			class_details["members_by_class"] = [
+				{"class": cls, **members} for cls, members in groups.items()
+				if members["methods"] or members["properties"] or cls == class_name
+			]
+			return success_result(class_details)
 
+		class_details["methods"] = methods
+		class_details["properties"] = properties
+		if mode == "own":
+			inherited = sum(
+				len(m["methods"]) + len(m["properties"])
+				for cls, m in groups.items() if cls != class_name
+			)
+			class_details["inherited_count"] = inherited
+			if inherited:
+				class_details["more"] = (
+					f"{inherited} inherited members not shown (from "
+					f"{' -> '.join(inherits)}). get_td_class_details("
+					f"class_name='{class_name}', mode='chain') lists them by name under "
+					f"the class that defines each; mode='full' adds every description; "
+					f"or ask for a base class by name, e.g. class_name='{inherits[0]}'."
+				)
 		return success_result(class_details)
 
 	def get_module_help(self, module_name: str, mode: str = "summary") -> Result:

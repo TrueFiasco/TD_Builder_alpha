@@ -659,3 +659,27 @@ def test_am13_every_chunk_of_a_many_parameter_comp_fits_the_window(
     assert any("Glintscatter" in d for d in got["documents"])
     res = stack.search("Glintscatter parameter", 8)
     assert _user_hits(res, "knobwall"), "a late parameter must find its component"
+
+
+def test_am12_the_trimmed_hit_hint_returns_the_whole_component(
+        stack, emb_model, tmp_path, monkeypatch):
+    """AM12: the search the shed hint names for a trimmed user hit returns all
+    of that component's chunks, so its late menu tokens are back."""
+    import output_budget as ob
+    lines = [f'772935937 Par{i:02d}knob "Knob {i}" 1 1 0 0 1 1 1 2 0.25 "" "" Main {i}'
+             for i in range(20)]
+    lines.append('1846677775 Blendmode "Blend Mode" 1 1 0 0 1 1 1 2 0 over "" Main '
+                 '4097 3 over Over screen Screen softlight "Soft Light" 99')
+    cparm = "?\npages 1 Main\n" + "\n".join(lines) + "\n?"
+    _register(monkeypatch, tmp_path,
+              {"knobmixer": ("A mixer of knobs.", ["CHOP:constant"], cparm)}, emb_model)
+    ok, reason = stack.reload_user_store(tmp_path / "user_index")
+    assert ok, reason
+    meta = stack._user.collection.get(where={"name": "knobmixer"})["metadatas"]
+    io_meta = next(m for m in meta if m.get("type") == "block_io")
+    hint = ob._user_hit_hint({"metadata": io_meta})
+    n = int(hint.rsplit("n_results=", 1)[1].rstrip(")"))
+    res = stack.search("knobmixer", n)
+    mine = _user_hits(res, "knobmixer")
+    assert len(mine) == len(meta), "every chunk of the component comes back"
+    assert any("softlight" in r["content"] for r in mine)

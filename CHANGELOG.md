@@ -3,6 +3,19 @@
 ## Unreleased
 
 ### Fixed
+- **Offline builds no longer tie shaders to the build machine** (build-review
+  ticket 17). Every docked shader/script DAT was linked to an absolute path on
+  the machine that ran the build. A `.tox` is now standalone by default: shader
+  and script text is embedded in its Text DATs, nothing is linked and no file is
+  needed beside it. A `.toe`, or a `.tox` built with design-level
+  `"standalone": false`, links each file by relative path (`shaders/<op>.glsl`)
+  with `syncfile`/`loadonstart` on and writes it under the output folder. A
+  DAT can ask for its own file: `"file": "shaders/sim.glsl", "sync": true` (the
+  design's text is written to it; with no text an existing file is kept, else
+  an empty one is made; a standalone build embeds the text instead and says so
+  in `warnings`). Absolute, drive, UNC and `..` paths, on the field or on
+  `parameters["file"]`, are refused with the operator and path named. A `.tox`
+  built with `"standalone": false` warns which folder must sit beside the `.toe`.
 - **`get_parameter_detail` offers the nearest real names when a parameter is not
   found** (build-review ticket 19). A wrong name, even a one-letter typo, used to
   get only `Parameter 'X' not found on operator 'Y'`. The answer still starts with

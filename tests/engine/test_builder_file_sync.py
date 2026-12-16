@@ -1,0 +1,308 @@
+"""Ticket 17 -- where the offline builder puts shader and script text.
+
+Owner ruling: a STANDALONE component (.tox) is self-contained -- the text lives inside
+the Text DAT (its `.text` file in the archive), no `file`, no `syncfile`, nothing needed
+on disk beside it. A PROJECT build (.toe, or a .tox built with `standalone: false`)
+links each file RELATIVELY with `syncfile on` + `loadonstart on` and writes the file
+under the output folder. Never an absolute path from either.
+
+Design fields under test:
+  * design-level `standalone` (bool): default true for a .tox, false for a .toe.
+  * on a DAT op: `"file": "shaders/sim.glsl", "sync": true` (+ optional text).
+  * unsafe paths (absolute, drive, UNC, `..`, outside the output folder) are a
+    ValueError naming the op and the path -- on the field AND on `parameters["file"]`.
+
+Reads the unpacked `.tox.dir/` / `.toe.dir/` (the same bytes `toeexpand` produces), so
+no TouchDesigner binary is needed except for the collapse->expand round trip, which
+self-skips without TD tools. KB-gated like the sibling builder tests.
+"""
+import copy
+import shutil
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+import bootstrap  # noqa: E402
+bootstrap.setup()
+
+from paths import resolve_td_tool  # noqa: E402
+from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
+from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge  # noqa: E402
+
+pytestmark = pytest.mark.requires_kb
+
+SHADER = "// FILE_SYNC_MARKER\nvoid main() {}\n"
+# Tabs, non-ASCII and Windows line endings must survive the embedded route unchanged.
+AWKWARD = ("// \u00e9t\u00e9 \u2014 \u65e5\u672c \u00b5\r\n"
+           "out vec4 fragColor;\r\n"
+           "void main()\r\n{\r\n\tfragColor = vec4(1.0);\t// tab\r\n}\r\n")
+
+
+def _tox(tmp_path, operators, name="fs", **design_extra):
+    b = ToxBuilder(str(tmp_path), verbose=False)
+    b.build_tox({"operators": copy.deepcopy(operators), **design_extra}, name)
+    return b
+
+
+def _toe(tmp_path, operators, name="fp", **design_extra):
+    b = ToeBuilderBridge(Path(tmp_path), verbose=False)
+    b.build_from_design({"operators": copy.deepcopy(operators), **design_extra}, name)
+    return b
+
+
+def _op_dir(tmp_path, name="fs", toe=False):
+    if toe:
+        return tmp_path / f"{name}.toe.dir" / "project1"
+    return tmp_path / f"{name}.tox.dir" / name
+
+
+def _parm(op_dir, op_name):
+    """The .parm of `op_name` as {param: rest-of-line} (the '?' fences dropped)."""
+    text = (op_dir / f"{op_name}.parm").read_text(encoding="utf-8")
+    out = {}
+    for line in text.splitlines():
+        if line.strip() in ("", "?"):
+            continue
+        key, _, rest = line.partition(" ")
+        out[key] = rest
+    return out
+
+
+def _text(op_dir, op_name):
+    """Decode the builder's binary `.text` (b"2\\n*" + 5 x u32 + u32 length + utf-8)."""
+    raw = (op_dir / f"{op_name}.text").read_bytes()
+    assert raw[:3] == b"2\n*", raw[:8]
+    (length,) = struct.unpack(">I", raw[23:27])
+    body = raw[27:]
+    assert len(body) == length
+    return body.decode("utf-8")
+
+
+def _text_dat(**extra):
+    return {"name": "sh", "type": "text", "family": "DAT", **extra}
+
+
+def _no_file_link(parm):
+    assert "file" not in parm and "syncfile" not in parm and "loadonstart" not in parm, parm
+
+
+# ---------------------------------------------------------------------------
+# Project builds: relative link + the file on disk
+# ---------------------------------------------------------------------------
+def test_project_tox_writes_the_three_parms(tmp_path):
+    _tox(tmp_path, [_text_dat(file="shaders/sim.glsl", sync=True)], standalone=False)
+    p = _parm(_op_dir(tmp_path), "sh")
+    assert p.get("file") == "0 shaders/sim.glsl", p
+    assert p.get("syncfile") == "0 on", p
+    assert p.get("loadonstart") == "0 on", p
+
+
+def test_toe_defaults_to_project_and_links_relatively(tmp_path):
+    _toe(tmp_path, [_text_dat(file="shaders/sim.glsl", sync=True, text=SHADER)])
+    p = _parm(_op_dir(tmp_path, "fp", toe=True), "sh")
+    assert p.get("file") == "0 shaders/sim.glsl", p
+    assert p.get("syncfile") == "0 on" and p.get("loadonstart") == "0 on", p
+    assert (tmp_path / "shaders" / "sim.glsl").read_text(encoding="utf-8") == SHADER
+
+
+def test_file_without_sync_leaves_sync_off(tmp_path):
+    _tox(tmp_path, [_text_dat(file="shaders/sim.glsl")], standalone=False)
+    p = _parm(_op_dir(tmp_path), "sh")
+    assert p.get("file") == "0 shaders/sim.glsl", p
+    assert "syncfile" not in p and "loadonstart" not in p, p
+
+
+def test_authored_text_is_written_into_the_file_byte_exact(tmp_path):
+    _tox(tmp_path, [_text_dat(file="shaders/sim.glsl", sync=True, text=AWKWARD)], standalone=False)
+    assert (tmp_path / "shaders" / "sim.glsl").read_bytes() == AWKWARD.encode("utf-8")
+
+
+def test_existing_file_is_kept_when_design_has_no_text(tmp_path):
+    (tmp_path / "shaders").mkdir()
+    (tmp_path / "shaders" / "sim.glsl").write_text("// hand edited\n", encoding="utf-8")
+    _tox(tmp_path, [_text_dat(file="shaders/sim.glsl", sync=True)], standalone=False)
+    assert (tmp_path / "shaders" / "sim.glsl").read_text(encoding="utf-8") == "// hand edited\n"
+
+
+def test_missing_file_and_no_text_creates_an_empty_file(tmp_path):
+    _tox(tmp_path, [_text_dat(file="shaders/new.glsl", sync=True)], standalone=False)
+    f = tmp_path / "shaders" / "new.glsl"
+    assert f.exists() and f.read_bytes() == b""
+
+
+def test_parameters_route_is_linked_relatively_too(tmp_path):
+    _tox(tmp_path, [_text_dat(parameters={"file": "scripts\\cb.py", "syncfile": True},
+                              text="print(1)\n")], standalone=False)
+    p = _parm(_op_dir(tmp_path), "sh")
+    assert p.get("file") == "0 scripts/cb.py", p
+    assert p.get("syncfile") == "0 on" and p.get("loadonstart") == "0 on", p
+    assert (tmp_path / "scripts" / "cb.py").read_text(encoding="utf-8") == "print(1)\n"
+
+
+def test_project_tox_warns_which_folder_must_sit_beside_the_toe(tmp_path):
+    b = _tox(tmp_path, [_text_dat(file="shaders/sim.glsl", sync=True, text=SHADER)],
+             standalone=False)
+    ws = [w for w in b.build_warnings if "beside the .toe" in w]
+    assert len(ws) == 1, b.build_warnings
+    assert "shaders/" in ws[0], ws[0]
+
+
+def test_toe_build_has_no_beside_the_toe_warning(tmp_path):
+    b = _toe(tmp_path, [_text_dat(file="shaders/sim.glsl", sync=True, text=SHADER)])
+    assert not [w for w in b.build_warnings if "beside the .toe" in w], b.build_warnings
+
+
+def test_docked_shader_dats_use_relative_paths_in_a_project(tmp_path):
+    _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP", "shader": SHADER}],
+         standalone=False)
+    p = _parm(_op_dir(tmp_path), "st_pixel")
+    assert p.get("file") == "0 shaders/st_pixel.glsl", p
+    assert p.get("syncfile") == "0 on" and p.get("loadonstart") == "0 on", p
+    assert str(tmp_path).replace("\\", "/") not in p["file"]
+    assert (tmp_path / "shaders" / "st_pixel.glsl").read_text(encoding="utf-8") == SHADER
+
+
+def test_docked_shader_dats_relative_in_a_toe(tmp_path):
+    _toe(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP", "shader": SHADER}])
+    p = _parm(_op_dir(tmp_path, "fp", toe=True), "st_pixel")
+    assert p.get("file") == "0 shaders/st_pixel.glsl", p
+
+
+# ---------------------------------------------------------------------------
+# Standalone components: text embedded, nothing linked, nothing needed on disk
+# ---------------------------------------------------------------------------
+def test_standalone_tox_embeds_text_and_links_nothing(tmp_path):
+    b = _tox(tmp_path, [_text_dat(file="shaders/sim.glsl", sync=True, text=SHADER)])
+    d = _op_dir(tmp_path)
+    _no_file_link(_parm(d, "sh"))
+    assert _text(d, "sh") == SHADER
+    assert not (tmp_path / "shaders").exists(), "a standalone build must not need files beside it"
+    ws = [w for w in b.build_warnings if "'sh'" in w and "embedded" in w]
+    assert len(ws) == 1, b.build_warnings
+
+
+def test_standalone_reads_an_existing_file_when_design_has_no_text(tmp_path):
+    (tmp_path / "shaders").mkdir()
+    (tmp_path / "shaders" / "sim.glsl").write_bytes(AWKWARD.encode("utf-8"))
+    _tox(tmp_path, [_text_dat(file="shaders/sim.glsl", sync=True)])
+    assert _text(_op_dir(tmp_path), "sh") == AWKWARD
+
+
+def test_standalone_embedded_text_survives_byte_exact(tmp_path):
+    _tox(tmp_path, [_text_dat(file="shaders/sim.glsl", sync=True, text=AWKWARD)])
+    assert _text(_op_dir(tmp_path), "sh") == AWKWARD
+
+
+def test_standalone_parameters_route_is_embedded_too(tmp_path):
+    _tox(tmp_path, [_text_dat(parameters={"file": "scripts/cb.py", "syncfile": True},
+                              text="print(1)\n")])
+    d = _op_dir(tmp_path)
+    _no_file_link(_parm(d, "sh"))
+    assert _text(d, "sh") == "print(1)\n"
+
+
+def test_standalone_toe_is_honoured(tmp_path):
+    _toe(tmp_path, [_text_dat(file="shaders/sim.glsl", sync=True, text=SHADER)], standalone=True)
+    d = _op_dir(tmp_path, "fp", toe=True)
+    _no_file_link(_parm(d, "sh"))
+    assert _text(d, "sh") == SHADER
+
+
+def test_standalone_docked_shader_dats_embed_the_shader(tmp_path):
+    _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP", "shader": AWKWARD}])
+    d = _op_dir(tmp_path)
+    px = _parm(d, "st_pixel")
+    _no_file_link(px)
+    assert px.get("language") == "0 glsl", px
+    assert _text(d, "st_pixel") == AWKWARD
+    # the compute DAT keeps its stub, embedded too
+    _no_file_link(_parm(d, "st_compute"))
+    assert "void main()" in _text(d, "st_compute")
+    assert not (tmp_path / "shaders").exists()
+
+
+def test_standalone_docked_dat_does_not_pick_up_a_stray_file(tmp_path):
+    # The default output folder is shared between builds: a docked file left by an
+    # earlier project build with the same op name is not this component's text.
+    (tmp_path / "shaders").mkdir()
+    (tmp_path / "shaders" / "st_pixel.glsl").write_text("// STRAY\n", encoding="utf-8")
+    _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}])
+    assert "STRAY" not in _text(_op_dir(tmp_path), "st_pixel")
+
+
+# ---------------------------------------------------------------------------
+# Unsafe paths: refused in BOTH modes, on the field and on parameters["file"]
+# ---------------------------------------------------------------------------
+BAD_PATHS = [
+    "../outside.glsl",
+    "shaders/../../outside.glsl",
+    "shaders/../sim.glsl",
+    "/etc/sim.glsl",
+    "C:/Users/someone/sim.glsl",
+    "C:\\Users\\someone\\sim.glsl",
+    "C:sim.glsl",
+    "\\\\server\\share\\sim.glsl",
+    "//server/share/sim.glsl",
+]
+
+
+@pytest.mark.parametrize("standalone", [True, False])
+@pytest.mark.parametrize("bad", BAD_PATHS)
+def test_unsafe_paths_are_rejected(tmp_path, bad, standalone):
+    with pytest.raises(ValueError) as ei:
+        _tox(tmp_path, [_text_dat(file=bad, sync=True, text=SHADER)], standalone=standalone)
+    msg = str(ei.value)
+    assert "'sh'" in msg and bad.replace("\\", "/") in msg.replace("\\", "/"), msg
+    assert not (tmp_path.parent / "outside.glsl").exists()
+
+
+@pytest.mark.parametrize("bad", ["../outside.glsl", "C:/abs/sim.glsl"])
+def test_unsafe_paths_rejected_on_parameters_route(tmp_path, bad):
+    with pytest.raises(ValueError, match="'sh'"):
+        _tox(tmp_path, [_text_dat(parameters={"file": bad})], standalone=False)
+
+
+# ---------------------------------------------------------------------------
+# Real files: collapse -> toeexpand -> .parm / .text read back
+# ---------------------------------------------------------------------------
+_HAS_TD_TOOLS = (resolve_td_tool("toeexpand") is not None
+                 and resolve_td_tool("toecollapse") is not None)
+
+
+def _expand(tmp_path, tox):
+    exp = tmp_path / "_expand"
+    exp.mkdir()
+    tox_copy = exp / tox.name
+    shutil.copy2(tox, tox_copy)
+    subprocess.run([str(resolve_td_tool("toeexpand")), str(tox_copy)],
+                   cwd=str(exp), capture_output=True, text=True, timeout=120)
+    dirs = list(exp.glob("*.tox.dir"))
+    assert dirs, "no .tox.dir produced by toeexpand"
+    return dirs[0]
+
+
+@pytest.mark.skipif(not _HAS_TD_TOOLS, reason="TouchDesigner tools not installed")
+@pytest.mark.parametrize("standalone", [True, False])
+def test_roundtrip_glsl_top_both_ways(tmp_path, standalone):
+    out = tmp_path / ("sa" if standalone else "proj")
+    out.mkdir()
+    b = ToxBuilder(str(out), verbose=False)
+    tox = b.build_tox({"operators": [{"name": "st", "type": "glsl", "family": "TOP",
+                                      "shader": AWKWARD}], "standalone": standalone}, "rt")
+    assert tox is not None and tox.exists(), "collapse failed"
+    expanded = _expand(tmp_path, tox)
+    pixel_parm = next(expanded.glob("**/st_pixel.parm"))
+    p = _parm(pixel_parm.parent, "st_pixel")
+    if standalone:
+        _no_file_link(p)
+        assert _text(pixel_parm.parent, "st_pixel") == AWKWARD
+    else:
+        assert p.get("file") == "0 shaders/st_pixel.glsl", p
+        assert (out / "shaders" / "st_pixel.glsl").read_bytes() == AWKWARD.encode("utf-8")

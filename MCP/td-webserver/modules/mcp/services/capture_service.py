@@ -87,6 +87,78 @@ def _scaled_size(width: int, height: int, longest: int) -> tuple:
     return max(1, round(width * longest / height)), longest
 
 
+def _parent_path(op) -> Optional[str]:
+    try:
+        parent = op.parent()
+        return parent.path if parent is not None else None
+    except Exception:
+        return None
+
+
+def _wire(src_connector, dst_op, dst_index: int, kind: str = "op") -> dict:
+    src = src_connector.owner
+    entry = {
+        'from_path': src.path,
+        'from_output': src_connector.index,
+        'to_path': dst_op.path,
+        'to_input': dst_index,
+    }
+    if kind != "op":
+        entry['kind'] = kind
+    if _parent_path(src) != _parent_path(dst_op):
+        entry['cross_comp'] = True
+    return entry
+
+
+def _wires_into(op) -> list:
+    """Every wire arriving at ``op``: its input connectors (left side) and, for a
+    COMP, its COMP input connectors (top). Older builds without connectors fall
+    back to ``op.inputs`` (output index unknown there: None)."""
+    out = []
+    connectors = getattr(op, 'inputConnectors', None)
+    if connectors is None:
+        for i, src in enumerate(getattr(op, 'inputs', None) or []):
+            if src is None:
+                continue
+            entry = {'from_path': src.path, 'from_output': None,
+                     'to_path': op.path, 'to_input': i}
+            if _parent_path(src) != _parent_path(op):
+                entry['cross_comp'] = True
+            out.append(entry)
+        return out
+    for kind, conns in (("op", connectors), ("comp", getattr(op, 'inputCOMPConnectors', None) or [])):
+        for conn in conns:
+            for src_conn in getattr(conn, 'connections', None) or []:
+                out.append(_wire(src_conn, op, conn.index, kind))
+    return out
+
+
+def _boundary_wires(comp) -> list:
+    """Wires that cross ``comp``'s own boundary: from outside into one of its
+    inputs (inside, the In operator ``via``), and from one of its outputs (inside,
+    the Out operator) to outside."""
+    out = []
+    for conn in getattr(comp, 'inputConnectors', None) or []:
+        via = getattr(conn, 'inOP', None)
+        for src_conn in getattr(conn, 'connections', None) or []:
+            entry = _wire(src_conn, comp, conn.index)
+            entry['cross_comp'] = "into"
+            entry['via'] = via.path if via is not None else None
+            out.append(entry)
+    for conn in getattr(comp, 'outputConnectors', None) or []:
+        via = getattr(conn, 'outOP', None)
+        for dst_conn in getattr(conn, 'connections', None) or []:
+            dst = dst_conn.owner
+            out.append({
+                'from_path': comp.path,
+                'from_output': conn.index,
+                'to_path': dst.path,
+                'to_input': dst_conn.index,
+                'cross_comp': "out_of",
+                'via': via.path if via is not None else None,
+            })
+    return out
+
 class CaptureService:
     """
     Service for capturing visual output from TouchDesigner operators.
@@ -331,7 +403,10 @@ class CaptureService:
         Returns:
             Result containing:
             - nodes: list of {name, path, type, family, x, y}
-            - connections: list of {from_path, to_path, to_input}
+            - connections: list of {from_path, from_output, to_path, to_input},
+              plus ``cross_comp`` (and ``via``, the In/Out operator) on a wire
+              that crosses a COMP boundary, and ``kind: "comp"`` on a wire
+              between COMP connectors (top/bottom)
             - node_count, connection_count
         """
         try:
@@ -369,18 +444,35 @@ class CaptureService:
                 }
                 nodes.append(node_info)
 
-            # Collect connections between nodes
+            # Collect every wire into each node, with the output it leaves from.
+            # A wire whose two ends have different parents is kept and flagged
+            # (cross_comp), never dropped; so are the wires into and out of this
+            # COMP itself (cross_comp "into"/"out_of", via its In/Out operator).
+            seen = set()
+
+            def add(entry):
+                key = (entry['from_path'], entry['from_output'],
+                       entry['to_path'], entry['to_input'])
+                if key not in seen:
+                    seen.add(key)
+                    connections.append(entry)
+
+            boundary = _boundary_wires(comp)
+            # The same wire seen from inside (outside op -> In op, or Out op ->
+            # outside op) is already one boundary entry.
+            via_keys = {(b['from_path'], b['from_output'], b['via']) for b in boundary
+                        if b['cross_comp'] == "into"}
+            via_keys |= {(b['via'], b['to_path'], b['to_input']) for b in boundary
+                         if b['cross_comp'] == "out_of"}
             for child in children:
-                if hasattr(child, 'inputs'):
-                    for i, input_op in enumerate(child.inputs):
-                        if input_op is not None:
-                            # Only include connections within this COMP
-                            if hasattr(input_op, 'parent') and input_op.parent() == comp:
-                                connections.append({
-                                    'from_path': input_op.path,
-                                    'to_path': child.path,
-                                    'to_input': i,
-                                })
+                for entry in _wires_into(child):
+                    if entry.get('cross_comp') is True and (
+                            (entry['from_path'], entry['from_output'], entry['to_path']) in via_keys
+                            or (entry['from_path'], entry['to_path'], entry['to_input']) in via_keys):
+                        continue
+                    add(entry)
+            for entry in boundary:
+                add(entry)
 
             log_message(
                 f"Captured network layout: {len(nodes)} nodes, {len(connections)} connections",

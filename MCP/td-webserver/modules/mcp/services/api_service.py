@@ -29,6 +29,13 @@ from utils.glsl import (
 from utils.logging import log_message
 from utils.result import error_result, success_result
 from utils.serialization import safe_serialize
+from utils.td_errors import (
+	ENGINE_BLIND_NOTE,
+	engine_message,
+	engine_status,
+	find_engine_comps,
+	split_messages,
+)
 from utils.types import LogLevel, Result
 from utils.version import get_mcp_api_version
 
@@ -111,6 +118,58 @@ def _whole_number(value) -> Optional[int]:
 	if isinstance(value, float) and value.is_integer():
 		return int(value)
 	return None
+
+
+# --- what a parameter write really left behind (read back) ----------------------
+
+def _plain(value):
+	"""A JSON-safe copy of a value read from TouchDesigner."""
+	if value is None or isinstance(value, (bool, int, float, str)):
+		return value
+	return str(value)
+
+
+def _same_value(asked, got) -> bool:
+	"""Whether a value read back is the one asked for (numbers by value, so 1 and
+	1.0 and "1" agree; anything else by its text)."""
+	def number(v):
+		if isinstance(v, (bool, int, float)):
+			return float(v)
+		if isinstance(v, str):
+			try:
+				return float(v)
+			except ValueError:
+				return None
+		return None
+
+	a, g = number(asked), number(got)
+	if a is not None and g is not None:
+		return abs(a - g) <= 1e-6 * max(1.0, abs(a))
+	return str(asked) == str(got)
+
+
+def _read_back(target, asked):
+	"""``(same, value)`` for a parameter (or node attribute) just written.
+
+	A ``{"mode": ...}`` write is checked by its mode and expression text; a plain
+	value by ``par.val``.
+	"""
+	if isinstance(asked, dict) and "mode" in asked:
+		mode = getattr(getattr(target, "mode", None), "name", None) or str(getattr(target, "mode", ""))
+		want = str(asked["mode"]).upper()
+		got = {"mode": mode.rsplit(".", 1)[-1].lower()}
+		same = got["mode"].upper() == want
+		text = {"EXPRESSION": ("expr", "expr"), "BIND": ("bindExpr", "bindExpr")}.get(want)
+		if text:
+			got[text[0]] = _plain(getattr(target, text[1], None))
+			asked_text = asked.get(text[0], asked.get("expr", ""))
+			same = same and str(got[text[0]]) == str(asked_text)
+		elif want == "CONSTANT":
+			got["val"] = _plain(getattr(target, "val", None))
+			same = same and _same_value(asked.get("val", asked.get("value")), got["val"])
+		return same, got
+	got = _plain(getattr(target, "val", target))
+	return _same_value(asked, got), got
 
 
 # --- save_td_project(mode="increment") (build-review ticket 08) -----------------
@@ -257,6 +316,65 @@ class IApiService(Protocol):
 	def get_module_help(self, module_name: str, mode: str = "summary") -> Result: ...
 	def get_node_detail(self, node_path: str) -> Result: ...
 	def get_node_errors(self, node_path: str, recurse: bool = True) -> Result: ...
+	def _write_properties(self, node, properties) -> tuple:
+		"""Write ``{name: value}`` onto a node's parameters (or plain attributes).
+
+		Returns ``(updated, failed, differs)``: the names written, ``{name, reason}``
+		for each one not written, and ``{name: value read back}`` for each written
+		one whose value now is not the one asked for (a menu label stored as its
+		token, a clamped number, ...).
+		"""
+		updated, failed, differs = [], [], {}
+		if not isinstance(properties, dict):
+			failed.append({
+				"name": "(all)",
+				"reason": "parameters must be an object of name: value, got "
+				f"{type(properties).__name__}",
+			})
+			return updated, failed, differs
+		for prop_name, prop_value in properties.items():
+			try:
+				if hasattr(node.par, prop_name):
+					par = getattr(node.par, prop_name)
+					if hasattr(par, "val"):
+						# W6.1 (B33) — _apply_property handles scalar AND
+						# dict-shape {mode, expr/val/bindExpr/bindMaster} writes.
+						self._apply_property(par, prop_value)
+						updated.append(prop_name)
+						target = par
+					else:
+						failed.append({"name": prop_name, "reason": "Not a settable parameter"})
+						continue
+				elif hasattr(node, prop_name):
+					prop = getattr(node, prop_name)
+					if isinstance(prop, (int, float, str)):
+						setattr(node, prop_name, prop_value)
+						updated.append(prop_name)
+						target = None
+					else:
+						failed.append({"name": prop_name, "reason": "Not a settable property"})
+						continue
+				else:
+					failed.append({"name": prop_name, "reason": "Property not found on node"})
+					continue
+			except Exception as e:
+				log_message(
+					f"Error updating property {prop_name}: {str(e)}", LogLevel.ERROR
+				)
+				failed.append({"name": prop_name, "reason": str(e)})
+				continue
+			try:
+				if target is None:
+					got = _plain(getattr(node, prop_name))
+					same = _same_value(prop_value, got)
+				else:
+					same, got = _read_back(target, prop_value)
+				if not same:
+					differs[prop_name] = got
+			except Exception as e:  # noqa: BLE001 - a read-back must not undo a write
+				differs[prop_name] = f"(could not read back: {e})"
+		return updated, failed, differs
+
 	def update_node(self, node_path: str, properties: dict[str, Any]) -> Result: ...
 	def exec_node_method(
 		self, node_path: str, method: str, args: list, kwargs: dict
@@ -512,9 +630,43 @@ class TouchDesignerApiService(IApiService):
 			"osVersion": td.app.osVersion,
 			"mcpApiVersion": get_mcp_api_version(),
 			"restorePoint": restore_point,
+			"project": self._project_state(),
 		}
 
 		return success_result(server_info)
+
+	def _project_state(self) -> dict:
+		"""Which project file is open, at which save number, and whether there is
+		unsaved work, as far as TouchDesigner says. ``saveVersion``/``saveBuild``
+		are the TouchDesigner version that last saved the file (not a save
+		counter); the save number is the ``.N`` in the file name. ``modified`` is
+		TouchDesigner's own flag, None where it offers none.
+		``api_dirty_since_snapshot`` is this webserver's own view (as in
+		get_mutation_status): it changed something since the last save_td_project;
+		a save by hand is not seen there. The
+		route is public, so the controller drops this block for a caller without
+		the token."""
+		proj = getattr(td, "project", None)
+
+		def read(attr):
+			try:
+				value = getattr(proj, attr)
+			except Exception:  # noqa: BLE001 - one missing attribute must not fail the call
+				return None
+			return None if callable(value) else _plain(value)
+
+		name = read("name")
+		_, number = _split_numbered(name or "")
+		return {
+			"name": name,
+			"folder": read("folder"),
+			"saveNumber": number,
+			"saveVersion": read("saveVersion"),
+			"saveBuild": read("saveBuild"),
+			"saveTime": read("saveTime"),
+			"modified": read("modified"),
+			"api_dirty_since_snapshot": bool(self._dirty_since_snapshot),
+		}
 
 	# =====================================================================
 	# D3 (W6a): explicit checkpoint + live-mutation recovery. Everything below
@@ -1181,49 +1333,38 @@ class TouchDesignerApiService(IApiService):
 			try:
 				# errors(recurse=...) returns a string with newline-separated error messages
 				error_output = node.errors(recurse=recurse)
-				if error_output:
-					# Parse the error output into structured data
-					error_lines = error_output.strip().split("\n")
-					for line in error_lines:
-						line = line.strip()
-						if line:
-							# Extract node path from error message if present
-							# Format: "Error message (node_path)"
-							if "(" in line and line.endswith(")"):
-								message_part, path_part = line.rsplit("(", 1)
-								error_node_path = path_part.rstrip(")")
-								message = message_part.strip()
-
-								# Try to get the actual node to extract more info
-								error_node = td.op(error_node_path)
-								if error_node and error_node.valid:
-									all_errors.append(
-										{
-											"nodePath": error_node.path,
-											"nodeName": error_node.name,
-											"opType": error_node.OPType,
-											"message": message,
-										}
-									)
-								else:
-									all_errors.append(
-										{
-											"nodePath": error_node_path,
-											"nodeName": "",
-											"opType": "",
-											"message": message,
-										}
-									)
-							else:
-								# Simple error message without node path
-								all_errors.append(
-									{
-										"nodePath": node.path,
-										"nodeName": node.name,
-										"opType": node.OPType,
-										"message": line,
-									}
-								)
+				# One entry per error, its lines kept together: an expression error
+				# spans several lines and only the last ends with "(node_path)".
+				for message, error_node_path in split_messages(error_output or ""):
+					if error_node_path is None:
+						all_errors.append(
+							{
+								"nodePath": node.path,
+								"nodeName": node.name,
+								"opType": node.OPType,
+								"message": message,
+							}
+						)
+						continue
+					error_node = td.op(error_node_path)
+					if error_node and error_node.valid:
+						all_errors.append(
+							{
+								"nodePath": error_node.path,
+								"nodeName": error_node.name,
+								"opType": error_node.OPType,
+								"message": message,
+							}
+						)
+					else:
+						all_errors.append(
+							{
+								"nodePath": error_node_path,
+								"nodeName": "",
+								"opType": "",
+								"message": message,
+							}
+						)
 			except Exception as e:
 				log_message(
 					f"Error getting errors from node {node_path}: {str(e)}",
@@ -1248,26 +1389,18 @@ class TouchDesignerApiService(IApiService):
 					f"Error getting warnings from node {node_path}: {str(e)}",
 					LogLevel.WARNING,
 				)
-		for raw_line in (warning_output.strip().split("\n") if warning_output else []):
-			line = raw_line.strip()
-			if not line:
-				continue
+		for message, candidate in split_messages(warning_output):
 			w_path, w_name, w_type = node.path, node.name, node.OPType
 			op_is_glsl = is_glsl_family(node)
-			message = line
-			if "(" in line and line.endswith(")"):
-				msg_part, path_part = line.rsplit("(", 1)
-				candidate = path_part.rstrip(")").strip()
-				if candidate.startswith("/"):
-					warn_node = td.op(candidate)
-					if warn_node is not None and warn_node.valid:
-						w_path, w_name, w_type = (
-							warn_node.path,
-							warn_node.name,
-							warn_node.OPType,
-						)
-						op_is_glsl = is_glsl_family(warn_node)
-						message = msg_part.strip()
+			if candidate is not None:
+				warn_node = td.op(candidate)
+				if warn_node is not None and warn_node.valid:
+					w_path, w_name, w_type = (
+						warn_node.path,
+						warn_node.name,
+						warn_node.OPType,
+					)
+					op_is_glsl = is_glsl_family(warn_node)
 			promote = is_glsl_specific_compile_message(message) or (
 				op_is_glsl and is_compile_failure_message(message)
 			)
@@ -1293,22 +1426,46 @@ class TouchDesignerApiService(IApiService):
 					}
 				)
 
-		# Promoted compile failures are errors and listed first.
-		errors_out = compile_failures + all_errors
-		return success_result(
-			{
-				"nodePath": node.path,
-				"nodeName": node.name,
-				"opType": node.OPType,
-				"errorCount": len(errors_out),
-				"hasErrors": bool(errors_out),
-				"errors": errors_out,
-				"warningCount": len(warnings_list),
-				"hasWarnings": bool(warnings_list),
-				"warnings": warnings_list,
-				"glslCompileFailureCount": len(compile_failures),
-			}
+		# Engine COMPs: the loaded component runs in another process, so its
+		# operators' errors are not in errors()/warnings(). What TouchDesigner
+		# offers here is the docked Info CHOP's error channels.
+		engine_errors: list[dict[str, Any]] = []
+		engine_paths: list[str] = []
+		engines = find_engine_comps(node, td) if recurse else (
+			[node] if str(getattr(node, "OPType", "")) == "engineCOMP" else []
 		)
+		for eng in engines:
+			status = engine_status(eng)
+			engine_paths.append(status["path"])
+			if status["raised"]:
+				engine_errors.append(
+					{
+						"nodePath": status["path"],
+						"nodeName": str(getattr(eng, "name", "")),
+						"opType": "engineCOMP",
+						"message": engine_message(status),
+						"severity": "error",
+					}
+				)
+
+		# Promoted compile failures are errors and listed first.
+		errors_out = compile_failures + engine_errors + all_errors
+		data = {
+			"nodePath": node.path,
+			"nodeName": node.name,
+			"opType": node.OPType,
+			"errorCount": len(errors_out),
+			"hasErrors": bool(errors_out),
+			"errors": errors_out,
+			"warningCount": len(warnings_list),
+			"hasWarnings": bool(warnings_list),
+			"warnings": warnings_list,
+			"glslCompileFailureCount": len(compile_failures),
+		}
+		if engine_paths:
+			data["engineComps"] = engine_paths
+			data["engineNote"] = ENGINE_BLIND_NOTE
+		return success_result(data)
 
 	def get_nodes(
 		self,
@@ -1416,23 +1573,11 @@ class TouchDesignerApiService(IApiService):
 				f"Failed to create node of type {node_type} under {parent_path}"
 			)
 
-		if parameters and isinstance(parameters, dict):
-			for prop_name, prop_value in parameters.items():
-				try:
-					if hasattr(new_node.par, prop_name):
-						par = getattr(new_node.par, prop_name)
-						if hasattr(par, "val"):
-							# W6.1 (B33) — accept dict-shape values for mode-aware writes.
-							self._apply_property(par, prop_value)
-					elif hasattr(new_node, prop_name):
-						prop = getattr(new_node, prop_name)
-						if isinstance(prop, (int, float, str)):
-							setattr(new_node, prop_name, prop_value)
-				except Exception as e:
-					log_message(
-						f"Error setting parameter {prop_name} on new node: {str(e)}",
-						LogLevel.WARNING,
-					)
+		param_report = None
+		if parameters is not None:
+			# Every name not set is reported with its reason, never only logged.
+			set_names, failed, differs = self._write_properties(new_node, parameters)
+			param_report = {"set": set_names, "failed": failed, "readBackDiffers": differs}
 
 		if coords:
 			place(
@@ -1456,6 +1601,8 @@ class TouchDesignerApiService(IApiService):
 			"nodeY": new_node.nodeY,
 			"placed": bool(coords),
 		}
+		if param_report is not None:
+			result["parameters"] = param_report
 		sidecars = _glsl_sidecar_summary(new_node)
 		if sidecars is not None:
 			result["glsl_sidecars"] = sidecars
@@ -1859,52 +2006,19 @@ class TouchDesignerApiService(IApiService):
 		if node is None or not node.valid:
 			return error_result(f"Node not found at path: {node_path}")
 
-		updated_properties = []
-		failed_properties = []
-
-		for prop_name, prop_value in properties.items():
-			try:
-				if hasattr(node.par, prop_name):
-					par = getattr(node.par, prop_name)
-					if hasattr(par, "val"):
-						# W6.1 (B33) — _apply_property handles scalar AND
-						# dict-shape {mode, expr/val/bindExpr/bindMaster} writes.
-						self._apply_property(par, prop_value)
-						updated_properties.append(prop_name)
-					else:
-						failed_properties.append(
-							{
-								"name": prop_name,
-								"reason": "Not a settable parameter",
-							}
-						)
-				elif hasattr(node, prop_name):
-					prop = getattr(node, prop_name)
-					if isinstance(prop, (int, float, str)):
-						setattr(node, prop_name, prop_value)
-						updated_properties.append(prop_name)
-					else:
-						failed_properties.append(
-							{
-								"name": prop_name,
-								"reason": "Not a settable property",
-							}
-						)
-				else:
-					failed_properties.append(
-						{"name": prop_name, "reason": "Property not found on node"}
-					)
-			except Exception as e:
-				log_message(
-					f"Error updating property {prop_name}: {str(e)}", LogLevel.ERROR
-				)
-				failed_properties.append({"name": prop_name, "reason": str(e)})
+		updated_properties, failed_properties, differs = self._write_properties(
+			node, properties
+		)
 
 		result = {
 			"path": node_path,
 			"updated": updated_properties,
 			"failed": failed_properties,
 			"message": f"Updated {len(updated_properties)} properties",
+			# Read back after writing: how many were checked, and the value
+			# TouchDesigner holds for each one that is not what was asked.
+			"readBackChecked": len(updated_properties),
+			"readBackDiffers": differs,
 		}
 
 		if updated_properties:
@@ -1926,7 +2040,13 @@ class TouchDesignerApiService(IApiService):
 				LogLevel.WARNING,
 			)
 			if failed_properties:
-				return error_result("Failed to update any properties")
+				reasons = "; ".join(
+					f"{f.get('name')}: {f.get('reason')}" for f in failed_properties
+				)
+				return error_result(
+					f"Failed to update any properties ({reasons})",
+					{"failed": failed_properties},
+				)
 			else:
 				return error_result("No matching properties to update")
 

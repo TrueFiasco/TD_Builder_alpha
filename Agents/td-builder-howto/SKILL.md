@@ -256,7 +256,7 @@ Always prefer `td-builder` / `td-builder-live` namespace tools over generic ones
 
 | Job | Use | Don't use |
 |---|---|---|
-| Health check | `get_server_info` | Anything else — this is the only reliable ping |
+| Health check | `get_server_info` (offline server); `get_td_info` on the live server (also: the open project file, its save number, unsaved changes) | Anything else |
 | Create one op | `create_td_node` with `nodeX`/`nodeY` | `execute_python_script` for a single `op('/path').create(...)` |
 | Build or rebuild a network live, step by step | A build script kept as a `.py` file in the project folder, written so a second run changes nothing it already made, run with `execute_python_script` (`exec(open(path, encoding='utf-8').read())`; without the encoding Windows garbles non-ASCII text) | Pasting the same long script into each call |
 | Save work | `save_td_project(mode="increment")` | `project.save()` in a script |
@@ -402,7 +402,7 @@ agent-spawning tools.
 ## At session start
 
 Before your first substantive tool call:
-1. `get_server_info` to confirm TD is reachable.
+1. `get_td_info` to confirm TD is reachable (the live server has no `get_server_info`).
 2. Note the current project file and frame (so a crash + reload is recoverable).
 3. If the user hasn't said which project / network they're working on, ask.
 

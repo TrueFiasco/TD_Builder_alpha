@@ -300,7 +300,7 @@ transcript (always countable, even on a truncated stream).
 
 Every result and baseline embeds an identity block. The **hard (refuse) tier**
 is `AGENT_IDENTITY_FIELDS`:
-`{scenario_set_version, model_id, cli_version, server_version, kb_manifest_version,
+`{scenario_set_version, model_id, cli_version, kb_manifest_version,
 kb_sha, tool_inventory_hash, live_tool_inventory_hash, guidance_hash, user_store}`.
 `--compare` **refuses** on any hard-tier mismatch (`--allow-identity-drift`
 overrides, marking the report NON-COMPARABLE) — except that a REPLAY-lane sweep
@@ -325,7 +325,10 @@ hermeticity-pin regression) refuses `--compare` instead of silently measuring
 KB ∪ user-store under a KB-only identity.
 
 The **soft (warn) tier** is `AGENT_IDENTITY_WARN_FIELDS`:
-`{engine_code_hash}` — a newline-normalized hash of the `*.py` files under
+`{engine_code_hash, server_version}`. `server_version` moved here at the 0.2.1
+bump: it labels the code under test, it is not part of the yardstick, and in
+the refuse tier every release bump switched the nightly replay comparison off
+until someone refreshed the baseline by hand. `engine_code_hash` is a newline-normalized hash of the `*.py` files under
 `MCP/engine` **and** `MCP/server_core/meta_agentic/execution` (where
 `ToeBuilderBridge`, the module that really builds, lives — issue 18, owner
 ruling PR7), each recorded by its repo-relative path, so a file moving between
@@ -364,16 +367,32 @@ the shipped product stays key-free. Lane M **never runs on fork PRs or hosted CI
 
 ## CI placement & promotion path
 
-Lane R joins **`kb-full.yml`** as a follow-on step (the same cached-KB windows
-runner the retrieval eval already uses), **advisory at bring-up**
-(`continue-on-error: true`) exactly as every kb-full lane started. It runs the
-blessed traces in-process and scores with the same validator.
+Lane R is a follow-on step of **`kb-full.yml`** (the same cached-KB windows
+runner the retrieval eval already uses). It runs the blessed traces in-process
+and scores with the same validator.
 
-**Promotion to blocking** (a one-line flip once proven): after Lane R is green on
-hosted runners on two consecutive `kb-full` runs, remove `continue-on-error: true`
-from the "Agent-eval Lane R" step. It is safe to make pre-merge-blocking because it
-is deterministic and key-free; when Wave-1's KB-restore lane is on the fast `ci.yml`
+**Blocking since 2026-12** (`continue-on-error` removed). The advisory step
+never got as far as a comparison on a hosted runner: it died building the s10
+fixture with the missing `toecollapse` and still showed green, every night.
+Now, on a machine without TouchDesigner's file tools, every scenario that
+builds or expands a `.toe`/`.tox` (its trace calls `td_build_project` or
+`expand_toe_file`, or it stages a generated `.tox` fixture) is **SKIPPED by
+name**, with the reason, in the summary; whether it skips is decided by
+`paths.resolve_td_tool`, never by catching an error, so a broken build on a
+machine with TouchDesigner still fails. On the hosted runner that leaves s09,
+s14, s18 and s19–s21 compared. Exit codes, each turned into a red step with an
+annotation by the workflow: `1` a scenario regressed against the baseline
+(baseline pass rate 1.0, now FAIL) or a gate scenario failed, `2` a scenario
+errored, `3` comparison refused (hard-tier identity drift); a crash is any
+other code. The full set (builds included) is compared only on a machine with
+TouchDesigner installed. When Wave-1's KB-restore lane is on the fast `ci.yml`
 path (it currently lives in `kb-full`), Lane R can move there to gate every PR.
+
+**Merges that change the code** move `engine_code_hash` (and, at a release,
+`server_version`): both only warn, so the nightly keeps comparing and a FAIL is
+read as a regression in that code. The comparison still refuses when the
+yardstick moves (KB, scenario set, tool names, user store) — that needs a
+re-bless or an identity refresh with a `_provenance` note, never a silent one.
 Lane M stays out of CI **by design** (D-F: scheduled runs live on the maintainer
 machine — nightly gate-set k=1+escalation, weekly full k=3).
 
@@ -396,6 +415,12 @@ juxtaposes it with what the component **actually is** (from the same run's
 eyeballing against [`review/RUBRIC.md`](review/RUBRIC.md) (Specificity /
 Correctness / Searchability, 0–2 each). Both files are committed, so a capture
 wave's authored text lands in the PR diff where it can actually be reviewed.
+A re-render keeps what you typed: each entry's score line and any notes below
+it (each entry carries an `<!-- entry: <key> -->` marker to find it again).
+Parameter rows follow the component's own parameter order. If the `.md` holds
+text the render cannot place — an entry that left the JSONL, or a line typed
+inside the generated part — it refuses, lists the lines and leaves the file
+unchanged.
 
 It is an **explicit command, never a sweep side-effect**: Lane R re-plays the
 same authored text (no new signal), and a sweep that wrote into the repo tree

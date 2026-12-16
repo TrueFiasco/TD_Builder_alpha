@@ -141,24 +141,57 @@ jobs:
       # and scores the built artifacts with the same 7-stage validator the
       # product uses. This is the REPLAY-gate only — NOT the agent-gate (Lane M,
       # model-in-the-loop) which stays on the maintainer machine (D-F) and never
-      # runs in hosted CI. --compare diffs the sweep against the committed
-      # baseline; an identity-drift refusal (exit 3) is advisory here like any
-      # other failure. continue-on-error: this lane is ADVISORY at bring-up
-      # (matching how every kb-full lane starts); promotion to blocking is a
-      # documented one-line flip once it is green on hosted runners twice — see
-      # eval/agent_eval/README.md "CI placement & promotion path".
-      # !cancelled(): an earlier red step must never silently suppress this
-      # gate again (the scorer step's toecollapse failure skipped Lane R on
-      # every nightly 2026-07-05..16 — the replay gate never ran on schedule).
-      # Deliberately not always(): a user cancel should still cancel.
-      - name: Agent-eval Lane R (replay-gate; advisory at bring-up)
+      # runs in hosted CI.
+      # A hosted runner has no TouchDesigner, so no toecollapse/toeexpand: every
+      # scenario that builds or expands a .toe/.tox is SKIPPED by name (decided
+      # by looking the tool up, never by catching an error) and the rest are
+      # replayed and compared against the committed baseline. Exit codes:
+      # 0 compared clean, 1 regression (or a gate scenario failed), 2 a scenario
+      # errored, 3 comparison refused (identity drift); 1 without the compare
+      # summary line, or anything else, = crash.
+      # Every non-zero code turns this step and the job RED with an annotation.
+      # No continue-on-error (removed 2026-12): with it, the step died at a
+      # fixture build on every nightly since bring-up and still showed green,
+      # so nothing was compared for months. This is the last test step and the
+      # upload below is if: always(), so a red Lane R never stops the rest of
+      # the nightly; and !cancelled() lets it run after an earlier red step
+      # (the scorer step's toecollapse failure once skipped it on every
+      # nightly 2026-07-05..16). Deliberately not always(): a cancel cancels.
+      - name: Agent-eval Lane R (replay-gate)
         if: ${{ !cancelled() }}
-        continue-on-error: true
         shell: bash
         run: |
+          set +e
           python eval/agent_eval/run_agent_eval.py --lane replay --no-stage \
             --run-id "ci-${GITHUB_RUN_ID}" \
-            --compare eval/agent_eval/baseline.json | tee -a "$GITHUB_STEP_SUMMARY"
+            --compare eval/agent_eval/baseline.json \
+            > lane_r.out 2> >(tee lane_r.err >&2)
+          rc=$?
+          wait
+          cat lane_r.out
+          # Python also exits 1 on an uncaught exception: a red result is only
+          # a regression if the sweep got as far as printing its comparison.
+          kind=$rc
+          if [ "$rc" = 1 ] && ! grep -q '^compared [0-9]*, skipped' lane_r.out; then kind=crash; fi
+          case $kind in
+            0) verdict="compared, no regressions" ;;
+            1) verdict="RED: a scenario regressed vs the baseline, or a gate scenario failed"
+               echo "::error title=Lane R regression::$verdict - see the DELTA table in the step summary" ;;
+            2) verdict="ERROR: a scenario could not be scored (harness fault)"
+               echo "::error title=Lane R error::$verdict - see lane_r.err in the kb-full-run artifact" ;;
+            3) verdict="REFUSED: the baseline identity no longer matches, nothing was compared"
+               echo "::error title=Lane R refused::$verdict - refresh or re-capture the baseline (eval/agent_eval/README.md)" ;;
+            *) verdict="CRASHED with exit code $rc before finishing"
+               echo "::error title=Lane R crashed::$verdict - see the step log" ;;
+          esac
+          {
+            echo "### Agent-eval Lane R (replay-gate): $verdict"
+            echo '```'
+            cat lane_r.out
+            grep -E '^\[compare\]|^    [a-z_]+: prior=' lane_r.err
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
 
       - name: Upload eval artifacts
         if: always()
@@ -170,5 +203,7 @@ jobs:
             ${{ runner.temp }}/candidate.json
             acceptance.log
             retrieval_user.log
+            lane_r.out
+            lane_r.err
             eval/agent_eval/runs/ci-${{ github.run_id }}/report.json
             eval/agent_eval/runs/ci-${{ github.run_id }}/verdicts.json

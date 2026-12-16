@@ -187,6 +187,49 @@ def resolve_requires(requires: list) -> tuple[dict, str | None]:
     return tvars, None
 
 
+# TouchDesigner's command-line file tools, by the replayed tool call that needs
+# them: a build collapses its .dir into a .toe/.tox with toecollapse, and
+# expand_toe_file runs toeexpand. They ship with TouchDesigner, so a hosted
+# runner has neither.
+TD_FILE_TOOL_FOR_CALL = {"td_build_project": "toecollapse",
+                         "expand_toe_file": "toeexpand"}
+
+
+def _resolve_td_tool(name: str):
+    """paths.resolve_td_tool, behind a seam the tests can patch."""
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from paths import resolve_td_tool
+    return resolve_td_tool(name)
+
+
+def td_file_tools_skip(scenario: dict, lane: str) -> str | None:
+    """SKIP reason when this scenario needs a TouchDesigner file tool that is
+    not installed, else None.
+
+    Decided ONLY by looking the tool up (paths.resolve_td_tool), before
+    anything runs; never by catching an error. On a machine that has the tools
+    a broken build therefore still runs and FAILs (or ERRORs) as before."""
+    needed: set[str] = set()
+    for n in scenario.get("fixtures") or []:
+        if fixture_source(n) is None and n.endswith((".tox", ".toe")):
+            needed.add("toecollapse")          # make_fixtures builds it
+    trace = TRACES_DIR / f"{scenario['id']}.jsonl"
+    if lane == "replay" and trace.exists():
+        for ln in trace.read_text(encoding="utf-8").splitlines():
+            if not ln.strip():
+                continue
+            tool = TD_FILE_TOOL_FOR_CALL.get(json.loads(ln).get("tool"))
+            if tool:
+                needed.add(tool)
+    missing = sorted(t for t in needed if _resolve_td_tool(t) is None)
+    if not missing:
+        return None
+    return (f"needs TouchDesigner's {' and '.join(missing)} to build or expand "
+            f"a .toe/.tox, not installed here; install TouchDesigner or set "
+            f"TD_BIN_DIR to run it")
+
+
 def fixture_source(name: str) -> Path | None:
     """Where fixture `name` lives, or None if it must be generated. COMMITTED
     fixtures (fixtures/<name>, e.g. knotgen.tox.dir) win over generated ones —
@@ -577,6 +620,8 @@ def run_sweep(args, cfg, scenarios, lane, model_id, identity) -> dict:
     for sc in scenarios:
         sid = sc["id"]
         tvars, skip_reason = resolve_requires(sc.get("requires"))
+        if not skip_reason:
+            skip_reason = td_file_tools_skip(sc, lane)
         # Replay lane: a scenario with no blessed trace is a SKIP (precondition
         # absent), never an ERROR — the replay-gate only covers what's blessed.
         if lane == "replay" and not skip_reason \
@@ -704,6 +749,12 @@ def write_outputs(args, cfg, sweep: dict, scenarios: list) -> int:
         print(f"  {combined[sid]:5s} {sid:22s} ({gate}){fps}")
     print(f"  spend: ${sweep['spent_usd']:.2f}"
           + (f"  ABORTED: {sweep['aborted']}" if sweep["aborted"] else ""))
+    skipped = {sid: next((t.error for t in results[sid] if t.error), "")
+               for sid, v in combined.items() if v == "SKIP"}
+    if skipped:
+        print(f"  SKIPPED {len(skipped)} of {len(combined)} (not run, not compared):")
+        for sid, why in sorted(skipped.items()):
+            print(f"    {sid}: {why}")
     print("=" * 64)
     if sweep["lane"] == "replay":
         print("NOTE: this is the REPLAY-GATE (harness integrity under blessed "
@@ -951,24 +1002,37 @@ def compare_against(args, sweep: dict) -> int:
         identity_mod.AGENT_IDENTITY_WARN_FIELDS)
     for f, old, cur in warn_mism:
         print(f"[compare] WARNING (soft identity) {f}: prior={old!r} "
-              f"current={cur!r} — engine code drifted since baseline; deltas "
-              f"may reflect code changes, not regressions. Proceeding.")
+              f"current={cur!r} — the code under test changed since the "
+              f"baseline; a FAIL below is a regression in that code. "
+              f"Proceeding.")
     if warn_unknown:
         print(f"[compare] WARNING: prior baseline has no soft identity for "
               f"{warn_unknown} — unknown, proceeding (stamped at next capture).")
 
     combined = {sid: combine_verdict(t) for sid, t in sweep["results"].items()}
     print(f"\nDELTA vs {args.compare}:")
+    regressions, compared, skipped = [], 0, 0
     for sid in sorted(combined):
         pr = (prior.get("scenarios") or {}).get(sid, {}).get("pass_rate")
         cur = combined[sid]
         marker = ""
+        if cur == "SKIP":
+            skipped += 1
+            marker = "  (skipped: not compared)"
+        elif cur in ("PASS", "FAIL"):
+            compared += 1
         if pr == 1.0 and cur == "FAIL":
             marker = "  <-- REGRESSION vs 5/5 baseline"
+            regressions.append(sid)
         elif pr not in (None, 1.0) and cur == "PASS":
             marker = "  (improved vs baseline)"
         print(f"  {sid:22s} baseline_pass_rate={pr}  now={cur}{marker}")
-    return 0
+    print(f"\ncompared {compared}, skipped {skipped}, "
+          f"regressions {len(regressions)}"
+          + (f": {', '.join(regressions)}" if regressions else ""))
+    # A regression is a red result, not a footnote: exit 1 (main keeps the
+    # worst of this and the sweep's own code: 3 refused > 2 error > 1 red).
+    return 1 if regressions else 0
 
 
 def bless(args, cfg):
@@ -1090,8 +1154,7 @@ def main():
     if args.capture_baseline:
         capture_baseline(args, cfg, sweep, scenarios)
     if args.compare:
-        rc2 = compare_against(args, sweep)
-        rc = rc2 if rc2 else rc
+        rc = max(rc, compare_against(args, sweep))
     return rc
 
 

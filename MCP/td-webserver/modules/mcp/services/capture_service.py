@@ -884,35 +884,30 @@ class CaptureService:
         except Exception:
             return 0
 
+    @staticmethod
+    def _read_bounds(geo_op) -> Optional[dict]:
+        """The geometry's ``bounds()``, the method SOPs and POPs share; None when it
+        cannot be read. Never ``computeBounds()``: on a POP it answers all zeros
+        (measured in 2025.33070), and on a SOP it is deprecated."""
+        try:
+            b = geo_op.bounds()
+            return {k: [getattr(b, k).x, getattr(b, k).y, getattr(b, k).z]
+                    for k in ('min', 'max', 'center', 'size')}
+        except Exception:
+            return None
+
     def _capture_pop_info(self, pop_op) -> Result:
         """POP geometry info sidecar (clone of ``_capture_sop_info``).
 
         Report L9 — a POP capture should carry numPoints + bounds so the caller can
         verify a point cloud without a second ``poptoCHOP`` round-trip. Live-confirmed
-        2026-07-14: ``numPoints`` is a method on POPs and ``pointBoundingBox`` does
-        not exist. Measured in 2025.33070: ``bounds()`` is right (also in the same
-        call as a parameter change), while ``computeBounds()`` returns all zeros on
-        a POP, always, so it is never read here. Every read stays guarded: a
-        missing ``bounds`` omits the field, never fails the sidecar.
+        2026-07-14: ``numPoints`` is a method on POPs. Every read stays guarded: what
+        cannot be read omits the field, never fails the sidecar.
         """
         try:
             num_points = self._read_count(pop_op, 'numPoints')
 
-            bounds = None
-            bbox = getattr(pop_op, 'bounds', None)
-            if bbox is not None:
-                try:
-                    if callable(bbox):
-                        bbox = bbox()
-                    if bbox is not None:
-                        bounds = {
-                            'min': [bbox.min.x, bbox.min.y, bbox.min.z],
-                            'max': [bbox.max.x, bbox.max.y, bbox.max.z],
-                            'center': [bbox.center.x, bbox.center.y, bbox.center.z],
-                            'size': [bbox.size.x, bbox.size.y, bbox.size.z],
-                        }
-                except Exception:
-                    bounds = None
+            bounds = self._read_bounds(pop_op)
 
             return {
                 'success': True,
@@ -958,18 +953,7 @@ class CaptureService:
             num_prims = self._read_count(sop_op, 'numPrims')
             num_vertices = self._read_count(sop_op, 'numVertices')
 
-            bounds = None
-            if hasattr(sop_op, 'pointBoundingBox'):
-                try:
-                    bbox = sop_op.pointBoundingBox
-                    bounds = {
-                        'min': [bbox.min.x, bbox.min.y, bbox.min.z],
-                        'max': [bbox.max.x, bbox.max.y, bbox.max.z],
-                        'center': [bbox.center.x, bbox.center.y, bbox.center.z],
-                        'size': [bbox.size.x, bbox.size.y, bbox.size.z]
-                    }
-                except:
-                    pass
+            bounds = self._read_bounds(sop_op)
 
             return {
                 'success': True,

@@ -526,7 +526,7 @@ class FakeSop:
         self.numPoints = 8
         self.numPrims = 6
         self.numVertices = 24
-        self.pointBoundingBox = _BBox()
+        self.bounds = _BBox      # a method, as in TouchDesigner; no pointBoundingBox there
         self.nodeX = 0
         self.nodeY = 0
         self._parent = parent
@@ -558,6 +558,7 @@ def test_sop_routes_two_phase_with_info_sidecar(monkeypatch):
     assert d["family"] == "SOP"
     assert d["num_points"] == 8
     assert d["num_prims"] == 6
+    assert d["bounds"]["max"] == [_BBox().max.x, _BBox().max.y, _BBox().max.z]
     assert d["num_vertices"] == 24
     assert d["bounds"]["size"] == [2, 2, 2]
 

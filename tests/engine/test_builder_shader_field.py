@@ -37,7 +37,9 @@ TOP_SHADER = TOP_MARKER + "\nout vec4 fragColor;\nvoid main() { fragColor = vec4
 def _build(tmp_path, design, name):
     # build_tox returns the .tox path (or None if toecollapse is unavailable); either
     # way the .tox.dir/ and sibling shaders/ are already on disk for inspection.
-    ToxBuilder(str(tmp_path), verbose=False).build_tox(design, name)
+    # standalone: False -- these tests read the linked shader files on disk; a
+    # standalone .tox embeds the text instead (tests/engine/test_builder_file_sync.py).
+    ToxBuilder(str(tmp_path), verbose=False).build_tox(dict(design, standalone=False), name)
     return tmp_path
 
 

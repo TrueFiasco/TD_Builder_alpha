@@ -824,6 +824,54 @@ def _is_expression(value: str, *param_names: str) -> bool:
     return bool(_EXPR_TOKEN_RE.search(value))
 
 
+# Ticket 17 -- where shader/script text goes (owner ruling). A STANDALONE component
+# (.tox, the default for mode="tox") is self-contained: the text lives inside the DAT
+# (its .text/.table in the archive) and nothing is linked on disk. A PROJECT build
+# (.toe, or a .tox with "standalone": false) links each file RELATIVELY with syncfile +
+# loadonstart; TD resolves a relative `file` against the folder of the OPEN project.
+# Never an absolute path from either.
+_DAT_FILE_LINK_PARAMS = ("file", "syncfile", "loadonstart")
+_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def _truthy(value) -> bool:
+    """A design toggle as a bool: True/1/'on'/'true'/'1' -> True."""
+    if isinstance(value, str):
+        return value.strip().lower() in ("on", "true", "1", "yes")
+    return bool(value)
+
+
+def _checked_relative_file(op_name: str, path, output_dir: Path) -> str:
+    """The design's DAT `file` path, backslashes normalised to '/', or a ValueError that
+    names the operator and the path. Refused: absolute (incl. //server and \\\\server
+    UNC), a drive letter, any '..' segment, anything that lands outside the output
+    folder. Refused, never clamped: a silently rewritten path links the wrong file."""
+    raw = str(path)
+    rel = raw.replace("\\", "/")
+    why = None
+    if rel.startswith("/"):
+        why = "it is absolute"
+    elif _DRIVE_RE.match(rel):
+        why = "it names a drive"
+    elif ".." in rel.split("/"):
+        why = "it contains '..'"
+    else:
+        root = Path(output_dir).resolve()
+        target = (root / rel).resolve()
+        if target == root or root not in target.parents:
+            why = "it lands outside the output folder"
+    if why:
+        raise ValueError(
+            f"operator '{op_name}': file path '{raw}' refused ({why}). Give a path "
+            f"relative to the output folder with forward slashes, e.g. 'shaders/{op_name}.glsl'.")
+    return rel
+
+
+def _table_text(rows) -> str:
+    """Table rows (list of lists) as the tab-separated text a Table DAT file holds."""
+    return "".join("\t".join(str(c) for c in row) + "\n" for row in rows)
+
+
 class ToeBuilderBridge:
     """Bridge between TD Designer JSON and TOE file generation."""
 
@@ -850,6 +898,10 @@ class ToeBuilderBridge:
         self._written_wires = set()
         self.wires_written = 0         # wire rows written (.n inputs lines + compinputs rows)
         self._wires_normalized = False # set once _prepass_design_comps rebuilt self.connections
+        # Ticket 17: standalone = embed DAT text, link nothing; else link files relatively.
+        # Each build entry point sets it from the design (.tox default True, .toe False).
+        self.standalone = False
+        self._linked_files = []        # relative paths a project build links (warning text)
 
     def log(self, msg: str):
         if self.verbose:
@@ -887,6 +939,10 @@ class ToeBuilderBridge:
         # Extract design data
         network = design.get("network_design", design)
         project_name = project_name or network.get("project", "untitled")
+        # Ticket 17: a .toe is a project -> DAT files linked relatively unless the
+        # design asks for "standalone": true (text embedded, nothing linked).
+        self.standalone = _truthy(network.get("standalone", False))
+        self._linked_files = []
 
         # Setup directories
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -1425,6 +1481,11 @@ end
             if name in self.palette_io_map:
                 self.palette_io_map[name]["path"] = f"{container_path}/{name}"
 
+        # Ticket 17: a DAT's `file` (op field or parameters["file"]) is checked and taken
+        # out of the normal param flow; it is either linked relatively (project) or its
+        # text embedded (standalone) below.
+        file_link = self._take_file_link(op, params, name) if td_type.startswith("DAT:") else None
+
         # Warn if conversion operator is missing required source parameter
         if td_type in CONVERSION_OP_REQUIRED_PARAMS:
             req_info = CONVERSION_OP_REQUIRED_PARAMS[td_type]
@@ -1602,6 +1663,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         for hp, child in docked_wiring.items():
             parm_lines.append(_parm_line(hp, 0, child))
 
+        # Ticket 17: the DAT's file text, and in a project build its relative link.
+        script = op.get("script", "") or op.get("text", "") or op.get("textContent", "") or op.get("content", "") or ""
+        if file_link:
+            script = self._apply_file_link(op, name, file_link, script, parm_lines)
+
         # external-tox reference lines (raw, see the external_tox block above).
         parm_lines.extend(external_raw_lines)
 
@@ -1618,9 +1684,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             self._write_palette_network_file(name, container_path)
 
         # Write .text file for DATs with script/text content
-        # Accept multiple field names: script, text, textContent, content
-        script = op.get("script", "") or op.get("text", "") or op.get("textContent", "") or op.get("content", "") or ""
-        if script and "DAT" in td_type:
+        # Accept multiple field names: script, text, textContent, content (read above)
+        if script and isinstance(script, str) and "DAT" in td_type:
             # Table DAT uses binary .table file format
             if "table" in td_type.lower():
                 # Parse TSV text into rows
@@ -1648,6 +1713,65 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             if custom_pars:
                 self._write_custom_parameters(full_path, custom_pars)
                 self.log(f"    Created {len(custom_pars)} custom parameters on {name}")
+
+    def _take_file_link(self, op: dict, params: dict, name: str):
+        """Ticket 17: pull a DAT's file link out of the design -- the op fields
+        `file` + `sync`, or the parameters route `file`/`syncfile`/`loadonstart` --
+        and check the path. Returns {"path", "sync"} or None. The link params are
+        removed from `params` (a local copy) so _param_lines never emits them; the
+        caller writes them itself (project) or drops them (standalone)."""
+        taken = {}
+        for key in list(params):
+            if str(key).lower() in _DAT_FILE_LINK_PARAMS:
+                taken[str(key).lower()] = params.pop(key)
+        path = op.get("file") or taken.get("file")
+        if not path or not isinstance(path, str):
+            params.update(taken)  # nothing to link (or an expression form): unchanged
+            return None
+        rel = _checked_relative_file(name, path, self.output_dir)
+        sync = _truthy(op.get("sync")) or _truthy(taken.get("syncfile", False))
+        return {"path": rel, "sync": sync}
+
+    def _apply_file_link(self, op: dict, name: str, link: dict, script, parm_lines: list):
+        """Ticket 17: carry out a DAT's file link. Returns the text to embed in the DAT.
+
+        Project build: write `file` (+ `syncfile on`/`loadonstart on` when synced) into
+        the .parm and the file under the output folder -- the design's text when it has
+        some, else an existing file is kept untouched, else an empty file is created.
+        Standalone build: nothing is linked or written; the design's text (or, failing
+        that, the existing file's) is embedded in the DAT, and build_warnings says so."""
+        rel = link["path"]
+        fpath = self.output_dir / rel
+        rows = op.get("content") or op.get("rows") or op.get("data") or op.get("tableData")
+        if isinstance(script, str) and script:
+            text = script
+        elif isinstance(rows, list) and rows:
+            text = _table_text(rows)
+        else:
+            text = None
+        if self.standalone:
+            if text is None and fpath.is_file():
+                # bytes -> str with no newline translation: CRLF/tabs survive as-is
+                script = fpath.read_bytes().decode("utf-8")
+            w = (f"'{name}': text embedded in the component (standalone build); file "
+                 f"'{rel}' is not linked. Pass \"standalone\": false to link it "
+                 f"relatively for a project.")
+            self.build_warnings.append(w)
+            self.log(f"    {w}")
+            return script
+        parm_lines.append(_parm_line("file", 0, rel))
+        if link["sync"]:
+            parm_lines.append(_parm_line("syncfile", 0, "on"))
+            parm_lines.append(_parm_line("loadonstart", 0, "on"))
+        fpath.parent.mkdir(parents=True, exist_ok=True)
+        if text is not None:
+            fpath.write_bytes(text.encode("utf-8"))
+        elif fpath.exists():
+            self.log(f"    {name}: keeping existing {rel} (design gives no text)")
+        else:
+            fpath.write_bytes(b"")
+        self._linked_files.append(rel)
+        return script
 
     def _write_docked_dats(self, host_name, container_path, position, td_type, op):
         """Create + dock the helper DATs a live create() makes for this op, per the
@@ -1699,27 +1823,56 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                         + _parm_line("language", 0, "text") + "\n?\n")
             elif dat in ("text", "table"):
                 authored = self._authored_for_role(op, spec.get("role", ""), allow_generic=not has_pixel)
-                fdir = self.output_dir / spec["file_dir"]
-                fdir.mkdir(parents=True, exist_ok=True)
-                fpath = fdir / f"{child}.{spec['file_ext']}"
-                # Design-authored content is the source of truth. When the design carries
-                # none, an existing on-disk file is syncfile-authored work (a hand-edited
-                # shader/script from a prior build) -- preserve it, never re-stub it.
-                if authored:
-                    fpath.write_text(authored, encoding="utf-8", newline="\n")
-                elif fpath.exists():
-                    self.log(f"    [docking] {host_name}: keeping existing {fpath.name} "
-                             f"(design authors no {spec.get('role') or dat} content; not re-stubbing)")
-                else:
-                    fpath.write_text(spec.get("stub", ""), encoding="utf-8", newline="\n")
-                # Absolute path: _parm_line quotes it when the output root contains
-                # a space -- unquoted it truncated AND dropped the params below it.
-                fabs = str(fpath.resolve()).replace("\\", "/")
                 n = (f"DAT:{dat}\ntile {ix} {iy} 130 90\nflags =  {flags} parlanguage 0\n"
                      f"color 0.67 0.67 0.67 \ndock {host_name}\nend\n")
-                parm = ("?\n" + _parm_line("file", 0, fabs) + "\n"
-                        + _parm_line("syncfile", 0, "on") + "\n"
-                        + _parm_line("loadonstart", 0, "on") + "\n")
+                if self.standalone:
+                    # Ticket 17: a standalone component carries its text inside the DAT,
+                    # nothing linked. An on-disk file is NOT read here: the builder picked
+                    # this file name, and in a shared output folder it may belong to an
+                    # unrelated earlier build of an op with the same name.
+                    body = authored or spec.get("stub", "")
+                    rel = f"{spec['file_dir']}/{child}.{spec['file_ext']}"
+                    found = self.output_dir / rel
+                    if not authored and found.is_file():
+                        try:
+                            edited = found.read_bytes().decode("utf-8") != spec.get("stub", "")
+                        except (OSError, UnicodeDecodeError):
+                            edited = True
+                        if edited:
+                            w = (f"'{child}': found '{rel}' in the output folder (hand-edited?) and "
+                                 f"did NOT use it -- this standalone component embeds the stub. "
+                                 f"Put the text in the design (e.g. `{host_name}`'s "
+                                 f"`{spec.get('role') or 'shader'}` field), or build with "
+                                 f"\"standalone\": false to link the file.")
+                            self.build_warnings.append(w)
+                            self.log(f"    WARNING: {w}")
+                    if body and dat == "text":
+                        self._write_binary_text(f"{child_rel}.text", body)
+                    elif body:
+                        rows = body if isinstance(body, list) else [
+                            r.split("\t") for r in str(body).rstrip("\n").split("\n")]
+                        self._write_binary_table(f"{child_rel}.table", rows)
+                    parm = "?\n"
+                else:
+                    rel = f"{spec['file_dir']}/{child}.{spec['file_ext']}"
+                    fpath = self.output_dir / rel
+                    fpath.parent.mkdir(parents=True, exist_ok=True)
+                    # Design-authored content is the source of truth. When the design carries
+                    # none, an existing on-disk file is syncfile-authored work (a hand-edited
+                    # shader/script from a prior build) -- preserve it, never re-stub it.
+                    if authored:
+                        fpath.write_text(authored, encoding="utf-8", newline="\n")
+                    elif fpath.exists():
+                        self.log(f"    [docking] {host_name}: keeping existing {fpath.name} "
+                                 f"(design authors no {spec.get('role') or dat} content; not re-stubbing)")
+                    else:
+                        fpath.write_text(spec.get("stub", ""), encoding="utf-8", newline="\n")
+                    # Relative path (ticket 17): TD resolves it against the open project's
+                    # folder. _parm_line still quotes it if the name carries a space.
+                    self._linked_files.append(rel)
+                    parm = ("?\n" + _parm_line("file", 0, rel) + "\n"
+                            + _parm_line("syncfile", 0, "on") + "\n"
+                            + _parm_line("loadonstart", 0, "on") + "\n")
                 if dat == "text":
                     parm += _parm_line("language", 0, spec.get("language") or "text") + "\n"
                     if spec.get("extension"):
@@ -1754,9 +1907,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         DAT (a GLSL TOP) so a TOP's pixel `shader` is never duplicated into its compute
         DAT -- the caller passes allow_generic=not has_pixel (see _write_docked_dats)."""
         role_fields = {
-            "pixel":     ["shader", "pixel", "pixelshader", "fragment", "frag", "content", "text"],
-            "compute":   ["compute", "computeshader"],
-            "vertex":    ["vertex", "vertexshader", "vert"],
+            "pixel":     ["shader", "pixel", "pixelshader", "pixel_shader", "fragment", "frag",
+                          "content", "text"],
+            "compute":   ["compute", "computeshader", "compute_shader"],
+            "vertex":    ["vertex", "vertexshader", "vertex_shader", "vert"],
             "callbacks": ["callbacks", "script", "callback"],
             "rules":     ["rules"],
         }

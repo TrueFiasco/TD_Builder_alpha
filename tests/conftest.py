@@ -10,6 +10,7 @@ import os
 import socket
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -151,17 +152,21 @@ def live_probe(live_server):
     p.close()
 
 
-def _td_reachable(host: str = "127.0.0.1", port: int = 9981, timeout: float = 2.0) -> bool:
+def _td_reachable(timeout: float = 2.0) -> bool:
+    """Probe the address the live client really uses (TD_API_URL), so that pointing
+    it at an unused port keeps a test run away from an open TouchDesigner."""
+    url = urlsplit(os.environ.get("TD_API_URL", "http://127.0.0.1:9981"))
     try:
-        with socket.create_connection((host, port), timeout=timeout):
+        with socket.create_connection((url.hostname or "127.0.0.1", url.port or 80),
+                                      timeout=timeout):
             return True
-    except OSError:
+    except (OSError, ValueError):
         return False
 
 
 @pytest.fixture(scope="session")
 def td_live() -> bool:
-    """True when TouchDesigner's WebServer DAT is reachable on 9981."""
+    """True when TouchDesigner's WebServer DAT is reachable (TD_API_URL, default 9981)."""
     return _td_reachable()
 
 

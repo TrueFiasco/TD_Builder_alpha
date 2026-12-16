@@ -515,6 +515,11 @@ operators:
 
 ## Connection Types
 
+Only `wire` connections go into the `connections` of a `td_build_project` design; the build
+refuses the other two there. A reference or an export is a parameter of the target operator:
+write it in that operator's `parameters`, e.g. `"instanceop": "grid1"` or
+`"amp": {"expr": "op('slider1')['v1']"}`.
+
 ### Wire Connections
 Direct data flow between operators.
 ```yaml
@@ -1068,7 +1073,10 @@ Verify each operator chain against the KB before building (`find_operator_combin
 
 ## Custom Parameters (BUG-K)
 
-When creating reusable components that need user-adjustable values, use the `customPars` field on base COMPs.
+When creating reusable components that need user-adjustable values, give the COMP (any
+COMP: base, container, geometry, ...) a `customPars` list, or `customPages` grouped by page.
+`td_validate` and the builder check them with the same rules; anything else is refused with
+a message that lists the supported types.
 
 ### Schema
 
@@ -1077,43 +1085,43 @@ When creating reusable components that need user-adjustable values, use the `cus
   "name": "myComponent",
   "type": "base",
   "customPars": [
-    {
-      "name": "Speed",
-      "type": "Float",
-      "default": 1.0,
-      "min": 0,
-      "max": 10,
-      "page": "Controls"
-    },
-    {
-      "name": "Active",
-      "type": "Toggle",
-      "default": true,
-      "page": "Controls"
-    }
+    {"name": "Speed", "type": "float", "default": 1.0, "min": 0, "max": 10, "page": "Controls"},
+    {"name": "Active", "type": "toggle", "default": true, "page": "Controls"},
+    {"name": "Mode", "type": "menu", "menuNames": ["soft", "hard"],
+     "menuLabels": ["Soft", "Hard"], "default": "soft", "page": "Controls"}
   ],
+  "parameters": {"Speed": 2.5, "Mode": "hard"},
   "operators": [
-    {
-      "name": "lfo1",
-      "type": "lfo",
-      "family": "CHOP",
-      "parameters": {
-        "frequency": "parent().par.Speed"
-      }
-    }
+    {"name": "lfo1", "type": "lfo", "family": "CHOP",
+     "parameters": {"frequency": "parent().par.Speed"}}
   ]
 }
 ```
 
+Grouped by page instead: `"customPages": [{"name": "Controls", "parameters": [ ...same entries, no "page"... ]}]`.
+
+- **name**: an upper-case letter then only lower-case letters and digits (`Speed`, `Color1`; not `speed`, not `MyPar`). Unique on the COMP.
+- **label** (default: the name), **page** (default `Custom`), **enable** (an expression; the parameter is greyed out when false), **help** (hover text).
+- **Numbers** (`float`, `int`, and the multi-value types): `default`, `min`, `max` (slider range), optional `clampMin`/`clampMax` (true to clamp), `normMin`/`normMax` when the slider range differs from min/max.
+- **Menus**: `menuNames` (the tokens, what expressions read) plus `menuLabels`, or `menuItems` (each item is both). `default` and values are a **name**, never an index.
+- **Values** go in the COMP's `parameters` by name (`{"Mode": "hard"}`, `{"Speed": {"expr": "absTime.seconds"}}`). A multi-value parameter takes a list (`{"Tint": [1, 0, 0]}`) or one component by its own name (`Tintr`).
+- Text values may not contain a backslash: use forward slashes in paths.
+
 ### Supported Parameter Types
 
-| Type | Fields | Example |
-|------|--------|---------|
-| **Float** | name, default, min, max, page | `{"name": "Speed", "type": "Float", "default": 1.0}` |
-| **Int** | name, default, min, max, page | `{"name": "Count", "type": "Int", "default": 5}` |
-| **Toggle** | name, default, page | `{"name": "Active", "type": "Toggle", "default": true}` |
-| **String** | name, default, page | `{"name": "Label", "type": "String", "default": "Hello"}` |
-| **Menu** | name, default, menuItems, page | `{"name": "Mode", "type": "Menu", "menuItems": ["Off", "On"]}` |
+| Type | Holds | Default | Components (for `parameters`) |
+|------|-------|---------|------|
+| `float`, `int` | one number | number | the name |
+| `float` + `"size": 2`-`4`, `int` + `"size": 2` or `4` | 2-4 numbers | list | `Name1`, `Name2`, ... |
+| `xy`, `xyz`, `uv`, `wh` | 2-3 numbers | list | `Namex`/`y`/`z`, `Nameu`/`v`, `Namew`/`h` |
+| `rgb`, `rgba` | a colour | list | `Namer`, `Nameg`, `Nameb`, (`Namea`) |
+| `toggle` | on/off | true/false | the name |
+| `str`, `file`, `folder`, `python` | text | text | the name |
+| `op`, `comp`, `object`, `panelcomp`, `top`, `chop`, `sop`, `mat`, `dat`, `pop` | an operator path | path | the name |
+| `menu`, `strmenu` | a menu name (`strmenu` also accepts free text) | a name | the name |
+| `pulse`, `momentary`, `header` | a button / a section title | none | none |
+
+Not supported yet (no TouchDesigner-written example to copy): `xyzw`, `uvw`, `int` with size 3, sequences.
 
 ### Referencing Custom Parameters
 
@@ -1186,7 +1194,7 @@ if not result['valid']:
 
 **HARD RULE: every design spec MUST reach network_builder and end in a td_build_project tool call** (a TD Builder non-negotiable; canonical: docs/NON_NEGOTIABLES.md).
 
-This rule applies to ALL designs, including single-operator networks.
+This rule applies to ALL designs, including single-operator networks. It does not cover changing a project that is open in TouchDesigner, which is done with the live tools.
 
 ### Why This Is Mandatory
 

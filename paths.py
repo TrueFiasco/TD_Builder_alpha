@@ -130,10 +130,23 @@ def user_palette_dir() -> Path:
     where register_component(save_to_palette=true) copies a .tox so builds that
     emit ``app.userPaletteFolder + '/<folder>/<name>.tox'`` resolve at open time.
     Resolution: TD_USER_PALETTE_DIR env override > Windows known-folder Documents
-    (handles OneDrive-redirected Documents) > home-based candidates."""
+    (handles OneDrive-redirected Documents) > home-based candidates (see
+    user_palette_dir_info, which also says when the choice is a guess)."""
+    return user_palette_dir_info()[0]
+
+
+def user_palette_dir_info() -> "tuple[Path, str | None]":
+    """(palette root, note). The note is None when the root is certain (the
+    TD_USER_PALETTE_DIR override, or the system's Documents folder); otherwise
+    it says the root is a guess and names the override.
+
+    AM7: when the Windows Documents lookup fails, the home-based fallback
+    prefers a Documents folder that already holds Derivative/Palette — a
+    redirected (e.g. OneDrive) Documents leaves a plain ~/Documents behind that
+    TouchDesigner never reads — then the first Documents folder that exists."""
     env = os.environ.get("TD_USER_PALETTE_DIR")
     if env and env.strip():
-        return Path(env).expanduser()
+        return Path(env).expanduser(), None
     docs = None
     if os.name == "nt":
         try:
@@ -146,15 +159,25 @@ def user_palette_dir() -> Path:
                 docs = Path(buf.value)
         except Exception:
             docs = None
-    if docs is None:
-        home = Path.home()
-        for cand in (home / "Documents", home / "OneDrive" / "Documents"):
-            if cand.exists():
-                docs = cand
-                break
-        else:
-            docs = home / "Documents"
-    return docs / "Derivative" / "Palette"
+    if docs is not None:
+        return docs / "Derivative" / "Palette", None
+    home = Path.home()
+    cands = [home / "Documents", home / "OneDrive" / "Documents"]
+    cands += sorted(p / "Documents" for p in home.glob("OneDrive*")
+                    if p.name != "OneDrive")
+    held = [c for c in cands if (c / "Derivative" / "Palette").is_dir()]
+    if held:
+        docs = held[0]
+    else:
+        docs = next((c for c in cands if c.is_dir()), home / "Documents")
+    root = docs / "Derivative" / "Palette"
+    if len(held) == 1:
+        return root, None
+    why = ("more than one Documents folder holds one" if held else
+           "no Documents folder holds Derivative/Palette yet")
+    return root, (f"TouchDesigner's palette folder could not be confirmed ({why}); "
+                  f"using {root}. If TouchDesigner uses another folder, set the "
+                  f"TD_USER_PALETTE_DIR environment variable to it.")
 
 
 def wiki_supplemental(name: str) -> Path:

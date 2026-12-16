@@ -170,7 +170,8 @@ def test_identities_differing_only_in_git_sha_match():
 # compare_against: warn tier is exit-neutral, hard tier still refuses
 # ---------------------------------------------------------------------------
 def _replay_sweep_and_baseline(tmp_path, *, diverge_field, diverge_value):
-    ident = {f: "v" for f in identity.AGENT_IDENTITY_FIELDS}
+    ident = {f: "v" for f in identity.AGENT_IDENTITY_FIELDS
+             + identity.AGENT_IDENTITY_WARN_FIELDS}
     ident["model_id"] = None      # structurally None on the replay lane
     ident["cli_version"] = None
     ident["engine_code_hash"] = "engine-old"

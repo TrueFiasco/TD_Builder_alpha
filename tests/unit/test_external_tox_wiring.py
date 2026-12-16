@@ -172,9 +172,19 @@ def test_u3_bare_out_zero_fails_loud(tmp_path, monkeypatch):
 def test_u4_explicit_out_passes_verbatim(tmp_path, monkeypatch):
     _inject(monkeypatch, _manifest(outs=[("valueOut", "CHOP")]))
     d = _build(tmp_path, _design(_tox(tmp_path),
-                                 conns=[{"from": "fx/whatever", "to": "null1"}]))
+                                 conns=[{"from": "fx/valueOut", "to": "null1"}]))
     n = (d / "null1.n").read_text(encoding="utf-8")
-    assert "0\tfx/whatever\n" in n, n
+    assert "0\tfx/valueOut\n" in n, n
+
+
+def test_u4b_explicit_unknown_out_fails_loud(tmp_path, monkeypatch):
+    """The manifest lists the component's Out ops; TouchDesigner drops a wire from any
+    other name at load, so the build refuses it, as it does for an unknown In op."""
+    _inject(monkeypatch, _manifest(outs=[("valueOut", "CHOP")]))
+    with pytest.raises(ValueError) as ei:
+        _build(tmp_path, _design(_tox(tmp_path),
+                                 conns=[{"from": "fx/whatever", "to": "null1"}]))
+    assert "no out op named 'whatever'" in str(ei.value) and "valueOut" in str(ei.value)
 
 
 # ---------------------------------------------------------------------------

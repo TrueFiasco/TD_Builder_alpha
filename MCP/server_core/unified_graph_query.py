@@ -20,6 +20,12 @@ def _compact_op_key(name: str) -> str:
     ('moviefileintop', 'artnetdat'): lower-cased, everything but letters and digits dropped."""
     return re.sub(r'[^a-z0-9]', '', (name or '').lower())
 
+def _strip_class_suffix(name: str) -> str:
+    """'feedbackTOP_Class' (the Python class name, as KB recipes spell it) ->
+    'feedbackTOP'."""
+    return name[:-len('_Class')] if isinstance(name, str) and name.endswith('_Class') else name
+
+
 # Docked-DAT specs (KB/docked_dats.json), loaded once and surfaced in get_operator_info
 # so experts see which helper DATs the builder auto-creates + docks for an op.
 _DOCKED_DATS_KB: Optional[Dict] = None
@@ -183,6 +189,9 @@ class UnifiedGraphQuery:
                             'operator_name': name,
                             'family': op.get('family', ''),
                             'python_class': op.get('python_class', ''),
+                            # the live '.n' create token ('COMP:geo' for Geometry COMP):
+                            # the type example networks record their operators under
+                            'build_token': op.get('build_token', ''),
                             'summary': op.get('summary', ''),
                             'parameters': params,
                             'related_operators': op.get('related_operators', []),
@@ -415,6 +424,204 @@ class UnifiedGraphQuery:
     def _lookup_doc(self, table: Dict[str, Any], operator_name: str) -> Optional[Dict]:
         k = self._lookup_doc_key(table, operator_name)
         return table.get(k) if k else None
+
+    # --- one name resolution for every lookup that takes an operator name ------
+    def _doc_entry(self, key: str) -> Dict:
+        return (getattr(self, 'enriched_wiki', {}).get(key)
+                or getattr(self, 'wiki_data', {}).get(key) or {})
+
+    def _build_token_index(self) -> Dict[str, str]:
+        """'top:comp' -> documentation key ('composite top'), from the live '.n'
+        create tokens recorded in operators.json. Built once, on first use."""
+        idx = getattr(self, '_token_index', None)
+        if idx is None:
+            idx = {}
+            for k, info in getattr(self, 'enriched_wiki', {}).items():
+                bt = (info.get('build_token') or '').lower()
+                if ':' in bt:
+                    idx.setdefault(bt, k)
+            self._token_index = idx
+        return idx
+
+    def _operator_ref(self, key: str) -> Dict[str, Any]:
+        """A documented operator as {name, family, tokens}. `tokens` are the
+        'FAMILY:type' strings example networks record it under, build token
+        first (Geometry COMP -> 'COMP:geo'): operator instances use the build
+        token, but some example operator lists use the display-derived type
+        ('COMP:geometry'), so the class-style and display-derived types are
+        included too (none of them is another operator's build token)."""
+        info = self._doc_entry(key)
+        fam = (info.get('family') or '').upper()
+        name = info.get('operator_name') or key
+        bt = info.get('build_token') or ''
+        tokens = [bt] if ':' in bt else []
+        m = _WELL_FORMED_CLASS.match(info.get('python_class') or '')
+        if m:
+            tokens.append(f"{fam}:{m.group(1)}")
+        base = _compact_op_key(name)
+        if fam and base.endswith(fam.lower()):
+            base = base[:-len(fam)]
+        tokens.append(f"{fam}:{base}")
+        return {"name": name, "family": fam, "tokens": list(dict.fromkeys(tokens))}
+
+    def resolve_operator(self, name: str, family: Optional[str] = None) -> Dict[str, Any]:
+        """Resolve any spelling of an operator name to the operator(s) it means.
+
+        Accepts what get_operator_info and find_operator_examples accept: the
+        spaced name ('Noise TOP'), class-style ('noiseTOP', 'moviefileinTOP'),
+        colon form ('TOP:noise'), the build token ('COMP:geo', 'geoCOMP'), or a
+        bare name ('noise'; 'ALL:noise' is the explicit any-family form).
+
+        Returns {"query", "status", "operators": [{name, family, tokens}],
+        "suggestions"} where status is "exact" (one operator), "multi-family" (a
+        bare name that names one operator in each of several families) or
+        "unknown" (suggestions = up to 3 near documented names).
+        """
+        q = _strip_class_suffix((name or '').strip())
+        out: Dict[str, Any] = {"query": (name or '').strip(), "status": "unknown",
+                               "operators": [], "suggestions": []}
+        if not q:
+            return out
+        normalize = getattr(self, '_normalize_op_type', None)
+        pfam, ptype = normalize(q) if normalize else (None, q.lower())
+        explicit_all = q.upper().startswith('ALL:')
+        fam = '' if explicit_all else (family or pfam or '').strip().upper()
+        if fam == 'ALL':
+            fam, explicit_all = '', True
+        tables = [t for t in (getattr(self, 'enriched_wiki', {}),
+                              getattr(self, 'wiki_data', {})) if t]
+        tok_idx = self._build_token_index()
+
+        def doc_key(query):
+            for t in tables:
+                k = self._lookup_doc_key(t, query)
+                if k:
+                    return k
+            return None
+
+        def family_of(k):
+            return (self._doc_entry(k).get('family') or '').upper()
+
+        keys: List[str] = []
+        if fam:
+            spaced = q if (pfam and ':' not in q) else f"{ptype} {fam}"
+            token = tok_idx.get(f"{fam}:{ptype}".lower())
+            # The colon form is a type token first ('TOP:comp' is Composite TOP);
+            # a type that already spells its family ('CHOP:dattochop') last.
+            cands = (token, doc_key(spaced)) if ':' in q else (doc_key(spaced), token)
+            if ptype.endswith(fam.lower()):
+                cands += (doc_key(ptype),)
+            for k in cands:
+                if k and family_of(k) in ('', fam):
+                    keys = [k]
+                    break
+        else:
+            base = ptype if explicit_all else q
+            for f in _FAMILIES:
+                for k in (doc_key(f"{base} {f}"), tok_idx.get(f"{f}:{base}".lower())):
+                    if k and family_of(k) == f:
+                        if k not in keys:
+                            keys.append(k)
+                        break
+        refs = [self._operator_ref(k) for k in keys]
+
+        if not refs:
+            # Operators only the example networks know (no documentation entry).
+            seen = self._example_operator_types()
+            for f in ([fam] if fam else list(_FAMILIES)):
+                tok = f"{f}:{ptype}"
+                if tok.lower() in seen:
+                    refs.append({"name": f"{ptype}{f}", "family": f, "tokens": [tok],
+                                 "documented": False})
+
+        out["operators"] = refs
+        if len(refs) == 1:
+            out["status"] = "exact"
+        elif refs:
+            out["status"] = "multi-family"
+        else:
+            out["suggestions"] = self.suggest_operator_names(q)
+        return out
+
+    def _example_operator_types(self) -> Set[str]:
+        """Lower-cased 'FAMILY:type' of every operator instance in the examples."""
+        s = getattr(self, '_example_types', None)
+        if s is None:
+            try:
+                s = {(n.get('operator_type') or '').lower()
+                     for n in self.enhanced_graph_query.nodes.values()
+                     if n.get('type') == 'OperatorInstance'}
+            except Exception:
+                s = set()
+            self._example_types = s
+        return s
+
+    def suggest_operator_names(self, name: str, n: int = 3) -> List[str]:
+        """Up to n documented operator names nearest to `name` (spelling-insensitive)."""
+        import difflib
+        by_key: Dict[str, str] = {}
+        for t in (getattr(self, 'enriched_wiki', {}), getattr(self, 'wiki_data', {})):
+            for k, info in t.items():
+                by_key.setdefault(_compact_op_key(k), info.get('operator_name') or k)
+        hits = difflib.get_close_matches(_compact_op_key(name), list(by_key), n=n, cutoff=0.6)
+        return [by_key[h] for h in hits]
+
+    def operator_names_by_family(self, family: str) -> Dict[str, List[str]]:
+        """Documented operator names of a family, from operators.json.
+
+        {"operators": names with a live build token (creatable in the TouchDesigner
+        build the KB was grounded on), "no_build_token": documented names without
+        one (retired, renamed or never creatable)}. Empty lists when the
+        documentation did not load."""
+        fam = (family or '').strip().upper()
+        real, other = [], []
+        for info in getattr(self, 'enriched_wiki', {}).values():
+            if (info.get('family') or '').upper() != fam:
+                continue
+            name = info.get('operator_name')
+            if name:
+                (real if ':' in (info.get('build_token') or '') else other).append(name)
+        return {"operators": sorted(set(real), key=str.lower),
+                "no_build_token": sorted(set(other), key=str.lower)}
+
+    def parameter_usage_summary(self, ref: Dict[str, Any], parameter_name: Optional[str],
+                                top_values: int = 8, example_ids: int = 3) -> Dict[str, Any]:
+        """How the example networks set one operator's parameters.
+
+        {"operator", "token", "used_in": {"instances", "examples"}, "parameters":
+        [{"name", "set_on", "values": {value: count}, "other_values"?, "examples"}]}
+        Parameters are ordered by how many instances set them; values by count.
+        """
+        census = self.enhanced_graph_query.parameter_census(ref["tokens"], parameter_name)
+        by_param: Dict[str, Dict[str, Any]] = {}
+        for c in census["configs"]:
+            p = by_param.setdefault(c["parameter_name"], {
+                "insts": set(), "values": defaultdict(int), "examples": []})
+            p["insts"].add(c["instance_id"])
+            v = str(c["value"])
+            p["values"][v if len(v) <= 60 else v[:60] + "…"] += 1
+            if c["example_id"] not in p["examples"]:
+                p["examples"].append(c["example_id"])
+        params = []
+        for pname, p in sorted(by_param.items(), key=lambda kv: (-len(kv[1]["insts"]), kv[0])):
+            vals = sorted(p["values"].items(), key=lambda kv: (-kv[1], kv[0]))
+            entry = {"name": pname, "set_on": len(p["insts"]),
+                     "values": dict(vals[:top_values])}
+            if len(vals) > top_values:
+                entry["other_values"] = len(vals) - top_values
+            entry["examples"] = p["examples"][:example_ids]
+            params.append(entry)
+        return {
+            "operator": ref["name"],
+            "token": ref["tokens"][0] if ref.get("tokens") else None,
+            "used_in": {"instances": census["instances"],
+                        "examples": len(census["examples"])},
+            "parameters": params,
+        }
+
+    def get_example(self, example_id: str) -> Optional[Dict]:
+        """One example network in full (same shape as find_operator_examples)."""
+        return self.enhanced_graph_query.get_example(example_id)
 
     def _merge_operator_info(self, result: Dict) -> Dict:
         """Merge wiki data + enriched wiki + example data into unified response"""
@@ -663,12 +870,31 @@ class UnifiedGraphQuery:
             {"_resolution": "no-examples", "operator": "GLSL POP", "family": "POP",
              "examples": [], "message": "... get_operator_info ... hybrid_search ..."}
 
-        A bare `[]` is left for names the knowledge base does not know at all.
+        A name the knowledge base does not know at all is said to be unknown,
+        with the nearest documented names, never a bare [].
         """
         egq = self.enhanced_graph_query
+        operator_name = _strip_class_suffix(operator_name)
         doc_key = self._resolve_family_scoped_doc_key(operator_name, family)
         if doc_key is None:
-            return egq.find_examples_by_operator(operator_name, limit, family=family)
+            found = egq.find_examples_by_operator(operator_name, limit, family=family)
+            if found or not getattr(self, 'enriched_wiki', None):
+                return found
+            res = self.resolve_operator(operator_name, family)
+            if res["status"] != "unknown":
+                return found
+            sugg = res["suggestions"]
+            return {
+                "_resolution": "unknown-operator",
+                "_query": operator_name,
+                "examples": [],
+                "suggestions": sugg,
+                "message": (
+                    f"'{operator_name}' is not an operator the knowledge base knows"
+                    + (f"; did you mean {', '.join(sugg)}?" if sugg else ".")
+                    + " Check the name with get_operator_info or "
+                      "query_graph(command='family', family=<FAMILY>)."),
+            }
 
         info = self.enriched_wiki.get(doc_key) or self.wiki_data.get(doc_key) or {}
         display = info.get('operator_name') or doc_key
@@ -710,8 +936,13 @@ class UnifiedGraphQuery:
             return None
         query = operator_name if (parsed_fam and ':' not in operator_name) \
             else f"{parsed_type} {fam}"
-        key = (self._lookup_doc_key(self.enriched_wiki, query)
-               or self._lookup_doc_key(self.wiki_data, query))
+        # The build token ('Geo COMP' / 'COMP:geo' -> Geometry COMP); the colon
+        # form is a type token first ('TOP:comp' is Composite TOP).
+        token_key = self._build_token_index().get(f"{fam}:{parsed_type}".lower())
+        key = ((token_key if ':' in operator_name else None)
+               or self._lookup_doc_key(self.enriched_wiki, query)
+               or self._lookup_doc_key(self.wiki_data, query)
+               or token_key)
         if not key:
             return None
         info = self.enriched_wiki.get(key) or self.wiki_data.get(key) or {}
@@ -721,14 +952,71 @@ class UnifiedGraphQuery:
 
     def find_examples_by_operator_combination(self, operators: List[str],
                                               require_connection: bool = True,
-                                              limit: int = 10) -> List[Dict]:
-        """Find examples with operator combinations (from enhanced graph only)"""
-        return self.enhanced_graph_query.find_examples_by_operator_combination(
-            operators, require_connection, limit
-        )
+                                              limit: int = 10) -> Union[List[Dict], Dict]:
+        """Examples that contain every operator named in `operators`.
+
+        Each name is resolved like every other lookup (resolve_operator) to the
+        exact type tokens the example networks use, so 'Noise TOP', 'noiseTOP',
+        'TOP:noise' and 'Composite TOP' (recorded as 'TOP:comp') all match. A bare
+        name is accepted when it names one operator; 'ALL:noise' opts into every
+        family. A miss is never a bare []: the answer says which names are
+        unknown or ambiguous, or that the operators exist but no example holds
+        them together.
+        """
+        egq = self.enhanced_graph_query
+        if not getattr(self, 'enriched_wiki', None) or \
+                any(not isinstance(o, str) for o in operators or []):
+            return egq.find_examples_by_operator_combination(
+                operators, require_connection, limit)
+        unknown, ambiguous, refs_per = [], [], []
+        for raw in operators or []:
+            res = self.resolve_operator(raw)
+            refs = res["operators"]
+            explicit_all = raw.strip().upper().startswith('ALL:')
+            if res["status"] == "unknown":
+                unknown.append({"name": raw, "suggestions": res["suggestions"]})
+            elif res["status"] == "multi-family" and not explicit_all:
+                ambiguous.append({"name": raw, "operators": [r["name"] for r in refs]})
+            refs_per.append(refs)
+        if unknown or ambiguous:
+            parts = []
+            if unknown:
+                parts.append("unknown operator name(s): " + "; ".join(
+                    u["name"] + (f" (did you mean {', '.join(u['suggestions'])}?)"
+                                 if u["suggestions"] else "") for u in unknown))
+            if ambiguous:
+                parts.append("name(s) that match several operators: " + "; ".join(
+                    f"{a['name']} -> {', '.join(a['operators'])}" for a in ambiguous))
+            return {
+                "error": "operator name(s) not resolved: " + " | ".join(parts),
+                "unknown": unknown,
+                "ambiguous": ambiguous,
+                "hint": ("Name each operator as 'Noise TOP', 'noiseTOP' or 'TOP:noise'; "
+                         "'ALL:noise' deliberately matches every family."),
+            }
+        token_sets = [{t for r in refs for t in r["tokens"]} for refs in refs_per]
+        found = egq.examples_with_operator_sets(token_sets, require_connection, limit)
+        if found:
+            return found
+        names = [" / ".join(r["name"] for r in refs) for refs in refs_per]
+        together = egq.examples_with_operator_sets(token_sets, False, 1) \
+            if require_connection and len(token_sets) > 1 else []
+        solo = {n: bool(egq.examples_with_operator_sets([s], False, 1))
+                for n, s in zip(names, token_sets)}
+        if together:
+            msg = (f"Some example networks contain {' + '.join(names)}, but none wires "
+                   f"them to each other; require_connection=false returns those.")
+        else:
+            absent = [n for n, has in solo.items() if not has]
+            msg = (f"No example network contains {' + '.join(names)} together."
+                   + (f" No example uses {', '.join(absent)} at all." if absent else
+                      " Each is used in other examples: find_operator_examples shows them."))
+        return {"_resolution": "no-match", "operators": names, "examples": [],
+                "message": msg}
 
     def find_parameter_usage(self, operator_type: str, parameter_name: str,
-                            limit: int = 10) -> List[Dict]:
+                            limit: int = 10,
+                            op_tokens: Optional[List[str]] = None) -> List[Dict]:
         """Find parameter usage examples (from enhanced graph only).
 
         Several hits often sit in the same example (three lights in one scene).
@@ -736,9 +1024,13 @@ class UnifiedGraphQuery:
         hit in the same example carries ``{"example_id", "_body_in_earlier_hit":
         True}`` instead of the body (TE3). Every hit keeps its own operator
         instance, type and value.
+
+        `op_tokens` (from resolve_operator) makes the operator and parameter
+        match exactly; without it the legacy substring match applies.
         """
+        kw = {'op_tokens': op_tokens} if op_tokens else {}
         hits = self.enhanced_graph_query.find_parameter_examples(
-            operator_type, parameter_name, limit)
+            operator_type, parameter_name, limit, **kw)
         seen = set()
         for hit in hits:
             ex = hit.get('example') if isinstance(hit, dict) else None

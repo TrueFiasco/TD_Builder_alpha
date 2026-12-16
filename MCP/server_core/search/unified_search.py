@@ -241,11 +241,11 @@ class UnifiedSearchAdapter:
             semantic_results = self.vector_search.search(query, n_results)
 
         # 2. Extract operator names from results
-        operator_names = set()
+        operator_names = {}  # a dict as an ordered set: best hit first
         for result in semantic_results:
             meta = result['metadata']
             if 'operator_name' in meta:
-                operator_names.add(meta['operator_name'])
+                operator_names[meta['operator_name']] = True
 
         # 3. Enhanced graph traversal with real examples and parameters
         relationships = {}
@@ -288,6 +288,15 @@ class UnifiedSearchAdapter:
                 f"user component store loaded but could not be queried: "
                 f"{stack._user_query_error}. The user's registered components are "
                 f"missing from these results.")
+        outdated = getattr(getattr(stack, '_user', None), 'outdated', None)
+        if outdated:
+            # AM13: say it where the caller reads, not only on stderr
+            retrieval_backend['user_store_note'] = (
+                f"registered component(s) {', '.join(outdated)} were stored "
+                f"before long parameter lists were split, so parameters late in "
+                f"their lists cannot be found by search. Re-register them "
+                f"(register_component) or run "
+                f"'py -3.11 kb_build/register_user_component.py --reindex-all'.")
 
         return {
             'query': query,

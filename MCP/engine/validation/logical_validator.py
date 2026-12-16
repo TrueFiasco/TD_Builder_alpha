@@ -10,6 +10,7 @@ sys.path.insert(0, str(PathLib(__file__).parent.parent))
 from typing import List, Dict, Any, Set
 from core.models import ValidationError, StageReport, TDNetwork, OperatorFamily
 from core.operator_registry import OperatorRegistry
+from validation.component_source_validator import _norm_identity, component_wire_ends
 
 
 class LogicalValidator:
@@ -45,10 +46,26 @@ class LogicalValidator:
         errors = []
         warnings = []
 
+        # A palette / external .tox component is a COMP placeholder: what flows in and out
+        # of it is its In/Out ops' family, resolved from the registry (component_wire_ends).
+        components, ends = {}, []
+
         # Handle TDNetwork objects
         if isinstance(network_json, TDNetwork):
             operators_data = [self._operator_to_dict(op) for op in network_json.operators]
             connections_data = [self._connection_to_dict(c) for c in network_json.connections]
+            root = (network_json.metadata.root_comp or "").strip("/")
+            for op in network_json.operators:
+                iface = (op.custom_data or {}).get("component_interface") or {}
+                # ... and a COMP the design defines with In or Out ops inside it
+                if iface.get("kind") in ("palette", "external_tox") or (
+                        iface.get("kind") == "comp"
+                        and (iface.get("inputs") or iface.get("outputs"))):
+                    components[_norm_identity(op.path, root)] = iface
+            if components:
+                ends = component_wire_ends(components, [
+                    (_norm_identity(c.source, root), _norm_identity(c.target, root))
+                    for c in network_json.connections])
         else:
             operators_data = network_json.get("operators", [])
             connections_data = network_json.get("connections", [])
@@ -64,6 +81,14 @@ class LogicalValidator:
         for idx, connection in enumerate(connections_data):
             source = connection.get("from") or connection.get("source")
             target = connection.get("to") or connection.get("target")
+
+            if ends:
+                error = self._component_family_error(idx, source, target, ends[idx],
+                                                     components, operator_map, root)
+                if error is not None:
+                    if error:
+                        errors.append(error)
+                    continue
 
             if source in operator_map and target in operator_map:
                 source_op = operator_map[source]
@@ -92,6 +117,55 @@ class LogicalValidator:
             status=status,
             errors=errors,
             warnings=warnings
+        )
+
+    def _component_family_error(self, idx, source, target, end_pair, components,
+                                operator_map, root):
+        """A wire with a palette / external_tox end, judged by the family of the In/Out op
+        it binds to. None when neither end is such a component (the ordinary check runs);
+        False when there is nothing to report (families fit, or an end's connector is
+        unknown — the component_wiring stage says why); otherwise the error."""
+        heads = [_norm_identity(p, root).split("/")[0] for p in (source, target)]
+        if not any(h in components for h in heads):
+            return None
+        sides = []
+        for path, head, end, kind in ((source, heads[0], end_pair[0], "Out"),
+                                      (target, heads[1], end_pair[1], "In")):
+            if head in components:
+                if components[head].get("kind") == "comp":
+                    conns = components[head].get("outputs" if kind == "Out" else "inputs") or []
+                    if not conns:
+                        return None
+                    inner = _norm_identity(path, root).split("/")[1:]
+                    fits = [c for c in conns if not inner or c["name"] == "/".join(inner)]
+                    # Bare: which connector it takes is the wiring stage's business; the
+                    # family is certain only when every candidate has the same one.
+                    end = fits[0] if len({c["family"] for c in fits}) == 1 else None
+                if end is None or not end.get("family"):
+                    return False
+                sides.append((end["family"],
+                              f"'{head}' ({kind} op '{end['name']}' is {end['family']})"))
+            else:
+                op = operator_map.get(path)
+                if op is None or not op.get("family"):
+                    return False
+                sides.append((op["family"], f"'{_norm_identity(path, root)}' ({op['family']})"))
+        (sf, s_desc), (tf, t_desc) = sides
+        # A design component wired to a COMP with nothing inside it: an empty COMP, or one
+        # joined COMP to COMP. Which one is not known here, so nothing is claimed.
+        if "COMP" in (sf, tf) and any(components.get(h, {}).get("kind") == "comp" for h in heads):
+            return False
+        if self._are_families_compatible(sf, tf):
+            return False
+        return ValidationError(
+            code="INCOMPATIBLE_CONNECTION_TYPES",
+            stage="logical",
+            severity="error",
+            message=(f"Cannot connect {sf} to {tf}: {s_desc} feeds {t_desc}. Connect "
+                     f"{sf} -> {sf} (or {tf} -> {tf}), converting between the families "
+                     f"with an operator made for it if needed."),
+            location=f"connections[{idx}]",
+            suggestion=f"Connect {sf} -> {sf} instead"
         )
 
     def _check_circular_hierarchy(self, operators: List[Dict[str, Any]]) -> List[ValidationError]:

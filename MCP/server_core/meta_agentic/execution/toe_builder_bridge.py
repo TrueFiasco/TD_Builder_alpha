@@ -6,6 +6,8 @@ Uses the file-driven pattern from build_teardrop.py.
 Uses ground truth for parameter validation.
 """
 
+import difflib
+import math
 import shutil
 import subprocess
 import re
@@ -16,6 +18,7 @@ import yaml
 import logging
 
 from .param_name_resolver import resolve_param_name, resolve_menu_value
+from .output_guard import OutputGuard
 
 logger = logging.getLogger(__name__)
 
@@ -93,37 +96,50 @@ def _registry_file_sig(path) -> tuple:
         return (str(path), None, None)
 
 
+def _component_registry():
+    """The engine's core.component_registry — the merge, entry check and connector
+    resolution td_validate uses too, so validation and build read one registry the same
+    way. Loaded by file path when a foreign 'core' package shadows it (same reason as
+    _import_manifest_module)."""
+    global _COMPONENT_REGISTRY_MODULE
+    if _COMPONENT_REGISTRY_MODULE is None:
+        try:
+            from core import component_registry as cr
+            if not hasattr(cr, "merge_registries"):
+                raise ImportError("foreign core package")
+        except Exception:
+            import importlib.util
+            p = Path(__file__).resolve().parents[3] / "engine" / "core" / "component_registry.py"
+            spec = importlib.util.spec_from_file_location("td_builder_component_registry", str(p))
+            cr = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(cr)
+        _COMPONENT_REGISTRY_MODULE = cr
+    return _COMPONENT_REGISTRY_MODULE
+
+
+_COMPONENT_REGISTRY_MODULE = None
+
+
 def _valid_user_component(spec) -> bool:
-    """Shape-check ONE user-registry component so a malformed hand-edit is skipped at
-    MERGE time instead of crashing resolution (loader contract: a user registry must
-    never fail a build). Guards the crash vectors _palette_io_entry relies on: inputs/
-    outputs must be lists of dicts (its index-sort calls item.get(...)), and harvest,
-    if present, must be a dict (index_authority reads harvest.method). A natural bad
-    edit — inputs as a list of bare strings ["in1"] — is exactly what this rejects."""
-    if not isinstance(spec, dict):
-        return False
-    for key in ("inputs", "outputs"):
-        v = spec.get(key)
-        if v is None:
-            continue
-        if not isinstance(v, list) or not all(isinstance(it, dict) for it in v):
-            return False
-    h = spec.get("harvest")
-    if h is not None and not isinstance(h, dict):
-        return False
-    return True
+    """Shape-check ONE registry component so a malformed hand-edit is skipped at MERGE
+    time instead of crashing resolution (loader contract: a user registry must never
+    fail a build). See core.component_registry.entry_problem: inputs/outputs must be
+    lists of objects with a whole-number index ("1" reads as 1), harvest an object."""
+    return _component_registry().entry_problem(spec) is None
 
 
 def _load_palette_components() -> dict:
     """Load the component registry: shipped KB/palette_components.json merged with the
     USER registry (paths.user_components_path(), default ~/.td_builder/, override via
     TD_BUILDER_USER_DIR) — the ONE loader seam. User entries win per component name.
+    The merge itself is core.component_registry.read_registry, shared with td_validate.
 
     The cache is keyed on (path, mtime_ns, size) of BOTH files, so a registration made
     while the MCP server is running (register_user_component.py, an external process)
     is visible on the very next build — no restart. The merge builds a FRESH dict per
     (re)load; the shipped spec is never mutated in place. A malformed user file warns
-    and falls back to shipped-only (a user registry must never fail a build).
+    and falls back to shipped-only, and a damaged entry is skipped with a warning and
+    recorded under "skipped" (a user registry must never fail a build).
 
     Tests may still inject a registry by assigning _PALETTE_COMPONENTS_CACHE directly:
     an injected cache is returned as long as the underlying files haven't changed
@@ -136,47 +152,17 @@ def _load_palette_components() -> dict:
             _PALETTE_COMPONENTS_CACHE_KEY is None or _PALETTE_COMPONENTS_CACHE_KEY == key):
         return _PALETTE_COMPONENTS_CACHE
 
-    try:
-        with open(KB_PALETTE_COMPONENTS, "r", encoding="utf-8") as f:
-            shipped = json.load(f)
-    except Exception as e:
-        logger.warning("palette_components.json not loaded (%s); palette field disabled", e)
-        shipped = {"components": {}}
-
-    merged = dict(shipped)
-    merged["components"] = dict(shipped.get("components") or {})
-    if key[1][1] is not None:  # user file exists
-        try:
-            with open(user_path, "r", encoding="utf-8") as f:
-                user_spec = json.load(f)
-            user_components = user_spec.get("components")
-            if not isinstance(user_components, dict):
-                raise ValueError('missing/invalid top-level "components" object')
-            # Per-entry shape validation (G5): a malformed hand-edit must NOT crash a
-            # build (the loader contract). Skip bad entries with a warning so an
-            # unreferenced one is inert and a referenced one degrades to the clean
-            # unknown-component error instead of an AttributeError at resolution.
-            clean = {}
-            for cname, cspec in user_components.items():
-                if _valid_user_component(cspec):
-                    clean[cname] = cspec
-                else:
-                    logger.warning(
-                        "user registry entry %r is malformed (inputs/outputs must be "
-                        "lists of {index, in_op/out_op, family} objects, harvest must be "
-                        "an object); skipping it", cname)
-            collisions = set(clean) & set(merged["components"])
-            if collisions:
-                logger.info("user registry overrides %d shipped component(s): %s",
-                            len(collisions), sorted(collisions))
-            merged["components"].update(clean)
-        except Exception as e:
-            logger.warning("user component registry %s not loaded (%s); using shipped "
-                           "registry only", user_path, e)
-
+    merged = _component_registry().read_registry(KB_PALETTE_COMPONENTS, user_path)
     _PALETTE_COMPONENTS_CACHE = merged
     _PALETTE_COMPONENTS_CACHE_KEY = key
     return merged
+
+
+def _unknown_palette_error(component_name: str, op_name: str = None) -> ValueError:
+    """The unknown-component error, with the nearest registered names (shared text with
+    td_validate)."""
+    return ValueError(_component_registry().unknown_component_message(
+        component_name, _load_palette_components(), op_name))
 
 
 # BUG-3: build-time interface manifests for external_tox components. The manifest logic
@@ -202,6 +188,66 @@ def _import_manifest_module():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def _import_glsl_uniforms():
+    """Import engine core.glsl_uniforms -- the one rule set td_validate shares -- with the
+    same by-file fallback as _import_manifest_module (sys.path-minimal contexts)."""
+    try:
+        from core import glsl_uniforms as gu
+        if hasattr(gu, "check_uniforms"):
+            return gu
+    except Exception:
+        pass
+    import importlib.util
+    p = Path(__file__).resolve().parents[3] / "engine" / "core" / "glsl_uniforms.py"
+    spec = importlib.util.spec_from_file_location("td_builder_glsl_uniforms", str(p))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_GLSL_UNIFORMS = _import_glsl_uniforms()
+
+
+def _import_custom_pars():
+    """engine core.custom_pars -- the custom-parameter rules td_validate shares -- with
+    the same by-file fallback as _import_glsl_uniforms."""
+    try:
+        from core import custom_pars as cp
+        if hasattr(cp, "check_custom_pars"):
+            return cp
+    except Exception:
+        pass
+    import importlib.util
+    p = Path(__file__).resolve().parents[3] / "engine" / "core" / "custom_pars.py"
+    spec = importlib.util.spec_from_file_location("td_builder_custom_pars", str(p))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_CUSTOM_PARS = _import_custom_pars()
+
+
+def _import_wires():
+    """engine core.wires -- how a design's wires are read, shared with td_validate --
+    with the same by-file fallback as _import_glsl_uniforms."""
+    try:
+        from core import wires as wr
+        if hasattr(wr, "design_wire_problems"):
+            return wr
+    except Exception:
+        pass
+    import importlib.util
+    p = Path(__file__).resolve().parents[3] / "engine" / "core" / "wires.py"
+    spec = importlib.util.spec_from_file_location("td_builder_wires", str(p))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_WIRES = _import_wires()
 
 
 def _load_external_manifest(resolved_path: Path) -> dict:
@@ -831,6 +877,35 @@ def _is_expression(value: str, *param_names: str) -> bool:
 # loadonstart; TD resolves a relative `file` against the folder of the OPEN project.
 # Never an absolute path from either.
 _DAT_FILE_LINK_PARAMS = ("file", "syncfile", "loadonstart")
+
+# Which design fields carry the text of an op's docked DAT, by the DAT's role.
+_ROLE_FIELDS = {
+    "pixel":     ["shader", "pixel", "pixelshader", "pixel_shader", "fragment", "frag",
+                  "content", "text"],
+    "compute":   ["compute", "computeshader", "compute_shader"],
+    "vertex":    ["vertex", "vertexshader", "vertex_shader", "vert"],
+    "callbacks": ["callbacks", "script", "callback"],
+    "rules":     ["rules"],
+}
+# Every key of an operator or container that the builder reads, plus the ones a design
+# may carry as remarks or that td_convert writes. Anything else is named in a warning:
+# a misspelled key used to vanish without a word.
+_NODE_KEYS = frozenset((
+    "name", "type", "family", "path", "parent", "position", "tile", "viewport", "flags",
+    "parameters", "params", "expressions", "uniforms", "inputs",
+    "operators", "children", "containers", "connections", "network",
+    "palette", "external_tox", "externaltox", "embed_tox", "palette_runtime",
+    "customPars", "custom_pars", "customPages",
+    "content", "text", "textContent", "script", "rows", "data", "tableData", "file", "sync",
+    "shader_dat", "python_class", "build_token", "td", "extra_files",
+    "id", "role", "purpose", "reason", "comment", "comments", "note", "notes",
+    "description", "label", "why")) | frozenset(f for fs in _ROLE_FIELDS.values() for f in fs)
+# The files are written as UTF-8 without a byte order mark. A DAT that has the Default
+# Read Encoding menu is told so: left to a guess, or on the cp1252 many projects carry, a
+# non-ASCII character is garbled on load and, with sync on, written back garbled.
+_DATS_WITH_READ_ENCODING = frozenset((
+    "DAT:text", "DAT:table", "DAT:filein", "DAT:execute", "DAT:chopexec", "DAT:datexec",
+    "DAT:opexec", "DAT:panelexec", "DAT:parexec", "DAT:pargroupexec"))
 _DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
 
@@ -881,11 +956,17 @@ class ToeBuilderBridge:
         self.toc_entries = []
         self.project_dir = None
         self.connections = {}  # target_op -> [source_ops]
-        self.expressions = {}  # op/param -> expression
+        # target_op -> one {"input", "label"} per entry of self.connections[target_op]:
+        # the input number the wire asked for (None = next free input).
+        self.wire_info = {}
+        self._design_exprs = {}  # id(operator) -> {param: expression}, see _sort_expressions
         self.palette_io_map = {}  # Maps palette_name -> {"inputs": [...], "outputs": [...], "path": ...}
         self.container_io_map = {}  # BUG-C FIX: Maps container_name -> {"outputs": [...]} for regular containers
         self.external_components = []  # Round-4 #1: external-tox refs, for the build-log summary
         self.build_warnings = []  # A5: loud non-fatal drops, surfaced in the tool envelope
+        # "comp1: operand 'multiply' written as 'mult'" -- parameters stored under another
+        # name or value than the design gave; a dict as an ordered set. See adjusted().
+        self._adjusted = {}
         # Components the design defines itself (containers with children). Primed by
         # _prepass_design_comps; see _write_design_comp_network for the wiring policy.
         self.design_comp_io = {}       # id(container dict) -> interface entry
@@ -902,22 +983,137 @@ class ToeBuilderBridge:
         # Each build entry point sets it from the design (.tox default True, .toe False).
         self.standalone = False
         self._linked_files = []        # relative paths a project build links (warning text)
+        # The built file's name ("<project>.toe"/".tox"): keys this build's entries in the
+        # output folder's record of what the builder wrote (output_guard.OutputGuard).
+        self._artifact = None
 
     def log(self, msg: str):
         if self.verbose:
             print(msg)
         logger.info(msg)
 
+    def _guard(self, artifact: str = None) -> OutputGuard:
+        """The output folder as this build sees it: replacing a file the builder did not
+        last write keeps a Backup/ copy first and says so in build_warnings."""
+        return OutputGuard(self.output_dir, artifact or self._artifact or "(unnamed)",
+                           self._warn, self.log)
+
+    def _warn(self, w: str):
+        """Record (and log) a loud non-fatal finding for the build-result `warnings`."""
+        self.build_warnings.append(w)
+        self.log(f"    WARNING: {w}")
+
+    def adjusted(self, most: int = 20) -> list:
+        """The build result's `adjusted` lines: what was written differently from what
+        the design asked for, so a caller can compare. Empty for most builds."""
+        lines = list(self._adjusted)
+        more = len(lines) - most
+        return lines[:most] + ([f"... and {more} more"] if more > 0 else [])
+
+    def _parameters(self, op: dict) -> dict:
+        """The parameters an operator or container asks for, as a copy: `parameters`, or
+        `params` (td_convert's and td_validate's spelling), with its own `expressions`
+        ({"sx": "op('null1')['scale']"}) and the ones listed elsewhere in the design
+        (_sort_expressions) merged in."""
+        out = {}
+        listed = self._design_exprs.get(id(op))
+        for key in ("params", "parameters", "expressions", "listed"):
+            got = listed if key == "listed" else op.get(key)
+            if not got or (key == "expressions" and isinstance(got, (list, tuple))):
+                continue      # a list was read by _sort_expressions
+            if not isinstance(got, dict):
+                raise ValueError(
+                    f"'{op.get('name')}': \"{key}\" must be an object of parameter names, e.g. "
+                    + ('{"tx": "absTime.seconds"}' if key == "expressions" else '{"period": 2}')
+                    + f"; got {type(got).__name__}.")
+            if key not in ("expressions", "listed"):
+                out.update(got)
+                continue
+            for pname, expr in got.items():
+                old = out.get(pname, 0)
+                # an existing constant value is kept beside the expression
+                out[pname] = (dict(old, expr=expr) if isinstance(old, dict)
+                              else {"expr": expr, "value": old})
+        return out
+
+    @staticmethod
+    def _value_and_expr(owner, pname, v) -> tuple:
+        """One parameter value of a design -> (value, expression or None, may be promoted).
+        A value is written plainly, as {"expr": ...} / {"expression": ...}, or the way
+        td_convert gives it ({"value": ..., "mode": "constant"|"expression"}). Any other
+        object would land in the file as its own Python text, so it fails the build."""
+        if not isinstance(v, dict):
+            return v, None, True
+        mode, value = str(v.get("mode") or "").lower(), v.get("value")
+        expr = v.get("expr") or v.get("expression")
+        if not expr and mode in ("expression", "expr") and isinstance(value, str):
+            expr, value = value, 0
+        if expr:
+            return (0 if value is None else value), expr, False
+        if value is None or isinstance(value, dict):
+            raise ValueError(
+                f"'{owner}': parameter '{pname}' is {str(v)[:80]}. Write the value itself, "
+                f"or {{\"expr\": \"absTime.seconds\"}} for an expression; give each "
+                f"component of a vector its own parameter or write a list.")
+        return value, None, mode != "constant"
+
+    def _warn_unread_keys(self, nodes):
+        """Name every key of an operator or container the builder does not read."""
+        known = set(_NODE_KEYS)
+        for specs in _load_docked_dats().values():
+            known.update(s["content"] for s in specs if isinstance(s.get("content"), str))
+        for node in nodes or []:
+            if not isinstance(node, dict):
+                continue
+            unread = [k for k in node if isinstance(k, str) and k not in known
+                      and not k.startswith("_")]
+            if unread:
+                shown = []
+                for k in unread[:8]:
+                    near = difflib.get_close_matches(k.replace("_", "").lower(),
+                                                     [n.lower() for n in known], 1, 0.7)
+                    near = next((n for n in sorted(known) if near and n.lower() == near[0]), None)
+                    if "custom" in k.lower():
+                        near = "customPars"
+                    shown.append(f"'{k}'" + (f" (did you mean '{near}'?)" if near else ""))
+                self._warn(f"'{node.get('name')}': the builder does not read "
+                           f"{', '.join(shown)}, so it had no effect.")
+            ops, _, nested = _WIRES.scope_parts(node)
+            self._warn_unread_keys(list(ops) + list(nested))
+
+    def _position(self, op: dict, default) -> list:
+        """[x, y] of an operator. A design may write [x, y], {"x", "y"}, or the
+        {"tile": [x, y, ...]} that td_convert gives. Where a node sits never fails a
+        build: anything else takes the default place, with a warning."""
+        pos = op.get("position")
+        if pos is None:
+            return list(default)
+        if isinstance(pos, dict):
+            got = pos.get("tile") if "tile" in pos else [pos.get("x"), pos.get("y")]
+            if got is None:         # td_convert's {"tile": null, "viewport": ...}
+                return list(default)
+        else:
+            got = pos
+        if isinstance(got, (list, tuple)):
+            try:                       # "100" is a number somebody quoted
+                got = [float(v) if isinstance(v, str) else v for v in got]
+                got = [int(v) if isinstance(v, float) and v.is_integer() else v for v in got]
+            except ValueError:
+                pass
+        if isinstance(got, (list, tuple)) and len(got) >= 2 and all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+                for v in got[:2]):
+            return list(got[:2])
+        self._warn(f"'{op.get('name')}': position {str(pos)[:60]!r} is not [x, y], so the node "
+                   f"was placed at {list(default)}. Write \"position\": [0, 0].")
+        return list(default)
+
     def _warn_palette_param_drop(self, component_name: str, op_name: str, dropped: dict):
         """A5 — record (and log) that parameter values on a palette reference are
         NOT applied. Pre-Palette-v2 behavior silently discarded them while the
         registration chunk text told the assistant to set them: green build,
         wrong output. Loud, non-fatal; surfaced via the build-result envelope."""
-        w = (f"palette '{component_name}' as '{op_name}': parameter values "
-             f"{sorted(dropped)} are NOT applied by the builder — the placeholder "
-             f"loads the component's .tox at open time with its saved defaults. "
-             f"Set them after the build (e.g. update_td_node_parameters), by menu "
-             f"TOKEN for menu parameters.")
+        w = _component_registry().palette_param_drop_message(component_name, op_name, dropped)
         self.build_warnings.append(w)
         self.log(f"    WARNING: {w}")
 
@@ -943,6 +1139,7 @@ class ToeBuilderBridge:
         # design asks for "standalone": true (text embedded, nothing linked).
         self.standalone = _truthy(network.get("standalone", False))
         self._linked_files = []
+        self._artifact = f"{project_name}.toe"
 
         # Setup directories
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -960,7 +1157,6 @@ class ToeBuilderBridge:
         self._prepass_component_io(network)
 
         # Build expression map
-        self._build_expression_map(network.get("expressions", []))
 
         # =================================================================
         # BUG-012 FIX: Extract table_data map for Table DAT operators
@@ -1034,6 +1230,8 @@ class ToeBuilderBridge:
         """
         self.connections = {}
         for conn in connections:
+            if not isinstance(conn, dict):
+                continue  # refused by the pre-pass, which rebuilds this map from every wire
             src = conn.get("from", "")
             dst = conn.get("to", "")
             if dst and src:
@@ -1053,14 +1251,67 @@ class ToeBuilderBridge:
                     if src not in self.connections[base_name]:
                         self.connections[base_name].append(src)
 
-    def _build_expression_map(self, expressions: list):
-        """Build a map of op/param -> expression."""
-        self.expressions = {}
-        for expr in expressions:
-            param_path = expr.get("parameter", "")
-            expression = expr.get("expression", "")
-            if param_path and expression:
-                self.expressions[param_path] = expression
+    def _sort_expressions(self, network: dict):
+        """Hand every expression listed apart from its operator to that operator.
+
+        The list may stand at design level or on a container. An entry is what the
+        designer expert writes, {"operator": "viz/level1", "param": "opacity",
+        "expression": "..."}, or {"parameter": "viz/level1/opacity", "expression": "..."}.
+        _parameters merges them like the operator's own `expressions`. An entry that
+        names no operator of the design is a warning: it used to vanish."""
+        self._design_exprs, at, lists = {}, {}, [("", network.get("expressions"))]
+        by_parent = {}         # name -> its operators in the flat `"parent": "geo1"` form
+        roots = ("project1", (self._artifact or "").rpartition(".")[0])
+
+        def walk(nodes, scope):
+            for n in nodes or []:
+                if not isinstance(n, dict) or not n.get("name"):
+                    continue
+                parent = str(n.get("parent") or "").strip("/") if not scope else ""
+                path = "/".join(p for p in (scope, parent, str(n["name"]).strip("/")) if p)
+                at[path] = n
+                if parent:
+                    by_parent.setdefault(str(n["name"]), []).append(n)
+                if isinstance(n.get("expressions"), (list, tuple)):
+                    lists.append((path, n["expressions"]))
+                ops, _, nested = _WIRES.scope_parts(n)
+                walk(list(ops) + list(nested), path)
+
+        walk(list(network.get("operators") or []) + list(network.get("containers") or []), "")
+
+        def find(scope, path):
+            segs = [p for p in str(path).split("/") if p]
+            whole = "/".join(segs)
+            if scope and f"{scope}/{whole}" in at:
+                return at[f"{scope}/{whole}"]
+            # the full path, with or without the project's own root in front; a list on a
+            # container speaks of that container only
+            for full in (whole, "/".join(segs[1:]) if segs and segs[0] in roots else ""):
+                if full in at and (not scope or f"{full}/".startswith(f"{scope}/")):
+                    return at[full]
+            flat = by_parent.get(whole, []) if not scope else []
+            return flat[0] if len(flat) == 1 else None
+
+        for scope, entries in lists:
+            if isinstance(entries, dict):      # design level {"viz/level1/opacity": "..."}
+                entries = [{"parameter": k, "expression": v} for k, v in entries.items()]
+            for e in entries or []:
+                node = par = expr = None
+                if isinstance(e, dict):
+                    expr = e.get("expression") or e.get("expr")
+                    par, path = e.get("param") or e.get("parameter"), e.get("operator") or e.get("op")
+                    if isinstance(par, str) and not path:
+                        path, par = par.rpartition("/")[::2]
+                    node = find(scope, path) if path else at.get(scope)
+                if node is None or not isinstance(par, str) or not par or not isinstance(expr, str):
+                    self._warn(
+                        f"expression {str(e)[:160]} had no effect: "
+                        + ("no operator of the design has that path."
+                           if isinstance(e, dict) and par and isinstance(expr, str) else
+                           "it cannot be read.")
+                        + ' Write {"operator": "viz/level1", "param": "opacity", "expression": "..."}.')
+                    continue
+                self._design_exprs.setdefault(id(node), {})[par] = expr
 
     def _write_system_files(self):
         """Write root-level system files for a `.toe` project (Round-4 #8 — make `.toe`
@@ -1148,7 +1399,7 @@ end
     def _write_container(self, container: dict, parent_path: str):
         """Write a container and its operators."""
         name = container.get("name", "container")
-        position = container.get("position", [0, 0])
+        position = self._position(container, [0, 0])
 
         # Support flat, nested, and children formats:
         # Flat: {"operators": [...], "connections": [...]}
@@ -1167,11 +1418,11 @@ end
         palette_name = container.get("palette")
         if palette_name:
             # A5 fail-loud: same drop as the operator-level palette branch
-            dropped = dict(container.get("parameters") or {})
-            for k in (container.get("expressions") or {}):
-                dropped.setdefault(k, None)
+            dropped = self._parameters(container)
             if dropped:
                 self._warn_palette_param_drop(palette_name, name, dropped)
+            if _CUSTOM_PARS.has_custom_pars(container):
+                self._warn(_CUSTOM_PARS.no_effect_message(name, f"palette '{palette_name}'"))
             self.log(f"  Palette component '{palette_name}' as '{name}'")
             self._embed_palette_v2(palette_name, name, parent_path, position)
             return
@@ -1193,17 +1444,17 @@ end
 """)
 
         # Write container .parm file (apply the container's own parameters via the shared loop)
-        container_params = container.get("parameters", {}) or {}
+        # Custom parameters (.cparm) and their values are split off first (BUG-K).
+        custom, container_params, custom_lines = self._custom_pars(
+            container, name, td_type, self._parameters(container))
         parm_lines = ["?"]
         parm_lines += self._param_lines(container_params, td_type, container.get("type", "container"),
                                         container_path, parent_path, name)
+        parm_lines += custom_lines
         parm_lines.append("?")
         self._write_file(f"{container_path}.parm", "\n".join(parm_lines) + "\n")
-
-        # BUG-K FIX: Write custom parameters if specified
-        custom_pars = container.get("customPars", []) or container.get("custom_pars", [])
-        if custom_pars:
-            self._write_custom_parameters(container_path, custom_pars)
+        if custom:
+            self._write_custom_parameters(container_path, *custom)
 
         # Create container directory
         (self.project_dir / container_path).mkdir(parents=True, exist_ok=True)
@@ -1273,6 +1524,8 @@ end
         fed_codes_lower = {str(k).lower() for k in params}
 
         for param_name, param_value in params.items():
+            param_value, inline_expression, promote = self._value_and_expr(
+                name, param_name, param_value)
             # Handle resolution specially
             if param_name.lower() == "resolution" and isinstance(param_value, (list, tuple)):
                 lines.append(_parm_line("resolutionw", 0, param_value[0]))
@@ -1314,9 +1567,12 @@ end
                 component_names = vector_params[param_name.lower()]
                 for i, comp_name in enumerate(component_names):
                     if i < len(param_value):
-                        comp_value = param_value[i]
+                        comp_value, expr, auto = self._value_and_expr(
+                            name, comp_name, param_value[i])
                         # Check if component value is an expression
-                        if isinstance(comp_value, str) and _is_expression(comp_value):
+                        if expr:
+                            lines.append(_parm_line(comp_name, 49, comp_value, expr))
+                        elif auto and isinstance(comp_value, str) and _is_expression(comp_value):
                             lines.append(_parm_line(comp_name, 49, 0, comp_value))
                         else:
                             td_value = self._format_param_value(comp_value)
@@ -1328,7 +1584,10 @@ end
                 base_name = indexed_params[param_name.lower()]
                 for i, val in enumerate(param_value):
                     indexed_name = f"{base_name}{i+1}"
-                    if isinstance(val, str) and _is_expression(val):
+                    val, expr, auto = self._value_and_expr(name, indexed_name, val)
+                    if expr:
+                        lines.append(_parm_line(indexed_name, 49, val, expr))
+                    elif auto and isinstance(val, str) and _is_expression(val):
                         lines.append(_parm_line(indexed_name, 49, 0, val))
                     else:
                         td_value = self._format_param_value(val)
@@ -1351,14 +1610,8 @@ end
                     and str(td_param_name).lower() != str(param_name).lower()):
                 td_param_name = param_name
 
-            # Handle expression dict format: {"expr": "...", "value": ...} or {"expression": "..."}
-            inline_expression = None
-            if isinstance(param_value, dict):
-                inline_expression = param_value.get("expr") or param_value.get("expression")
-                if inline_expression:
-                    # Extract the constant value if provided, otherwise use 0
-                    param_value = param_value.get("value", 0)
-            elif isinstance(param_value, str):
+            # {"expr": "...", "value": ...} was taken apart above (_value_and_expr).
+            if promote and isinstance(param_value, str):
                 # Auto-detect expression strings containing TD Python patterns; both
                 # the raw and resolved names are checked against _NEVER_EXPR_PARAMS
                 # so constant file paths (externaltox) are never promoted.
@@ -1374,18 +1627,26 @@ end
             # the shipped KB — the single source of truth. See quarantine/README.md.
             td_value = resolve_menu_value(td_param_name, param_value)
 
-            # Check if there's an expression for this param (inline or from expressions map)
-            expr_key = f"{full_path.replace('project1/', '')}/{param_name}"
-            alt_expr_key = f"{container_path.replace('project1/', '')}/{name}/{param_name}"
-
-            expression = inline_expression or self.expressions.get(expr_key) or self.expressions.get(alt_expr_key)
-
+            expression = inline_expression
             if expression:
                 # Mode 49 = Python expression (mode 17 is for CHOP expressions).
                 lines.append(_parm_line(td_param_name, 49, td_value, expression))
             else:
                 # Mode 0 = constant
                 lines.append(_parm_line(td_param_name, 0, td_value))
+            if isinstance(param_value, (list, tuple)) and not expression:
+                self._warn(f"'{name}': '{param_name}' was given a list, which the builder cannot "
+                           f"split for this parameter; it was written as the text "
+                           f"{str(td_value)[:60]!r}. Set each component by its own name.")
+            renamed = str(td_param_name).lower() != str(param_name).lower()
+            revalued = (not expression and not isinstance(param_value, bool)
+                        and str(td_value).lower() != str(param_value).lower())
+            if renamed or revalued:
+                self._adjusted[
+                    f"{name}: {param_name}"
+                    + (f" written as {td_param_name}" if renamed else "")
+                    + (f"{' with' if renamed else ''} value {str(param_value)[:40]!r} "
+                       f"written as {str(td_value)[:40]!r}" if revalued else "")] = True
 
         return lines
 
@@ -1394,8 +1655,7 @@ end
         name = op.get("name", f"op{idx}")
         op_type = op.get("type", "null")
         op_family = op.get("family")  # Extract explicit family field
-        params = op.get("parameters", {}).copy()  # Copy to avoid mutating original
-        position = op.get("position", [idx * 150, 0])
+        position = self._position(op, [idx * 150, 0])
 
         # =================================================================
         # BUG-002 FIX PART 2: Detect COMP operators with children
@@ -1411,17 +1671,7 @@ end
         # OPERATOR-LEVEL EXPRESSIONS - Merge into params with expression mode
         # Supports: {"expressions": {"sx": "op('null1')['scale']", ...}}
         # =================================================================
-        op_expressions = op.get("expressions", {})
-        for param_name, expr in op_expressions.items():
-            if param_name not in params:
-                # New param with expression, default value 0
-                params[param_name] = {"expr": expr, "value": 0}
-            elif isinstance(params[param_name], dict):
-                # Already a dict, add/override expression
-                params[param_name]["expr"] = expr
-            else:
-                # Preserve existing constant value, add expression
-                params[param_name] = {"expr": expr, "value": params[param_name]}
+        params = self._parameters(op)  # a copy: the design is never written to
 
         # =================================================================
         # PALETTE / PRE-BUILT COMPONENT REFERENCE
@@ -1438,6 +1688,10 @@ end
             # a green build produce wrong output.
             if params:
                 self._warn_palette_param_drop(palette_component, name, params)
+            if _GLSL_UNIFORMS.has_uniforms(op.get("uniforms")):
+                self._warn(_GLSL_UNIFORMS.no_effect_message(name, f"palette '{palette_component}'"))
+            if _CUSTOM_PARS.has_custom_pars(op):
+                self._warn(_CUSTOM_PARS.no_effect_message(name, f"palette '{palette_component}'"))
             self._embed_palette_v2(palette_component, name, container_path, position)
             return
 
@@ -1496,14 +1750,27 @@ end
                 self.log(f"              Hint: Add \"{req_param}\": \"<source_operator_name>\" to parameters")
 
         # Check for GLSL TOP with uniforms - use special parm builder
-        glsl_uniforms = op.get("uniforms", [])
-        is_glsl_top = td_type in ("TOP:glsl", "TOP:glslmulti", "TOP:glslTOP")
         # BUG 4: a GLSL POP's `uniforms` must also become Vectors-page uniforms. Unlike the
         # GLSL TOP (which uses the _build_glsl_parm early-return path), a glslPOP keeps its
         # normal parm flow (outputattrs / Create-Attributes / computedat wiring) and we
         # append the uniform lines into it below. GLSL POP + GLSL Advanced POP carry the
-        # Vectors page.
-        is_glsl_pop = td_type in ("POP:glsl", "POP:glsladv")
+        # Vectors page. Which ops, and which `uniforms` shapes, are decided by the rule set
+        # td_validate shares (engine/core/glsl_uniforms.py): a malformed value fails the
+        # build with td_validate's message instead of being dropped or zeroed.
+        uniform_host = _GLSL_UNIFORMS.uniform_host(td_type)
+        is_glsl_top = uniform_host == "TOP"
+        is_glsl_pop = uniform_host == "POP"
+        glsl_uniforms = []
+        if uniform_host:
+            glsl_uniforms, problems = _GLSL_UNIFORMS.check_uniforms(op.get("uniforms"), name)
+            if problems:
+                raise ValueError(" ".join(problems))
+        elif _GLSL_UNIFORMS.has_uniforms(op.get("uniforms")):
+            self._warn(_GLSL_UNIFORMS.no_effect_message(name, td_type))
+
+        # Custom parameters (.cparm) and their values in `parameters`: checked by the rule
+        # set td_validate shares; values leave `params` and are written below.
+        custom, params, custom_lines = self._custom_pars(op, name, td_type, params)
 
         # Live create() auto-docks an op's helper DATs (GLSL shader/info DATs, callback
         # script DATs, table DATs, ...); the offline builder must replicate it. Driven by
@@ -1548,6 +1815,11 @@ end
                 inputs = list(self.connections[key])
                 input_key = key
                 break
+        # The input number each wire asked for (None = next free input), in step with
+        # `inputs`; a direct call that skipped the pre-pass has none.
+        infos = list(self.wire_info.get(input_key, [])) if input_key else []
+        if len(infos) != len(inputs):
+            infos = [{"input": None, "label": f"'{s}' -> '{name}'"} for s in inputs]
 
         # A wire into a component the design defines comes from OUTSIDE the component,
         # so it is not its In op's own input: TD stores it as a compinputs row in
@@ -1558,14 +1830,23 @@ end
         design_owner = self._design_comp_at.get(container_path)
         if design_owner is not None and name in design_owner["in_names"]:
             into_comp = {w["pair"] for w in design_owner["inbound"]}
-            inputs = [s for s in inputs if (input_key, s) not in into_comp]
+            kept = [(s, i) for s, i in zip(inputs, infos) if (input_key, s) not in into_comp]
+            inputs, infos = [s for s, _ in kept], [i for _, i in kept]
 
         # BUG-3: an external-tox placeholder's own .n must carry NO inputs block — TD
         # silently drops sibling-name inputs on a COMP whose connectors don't exist until
         # its external tox loads (palette parity). Its in-wires serialize instead as the
         # TD-native compinputs block in <name>.network, written after the .parm below.
         if external_tox:
-            inputs = []
+            inputs, infos = [], []
+
+        # Which input each wire goes to: the number it gives, else the next free one in
+        # the order given (a design without numbers: 0, 1, 2 ... as always). TD keeps
+        # gaps: a .n may hold only "1\t<source>".
+        placed, problem = _WIRES.place(input_key or name,
+                                       [dict(inf, i=i) for i, inf in enumerate(infos)])
+        if problem:
+            raise ValueError(problem)
 
         for src in inputs:
             self._written_wires.add((input_key, src))
@@ -1574,6 +1855,7 @@ end
         # Resolve palette sources to internal output operators
         if inputs:
             inputs = [self._resolve_palette_source(src, consumer=name) for src in inputs]
+        rows = [(slot, inputs[w["i"]]) for slot, w in placed]
 
         # =================================================================
         # BUG-013 FIX: Auto-populate conversion operator params from wire inputs
@@ -1586,8 +1868,8 @@ end
             param_keys_lower = [p.lower() for p in params.keys()]
 
             if req_param not in params and req_param.lower() not in param_keys_lower:
-                # Extract source operator name from first input
-                source_path = inputs[0]
+                # Extract source operator name from the first input
+                source_path = rows[0][1]
                 source_name = source_path.split("/")[-1] if "/" in source_path else source_path
                 # REGRESSION FIX: Wrap in op('...') for expression mode (mode 49)
                 # Conversion operator params (dat, sop, chop, top) need expression syntax
@@ -1617,9 +1899,9 @@ tile {position[0]} {position[1]} 130 90
 flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
 """
 
-        if inputs:
+        if rows:
             n_content += "inputs\n{\n"
-            for i, src in enumerate(inputs):
+            for i, src in rows:
                 # Convert connection path to relative within container
                 # container_path is like "project1/two_chops"
                 # src from YAML is like "two_chops/noise1" or "julia1/out1"
@@ -1647,7 +1929,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # host's docked-DAT links (e.g. pixeldat -> <op>_pixel) land in its .parm without
         # mutating the caller's design dict.
         if is_glsl_top and glsl_uniforms:
-            self._build_glsl_parm(op, full_path, docked_wiring)
+            self._build_glsl_parm(op, full_path, docked_wiring, glsl_uniforms,
+                                  params, td_type, container_path)
             return  # Skip regular parm generation
 
         # Build .parm file content using ground truth validation. The per-param loop is
@@ -1655,6 +1938,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # `parameters` the same way an operator does (BUG 2).
         parm_lines = ["?"]
         parm_lines += self._param_lines(params, td_type, op_type, full_path, container_path, name)
+        parm_lines += custom_lines
 
         # Wire host -> its docked children (callbacks/pixeldat/computedat/dat/...). Raw =
         # bypasses param validation (builder-owned links, not authored params) to match
@@ -1666,7 +1950,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # Ticket 17: the DAT's file text, and in a project build its relative link.
         script = op.get("script", "") or op.get("text", "") or op.get("textContent", "") or op.get("content", "") or ""
         if file_link:
-            script = self._apply_file_link(op, name, file_link, script, parm_lines)
+            script = self._apply_file_link(op, name, file_link, script, parm_lines, td_type)
 
         # external-tox reference lines (raw, see the external_tox block above).
         parm_lines.extend(external_raw_lines)
@@ -1706,13 +1990,9 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         if content and "DAT" in td_type and isinstance(content, list):
             self._write_binary_table(f"{full_path}.table", content)
 
-        # BUG-003 FIX: Write custom parameters if operator is a base COMP
-        # Custom parameters are stored in .cparm files and only apply to base COMPs
-        if td_type == "COMP:base" or "base" in td_type.lower():
-            custom_pars = op.get("customPages", []) or op.get("customPars", [])
-            if custom_pars:
-                self._write_custom_parameters(full_path, custom_pars)
-                self.log(f"    Created {len(custom_pars)} custom parameters on {name}")
+        # BUG-003 FIX: custom parameters live in a .cparm beside the COMP's .parm
+        if custom:
+            self._write_custom_parameters(full_path, *custom)
 
     def _take_file_link(self, op: dict, params: dict, name: str):
         """Ticket 17: pull a DAT's file link out of the design -- the op fields
@@ -1732,7 +2012,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         sync = _truthy(op.get("sync")) or _truthy(taken.get("syncfile", False))
         return {"path": rel, "sync": sync}
 
-    def _apply_file_link(self, op: dict, name: str, link: dict, script, parm_lines: list):
+    def _apply_file_link(self, op: dict, name: str, link: dict, script, parm_lines: list,
+                         td_type: str = ""):
         """Ticket 17: carry out a DAT's file link. Returns the text to embed in the DAT.
 
         Project build: write `file` (+ `syncfile on`/`loadonstart on` when synced) into
@@ -1763,13 +2044,17 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         if link["sync"]:
             parm_lines.append(_parm_line("syncfile", 0, "on"))
             parm_lines.append(_parm_line("loadonstart", 0, "on"))
-        fpath.parent.mkdir(parents=True, exist_ok=True)
+        if td_type in _DATS_WITH_READ_ENCODING and \
+                not any(ln.startswith("defaultreadencoding ") for ln in parm_lines):
+            parm_lines.append(_parm_line("defaultreadencoding", 0, "utf8"))
+        # The design's text wins, but a file changed since the builder wrote it is kept
+        # as a Backup/ copy first (output_guard), and the build's warnings say where.
         if text is not None:
-            fpath.write_bytes(text.encode("utf-8"))
+            self._guard().write(rel, text.encode("utf-8"))
         elif fpath.exists():
             self.log(f"    {name}: keeping existing {rel} (design gives no text)")
         else:
-            fpath.write_bytes(b"")
+            self._guard().write(rel, b"")
         self._linked_files.append(rel)
         return script
 
@@ -1808,8 +2093,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             # TD's last-wins leaves the host pointing at our stub. (The shader-field path
             # doesn't set the link param, so it still auto-docks normally.)
             hp = spec.get("host_param")
-            if hp and (op.get("parameters") or {}).get(hp):
-                self.log(f"    [docking] {host_name}: design sets {hp}={op['parameters'][hp]}; "
+            if hp and self._parameters(op).get(hp):
+                self.log(f"    [docking] {host_name}: design sets {hp}={self._parameters(op)[hp]}; "
                          f"skipping auto-dock of {spec['suffix']}")
                 continue
             ox, oy = offsets[i] if i < len(offsets) else (160 * i, -120)
@@ -1856,23 +2141,25 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 else:
                     rel = f"{spec['file_dir']}/{child}.{spec['file_ext']}"
                     fpath = self.output_dir / rel
-                    fpath.parent.mkdir(parents=True, exist_ok=True)
                     # Design-authored content is the source of truth. When the design carries
                     # none, an existing on-disk file is syncfile-authored work (a hand-edited
                     # shader/script from a prior build) -- preserve it, never re-stub it.
+                    # Replacing a file the builder did not last write keeps a Backup/ copy
+                    # first (output_guard) and the build's warnings say where.
                     if authored:
-                        fpath.write_text(authored, encoding="utf-8", newline="\n")
+                        self._guard().write(rel, authored.encode("utf-8"))
                     elif fpath.exists():
                         self.log(f"    [docking] {host_name}: keeping existing {fpath.name} "
                                  f"(design authors no {spec.get('role') or dat} content; not re-stubbing)")
                     else:
-                        fpath.write_text(spec.get("stub", ""), encoding="utf-8", newline="\n")
+                        self._guard().write(rel, spec.get("stub", "").encode("utf-8"))
                     # Relative path (ticket 17): TD resolves it against the open project's
                     # folder. _parm_line still quotes it if the name carries a space.
                     self._linked_files.append(rel)
                     parm = ("?\n" + _parm_line("file", 0, rel) + "\n"
                             + _parm_line("syncfile", 0, "on") + "\n"
-                            + _parm_line("loadonstart", 0, "on") + "\n")
+                            + _parm_line("loadonstart", 0, "on") + "\n"
+                            + _parm_line("defaultreadencoding", 0, "utf8") + "\n")
                 if dat == "text":
                     parm += _parm_line("language", 0, spec.get("language") or "text") + "\n"
                     if spec.get("extension"):
@@ -1906,15 +2193,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         already accepts `shader`). It is gated off for ops that also have a separate pixel
         DAT (a GLSL TOP) so a TOP's pixel `shader` is never duplicated into its compute
         DAT -- the caller passes allow_generic=not has_pixel (see _write_docked_dats)."""
-        role_fields = {
-            "pixel":     ["shader", "pixel", "pixelshader", "pixel_shader", "fragment", "frag",
-                          "content", "text"],
-            "compute":   ["compute", "computeshader", "compute_shader"],
-            "vertex":    ["vertex", "vertexshader", "vertex_shader", "vert"],
-            "callbacks": ["callbacks", "script", "callback"],
-            "rules":     ["rules"],
-        }
-        fields = list(role_fields.get(role, [role]))
+        fields = list(_ROLE_FIELDS.get(role, [role]))
         if allow_generic and role == "compute":
             fields += ["shader", "content", "text"]
         for field in fields:
@@ -1959,7 +2238,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self._write_file(f"{info_rel}.parm", parm_content)
         self.log(f"    [F6] Auto-added docked Info DAT '{host_name}_info' -> {host_name}")
 
-    def _build_glsl_parm(self, op: dict, full_path: str, docked_wiring: dict = None):
+    def _build_glsl_parm(self, op: dict, full_path: str, docked_wiring: dict,
+                         uniforms: list, params: dict, td_type: str, container_path: str):
         """Build .parm file for GLSL TOP with uniforms.
 
         GLSL TOP uniforms use special format in .parm files (Bug #8 fix):
@@ -1984,69 +2264,41 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # Local view only — never mutate the caller's design dict. docked_wiring carries the
         # builder-owned docked-DAT links (host_param -> child), which _write_docked_dats only
         # emits for children the design didn't already provide, so a plain merge is safe.
-        params = dict(op.get("parameters", {}))
+        params = dict(params)
         if docked_wiring:
             params.update(docked_wiring)
-        # Accept the dict form {name: value} exactly like the GLSL POP path
-        # (_glsl_pop_uniform_lines): the loop below expects [{"name","value",...}] and
-        # crashed on a dict ('str' object has no attribute 'get').
-        uniforms = op.get("uniforms", [])
-        if isinstance(uniforms, dict):
-            uniforms = [{"name": k, "value": v} for k, v in uniforms.items()]
-        elif isinstance(uniforms, list):
-            uniforms = [u for u in uniforms if isinstance(u, dict)]
-        else:
-            uniforms = []
+        # `uniforms` arrives checked and normalised by glsl_uniforms.check_uniforms (both
+        # the dict and the list form; a malformed value already failed the build):
+        # [{"name", "values", "exprs", "type"}], one value/expression per component.
 
         self.log(f"    Building GLSL parm with {len(uniforms)} uniforms")
 
         # Shader DAT reference (pixeldat or shader_dat)
         shader_dat = params.get("pixeldat") or params.get("shader_dat") or op.get("shader_dat")
         if shader_dat:
-            lines.append(_parm_line("pixeldat", 0, shader_dat))
+            value, expr, _ = self._value_and_expr(op.get("name"), "pixeldat", shader_dat)
+            lines.append(_parm_line("pixeldat", 49, value, expr) if expr
+                         else _parm_line("pixeldat", 0, value))
 
-        # Resolution
-        if "resolutionw" in params:
-            lines.append(_parm_line("resolutionw", 0, params["resolutionw"]))
-        if "resolutionh" in params:
-            lines.append(_parm_line("resolutionh", 0, params["resolutionh"]))
-
-        # Other standard parameters. Raw = no KB validation/auto-promotion (this early-
-        # return path deliberately bypasses _param_lines); serialization stays
-        # quoting-aware via _parm_line so a spaced value can't desync the file.
-        for pname, pval in params.items():
-            if pname not in ("pixeldat", "shader_dat", "resolutionw", "resolutionh"):
-                lines.append(_parm_line(pname, 0, pval))
+        # Other parameters, written the way every operator's are: expressions, vectors and
+        # names included. (They went out raw here, so {"expr": ...} became its own text.)
+        wired = set(docked_wiring or {}) | {"pixeldat", "shader_dat"}
+        lines += self._param_lines({k: v for k, v in params.items() if k not in wired}, td_type,
+                                   op.get("type", "glsl"), full_path, container_path,
+                                   op.get("name", ""))
+        for pname in wired - {"pixeldat", "shader_dat"}:
+            lines.append(_parm_line(pname, 0, params[pname]))
 
         # Process uniforms array -> vec#name, vec#valuex/y/z/w format
         for idx, uni in enumerate(uniforms):
-            name = uni.get("name", f"uniform{idx}")
-            value = uni.get("value", 0)
-            expr = uni.get("expr") or uni.get("expression")
-
-            # Normalize value to 4-component list
-            if isinstance(value, (int, float)):
-                values = [value, 0, 0, 0]
-            elif isinstance(value, (list, tuple)):
-                values = list(value) + [0] * (4 - len(value))
-            else:
-                values = [0, 0, 0, 0]
-
             # Uniform name: vec{N}name
-            lines.append(_parm_line(f"vec{idx}name", 0, name))
+            lines.append(_parm_line(f"vec{idx}name", 0, uni["name"]))
 
             # Value components: vec{N}valuex, vec{N}valuey, vec{N}valuez, vec{N}valuew
+            # (all four written; components the uniform does not give are 0)
             for i, comp in enumerate(['x', 'y', 'z', 'w']):
-                v = values[i] if i < len(values) else 0
-
-                # Check for expression (single string applies to first component)
-                comp_expr = None
-                if isinstance(expr, str) and i == 0:
-                    comp_expr = expr
-                elif isinstance(expr, dict):
-                    comp_expr = expr.get(comp)
-                elif isinstance(expr, list) and i < len(expr):
-                    comp_expr = expr[i]
+                v = uni["values"][i] if i < len(uni["values"]) else 0
+                comp_expr = uni["exprs"][i] if i < len(uni["exprs"]) else None
 
                 if comp_expr:
                     # Mode 49 = Python expression (quoted -- a spaced expression
@@ -2062,45 +2314,27 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
     def _glsl_pop_uniform_lines(self, uniforms) -> list:
         """Build GLSL POP Vectors-page uniform .parm lines (BUG 4).
 
-        Accepts the dict form ``{name: value}`` (what the GAPS report passes) and the list
-        form ``[{"name","value"[, "type","expr"]}]``. Scalars and component lists are both
-        supported. Emits, per uniform N:
+        Takes the list glsl_uniforms.check_uniforms returns for the design's `uniforms`
+        (dict form ``{name: value}`` or list form ``[{"name","value"[, "type","expr"]}]``,
+        already checked). Emits, per uniform N:
             vec{N}name 0 <name>
             vec{N}type 0 <float|vec2|vec3|vec4>     # inferred from #components unless given
             vec{N}value{x,y,z,w} <mode> <value> [expr]
         `vec{N}type` is required on a GLSL POP to declare the uniform (the GLSL TOP path in
         _build_glsl_parm omits it). Returns the lines (no leading/trailing `?`)."""
-        if isinstance(uniforms, dict):
-            items = [{"name": k, "value": v} for k, v in uniforms.items()]
-        elif isinstance(uniforms, list):
-            items = [u for u in uniforms if isinstance(u, dict)]
-        else:
-            return []
-
         type_by_n = {1: "float", 2: "vec2", 3: "vec3", 4: "vec4"}
         suffixes = ["x", "y", "z", "w"]
         lines = []
-        for idx, uni in enumerate(items):
-            name = uni.get("name", f"uniform{idx}")
-            value = uni.get("value", 0)
-            expr = uni.get("expr") or uni.get("expression")
+        for idx, uni in enumerate(uniforms):
+            comps = uni["values"]
+            utype = uni["type"] or type_by_n[len(comps)]
 
-            comps = list(value) if isinstance(value, (list, tuple)) else [value]
-            comps = comps[:4] if comps else [0]
-            utype = uni.get("type") or type_by_n.get(len(comps), "float")
-
-            lines.append(_parm_line(f"vec{idx}name", 0, name))
+            lines.append(_parm_line(f"vec{idx}name", 0, uni["name"]))
             lines.append(_parm_line(f"vec{idx}type", 0, utype))
             for i, comp in enumerate(comps):
-                # Per-component expression: a single string applies to x; a list/dict maps
-                # by index/component (mode 49 = Python expression, else mode 0 = constant).
-                comp_expr = None
-                if isinstance(expr, str) and i == 0:
-                    comp_expr = expr
-                elif isinstance(expr, (list, tuple)) and i < len(expr):
-                    comp_expr = expr[i]
-                elif isinstance(expr, dict):
-                    comp_expr = expr.get(suffixes[i])
+                # Per-component expression (mode 49 = Python expression, else mode 0 =
+                # constant); check_uniforms already mapped str/list/dict `expr` by component.
+                comp_expr = uni["exprs"][i]
                 if comp_expr:
                     lines.append(_parm_line(f"vec{idx}value{suffixes[i]}", 49, comp, comp_expr))
                 else:
@@ -2159,21 +2393,13 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
     # COMPONENTS THE DESIGN DEFINES ITSELF (containers with children)
     # =========================================================================
 
-    _COMP_TYPES = ("container", "panel", "geo", "geometry", "base", "light", "camera",
-                   "null_comp", "window", "widget", "field", "button", "slider", "list")
+    _COMP_TYPES = _WIRES.COMP_TYPES
 
     def _is_comp_with_children(self, op) -> bool:
         """BUG-002: a COMP operator listing its own children is written as a container
-        (_write_container), unless it is an external_tox placeholder."""
-        if not isinstance(op, dict):
-            return False
-        op_type = str(op.get("type", "null")).lower()
-        family = op.get("family")
-        has_children = op.get("children", []) or op.get("operators", []) or op.get("network", {})
-        is_comp_type = (op_type in self._COMP_TYPES or op_type.startswith("comp:")
-                        or (family and str(family).upper() == "COMP"))
-        return bool(is_comp_type and has_children
-                    and not (op.get("external_tox") or op.get("externaltox")))
+        (_write_container), unless it is an external_tox placeholder. The rule td_validate
+        shares (core/wires.py)."""
+        return _WIRES.is_comp_with_children(op)
 
     @staticmethod
     def _container_parts(container: dict):
@@ -2213,7 +2439,17 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self._written_wires = set()
         self.wires_written = 0
         self.container_io_map = {}
+        self.wire_info = {}
+        # Every wire is read by the rules td_validate shares: a wire that cannot be read,
+        # two wires on one input or an input a component does not have stops the build
+        # with td_validate's words, before anything is written.
+        problems = _WIRES.design_wire_problems(network, self._component_inputs)
+        if problems:
+            more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
+            raise ValueError(" ".join(problems[:3]) + more)
         top_ops = network.get("operators", []) or []
+        self._warn_unread_keys(list(top_ops) + list(network.get("containers", []) or []))
+        self._sort_expressions(network)
         top = self._design_tree(None, top_ops, network.get("containers", []) or [])
         top_names = self._scope_names(top_ops, network.get("containers", []) or [])
         # ToxBuilder's `"parent"` field form: the named parents are containers too.
@@ -2223,8 +2459,25 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # The connection map is rebuilt here from each wire's one settled spelling, so
         # the wire the builder writes and the wire it declared are the same pair.
         self.connections = {}
-        self._sort_scope_wires(None, network.get("connections", []) or [], top, top_names)
+        carriers = list(top_ops) + list(network.get("containers", []) or [])
+        self._sort_scope_wires(None, network.get("connections", []) or [], top, top_names,
+                               carriers)
         self._wires_normalized = True
+
+    def _component_inputs(self, node: dict):
+        """(In op names in connector order, index authority, tox) of a palette or
+        external_tox node, for the shared wire check; None when not known here (an
+        unknown palette name fails on its own, an unreadable .tox when it is wired)."""
+        if node.get("palette"):
+            try:
+                e = self._palette_io_entry(node["palette"])
+            except ValueError:
+                return None
+            return [d["name"] for d in e["inputs"]], e["index_authority"], e["tox"]
+        e = self.palette_io_map.get(node.get("name"))
+        if e is not None and e.get("origin") == "external_tox" and e.get("inputs") is not None:
+            return [d["name"] for d in e["inputs"]], False, e["tox"]
+        return None
 
     def _design_tree(self, scope_name, ops, containers) -> dict:
         """name -> interface entry for the design-defined components directly inside a
@@ -2246,11 +2499,14 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 family, _, base = token.partition(":")
                 io = {"name": o.get("name", f"op{idx}"), "family": family}
                 if base == "in":
-                    ins.append(io)
+                    ins.append((io, o))
                 elif base == "out":
-                    outs.append(io)
-            ins.sort(key=lambda d: self._natural_key(d["name"]))
-            outs.sort(key=lambda d: self._natural_key(d["name"]))
+                    outs.append((io, o))
+            # TD's connector order: the connectorder parameter, then the name (natural).
+            ins = [io for io, o in sorted(ins, key=lambda p: _WIRES.connector_key(
+                dict(p[1], name=p[0]["name"])))]
+            outs = [io for io, o in sorted(outs, key=lambda p: _WIRES.connector_key(
+                dict(p[1], name=p[0]["name"])))]
             rel = f"{scope_name}/{name}" if scope_name else name
             entry = {
                 "name": name, "rel_path": rel,
@@ -2258,6 +2514,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 "in_names": [d["name"] for d in ins],
                 "out_names": [d["name"] for d in outs],
                 "inbound": [], "connections": c_conns,
+                "carriers": list(c_ops) + list(c_nested),
                 "names": self._scope_names(c_ops, c_nested),
             }
             entry["children"] = self._design_tree(name, c_ops, c_nested)
@@ -2303,30 +2560,45 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
     _IN_SUFFIX = re.compile(r"in(?:put)?\d*")
     _OUT_SUFFIX = re.compile(r"out(?:put)?\d*")
 
-    def _sort_scope_wires(self, scope_name, conns, children: dict, names: dict):
-        """Settle each wire declared in one scope to one spelling, record it, add it to
-        the connection map, and queue the ones INTO a component."""
-        for conn in conns:
-            if not isinstance(conn, dict):
-                continue
-            src, dst = conn.get("from", ""), conn.get("to", "")
-            if not (src and dst):
-                continue
-            key, key_src = self._settle_wire(scope_name, children, names, src, dst)
+    def _sort_scope_wires(self, scope_name, conns, children: dict, names: dict,
+                          carriers=()):
+        """Settle each wire declared in one scope (its connections, then its operators'
+        own `inputs`) to one spelling, record it, add it to the connection map with the
+        input number it asks for, and queue the ones INTO a component."""
+        wires = []
+        for i, conn in enumerate(conns):
+            w, problem = _WIRES.read_wire(conn, f"connections[{i}]")
+            if problem:
+                raise ValueError(problem)
+            wires.append(w)
+        for o in carriers or ():
+            if isinstance(o, dict):
+                got, problems = _WIRES.read_op_inputs(o, f"operator '{o.get('name')}'")
+                if problems:
+                    raise ValueError(problems[0])
+                wires.extend(got)
+        for w in wires:
+            key, key_src, number = self._settle_wire(scope_name, children, names, w["from"],
+                                                     w["to"], w["input"], w["label"])
             if key is None:
                 continue
             self._declared_wires.add((key, key_src))
             bucket = self.connections.setdefault(key, [])
+            info = self.wire_info.setdefault(key, [])
             # Top-level duplicates were always kept (and written twice); container-local
-            # ones de-duplicated — both as before.
-            if scope_name is None or key_src not in bucket:
+            # ones de-duplicated — both as before (a duplicate is the same source AND input).
+            if scope_name is None or not any(
+                    s == key_src and inf["input"] == number for s, inf in zip(bucket, info)):
                 bucket.append(key_src)
+                info.append({"input": number, "label": w["label"]})
         for entry in children.values():
             self._sort_scope_wires(entry["name"], entry["connections"], entry["children"],
-                                   entry["names"])
+                                   entry["names"], entry.get("carriers"))
 
-    def _settle_wire(self, scope_name, children, names, src, dst):
-        """One wire -> (connection-map key, source) in the builder's single spelling:
+    def _settle_wire(self, scope_name, children, names, src, dst, number=None, lbl=None):
+        """One wire -> (connection-map key, source, input number) in the builder's single
+        spelling. A number into a component becomes the In op it names (number None);
+        'op/in2' on an ordinary operator becomes input 1. The spelling:
         both ends relative to the scope the wire really lives in, written
         '<immediate container>/<path>' inside a container and '<path>' at the top.
 
@@ -2338,10 +2610,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         component are queued for its .network."""
         s = [p for p in src.split("/") if p]
         d = [p for p in dst.split("/") if p]
+        lbl = lbl or _WIRES.label(src, dst)
         if not s or not d:
-            return None, None
+            return None, None, None
         if s[0] == "..":  # parent-relative source: written as given, never checked
-            return (self._scoped(scope_name, d), src)
+            return (self._scoped(scope_name, d), src, number)
         root = "project1" if scope_name is None else scope_name
         for parts in (s, d):
             if len(parts) > 1 and parts[0] == root and root not in names:
@@ -2376,11 +2649,27 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 f"Connection '{src}' -> '{dst}' wires component '{d[0]}' into itself.")
         if comp is None or s[0] == d[0]:
             # An ordinary wire between siblings; _write_operator writes it.
-            if names.get(d[0]) == "plain" and len(d) == 2 and self._IN_SUFFIX.fullmatch(d[1]):
-                d = d[:1]  # 'level1/in1' on an ordinary operator is 'level1'
-            return self._scoped(scope, d), self._scoped(scope, s)
+            if names.get(d[0]) == "plain" and len(d) == 2:
+                is_in, suffix_n, problem = _WIRES.in_suffix(d[1])
+                if is_in:  # 'level1/in2' on an ordinary operator is 'level1', input 1
+                    if problem:
+                        raise ValueError(f"Connection {lbl}: {problem}")
+                    if suffix_n is not None and number is not None and suffix_n != number:
+                        raise ValueError(_WIRES.suffix_conflict(lbl, d[1], suffix_n, number))
+                    number = suffix_n if suffix_n is not None else number
+                    d = d[:1]
+            elif names.get(d[0]) == "comp" and number is not None:
+                d = [d[0], self._placeholder_input(scope, d, number, lbl)]
+                number = None
+            return self._scoped(scope, d), self._scoped(scope, s), number
         pair = (self._scoped(scope, d), self._scoped(scope, s))
         rest = d[1:]
+        if number is not None:
+            in_op, problem = _WIRES.component_input(d[0], "", comp["in_names"], True, number,
+                                                    rest[0] if rest else None, lbl)
+            if problem:
+                raise ValueError(problem)
+            rest, number = [in_op], None
         if len(rest) > 1 or (rest and rest[0] not in comp["in_names"]):
             ins = comp["in_names"]
             raise ValueError(
@@ -2392,7 +2681,27 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             "in_op": rest[0] if rest else None, "src": s, "scope": scope, "node": node,
             "pair": pair, "label": f"'{src}' -> '{dst}'",
         })
-        return pair
+        return pair + (None,)
+
+    def _placeholder_input(self, scope, d, number, lbl) -> str:
+        """The In op a numbered wire into a palette / external_tox component takes."""
+        entry = self.palette_io_map.get(d[0])
+        if entry is None or entry.get("rel_path") != self._scoped(scope, d[:1]):
+            raise ValueError(
+                f"Connection {lbl} asks for input {number} of component '{d[0]}', but the "
+                f"builder cannot tell which component that is (another component in the "
+                f"design has the same name). Give the components distinct names, or name "
+                f"the In op, e.g. \"to\": \"{d[0]}/<In op>\".")
+        if entry.get("inputs") is None:
+            raise ValueError(entry.get("unavailable_message")
+                             or f"component '{d[0]}' is wired but its interface is "
+                                f"unavailable at build time.")
+        in_op, problem = _WIRES.component_input(
+            d[0], entry.get("tox") or "", [x["name"] for x in entry["inputs"]],
+            entry.get("index_authority", True), number, d[1] if len(d) == 2 else None, lbl)
+        if problem:
+            raise ValueError(problem)
+        return in_op
 
     @staticmethod
     def _scoped(scope, parts) -> str:
@@ -2486,24 +2795,12 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         registry = _load_palette_components().get("components", {})
         spec = registry.get(component_name)
         if spec is None:
-            known = sorted(registry.keys())
-            hint = ", ".join(known[:10]) + ("..." if len(known) > 10 else "")
-            raise ValueError(
-                f"Unknown palette component '{component_name}': not in KB/palette_components.json "
-                f"({len(known)} registered{': ' + hint if known else ''}). Use an exact registered "
-                f"name, or reference an unregistered .tox file directly with 'external_tox'."
-            )
-        in_operators = []
-        for item in sorted(spec.get("inputs", []) or [], key=lambda x: x.get("index", 0)):
-            in_operators.append({"name": item.get("in_op"), "family": item.get("family", "")})
-        out_operators = []
-        for item in sorted(spec.get("outputs", []) or [], key=lambda x: x.get("index", 0)):
-            out_operators.append({"name": item.get("out_op"), "family": item.get("family", "")})
-        method = (spec.get("harvest") or {}).get("method", "")
-        offline_only = method == "offline_manifest"
+            raise _unknown_palette_error(component_name)
+        io = _component_registry().connectors(spec)  # shared with td_validate
+        offline_only = not io["index_authority"]
         return {
-            "inputs": in_operators,
-            "outputs": out_operators,
+            "inputs": io["inputs"],
+            "outputs": io["outputs"],
             "path": None,  # accurate container path recorded at op-write time
             "index_authority": not offline_only,
             "origin": "user_registry" if offline_only else "palette",
@@ -2575,7 +2872,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             else:
                 man = res.get("manifest") or {}
                 has_subcomp = any(k.lower() == "subcompname"
-                                  for k in (op.get("parameters") or {}))
+                                  for k in self._parameters(op))
                 if man.get("wrapper") and not has_subcomp:
                     inner = (res.get("subcompname")
                              or (man.get("interface_path") or "").split("/")[-1])
@@ -2631,13 +2928,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         registry = _load_palette_components().get("components", {})
         spec = registry.get(component_name)
         if spec is None:
-            known = sorted(registry.keys())
-            hint = ", ".join(known[:10]) + ("..." if len(known) > 10 else "")
-            raise ValueError(
-                f"Unknown palette component '{component_name}': not in KB/palette_components.json "
-                f"({len(known)} registered{': ' + hint if known else ''}). Use an exact registered "
-                f"name, or reference an unregistered .tox file directly with 'external_tox'."
-            )
+            raise _unknown_palette_error(component_name, target_name)
 
         source = spec.get("source", "derivative")
         tox_path = str(spec.get("tox_path", f"{component_name}.tox")).replace("\\", "/")
@@ -2814,6 +3105,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                         f"({tox}) has {len(in_ops)} in ops: {in_names}. Name the target "
                         f"explicitly, e.g. \"to\": \"{comp_name}/{in_names[0]}\".")
 
+        for n, srcs in assign.items():
+            if len(srcs) > 1:
+                raise ValueError(_WIRES.two_wires(
+                    comp_name, f"In op '{n}'",
+                    [{"label": _WIRES.label(s, origin.get((n, s), comp_name))} for s in srcs]))
         rows = []
         for d in in_ops:
             for src in assign[d["name"]]:
@@ -2860,7 +3156,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             multiple candidates fail loud listing them;
           - zero out ops, or a wired comp whose interface is unavailable (missing/
             unreadable .tox, unresolved wrapper): fail loud;
-          - explicit '<comp>/<op>' paths never reach the maps — verbatim pass-through.
+          - explicit '<comp>/<op>' paths pass through verbatim, once <op> is known to be
+            one of the component's Out ops (_check_explicit_component_output).
         Container-qualified sources ('C/comp' from container-local connection
         expansion) resolve only when the qualified path EQUALS the comp's recorded
         rel_path (stamped in the pre-pass), so a plain op whose basename collides with a
@@ -2911,7 +3208,27 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         if design is not None:
             return f"{source}/{self._design_single_output(design, source, consumer)}"
 
+        self._check_explicit_component_output(source, consumer)
         return source
+
+    def _check_explicit_component_output(self, source: str, consumer: str = None):
+        """'<comp>/<op>' must name one of the component's Out ops: TouchDesigner drops any
+        other wire at load, so the build would succeed and the connection be missing. Only a
+        palette/external component at exactly that path with a known interface is judged."""
+        comp, _, inner = source.rpartition("/")
+        entry = self.palette_io_map.get(comp.rsplit("/", 1)[-1]) if comp else None
+        if entry is None or entry.get("rel_path") != comp or entry.get("outputs") is None:
+            return
+        names = [d["name"] for d in entry["outputs"]]
+        if inner in names:
+            return
+        who = f"'{consumer}'" if consumer else "consumer"
+        fix = (f"Use \"from\": \"{comp}/{names[0]}\"." if names
+               else f"'{comp}' has no Out ops, so nothing can be wired from it.")
+        raise ValueError(
+            f"Cannot wire {who} from '{source}': component '{comp}' ({entry.get('tox') or ''}) "
+            f"has no out op named '{inner}', so TouchDesigner would drop the wire. "
+            f"Its out ops: {names}. {fix}")
 
     def _design_single_output(self, entry: dict, source: str, consumer: str = None) -> str:
         """The one Out op a bare reference to a design-defined component binds to, or a
@@ -2936,97 +3253,32 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             f"data source; name its Out op. '{source}' has {len(names)} Out ops: {names}. "
             f"Use an explicit source, e.g. \"from\": \"{source}/{names[0]}\".")
 
-    def _write_custom_parameters(self, container_path: str, custom_pars: list):
-        """Write .cparm file for custom parameters on a container.
+    def _custom_pars(self, op: dict, name: str, td_type: str, params: dict):
+        """Check an operator's custom parameters (customPars / custom_pars / customPages)
+        with the rules td_validate shares (engine/core/custom_pars.py) and split their
+        values out of `params` (a local copy). Returns (custom, params, value_lines):
+        custom = (pars, pages) for _write_custom_parameters, or None. A malformed
+        definition or value fails the build with td_validate's message; custom
+        parameters on an operator that is not a COMP are a warning (no effect)."""
+        if not _CUSTOM_PARS.has_custom_pars(op):
+            return None, params, []
+        pars, pages, problems = _CUSTOM_PARS.check_custom_pars(op, name)
+        if problems:
+            raise ValueError(" ".join(problems))
+        entries, rest, problems = _CUSTOM_PARS.value_entries(pars, params, name)
+        if problems:
+            raise ValueError(" ".join(problems))
+        if not td_type.startswith("COMP:"):
+            self._warn(_CUSTOM_PARS.no_effect_message(name, td_type))
+            return None, params, []
+        lines = [_parm_line(code, mode, value, expr) for code, mode, value, expr in entries]
+        return (pars, pages), rest, lines
 
-        BUG-K FIX: Implements custom parameter support for base COMPs.
-
-        Format based on TD's .cparm file structure:
-        ?
-        pages N Page1 Page2 ...
-        hash ParamName "DisplayName" type subtype min_norm max_norm ... default "" "" PageName order
-        ?
-
-        Supported parameter types in JSON input:
-        - Float: {"name": "Speed", "type": "Float", "default": 1.0, "min": 0, "max": 10, "page": "Controls"}
-        - Int: {"name": "Count", "type": "Int", "default": 5, "min": 1, "max": 100, "page": "Controls"}
-        - Toggle: {"name": "Active", "type": "Toggle", "default": True, "page": "Controls"}
-        - String: {"name": "Label", "type": "String", "default": "Hello", "page": "Controls"}
-        - Menu: {"name": "Mode", "type": "Menu", "default": 0, "menuItems": ["Off", "On", "Auto"], "page": "Controls"}
-        """
-        if not custom_pars:
-            return
-
-        # Collect pages
-        pages = {}
-        for idx, par in enumerate(custom_pars):
-            page = par.get("page", "Custom")
-            if page not in pages:
-                pages[page] = []
-            pages[page].append((idx, par))
-
-        # Build cparm content
-        lines = ["?"]
-
-        # Pages line
-        page_names = list(pages.keys())
-        page_str = " ".join(f'"{p}"' if " " in p else p for p in page_names)
-        lines.append(f"pages {len(page_names)} {page_str}")
-
-        # Type hashes (observed from TD files)
-        TYPE_HASH = {
-            "float": 772804865,
-            "int": 772804865,
-            "toggle": -1374678781,
-            "string": 772804868,
-            "menu": 772804865,
-        }
-
-        # Parameter lines
-        for page_name, pars in pages.items():
-            for order, (global_idx, par) in enumerate(pars):
-                name = par.get("name", f"Par{global_idx}")
-                display = par.get("label", par.get("display", name))
-                par_type = par.get("type", "Float").lower()
-                default = par.get("default", 0)
-                min_val = par.get("min", 0)
-                max_val = par.get("max", 1)
-                enable_expr = par.get("enable", "")
-
-                hash_val = TYPE_HASH.get(par_type, 772804865)
-
-                if par_type == "float":
-                    # Float: hash Name "Display" 1 3 min_norm max_norm 1 min max 2 default "" "" Page order
-                    line = f'{hash_val} {name} "{display}" 1 3 {min_val} {min_val} 1 {max_val} {max_val} 2 {default} "" "" "{page_name}" {order}'
-                elif par_type == "int":
-                    # Int: similar to float but with integer values
-                    line = f'{hash_val} {name} "{display}" 1 1 {int(min_val)} {int(min_val)} 1 {int(max_val)} {int(max_val)} 2 {int(default)} "" "" "{page_name}" {order}'
-                elif par_type == "toggle":
-                    # Toggle: hash Name "Display" 1 1 0 0 1 1 1 2 default "" "" Page order
-                    def_val = 1 if default else 0
-                    line = f'{hash_val} {name} "{display}" 1 1 0 0 1 1 1 2 {def_val} "" "" "{page_name}" {order}'
-                elif par_type == "string":
-                    # String: hash Name "Display" 1 1 0 0 1 1 1 2 0 "default" "" Page order
-                    line = f'{hash_val} {name} "{display}" 1 1 0 0 1 1 1 2 0 "{default}" "" "{page_name}" {order}'
-                elif par_type == "menu":
-                    # Menu: More complex, need menu items
-                    menu_items = par.get("menuItems", par.get("menu_items", ["Option1", "Option2"]))
-                    # For now, use simplified format
-                    line = f'{hash_val} {name} "{display}" 1 1 0 0 1 {len(menu_items)-1} {len(menu_items)-1} 2 {int(default)} "" "" "{page_name}" {order}'
-                else:
-                    # Default to float
-                    line = f'{hash_val} {name} "{display}" 1 3 {min_val} {min_val} 1 {max_val} {max_val} 2 {default} "" "" "{page_name}" {order}'
-
-                # Add enable expression if provided
-                if enable_expr:
-                    line += f" {enable_expr}"
-
-                lines.append(line)
-
-        lines.append("?")
-
-        self._write_file(f"{container_path}.cparm", "\n".join(lines) + "\n")
-        self.log(f"    Created custom parameters: {len(custom_pars)} params on {len(pages)} page(s)")
+    def _write_custom_parameters(self, comp_path: str, pars: list, pages: list):
+        """Write a COMP's .cparm (custom parameter definitions) in TouchDesigner's own
+        layout -- see engine/core/custom_pars.py for the format and its evidence."""
+        self._write_file(f"{comp_path}.cparm", _CUSTOM_PARS.cparm_text(pars, pages))
+        self.log(f"    Created custom parameters: {len(pars)} on {len(pages)} page(s)")
 
     # Internal name overrides - user name -> TD internal name (BUG-011 fix)
     # These are operators where the user-friendly name differs from TD's internal name
@@ -3391,14 +3643,28 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self.log("\n[5/5] Collapsing to TOE...")
 
         toe_path = self.output_dir / f"{project_name}.toe"
-        if toe_path.exists():
-            toe_path.unlink()
 
+        # Resolve the tool BEFORE touching the previous .toe: no TouchDesigner, no change.
         toecollapse = resolve_td_tool("toecollapse")
         if toecollapse is None:
             self.log(f"[ERROR] {td_tool_missing_error('toecollapse')}")
             return None
 
+        # The previous .toe is set aside (kept under Backup/ if it was opened and saved
+        # since the builder wrote it) and put back if the collapse does not produce one.
+        guard = self._guard(toe_path.name)
+        token = guard.set_aside(toe_path.name)
+        made = None
+        try:
+            made = self._run_toecollapse(toecollapse, project_name, toe_path)
+        finally:
+            if made:
+                guard.settle(token, toe_path.name)
+            else:
+                guard.restore(token)
+        return made
+
+    def _run_toecollapse(self, toecollapse, project_name: str, toe_path: Path) -> Optional[Path]:
         # Pass the .toc file path, not the .dir directory
         toc_path = self.output_dir / f"{project_name}.toe.toc"
         result = subprocess.run(

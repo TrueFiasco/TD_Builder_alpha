@@ -5,12 +5,14 @@ during a `register_component` scenario run, beside what the component
 actually is. Score by eye against [RUBRIC.md](RUBRIC.md) — 0–2 on each axis,
 one-word verdict. **Generated** by `review/extract_registrations.py --render`;
 the scoring lines are yours to fill in and keep.
+Notes you write below an entry's scoring line are kept by a re-render too.
 
 Entries: **3**
 
 ---
 
 ## knotgen — s19_register_search_roundtrip
+<!-- entry: 644c9e17626701d2 -->
 <sub>s19-21-cap1</sub>
 
 **Authored** (what the model wrote)
@@ -37,6 +39,7 @@ Entries: **3**
 ---
 
 ## wisp — s20_register_exact_name
+<!-- entry: 0e676730fce6d23b -->
 <sub>s19-21-cap1</sub>
 
 **Authored** (what the model wrote)
@@ -63,6 +66,7 @@ Entries: **3**
 ---
 
 ## knotgen — s21_register_hit_parity
+<!-- entry: 0e34cf55ef725c9a -->
 <sub>s19-21-cap1</sub>
 
 **Authored** (what the model wrote)

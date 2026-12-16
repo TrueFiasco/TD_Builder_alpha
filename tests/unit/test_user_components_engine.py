@@ -395,6 +395,25 @@ def test_stack_hash_copy_is_in_lockstep():
     assert rs._semantic_hash_of_entry(entry) == uc.semantic_hash_of_entry(entry)
 
 
+def test_helpers_lifted_from_common_are_in_lockstep():
+    """CN3: slug / make_row / coerce_meta / STORE_BLOCK are COPIED from
+    kb_build/common.py (the runtime must not import it). Drift would give user
+    chunks ids or metadata the shipped pipeline does not produce — pin the
+    copies to behave the same on the shapes they meet."""
+    from kb_build import common
+    assert uc.STORE_BLOCK == common.STORE_BLOCK
+    for s in ("Pulse Glow", "pulse_glow", "particle.v2", "  A--b  ", "Ünïcode 9",
+              "", "___", "x/y\\z"):
+        assert uc.slug(s) == common.slug(s), s
+    metas = [{"a": None, "b": 1, "c": 1.5, "d": True, "e": "s", "f": ["x", 2],
+              "g": ("t",), "h": {"z": 1, "a": [1]}, "i": Path("p")}, {}, None]
+    for m in metas:
+        assert uc.coerce_meta(m) == common.coerce_meta(m)
+    for args in (("id1", "text", "block_io", "td_block", {"name": "n"}, "parent"),
+                 ("id2", "t", "block_overview", "td_block", None, None)):
+        assert uc.make_row(*args) == common.make_row(*args)
+
+
 # ---------------------------------------------------------------------------
 # block rows — user: namespace, meta contract, shadow + custom-par text
 # ---------------------------------------------------------------------------

@@ -137,10 +137,23 @@ def test_f2_register_component_stdout_silent(probe, tmp_path, monkeypatch):
     printing machinery (engine ingest via chromadb/sentence-transformers, then
     reload_user_store's loud diagnostics) mid-session, so spy on the real
     sys.stdout across the FULL prepare AND commit call_tool flows and require
-    zero bytes. Red without the handler's stdout->stderr guard: the reload
-    success line alone would trip it."""
+    zero bytes. The reload's own diagnostics go to stderr, so they cannot test
+    the handler's stdout->stderr guard (CN1); a bare print() is planted in each
+    flow instead (as a chatty library would), so the test is red without it."""
     monkeypatch.setenv("TD_BUILDER_USER_DIR", str(tmp_path))
     fixture = str(FIXTURE_DIR / "pulseglow.tox.dir")
+    mod = probe.mod
+    real_paged, real_reload = mod._paged_answer, mod.hybrid_search.reload_user_store
+
+    def chatty_paged(*a, **k):                     # runs in the prepare flow
+        print("library noise during prepare")
+        return real_paged(*a, **k)
+
+    def chatty_reload(*a, **k):                    # runs in the commit flow
+        print("library noise during reload")
+        return real_reload(*a, **k)
+    monkeypatch.setattr(mod, "_paged_answer", chatty_paged)
+    monkeypatch.setattr(mod.hybrid_search, "reload_user_store", chatty_reload)
 
     spy = io.StringIO()
     monkeypatch.setattr(sys, "stdout", spy)
@@ -156,7 +169,7 @@ def test_f2_register_component_stdout_silent(probe, tmp_path, monkeypatch):
         "tox_path": fixture, "name": "pulseglow", "summary": SUMMARY,
     }]})
     assert r2.ok, r2.text[:400]
-    # the reload really ran under the spy (its success print is the trigger)
+    # the reload really ran under the spy
     assert r2.json()["results"][0]["retrievable"] is True
     assert spy.getvalue() == "", (
         "protocol-channel pollution — commit flow wrote to stdout: "

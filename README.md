@@ -83,6 +83,15 @@ The KB and builder are gated by a published eval harness ([eval/](eval/)) — ev
 py -3.11 -m pytest tests\acceptance tests\measure -q   # ~22 checks; live tests need TD open
 ```
 
+## Updating the TouchDesigner component
+
+Some fixes live in the webserver component inside your TouchDesigner project, not
+only in this folder. After an update, swap it: delete the old component and drag in
+`MCP/td-webserver/mcp_webserver_base.tox` (same `Port`), or restart TouchDesigner if
+the component loads its code from a `modules` folder on disk. `get_td_info` shows the
+version running ("MCP API"); see [MCP/td-webserver/README.md](MCP/td-webserver/README.md).
+An older component keeps working with a newer client, without the newer answers.
+
 ## Known limitations
 
 - BASIC-mode `.toe` building (from-scratch networks) emits parameter-format warnings; the LOSSLESS

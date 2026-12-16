@@ -335,8 +335,13 @@ def test_t6_noce_fallback_exact_name_over_cap(rs, vector_search, emb_model,
     # clear the UNBOOSTED KB fallback ceiling (dual-ladder rrf*100 ≈ 3.3) — it
     # fails if the 4.0 default ever stops doing so. (Router type-affinity can
     # legitimately lift KB chunks further on strongly build-phrased queries;
-    # that headroom is what the env-tunable scale is for.)
-    assert mine[0]["score"] > rs._sigmoid(3.3)
+    # that headroom is what the env-tunable scale is for.) Like with like: the
+    # user score carries this query's router boost, so the ceiling gets the
+    # same boost — against a bare _sigmoid(3.3) the boost hid every scale down
+    # to about 1.8 (CM3).
+    route = s2._route("zetaFlowMix_v2 component")
+    ceiling = rs._sigmoid(s2._boost_logit(3.3, mine[0]["metadata"], route))
+    assert mine[0]["score"] > ceiling
     top_kb_rank = next((i for i, r in enumerate(res)
                         if r["metadata"].get("license_tier") != "user"), len(res))
     my_rank = next(i for i, r in enumerate(res)
@@ -515,10 +520,13 @@ def test_existing_store_entries_are_replaced_in_place(stack, emb_model, tmp_path
     _register(monkeypatch, tmp_path,
               {"pulseglow": ("Old summary written by the earlier path.",
                              ["CHOP:math"], None)}, emb_model)
+    # _register records a made-up file path; the fixture .tox is another file,
+    # so replacing that registration must be asked for (A6: overwrite=true).
     res = uc.commit_specs([{"tox_path": PULSEGLOW, "name": "pulseglow",
                             "summary": "LFO pulse generator, re-committed."}],
-                          model=emb_model)
+                          overwrite=True, model=emb_model)
     assert res[0]["ok"] is True and res[0]["replaced_registry_entry"] is True
+    assert res[0]["replaced_component_file"] == "C:/proj/pulseglow.tox"
     ok, reason = stack.reload_user_store(tmp_path / "user_index")
     assert ok, reason
     assert stack._user.count == 3
@@ -633,3 +641,50 @@ def test_am9_chunk_only_orphan_is_named_and_hidden(stack, emb_model, tmp_path,
     assert "ORPHANED" in err and "ghostGlowComp" in err
     res = stack.search("ghostGlowComp ghost glow comp", 8)
     assert not _user_hits(res, "ghostGlowComp")
+
+
+def test_am13_every_chunk_of_a_many_parameter_comp_fits_the_window(
+        stack, emb_model, tmp_path, monkeypatch):
+    """AM13 with the real tokenizer: no user chunk is longer than the embedding
+    window, and a parameter late in a 24-parameter list is found by search."""
+    lines = [f'772935937 Par{i:02d}knob "Knob {i}" 1 1 0 0 1 1 1 2 0.25 "" "" Main {i}'
+             for i in range(23)]
+    lines.append('772935937 Glintscatter "Glint scatter amount" 1 1 0 0 1 1 1 2 '
+                 '0.25 "" "" Main 99')
+    cparm = "?\npages 1 Main\n" + "\n".join(lines) + "\n?"
+    _register(monkeypatch, tmp_path,
+              {"knobwall": ("A wall of knobs.", ["CHOP:constant"], cparm)}, emb_model)
+    ok, reason = stack.reload_user_store(tmp_path / "user_index")
+    assert ok, reason
+    got = stack._user.collection.get(where={"name": "knobwall"})
+    assert len(got["ids"]) > 3, "the parameter text should be split"
+    window = emb_model.max_seq_length
+    for doc in got["documents"]:
+        assert len(emb_model.tokenizer(doc)["input_ids"]) <= window
+    assert any("Glintscatter" in d for d in got["documents"])
+    res = stack.search("Glintscatter parameter", 8)
+    assert _user_hits(res, "knobwall"), "a late parameter must find its component"
+
+
+def test_am12_the_trimmed_hit_hint_returns_the_whole_component(
+        stack, emb_model, tmp_path, monkeypatch):
+    """AM12: the search the shed hint names for a trimmed user hit returns all
+    of that component's chunks, so its late menu tokens are back."""
+    import output_budget as ob
+    lines = [f'772935937 Par{i:02d}knob "Knob {i}" 1 1 0 0 1 1 1 2 0.25 "" "" Main {i}'
+             for i in range(20)]
+    lines.append('1846677775 Blendmode "Blend Mode" 1 1 0 0 1 1 1 2 0 over "" Main '
+                 '4097 3 over Over screen Screen softlight "Soft Light" 99')
+    cparm = "?\npages 1 Main\n" + "\n".join(lines) + "\n?"
+    _register(monkeypatch, tmp_path,
+              {"knobmixer": ("A mixer of knobs.", ["CHOP:constant"], cparm)}, emb_model)
+    ok, reason = stack.reload_user_store(tmp_path / "user_index")
+    assert ok, reason
+    meta = stack._user.collection.get(where={"name": "knobmixer"})["metadatas"]
+    io_meta = next(m for m in meta if m.get("type") == "block_io")
+    hint = ob._user_hit_hint({"metadata": io_meta})
+    n = int(hint.rsplit("n_results=", 1)[1].rstrip(")"))
+    res = stack.search("knobmixer", n)
+    mine = _user_hits(res, "knobmixer")
+    assert len(mine) == len(meta), "every chunk of the component comes back"
+    assert any("softlight" in r["content"] for r in mine)

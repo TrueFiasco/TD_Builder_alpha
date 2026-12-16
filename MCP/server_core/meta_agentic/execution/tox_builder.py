@@ -37,6 +37,7 @@ class ToxBuilder(ToeBuilderBridge):
         # meant for one project) links files relatively instead, like a .toe.
         self.standalone = _truthy(network.get("standalone", True))
         self._linked_files = []
+        self._artifact = f"{component_name}.tox"
 
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.project_dir = self.output_dir / f"{component_name}.tox.dir"
@@ -49,7 +50,6 @@ class ToxBuilder(ToeBuilderBridge):
         # BUG-3: prime component interfaces before ANY op writes (design order is
         # arbitrary; a consumer may be written before its palette/external_tox comp).
         self._prepass_component_io(network)
-        self._build_expression_map(network.get("expressions", []))
         # BUG-012 FIX: Extract table_data for Table DAT operators
         self.table_data_map = network.get("table_data", {})
 
@@ -114,7 +114,7 @@ end
                     # type:"geometry" -> COMP:geo (not COMP:geometry).
                     op_type = parent_op.get("type", "base")
                     family = parent_op.get("family", "COMP")
-                    position = parent_op.get("position", [0, 0])
+                    position = self._position(parent_op, [0, 0])
                     td_type = self._map_op_type(op_type, component_name, family)
 
                     # Write container .n file (honor the parent COMP's render/display flags — BUG-2)
@@ -124,12 +124,18 @@ flags =  {self._flags_tokens(parent_op.get("flags", {}) or {})}parlanguage 0
 end
 """
                     self._write_file(f"{container_path}.n", n_content)
-                    # Apply the parent container's own parameters (instancing/material/...).
+                    # Apply the parent container's own parameters (instancing/material/...),
+                    # its custom parameters split off first (BUG-K).
+                    custom, parent_params, custom_lines = self._custom_pars(
+                        parent_op, parent_name, td_type, self._parameters(parent_op))
                     parm_lines = ["?"]
-                    parm_lines += self._param_lines(parent_op.get("parameters", {}) or {}, td_type,
+                    parm_lines += self._param_lines(parent_params, td_type,
                                                     op_type, container_path, component_name, parent_name)
+                    parm_lines += custom_lines
                     parm_lines.append("?")
                     self._write_file(f"{container_path}.parm", "\n".join(parm_lines) + "\n")
+                    if custom:
+                        self._write_custom_parameters(container_path, *custom)
 
                     # Create container directory
                     (self.project_dir / container_path).mkdir(parents=True, exist_ok=True)
@@ -212,14 +218,28 @@ end
     def _collapse_tox(self, component_name: str) -> Optional[Path]:
         self.log("[5/4] Collapsing to TOX...")
         tox_path = self.output_dir / f"{component_name}.tox"
-        if tox_path.exists():
-            tox_path.unlink()
 
+        # Resolve the tool BEFORE touching the previous .tox: no TouchDesigner, no change.
         toecollapse = resolve_td_tool("toecollapse")
         if toecollapse is None:
             self.log(f"[ERROR] {td_tool_missing_error('toecollapse')}")
             return None
 
+        # The previous .tox is set aside (kept under Backup/ if it was changed since the
+        # builder wrote it) and put back if the collapse does not produce one.
+        guard = self._guard(tox_path.name)
+        token = guard.set_aside(tox_path.name)
+        made = None
+        try:
+            made = self._run_tox_collapse(toecollapse, component_name, tox_path)
+        finally:
+            if made:
+                guard.settle(token, tox_path.name)
+            else:
+                guard.restore(token)
+        return made
+
+    def _run_tox_collapse(self, toecollapse, component_name: str, tox_path: Path) -> Optional[Path]:
         # Pass the .toc file path, not the .dir directory
         toc_path = self.output_dir / f"{component_name}.tox.toc"
         try:

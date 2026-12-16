@@ -3,9 +3,10 @@
 Two regression surfaces, both hermetic (no KB, no live TD), so this whole module runs
 in the KB-free CI lane:
 
-  * output budgets — the pure `output_budget` helpers cap the two flood-prone tools
-    (`expand_toe_file` full mode, `hybrid_search`) and, when over budget, replace the
-    flood with an explicit non-silent signal that keeps the scorer envelope valid;
+  * output budgets — the pure `output_budget` helpers cap `hybrid_search` and, when
+    over budget, replace the flood with an explicit non-silent signal that keeps the
+    scorer envelope valid (`expand_toe_file` full mode now comes in parts:
+    tests/unit/test_expand_full_parts.py);
   * risk annotations — every tool on both servers carries a `ToolAnnotations` risk
     tier. The live surface is checked by importing the real Tool objects; the offline
     surface is checked by AST-parsing `mcp_server.py` (kept dependency-free even
@@ -41,46 +42,6 @@ WRITE_CHECKPOINT_LIVE = {"save_td_project"}
 # ---------------------------------------------------------------------------
 # Part 2 — output budgets
 # ---------------------------------------------------------------------------
-def _big_lossless(node_count: int, blob_kb: int) -> dict:
-    """A lossless-JSON-shaped dict with a payload we can force over any cap."""
-    return {
-        "format_version": "1.0",
-        "format_layer": "lossless",
-        "metadata": {},
-        "operators": [{"name": f"op{i}"} for i in range(node_count)],
-        "lossless_data": {"blob": "x" * (blob_kb * 1024)},
-    }
-
-
-def test_full_expand_under_budget_is_unchanged():
-    data = _big_lossless(3, 1)
-    payload, truncated, info = ob.budget_full_expand(data, max_bytes=10 * 1024 * 1024)
-    assert payload is data          # same object, untouched
-    assert truncated is False
-    assert info == {}
-
-
-def test_full_expand_over_budget_returns_signalled_stub():
-    data = _big_lossless(7, 64)
-    payload, truncated, info = ob.budget_full_expand(data, max_bytes=2048)
-    assert truncated is True
-    assert payload["_truncated"] is True
-    assert payload["node_count"] == 7           # operators counted
-    assert payload["full_bytes"] > 2048
-    assert "hint" in payload and "summary" in payload["hint"]
-    # The stub is itself small (that is the whole point) ...
-    assert ob.sized(payload) <= 2048
-    # ... and it is NOT an error envelope — no error/ok:false keys leak in, so the
-    # agent-eval scorer keeps treating a truncated-but-valid result as success.
-    assert "error" not in payload
-    assert payload.get("ok") is not False
-
-
-def test_full_expand_non_dict_passthrough():
-    payload, truncated, info = ob.budget_full_expand("not a dict", max_bytes=1)
-    assert payload == "not a dict" and truncated is False
-
-
 def _hybrid_results(n_hits: int, params_each: int) -> dict:
     return {
         "query": "feedback loop",
@@ -240,8 +201,31 @@ def test_hybrid_shed_compact_envelope_actually_shrinks():
         assert hit["score_kind"] == "rank_fusion_only"
 
 
+def test_hybrid_shed_gives_a_trimmed_user_hit_a_hint_that_works():
+    """AM12: stage 3 cuts a user component's chunk before its menu tokens, and
+    the generic hint names get_operator_info, which cannot look up the user's
+    own components. The trimmed user hit gets a search that returns it whole."""
+    hits = []
+    for i in range(4):
+        h = _wc_hit(i, content_len=5000, capped=False)
+        h.pop("parameters")
+        hits.append(h)
+    hits.append({"content": "USER COMPONENT I/O: glowKit (User) — " + "z" * 5000,
+                 "metadata": {"name": "glowKit", "license_tier": "user",
+                              "type": "block_io", "io_parts": 3},
+                 "score": 0.5, "score_kind": "reranked"})
+    results = {"query": "q", "semantic_results": hits, "relationships": {}}
+    out, truncated = ob.budget_hybrid_results(results, max_bytes=8192)
+    assert truncated is True
+    user = out["semantic_results"][-1]
+    assert user["content_chars_omitted"] > 0
+    assert "hybrid_search(query='glowKit', n_results=5)" in user["content_hint"]
+    assert all("content_hint" not in h for h in out["semantic_results"][:-1])
+    assert "content_hint" in out["_truncation"]["hint"]
+    assert ob.sized(out) <= 8192
+
+
 def test_env_caps_are_positive_ints():
-    assert isinstance(ob.EXPAND_FULL_MAX_BYTES, int) and ob.EXPAND_FULL_MAX_BYTES > 0
     assert isinstance(ob.HYBRID_SEARCH_MAX_BYTES, int) and ob.HYBRID_SEARCH_MAX_BYTES > 0
 
 

@@ -230,8 +230,13 @@ def _fmt_par(p: dict) -> str:
     return f"`{p.get('name')}`" + (f" — {'; '.join(bits)}" if bits else "")
 
 
-def render(entries: list) -> str:
-    L = [
+SCORE_TEMPLATE = ("`Specificity: _/2   Correctness: _/2   Searchability: _/2   "
+                  "→ verdict: ____`")
+_ENTRY_MARK = "<!-- entry: {} -->"
+
+
+def _preamble(n_entries: int) -> list:
+    return [
         "# Registration quality ledger",
         "",
         "Every `summary` / `use_cases` / `parameter_descriptions` the model authored",
@@ -239,73 +244,167 @@ def render(entries: list) -> str:
         "actually is. Score by eye against [RUBRIC.md](RUBRIC.md) — 0–2 on each axis,",
         "one-word verdict. **Generated** by `review/extract_registrations.py --render`;",
         "the scoring lines are yours to fill in and keep.",
+        "Notes you write below an entry's scoring line are kept by a re-render too.",
         "",
-        f"Entries: **{len(entries)}**",
+        f"Entries: **{n_entries}**",
         "",
         "---",
         "",
     ]
+
+
+_EMPTY_NOTE = ["_No registrations harvested yet — run a Lane M capture over s19–s21,",
+               "then `extract_registrations.py --runs <run-id> --render`._", ""]
+
+
+def _entry_lines(e: dict) -> list:
+    """The GENERATED part of one entry: heading down to (not incl.) the score line."""
+    a, act = e["authored"], e["actual"]
+    L = [f"## {e['component']} — {e['scenario']}"]
+    if e.get("_key"):
+        L.append(_ENTRY_MARK.format(e["_key"]))
+    sub = [x for x in (e["run_id"], e.get("model")) if x]
+    if sub:
+        L.append(f"<sub>{' · '.join(sub)}</sub>")
+    L.append("")
+
+    L.append("**Authored** (what the model wrote)")
+    L.append("")
+    L.append(f"> **summary** — {a['summary'] or '_(none)_'}")
+    L.append(">")
+    if a["use_cases"]:
+        L.append("> **use_cases**")
+        L += [f"> - {u}" for u in a["use_cases"]]
+    else:
+        L.append("> **use_cases** — _(none)_")
+    L.append("")
+
+    if a["parameter_descriptions"] or (act and act["custom_parameters"]):
+        L.append("| parameter | authored description | actual (from skeleton) |")
+        L.append("|---|---|---|")
+        pars = {p.get("name"): p for p in (act["custom_parameters"] if act else [])}
+        # The component's own parameter order first, then described-but-absent
+        # names sorted: the JSONL stores the authored dict with sorted keys, so
+        # following its key order would re-sort the rows on every re-render.
+        names = list(pars) + sorted(n for n in a["parameter_descriptions"]
+                                    if n not in pars)
+        for n in names:
+            desc = (_cell(a["parameter_descriptions"][n])
+                    if a["parameter_descriptions"].get(n) else "_(not described)_")
+            truth = (_cell(_fmt_par(pars[n])) if n in pars
+                     else "**_(no such parameter!)_**")
+            L.append(f"| `{_cell(n)}` | {desc} | {truth} |")
+        L.append("")
+
+    if act:
+        io = (f"in: {act['inputs'] or 'none'} · out: {act['outputs'] or 'none'}"
+              f" · {act['operator_count'] or len(act['contained_operators'])} inner ops"
+              f" ({', '.join(act['contained_operators'])})")
+        L.append(f"**Actual I/O** — {io}")
+        L.append("")
+    else:
+        L.append("**Actual** — _not available (calls-only trace; "
+                 "re-run the extractor over the Lane M run for the skeleton)_")
+        L.append("")
+
+    c = e.get("committed") or {}
+    if c:
+        L.append(f"<sub>committed: retrievable={c.get('retrievable')} · "
+                 f"chunks={c.get('chunk_count')} · "
+                 f"shadows_shipped={c.get('shadows_shipped')}</sub>")
+        L.append("")
+    return L
+
+
+def render(entries: list, kept: dict | None = None) -> str:
+    """The whole ledger. `kept` maps an entry's `_key` to the owner's lines
+    (its score line and any notes below it) read back from the existing .md by
+    reconcile(); entries without kept lines get the blank score line."""
+    kept = kept or {}
+    L = _preamble(len(entries))
     if not entries:
-        L += ["_No registrations harvested yet — run a Lane M capture over s19–s21,",
-              "then `extract_registrations.py --runs <run-id> --render`._", ""]
-        return "\n".join(L)
-
+        return "\n".join(L + _EMPTY_NOTE)
     for e in entries:
-        a, act = e["authored"], e["actual"]
-        head = f"## {e['component']} — {e['scenario']}"
-        sub = [x for x in (e["run_id"], e.get("model")) if x]
-        L.append(head)
-        if sub:
-            L.append(f"<sub>{' · '.join(sub)}</sub>")
-        L.append("")
-
-        L.append("**Authored** (what the model wrote)")
-        L.append("")
-        L.append(f"> **summary** — {a['summary'] or '_(none)_'}")
-        L.append(">")
-        if a["use_cases"]:
-            L.append("> **use_cases**")
-            L += [f"> - {u}" for u in a["use_cases"]]
-        else:
-            L.append("> **use_cases** — _(none)_")
-        L.append("")
-
-        if a["parameter_descriptions"] or (act and act["custom_parameters"]):
-            L.append("| parameter | authored description | actual (from skeleton) |")
-            L.append("|---|---|---|")
-            pars = {p.get("name"): p for p in (act["custom_parameters"] if act else [])}
-            names = list(dict.fromkeys(
-                list(a["parameter_descriptions"].keys()) + list(pars.keys())))
-            for n in names:
-                desc = (_cell(a["parameter_descriptions"][n])
-                        if a["parameter_descriptions"].get(n) else "_(not described)_")
-                truth = (_cell(_fmt_par(pars[n])) if n in pars
-                         else "**_(no such parameter!)_**")
-                L.append(f"| `{_cell(n)}` | {desc} | {truth} |")
-            L.append("")
-
-        if act:
-            io = (f"in: {act['inputs'] or 'none'} · out: {act['outputs'] or 'none'}"
-                  f" · {act['operator_count'] or len(act['contained_operators'])} inner ops"
-                  f" ({', '.join(act['contained_operators'])})")
-            L.append(f"**Actual I/O** — {io}")
-            L.append("")
-        else:
-            L.append("**Actual** — _not available (calls-only trace; "
-                     "re-run the extractor over the Lane M run for the skeleton)_")
-            L.append("")
-
-        c = e.get("committed") or {}
-        if c:
-            L.append(f"<sub>committed: retrievable={c.get('retrievable')} · "
-                     f"chunks={c.get('chunk_count')} · "
-                     f"shadows_shipped={c.get('shadows_shipped')}</sub>")
-            L.append("")
-
-        L.append("`Specificity: _/2   Correctness: _/2   Searchability: _/2   "
-                 "→ verdict: ____`")
+        L += _entry_lines(e)
+        L += kept.get(e.get("_key")) or [SCORE_TEMPLATE]
         L += ["", "---", ""]
     return "\n".join(L)
+
+
+def _owner_region(section: list) -> tuple[list, list]:
+    """Split one .md section into (generated lines, owner lines). The owner's
+    part starts at the score line and runs to the entry's closing `---`."""
+    body = list(section)
+    while body and not body[-1].strip():
+        body.pop()
+    if body and body[-1].strip() == "---":
+        body.pop()
+    while body and not body[-1].strip():
+        body.pop()
+    for i, line in enumerate(body):
+        if line.startswith("`Specificity:"):
+            return body[:i], body[i:]
+    return body, []
+
+
+def reconcile(md_text: str, entries: list) -> tuple[dict, list]:
+    """Read the owner's lines back out of an existing ledger .md.
+
+    Returns (kept, problems). `kept` maps entry `_key` -> owner lines. Every
+    line the owner may have typed must land somewhere: a section that matches
+    no entry, matches more than one, or holds a line the renderer would not
+    write (outside the owner part) is a problem, and the caller must refuse to
+    overwrite the file rather than drop it."""
+    by_key = {e.get("_key"): e for e in entries}
+    by_head: dict = {}
+    for e in entries:
+        lines = _entry_lines(dict(e, _key=None))
+        sub = lines[1] if len(lines) > 1 and lines[1].startswith("<sub>") else ""
+        by_head.setdefault((lines[0], sub), []).append(e.get("_key"))
+
+    lines = md_text.splitlines()
+    starts = [i for i, l in enumerate(lines) if l.startswith("## ")]
+    pre = lines[:starts[0]] if starts else lines
+    known_pre = set(_preamble(0)) | set(_EMPTY_NOTE)
+    problems = [f"preamble: line not written by the renderer: {l!r}"
+                for l in pre if l.strip() and l not in known_pre
+                and not l.startswith("Entries: **")]
+
+    kept: dict = {}
+    for n, start in enumerate(starts):
+        end = starts[n + 1] if n + 1 < len(starts) else len(lines)
+        section = lines[start:end]
+        head = section[0]
+        key = None
+        rest = [l for l in section[1:] if l.strip()]
+        if rest and rest[0].startswith("<!-- entry: "):
+            key = rest[0][len("<!-- entry: "):].rstrip(" ->").strip()
+            rest = rest[1:]
+        if key is None:
+            sub = rest[0] if rest and rest[0].startswith("<sub>") else ""
+            cands = by_head.get((head, sub)) or []
+            if len(cands) == 1:
+                key = cands[0]
+            elif len(cands) > 1:
+                problems.append(f"{head!r}: matches {len(cands)} entries; cannot "
+                                f"tell which one its scores belong to")
+                continue
+        if key not in by_key:
+            problems.append(f"{head!r}: no entry in the JSONL any more; its "
+                            f"scores and notes would be lost")
+            continue
+        if key in kept:
+            problems.append(f"{head!r}: appears twice in the .md")
+            continue
+        generated, owner = _owner_region(section)
+        fresh = set(_entry_lines(by_key[key])) | {_ENTRY_MARK.format(key)}
+        for l in generated:
+            if l.strip() and l not in fresh:
+                problems.append(f"{head!r}: line not written by the renderer "
+                                f"(only text below the score line is kept): {l!r}")
+        if owner:
+            kept[key] = owner
+    return kept, problems
 
 
 # ---------------------------------------------------------------------------
@@ -352,7 +451,19 @@ def main() -> int:
               "s19-s21 first, then re-run with --runs <run-id>")
 
     if args.render:
-        LEDGER_MD.write_text(render(existing), encoding="utf-8")
+        kept, problems = {}, []
+        if LEDGER_MD.exists():
+            kept, problems = reconcile(LEDGER_MD.read_text(encoding="utf-8"),
+                                       existing)
+        if problems:
+            print(f"REFUSED to re-render {LEDGER_MD.name}: it holds text this "
+                  f"render could not place, and overwriting would lose it. The "
+                  f"file is unchanged. Move notes below an entry's score line "
+                  f"(or delete them), then render again:")
+            for p in problems:
+                print(f"  - {p}")
+            return 1
+        LEDGER_MD.write_text(render(existing, kept), encoding="utf-8")
         try:
             shown = LEDGER_MD.relative_to(AGENT_EVAL_DIR.parents[1])
         except ValueError:                      # ledger redirected off-repo

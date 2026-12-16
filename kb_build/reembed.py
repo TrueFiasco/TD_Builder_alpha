@@ -174,13 +174,20 @@ def reembed(arm_key: str, source_kb: Path, out_root: Path) -> dict:
 
     # --- MANDATORY manifest.json (the query side reads model+normalize+prefix) --
     generated = datetime.now(timezone.utc).isoformat()
+    # The re-embedded chunks are the source KB's, so its TouchDesigner build is
+    # theirs; the census build stands in only when the source names none.
+    try:
+        td_build = json.loads((src / "manifest.json").read_text(encoding="utf-8")).get("td_build")
+    except (OSError, ValueError):
+        td_build = None
+    td_build = td_build or C.source_td_build()
     has_bm25 = (out_kb / "lexical_index" / "bm25.pkl").exists()
     has_ce = (out_kb / "models" / "ms-marco-MiniLM-L-6-v2" / "config.json").exists()
     manifest = {
         "phase": "3-embedder-ab",
         "arm": arm_key,
         "generated": generated,
-        "td_build": C.TD_BUILD,
+        "td_build": td_build,
         "embedding_model": model_id,
         "normalize": normalize,
         "query_prefix": qpre,
@@ -205,7 +212,7 @@ def reembed(arm_key: str, source_kb: Path, out_root: Path) -> dict:
 
     # --- sources.lock.json (pin model + sha + TD build; carry the source lock) --
     lock = {
-        "td_build": C.TD_BUILD,
+        "td_build": td_build,
         "embedding_model": model_id,
         "normalize": normalize,
         "query_prefix": qpre,

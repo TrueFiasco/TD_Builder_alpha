@@ -169,7 +169,8 @@ def test_p02e_has_examples_invariant_and_multiword_lookup(probe):
     # F6d: a multi-word wiki name now resolves servable examples (was [] pre-fix).
     ex = probe.call("find_operator_examples", {"operator_name": "SOP to CHOP"})
     assert ex.ok, ex.text[:200]
-    assert isinstance(ex.json(), list) and len(ex.json()) > 0, ex.text[:200]
+    d = ex.json()  # short form by default: {"operator", "examples": [...], "_note"}
+    assert isinstance(d, dict) and d.get("examples"), ex.text[:200]
 
 
 def test_p02f_expand_toe_file_path_alias(probe):
@@ -410,7 +411,11 @@ def test_p19_live_crud_roundtrip(live_probe, td_live):
 def test_p20_live_save_checkpoint(live_probe, td_live):
     """D3: save_td_project takes a dialog-proof checkpoint (or a clean "save first"
     message for a never-saved project). TD down -> graceful; route not yet synced
-    into the running install tree -> SKIP (owner's §11 live step)."""
+    into the running install tree -> SKIP (owner's §11 live step). The checkpoint is a
+    file written beside whatever project is open, so like P19 it is opt-in."""
+    if td_live and os.environ.get("TD_ACCEPT_LIVE") != "1":
+        pytest.skip("TouchDesigner is reachable but TD_ACCEPT_LIVE=1 is not set - "
+                    "save_td_project writes a checkpoint file beside the open project")
     r = live_probe.call("save_td_project", {})
     if not td_live:
         assert _is_graceful_live_down(r), f"not graceful: {r.text[:200]}"

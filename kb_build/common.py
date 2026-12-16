@@ -81,7 +81,30 @@ WIKI = RES / "Learn" / "OfflineHelp"
 WIKI_DOCS = WIKI / "https.docs.derivative.ca"      # Write_a_*.htm guide pages
 WIKI_SUPPL = SHIPPED_KB / "wiki_supplemental"      # clean markdown GLSL guides
 
-TD_BUILD = "0.99.2025.32460"
+def census_operators(census_path: Optional[Path] = None) -> dict[str, list[str]]:
+    """{family: [OPType, ...]} from the live census, or {} if it is absent or
+    unreadable (build_kb.preflight refuses a build without it)."""
+    p = Path(census_path) if census_path is not None else GT_CENSUS
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {f: list(v) for f, v in (doc.get("operators") or {}).items()}
+
+
+def source_td_build(census_path: Optional[Path] = None) -> Optional[str]:
+    """The TouchDesigner build the KB's ground truth was captured from, in the
+    census format (``099.2025.32820``). This replaces a hard-coded stamp that
+    still named an older build than the inputs the build reads. None when the
+    census is absent or names no build; build_kb refuses to build then."""
+    p = Path(census_path) if census_path is not None else GT_CENSUS
+    try:
+        tb = json.loads(p.read_text(encoding="utf-8")).get("td_build")
+    except (OSError, ValueError):
+        return None
+    return str(tb) if tb else None
+
+
 COLLECTION = "td_unified"
 MODEL_ID = "all-MiniLM-L6-v2"
 
@@ -172,6 +195,44 @@ def _gt_params(family: str, name: str) -> dict:
         return {}
 
 
+# Letter-suffixed tuplets: TD names the components of a grouped parameter with
+# letters as often as with numbers (t -> tx/ty/tz, color -> colorr/g/b,
+# resolution -> resolutionw/h). Tried in this order; the longest run the capture
+# confirms wins, and a tie between two different runs is left alone.
+TUPLET_LETTER_SUFFIXES: tuple[tuple[str, ...], ...] = (
+    ("x", "y", "z", "w"), ("r", "g", "b", "a"), ("u", "v", "w"), ("w", "h"))
+
+
+def _letter_components(code: str, gtp: dict) -> list[str]:
+    """Component codes of a letter-suffixed group, confirmed by the capture.
+
+    A run counts only while each component is captured with a real default AND
+    carries the first component's label and page: TD gives every member of a
+    parameter group the group's label, so two unrelated parameters that merely
+    end in x/y never pass (the names alone are never the evidence). The label
+    check also stops at a sibling that only looks like a member, e.g.
+    `blendconstanta` ("Blend Constant Alpha") after blendconstantr/g/b."""
+    runs: list[list[str]] = []
+    for suffixes in TUPLET_LETTER_SUFFIXES:
+        run: list[str] = []
+        for s in suffixes:
+            spec = gtp.get(f"{code}{s}")
+            if not isinstance(spec, dict) or spec.get("default") is None:
+                break
+            if run:
+                first = gtp[run[0]]
+                if (spec.get("label"), spec.get("page")) != (first.get("label"), first.get("page")):
+                    break
+            run.append(f"{code}{s}")
+        if len(run) >= 2:
+            runs.append(run)
+    if not runs:
+        return []
+    best = max(len(r) for r in runs)
+    longest = {tuple(r) for r in runs if len(r) == best}
+    return list(longest.pop()) if len(longest) == 1 else []
+
+
 def enrich_tuplets(operators: list[dict]) -> int:
     """Inject tuplet COMPONENTS for null-default header params. Mutates in place;
     returns the number of component entries added. A header qualifies only when its
@@ -179,7 +240,9 @@ def enrich_tuplets(operators: list[dict]) -> int:
     also type-None; an empty STRING default like Tablet CHOP `button2`=''/'string'
     is a real param, NOT a header, so it must be excluded) — AND the GT capture has
     `code1` (so op-reference params like Feedback TOP `top` — null but no `top1` —
-    get nothing)."""
+    get nothing), or else a letter-suffixed run (`tx`/`ty`/`tz`) the capture
+    confirms (see _letter_components). A grounded header is marked
+    ``tuple_group: true`` with its ``tuple_components``."""
     injected = 0
     for o in operators:
         fam, name = o.get("family"), o.get("name")
@@ -197,24 +260,35 @@ def enrich_tuplets(operators: list[dict]) -> int:
                 continue
             if gtp is None:
                 gtp = _gt_params(fam, name)
+            comps: list[str] = []
             i = 1
             while True:
                 spec = gtp.get(f"{code}{i}")
                 if not isinstance(spec, dict) or spec.get("default") is None:
                     break
-                if f"{code}{i}" not in existing:
-                    val = spec.get("value") if isinstance(spec.get("value"), dict) else {}
-                    add.append({
-                        "code": f"{code}{i}",
-                        "display_name": spec.get("label") or f"{code}{i}",
-                        "type": val.get("type") or p.get("type"),
-                        "default": spec.get("default"),
-                        "page": spec.get("page") or p.get("page"),
-                        "section": p.get("section"),
-                        "source": "ground_truth",
-                    })
-                    injected += 1
+                comps.append(f"{code}{i}")
                 i += 1
+            if not comps:
+                comps = _letter_components(code, gtp)
+                if not comps or comps[0] in existing:
+                    continue
+            for c in comps:
+                if c in existing:
+                    continue
+                spec = gtp[c]
+                val = spec.get("value") if isinstance(spec.get("value"), dict) else {}
+                add.append({
+                    "code": c,
+                    "display_name": spec.get("label") or c,
+                    "type": val.get("type") or p.get("type"),
+                    "default": spec.get("default"),
+                    "page": spec.get("page") or p.get("page"),
+                    "section": p.get("section"),
+                    "source": "ground_truth",
+                })
+                injected += 1
+            p["tuple_group"] = True
+            p["tuple_components"] = comps
         if add:
             params.extend(add)
     return injected
@@ -537,20 +611,30 @@ class Identity:
                 self.by_pyclass[pc] = o
             self.by_name_norm[_norm(o.get("name"))] = o
 
-    def n_token(self, o: dict) -> Optional[str]:
-        """The builder ``.n`` create token (OPType) for an operators.json record.
+        # The creatable set a create token must belong to: the live census
+        # (operator_types.json is generated from it and preflight holds the two
+        # equal); the generated file's tokens stand in when no census is present.
+        self.census: dict[str, list[str]] = census_operators()
+        self.census_tokens: set[str] = (
+            {t for ts in self.census.values() for t in ts} or set(self.pyclass_to_n.values()))
+        # Operators the build gives NO create token (fossils / not creatable).
+        # build_kb prints them, so a missing token is reported, never silent.
+        self.n_token_missing: list[tuple[str, str, str]] = [
+            (o.get("family") or "", o.get("name") or "", o.get("python_class") or "")
+            for o in self.operators if o.get("name") and self.n_token(o) is None]
 
-        Authoritative from operator_types.json via python_class; falls back to
-        stripping the ``_Class`` suffix (still GT-derived, never a retokenization
-        of the display name) only for the few KB ops absent from the capture.
+    def n_token(self, o: dict) -> Optional[str]:
+        """The builder ``.n`` create token (OPType) for an operators.json record,
+        or None when the live census does not know one.
+
+        From operator_types.json via python_class, else via the name, and only
+        if the census lists it. Never derived by stripping ``_Class``: a retired
+        operator keeps its class (`freedCHOP_Class`) after its create token is
+        gone, so that fallback invented tokens TouchDesigner cannot create.
         """
-        pc = o.get("python_class") or ""
-        if pc in self.pyclass_to_n:
-            return self.pyclass_to_n[pc]
-        nt = self.name_norm_to_n.get(_norm(o.get("name")))
-        if nt:
-            return nt
-        return pc[:-6] if pc.endswith("_Class") else None
+        nt = (self.pyclass_to_n.get(o.get("python_class") or "")
+              or self.name_norm_to_n.get(_norm(o.get("name"))))
+        return nt if nt and nt in self.census_tokens else None
 
     def identity_meta(self, o: dict) -> dict:
         """Canonical identity fields for any operator-bearing chunk."""

@@ -19,9 +19,10 @@ and prefer advisory over blocking so a VALID, buildable design is never rejected
                                              flattens it away), so that advice would break a
                                              design that already validates (deferred follow-up).
   * ZERO, or AMBIGUOUS multi-output        → ERROR (the user must name ``comp/<out>``).
-  * ``external_tox`` component             → defer: its interface lives in an external .tox
-                                             resolved at build via toeexpand — no validate-time
-                                             finding (the builder owns that fail-loud).
+  * ``external_tox`` component             → its interface lives in an external .tox the
+                                             build reads (toeexpand); td_validate cannot, so
+                                             its wires draw one WARNING naming what was not
+                                             checked (the builder owns that fail-loud).
 "Unambiguous" multi-output = a live-harvested ``palette`` entry whose connector order IS
 index-truth (``harvest.method != "offline_manifest"`` → the builder binds index 0
 deterministically). An in-design container or a name-authority registration has no
@@ -41,19 +42,37 @@ in-design COMP look like it had ZERO outs → false ERROR on valid designs. from
 stashes each component's interface on ``Operator.custom_data['component_io']``, read by the
 TDNetwork branch here, so the judgement sees the real outs.
 
-SHIPPED-DATA ONLY: reads ``KB/palette_components.json``, never the dev corpus.
+BEYOND BARE SOURCES (palette and external_tox components; the inside of a COMP the design
+defines stays the reference stage's, PR #57):
+  * explicit source ``comp/<op>``  → must be one of the component's Out ops;
+  * target ``comp/<op>``           → must be one of its In ops;
+  * bare target ``comp``           → fills the unclaimed In ops in connector order (index
+                                     truth) or binds only a single-In component (name
+                                     authority) — the builder's _write_palette_network_file
+                                     rule, in its words;
+  * an unknown palette name        → ERROR with the nearest names (the build refuses it,
+                                     wired or not);
+  * parameter values on a palette  → WARNING: the builder does not apply them.
+
+REGISTRY: the merged shipped + user registry (``core.component_registry``), the same merge
+the builder reads, re-read whenever either file changes — so a component registered while the
+server runs is known to the next validation. Never the dev corpus. The TDNetwork path reads
+the interface the converter resolved (``custom_data['component_interface']``); the
+builder-dict path resolves it here. ``palette_components_path`` pins one registry file.
 """
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 from pathlib import Path as _Path
 
 sys.path.insert(0, str(_Path(__file__).parent.parent))
 
+from core.component_registry import (  # noqa: E402
+    connectors, load_registry, palette_param_drop_message, unknown_component_message)
 from core.models import StageReport, TDNetwork, ValidationError  # noqa: E402
+from core.wires import two_wires  # noqa: E402
 
 _OUT_ALNUM = "out"
 
@@ -69,6 +88,64 @@ def _is_out_op(op: dict) -> bool:
     return _alnum(t) == _OUT_ALNUM
 
 
+def _is_in_op(op: dict) -> bool:
+    t = str(op.get("type") or "")
+    t = t.split(":", 1)[1] if ":" in t else t
+    return _alnum(t) == "in"
+
+
+def _norm_identity(path, root: str) -> str:
+    """See ComponentSourceValidator._norm_identity."""
+    segs = [s for s in str(path or "").split("/") if s]
+    if segs and root and segs[0] == root:
+        segs = segs[1:]
+    return "/".join(segs)
+
+
+def component_wire_ends(components: dict, connections: list) -> list:
+    """For each connection ``(src, dst)`` (normalized identities), the component connector
+    each end binds to — ``{"name", "family"}`` — or None when an end is not a known palette
+    component's connector (a plain operator, an unknown interface, a wire the builder
+    refuses). Bare ends bind the way the builder binds them: a bare source takes Out op 0
+    (index truth) or the only Out op; bare targets fill the In ops no explicit wire names,
+    in connector order (index truth), or the only In op. Shared by the component-wiring
+    and logical stages."""
+    explicit_claims: dict = {}
+    for src, dst in connections:
+        segs = dst.split("/") if dst else []
+        if len(segs) == 2 and segs[0] in components:
+            explicit_claims.setdefault(segs[0], set()).add(segs[1])
+    next_free: dict = {}
+    ends = []
+    for src, dst in connections:
+        ends.append((_end(components, src, "outputs", None),
+                     _end(components, dst, "inputs", (explicit_claims, next_free))))
+    return ends
+
+
+def _end(components, ident, side, claims):
+    if not ident:
+        return None
+    segs = ident.split("/")
+    iface = components.get(segs[0])
+    if not iface or iface.get("kind") != "palette" or not iface.get("known"):
+        return None
+    conns = iface.get(side) or []
+    if len(segs) == 2:
+        return next((c for c in conns if c.get("name") == segs[1]), None)
+    if len(segs) != 1 or not conns:
+        return None
+    if side == "outputs":
+        return conns[0] if (iface.get("index_authority") or len(conns) == 1) else None
+    explicit, next_free = claims
+    if not iface.get("index_authority"):
+        return conns[0] if len(conns) == 1 else None
+    free = [c for c in conns if c.get("name") not in explicit.get(segs[0], set())]
+    k = next_free.get(segs[0], 0)
+    next_free[segs[0]] = k + 1
+    return free[k] if k < len(free) else None
+
+
 def _default_palette_components() -> _Path:
     """Repo-root/KB/palette_components.json via the canonical ``paths`` module (honors the
     ``TD_BUILDER_ROOT`` relocation knob). ``paths`` is imported lazily (call-time) so this
@@ -79,56 +156,90 @@ def _default_palette_components() -> _Path:
 
 
 class ComponentSourceValidator:
-    def __init__(self, palette_components_path: _Path | None = None):
-        self._registry = self._load(palette_components_path or _default_palette_components())
+    def __init__(self, palette_components_path: _Path | None = None, component_registry=None):
+        """``palette_components_path`` pins one registry file (tests); otherwise
+        ``component_registry`` (a zero-argument callable returning the merged registry) or,
+        by default, the shipped + user merge the builder reads."""
+        if palette_components_path is not None:
+            pinned = _Path(palette_components_path)
+            self._registry_source = lambda: load_registry(pinned, None)
+        else:
+            self._registry_source = component_registry or load_registry
+        self._doc_cache = None
 
-    @staticmethod
-    def _load(path: _Path) -> dict:
-        try:
-            data = json.loads(_Path(path).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-        return data.get("components", data) or {}
+    def _doc(self) -> dict:
+        if self._doc_cache is None:
+            try:
+                self._doc_cache = self._registry_source() or {}
+            except Exception:  # noqa: BLE001 - an unreadable registry knows nothing
+                self._doc_cache = {}
+        return self._doc_cache
 
-    # -- registry resolution (mirror toe_builder_bridge._palette_io_entry) --
+    @property
+    def _registry(self) -> dict:
+        return self._doc().get("components") or {}
+
+    # -- registry resolution (the builder's own: core.component_registry.connectors) --
     def _palette_out_info(self, component_name: str):
         """(-> out_op names, index_authority) for a registered palette component, or None
-        if the name isn't registered (an unknown palette is the semantic stage's concern)."""
+        if the name isn't registered."""
         spec = self._registry.get(component_name)
         if spec is None:
             return None
-        outs = [o.get("out_op") for o in sorted(spec.get("outputs", []) or [],
-                                                key=lambda x: x.get("index", 0))]
-        method = (spec.get("harvest") or {}).get("method", "")
-        index_authority = method != "offline_manifest"
-        return outs, index_authority
+        io = connectors(spec)
+        return [o["name"] for o in io["outputs"]], io["index_authority"]
+
+    def _interface(self, desc: dict, name: str) -> dict:
+        """A component descriptor resolved to its connectors (see
+        FormatConverter._component_interface, which does the same for the TDNetwork path)."""
+        kind = desc.get("kind")
+        if kind == "palette":
+            pal = desc.get("palette")
+            spec = self._registry.get(pal)
+            base = {"kind": "palette", "palette": pal,
+                    "dropped_params": desc.get("dropped_params") or []}
+            if spec is None:
+                return {**base, "known": False,
+                        "unknown_message": unknown_component_message(pal, self._doc(), name)}
+            return {**base, "known": True,
+                    "tox": str(spec.get("tox_path") or f"{pal}.tox").replace("\\", "/"),
+                    **connectors(spec)}
+        if kind == "external_tox":
+            return {"kind": "external_tox", "known": False, "tox": desc.get("tox") or ""}
+        return {"kind": "comp", "known": True, "index_authority": False,
+                "inputs": [{"name": n, "family": ""} for n in desc.get("in_ops") or [] if n],
+                "outputs": [{"name": n, "family": ""} for n in desc.get("out_ops") or [] if n]}
 
     # -- input extraction --------------------------------------------------
     def _components_and_connections(self, network_json):
-        """Return (components: name -> descriptor, connections: [(src, dst)]).
+        """Return (components: identity -> interface, connections: [(src, dst)]), both ends
+        normalized identities.
 
-        descriptor kinds: 'palette' {palette}, 'external_tox', 'comp' {out_ops}. Both the
-        builder-dict form and a converted TDNetwork carry the FULL component interface: the
-        dict form still has the inner ops inline; `from_builder` flattens them away, so it
-        stashes each component's interface on `Operator.custom_data['component_io']`
-        (FormatConverter.extract_component_io) — which is what we read here. Without that
-        stash a bare-COMP source looks like it has zero out ops and this stage would
-        false-reject a valid, buildable design (the builder auto-resolves it to comp/out1)."""
+        Both the builder-dict form and a converted TDNetwork carry the FULL component
+        interface: the dict form still has the inner ops inline; `from_builder` flattens them
+        away, so it stashes each component's interface on `Operator.custom_data`
+        (`component_io`, resolved as `component_interface`) — which is what we read here.
+        Without that stash a bare-COMP source looks like it has zero out ops and this stage
+        would false-reject a valid, buildable design (the builder auto-resolves it)."""
         components: dict[str, dict] = {}
         connections: list[tuple[str, str]] = []
 
         if isinstance(network_json, TDNetwork):
             root = (network_json.metadata.root_comp or "").strip("/")
             for op in network_json.operators:
-                cio = (getattr(op, "custom_data", None) or {}).get("component_io")
+                cd = getattr(op, "custom_data", None) or {}
+                cio = cd.get("component_io")
                 if not cio:
                     continue
                 # key by FULL normalized IDENTITY, never basename: two same-basename comps at
                 # different paths stay distinct, and an explicit inner ref can never collide
                 # with a same-named component (a comp literally called 'out1').
-                components.setdefault(self._norm_identity(op.path, root), cio)
+                ident = self._norm_identity(op.path, root)
+                if ident not in components:
+                    components[ident] = cd.get("component_interface") or self._interface(cio, op.name)
             for c in network_json.connections:
-                connections.append((self._norm_identity(c.source, root), c.target))
+                connections.append((self._norm_identity(c.source, root),
+                                    self._norm_identity(c.target, root)))
             return components, connections
 
         # builder-dict form: the TOP-LEVEL operators/containers ARE the components (a nested
@@ -142,16 +253,24 @@ class ComponentSourceValidator:
             if ident in components:
                 continue
             if o.get("palette"):
-                components[ident] = {"kind": "palette", "palette": o["palette"]}
+                dropped = sorted({str(k) for key in ("parameters", "params", "expressions")
+                                  if isinstance(o.get(key), dict) for k in o[key]})
+                desc = {"kind": "palette", "palette": o["palette"], "dropped_params": dropped}
             elif o.get("external_tox") or o.get("externaltox"):
-                components[ident] = {"kind": "external_tox"}
+                desc = {"kind": "external_tox",
+                        "tox": str(o.get("external_tox") or o.get("externaltox"))}
             elif str(o.get("family") or "").upper() == "COMP":
                 inner = [c for c in (o.get("operators") or o.get("children") or []) if isinstance(c, dict)]
-                components[ident] = {"kind": "comp", "out_ops": [c.get("name") for c in inner if _is_out_op(c)]}
+                desc = {"kind": "comp",
+                        "out_ops": [c.get("name") for c in inner if _is_out_op(c)],
+                        "in_ops": [c.get("name") for c in inner if _is_in_op(c)]}
+            else:
+                continue
+            components[ident] = self._interface(desc, o["name"])
         for c in (network_json.get("connections") or []):
             if isinstance(c, dict):
-                src = c.get("from") or c.get("source")
-                connections.append((self._norm_identity(src, root), c.get("to") or c.get("target")))
+                connections.append((self._norm_identity(c.get("from") or c.get("source"), root),
+                                    self._norm_identity(c.get("to") or c.get("target"), root)))
         return components, connections
 
     @staticmethod
@@ -167,10 +286,7 @@ class ComponentSourceValidator:
         '/project1/mixer' both normalize to 'mixer' (match), while an explicit 'comp/out1' or
         '/project1/comp/out1' normalizes to 'comp/out1' (no exact match -> treated as an
         explicit inner ref, no finding) EVEN IF a component happens to be named 'out1'."""
-        segs = [s for s in str(path or "").split("/") if s]
-        if segs and root and segs[0] == root:
-            segs = segs[1:]
-        return "/".join(segs)
+        return _norm_identity(path, root)
 
     # -- the rule ----------------------------------------------------------
     #
@@ -180,27 +296,18 @@ class ComponentSourceValidator:
     #                                        auto-resolves it to comp/out1; validate + build agree);
     #   * zero, or ambiguous multi-output -> ERROR (the user must name comp/<out>);
     #   * external_tox (inner interface not in the design; resolved at build via toeexpand)
-    #                                     -> defer, no validate-time finding.
+    #                                     -> WARNING that it was not checked.
     # "Unambiguous" multi-output = a live-harvested palette entry whose connector order IS
     # index-truth (the builder binds index 0 deterministically); an in-design container or a
     # name-authority registration has no connector-truth ordering, so multi-output is ambiguous.
-    def _finding_for_source(self, base: str, desc: dict, idx: int):
-        kind = desc.get("kind")
-        if kind == "external_tox":
-            return None  # builder owns this (needs the .tox manifest at build time)
-
-        if kind == "palette":
-            info = self._palette_out_info(desc.get("palette"))
-            if info is None:
-                return None  # unknown palette name — semantic stage's concern
-            outs, index_authority = info
-            what = f"palette component '{desc.get('palette')}'"
-        elif kind == "comp":
-            outs = [o for o in (desc.get("out_ops") or []) if o]
-            index_authority = False   # in-design output order is not connector-truth
-            what = f"component '{base}'"
-        else:
-            return None
+    def _finding_for_source(self, base: str, iface: dict, idx: int):
+        kind = iface.get("kind")
+        if kind not in ("palette", "comp") or not iface.get("known"):
+            return None  # unknown name / external .tox: reported per component
+        outs = [o["name"] for o in (iface.get("outputs") or []) if o.get("name")]
+        index_authority = bool(iface.get("index_authority")) and kind == "palette"
+        what = (f"palette component '{iface.get('palette')}'" if kind == "palette"
+                else f"component '{base}'")
 
         if not outs:
             return ("error", f"Cannot wire from component '{base}': a component is never itself "
@@ -209,11 +316,8 @@ class ComponentSourceValidator:
                     f"{base}/out1")
         if len(outs) == 1 or index_authority:
             # deterministic single/index-truth binding — the build auto-resolves it and this
-            # design is VALID. This is an INFORMATIONAL warning only: it must NOT steer the
-            # user to rewrite bare 'comp' -> 'comp/out1', because td_validate's reference stage
-            # currently rejects that inner-op path (from_builder flattens the inner op away) —
-            # so the advice would break a design that already validates. (Teaching reference to
-            # accept the flattened inner path is a tracked, deferred follow-up.)
+            # design is VALID. An INFORMATIONAL warning only, deliberately without a rewrite
+            # suggestion: the bare form is correct as written.
             return ("warning", f"Source '{base}' is a component, not a data source of its own; "
                     f"the build resolves it to its output '{outs[0]}'. This builds and validates "
                     f"correctly — noted for clarity, no change needed.", None)
@@ -226,24 +330,136 @@ class ComponentSourceValidator:
     def validate(self, network_json) -> StageReport:
         errors: list[ValidationError] = []
         warnings: list[ValidationError] = []
-        components, connections = self._components_and_connections(network_json)
-        for i, (src, _dst) in enumerate(connections):
-            # `src` is the normalized identity. An EXACT match against a known top-level
-            # component is a BARE component source (any path form). An explicit inner ref
-            # ('comp/out1'), a nested-component ref, or a non-component does NOT exact-match
-            # -> no finding. Exact identity match (not last-segment) is what kills the
-            # collision where a source ends in a segment that names a different component.
-            desc = components.get(src) if src else None
-            if desc is None:
-                continue
-            base = src.split("/")[-1]
-            found = self._finding_for_source(base, desc, i)
-            if not found:
-                continue
-            sev, msg, sugg = found
-            err = ValidationError(code="COMPONENT_AS_SOURCE", stage="component_wiring",
-                                  severity=sev, message=msg,
-                                  location=f"connections[{i}].from", suggestion=sugg)
+        self._doc_cache = None  # re-read: a component registered since the last call counts
+
+        def add(sev, code, msg, location, sugg=None):
+            err = ValidationError(code=code, stage="component_wiring", severity=sev,
+                                  message=msg, location=location, suggestion=sugg)
             (errors if sev == "error" else warnings).append(err)
+
+        components, connections = self._components_and_connections(network_json)
+
+        # Per component: a palette name nobody registered, parameters the build drops.
+        for ident, iface in components.items():
+            if iface.get("kind") != "palette":
+                continue
+            if not iface.get("known"):
+                add("error", "UNKNOWN_COMPONENT", iface.get("unknown_message")
+                    or f"Unknown palette component '{iface.get('palette')}'.", ident)
+            if iface.get("dropped_params"):
+                add("warning", "PALETTE_PARAMETERS_DROPPED", palette_param_drop_message(
+                    iface.get("palette"), ident, iface["dropped_params"]), ident)
+
+        unchecked: dict[str, list[str]] = {}
+        into: dict[str, dict] = {}
+        for i, (src, dst) in enumerate(connections):
+            label = f"'{src}' -> '{dst}'"
+            # SOURCE. `src` is the normalized identity. An EXACT match against a known
+            # top-level component is a BARE component source (any path form).
+            iface = components.get(src) if src else None
+            if iface is not None:
+                if iface.get("kind") == "external_tox":
+                    unchecked.setdefault(src, []).append(label)
+                else:
+                    found = self._finding_for_source(src.split("/")[-1], iface, i)
+                    if found:
+                        sev, msg, sugg = found
+                        add(sev, "COMPONENT_AS_SOURCE", msg, f"connections[{i}].from", sugg)
+            elif src and "/" in src:
+                head, rest = src.split("/", 1)
+                iface = components.get(head)
+                if iface is not None and iface.get("kind") == "external_tox":
+                    unchecked.setdefault(head, []).append(label)
+                elif iface is not None and iface.get("kind") == "palette" and iface.get("known"):
+                    outs = [o["name"] for o in iface.get("outputs") or []]
+                    if rest not in outs:
+                        fix = (f"Use \"from\": \"{head}/{outs[0]}\"." if outs else
+                               f"'{head}' has no Out ops, so nothing can be wired from it.")
+                        add("error", "UNKNOWN_COMPONENT_OUTPUT",
+                            f"Connection source '{src}': component '{head}' ({iface.get('tox')}) "
+                            f"has no out op named '{rest}', so TouchDesigner would drop the wire. "
+                            f"Its out ops: {outs}. {fix}", f"connections[{i}].from",
+                            f"{head}/{outs[0]}" if outs else None)
+            # TARGET: a wire into a palette / external_tox component.
+            if not dst:
+                continue
+            head, _, rest = dst.partition("/")
+            iface = components.get(head)
+            if iface is None or iface.get("kind") not in ("palette", "external_tox"):
+                continue
+            if iface.get("kind") == "external_tox":
+                unchecked.setdefault(head, []).append(label)
+                continue
+            slot = into.setdefault(head, {"explicit": [], "bare": []})
+            if rest:
+                slot["explicit"].append((i, rest, src))
+            else:
+                slot["bare"].append((i, src))
+
+        for head, slot in into.items():
+            self._check_inputs(head, components[head], slot, add)
+
+        for head, labels in unchecked.items():
+            iface = components[head]
+            add("warning", "EXTERNAL_TOX_NOT_CHECKED",
+                f"'{head}' loads the external .tox '{iface.get('tox')}', whose In/Out ops "
+                f"td_validate cannot read, so {len(labels)} wire(s) were not checked: "
+                f"{', '.join(labels[:5])}{' ...' if len(labels) > 5 else ''}. The build reads "
+                f"the .tox and stops with a clear error if a wire does not fit (the file must "
+                f"exist then); register it with register_component to have them checked here.",
+                head)
+
         status = "PASS" if not errors else "FAIL"
         return StageReport(stage="component_wiring", status=status, errors=errors, warnings=warnings)
+
+    @staticmethod
+    def _check_inputs(comp: str, iface: dict, slot: dict, add) -> None:
+        """Wires INTO a registered palette component, judged exactly as the builder's
+        _write_palette_network_file judges them, in its words."""
+        if not iface.get("known"):
+            return  # unknown name: already one error for the component
+        tox = iface.get("tox") or ""
+        in_names = [d["name"] for d in iface.get("inputs") or []]
+        explicit, bare = slot["explicit"], slot["bare"]
+        if not in_names:
+            i, src = (bare or [(e[0], e[2]) for e in explicit])[0]
+            add("error", "COMPONENT_HAS_NO_INPUTS",
+                f"Cannot wire '{src}' into component '{comp}': '{comp}' ({tox}) contains no "
+                f"in operators; it accepts no wired inputs.", f"connections[{i}].to")
+            return
+        claimed_srcs = set()
+        by_in_op: dict = {}
+        for i, suffix, src in explicit:
+            by_in_op.setdefault(suffix, {}).setdefault(src, i)
+        for suffix, srcs in by_in_op.items():
+            if suffix in in_names and len(srcs) > 1:
+                add("error", "TWO_WIRES_ON_ONE_INPUT", two_wires(
+                    comp, f"In op '{suffix}'",
+                    [{"label": f"'{s}' -> '{comp}/{suffix}'"} for s in srcs]),
+                    f"connections[{list(srcs.values())[1]}].to")
+        for i, suffix, src in explicit:
+            claimed_srcs.add(src)
+            if suffix not in in_names:
+                add("error", "UNKNOWN_COMPONENT_INPUT",
+                    f"Connection targets '{comp}/{suffix}', but '{comp}' ({tox}) has no in op "
+                    f"named '{suffix}'. Its in ops: {in_names}.", f"connections[{i}].to",
+                    f"{comp}/{in_names[0]}")
+        # A source wired both ways keeps its explicit binding (the builder's BUG-B rule).
+        bare = [(i, s) for i, s in bare if s not in claimed_srcs]
+        if not bare:
+            return
+        if iface.get("index_authority"):
+            named = {suffix for _, suffix, _ in explicit}
+            unclaimed = [n for n in in_names if n not in named]
+            if len(bare) > len(unclaimed):
+                add("error", "TOO_MANY_COMPONENT_INPUTS",
+                    f"Cannot wire {len(bare)} bare input(s) into component '{comp}': '{comp}' "
+                    f"({tox}) has {len(unclaimed)} unclaimed in op(s) {unclaimed} of {in_names}. "
+                    f"Name each target explicitly, e.g. \"to\": "
+                    f"\"{comp}/{(unclaimed or in_names)[0]}\".", f"connections[{bare[0][0]}].to")
+        elif not (len(in_names) == 1 and len(bare) == 1 and not explicit):
+            add("error", "AMBIGUOUS_COMPONENT_INPUT",
+                f"Cannot wire '{bare[0][1]}' into component '{comp}': '{comp}' ({tox}) has "
+                f"{len(in_names)} in ops: {in_names}. Name the target explicitly, e.g. "
+                f"\"to\": \"{comp}/{in_names[0]}\".", f"connections[{bare[0][0]}].to",
+                f"{comp}/{in_names[0]}")

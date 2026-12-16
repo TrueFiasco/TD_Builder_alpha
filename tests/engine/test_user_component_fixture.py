@@ -91,8 +91,13 @@ def test_quotefont_parm_overrides_are_quote_aware():
     assert sk["parse_warnings"] == []
     by = {p["name"]: p for p in sk["custom_parameters"]}
 
-    # A2 expression-mode override: full constant, unquoted, spaces intact
-    assert by["Source"]["default"] == "C:/media/my clip file.mov"
+    # A2 expression-mode line: full constant, unquoted, spaces intact ...
+    assert sk["interface_files"]["parm_values"]["Source"] == \
+        "C:/media/my clip file.mov"
+    # ... but that constant is only TD's cached value (AM4): the par's default
+    # is its expression, marked as one
+    assert by["Source"]["default"] == "app.samplesFolder + '/x.mov'"
+    assert by["Source"]["default_is_expression"] is True
     # A2 mode-0 quoted override with spaces: unquoted verbatim
     assert by["Labels"]["default"] == "Up Down"
     # plain token / numeric overrides keep working (regression guards)
@@ -102,6 +107,32 @@ def test_quotefont_parm_overrides_are_quote_aware():
     # the fixture's other real-TD shapes parse fully (A1/A3/A4 in one comp)
     assert by["Labels"]["page"] == "Type Setup"          # A3 multi-word page
     assert [m["token"] for m in by["Face"]["menu"]] == ["Sans", "Serif"]  # A4
+
+
+def test_am4_expression_bound_number_par_records_its_expression(tmp_path):
+    """AM4 — the stock iop-binding idiom on a number par: the saved line holds
+    a stale cached word ('off') and the expression. The record used to read
+    {type_class: number, default: 'off'} — impossible, and the expression lost.
+    It now records the expression, marked, and never a made-up number."""
+    import shutil
+    src = FIXTURES / "quotefont.tox.dir"
+    dst = tmp_path / "quotefont.tox.dir"
+    shutil.copytree(src, dst)
+    shutil.copy2(FIXTURES / "quotefont.tox.toc", tmp_path / "quotefont.tox.toc")
+    parm = dst / "quotefont.parm"
+    parm.write_bytes(parm.read_bytes().replace(
+        b"Mix 64 0.75", b"Mix 67109443 off me.par.iop2.eval().par.Play"))
+    sk = uc.parse_component(dst)
+    mix = {p["name"]: p for p in sk["custom_parameters"]}["Mix"]
+    assert mix["type_class"] == "number"
+    assert mix["default"] == "me.par.iop2.eval().par.Play"
+    assert mix["default_is_expression"] is True
+    assert "off" not in json.dumps(mix)
+    entry, _ = uc.build_entry(sk, source="project", tox_path="C:/p/q.tox",
+                              summary="s")
+    io = " ".join(r["text"] for r in uc.component_block_rows("quotefont", entry)
+                  if r["chunk_type"] == "block_io")
+    assert "default expression: me.par.iop2.eval().par.Play" in io
 
 
 # ---------------------------------------------------------------------------

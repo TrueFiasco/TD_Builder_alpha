@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -405,3 +406,110 @@ def test_extractor_flags_a_described_parameter_that_does_not_exist(_ledger, monk
     X.main()
     md = (_ledger / "registration_quality.md").read_text(encoding="utf-8")
     assert "Hallucinated" in md and "_(no such parameter!)_" in md
+
+
+# ---------------------------------------------------------------------------
+# re-render keeps what the owner typed (scores, notes) and the row order
+# ---------------------------------------------------------------------------
+_COMMITTED_JSONL = AGENT_EVAL_DIR / "review" / "registration_quality.jsonl"
+_COMMITTED_MD = AGENT_EVAL_DIR / "review" / "registration_quality.md"
+
+
+def _render(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["x", "--render"])
+    return X.main()
+
+
+def _score_lines(md: str) -> list:
+    return [l for l in md.splitlines() if l.startswith("`Specificity:")]
+
+
+def _par_rows(md: str) -> list:
+    return [l.split("|")[1].strip() for l in md.splitlines()
+            if l.startswith("| `")]
+
+
+def test_rerender_of_the_committed_ledger_keeps_scores_and_row_order(
+        _ledger, monkeypatch):
+    """The committed ledger holds three scored entries. A plain re-render used
+    to blank all three score lines and re-sort the parameter rows
+    (alphabetical, from the JSONL's sorted keys) away from the component's own
+    parameter order."""
+    (_ledger / "registration_quality.jsonl").write_bytes(_COMMITTED_JSONL.read_bytes())
+    before = _COMMITTED_MD.read_text(encoding="utf-8")
+    (_ledger / "registration_quality.md").write_text(before, encoding="utf-8")
+
+    assert _render(monkeypatch) == 0
+    after = (_ledger / "registration_quality.md").read_text(encoding="utf-8")
+    assert _score_lines(after) == _score_lines(before)
+    assert "_/2" not in after
+    assert _par_rows(after) == _par_rows(before)
+    # a second render is a no-op: stable output
+    assert _render(monkeypatch) == 0
+    assert (_ledger / "registration_quality.md").read_text(encoding="utf-8") == after
+
+
+def test_rerender_keeps_notes_under_the_score_line_and_places_new_entries(
+        _ledger, monkeypatch):
+    _seed_run(_ledger)
+    monkeypatch.setattr(sys, "argv", ["x", "--runs", "model-test", "--render"])
+    assert X.main() == 0
+    md_path = _ledger / "registration_quality.md"
+    md = md_path.read_text(encoding="utf-8")
+    scored = md.replace(
+        "`Specificity: _/2   Correctness: _/2   Searchability: _/2   → verdict: ____`",
+        "`Specificity: 1/2   Correctness: 2/2   Searchability: 1/2   → verdict: 4/6`\n"
+        "\nNote: summary never says it outputs a POP line.", 1)
+    assert scored != md
+    md_path.write_text(scored, encoding="utf-8")
+
+    # a second capture adds a new entry; the scored one must survive the render
+    trial = _ledger / "runs" / "model-test2" / "s20_register_exact_name"
+    trial.mkdir(parents=True)
+    src = _ledger / "runs" / "model-test" / "s19_register_search_roundtrip"
+    (trial / "transcript.jsonl").write_text(
+        (src / "transcript.jsonl").read_text(encoding="utf-8")
+        .replace("Generates a parametric knot curve", "Draws a knot"),
+        encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["x", "--runs", "model-test2", "--render"])
+    assert X.main() == 0
+    after = md_path.read_text(encoding="utf-8")
+    assert "verdict: 4/6" in after
+    assert "Note: summary never says it outputs a POP line." in after
+    assert after.count("verdict: ____") == 1          # only the new entry is blank
+    assert after.index("verdict: 4/6") < after.index("Draws a knot")
+
+
+def test_rerender_refuses_when_a_scored_entry_left_the_jsonl(
+        _ledger, monkeypatch, capsys):
+    _seed_run(_ledger)
+    monkeypatch.setattr(sys, "argv", ["x", "--runs", "model-test", "--render"])
+    assert X.main() == 0
+    md_path = _ledger / "registration_quality.md"
+    scored = md_path.read_text(encoding="utf-8").replace(
+        "verdict: ____`", "verdict: 6/6`", 1)
+    md_path.write_text(scored, encoding="utf-8")
+    (_ledger / "registration_quality.jsonl").write_text("", encoding="utf-8")
+    shutil.rmtree(_ledger / "runs")       # nothing left to harvest it back from
+
+    assert _render(monkeypatch) == 1
+    assert md_path.read_text(encoding="utf-8") == scored, "the md must be untouched"
+    out = capsys.readouterr().out
+    assert "REFUSED" in out and "knotgen" in out
+
+
+def test_rerender_refuses_when_text_was_typed_inside_the_generated_part(
+        _ledger, monkeypatch, capsys):
+    _seed_run(_ledger)
+    monkeypatch.setattr(sys, "argv", ["x", "--runs", "model-test", "--render"])
+    assert X.main() == 0
+    md_path = _ledger / "registration_quality.md"
+    edited = md_path.read_text(encoding="utf-8").replace(
+        "**Authored** (what the model wrote)",
+        "**Authored** (what the model wrote)\n\nOWNER: the summary is too vague.", 1)
+    md_path.write_text(edited, encoding="utf-8")
+
+    assert _render(monkeypatch) == 1
+    assert md_path.read_text(encoding="utf-8") == edited
+    out = capsys.readouterr().out
+    assert "OWNER: the summary is too vague." in out

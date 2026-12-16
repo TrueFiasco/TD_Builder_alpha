@@ -239,7 +239,7 @@ def manifest_from_tox(tox_path, timeout_s: int = EXTERNAL_MANIFEST_TIMEOUT_S) ->
     """toeexpand + lossless-parse a .tox (or already-expanded .dir) and return
     `{"manifest": <component_manifest dict>, "inner_type": str, "subcompname": str|None,
     "contained_operators": [str], "interface_files": {"cparm": str|None,
-    "parm_values": {name: str}}}`.
+    "parm_values": {name: str}, "parm_expressions": {name: str}}}`.
 
     `inner_type` is the op_type of the COMP at the manifest's interface_path (the token a
     placeholder .n would carry); `subcompname` is the wrapper's inner-comp leaf name when
@@ -320,6 +320,7 @@ def manifest_from_tox(tox_path, timeout_s: int = EXTERNAL_MANIFEST_TIMEOUT_S) ->
         # Interface COMP extra files (W7 Δ7): raw .cparm text + flat .parm values.
         cparm_text = None
         parm_values = {}
+        parm_expressions = {}
         if iface_op is not None:
             cf = (getattr(iface_op, "extra_files", None) or {}).get("cparm")
             if cf is not None and not getattr(cf, "is_binary", False):
@@ -328,8 +329,7 @@ def manifest_from_tox(tox_path, timeout_s: int = EXTERNAL_MANIFEST_TIMEOUT_S) ->
                 # A2: undo the lossless parser's whitespace-only split before a
                 # value becomes a durable user-facing default — a quoted
                 # constant with spaces must not commit truncated/quote-mangled
-                # (moviePlayer.tox 'File'). Expression preference for
-                # expression-mode pars is deliberately NOT taken here (AM4).
+                # (moviePlayer.tox 'File').
                 if isinstance(pval, str):
                     parm_values[pname] = _parm_effective_constant(pval)
                 elif hasattr(pval, "value") and isinstance(getattr(pval, "value"), str):
@@ -338,6 +338,13 @@ def manifest_from_tox(tox_path, timeout_s: int = EXTERNAL_MANIFEST_TIMEOUT_S) ->
                                         if isinstance(expr, str) and expr else "")
                     parm_values[pname] = _parm_effective_constant(
                         raw, first_field_only=True)
+                    # AM4: a field after the constant is the par's expression
+                    # (or bind) text; the constant is only TD's last cached
+                    # value. Presence of that field decides, not the mode bits
+                    # (their meaning is unconfirmed).
+                    fields = parm_quoted_fields(raw)
+                    if len(fields) >= 2:
+                        parm_expressions[pname] = " ".join(f for f, _q in fields[1:])
                 # indexed/dict component values: omitted (conservative)
 
         return {
@@ -345,7 +352,8 @@ def manifest_from_tox(tox_path, timeout_s: int = EXTERNAL_MANIFEST_TIMEOUT_S) ->
             "inner_type": inner_type or "COMP:base",
             "subcompname": scope.split("/")[-1] if man.get("wrapper") else None,
             "contained_operators": sorted(contained),
-            "interface_files": {"cparm": cparm_text, "parm_values": parm_values},
+            "interface_files": {"cparm": cparm_text, "parm_values": parm_values,
+                                "parm_expressions": parm_expressions},
         }
     finally:
         if cleanup_dir is not None:

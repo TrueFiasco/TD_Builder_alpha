@@ -37,7 +37,7 @@ WEBSERVER = REPO / "MCP" / "td-webserver"
 MODULES = WEBSERVER / "modules"
 README = WEBSERVER / "README.md"
 # The webserver's MCP API version (modules/utils/version.py); bump both together.
-MCP_API_VERSION = "1.5.0"
+MCP_API_VERSION = "1.6.0"
 
 
 def _load(name: str, path: Path):
@@ -229,6 +229,34 @@ def test_embedded_copy_boots_the_real_controller(tmp_path):
 	assert out["paths"] >= 5 and out["schema_error"] is None
 	assert "modules [embedded in .tox]" in out["mcp_file"]
 	assert out["unauth"] == 401  # the real controller: auth is enforced
+
+
+def test_public_info_route_gives_the_open_project_only_with_the_token(tmp_path):
+	"""get_td_info's route answers without a token ("is TouchDesigner up"); which
+	project file is open is only for a caller with the token."""
+	out = _run(
+		"""
+		import types
+		td = sys.modules["td"]
+		td.app = types.SimpleNamespace(version="099", build="2025.1", osName="W", osVersion="10")
+		td.project = types.SimpleNamespace(name="show.3.toe", folder="D:/work")
+		r = boot_embedded()
+		c = r["controller"]
+		def info(headers):
+			req = {"method": "GET", "uri": "/api/td/server/td", "pars": {}, "data": "", **headers}
+			resp = c.onHTTPRequest(None, req, {})
+			return resp.get("statusCode"), json.loads(resp.get("data"))["data"]["project"]
+		print(json.dumps({
+			"tokenless": info({}),
+			"with_token": info({"Authorization": "Bearer test-token"}),
+		}))
+		""",
+		tmp_path,
+	)
+	code, project = out["tokenless"]
+	assert code == 200 and set(project) == {"withheld"}
+	code, project = out["with_token"]
+	assert code == 200 and project["name"] == "show.3.toe" and project["saveNumber"] == 3
 
 
 def test_disk_modules_win_over_the_embedded_copy(tmp_path):

@@ -2,7 +2,199 @@
 
 ## Unreleased
 
+### Changed
+- **How to build is chosen by the job** (owner ruling, ticket 16). A new project
+  or self-contained component is built offline; several nodes in an open project
+  live, with a script; one or two nodes or a few settings with the node tools;
+  nothing live while a project runs a show, unless the user says so. However it
+  was built, the piece is checked for errors once it is in TouchDesigner, before
+  it is called done: its own component, or the whole project plus a search for
+  the old name after a rename or delete (a broken reference is reported only once
+  its node cooks). No build script is left in the user's project. The skill
+  has the full rules (this replaces "a build script kept in a file"); the live
+  server's always-on rules have a one-line version. The rule "every build goes
+  through `td_build_project`" now says it is about `.toe`/`.tox` files: on the
+  live server it read as forbidding scripts. Session primers and the two builder
+  expert prompts match.
+
 ### Fixed
+- **A wire's input number decides the input.** The builder ignored `to_input`: two
+  numbered wires into a Composite TOP were built swapped and a lone wire to input 1
+  landed on input 0, with SUCCESS; `{source, target}` wires were not written at all
+  but counted. Now builder and `td_validate` read every wire with one shared rule set
+  (any depth, an operator's own `inputs` list, palette and design components); wires
+  without numbers build byte for byte as before. Two wires on one input, a bad number,
+  an input a component lacks, an output number, or anything else in a wire is refused
+  with the same words in both. The answer counts wires really written.
+- **Text files linked to a DAT are read as UTF-8.** The builder writes them as
+  UTF-8 but never told TouchDesigner; a DAT that reads them as `cp1252` garbles
+  accents and dashes, and with sync on writes the garbled text back.
+- **A position never breaks a build.** `{"x": 0, "y": 0}` and td_convert's
+  `{"tile": [...]}` are read; before, they crashed the build with the message "0".
+  Anything else takes the default place with a warning.
+- **The build says what it wrote differently.** A parameter stored under another name
+  or value than the design gave is listed under `adjusted` in the answer.
+- **Every way of writing a parameter reaches the file.** `params` (what `td_convert`
+  returns) was ignored, `{"value": 7}` was written as that text, a container's
+  `expressions` were dropped, and on a GLSL TOP with uniforms every expression and
+  `resolution` became text, all with SUCCESS. So was every expression listed at design
+  level, in the form the designer expert teaches (`operator`, `param`, `expression`). An object that is no value now fails
+  in words; a key the builder does not read is named in a warning.
+- **`noiseTOP` is a valid type**, as the tool's description always said: build and
+  `td_validate` both refused it. Invented types are now found inside operators too.
+- **`td_validate` understands components.** A node with `palette` or
+  `external_tox` and no type used to return a Python traceback naming local
+  folders, and a wired palette design always failed, while `td_build_project`
+  built it. Such a node is now a COMP; wires into and out of it (bare `fx`, or
+  `fx/<In or Out op>`) validate exactly when the build writes them, judged
+  against the component's real In/Out ops and their families (a TOP component
+  feeding a CHOP is an error naming the Out op). Validation reads the same
+  merged registry as the build (shipped plus user, user wins), re-read when
+  either file changes, so a component registered while the server runs is
+  known at once; the merge and connector order live in one shared module
+  (`MCP/engine/core/component_registry.py`). An unknown name lists the nearest
+  real names (in the build error too); wires of an unregistered `external_tox`
+  pass with a warning saying they were not checked; parameters on a palette
+  node draw the build's "NOT applied" warning up front. A registry entry with
+  a damaged connector index (null, a word, missing) is skipped with the reason
+  instead of crashing a build or a validation ("1" reads as 1). A design
+  td_validate cannot read (an operator that is not an object, has no name, no
+  or an unknown family, a type and family that disagree) is a list of ordinary
+  validation errors naming the node and the form to use, never a traceback.
+  An Out op name the component does not have is refused by validation and by
+  the build: TouchDesigner dropped that wire without a word. A wire between two
+  families (TOP into CHOP) is refused by validation only.
+- **Custom parameters of a COMP are written the way TouchDesigner writes them.** A menu
+  lost its entries (a default given by name crashed the build), an int got a float's
+  type code, an unknown type became a float, the grouped `customPages` form wrote one
+  junk parameter and lost the rest, and quotes, bad or repeated names and enable
+  expressions were written raw, while `td_validate` said valid. The `.cparm` layout and
+  type codes are now copied from about 61,000 lines TouchDesigner saved in its palette
+  (`MCP/engine/core/custom_pars.py`, shared by `td_validate` and the builder): 28 types,
+  menus with names and labels, `menuItems`, pages, clamps, enable and help; values in
+  `parameters` are written as TouchDesigner writes custom values, by menu name and by
+  component (`Tint` -> `Tintr`...). Anything without a real example is refused with the
+  list of supported types. Custom parameters now work on any COMP and in a `.tox`
+  parent container; on other operators they are a warning.
+  `eval/build_gate/confirm_custom_pars.py` checks a built file in TouchDesigner.
+- **A rebuild no longer silently replaces work, and bad GLSL `uniforms` are refused.**
+  When a rebuild replaces a file the builder did not last write there (a hand-edited
+  shader or a DAT's `file`, a `.toe`/`.tox` opened and saved in TouchDesigner), the
+  old file is first kept as `Backup/<name>.before-rebuild-<N><ext>` in the output
+  folder and the build's `warnings` name both; the design still wins. The builder records what it
+  wrote in `.td_builder_written.json` there (per built file, relative paths), so an
+  unchanged rebuild stays quiet. The previous `.toe`/`.tox` is no longer deleted
+  before `toecollapse` runs: without TouchDesigner, or when the collapse fails, it
+  stays. GLSL `uniforms` that were dropped or zeroed (a list of names, a bare string,
+  wrong keys, a text value, no value, more than four components, a bad or repeated
+  name) are now a `td_validate` error and a build error with the same message
+  (`MCP/engine/core/glsl_uniforms.py` decides for both); `uniforms` on an operator
+  that does not take them (GLSL MAT, ...) is a warning.
+- **The live tools tell more** (webserver component MCP API 1.6.0; **swap the
+  component in an existing project to get this**: delete it and drag in the new
+  `MCP/td-webserver/mcp_webserver_base.tox` with the same `Port`, or restart
+  TouchDesigner if it loads its code from a `modules` folder on disk; see
+  `MCP/td-webserver/README.md`, "Updating"). `get_cook_errors` answers for the
+  project by default and says in one line how many entries from TouchDesigner's
+  own interface (`/ui`, `/sys`) it left out (`include_interface=true` lists them):
+  with 90 such entries and 3 project errors the answer went from 9,066 to 389
+  bytes. The lines of one multi-line error (an expression error and its
+  `Context:` line) stay together in all three error tools. An Engine COMP whose
+  docked Info CHOP reports `initialize_fail`, `engine_error` or
+  `component_error` is an error, and the answer says that errors inside an
+  Engine COMP's loaded component are not visible to these tools.
+  `capture_network_layout` gives each wire's output index and keeps wires that
+  cross a COMP boundary (flagged) instead of dropping them. `get_td_info` says
+  which project file is open, its save number, the TouchDesigner version that
+  last saved it and whether there are unsaved changes (only to a caller with
+  the token); it names itself as the live server's identity call, and asking
+  the live server for `get_server_info` points at it.
+  `update_td_node_parameters` reads each value back and names any that
+  TouchDesigner holds differently (a menu label kept as its token, a clamped
+  number); when nothing could be set, each parameter's reason is kept. The
+  webserver's create route reports parameters it could not set instead of only
+  logging them. `success: true` with no data no longer reads "Failed: None".
+  A client newer than the component, or older, keeps working: what an older
+  component cannot say is named in one line.
+- **Live tools say when a call failed.** A live call that failed (the script
+  raised or was refused, TouchDesigner did not answer or refused the request, the
+  node was not found, parameters were only partly set) is now an MCP error
+  result (`isError`) with the same text; reports of errors in the project and
+  empty lists stay successes. A live tool now refuses an argument name it does
+  not know, naming the nearest real one (read-only tools answer and add a note),
+  and `create_td_node` takes `name` for `node_name`. The webserver component is
+  unchanged.
+- **A stray `print` can no longer break the connection.** The offline server
+  keeps its answer channel to itself for as long as it runs; everything else that
+  prints during a call goes to stderr.
+- **Registering your own components (`register_component`) is more honest.**
+  A file named `particle.v2.tox` is now registered as `particle.v2` (the name
+  used to stop at the first dot, so `particle.v3.tox` silently replaced it);
+  every derived name is echoed in `name_note`, and a file registered under its
+  old first-dot name keeps it. A name already registered from another file is
+  refused (`name_taken`, nothing changed) unless `overwrite=true`. A parameter
+  driven by an expression records that expression, not TouchDesigner's stale
+  cached value. A failed registration no longer says builds "now resolve to
+  your component". The palette copy is atomic (temporary file, then replace);
+  a palette save reports `palette_target`; a file already in the palette
+  folder is registered palette-relative (portable), and other files are
+  flagged as stored by an absolute machine path. When the Windows Documents
+  lookup fails, the palette folder that already holds `Derivative/Palette` is
+  preferred and a guess is reported (`palette_note`, override
+  `TD_USER_PALETTE_DIR`). Long parameter lists are split into search chunks
+  that fit the 256-token embedding window: components registered before this
+  keep their old chunk until re-registered or
+  `py -3.11 kb_build/register_user_component.py --reindex-all` is run
+  (`hybrid_search` says so in `_retrieval_backend.user_store_note`). A
+  `prepare` answer over 24 KB comes in parts (`part`), a trimmed user hit in
+  an oversized search answer says how to read it whole (`content_hint`), and
+  a broken user store warns on stderr once per cause.
+- **`hybrid_search` explains the operators of its best hits.** The three it adds
+  details for came out of an unordered set, so they changed with every server start
+  and could leave out the operator of the very best hit.
+- **Knowledge-base lookups take any spelling of an operator, answer short, and
+  say why they are empty.** `find_parameter_usage` and
+  `find_operator_combination` answered `[]` for "Noise TOP" or "noiseTOP" (only
+  "TOP:noise" matched); they now resolve names the way `get_operator_info` does,
+  including create tokens ("Geo COMP" -> Geometry COMP, which examples record as
+  `COMP:geo`). A bare name that means several operators
+  says which; an unknown operator, an operator in no example, a parameter no
+  example changes, and a parameter the operator does not have (with the nearest
+  real names) each say so. Parameters match exactly, not by substring.
+  `query_graph` and `get_parameter_detail` say when an operator is unknown.
+  Short answers by default: `find_parameter_usage` gives the parameters examples
+  change, how often, the common values and example ids (about 0.7 KB, was 20 KB
+  in parts); `find_operator_examples` gives each example's operators, wiring and
+  the queried operator's settings (`example_id=` returns one in full);
+  `query_graph` family lists every documented name (146 TOPs, was 93) and params
+  gives types, defaults and menu tokens. `compact=false` keeps the long forms.
+  `expand_toe_file(mode="full")` over the 24 KB answer budget comes in parts
+  (`part=`) or for one component (`component=`) instead of inline up to 256 KB
+  and nothing above it. `get_server_info` explains `dense_count`, which now keeps
+  the measured count when the search store fails to open. The GLSL expert no
+  longer lists the nonexistent "GLSL Create POP".
+- **The nightly replay check compares again, and says so when it cannot.** On
+  the hosted runner (no TouchDesigner) the agent-eval replay lane died building
+  a fixture with the missing `toecollapse` and still showed green, so nothing
+  had been compared since bring-up. Scenarios that build or expand a
+  `.toe`/`.tox` are now skipped by name when the tool is not installed (decided
+  by looking it up, never by catching an error); the rest are replayed and
+  compared. A regression now exits 1 (it was only a marker line), and the step
+  is no longer `continue-on-error`: a regression, an error, a refused
+  comparison or a crash turns the nightly red with an annotation.
+  `server_version` moved to the warning tier of the identity check, so a
+  release bump no longer switches the comparison off; the baseline's identity
+  was refreshed to 0.2.1 after a full replay showed no regression (see its
+  `_provenance`). New weekly + manual workflow `fresh-install.yml`: the README
+  install from scratch with no caches, then the acceptance tests.
+  The registration-quality ledger keeps typed scores and notes across a
+  re-render, keeps the parameter rows in the component's order, and refuses
+  rather than drop text it cannot place. Track C's search check credits a
+  recipe built around the intended operator, not only its overview chunk.
+- **A failed call to the offline server is marked as failed** (`isError: true`,
+  same text). Before, a failed build came back like any other answer. A crash now
+  says what broke in one sentence; its traceback goes to the server log only. A
+  design found invalid or a name without a match is still an ordinary result.
 - **The knowledge base keeps loading while the client is quiet** (Windows). The
   server's waiting read on standard input held the client's pipe, so the
   background load stopped at `import numpy` until the client sent its next
@@ -391,6 +583,23 @@
   - A known operator with no examples (e.g. GLSL POP) returned a bare `[]`. It
     now returns `{"_resolution": "no-examples", ...}` with a message pointing at
     `get_operator_info` and `hybrid_search`. Unknown names still return `[]`.
+- **A knowledge-base rebuild states only what its sources support** (code only;
+  the installed KB changes at the next rebuild). A create token is given only if
+  the operator census lists it: stripping `_Class` from a retired operator's
+  class used to invent 8 tokens TouchDesigner cannot create (`freedCHOP`,
+  `fontSOP`, `svgTOP`, ...); the 23 operators without one are listed in the
+  build output and `manifest.json`. The graph gets an operator node for every
+  census operator (178 were missing, including Text, Trace, Triangulate and
+  Alembic Out POP, so `list_pop_operators` never showed them) and fails the
+  build if a family stays short; nodes the census lacks are listed, not
+  deleted. Grouped parameters with letter suffixes (`t` -> `tx`/`ty`/`tz`,
+  `resolution` -> `resolutionw`/`resolutionh`) get their components from the
+  parameter capture, which must show the same label and page for each (869
+  groups, 2,367 components), and a grouped header is marked `tuple_group` with
+  its `tuple_components`. Text DAT examples are no longer dropped as helpers.
+  The `td_build` stamp comes from the census (`099.2025.32820`, was a hard-coded
+  `0.99.2025.32460`), and the build stops when the census and
+  `operator_types.json` name different builds.
 
 ## 0.2.1 — honesty pass: census-true ground truth, honest parsers, guarded KB
 

@@ -37,6 +37,8 @@ When receiving a design_spec from a td_designer step:
 
 This is non-negotiable. A design spec that doesn't produce a tool call is a FAILURE.
 
+It covers what this expert makes: `.toe`/`.tox` files built offline. Changing a project that is open in TouchDesigner is a different job, done with the live tools (see "How to build" in the `td-builder-howto` skill).
+
 ### Why This Is Mandatory
 
 | Action | Result |
@@ -181,6 +183,12 @@ When td_glsl_expert provides shader code, embed in glslTOP/glslMAT:
 
 The "content" field populates the .text file for glslTOP/glslMAT operators.
 
+### Which input a wire takes
+
+`to_input` decides it (0 = first input; into a component, its In ops in connector order);
+in an operator's `inputs` list the position is the input number. Wires without a number
+take the free inputs in the order given; two wires on one input fail the build.
+
 ### Palette Components — pre-built building blocks
 
 Per-operator `palette` fields build an external-tox placeholder that loads the component
@@ -200,7 +208,7 @@ For unregistered `.tox` files use `external_tox: <path>`; `embed_tox` is removed
    - Enforce naming/layout conventions from `td_network_building.yaml`.
 
 2. Validate spec
-   - Run the `td_validate` MCP tool (5 blocking stages: schema, semantic, reference, logical, td_rules; plus 2 advisory stages: grounding, component_wiring).
+   - Run the `td_validate` MCP tool (6 blocking stages: schema, semantic, reference, component_wiring, logical, td_rules; plus 1 advisory stage: grounding).
    - If FAIL: capture errors, attempt minimal safe fixes; if still failing, fall back to Text DAT plan.
 
 3. Build artifacts (by intent)

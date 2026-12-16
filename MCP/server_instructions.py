@@ -59,8 +59,8 @@ MINIMAL = (
     "before creating or configuring - never guess. MENU params are STRING "
     "tokens, never ints. GLSL compile errors are INVISIBLE to node.errors() - "
     "read op('<n>_info').text after any shader edit. PLACE every node "
-    "(nodeX/nodeY). SAVE often - TD crashes lose unsaved work. EVERY build "
-    "goes through td_build_project. After context compaction, re-read these "
+    "(nodeX/nodeY). SAVE often - TD crashes lose unsaved work. EVERY .toe/.tox "
+    "build goes through td_build_project. After context compaction, re-read these "
     "instructions / call get_server_info."
 )
 

@@ -182,7 +182,9 @@ def test_adapter_init_error_goes_partial_with_repair_message(monkeypatch, tmp_pa
     srv._load_kb()
     assert srv._KB_STATUS == "partial"
     assert srv.hybrid_search is None
-    assert srv._DENSE_COUNT is None
+    # The store was counted read-only before the adapter failed; that count
+    # stays (null would read as "never measured").
+    assert srv._DENSE_COUNT == 1234
     assert "Collection td_unified does not exist" in srv._KB_REASON
     assert "python scripts/fetch_vector_db.py" in srv._KB_REASON
 
@@ -328,6 +330,22 @@ def test_get_server_info_pending_defaults(monkeypatch, tmp_path):
     assert data["kb_reason"] is None
     assert data["retrieval_backend"]["dense_count"] is None
     assert data["retrieval_backend"]["vector_db_present"] is False
+
+
+def test_get_server_info_says_what_dense_count_means(monkeypatch, tmp_path):
+    """A bare null could mean "still loading", "no store" or "never
+    measured"; the note says which, in one sentence, for every state."""
+    monkeypatch.setattr(srv, "vectordb_path", tmp_path / "nope")
+    cases = [("warming", None, "still loading"), ("partial", None, "missing"),
+             ("failed", None, "failed to load"), ("partial", 0, "no documents"),
+             ("ready", 4321, "4321 documents"), ("partial", 1234, "did not start")]
+    for status, count, words in cases:
+        srv._KB_STATUS, srv._DENSE_COUNT = status, count
+        data = _server_info(asyncio.run(srv.call_tool("get_server_info", {})))
+        note = data["retrieval_backend"]["dense_count_note"]
+        assert words in note, (status, count, note)
+    tools = {t.name: t for t in asyncio.run(srv.list_tools())}
+    assert "dense_count_note" in tools["get_server_info"].description
 
 
 def test_semantic_tools_are_a_subset_of_kb_dependent_tools():

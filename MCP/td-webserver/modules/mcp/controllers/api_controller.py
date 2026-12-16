@@ -317,9 +317,11 @@ class APIControllerOpenAPI(IController):
 			# vector). Inside this try, so any extract/compare exception is
 			# caught below and becomes a 500 (still denied). Exactly one route
 			# (PUBLIC_ROUTES) is reachable tokenless for a graceful "is TD up".
-			if (method, path) not in PUBLIC_ROUTES and not auth.token_matches(
-				auth.token_from_request(request)
-			):
+			try:
+				authorized = auth.token_matches(auth.token_from_request(request))
+			except Exception:  # noqa: BLE001 - fail closed; the public route still answers
+				authorized = False
+			if (method, path) not in PUBLIC_ROUTES and not authorized:
 				token_path = auth.default_token_path()
 				log_message(
 					f"401 unauthorized {method} {path} from "
@@ -371,6 +373,8 @@ class APIControllerOpenAPI(IController):
 				return response
 
 			result = self.router.route_request(method, path, query_params, body)
+			if not authorized:
+				self._withhold_project(result)
 
 			# Surface a failed schema load instead of a silent 404 (no-op on a
 			# healthy boot; only relevant once the Section-3 .tox rebuild ships).
@@ -429,6 +433,14 @@ class APIControllerOpenAPI(IController):
 			LogLevel.DEBUG,
 		)
 		return response
+
+	@staticmethod
+	def _withhold_project(result) -> None:
+		"""The public route answers "is TouchDesigner up, which version" to anyone;
+		which project file is open (name, folder) is for a caller with the token."""
+		data = result.get("data") if isinstance(result, dict) else None
+		if isinstance(data, dict) and "project" in data:
+			data["project"] = {"withheld": "send the token to see the open project"}
 
 	def _read_only_denial(self, method: str, path: str) -> Optional[str]:
 		"""Read-only policy checkpoint (D3). Returns a denial reason string when the

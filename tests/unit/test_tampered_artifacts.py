@@ -210,6 +210,23 @@ def test_score_kind_reranked_with_stub_reranker(tmp_path):
     assert all(c["score_kind"] == "reranked" for c in scored)
 
 
+def test_score_kind_dense_fallback_for_user_chunks_without_reranker(tmp_path):
+    # W7: with no cross-encoder, an injected user-component chunk (rrf 0.0) is
+    # ranked by its scaled dense score and must say so ('dense_fallback'); the
+    # KB chunks beside it stay 'rank_fusion_only'. Dropping the user_injected
+    # branch would mislabel exact-name user hits as fusion-arbitrated.
+    rs = _stack(_load_retrieval_stack(), _bm25_kb(tmp_path))
+    assert rs._reranker is None
+    cands = _score_cands() + [{"id": "user:block:glow:overview",
+                               "content": "USER COMPONENT: glow", "metadata": {},
+                               "rrf": 0.0, "injected": True,
+                               "user_injected": True, "dense_score": 1.0}]
+    scored = {c["id"]: c for c in rs._score_candidates("glow", cands, _DEFAULT_ROUTE)}
+    assert scored["user:block:glow:overview"]["score_kind"] == "dense_fallback"
+    assert scored["user:block:glow:overview"]["ce_logit"] == rs.cfg.user_noce_scale
+    assert {scored[i]["score_kind"] for i in ("a", "b")} == {"rank_fusion_only"}
+
+
 def test_poisoned_gpickle_payload_never_executes(tmp_path):
     """The ACE-shaped case end-to-end: a poison pickle swapped into a receipted
     KB is refused BEFORE deserialization — the payload must not run."""

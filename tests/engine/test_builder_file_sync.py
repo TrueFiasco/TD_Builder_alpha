@@ -344,3 +344,32 @@ def test_snake_case_shader_fields_are_accepted(tmp_path, op, field, child):
 def test_vertex_shader_spelling_is_accepted():
     b = ToeBuilderBridge(Path("."), verbose=False)
     assert b._authored_for_role({"vertex_shader": SHADER}, "vertex") == SHADER
+
+
+# --- the DAT is told how its file is encoded -----------------------------------------
+# The builder writes every linked file as UTF-8 without a byte order mark. Real projects
+# carry text DATs that read files as cp1252, which garbles non-ASCII text; with sync on
+# the garbled text is written back to the file.
+
+@pytest.mark.parametrize("optype, file", [("textDAT", "scripts/a.py"), ("tableDAT", "data/a.tsv"),
+                                          ("executeDAT", "scripts/e.py")])
+def test_a_linked_file_is_read_as_the_utf8_it_was_written_in(tmp_path, optype, file):
+    _toe(tmp_path, [{"name": "t1", "type": optype, "file": file, "sync": True}])
+    assert _parm(_op_dir(tmp_path, "fp", toe=True), "t1")["defaultreadencoding"] == "0 utf8"
+
+
+def test_the_designs_own_encoding_is_kept(tmp_path):
+    _toe(tmp_path, [{"name": "t1", "type": "textDAT", "file": "scripts/a.py", "sync": True,
+                     "parameters": {"defaultreadencoding": "utf16le"}}])
+    text = (_op_dir(tmp_path, "fp", toe=True) / "t1.parm").read_text(encoding="utf-8")
+    assert text.count("defaultreadencoding") == 1 and "utf16le" in text
+
+
+def test_docked_shader_files_are_read_as_utf8(tmp_path):
+    _toe(tmp_path, [{"name": "g1", "type": "glslTOP", "shader": SHADER}])
+    assert _parm(_op_dir(tmp_path, "fp", toe=True), "g1_pixel")["defaultreadencoding"] == "0 utf8"
+
+
+def test_embedded_text_gets_no_file_settings(tmp_path):
+    _tox(tmp_path, [{"name": "g1", "type": "glslTOP", "shader": SHADER}])
+    assert "defaultreadencoding" not in _parm(_op_dir(tmp_path), "g1_pixel")

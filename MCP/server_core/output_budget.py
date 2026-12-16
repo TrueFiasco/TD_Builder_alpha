@@ -4,7 +4,8 @@ Two `td-builder` tools can blow past the model's context window:
 
   * ``expand_toe_file(mode='full')`` returns the complete *lossless* JSON (operators
     + raw files + ``.toc``) so it round-trips back into a ``.toe.dir``. On a large
-    project this is megabytes.
+    project this is megabytes. (Now paged in mcp_server._full_view under the
+    answer budget, like the KB lookups; nothing is withheld.)
   * ``hybrid_search`` returns ranked hits, and the handler enriches each hit with the
     operator's full ``wiki_parameters`` — for a heavy op across several results that
     balloons the envelope.
@@ -36,7 +37,6 @@ def _cap(env_name: str, default: int) -> int:
 
 # Generous defaults: a normal component/query serialises well under these; only a
 # genuinely huge network or heavy multi-result enrichment trips the budget.
-EXPAND_FULL_MAX_BYTES = _cap("TD_EXPAND_FULL_MAX_BYTES", 256 * 1024)     # 256 KB
 HYBRID_SEARCH_MAX_BYTES = _cap("TD_HYBRID_SEARCH_MAX_BYTES", 96 * 1024)  # 96 KB
 
 # Stage-3 shed: chars of a hit's `content` snippet kept (enough for the
@@ -47,43 +47,6 @@ SHED_CONTENT_KEEP = 280
 def sized(obj) -> int:
     """Serialized UTF-8 byte length under the same encoder the handlers use."""
     return len(json.dumps(obj, default=str, ensure_ascii=False).encode("utf-8"))
-
-
-def budget_full_expand(data, max_bytes: int = EXPAND_FULL_MAX_BYTES):
-    """Cap ``expand_toe_file(mode='full')`` output.
-
-    Returns ``(payload, truncated, info)``.
-
-    * Under budget → ``(data, False, {})`` — returned unchanged (byte-identical).
-    * Over budget → a compact stub (NOT a partial lossless blob, which would be a
-      *broken* round-trip) plus ``truncated=True``. The caller keeps ``ok=True`` and
-      flags ``meta['truncated']``.
-    """
-    if not isinstance(data, dict):
-        return data, False, {}
-    size = sized(data)
-    if size <= max_bytes:
-        return data, False, {}
-
-    ops = data.get("operators")
-    node_count = len(ops) if isinstance(ops, (list, dict)) else None
-    info = {"full_bytes": size, "max_bytes": max_bytes, "node_count": node_count}
-    stub = {
-        "_truncated": True,
-        "full_bytes": size,
-        "max_bytes": max_bytes,
-        "node_count": node_count,
-        "reason": (
-            f"full lossless JSON is {size} bytes, over the {max_bytes}-byte "
-            f"output budget"
-        ),
-        "hint": (
-            "Truncating lossless JSON would break its round-trip, so it is withheld. "
-            "Use mode='summary' for an inline node/connection map, or pass an "
-            "already-expanded .toe.dir/.tox.dir and read the lossless files from disk."
-        ),
-    }
-    return stub, True, info
 
 
 def budget_hybrid_results(results, max_bytes: int = HYBRID_SEARCH_MAX_BYTES):
@@ -166,6 +129,7 @@ def budget_hybrid_results(results, max_bytes: int = HYBRID_SEARCH_MAX_BYTES):
 
     # Stage 3 — trim hit content to a stub. Last resort: content is the grounding
     # snippet the caller reads, so it goes only when the envelope is still over.
+    user_trimmed = False
     if sized(results) > max_bytes:
         trimmed = 0
         for h in hits:
@@ -174,6 +138,10 @@ def budget_hybrid_results(results, max_bytes: int = HYBRID_SEARCH_MAX_BYTES):
                 h["content_chars_omitted"] = len(c) - SHED_CONTENT_KEEP
                 h["content"] = c[:SHED_CONTENT_KEEP] + " …"
                 trimmed += 1
+                hint = _user_hit_hint(h)
+                if hint:
+                    h["content_hint"] = hint
+                    user_trimmed = True
         if trimmed:
             stages.append(f"content trimmed to {SHED_CONTENT_KEEP} chars on {trimmed} hit(s)")
 
@@ -187,6 +155,27 @@ def budget_hybrid_results(results, max_bytes: int = HYBRID_SEARCH_MAX_BYTES):
             "Call get_operator_info(operator_name, compact=false) or "
             "get_parameter_detail(operator_name, parameter_name) for full parameters. "
             "Per-hit parameter_names / score_kind / parameters_capped are never shed."
+            + (" Those tools do not know the user's own registered components: a "
+               "trimmed user-component hit carries a content_hint with the search "
+               "that returns its full text." if user_trimmed else "")
         ),
     }
     return results, True
+
+
+def _user_hit_hint(hit) -> str:
+    """AM12: the recovery call for a trimmed hit of the user's OWN component.
+    get_operator_info / get_parameter_detail cannot look those up; a search
+    naming the component returns all of its chunks (exact-name injection), and
+    a small n_results keeps that answer far under the budget. "" otherwise."""
+    meta = hit.get("metadata") if isinstance(hit.get("metadata"), dict) else {}
+    if meta.get("license_tier") != "user" or not meta.get("name"):
+        return ""
+    try:
+        n = 2 + max(int(meta.get("io_parts") or 1), 1)
+    except (TypeError, ValueError):
+        n = 3
+    name = str(meta["name"])
+    return (f"user component '{name}': its full text (custom parameters with "
+            f"their menu tokens) comes back with hybrid_search(query={name!r}, "
+            f"n_results={min(n, 10)})")

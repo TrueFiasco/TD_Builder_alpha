@@ -59,7 +59,7 @@ bootstrap.setup()
 
 from paths import (  # noqa: E402
     KB_ROOT, kb_palette_components_path, user_components_path, user_index_dir,
-    user_palette_dir)
+    user_palette_dir, user_palette_dir_info)
 from core.component_manifest import (  # noqa: E402
     ComponentManifestError, manifest_from_tox)
 from core.component_manifest import offline_entry as _offline_entry  # noqa: E402
@@ -397,16 +397,30 @@ def _multi_override(rec: dict, overrides: Dict[str, str], declared: set):
 def custom_parameters_from_skeleton(skeleton: dict) -> Tuple[List[dict], List[str]]:
     """Custom parent parameters with EFFECTIVE defaults: the .cparm definition
     default, overridden by the interface COMP's saved .parm value when the .tox
-    carries a non-default (values live in .parm, definitions in .cparm)."""
+    carries a non-default (values live in .parm, definitions in .cparm). A par
+    whose saved line carries an expression records that expression as its
+    default (default_is_expression), never the cached constant beside it."""
     files = skeleton.get("interface_files") or {}
     text = files.get("cparm")
     if not text:
         return [], []
     _pages, pars, warnings = parse_cparm(text)
     overrides = files.get("parm_values") or {}
+    # AM4: pars whose saved .parm line carries an expression (or bind) field.
+    # Their constant is TD's stale cache of the last value, never the truth.
+    exprs = files.get("parm_expressions") or {}
     declared = {rec["name"] for rec in pars}
     for rec in pars:
         if rec.get("type_class") == "multi":
+            by_expr = sorted(k for k in exprs
+                             if k not in declared and k.startswith(rec["name"])
+                             and len(k) == len(rec["name"]) + 1)
+            if by_expr:
+                rec.pop("default", None)
+                warnings.append(f"custom par '{rec['name']}': component(s) "
+                                f"{', '.join(by_expr)} are set by expression — "
+                                f"default omitted")
+                continue
             vals, warn = _multi_override(rec, overrides, declared)
             if vals is not None:
                 rec["default"] = vals
@@ -414,10 +428,21 @@ def custom_parameters_from_skeleton(skeleton: dict) -> Tuple[List[dict], List[st
                 rec.pop("default", None)
                 warnings.append(warn)
             continue
+        expr = exprs.get(rec["name"])
+        if expr is not None:
+            rec["default"] = expr                    # the expression, verbatim
+            rec["default_is_expression"] = True
+            continue
         ov = overrides.get(rec["name"])
         if ov is not None:
-            rec["default"] = _num(ov) if (rec.get("type_class") == "number"
-                                          and _NUM_RE.match(ov)) else ov
+            if rec.get("type_class") == "number" and not _NUM_RE.match(ov):
+                # a number par cannot hold a word: never commit an impossible
+                # record (number with default 'off') — omit, and say so
+                rec.pop("default", None)
+                warnings.append(f"custom par '{rec['name']}': saved value {ov!r} "
+                                f"is not a number — default omitted")
+                continue
+            rec["default"] = _num(ov) if rec.get("type_class") == "number" else ov
             rec.pop("default_is_expression", None)   # a saved constant wins
     return pars, warnings
 
@@ -699,31 +724,93 @@ def component_block_rows(name: str, entry: dict,
     # inventory OR custom parameters are non-empty (Δ7 — for many user comps the
     # custom pars ARE the primary interface).
     if contained or custom_pars:
-        parts = [f"USER COMPONENT I/O: {name} ({category}) —"
-                 f" in ops: {ins or 'none'}; out ops: {outs or 'none'}."]
+        head = (f"USER COMPONENT I/O: {name} ({category}) —"
+                f" in ops: {ins or 'none'}; out ops: {outs or 'none'}.")
         if contained:
-            parts.append(f" Internal network of {op_count} operators"
-                         f" ({', '.join(contained[:18])}).")
-        if custom_pars:
-            # A5 honesty: the builder does NOT apply parameter values to a
-            # {"palette"} placeholder (it loads the .tox at open time with its
-            # saved defaults) — the old imperative "Set menu parameters by
-            # string token" induced exactly that silently-dropped call. Keep
-            # the verbatim-token rule; route value-setting to AFTER the build.
-            parts.append(" Custom parameters: "
-                         + "; ".join(_format_custom_par(p) for p in custom_pars)
-                         + ". Menu values by string TOKEN (verbatim, never "
-                           "index). The builder does not apply custom parameter "
-                           "values to {\"palette\"} instantiations — set them "
-                           "after the build (e.g. update_td_node_parameters).")
-        parts.append(f" Wire inner ops explicitly ('{name}/<op>'); a component "
-                     f"is never itself a data source.")
+            head += (f" Internal network of {op_count} operators"
+                     f" ({', '.join(contained[:18])}).")
+        # A5 honesty: the builder does NOT apply parameter values to a
+        # {"palette"} placeholder (it loads the .tox at open time with its
+        # saved defaults) — the old imperative "Set menu parameters by
+        # string token" induced exactly that silently-dropped call. Keep
+        # the verbatim-token rule; route value-setting to AFTER the build.
+        rules = (". Menu values by string TOKEN (verbatim, never "
+                 "index). The builder does not apply custom parameter "
+                 "values to {\"palette\"} instantiations — set them "
+                 "after the build (e.g. update_td_node_parameters).")
+        wire = (f" Wire inner ops explicitly ('{name}/<op>'); a component "
+                f"is never itself a data source.")
+        pars_txt = [_format_custom_par(p) for p in custom_pars]
         io_meta = dict(base_meta)
         if contained:
             io_meta["contained_operators"] = contained
-        rows.append(make_row(f"user:block:{slug(name)}:io", "".join(parts),
-                             "block_io", STORE_BLOCK, io_meta, parent=oid))
+        texts = _io_texts(name, category, head, pars_txt, rules, wire)
+        io_meta["io_parts"] = len(texts)     # AM13: marks the split layout
+        for k, text in enumerate(texts, 1):
+            rows.append(make_row(f"user:block:{slug(name)}:io" + (str(k) if k > 1 else ""),
+                                 text, "block_io", STORE_BLOCK, dict(io_meta),
+                                 parent=oid))
     return rows
+
+
+# AM13: the embedding model reads at most 256 wordpieces of a chunk (the
+# cross-encoder truncates too); text past that is silently ignored, so the late
+# parameters of a many-parameter component could never be found. A block_io
+# text over IO_PART_TOKENS (estimated) is split into parts that each name the
+# component. Text that fits is byte-identical to the unsplit form. Measured
+# against the real tokenizer, the estimate runs 0-20% above the real count on
+# plain words and about even on code-like names and numbers, so 245 estimated
+# tokens stays inside the window.
+IO_PART_TOKENS = 245
+_TOKEN_PIECE_RE = re.compile(r"[A-Za-z]+|\d+|[^\sA-Za-z\d]")
+
+
+def approx_tokens(text: str) -> int:
+    """Wordpiece estimate without a tokenizer: one token per punctuation mark,
+    one per started 4 letters of a word, one per started 2 digits."""
+    return sum(-(-len(w) // 2) if w.isdigit() else
+               -(-len(w) // 4) if w.isalpha() else 1
+               for w in _TOKEN_PIECE_RE.findall(text or ""))
+
+
+def _io_texts(name: str, category: str, head: str, pars_txt: List[str],
+              rules: str, wire: str) -> List[str]:
+    """The block_io text, split into parts of <= IO_PART_TOKENS (estimated)
+    when the whole is longer. Part 1 keeps the I/O summary, the rules and the
+    first parameters; later parts carry only parameters. A single parameter
+    longer than a part gets a part of its own (it is never cut)."""
+    if not pars_txt:
+        return [head + wire]
+    whole = head + " Custom parameters: " + "; ".join(pars_txt) + rules + wire
+    if approx_tokens(whole) <= IO_PART_TOKENS:
+        return [whole]
+
+    def cont_head(k, n):
+        return (f"USER COMPONENT I/O, part {k} of {n}: {name} ({category}) — "
+                f"custom parameters, continued: ")
+    cont_tail = ". Menu values by string TOKEN (verbatim, never index)."
+    more = " (list continues in part 2 of 99)"
+    budgets = [IO_PART_TOKENS - approx_tokens(head + " Custom parameters: " + more
+                                              + rules + wire),
+               IO_PART_TOKENS - approx_tokens(cont_head(99, 99) + cont_tail)]
+    groups: List[List[str]] = [[]]
+    used = 0
+    for t in pars_txt:
+        cost = approx_tokens(t) + 1
+        room = budgets[0] if len(groups) == 1 else budgets[1]
+        if groups[-1] and used + cost > room:
+            groups.append([])
+            used = 0
+        groups[-1].append(t)
+        used += cost
+    n = len(groups)
+    if n == 1:
+        return [whole]
+    out = [head + " Custom parameters: " + "; ".join(groups[0])
+           + f" (list continues in part 2 of {n})" + rules + wire]
+    for k, g in enumerate(groups[1:], 2):
+        out.append(cont_head(k, n) + "; ".join(g) + cont_tail)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1008,15 +1095,103 @@ def _containment_check(kind: str, value: str) -> None:
             f"{kind} '{value}' must be a bare name (no path separators or '..')")
 
 
+def _file_component_name(tox) -> str:
+    """A6: the name a spec without 'name' gets — the file name minus only its
+    trailing '.tox' / '.tox.dir' (particle.v2.tox -> 'particle.v2'; the CLI's
+    Path.stem rule). The old cut at the FIRST dot gave particle.v2.tox and
+    particle.v3.tox the same name, so the second replaced the first."""
+    n = Path(str(tox)).name
+    for suf in (".tox.dir", ".tox", ".dir"):
+        if n.lower().endswith(suf) and len(n) > len(suf):
+            return n[:-len(suf)]
+    return n
+
+
+def _load_location(source: Optional[str], tox_path) -> str:
+    """Where a registry entry loads its .tox from, comparable across entries:
+    a palette-relative path is resolved against the palette root, an absolute
+    project path is resolved, and case/separators are normalized."""
+    p = str(tox_path or "").replace("\\", "/")
+    try:
+        if source == "user":
+            p = str((user_palette_dir() / p).resolve())
+        elif (source or "project") == "project" and (
+                Path(p).is_absolute() or (len(p) > 1 and p[1] == ":")):
+            p = str(Path(p).resolve())
+    except (OSError, ValueError):
+        pass
+    return os.path.normcase(p.replace("\\", "/"))
+
+
+def _same_component_file(entry, source: Optional[str], tox_path) -> bool:
+    """True when a registered entry loads from the same file as (source, tox_path)."""
+    if not isinstance(entry, dict):
+        return False
+    return (_load_location(entry.get("source") or "derivative", entry.get("tox_path"))
+            == _load_location(source, tox_path))
+
+
+def _spec_names(specs: List[dict], registered: dict, save_to_palette: bool = False
+                ) -> List[Tuple[Optional[str], Optional[str]]]:
+    """(name, note) per spec. A given 'name' is used as is. Otherwise the name
+    comes from the file name (_file_component_name) — except that a file
+    registered before this rule under its first-dot name (a project
+    registration of the SAME file) keeps that name, so re-registering it stays
+    an update. The note tells the caller which name was used and why."""
+    out: List[Tuple[Optional[str], Optional[str]]] = []
+    for spec in specs:
+        tox = spec.get("tox_path")
+        if spec.get("name") or not tox:
+            out.append((spec.get("name") or None, None))
+            continue
+        name = _file_component_name(tox)
+        legacy = Path(str(tox)).name.split(".")[0]
+        note = (f"named '{name}' after its file (no 'name' given); build it with "
+                f"{{\"palette\": \"{name}\"}}")
+        if legacy and legacy != name and legacy in registered:
+            try:
+                here = spec.get("registry_tox_path") or str(Path(tox).resolve())
+            except OSError:
+                here = str(tox)
+            if not save_to_palette and _same_component_file(
+                    registered[legacy], spec.get("source") or "project", here):
+                name = legacy
+                note = (f"kept the name '{legacy}' this file is already registered "
+                        f"under; build it with {{\"palette\": \"{legacy}\"}}")
+            else:
+                note += (f". The registered component '{legacy}' (names used to "
+                         f"stop at the first dot) is another file and is unchanged")
+        out.append((name, note))
+    return out
+
+
 def prepare_specs(specs: List[dict]) -> List[dict]:
     """prepare=true: parse only. Returns per-spec skeleton summaries for the
     session assistant to author summary / use_cases / per-parameter descriptions."""
     shipped = shipped_component_names()
+    try:
+        registered = load_registry()["components"]
+    except UserComponentError:
+        registered = {}
     out = []
-    for spec in specs:
+    for spec, (name, name_note) in zip(specs, _spec_names(specs, registered)):
         tox = spec.get("tox_path")
-        name = spec.get("name") or (Path(tox).name.split(".")[0] if tox else None)
         item: dict = {"name": name, "tox_path": tox}
+        if name and tox and name in registered:
+            try:
+                here = spec.get("registry_tox_path") or str(Path(tox).resolve())
+            except OSError:
+                here = str(tox)
+            if not (_same_component_file(registered[name],
+                                         spec.get("source") or "project", here)
+                    or _same_component_file(registered[name], "project",
+                                            str(Path(tox).resolve()))):
+                name_note = (f"'{name}' is already registered from another file "
+                             f"({registered[name].get('tox_path')}); the commit will "
+                             f"refuse this spec unless you give it its own 'name' "
+                             f"or pass overwrite=true to replace that component")
+        if name_note:
+            item["name_note"] = name_note
         try:
             if not tox:
                 raise UserComponentError("bad_spec", "spec is missing 'tox_path'")
@@ -1089,6 +1264,47 @@ def _name_collisions(names: List[Optional[str]], registered) -> Dict[int, str]:
     return out
 
 
+def _atomic_copy(src: Path, target: Path) -> None:
+    """AN2: copy into a temporary file beside the target, then os.replace — a
+    kill or a full disk mid-copy leaves the previous file whole (at worst a
+    stray hidden '.tmp' next to it), never a truncated .tox."""
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    try:
+        shutil.copy2(src, tmp)
+        os.replace(tmp, target)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        raise
+
+
+def _palette_relative(path: Path) -> Optional[str]:
+    """AM8: the path of `path` relative to TouchDesigner's palette folder, when
+    the file lies inside it — then the registry can store the portable
+    app.userPaletteFolder-relative form instead of an absolute machine path."""
+    try:
+        root = user_palette_dir().resolve()
+        return path.resolve().relative_to(root).as_posix()
+    except (OSError, ValueError):
+        return None
+
+
+def _failed_answer_notes(results: List[dict]) -> List[dict]:
+    """A7: a failed result must not claim a change. The shadow note promised
+    that builds 'now resolve to your component' — false once nothing was
+    registered; say what is true instead."""
+    for res in results:
+        if res.get("ok"):
+            continue
+        if res.pop("shadow_note", None) is not None:
+            res["shadow_note"] = (f"nothing was registered, so builds of "
+                                  f"{{palette: '{res.get('name')}'}} resolve as "
+                                  f"before")
+        res.pop("tox_path_note", None)
+        res.pop("palette_target", None)
+    return results
+
+
 class _CommitFailed(Exception):
     """One component's commit failed after its transaction began."""
 
@@ -1149,7 +1365,7 @@ def _commit_one(coll, emb_model, regime: dict, name: str, entry: dict,
                     shutil.copy2(target, Path(backup_dir) / target.name)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 copied = True
-                shutil.copy2(src, target)
+                _atomic_copy(src, target)                     # AN2
             coll.delete(where={"name": name})
             coll.upsert(
                 ids=ids, embeddings=vecs, documents=[r["text"] for r in rows],
@@ -1186,7 +1402,7 @@ def _commit_one(coll, emb_model, regime: dict, name: str, entry: dict,
                 src, target = palette_copy
                 try:
                     if backup_dir is not None:
-                        shutil.copy2(Path(backup_dir) / target.name, target)
+                        _atomic_copy(Path(backup_dir) / target.name, target)
                     else:
                         target.unlink(missing_ok=True)
                 except Exception as re_:
@@ -1220,16 +1436,17 @@ def commit_specs(specs: List[dict], *, save_to_palette: bool = False,
     # (result, name, entry, rows, palette_copy)
     staged: List[Tuple[dict, str, dict, List[dict], Optional[Tuple[Path, Path]]]] = []
 
-    names = [spec.get("name") or (Path(spec["tox_path"]).name.split(".")[0]
-                                  if spec.get("tox_path") else None)
-             for spec in specs]
-    registered = set(load_registry()["components"])
-    collisions = _name_collisions(names, registered)
+    registered = load_registry()["components"]
+    named = _spec_names(specs, registered, save_to_palette)
+    names = [n for n, _note in named]
+    collisions = _name_collisions(names, set(registered))
 
     for idx, spec in enumerate(specs):
         tox = spec.get("tox_path")
         name = names[idx]
         res: dict = {"name": name, "ok": False}
+        if named[idx][1]:
+            res["name_note"] = named[idx][1]
         results.append(res)
         try:
             if not tox:
@@ -1254,7 +1471,10 @@ def commit_specs(specs: List[dict], *, save_to_palette: bool = False,
                         f"palette-saved adds require confirm_shadow=true to proceed")
                 _containment_check("name", name)
                 _containment_check("folder", folder)
-                pal_root = user_palette_dir().resolve()
+                pal_dir, pal_note = user_palette_dir_info()
+                pal_root = pal_dir.resolve()
+                if pal_note:
+                    res["palette_note"] = pal_note     # AM7: a guessed root
                 target = (pal_root / folder / f"{name}.tox").resolve()
                 if pal_root not in target.parents:
                     raise UserComponentError(
@@ -1271,11 +1491,44 @@ def commit_specs(specs: List[dict], *, save_to_palette: bool = False,
                 palette_copy = (src_file, target)   # copied inside the commit unit
                 source = "user"
                 emitted = f"{folder}/{name}.tox"
+                res["palette_target"] = str(target)  # AM8: where the file goes
             elif emitted is None:
-                emitted = str(src_file.resolve())
+                # AM8: a file already inside the palette folder gets TD's own
+                # portable form (app.userPaletteFolder-relative, like a
+                # palette save); anywhere else only an absolute path can name
+                # it, and the answer says what that means for a built .toe.
+                rel = None if spec.get("source") else _palette_relative(src_file)
+                if rel is not None:
+                    source, emitted = "user", rel
+                    res["tox_path_note"] = (
+                        f"the file is inside TouchDesigner's palette folder, so it "
+                        f"is registered palette-relative ('{rel}'); a built .toe "
+                        f"finds it wherever that palette folder is")
+                else:
+                    emitted = str(src_file.resolve())
+                    res["tox_path_note"] = (
+                        "registered by its absolute path on this machine: a .toe "
+                        "built with it loads the component only where that file "
+                        "exists. save_to_palette=true copies it into the palette "
+                        "folder and registers a portable palette-relative path")
             # G6 fail-fast (mirrors the old CLI): reject a bad source/tox_path
             # combination BEFORE the expensive toeexpand parse.
             relative_path_guard(source, emitted)
+            # A6: a name already registered from ANOTHER file is never replaced
+            # silently; the same file again is an update (replaced_registry_entry).
+            prev = registered.get(name)
+            if prev is not None and not (
+                    _same_component_file(prev, source, emitted)
+                    or _same_component_file(prev, "project", str(src_file.resolve()))):
+                if not overwrite:
+                    raise UserComponentError(
+                        "name_taken",
+                        f"'{name}' is already registered from another file "
+                        f"({prev.get('tox_path') if isinstance(prev, dict) else prev}); "
+                        f"nothing was changed. Give this spec its own 'name', or pass "
+                        f"overwrite=true to replace the registered component")
+                res["replaced_component_file"] = (prev.get("tox_path")
+                                                  if isinstance(prev, dict) else None)
 
             skeleton = parse_component(src_file)
             entry, warnings = build_entry(
@@ -1294,10 +1547,11 @@ def commit_specs(specs: List[dict], *, save_to_palette: bool = False,
             })
         except Exception as e:              # AM6: never sink the other specs
             res.pop("replaced", None)
+            res.pop("replaced_component_file", None)
             res["error"] = _spec_error(e)
 
     if not staged:
-        return results
+        return _failed_answer_notes(results)
 
     with commit_lock():
         # A8: refuse a regime-changing commit up front — before any write.
@@ -1323,6 +1577,7 @@ def commit_specs(specs: List[dict], *, save_to_palette: bool = False,
                 res["replaced_registry_entry"] = replaced
             except _CommitFailed as cf:
                 res.pop("replaced", None)
+                res.pop("replaced_component_file", None)
                 err = _spec_error(cf.cause)
                 res["error"] = {
                     "kind": "ingest_failed",
@@ -1337,5 +1592,6 @@ def commit_specs(specs: List[dict], *, save_to_palette: bool = False,
                 }
             except Exception as e:          # claim-check refusal etc.
                 res.pop("replaced", None)
+                res.pop("replaced_component_file", None)
                 res["error"] = _spec_error(e)
-    return results
+    return _failed_answer_notes(results)

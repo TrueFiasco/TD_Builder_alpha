@@ -148,14 +148,18 @@ def test_get_expert_prompt_default_fits_and_names_the_next_part(probe):
 # find_operator_examples / find_parameter_usage / query_graph (TE1, TE3)
 # --------------------------------------------------------------------------
 
-# The heaviest default answers on the current KB (41-97 KB before parts).
+# The heaviest long-form answers on the current KB (41-97 KB before parts). The
+# defaults are short now (tests/unit/test_kb_short_answers.py); the long forms
+# are an explicit compact=false and still come in parts.
 HEAVY_LOOKUPS = [
-    ("find_operator_examples", {"operator": "Script"}),
-    ("find_operator_examples", {"operator": "renderTOP"}),
-    ("find_parameter_usage", {"operator_type": "COMP:light", "parameter_name": "tz"}),
-    ("find_parameter_usage", {"operator_type": "TOP:render", "parameter_name": "resolutionw"}),
-    ("query_graph", {"command": "family", "family": "CHOP"}),
-    ("query_graph", {"command": "params", "operator": "timerCHOP"}),
+    ("find_operator_examples", {"operator": "Script", "compact": False}),
+    ("find_operator_examples", {"operator": "renderTOP", "compact": False}),
+    ("find_parameter_usage", {"operator_type": "COMP:light", "parameter_name": "tz",
+                              "compact": False}),
+    ("find_parameter_usage", {"operator_type": "TOP:render", "parameter_name": "resolutionw",
+                              "compact": False}),
+    ("query_graph", {"command": "family", "family": "CHOP", "compact": False}),
+    ("query_graph", {"command": "params", "operator": "timerCHOP", "compact": False}),
 ]
 
 
@@ -183,13 +187,15 @@ def test_heavy_lookup_comes_in_parts_that_fit(probe, tool, args):
 
 def test_parameter_usage_returns_each_example_body_once(probe):
     r = probe.call("find_parameter_usage",
-                   {"operator_type": "COMP:light", "parameter_name": "tz", "part": 1})
+                   {"operator_type": "COMP:light", "parameter_name": "tz", "part": 1,
+                    "compact": False})
     seen = set()
     meta = r.json()["_part"]
     for k in range(1, meta["of"] + 1):
         page = r if k == 1 else probe.call(
             "find_parameter_usage",
-            {"operator_type": "COMP:light", "parameter_name": "tz", "part": k})
+            {"operator_type": "COMP:light", "parameter_name": "tz", "part": k,
+             "compact": False})
         for hit in page.json()["results"]:
             ex = hit["example"]
             if "operators" in ex:

@@ -21,8 +21,7 @@ UNIFIED_SYSTEM_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(UNIFIED_SYSTEM_ROOT))
 
 from api.network_builder import NetworkBuilder
-from core.operator_registry import OperatorRegistry
-from core.format_converter import FormatConverter
+from api.validate import build_converter
 from builders.toe_builder import TOEBuilder
 from core.lossless_json import from_lossless_json_dict
 
@@ -119,8 +118,7 @@ Exit codes:
     converter = None
     if args.format != "lossless":
         try:
-            registry = OperatorRegistry()
-            converter = FormatConverter(registry)
+            registry, converter = build_converter()
         except Exception as e:
             print(f"Error: Failed to initialize builder: {e}", file=sys.stderr)
             return 2

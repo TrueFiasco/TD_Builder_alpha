@@ -58,6 +58,8 @@ class _FakeIdentity:
         self.source_path = tmp / "operators.json"
         self.raw = {"operators": self.operators}
         self.tuplets_injected = self.param_rules_applied = self.docked_attached = 0
+        self.census = {"TOP": ["noiseTOP"]}
+        self.n_token_missing = []
 
     def n_token(self, rec):
         return "TOP:noise"
@@ -74,6 +76,10 @@ def kb_dirs(tmp_path, monkeypatch):
     default.mkdir()
     monkeypatch.setattr(C, "SHIPPED_KB", shipped)
     monkeypatch.setattr(C, "OUT", default)
+    census = tmp_path / "td_census.json"
+    census.write_text(json.dumps({"td_build": "099.2025.32820",
+                                  "operators": {"TOP": ["noiseTOP"]}}), encoding="utf-8")
+    monkeypatch.setattr(C, "GT_CENSUS", census)
     return types.SimpleNamespace(tmp=tmp_path, shipped=shipped, default=default)
 
 
@@ -148,6 +154,9 @@ def test_build_kb_out_gets_graph_and_receipt_default_untouched(kb_dirs, monkeypa
     for name in ("operators.json", "manifest.json", "sources.lock.json"):
         assert (out / name).is_file(), name
         assert not (kb_dirs.default / name).exists(), name
+    for name in ("manifest.json", "sources.lock.json"):
+        stamp = json.loads((out / name).read_text(encoding="utf-8"))["td_build"]
+        assert stamp == "099.2025.32820", name
 
 
 # --- reembed: output folder == source folder ---------------------------------

@@ -71,6 +71,18 @@ def test_a_healthy_user_query_clears_the_error():
     assert "u1" in pool
 
 
+def test_a_repeated_failure_is_warned_once_per_cause(capsys):
+    """The per-query stderr warnings had no once-guard: every search against a
+    broken store printed them again. One line per distinct cause."""
+    st = _stack(fail=True)
+    for _ in range(4):
+        st._inject_user({}, "use glowpulse here")
+    err = capsys.readouterr().err
+    assert err.count("user dense pre-select failed") == 1
+    assert err.count("user exact-name injection failed") == 1
+    assert "collection is gone" in (st._user_query_error or ""), "still reported"
+
+
 def _adapter(stack):
     import unified_search as us
     ad = us.UnifiedSearchAdapter.__new__(us.UnifiedSearchAdapter)

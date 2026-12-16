@@ -46,6 +46,29 @@ BRIEFS = [
 ]
 
 
+def hit_names_op(hit, op: str) -> bool:
+    """True when a search hit is about operator `op`, judged from its metadata only.
+
+    Single-operator chunks (overview, parameter block, example) carry the
+    operator's name in name / operator / operator_name. A recipe lists every
+    operator it uses in `operators` (a list, or "|"-joined as the vector store
+    keeps it); it is about its LEAD operator (the first, the one it is built
+    around) and only that one, so a recipe naming four operators credits one,
+    not four. A hit's body text is never read: prose
+    that mentions an operator (a pattern's pipeline, a guide) is not an answer
+    about it. The corpus may answer a brief with a recipe that outranks the
+    operator's own overview; that is good retrieval, not a miss."""
+    m = hit.get("metadata", {}) if isinstance(hit, dict) else {}
+    want = gc._norm(op)
+    ops = m.get("operators")
+    if isinstance(ops, str):
+        ops = ops.split("|")
+    if isinstance(ops, list):
+        return bool(ops) and isinstance(ops[0], str) and gc._norm(ops[0]) == want
+    nm = m.get("name") or m.get("operator") or m.get("operator_name")
+    return bool(nm) and gc._norm(nm) == want
+
+
 def main():
     cmap = gc.CanonicalMap.load()
     gt = gc.get_ground_truth()
@@ -65,14 +88,12 @@ def main():
         r = {"id": b["id"], "query": b["query"], "intended_op": b["op"], "family": b["family"]}
         rec = cmap.operators.get(b["op"], {})
 
-        # 1) SEARCH: does the top-k surface the intended op (integrity-clean)?
+        # 1) SEARCH: does a top-k hit answer with the intended op (integrity-clean)?
         hits = run_eval.search(adapter, b["query"], 8)
         surfaced, surfaced_clean = False, False
         for h in hits:
             chk = __import__("predicates").check_name_integrity(h, gt)
-            m = h.get("metadata", {}) if isinstance(h, dict) else {}
-            nm = m.get("name") or m.get("operator") or m.get("operator_name")
-            if nm and gc._norm(nm) == gc._norm(b["op"]):
+            if hit_names_op(h, b["op"]):
                 surfaced = True
                 surfaced_clean = (chk or {}).get("status") != "retokenized"
                 break

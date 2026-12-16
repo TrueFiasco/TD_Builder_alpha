@@ -30,17 +30,21 @@ guessed):
 """
 
 import json
+import re
 
 # Tools whose failure shape the classifier is allowed to read. Nothing else may be
 # classified as success/error — see the honesty rule above.
 ADAPTERS = ("td_validate", "td_build_project", "td_build_status")
 
-# The offline dispatch's catch-all (mcp_server.py) returns this exact plaintext on an
-# UNCAUGHT exception: "Error: <msg>\n<traceback>". Requiring the traceback marker (not
-# just the "Error: " prefix) avoids flagging handled plaintext errors like
-# "Error: 'network' is required" or "Error: Unknown tool 'x'" as exceptions.
+# The offline dispatch's catch-all (mcp_server.py) answers an UNCAUGHT exception with
+# "Error: internal error in <tool>: <Type>: <msg> at <file>:<line>. ..." and keeps the
+# traceback in the server log. Requiring the marker (not just the "Error: " prefix)
+# avoids flagging handled plaintext errors like "Error: 'network' is required" or
+# "Error: Unknown tool 'x'" as exceptions. Older servers sent the traceback itself.
+INTERNAL_ERROR = "internal error in "
 _CATCHALL_PREFIX = "Error: "
 _CATCHALL_MARKER = "Traceback (most recent call last)"
+_INTERNAL = re.compile(re.escape(_CATCHALL_PREFIX + INTERNAL_ERROR) + r"\w+: (\w+): (.*)", re.S)
 
 _MAX_DESC = 500
 
@@ -71,6 +75,11 @@ def _classify(tool, result, raised):
     text = _text_of(result)
 
     # 2. Universal catch-all exception envelope (needs the traceback marker).
+    internal = _INTERNAL.match(text) if text is not None else None
+    if internal:
+        return {"outcome": "error",
+                "exception": {"type": internal.group(1),
+                              "message": internal.group(2)[:_MAX_DESC]}}
     if text is not None and text.startswith(_CATCHALL_PREFIX) and _CATCHALL_MARKER in text:
         first_line = text.split("\n", 1)[0][len(_CATCHALL_PREFIX):]
         return {"outcome": "error",

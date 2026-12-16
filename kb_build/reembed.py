@@ -90,6 +90,13 @@ def _hf_snapshot_sha(model_id: str):
     return None
 
 
+def _same_folder(a: Path, b: Path) -> bool:
+    """True when two paths name one folder: resolved, and case-folded where
+    the file system ignores case (Windows)."""
+    return (os.path.normcase(str(Path(a).resolve()))
+            == os.path.normcase(str(Path(b).resolve())))
+
+
 def reembed(arm_key: str, source_kb: Path, out_root: Path) -> dict:
     arm = ARMS[arm_key]
     model_id = arm["model_id"]
@@ -98,6 +105,12 @@ def reembed(arm_key: str, source_kb: Path, out_root: Path) -> dict:
     ppre = arm["passage_prefix"]
     out_kb = Path(out_root) / arm["out"]
     src = Path(source_kb)
+    # Before anything is loaded or deleted: this function removes
+    # <out>/vector_db and copies lexical_index/ + models/ over, so an output
+    # folder that IS the source would destroy the source before reading it.
+    if _same_folder(out_kb, src):
+        raise ValueError(f"refusing to re-embed into the source KB itself: output "
+                         f"{out_kb} is the source {src}. Pick another --out-root.")
 
     print(f"[reembed] arm={arm_key} model={model_id} normalize={normalize} "
           f"qpre={qpre!r} ppre={ppre!r}\n          source={src}\n          out={out_kb}")

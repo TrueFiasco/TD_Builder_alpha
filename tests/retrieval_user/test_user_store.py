@@ -473,3 +473,163 @@ def test_a8_commit_specs_refuses_without_touching_registry(stack, rs, emb_model,
     assert ei.value.kind == "regime_mismatch"
     assert reg_p.read_bytes() == reg_before, \
         "registry must be byte-unchanged on a refused commit (no torn state)"
+
+
+# ---------------------------------------------------------------------------
+# A6 / A7 against real Chroma (the hermetic twins: tests/unit/test_registration_atomic.py)
+# ---------------------------------------------------------------------------
+PULSEGLOW = str(REPO / "tests" / "fixtures" / "user_components" / "pulseglow.tox.dir")
+
+
+def _pin(monkeypatch, tmp_path):
+    monkeypatch.setenv("TD_BUILDER_USER_DIR", str(tmp_path))
+    pal = tmp_path / "palette"
+    pal.mkdir(exist_ok=True)
+    monkeypatch.setenv("TD_USER_PALETTE_DIR", str(pal))
+
+
+def test_a6_slug_twin_never_destroys_the_first_comps_chunks(stack, emb_model,
+                                                             tmp_path, monkeypatch):
+    _pin(monkeypatch, tmp_path)
+    first = uc.commit_specs([{"tox_path": PULSEGLOW, "name": "Pulse Glow",
+                              "summary": "LFO pulse generator."}], model=emb_model)
+    assert first[0]["ok"] is True, first
+    second = uc.commit_specs([{"tox_path": PULSEGLOW, "name": "pulse_glow",
+                               "summary": "Same slug, different name."}],
+                             model=emb_model)
+    assert second[0]["ok"] is False
+    assert second[0]["error"]["kind"] == "name_collision"
+    ok, reason = stack.reload_user_store(tmp_path / "user_index")
+    assert ok, reason
+    got = stack._user.collection.get(where={"name": "Pulse Glow"})
+    assert len(got["ids"]) == 3, "the first component must stay searchable"
+    reg = json.loads((tmp_path / "user_components.json").read_text("utf-8"))
+    assert set(reg["components"]) == {"Pulse Glow"}
+
+
+def test_existing_store_entries_are_replaced_in_place(stack, emb_model, tmp_path,
+                                                      monkeypatch):
+    """A store written by the earlier ingest path (same chunk ids) keeps working
+    and a re-commit through commit_specs replaces its chunks in place."""
+    _pin(monkeypatch, tmp_path)
+    _register(monkeypatch, tmp_path,
+              {"pulseglow": ("Old summary written by the earlier path.",
+                             ["CHOP:math"], None)}, emb_model)
+    res = uc.commit_specs([{"tox_path": PULSEGLOW, "name": "pulseglow",
+                            "summary": "LFO pulse generator, re-committed."}],
+                          model=emb_model)
+    assert res[0]["ok"] is True and res[0]["replaced_registry_entry"] is True
+    ok, reason = stack.reload_user_store(tmp_path / "user_index")
+    assert ok, reason
+    assert stack._user.count == 3
+    docs = stack._user.collection.get(where={"name": "pulseglow"})["documents"]
+    assert any("re-committed" in d for d in docs)
+    assert not any("earlier path" in d for d in docs)
+
+
+class _OfflineModel:
+    def encode(self, *_a, **_k):
+        raise OSError("simulated: embedding model not cached and offline")
+
+
+def test_a7_failed_ingest_leaves_no_registry_entry_and_the_store_intact(
+        stack, emb_model, tmp_path, monkeypatch):
+    _pin(monkeypatch, tmp_path)
+    _register(monkeypatch, tmp_path,
+              {"seed": ("Seed comp.", ["CHOP:math"], None)}, emb_model)
+    reg_p = tmp_path / "user_components.json"
+    man_p = tmp_path / "user_index" / "manifest.json"
+    reg_before, man_before = reg_p.read_bytes(), man_p.read_bytes()
+    res = uc.commit_specs([{"tox_path": PULSEGLOW, "name": "bloom",
+                            "summary": "Would shadow the shipped bloom."}],
+                          model=_OfflineModel())
+    assert res[0]["ok"] is False and res[0]["error"]["kind"] == "ingest_failed"
+    assert res[0]["error"]["rolled_back"] is True
+    assert reg_p.read_bytes() == reg_before, "no shadowing registry entry"
+    assert man_p.read_bytes() == man_before
+    ok, reason = stack.reload_user_store(tmp_path / "user_index")
+    assert ok, reason
+    assert stack._user.count == 3
+
+
+# ---------------------------------------------------------------------------
+# AM9 — orphans and an unreadable registry are loud; orphans are hidden
+# ---------------------------------------------------------------------------
+def test_am9_orphaned_component_is_reported_and_hidden(stack, emb_model, tmp_path,
+                                                       monkeypatch, capfd):
+    _register(monkeypatch, tmp_path,
+              {"keptComp": ("Kept comp for orphan test.", ["CHOP:math"], None),
+               "orphanGlowComp": ("Orphaned glow comp for orphan test.",
+                                  ["CHOP:lfo"], None)}, emb_model)
+    reg_p = tmp_path / "user_components.json"
+    spec = json.loads(reg_p.read_text("utf-8"))
+    del spec["components"]["orphanGlowComp"]          # a torn remove / hand edit
+    reg_p.write_text(json.dumps(spec), encoding="utf-8")
+    capfd.readouterr()
+    ok, reason = stack.reload_user_store(tmp_path / "user_index")
+    assert ok, reason
+    err = capfd.readouterr().err
+    assert "ORPHANED" in err and "orphanGlowComp" in err
+    assert set(stack._user.semantic_hash) == {"keptComp"}
+    res = stack.search("orphanGlowComp orphaned glow comp", 8)
+    assert not _user_hits(res, "orphanGlowComp"), "an unbuildable comp must not be offered"
+
+
+def test_am9_unreadable_registry_is_loud(stack, emb_model, tmp_path, monkeypatch,
+                                         capfd):
+    _register(monkeypatch, tmp_path,
+              {"regComp": ("Comp for unreadable-registry test.", [], None)}, emb_model)
+    (tmp_path / "user_components.json").write_text("{not json", encoding="utf-8")
+    capfd.readouterr()
+    ok, _ = stack.reload_user_store(tmp_path / "user_index")
+    assert ok
+    assert "registry UNREADABLE" in capfd.readouterr().err
+
+
+def _drop_manifest_hash(tmp_path, name):
+    mp = tmp_path / "user_index" / "manifest.json"
+    man = json.loads(mp.read_text("utf-8"))
+    del man["semantic_hash"][name]
+    mp.write_text(json.dumps(man), encoding="utf-8")
+
+
+def test_am9_registered_comp_without_manifest_entry_stays_searchable(
+        stack, emb_model, tmp_path, monkeypatch, capfd):
+    """The REGISTRY decides buildability: a registered component whose manifest
+    entry is missing (a store left by an old half-finished commit) stays
+    searchable, exact name included, and is reported as incomplete."""
+    _register(monkeypatch, tmp_path,
+              {"keptComp": ("Kept comp.", ["CHOP:math"], None),
+               "halfwrittenComp": ("Half written comp for manifest test.",
+                                   ["CHOP:lfo"], None)}, emb_model)
+    _drop_manifest_hash(tmp_path, "halfwrittenComp")
+    capfd.readouterr()
+    ok, reason = stack.reload_user_store(tmp_path / "user_index")
+    assert ok, reason
+    err = capfd.readouterr().err
+    assert "INCOMPLETE" in err and "halfwrittenComp" in err
+    assert "ORPHANED" not in err
+    res = stack.search("halfwrittenComp", 8)
+    assert _user_hits(res, "halfwrittenComp"), "registered comp must stay searchable"
+
+
+def test_am9_chunk_only_orphan_is_named_and_hidden(stack, emb_model, tmp_path,
+                                                    monkeypatch, capfd):
+    """Chunks whose name is in neither the manifest nor the registry are hidden
+    AND named in the ORPHANED warning (one metadata read at load)."""
+    _register(monkeypatch, tmp_path,
+              {"keptComp": ("Kept comp.", ["CHOP:math"], None),
+               "ghostGlowComp": ("Ghost glow comp for orphan test.",
+                                 ["CHOP:lfo"], None)}, emb_model)
+    _drop_manifest_hash(tmp_path, "ghostGlowComp")
+    reg_p = tmp_path / "user_components.json"
+    spec = json.loads(reg_p.read_text("utf-8"))
+    del spec["components"]["ghostGlowComp"]
+    reg_p.write_text(json.dumps(spec), encoding="utf-8")
+    capfd.readouterr()
+    ok, reason = stack.reload_user_store(tmp_path / "user_index")
+    assert ok, reason
+    err = capfd.readouterr().err
+    assert "ORPHANED" in err and "ghostGlowComp" in err
+    res = stack.search("ghostGlowComp ghost glow comp", 8)
+    assert not _user_hits(res, "ghostGlowComp")

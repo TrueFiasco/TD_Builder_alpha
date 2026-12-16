@@ -152,3 +152,147 @@ def test_phantom_free_files_still_reference_real_operators():
     text = (EXPERTISE / "td_operators.yaml").read_text(encoding="utf-8")
     for real in ["Noise_POP", "Transform_POP", "Null_POP"]:
         assert real in text, f"{real} should still be documented"
+
+
+# ---------------------------------------------------------------------------
+# Every operator a teaching file LISTS must be creatable in the census.
+#
+# The checks above sweep for a fixed list of known-bad spellings, so a NEW
+# phantom sails through. The ones below derive "real" from the census itself:
+# td_operators_v2.yaml's operator_index (which says of itself "All operators in
+# operator_index are valid build targets") still listed force / glslcreate /
+# linethick POP, and the td_network_analysis skill taught a "Force" POP. None is
+# creatable in the census build. The census, not the knowledge base, is truth.
+# ---------------------------------------------------------------------------
+import re  # noqa: E402
+
+AGENTS = REPO / "Agents"
+FAMILIES = tuple(CENSUS["operators"])
+CENSUS_LOWER = {t.lower() for t in CENSUS_TYPES}
+CENSUS_KEYS = {fam: {t[: -len(fam)].lower() for t in names}
+               for fam, names in CENSUS["operators"].items()}
+
+# The right operator spelled another way (display name / builder token against
+# OPType) is not a phantom. Each maps to the census OPType it means, and that
+# target is itself checked, so an entry cannot outlive its operator.
+SPELLING_VARIANTS = {
+    "geoCOMP": "geometryCOMP",      # builder token COMP:geo
+    "choptodatDAT": "choptoDAT",
+}
+# Non-creatable OPType-shaped tokens that do not claim an operator exists.
+NOT_A_CLAIM = {
+    "compTOP": "named as the WRONG alias for compositeTOP",
+    "inputCHOP": "a Python member (me.inputCHOP), not an operator",
+    "dragPOP": "td_file_formats.yaml records the build FAILURE for it",
+}
+# Palette component names (cornerPinPOP, referenceCHOP, ...) are .tox files,
+# not operators.
+SWEEP_EXCLUDE = {"palette_semantic_catalog.yaml"}
+
+_OPTYPE_RX = re.compile(r"\b([a-z][A-Za-z0-9]*(?:%s))\b" % "|".join(FAMILIES))
+
+
+def _is_creatable(name: str, fam: str) -> bool:
+    """`name` is a display name ('Force Radial', 'GLSL_Create_POP') or an
+    index token ('forceradial') of family `fam`."""
+    n = name.strip()
+    for suffix in (f"_{fam}", f" {fam}"):
+        if n.endswith(suffix):
+            n = n[: -len(suffix)]
+    n = re.sub(r"[\s_\-]", "", n).lower()
+    if n in CENSUS_KEYS.get(fam, set()):
+        return True
+    target = SPELLING_VARIANTS.get(f"{n}{fam}")
+    return bool(target) and target in CENSUS_TYPES
+
+
+def test_spelling_variant_targets_are_creatable():
+    assert {t for t in SPELLING_VARIANTS.values() if t not in CENSUS_TYPES} == set()
+    assert {t for t in NOT_A_CLAIM if t in CENSUS_TYPES} == set(), (
+        "now creatable -- drop it from NOT_A_CLAIM")
+
+
+def test_operator_index_lists_only_creatable_operators():
+    doc = yaml.safe_load(
+        (EXPERTISE / "td_operators_v2.yaml").read_text(encoding="utf-8"))
+    bad = []
+    for section in ("operator_index", "sweet_16"):
+        for fam, names in (doc.get(section) or {}).items():
+            for name in names:
+                if not _is_creatable(str(name), fam):
+                    bad.append(f"{section}.{fam}: {name!r}")
+    assert bad == [], (
+        "td_operators_v2.yaml lists operators that are not creatable in the "
+        "census:\n  " + "\n  ".join(bad))
+
+
+def test_operator_catalogue_names_only_creatable_operators():
+    doc = yaml.safe_load(
+        (EXPERTISE / "td_operators.yaml").read_text(encoding="utf-8"))
+    bad = []
+    blocks = dict(doc["operators"]["operators"])
+    blocks.update({f: v for f, v in doc["operators"].items() if f in FAMILIES})
+    for fam, entries in blocks.items():
+        for name in entries:
+            if name.startswith("_"):
+                continue  # _last_updated / _confidence bookkeeping keys
+            if not _is_creatable(name, fam):
+                bad.append(f"{fam}: {name}")
+    assert bad == [], (
+        "td_operators.yaml documents operators that are not creatable in the "
+        "census:\n  " + "\n  ".join(bad))
+
+
+def _teaching_files():
+    files = [p for p in EXPERTISE.glob("*.yaml") if p.name not in SWEEP_EXCLUDE]
+    files += list(AGENTS.rglob("*.md"))
+    return sorted(files)
+
+
+def test_no_optype_shaped_phantom_in_teaching_files():
+    hits = []
+    for path in _teaching_files():
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for i, line in enumerate(text.splitlines(), 1):
+            for tok in _OPTYPE_RX.findall(line):
+                if tok in CENSUS_TYPES or tok.lower() in CENSUS_LOWER:
+                    continue  # exact, or case-only (sopToCHOP)
+                if tok in SPELLING_VARIANTS or tok in NOT_A_CLAIM:
+                    continue
+                rel = path.relative_to(REPO).as_posix()
+                hits.append(f"{rel}:{i}: {tok}")
+    assert hits == [], (
+        "operator types not creatable in the census:\n  " + "\n  ".join(hits))
+
+
+def test_network_analysis_skill_family_lists_are_creatable():
+    """The skill's 'TouchDesigner Operator Families' section lists display
+    names per family ('- Forces: Force Radial, Field'). Each must exist."""
+    text = (AGENTS / "td_network_analysis" / "SKILL.md").read_text(encoding="utf-8")
+    section = text.split("### TouchDesigner Operator Families", 1)[1]
+    section = section.split("\n### ", 1)[0]
+    # Category words, not operator names.
+    not_ops = {("CHOP", "Audio")}
+    aliases = {("CHOP", "MIDI"): "midiin"}
+    fam = None
+    bad, seen = [], 0
+    for line in section.splitlines():
+        m = re.match(r"\*\*(%s) \(" % "|".join(FAMILIES), line.strip())
+        if m:
+            fam = m.group(1)
+            continue
+        m = re.match(r"-\s*(Common|Containers|Special|Physics|Generators|Forces|Modifiers):\s*(.+)", line.strip())
+        if not (fam and m):
+            continue
+        for name in (n.strip() for n in m.group(2).split(",")):
+            seen += 1
+            if (fam, name) in not_ops:
+                continue
+            if (fam, name) in aliases:
+                ok = aliases[(fam, name)] in CENSUS_KEYS[fam]
+            else:
+                ok = _is_creatable(name, fam)
+            if not ok:
+                bad.append(f"{fam}: {name}")
+    assert seen > 30, f"parser found only {seen} names -- section layout changed?"
+    assert bad == [], "the skill names operators that do not exist:\n  " + "\n  ".join(bad)

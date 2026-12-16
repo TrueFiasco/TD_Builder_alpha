@@ -92,6 +92,78 @@ class TDClient:
         return await self._client.delete(endpoint, params=params)
 
 
+def _answer_budget(env_name: str, default: int) -> int:
+    """Read an int byte budget from the environment, ignoring blank/garbage values."""
+    raw = os.environ.get(env_name, "").strip()
+    if raw:
+        try:
+            return int(raw)
+        except ValueError:
+            pass
+    return default
+
+
+# One budget for an answer a session must be able to read in full: the same env var
+# and default as the offline server's ANSWER_MAX_BYTES (MCP/server_core/mcp_server.py).
+# Mirrored, not imported: live_server.py does not put server_core on sys.path, so
+# output_budget is not importable here. Measured in UTF-8 bytes.
+ANSWER_MAX_BYTES = _answer_budget("TD_ANSWER_MAX_BYTES", 24 * 1024)
+# The end of a cut answer is kept too (an error often sits there), but only a little.
+_ANSWER_TAIL_BYTES = 2048
+
+
+def _utf8_head(data: bytes, n: int) -> str:
+    return data[:max(n, 0)].decode("utf-8", errors="ignore")
+
+
+def _utf8_tail(data: bytes, n: int) -> str:
+    return data[len(data) - max(n, 0):].decode("utf-8", errors="ignore") if n > 0 else ""
+
+
+_SCRIPT_CUT_ADVICE = (
+    "Print less (counts, a sample, the lines you need), or write the output to a "
+    "file in the script and read the part you need."
+)
+
+
+def _cut_answer(text: str, max_bytes: int = None, advice: str = _SCRIPT_CUT_ADVICE) -> str:
+    """Keep an answer under the budget: the start, a short end, and a note.
+
+    Unchanged when it fits. Otherwise the middle is cut and the answer says how many
+    bytes were cut and what to do instead (``advice``; by default the script tool's:
+    print less, or write to a file).
+    """
+    if max_bytes is None:
+        max_bytes = ANSWER_MAX_BYTES
+    data = text.encode("utf-8")
+    total = len(data)
+    if total <= max_bytes:
+        return text
+    tail_n = min(_ANSWER_TAIL_BYTES, max_bytes // 8)
+
+    def notes(cut: int):
+        marker = f"\n\n[... {cut} bytes cut here ...]\n\n"
+        footer = (
+            f"\n\n✂️ This answer was {total} bytes, over the {max_bytes}-byte answer "
+            f"limit (TD_ANSWER_MAX_BYTES), so {cut} bytes were cut from the middle; the "
+            f"start and the end are shown. {advice}"
+        )
+        return marker, footer
+
+    # Size the note with the widest number it can report (cut <= total).
+    marker, footer = notes(total)
+    room = max_bytes - len(marker.encode("utf-8")) - len(footer.encode("utf-8"))
+    tail_n = min(tail_n, max(room, 0))
+    head = _utf8_head(data, room - tail_n)
+    tail = _utf8_tail(data, tail_n)
+    marker, footer = notes(total - len(head.encode("utf-8")) - len(tail.encode("utf-8")))
+    out = head + marker + tail + footer
+    # A tiny budget cannot hold the note; never exceed it.
+    if len(out.encode("utf-8")) > max_bytes:
+        out = _utf8_head(out.encode("utf-8"), max_bytes)
+    return out
+
+
 def _connection_error_message() -> str:
     return (
         "TouchDesigner not running or WebServer DAT not active.\n\n"
@@ -101,6 +173,102 @@ def _connection_error_message() -> str:
         "2. Import mcp_webserver_base.tox into your project\n"
         "3. The WebServer DAT will listen on port 9981"
     )
+
+
+def _exception_message(exc: BaseException, read_timeout: float = 20.0, script: bool = False) -> str:
+    """Turn an exception from a live call into a sentence that says what to do.
+
+    Never returns an empty or bare ``Error:`` line: httpx timeouts carry an empty
+    message, so the exception CLASS NAME is always included.
+    """
+    name = type(exc).__name__
+    if isinstance(exc, httpx.ConnectError):
+        return _connection_error_message()
+    if isinstance(exc, httpx.TimeoutException):
+        secs = f"{read_timeout:g}"
+        if isinstance(exc, httpx.ConnectTimeout):
+            return (
+                f"Error ({name}): could not open a connection to TouchDesigner at "
+                f"{TD_API_URL} within 5 s. TouchDesigner may be starting up, frozen, "
+                "or something else is holding the port. Do not retry in a loop."
+            )
+        text = (
+            f"Error ({name}): TouchDesigner accepted the connection but did not answer "
+            f"in {secs} s. Its main thread is busy, a dialog is open, the window is "
+            "minimized, or cooking is switched off. Do not retry in a loop."
+        )
+        if script:
+            text += (
+                " The script may still be running or may have finished. Call "
+                "`get_mutation_status` before running it again."
+            )
+        return text
+    detail = str(exc).strip()
+    return f"Error ({name}): {detail}" if detail else f"Error ({name}): no further detail from the exception."
+
+
+def _status_message(response: httpx.Response) -> str:
+    """Turn a non-200 response into a sentence that carries the status code."""
+    code = response.status_code
+    body = (response.text or "").strip()
+    if code == 401:
+        return (
+            "TD Error (401): TouchDesigner refused the request as unauthorized. Either the "
+            "token is wrong (TD_API_TOKEN / ~/.td_builder/api_token does not match the one "
+            "TouchDesigner holds) or cooking is switched off in TouchDesigner, which "
+            "presents as a failed login."
+            + (f" Body: {body}" if body else "")
+        )
+    if code == 404:
+        has_json_error = False
+        if body:
+            try:
+                parsed = json.loads(body)
+                has_json_error = isinstance(parsed, dict) and bool(parsed.get("error") or parsed.get("message"))
+            except ValueError:
+                has_json_error = False
+        if not has_json_error:
+            return (
+                "TD Error (404): the webserver component is loaded but its Python modules "
+                "were not found. The `.tox` must sit beside its `modules` folder."
+                + (f" Body: {body}" if body else "")
+            )
+    return f"TD Error ({code}): {body}" if body else f"TD Error ({code}): empty response body."
+
+
+def _normalise_top_resolution(value):
+    """capture_top_output size: a whole number (longest side) or "original".
+
+    Returns the string the server route takes, or raises ValueError with a sentence.
+    The three older strings ("256", "512", "1024") keep working.
+    """
+    if value is None or value == "original":
+        return "original"
+    if isinstance(value, bool):
+        raise ValueError
+    if isinstance(value, int):
+        if value > 0:
+            return str(value)
+        raise ValueError
+    if isinstance(value, str) and value.isdigit() and int(value) > 0:
+        return str(int(value))
+    raise ValueError
+
+
+def _top_capture_size_note(img_data: dict) -> str:
+    """capture_top_output: name the original size beside the delivered one.
+
+    Older webservers send no original size (and never scaled), so nothing is added.
+    """
+    ow, oh = img_data.get("original_width"), img_data.get("original_height")
+    if ow is None or oh is None:
+        return ""
+    if img_data.get("scaled"):
+        return f" (scaled from the original {ow}x{oh})"
+    asked = img_data.get("requested_resolution")
+    if asked not in (None, "original"):
+        return f" (the original size: {asked} is not smaller than {ow}x{oh}, and captures are never enlarged)"
+    return " (the original size)"
 
 
 def _restore_point_note(data: dict) -> str:
@@ -190,16 +358,24 @@ def _glsl_status_note(gs) -> str:
 async def capture_top_output(arguments: dict) -> Sequence[Union[TextContent, ImageContent]]:
     """Capture a TOP operator's rendered output as an image."""
     try:
+        try:
+            resolution = _normalise_top_resolution(arguments.get("resolution", "original"))
+        except ValueError:
+            return [TextContent(type="text", text=(
+                f"Invalid resolution {arguments.get('resolution')!r}: use a whole number "
+                "(longest side in pixels, e.g. 640) or \"original\". Width-by-height such "
+                "as \"640x400\" is not accepted."
+            ))]
         async with TDClient(read_timeout=60.0) as client:
             response = await client.post("/api/feedback/capture/top", json={
                 "operator_path": arguments["operator_path"],
-                "resolution": arguments.get("resolution", "original"),
+                "resolution": resolution,
                 "format": arguments.get("format", "jpeg"),
                 "quality": arguments.get("quality", 0.85)
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error ({response.status_code}): {response.text}")]
+                return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -213,6 +389,7 @@ async def capture_top_output(arguments: dict) -> Sequence[Union[TextContent, Ima
                     TextContent(
                         type="text",
                         text=f"Captured {img_data['width']}x{img_data['height']} {img_data['format'].upper()} from {img_data['operator_path']}"
+                        + _top_capture_size_note(img_data)
                     )
                 ]
             return [TextContent(type="text", text=f"Capture failed: {data.get('error', 'Unknown error')}")]
@@ -220,7 +397,7 @@ async def capture_top_output(arguments: dict) -> Sequence[Union[TextContent, Ima
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error capturing TOP: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=60.0))]
 
 
 async def get_top_info(arguments: dict) -> Sequence[TextContent]:
@@ -232,7 +409,7 @@ async def get_top_info(arguments: dict) -> Sequence[TextContent]:
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error: {response.text}")]
+                return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -258,7 +435,7 @@ async def get_top_info(arguments: dict) -> Sequence[TextContent]:
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error getting TOP info: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
 
 
 async def get_cook_errors(arguments: dict) -> Sequence[TextContent]:
@@ -276,7 +453,7 @@ async def get_cook_errors(arguments: dict) -> Sequence[TextContent]:
             response = await client.get("/api/feedback/errors/cook", params=params)
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error: {response.text}")]
+                return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -298,7 +475,7 @@ async def get_cook_errors(arguments: dict) -> Sequence[TextContent]:
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error getting cook errors: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
 
 
 async def get_error_summary(arguments: dict) -> Sequence[TextContent]:
@@ -308,7 +485,7 @@ async def get_error_summary(arguments: dict) -> Sequence[TextContent]:
             response = await client.get("/api/feedback/errors/summary")
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error: {response.text}")]
+                return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -328,7 +505,7 @@ async def get_error_summary(arguments: dict) -> Sequence[TextContent]:
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error getting summary: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
 
 
 async def capture_network_layout(arguments: dict) -> Sequence[TextContent]:
@@ -341,7 +518,7 @@ async def capture_network_layout(arguments: dict) -> Sequence[TextContent]:
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error: {response.text}")]
+                return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -367,7 +544,7 @@ async def capture_network_layout(arguments: dict) -> Sequence[TextContent]:
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error getting network layout: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
 
 
 async def get_python_exceptions(arguments: dict) -> Sequence[TextContent]:
@@ -379,7 +556,7 @@ async def get_python_exceptions(arguments: dict) -> Sequence[TextContent]:
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error: {response.text}")]
+                return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -401,7 +578,7 @@ async def get_python_exceptions(arguments: dict) -> Sequence[TextContent]:
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error getting Python exceptions: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
 
 
 def _render_op_capture(result: dict) -> Sequence[Union[TextContent, ImageContent]]:
@@ -420,6 +597,8 @@ def _render_op_capture(result: dict) -> Sequence[Union[TextContent, ImageContent
                 caption += f" | bounds min={bounds.get('min')} max={bounds.get('max')}"
         if result.get("two_phase"):
             caption += f" | pulls={result.get('pulls')} sizes={result.get('pull_sizes')}"
+        if result.get("family") == "TOP":
+            caption += _top_capture_size_note(result)
         return [
             ImageContent(
                 type="image",
@@ -461,16 +640,20 @@ async def capture_op_viewer(arguments: dict) -> Sequence[Union[TextContent, Imag
     try:
         async with TDClient(read_timeout=60.0) as client:
             # Phase 1 — prime (or a full direct result for TOP/DAT/CHOP/SOP).
-            resp1 = await client.post("/api/feedback/capture/op", json={
+            prime = {
                 "operator_path": arguments["operator_path"],
-                "resolution": arguments.get("resolution", 512),
                 "format": arguments.get("format", "jpeg"),
                 "quality": arguments.get("quality", 0.85),
                 "phase": "prime",
-            })
+            }
+            # Sent only when asked for: with no size a TOP comes back at its own
+            # size and the op-viewer families at 512 (the server's defaults).
+            if arguments.get("resolution") is not None:
+                prime["resolution"] = arguments["resolution"]
+            resp1 = await client.post("/api/feedback/capture/op", json=prime)
 
             if resp1.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error: {resp1.text}")]
+                return [TextContent(type="text", text=_status_message(resp1))]
 
             data1 = resp1.json()
             if not (data1.get("success") and data1.get("data")):
@@ -503,7 +686,7 @@ async def capture_op_viewer(arguments: dict) -> Sequence[Union[TextContent, Imag
                 resp2 = await client.post("/api/feedback/capture/op", json=payload)
 
                 if resp2.status_code != 200:
-                    return [TextContent(type="text", text=f"TD Error: {resp2.text}")]
+                    return [TextContent(type="text", text=_status_message(resp2))]
 
                 data2 = resp2.json()
                 if not (data2.get("success") and data2.get("data")):
@@ -516,7 +699,7 @@ async def capture_op_viewer(arguments: dict) -> Sequence[Union[TextContent, Imag
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error capturing operator: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=60.0))]
 
 
 async def get_glsl_status(arguments: dict) -> Sequence[TextContent]:
@@ -537,7 +720,7 @@ async def get_glsl_status(arguments: dict) -> Sequence[TextContent]:
             response = await client.get("/api/feedback/glsl/status", params=params)
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error: {response.text}")]
+                return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -588,7 +771,7 @@ async def get_glsl_status(arguments: dict) -> Sequence[TextContent]:
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error getting GLSL status: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
 
 
 # =============================================================================
@@ -602,7 +785,7 @@ async def get_td_info(arguments: dict) -> Sequence[TextContent]:
             response = await client.get("/api/td/server/td")
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error: {response.text}")]
+                return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -641,7 +824,7 @@ async def get_td_info(arguments: dict) -> Sequence[TextContent]:
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
 
 
 async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
@@ -659,7 +842,7 @@ async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
             response = await client.get("/api/nodes", params=params)
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error: {response.text}")]
+                return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -684,7 +867,7 @@ async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
 
 
 async def get_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
@@ -696,7 +879,7 @@ async def get_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error: {response.text}")]
+                return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -706,21 +889,74 @@ async def get_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
+
+
+def _node_position(arguments: dict):
+    """create_td_node's optional nodeX/nodeY: whole numbers. Returns (dict, error)."""
+    out = {}
+    for key in ("nodeX", "nodeY"):
+        value = arguments.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not (
+            isinstance(value, int) or (isinstance(value, float) and value.is_integer())
+        ):
+            return None, (
+                f"{key} must be a whole number (network-editor units), got {value!r}. "
+                "Nothing was created."
+            )
+        out[key] = int(value)
+    return out, None
+
+
+def _create_position_note(node: dict, asked: dict) -> str:
+    """Where the created node is, from the position the SERVER returned.
+
+    Never echoes the request: an older webserver ignores nodeX/nodeY and returns
+    no position, and then the node must not be reported as placed.
+    """
+    x, y = node.get("nodeX"), node.get("nodeY")
+    path = node.get("path", "unknown")
+    how = f"place(op('{path}'), x, y) in execute_python_script"
+    if x is None or y is None:
+        if asked:
+            return (
+                "\n⚠️ Not placed: this webserver did not report a position, so it is an "
+                "older version that ignores nodeX/nodeY. Place the node (and its docked "
+                f"helpers) with {how}."
+            )
+        return (
+            "\nPosition not reported by this webserver. Place the node with "
+            f"nodeX/nodeY in the creating call, or with {how}."
+        )
+    if node.get("placed"):
+        return f"\nPlaced at ({x}, {y}); docked helpers moved with it."
+    text = f"\nLanded at ({x}, {y}), not placed."
+    if asked:
+        return text + f" The webserver did not apply nodeX/nodeY; place it with {how}."
+    return text + (
+        " Pass nodeX/nodeY in the creating call to place a node (docked helpers move "
+        f"with it), or move it now with {how}."
+    )
 
 
 async def create_td_node(arguments: dict) -> Sequence[TextContent]:
     """Create a new operator under a parent path."""
+    position, error = _node_position(arguments)
+    if error:
+        return [TextContent(type="text", text=error)]
     try:
         async with TDClient(read_timeout=60.0) as client:
             response = await client.post("/api/nodes", json={
                 "parentPath": arguments["parent_path"],
                 "nodeType": arguments["node_type"],
-                "nodeName": arguments.get("node_name")
+                "nodeName": arguments.get("node_name"),
+                **position,
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error: {response.text}")]
+                return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -729,6 +965,7 @@ async def create_td_node(arguments: dict) -> Sequence[TextContent]:
                 op_type = node.get("type", "unknown")
                 path = node.get("path", "unknown")
                 text = f"Created node: {name} ({op_type}) at {path}"
+                text += _create_position_note(node, position)
                 text += _glsl_sidecar_note(node.get("glsl_sidecars"))
                 text += _restore_point_note(node)
                 return [TextContent(type="text", text=text)]
@@ -737,7 +974,7 @@ async def create_td_node(arguments: dict) -> Sequence[TextContent]:
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=60.0))]
 
 
 async def update_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
@@ -750,7 +987,7 @@ async def update_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error: {response.text}")]
+                return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -768,7 +1005,7 @@ async def update_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
 
 
 async def delete_td_node(arguments: dict) -> Sequence[TextContent]:
@@ -780,7 +1017,7 @@ async def delete_td_node(arguments: dict) -> Sequence[TextContent]:
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error: {response.text}")]
+                return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success"):
@@ -792,7 +1029,7 @@ async def delete_td_node(arguments: dict) -> Sequence[TextContent]:
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
 
 
 async def execute_python_script(arguments: dict) -> Sequence[TextContent]:
@@ -804,7 +1041,7 @@ async def execute_python_script(arguments: dict) -> Sequence[TextContent]:
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error: {response.text}")]
+                return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -817,13 +1054,13 @@ async def execute_python_script(arguments: dict) -> Sequence[TextContent]:
                 if result.get("stderr"):
                     text += f"\n**Stderr**:\n```\n{result['stderr']}\n```\n"
                 text += _restore_point_note(result)
-                return [TextContent(type="text", text=text)]
-            return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
+                return [TextContent(type="text", text=_cut_answer(text))]
+            return [TextContent(type="text", text=_cut_answer(f"Failed: {data.get('error')}"))]
 
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=120.0, script=True))]
 
 
 async def exec_node_method(arguments: dict) -> Sequence[TextContent]:
@@ -838,7 +1075,7 @@ async def exec_node_method(arguments: dict) -> Sequence[TextContent]:
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error: {response.text}")]
+                return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -852,13 +1089,13 @@ async def exec_node_method(arguments: dict) -> Sequence[TextContent]:
                     payload = {k: v for k, v in payload.items() if k != "restorePoint"}
                 text = json.dumps(payload, indent=2)
                 text += note
-                return [TextContent(type="text", text=text)]
-            return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
+                return [TextContent(type="text", text=_cut_answer(text))]
+            return [TextContent(type="text", text=_cut_answer(f"Failed: {data.get('error')}"))]
 
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0, script=True))]
 
 
 async def get_td_node_errors(arguments: dict) -> Sequence[TextContent]:
@@ -872,7 +1109,7 @@ async def get_td_node_errors(arguments: dict) -> Sequence[TextContent]:
             response = await client.get("/api/nodes/errors", params=params)
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error: {response.text}")]
+                return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -882,7 +1119,7 @@ async def get_td_node_errors(arguments: dict) -> Sequence[TextContent]:
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
 
 
 async def get_td_classes(arguments: dict) -> Sequence[TextContent]:
@@ -900,7 +1137,7 @@ async def get_td_classes(arguments: dict) -> Sequence[TextContent]:
             response = await client.get("/api/td/classes", params=params)
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error: {response.text}")]
+                return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -910,27 +1147,76 @@ async def get_td_classes(arguments: dict) -> Sequence[TextContent]:
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
+
+
+_CLASS_DETAIL_MODES = ("own", "chain", "full")
+
+
+def _class_cut_advice(class_name: str) -> str:
+    return (
+        f"Ask for less: get_td_class_details(class_name='{class_name}') gives its own "
+        "members and its inheritance chain; mode='chain' lists every member by name "
+        "under the class that defines it."
+    )
+
+
+def _render_class_details(details: dict, asked: str, class_name: str) -> str:
+    """The answer for get_td_class_details, always under the answer limit.
+
+    An older webserver ignores ``mode`` and sends every member with its description
+    (about 80 KB for containerCOMP) with no ``mode`` key. For ``own``/``chain`` the
+    client then lists the members by name only and says why.
+    """
+    if "mode" not in details and asked != "full":
+        names = lambda key: [m.get("name") for m in details.get(key) or [] if isinstance(m, dict)]
+        details = {
+            "name": details.get("name", class_name),
+            "type": details.get("type"),
+            "description": details.get("description", ""),
+            "methods": names("methods"),
+            "properties": names("properties"),
+        }
+        note = (
+            f"Note: this is an older webserver; it ignores mode='{asked}' and sends "
+            "every member, inherited ones included, with no word of the class that "
+            "defines each. Listed by name only to keep the answer short. Update the "
+            "webserver component for the class's own members and its chain.\n\n"
+        )
+        return _cut_answer(note + json.dumps(details, indent=2),
+                           advice=_class_cut_advice(class_name))
+    return _cut_answer(json.dumps(details, indent=2), advice=_class_cut_advice(class_name))
 
 
 async def get_td_class_details(arguments: dict) -> Sequence[TextContent]:
-    """Get details of a specific TouchDesigner class."""
+    """Get details of a specific TouchDesigner class.
+
+    ``mode``: "own" (default) = the class's own members, its MRO chain and how to
+    get the rest; "chain" = every member by defining class, names only; "full" =
+    every member with its description, cut at the answer limit.
+    """
     try:
+        class_name = arguments["class_name"]
+        mode = (arguments.get("mode") or "own").strip().lower()
+        if mode not in _CLASS_DETAIL_MODES:
+            return [TextContent(type="text", text=(
+                f"Invalid mode {mode!r}: use 'own' (default), 'chain' or 'full'."
+            ))]
         async with TDClient() as client:
-            response = await client.get(f"/api/td/classes/{arguments['class_name']}")
+            response = await client.get(f"/api/td/classes/{class_name}", params={"mode": mode})
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error: {response.text}")]
+                return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success") and data.get("data"):
-                return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
+                return [TextContent(type="text", text=_render_class_details(data["data"], mode, class_name))]
             return [TextContent(type="text", text=f"Failed: {data.get('error')}")]
 
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
 
 
 async def get_td_module_help(arguments: dict) -> Sequence[TextContent]:
@@ -950,7 +1236,7 @@ async def get_td_module_help(arguments: dict) -> Sequence[TextContent]:
             })
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error: {response.text}")]
+                return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -960,24 +1246,65 @@ async def get_td_module_help(arguments: dict) -> Sequence[TextContent]:
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
+
+
+def _render_increment_save(d: dict) -> str:
+    """save_td_project(mode="increment"): the file really written, read back by the
+    webserver from project.name/folder, never the one asked for."""
+    text = "## Saved to the next numbered file\n\n"
+    text += f"- **Written**: `{d.get('path')}` (read back from the project)\n"
+    if not d.get("landed_as_asked", True):
+        text += (
+            f"- **Asked for**: `{d.get('asked_path')}`; TouchDesigner wrote the file "
+            "above instead\n"
+        )
+    text += f"- **The open project is now**: `{d.get('path')}` (was `{d.get('previous_path')}`)\n"
+    if d.get("unnumbered_rewritten"):
+        text += f"- **Also rewritten by TouchDesigner**: `{d.get('unnumbered_path')}`\n"
+    text += f"- **mutation_seq** (receipt): {d.get('mutation_seq')}\n"
+    warnings = d.get("warnings") or []
+    if warnings:
+        text += "\n⚠️ Warnings (the save went ahead):\n"
+        text += "".join(f"- {w}\n" for w in warnings)
+    return text
 
 
 async def save_td_project(arguments: dict) -> Sequence[TextContent]:
-    """Take a dialog-proof checkpoint of the last-saved .toe (D3)."""
+    """mode="checkpoint" (default): a dialog-proof checkpoint of the last-saved .toe
+    (D3). mode="increment": save unsaved work to the next free numbered file."""
+    mode = arguments.get("mode") or "checkpoint"
+    if mode not in ("checkpoint", "increment"):
+        return [TextContent(type="text", text=(
+            f"Unknown save mode {mode!r}: use \"checkpoint\" (copy the last-saved file) "
+            "or \"increment\" (save unsaved work to the next numbered file)."
+        ))]
     try:
-        # The copy blocks TD's single main thread; a realistically large project can
-        # take a moment. Generous read timeout so a big-project copy doesn't look
-        # like a hang.
+        # The copy (or save) blocks TD's single main thread; a realistically large
+        # project can take a moment. Generous read timeout so a big-project save
+        # doesn't look like a hang.
         async with TDClient(read_timeout=60.0) as client:
-            response = await client.post("/api/td/server/save", json={})
+            # Checkpoint keeps the old empty body, so every webserver answers as before.
+            body = {"mode": "increment"} if mode == "increment" else {}
+            response = await client.post("/api/td/server/save", json=body)
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error: {response.text}")]
+                return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success") and data.get("data"):
                 d = data["data"]
+                if mode == "increment":
+                    if d.get("mode") == "increment":
+                        return [TextContent(type="text", text=_render_increment_save(d))]
+                    # An older webserver ignores the mode and copies the last-saved file.
+                    return [TextContent(type="text", text=(
+                        "⚠️ The project was NOT saved: this webserver does not support "
+                        "mode=\"increment\" (it is older than this client) and made a "
+                        f"checkpoint copy of the last-saved file instead: `{d.get('path')}`. "
+                        "Unsaved work is only in TouchDesigner. Ask the user to save "
+                        "(Ctrl+S), or update the webserver component."
+                    ))]
                 text = "## Checkpoint saved\n\n"
                 text += f"- **Snapshot**: `{d.get('path')}`\n"
                 text += f"- **Source**: `{d.get('source_path')}`\n"
@@ -991,7 +1318,7 @@ async def save_td_project(arguments: dict) -> Sequence[TextContent]:
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=60.0))]
 
 
 async def get_mutation_status(arguments: dict) -> Sequence[TextContent]:
@@ -1001,7 +1328,7 @@ async def get_mutation_status(arguments: dict) -> Sequence[TextContent]:
             response = await client.get("/api/td/server/mutation_status")
 
             if response.status_code != 200:
-                return [TextContent(type="text", text=f"TD Error: {response.text}")]
+                return [TextContent(type="text", text=_status_message(response))]
 
             data = response.json()
             if data.get("success") and data.get("data"):
@@ -1011,7 +1338,7 @@ async def get_mutation_status(arguments: dict) -> Sequence[TextContent]:
     except httpx.ConnectError:
         return [TextContent(type="text", text=_connection_error_message())]
     except Exception as e:
-        return [TextContent(type="text", text=f"Error: {str(e)}")]
+        return [TextContent(type="text", text=_exception_message(e, read_timeout=20.0))]
 
 
 # =============================================================================
@@ -1025,7 +1352,9 @@ async def get_mutation_status(arguments: dict) -> Sequence[TextContent]:
 #                     cook, which is not a persistent mutation).
 #   WRITE_CHECKPOINT — writes a file to disk (an honest readOnlyHint=False), does NOT
 #                     mutate the live graph, and overwrites a stable target
-#                     (checkpoint-idempotent). D3's save_td_project only. Distinct
+#                     (checkpoint-idempotent). D3's save_td_project only (its
+#                     default mode; mode="increment" is not idempotent — see
+#                     docs/TOOL_RISK_ANNOTATIONS.md, owner decision pending). Distinct
 #                     from DESTRUCTIVE (no graph mutation) and from the offline
 #                     WRITE_ADDITIVE (which pins idempotentHint=False).
 #   DESTRUCTIVE     — mutates/destroys live graph state or runs arbitrary code
@@ -1053,10 +1382,12 @@ TD_LIVE_TOOLS: List[Tool] = [
                     "description": "Path to TOP operator (e.g., /project1/moviefilein1)"
                 },
                 "resolution": {
-                    "type": "string",
-                    "enum": ["original", "256", "512", "1024"],
+                    "anyOf": [
+                        {"type": "integer", "minimum": 1},
+                        {"type": "string", "enum": ["original", "256", "512", "1024"]}
+                    ],
                     "default": "original",
-                    "description": "Output resolution"
+                    "description": "Output size: a whole number (longest side in pixels, aspect kept, never enlarged beyond the TOP's own size) or \"original\". The strings \"256\"/\"512\"/\"1024\" still work. The answer states the delivered and the original size."
                 },
                 "format": {
                     "type": "string",
@@ -1174,8 +1505,14 @@ TD_LIVE_TOOLS: List[Tool] = [
                 },
                 "resolution": {
                     "type": "integer",
-                    "default": 512,
-                    "description": "Output resolution in pixels"
+                    "minimum": 1,
+                    "description": (
+                        "Longest side in pixels. A TOP comes back at its own size "
+                        "unless a smaller size is asked for (aspect kept, never "
+                        "enlarged; the answer names the original size). Other "
+                        "operators render a square viewer of this size, 512 when "
+                        "omitted."
+                    )
                 },
                 "format": {
                     "type": "string",
@@ -1290,7 +1627,9 @@ TD_LIVE_TOOLS: List[Tool] = [
             "GLSL-family ops (glslTOP/glslPOP/glslMAT) ship with docked sidecars "
             "TD creates automatically — the reply names the shader DAT(s) to "
             "write code into, the <name>_info DAT where compile errors land, and "
-            "the pre-wired shader-source pars; use those, do not create your own."
+            "the pre-wired shader-source pars; use those, do not create your own. "
+            "Pass nodeX/nodeY to place the node at creation (docked helpers move with "
+            "it); the reply states the position the node really has."
         ),
         inputSchema={
             "type": "object",
@@ -1306,6 +1645,14 @@ TD_LIVE_TOOLS: List[Tool] = [
                 "node_name": {
                     "type": "string",
                     "description": "Optional name for the new node"
+                },
+                "nodeX": {
+                    "type": "integer",
+                    "description": "Optional network-editor X position, set at creation"
+                },
+                "nodeY": {
+                    "type": "integer",
+                    "description": "Optional network-editor Y position, set at creation"
                 }
             },
             "required": ["parent_path", "node_type"]
@@ -1358,6 +1705,8 @@ TD_LIVE_TOOLS: List[Tool] = [
         name="execute_python_script",
         description=(
             "Execute arbitrary Python script in TouchDesigner. Returns result, stdout, and stderr.\n"
+            "An answer over 24 KB (TD_ANSWER_MAX_BYTES) is cut in the middle: print counts or "
+            "samples, or write long output to a file and read the part you need.\n"
             "\n"
             "PERFORMANCE: prefer bulk DAT-read methods over cell-by-cell iteration.\n"
             "  Table DAT: op('/path').rows()    -> nested list of all rows\n"
@@ -1373,9 +1722,12 @@ TD_LIVE_TOOLS: List[Tool] = [
             "`me` and `parent` are sentinels in this context (scripts run outside any node) "
             "and raise a clear RuntimeError on access pointing you to op('/abs/path').\n"
             "\n"
-            "DO NOT call ui.* (messageBox/chooseFile/chooseFolder/…) or project.save() inside "
-            "the script — they block TD's single main thread and hang the live connection "
-            "(~60 s, no timeout rescue). To checkpoint, use the save_td_project tool instead.\n"
+            "SAVING: never ui.* (messageBox/chooseFile/chooseFolder/…), and never "
+            "project.save() with no path or onto an existing file: a dialog opened by a "
+            "script blocks every later request until someone clicks it (no timeout "
+            "rescue). Both save forms are refused. To save work, use the save_td_project "
+            "tool with mode=\"increment\" (next free numbered file, reports the file "
+            "really written); a save to a new path that does not exist yet is allowed.\n"
             "\n"
             "EXECUTE DAT CALLBACKS: onValueChange fires for scripted par.val= writes from "
             "this tool, bind-driven changes, and UI edits alike — a value diff at the frame "
@@ -1469,13 +1821,27 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_td_class_details",
-        description="Get details of a specific TouchDesigner Python class.",
+        description=(
+            "Get details of a specific TouchDesigner Python class. Default "
+            "`mode='own'`: the members the class defines itself plus the chain of "
+            "classes it inherits from (e.g. containerCOMP -> PanelCOMP -> COMP -> OP). "
+            "`mode='chain'` lists every member by name under the class that defines "
+            "it; `mode='full'` returns every member with its description (about 80 KB "
+            "for containerCOMP, cut at the answer limit). Ask for a base class by name "
+            "(e.g. 'OP') to read its members once."
+        ),
         inputSchema={
             "type": "object",
             "properties": {
                 "class_name": {
                     "type": "string",
                     "description": "Name of the class (e.g., 'OP', 'CHOP', 'TOP')"
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": ["own", "chain", "full"],
+                    "default": "own",
+                    "description": "own: the class's own members and its inheritance chain. chain: every member, names only, grouped by defining class. full: every member with its description."
                 }
             },
             "required": ["class_name"]
@@ -1512,31 +1878,45 @@ TD_LIVE_TOOLS: List[Tool] = [
         annotations=WRITE_CHECKPOINT,
         name="save_td_project",
         description=(
-            "Take a dialog-proof CHECKPOINT of the running project: a pure filesystem "
-            "copy of the last-saved .toe to the project's Backup/ folder (falls back to "
-            "~/.td_builder/restore_points/). Never raises a TD save/overwrite dialog and "
-            "never rebinds the project — safe to call unattended before a risky edit "
-            "batch. Argless.\n"
+            "Save the running project, never through a dialog. Two modes.\n"
             "\n"
-            "CAPTURES LAST-MANUAL-SAVE STATE ONLY. It copies what is on disk, not unsaved "
-            "in-memory edits — there is no dialog-safe way to flush those. The returned "
-            "`source_mtime` tells you exactly how stale the snapshot is.\n"
+            "mode=\"checkpoint\" (default): a pure filesystem copy of the last-saved .toe "
+            "to the project's Backup/ folder (falls back to ~/.td_builder/restore_points/). "
+            "Never rebinds the project; safe to call unattended before a risky edit batch. "
+            "CAPTURES LAST-MANUAL-SAVE STATE ONLY, not unsaved in-memory edits; the "
+            "returned `source_mtime` tells you how stale the snapshot is.\n"
             "\n"
-            "FRESH-CHECKPOINT RECIPE (before a risky exec batch):\n"
-            "  1. Ask the artist to save (Ctrl+S).\n"
-            "  2. Call save_td_project.\n"
-            "  3. VERIFY: compare the returned `source_mtime` to the prior value "
-            "(get_mutation_status.last_snapshot / a previous receipt). If it did NOT "
-            "advance, the artist did not save — re-ask; do NOT proceed.\n"
-            "  4. Proceed. This bounds any rollback loss to the batch itself.\n"
+            "mode=\"increment\": saves the project WITH unsaved work to the next free "
+            "numbered file beside it (<name>.<N>.toe, N above every number on disk), and "
+            "the open project MOVES to that file. Refused for an untitled project, a "
+            "missing folder, or a target that exists. Reports the file really written "
+            "(read back from the project; TouchDesigner has been seen to write N+1 and to "
+            "rewrite the unnumbered <name>.toe) and warns, without blocking, about "
+            "components with cooking off, large operator storage and the webserver "
+            "component being saved in the project. Use this, not project.save() in a "
+            "script, to save work.\n"
+            "\n"
+            "FRESH-CHECKPOINT RECIPE (before a risky exec batch): save with "
+            "mode=\"increment\", or ask the artist to save (Ctrl+S) and call "
+            "save_td_project; VERIFY that `source_mtime` advanced, else re-ask.\n"
             "\n"
             "On timeout/recovery, poll get_mutation_status. Rolling back to a snapshot "
-            "restores last-saved state and loses EVERY API mutation since that save — "
-            "surface that (source_mtime + seq delta) before recommending it."
+            "restores that saved state and loses EVERY API mutation since it — surface "
+            "that (source_mtime + seq delta) before recommending it."
         ),
         inputSchema={
             "type": "object",
-            "properties": {},
+            "properties": {
+                "mode": {
+                    "type": "string",
+                    "enum": ["checkpoint", "increment"],
+                    "default": "checkpoint",
+                    "description": (
+                        "checkpoint: copy the last-saved file (default). increment: save "
+                        "unsaved work to the next numbered file; the project moves to it."
+                    ),
+                }
+            },
             "required": []
         }
     ),

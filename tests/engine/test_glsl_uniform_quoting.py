@@ -190,12 +190,31 @@ def test_glsl_pop_dict_form_spaced_string_value_contained(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Docked DAT parms: absolute file path with a space in the output root
+# DAT file links: a RELATIVE path with a space (ticket 17 made every link relative;
+# the absolute output root no longer reaches the .parm, so the space now comes from
+# the design's own relative path)
 # ---------------------------------------------------------------------------
-def test_docked_dat_file_path_with_space_quoted(tmp_path, read_parm_codes):
+def test_dat_relative_file_path_with_space_quoted(tmp_path, read_parm_codes):
+    design = {"standalone": False, "operators": [
+        {"name": "sh", "type": "text", "family": "DAT",
+         "file": "my shaders/sim.glsl", "sync": True, "text": "// s\n"}]}
+    ToxBuilder(str(tmp_path), verbose=False).build_tox(design, "w2b_file")
+    p = tmp_path / "w2b_file.tox.dir" / "w2b_file" / "sh.parm"
+    codes = read_parm_codes(p)
+    assert codes["file"] == ("0", '"my shaders/sim.glsl"'), codes["file"]
+    # pre-fix these were the desync victims below a truncated file line
+    assert codes.get("syncfile") == ("0", "on"), codes.get("syncfile")
+    assert codes.get("loadonstart") == ("0", "on"), codes.get("loadonstart")
+    _assert_no_unquoted_space(p.read_text(encoding="utf-8"))
+    assert (tmp_path / "my shaders" / "sim.glsl").read_text(encoding="utf-8") == "// s\n"
+
+
+def test_docked_dat_file_path_relative_under_spaced_root(tmp_path, read_parm_codes):
     out_dir = tmp_path / "dir with space"
     out_dir.mkdir()
-    ToxBuilder(str(out_dir), verbose=False).build_tox(copy.deepcopy(GLSL_TOP_DESIGN), "w2b_dock")
+    design = copy.deepcopy(GLSL_TOP_DESIGN)
+    design["standalone"] = False
+    ToxBuilder(str(out_dir), verbose=False).build_tox(design, "w2b_dock")
     comp_dir = out_dir / "w2b_dock.tox.dir" / "w2b_dock"
 
     file_parms = [p for p in comp_dir.glob("*.parm")
@@ -205,9 +224,7 @@ def test_docked_dat_file_path_with_space_quoted(tmp_path, read_parm_codes):
         codes = read_parm_codes(p)
         mode, val = codes["file"]
         assert mode == "0"
-        assert val.startswith('"') and val.endswith('"'), f"{p.name}: unquoted spaced path {val!r}"
-        assert "dir with space" in val, val
-        # pre-fix these were the desync victims below the truncated file line
+        assert val == f"shaders/{p.stem}.glsl", f"{p.name}: not relative {val!r}"
         assert codes.get("syncfile") == ("0", "on"), (p.name, codes.get("syncfile"))
         assert codes.get("loadonstart") == ("0", "on"), (p.name, codes.get("loadonstart"))
         _assert_no_unquoted_space(p.read_text(encoding="utf-8"))

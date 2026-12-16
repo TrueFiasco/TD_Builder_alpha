@@ -10,6 +10,9 @@ This is a REGRESSION TRIPWIRE over COMMITTED SOURCE. It fails if a maintainer
 reintroduces a dialog-capable call anywhere in the td-webserver modules:
   - ``<...>.project.save(...)`` — no-arg save increments (and can pop an overwrite
     modal if the increment target exists); ``save(<path>)`` is Save-As (rebinds).
+    EXACTLY ONE call is allowed (build-review ticket 08, owner ruling: saves are
+    allowed if they cannot raise a dialog): the one in ``api_service._save_to_new_file``,
+    with an explicit path, whose caller ensures the path does not exist.
   - a ``ui`` / ``td.ui`` file/message dialog (``messageBox`` / ``chooseFile`` /
     ``chooseFolder``).
 
@@ -26,6 +29,8 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 TD_WEBSERVER = REPO / "MCP" / "td-webserver"
@@ -83,26 +88,82 @@ def _is_ui_dialog(call: ast.Call) -> bool:
     )
 
 
+# The one function allowed to call project.save(path), in api_service.py only.
+ALLOWED_SAVE_FUNCTION = "_save_to_new_file"
+
+
+def _offenders(tree: ast.Module, label: str, allow_save: bool) -> list[str]:
+    """Dialog-capable calls in one parsed module.
+
+    ``allow_save`` (api_service.py only): ONE ``project.save(<path>)`` is tolerated,
+    inside ``ALLOWED_SAVE_FUNCTION`` and with a positional path. Any other save call
+    — a second one in that function, one anywhere else, or one with no path — is an
+    offender.
+    """
+    allowed = set()
+    if allow_save:
+        for fn in ast.walk(tree):
+            if isinstance(fn, ast.FunctionDef) and fn.name == ALLOWED_SAVE_FUNCTION:
+                saves = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and _is_project_save(n)]
+                if len(saves) == 1 and saves[0].args:
+                    allowed.add(id(saves[0]))
+    out: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if _is_project_save(node):
+            if id(node) not in allowed:
+                out.append(f"{label}:{node.lineno} project.save(...)")
+        elif _is_ui_dialog(node):
+            out.append(f"{label}:{node.lineno} ui.{node.func.attr}(...)")
+    return out
+
+
 def test_no_project_save_or_ui_dialog_in_service_modules():
     """No committed td-webserver source may call ``project.save()`` or a ``ui`` dialog
-    — both can raise a TD modal that hangs the single-threaded WebServer DAT."""
+    — both can raise a TD modal that hangs the single-threaded WebServer DAT — except
+    the one guarded ``project.save(path)`` in ``api_service._save_to_new_file``."""
     offenders: list[str] = []
     for path in _module_files():
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            if _is_project_save(node):
-                offenders.append(f"{path.relative_to(REPO)}:{node.lineno} project.save(...)")
-            elif _is_ui_dialog(node):
-                offenders.append(
-                    f"{path.relative_to(REPO)}:{node.lineno} ui.{node.func.attr}(...)"
-                )
+        offenders += _offenders(tree, str(path.relative_to(REPO)), allow_save=(path == API_SERVICE))
     assert not offenders, (
         "dialog-capable call(s) in td-webserver service modules — these can hang the "
-        "WebServer thread; route saves through the filesystem-only _snapshot_toe:\n  "
+        "WebServer thread; save only through api_service._save_to_new_file (an explicit "
+        "path that does not exist) or the filesystem-only _snapshot_toe:\n  "
         + "\n  ".join(offenders)
     )
+
+
+def test_the_one_allowed_save_exists_and_is_the_only_one():
+    """The exemption is used exactly once, with a path."""
+    tree = ast.parse(API_SERVICE.read_text(encoding="utf-8"))
+    saves = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and _is_project_save(n)]
+    assert len(saves) == 1, f"expected exactly one project.save in api_service, got {len(saves)}"
+    fn = _find_func(tree, ALLOWED_SAVE_FUNCTION)
+    assert saves[0] in list(ast.walk(fn)) and saves[0].args
+
+
+@pytest.mark.parametrize("extra", [
+    # a second save in the allowed function
+    "def _save_to_new_file(target):\n    td.project.save(target)\n    td.project.save(target)\n",
+    # a save anywhere else
+    "def _save_to_new_file(target):\n    return td.project.save(target)\n"
+    "def other(p):\n    td.project.save(p)\n",
+    # the allowed function, but with no path
+    "def _save_to_new_file(target):\n    return td.project.save()\n",
+    # module level
+    "def _save_to_new_file(target):\n    return td.project.save(target)\n"
+    "project.save('x.toe')\n",
+])
+def test_a_second_save_anywhere_still_fails(extra):
+    assert _offenders(ast.parse(extra), "synthetic", allow_save=True)
+
+
+def test_the_exemption_holds_only_in_api_service():
+    src = "def _save_to_new_file(target):\n    return td.project.save(target)\n"
+    assert not _offenders(ast.parse(src), "api_service", allow_save=True)
+    assert _offenders(ast.parse(src), "other_module", allow_save=False)
 
 
 def _only_call(src: str) -> ast.Call:

@@ -756,13 +756,6 @@ operators:
         _last_updated: '2025-12-16T02:35:54.140002'
         _updated_by: wiki_ingestor
         _confidence: 0.95
-      Layer_TOP:
-        summary: layerTOP_Class
-        python_class: null
-        parameter_count: 19
-        _last_updated: '2025-12-16T02:35:54.140002'
-        _updated_by: wiki_ingestor
-        _confidence: 0.95
       Layout_TOP:
         summary: Arranges multiple TOPs in grid layout.
         python_class: layoutTOP_Class
@@ -1547,14 +1540,6 @@ operators:
         _last_updated: '2025-12-16T02:35:54.163604'
         _updated_by: wiki_ingestor
         _confidence: 0.95
-      SVG_TOP:
-        summary: The SVG TOP has been deprecated and no longer works. Try palette:webSvg
-          as an alternative. See also the Web Render TOP . svgTOP_Class
-        python_class: svgTOP_Class
-        parameter_count: 14
-        _last_updated: '2025-12-16T02:35:54.163604'
-        _updated_by: wiki_ingestor
-        _confidence: 0.95
       Switch_TOP:
         summary: Switches between multiple inputs.
         python_class: null
@@ -1753,13 +1738,6 @@ operators:
           point cloud...'
         python_class: zedTOP_Class
         parameter_count: 55
-        _last_updated: '2025-12-16T02:35:54.169585'
-        _updated_by: wiki_ingestor
-        _confidence: 0.95
-      Gradient_TOP:
-        summary: Generates color gradient images.
-        python_class: ''
-        parameter_count: 3
         _last_updated: '2025-12-16T02:35:54.169585'
         _updated_by: wiki_ingestor
         _confidence: 0.95
@@ -2103,17 +2081,6 @@ operators:
         summary: Fits geometry to bounding box dimensions.
         python_class: fitSOP_Class
         parameter_count: 16
-        _last_updated: '2025-12-16T02:35:54.179562'
-        _updated_by: wiki_ingestor
-        _confidence: 0.95
-      Font_SOP:
-        summary: 'Note : Font SOP deprecated build 2019.14650, use Text SOP . The
-          Font SOP allows you to create text in your model from Adobe Type 1 Postscript
-          Fonts. To install fonts, copy the font files to the $TFS/touch/fonts directory
-          of your installation path. They will be ready to be used in the Font SOP
-          aft...'
-        python_class: fontSOP_Class
-        parameter_count: 12
         _last_updated: '2025-12-16T02:35:54.179562'
         _updated_by: wiki_ingestor
         _confidence: 0.95
@@ -2820,34 +2787,6 @@ operators:
         _last_updated: '2025-12-16T02:35:54.198511'
         _updated_by: wiki_ingestor
         _confidence: 0.95
-      Fuse_SOP:
-        summary: Fuses nearby points together.
-        python_class: ''
-        parameter_count: 3
-        _last_updated: '2025-12-16T02:35:54.198511'
-        _updated_by: wiki_ingestor
-        _confidence: 0.95
-      Mirror_SOP:
-        summary: Mirrors geometry across plane.
-        python_class: ''
-        parameter_count: 3
-        _last_updated: '2025-12-16T02:35:54.199465'
-        _updated_by: wiki_ingestor
-        _confidence: 0.95
-      Normals_SOP:
-        summary: Recomputes geometry normals.
-        python_class: ''
-        parameter_count: 2
-        _last_updated: '2025-12-16T02:35:54.199465'
-        _updated_by: wiki_ingestor
-        _confidence: 0.95
-      Scatter_SOP:
-        summary: Scatters points randomly on surface.
-        python_class: ''
-        parameter_count: 3
-        _last_updated: '2025-12-16T02:35:54.199465'
-        _updated_by: wiki_ingestor
-        _confidence: 0.95
     DAT:
       Art-Net_DAT:
         summary: 'The Art-Net DAT polls and lists all devices on the network. Tip
@@ -3011,16 +2950,6 @@ operators:
           to the original input. inDAT_Class
         python_class: inDAT_Class
         parameter_count: 1
-        _last_updated: '2025-12-16T02:35:54.204493'
-        _updated_by: wiki_ingestor
-        _confidence: 0.95
-      Indices_DAT:
-        summary: The Indices DAT creates a series of numbers in a table, ranging between
-          the start and end values. These values are suitable for display along a
-          graph horizontal or vertical axis. They are carefully picked to make them
-          all round, nicely spaced, etc. indicesDAT_Class
-        python_class: indicesDAT_Class
-        parameter_count: 4
         _last_updated: '2025-12-16T02:35:54.204493'
         _updated_by: wiki_ingestor
         _confidence: 0.95
@@ -3425,26 +3354,6 @@ operators:
         _last_updated: '2025-12-16T02:35:54.216461'
         _updated_by: wiki_ingestor
         _confidence: 0.95
-      UDT_In_DAT:
-        summary: NOTE This DAT has been removed from TouchDesigner 2021 Official builds
-          and later. The UDT In DAT is used for receiving information over a UDT connection
-          between two remotely located computers. It captures all the messages without
-          any queuing or buffering, and allows you to send it any messages yo...
-        python_class: udtinDAT_Class
-        parameter_count: 13
-        _last_updated: '2025-12-16T02:35:54.216461'
-        _updated_by: wiki_ingestor
-        _confidence: 0.95
-      UDT_Out_DAT:
-        summary: NOTE This DAT has been removed from TouchDesigner 2021 Official builds
-          and later. The UDT Out DAT is used for sending information over a UDT connection
-          between remotely located computers. Send messages using the udtoutDAT_Class
-          . Handle received messages using the callback DAT attached to the UDT...
-        python_class: null
-        parameter_count: 12
-        _last_updated: '2025-12-16T02:35:54.216461'
-        _updated_by: wiki_ingestor
-        _confidence: 0.95
       Video_Devices_DAT:
         summary: The Video Devices DAT provides information about all detected video
           devices including driver, direction (input or output), label, and name that
@@ -3464,13 +3373,6 @@ operators:
           from we...'
         python_class: webclientDAT_Class
         parameter_count: 23
-        _last_updated: '2025-12-16T02:35:54.217458'
-        _updated_by: wiki_ingestor
-        _confidence: 0.95
-      Web_DAT:
-        summary: Fetches web content via HTTP.
-        python_class: null
-        parameter_count: 9
         _last_updated: '2025-12-16T02:35:54.217458'
         _updated_by: wiki_ingestor
         _confidence: 0.95
@@ -3507,13 +3409,6 @@ operators:
         summary: Parses and generates XML data.
         python_class: xmlDAT_Class
         parameter_count: 18
-        _last_updated: '2025-12-16T02:35:54.218456'
-        _updated_by: wiki_ingestor
-        _confidence: 0.95
-      Analyze_DAT:
-        summary: Analyzes table data statistics.
-        python_class: ''
-        parameter_count: 2
         _last_updated: '2025-12-16T02:35:54.218456'
         _updated_by: wiki_ingestor
         _confidence: 0.95
@@ -3748,17 +3643,6 @@ operators:
         python_class: handleCOMP_Class
         parameter_count: 17
         _last_updated: '2025-12-16T02:35:54.224439'
-        _updated_by: wiki_ingestor
-        _confidence: 0.95
-      Impulse_Force_COMP:
-        summary: An Impulse Force COMP will create a force in the simulation that
-          can be applied for 1 frame using the Pulse Force parameter. In the real
-          world, impulse forces are forces applied over a very short duration, however
-          in Bullet this is somewhat simplified, and they are instead applied instantly
-          (for ...
-        python_class: null
-        parameter_count: 4
-        _last_updated: '2025-12-16T02:35:54.225435'
         _updated_by: wiki_ingestor
         _confidence: 0.95
       Light_COMP:
@@ -4338,13 +4222,6 @@ operators:
         _last_updated: '2025-12-16T02:35:54.240397'
         _updated_by: wiki_ingestor
         _confidence: 0.95
-      Force_POP:
-        summary: Applies forces to particle motion.
-        python_class: null
-        parameter_count: 0
-        _last_updated: '2025-12-16T02:35:54.240397'
-        _updated_by: wiki_ingestor
-        _confidence: 0.95
       Force_Radial_POP:
         summary: The Force Radial POP is used in a Particle POP loop and outputs a
           float3 attribute named PartForce that sums a set of forces defined in the
@@ -4375,14 +4252,6 @@ operators:
           copie...
         python_class: null
         parameter_count: 45
-        _last_updated: '2025-12-16T02:35:54.241394'
-        _updated_by: wiki_ingestor
-        _confidence: 0.95
-      GLSL_Create_POP:
-        summary: This POP is deprecated and will be removed. Use GLSL Advanced POP
-          with or without Topology POP to create primitives with GLSL instead. glslcreatePOP_Class
-        python_class: null
-        parameter_count: 25
         _last_updated: '2025-12-16T02:35:54.241394'
         _updated_by: wiki_ingestor
         _confidence: 0.95
@@ -4526,17 +4395,6 @@ operators:
           and ...'
         python_class: linesmoothPOP_Class
         parameter_count: 25
-        _last_updated: '2025-12-16T02:35:54.245384'
-        _updated_by: wiki_ingestor
-        _confidence: 0.95
-      Line_Thick_POP:
-        summary: The Line Thick POP is the engine that generates polygons for the
-          Line MAT before it's rendered. We're not sure how useful it is yet, but
-          Vincent Houze thought we'd make a POP of it and see what happens. It takes
-          line strips or points plus a Camera COMP and generates triangles for the
-          camera-facin...
-        python_class: null
-        parameter_count: 53
         _last_updated: '2025-12-16T02:35:54.245384'
         _updated_by: wiki_ingestor
         _confidence: 0.95

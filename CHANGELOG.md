@@ -3,6 +3,306 @@
 ## Unreleased
 
 ### Fixed
+- **The shipped webserver component now carries the code beside it** (MCP API
+  1.5.0). `MCP/td-webserver/mcp_webserver_base.tox` was still the thin component
+  from before the standalone rework, reporting the same version (1.4.1) as the
+  fixed code. It is regenerated from `modules/`, the version is bumped, and
+  `build_standalone_tox.py` now writes `mcp_webserver_base.hashes.json` (content
+  hashes of the `.tox` and every file it embeds, CRLF = LF); a unit test fails,
+  naming the rebuild command, when the committed `.tox` no longer matches the
+  files on disk. To update: restart TouchDesigner if your component loads from a
+  `modules` folder on disk (repo or install tree); drag the new `.tox` in by hand
+  if it runs its embedded copy, or if your component predates 1.5.0 (see the
+  README's "Updating"). The live client only displays the version, so an older
+  component keeps working.
+- **The agent eval's code fingerprint now covers the module that really
+  builds** (issue 18, owner ruling PR7). The soft-warn identity field
+  `engine_code_hash` hashed only `MCP/engine`, while `ToeBuilderBridge` lives in
+  `MCP/server_core/meta_agentic/execution`, so builder changes never warned. It
+  now hashes both trees, records each file by its repo-relative path (a move
+  between the trees changes it; same-named files cannot collide), and keeps
+  LF/CRLF stability, "no files = unknown" and warn-only behaviour. The first
+  `--compare` after this change warns against the committed baseline by
+  design; nothing was re-blessed.
+- **`kb_build/build_kb.py --out X` puts the graph in X.** The graph rebuild
+  always wrote to the default `Output/KB`, so X got no graph (or kept an old
+  one) while the build reported success, and the default folder was
+  overwritten unasked. `rebuild_graph.build` now takes the output folder and
+  `build_kb` passes its own; the stand-alone `rebuild_graph.py` gains `--out`
+  (default unchanged) and writes its receipt there. Every other stage already
+  took the folder. `reembed.py` now refuses, before loading or deleting
+  anything, when an arm's output folder is its source folder (resolved paths,
+  case-insensitive on Windows): it deletes `<out>/vector_db` and copies files
+  over, which would have destroyed the source.
+- **Registering a component can no longer destroy another one or leave a
+  half-written registration behind** (A6, A7, AM6). Two names that share
+  search-chunk ids (`Pulse Glow` / `pulse_glow`, `Glow` / `glow`, or
+  `particle.v2.tox` and `particle.v3.tox` in one call, which both derive
+  `particle`) are now refused with `name_collision` instead of the second
+  silently overwriting the first's search entries. Each component commits as a
+  unit with the registry written last: if the embedding, the store write, the
+  manifest or the registry write fails, the previous chunks, manifest and
+  palette file are restored and the spec reports `ingest_failed` with
+  `rolled_back`, so a failed commit no longer leaves a registry entry that
+  quietly shadows a shipped component. Any error on one spec (an OS error
+  included) is reported on that spec, and the other specs still commit.
+  Chunk ids are unchanged, so existing user stores keep working.
+- **`get_td_class_details` answers with a class's own members by default**
+  (W4 token-efficiency rider from W3). One call for `containerCOMP` returned
+  about 80,000 characters, about 95 % of them members inherited from
+  `PanelCOMP`/`COMP`/`OP`, re-sent for every operator with no word of where
+  they come from. A new `mode`, following `get_td_classes`: `own` (default)
+  gives the members the class defines itself, the chain of classes it
+  inherits from (the real Python MRO, so `pointfileinTOP` shows
+  `moviefileinTOP -> TOP -> OP`) and a line saying how to get the rest;
+  `chain` lists every member by name under the class that defines it; `full`
+  is the old answer, cut at the 24 KB answer limit. Against an older webserver
+  that ignores `mode` the client lists the members by name only, says why,
+  and stays under the limit. A plain class value (`OPType`, `minInputs`,
+  `isFilter`, ...) is given as its `value`, not as Python's help text for
+  `str`/`int`/`bool`; no description is ever only the docstring of the
+  member's type. Names scripts get from `tdutils.TDDefinitions` (`ParMode`)
+  are found too, and an Enum lists its members.
+- **`capture_op_viewer` honours the size asked for when the operator is a TOP**
+  (build-review ticket 12, follow-up to part D). The TOP branch took
+  `resolution` and never read it, so every TOP came back at its own size. It
+  now goes through the same temporary Select TOP scaler as
+  `capture_top_output`: longest side, aspect kept, never enlarged, the answer
+  names the delivered and the original size, and no temporary operator is left
+  on any path. With no size a TOP still comes back at its own size (the client
+  no longer sends 512 when nothing was asked for) and the other families still
+  render at 512. A nonsense size is refused with a sentence.
+- **A registered component's details are reported honestly** (AM3, AM5, AM9,
+  AM10). A custom-parameter default that is an expression
+  (`app.samplesFolder + '/…'`, `me.par.…`, `op(…)…`) is marked
+  `default_is_expression` and its search text says "default expression:"
+  instead of presenting it as a literal value. A multi-component parameter's
+  saved value (`Tintr`/`Tintg`/`Tintb` in the `.parm`) is reassembled; a
+  partial set omits the default with a warning instead of keeping the stale
+  definition default. Loading the user store now reports components that are
+  in the search store but no longer in the registry (and hides them, since
+  they cannot be built) and says so loudly when the registry cannot be read,
+  where both used to pass in silence. `register_user_component.py` now writes
+  the registry under the same lock as the server.
+- **The `td-builder-howto` skill describes the tools as they now are**
+  (build-review ticket 14). It still told a model that `create_td_node` takes
+  no position, that scripts must never save, and to wait out a KB warm-up of
+  5–10 minutes rather than read the live op. It now teaches
+  `save_td_project(mode="increment")` and trusting the file name it reports,
+  `nodeX`/`nodeY` on `create_td_node` and the `place()` every script has,
+  exact KB lookups that work while semantic search loads, standalone `.tox`
+  shader embedding, a build script kept in a file beside the `create_td_node`
+  row, and `get_error_summary` as a recommended call after a change. A
+  script example that called `parent()` (a sentinel that raises in the script
+  tool) now uses an absolute path. TouchDesigner facts checked live on build
+  2025.33070 are added as rows: wiring a component into a component input
+  needs its output connector, PIL and scipy are absent, `inspect.getsource`
+  fails on DAT modules, file-synced modules reset their globals on reload,
+  when Script operators cook, GLSL TOP inputs, Constant TOP premultiply,
+  Panel Execute DAT defaults, a container's Background TOP path, and which
+  stalls stop every live answer. The knowledge-base-first rule
+  (`NON_NEGOTIABLES.md`, delivered as the server instructions) now allows a
+  live read while the KB is still loading or has no answer (working ruling,
+  ticket 16); the live payload is 1,983 of 2,000 bytes.
+- **KB lookups fit the answer budget and say each thing once** (TE1, TE3, TE5,
+  AM11). `find_operator_examples` (up to 47 KB), `find_parameter_usage` (up to
+  97 KB) and `query_graph` (up to 42 KB) now answer in parts when over the 24 KB
+  answer budget: whole entries only (every example keeps its operators' names,
+  types and parameter values), a `_part` block with `part k of N`, the exact
+  call for the next part and, in part 1, an index of what each part holds; a
+  new `part` argument fetches the others. Under budget an answer is unchanged.
+  `find_parameter_usage` returns each example body once; later hits in the same
+  example carry its `example_id` and `_body_in_earlier_hit` (97 KB -> 62 KB in
+  total for the worst case). `get_operator_info` drops `wiki_description` when it
+  is the same text as `summary` (662 of 663 operators). `hybrid_search` reports
+  `user_store_active: false` with a `user_store_error` when this search could not
+  query the user component store, instead of claiming it active. The
+  `kb_warming` answers no longer forbid a live read: they say to retry after
+  the given seconds, that exact lookups answer before semantic search, and that
+  a live read of the operator is allowed while the KB is still loading (owner
+  ruling, ticket 16).
+- **Offline builds no longer tie shaders to the build machine** (build-review
+  ticket 17). Every docked shader/script DAT was linked to an absolute path on
+  the machine that ran the build. A `.tox` is now standalone by default: shader
+  and script text is embedded in its Text DATs, nothing is linked and no file is
+  needed beside it. A `.toe`, or a `.tox` built with design-level
+  `"standalone": false`, links each file by relative path (`shaders/<op>.glsl`)
+  with `syncfile`/`loadonstart` on and writes it under the output folder. A
+  DAT can ask for its own file: `"file": "shaders/sim.glsl", "sync": true` (the
+  design's text is written to it; with no text an existing file is kept, else
+  an empty one is made; a standalone build embeds the text instead and says so
+  in `warnings`). Absolute, drive, UNC and `..` paths, on the field or on
+  `parameters["file"]`, are refused with the operator and path named. A `.tox`
+  built with `"standalone": false` warns which folder must sit beside the `.toe`.
+  A standalone rebuild that finds a hand-edited docked shader file it will not
+  use says so in `warnings`. `pixel_shader`, `compute_shader` and `vertex_shader`
+  are now accepted shader fields (they used to be ignored, leaving the stub), and
+  the `td_build_project` description names these fields.
+- **`save_td_project(mode="increment")` saves unsaved work without a dialog**
+  (build-review ticket 08, owner ruling: scripts may save if the save cannot
+  raise a dialog). The only save tool copied the last file on disk, so a long
+  real-world build saved from scripts instead, 211 times, and met a surprise:
+  a save asked as `name.N.toe` landed as N+1 and TouchDesigner also rewrote the
+  unnumbered `name.toe`. The new mode saves the open project to the next free
+  numbered file beside it (N above every number on disk, so N and N+1 are both
+  free) and the project moves to it. It refuses an untitled project, a missing
+  folder and a target that exists, reads `project.name`/`project.folder` back
+  and reports the file really written (and a rewritten unnumbered file), and
+  calls it a failure if that file is not on disk. Warnings, never blocking and
+  time-limited: components with cooking off, large operator storage (biggest
+  named), the webserver component being saved in the project.
+  `mode="checkpoint"` stays the default and is unchanged; against an older
+  webserver the client says the project was not saved. The script tool now
+  refuses `project.save()` with no path and a save to a literal path that
+  exists, pointing at the new mode (a deterrent, not a wall); a save to a new
+  explicit path is allowed. The rule texts (`NON_NEGOTIABLES.md`,
+  `KNOWN_ISSUES.md`, the script tool's description) say the same, including
+  that a dialog a script opens blocks every later request until someone clicks
+  it. `test_no_save_dialog_guard.py` now allows exactly one `project.save` in
+  the webserver, in `api_service._save_to_new_file`. The webserver part takes
+  effect after the install tree is updated and TouchDesigner restarted.
+- **`create_td_node` places the node it creates** (build-review ticket 12,
+  part B). The live server's own instruction says to set `nodeX`/`nodeY` in
+  the creating call, and the tool had no way to do it. It now takes optional
+  whole-number `nodeX` and `nodeY`, set at creation; docked helper DATs move
+  with their host through the same `place()` the script tool gives scripts
+  (one implementation, now at module level in `api_service.py`). The answer
+  states the position read back from the node; without a position it says
+  where the node landed and how to place it. Against an older webserver that
+  ignores the arguments, the client says the node was not placed instead of
+  echoing the request. The webserver part takes effect after the install tree
+  is updated and TouchDesigner restarted.
+- **Live script answers fit the 24 KB answer budget** (build-review ticket 11,
+  item 4). In a long real-world build one `execute_python_script` answer was
+  211,018 characters of printed output: spent and unreadable. A whole
+  `execute_python_script` or `exec_node_method` answer (printed output, stderr,
+  `result`, and the failure text with output captured before the failure) now
+  stays under the offline server's budget (`TD_ANSWER_MAX_BYTES`, 24 KB,
+  measured in UTF-8 bytes). Over it, the start and the last 2 KB are kept (an
+  error often sits at the end), and the answer says how many bytes were cut and
+  to print less or write the output to a file and read the part needed. The cut
+  is in the live client, so it works with every webserver version; answers
+  under the budget are unchanged.
+- **Teaching files no longer name operators that do not exist.** The agent
+  expertise files and the network-analysis skill listed operators that are not
+  creatable in TouchDesigner (a "Force" POP, `glslcreate`, `linethick`,
+  `scaleTOP`, retired and misparsed wiki names). Checked against the live census
+  (`eval/ground_truth/td_census.json`): `td_operators_v2.yaml`'s
+  `operator_index` is now generated from the census (it had 57 phantom entries
+  and lacked 39 real operators), 17 phantom entries are gone from
+  `td_operators.yaml`, and the skill, `td_file_formats.yaml` and
+  `cg_concepts.yaml` are corrected. New tests derive "real" from the census, so
+  a new phantom in any of these files fails the build.
+- **Retrieval suites run before merge on PRs that touch the retrieval/KB
+  surface.** `tests/retrieval_user` and the KF1 chroma guard ran only in the
+  nightly kb-full lane, so a regression there merged green and showed up up to
+  a day later. New workflow `.github/workflows/retrieval-pr.yml`: path-filtered,
+  full deps + cached KB, same floors as kb-full (12 / 6). Advisory at bring-up;
+  docs/CI.md gives the one-line promotion after two passing runs on PRs that
+  matched the filter.
+- **The KB build refuses stale ground truth before it deletes anything, and a
+  failed graph rebuild fails the build.** `kb_build/build_kb.py` reads its
+  ground truth from the main tree; with the main tree checked out on an old
+  branch it would rebuild from the old 685-entry wiki scrape and re-create
+  phantom operator tokens, with every gate green. It now stops first, changing
+  nothing, when `td_census.json` is missing or the `operator_types.json` it
+  would read does not name exactly the census's operators. A failed graph
+  rebuild used to copy the old shipped graph file into the output and report
+  success; it now stops the build with the error.
+- **Agent eval: a scenario can let the agent edit files in its own run
+  folder, and the scorer can check what a tool was called with.** Every file
+  tool is blocked in model runs, so the GLSL file-sync scenario had to tell the
+  agent to rewrite the shader through a Python script and could only check that
+  some script ran. A scenario may now list `builtin_tools` (Read, Write, Edit
+  only): the runner allows them only under the run folder and still denies
+  reading the KB, and the scorer books any such call outside the run folder as
+  an error, whatever the CLI allowed. The new trace check `tool_args_re` counts
+  successful calls whose arguments match, so a successful Write/Edit on the
+  shader file counts as the on-disk evidence. No scenario uses either yet.
+- **`get_parameter_detail` offers the nearest real names when a parameter is not
+  found** (build-review ticket 19). A wrong name, even a one-letter typo, used to
+  get only `Parameter 'X' not found on operator 'Y'`. The answer still starts with
+  those words, then lists up to five of that operator's own parameter names
+  closest to the guess (`outputresolutoin` -> `outputresolution`, `sampler0top` ->
+  the `sampler0...` names), or, when nothing is close, how many parameters the
+  operator has and to call `get_operator_info`. Names are only ever taken from the
+  operator's list. In a sweep of one typo per parameter over 36 common operators
+  the real name was offered for 1310 of 1310 misses, first for 1297.
+- **Live script tool: nested results no longer come back as an unrelated
+  operator, and every TouchDesigner script name now resolves.** A script
+  result holding a dict/list/tuple inside another one had the inner part
+  silently replaced by the summary of an unrelated operator (12 wrong answers
+  in one long real-world build). Containers now recurse, operators are
+  recognised by type (never by `td.op()`), numpy scalars become plain numbers
+  and arrays their shape/dtype. `exec_python_script` now gives scripts the
+  names a Text DAT sees (42 failed scripts in the same build): the `td`
+  module's public names (`run`, `textDAT`, `TOP`, `OP`, `Par`, the other
+  operator classes), on top of the value types TouchDesigner defines in
+  `tdutils.TDDefinitions` (`ParMode`, `PaneType`, `JustifyType`, ...; these
+  are not attributes of `td`, and the module's stdlib re-exports are left
+  out). `me`/`parent` keep their sentinels. Takes effect
+  after the install tree is updated and TouchDesigner restarted.
+- **Live tools say why TouchDesigner did not answer.** Every live handler used to end
+  in a bare `Error: ` (httpx timeouts have an empty message) or `TD Error: <body>`
+  with no status. One helper now turns each exception or non-200 status into a
+  sentence that always names the exception class: connected-but-silent (busy,
+  dialog, minimized, cooking off; do not retry in a loop), script timeouts (check
+  `get_mutation_status` before re-running), 401 (wrong token or cooking off),
+  404 with no error body (webserver modules not found beside the `.tox`), and
+  any other status with its code and body. Connection-refused keeps its text.
+- **`capture_top_output` takes a whole number or `"original"`**, like
+  `capture_op_viewer`; `"256"`/`"512"`/`"1024"` still work and anything else is
+  refused with a sentence saying what is accepted. The webserver now uses it
+  (see the next entry).
+- **`capture_top_output` returns the size asked for** (build-review ticket 12,
+  part D). The webserver took `resolution` and never read it, so every TOP
+  capture came back at full size. It now scales so the longest side is the
+  number asked for, keeps the aspect ratio, never enlarges, and the answer
+  states the delivered size and the original one. `"original"` or nothing
+  keeps the full size; a size that makes no sense (0, `"640x400"`, `"abc"`) is
+  refused with a sentence. Scaling uses a temporary Select TOP built in the
+  webserver's own component (the user's network is not touched) and removed on
+  every path, errors included. Takes effect after the install tree is updated
+  and TouchDesigner restarted.
+- **`td_validate` no longer rejects wires that touch a container.** A design with
+  `containers` and a wire such as `A/out1` -> `B/in1` (or `A` -> `B`) failed the
+  reference stage with "Connection source ... does not exist" while the same
+  design built. Cause: `FormatConverter.from_builder` keeps only top-level
+  `operators`, so containers and their inner operators never reached the
+  reference check. The converter now records every path the design declares
+  (containers and inner operators, any depth) and the reference stage accepts
+  them. A wire to a path that exists nowhere in the design is still rejected.
+- **The offline builder now writes wires into components the design defines**
+  (build-review ticket 07). A wire such as `A/out1 -> B/in1`, where `B` is a
+  container in the design, was written onto the In op inside `B`, where
+  TouchDesigner drops it on open, while the build reported SUCCESS and counted
+  it; a long real-world build had to add these wires with a hand-written script
+  after every build. They now go into TouchDesigner's own `compinputs` block in
+  `B.network`, the same writer palette and `external_tox` components use. Bare
+  `A -> B` works when each side has exactly one Out/In op; an ambiguous side
+  fails naming the candidates. Any declared wire the builder cannot write now
+  fails the build instead of vanishing, so the receipt counts only wires in the
+  file. A bare `"from": "A"` also now finds `A`'s Out op when it is typed
+  `TOP:out` (it was only found for the plain type `out`). Every wire is now
+  settled to one spelling before writing: `level1/in1` (or `/input1`) as a
+  target and `noise1/out1` as a source on an ordinary operator, a leading `/`
+  or `project1/`, and a wire declared outside the container both its ends sit
+  in all build correctly, inside containers too (several were silently lost
+  before); a source that names no operator fails the build.
+- **The webserver component works as one standalone `.tox`** (build review
+  ticket 10). It used to need a `modules` folder beside its External `.tox` path;
+  without one, every route answered TouchDesigner's bare 404, and a project
+  saved on one machine carried that machine's absolute path to the next. The
+  `.tox` now carries a copy of `modules/`, generated by
+  `MCP/td-webserver/build_standalone_tox.py`. A `modules` folder beside the
+  `.tox`, or one named by `TD_BUILDER_WEBSERVER_MODULES`, still wins, so editing
+  the files on disk keeps working. If nothing loads, every route answers 503
+  with a sentence naming each place it looked. Loading is isolated: the new
+  component works beside an older one already running in the same
+  TouchDesigner, a failed load leaves the older one exactly as it was, and a
+  user's own `utils` or a pip-installed MCP SDK (also called `mcp`) keeps its
+  name. The README says how to remove the component before saving a show file. **Takes effect once the `.tox` is
+  regenerated and loaded in TouchDesigner.**
 - **Pinned `mcp>=1.0.0,<2`** (pyproject + `.github/requirements-light.txt`). The
   `mcp` 2.x line removed `Server.list_tools`, so every install since 2.0.0
   shipped (early August) failed at import with
@@ -14,6 +314,58 @@
   `MagicMock` would create on demand; the 28 td-webserver unit tests that
   stub the `td` module that way fail under it (`has no attribute 'op'`).
   9.1.1 passes 562/562. The tests are unchanged.
+- **Exact KB lookups no longer wait for the search warm-up.** The knowledge
+  graph loads in seconds, but every KB tool answered `kb_warming` until the
+  search stack (embedding model, vector store, reranker) had also loaded,
+  which takes minutes. In a long real-world build one exact lookup in four was
+  lost this way. The KB now passes through a new `graph_ready` state: graph-only
+  tools (`get_operator_info`, `get_parameter_detail`, `query_graph`,
+  `find_operator_examples`, …) answer as soon as the graph is loaded, while
+  `hybrid_search` and `register_component` keep answering `kb_warming`, now
+  with a message that says exact lookups already work. `get_server_info`
+  reports `kb_status: "graph_ready"` in that window. Measured on the real
+  server: first successful exact lookup about 19 s after start, down from
+  about 126 s (the time to full readiness on this machine).
+- **Default answers fit a 24 KB budget, and say how to get the rest.** In a
+  long real-world build some answers were too big to read, so the call was
+  spent and nothing learned. One budget, `ANSWER_MAX_BYTES` (24 KB, env
+  `TD_ANSWER_MAX_BYTES`), measured with the existing `output_budget.sized`:
+  - `get_operator_info` now defaults to the compact form (every parameter name
+    and type, plus `example_count`/`has_examples`; 7.5 KB at most across the
+    KB, was up to 86 KB). Its note names `get_parameter_detail` for one
+    parameter and `compact=false` for everything.
+  - `expand_toe_file` `summary` mode: a summary over budget becomes an
+    overview (counts, by-family totals, interface manifest, component tree to
+    depth 3 with the operator count under each component, top-level
+    operators) with a `_truncated` block saying how to open one component at
+    a time with the new `component` argument (a COMP path, or a single
+    operator's path). TouchDesigner's own 8,300-operator UI component went
+    from 4.7 MB to 3.6 KB. Summaries under budget are unchanged.
+  - `get_expert_prompt`: every expert prompt was 41–77 KB (phase text plus
+    the curated expertise). Prompts over budget now come in parts (`part`
+    argument); each answer's first line says "part k of N", how to get the
+    next part and where each expertise file starts. The parts join back into
+    the whole prompt, so nothing is trimmed.
+- **Operator-name lookups answer a correct name with the right operator**
+  (build-review ticket 05). Three faults, each of which returned something that
+  looked like an answer:
+  - `get_operator_info("moviefileinTOP")` (any multi-word operator by its class
+    name) returned a shell with no parameters, while `"Movie File In TOP"`
+    answered in full. Names now resolve through one alias index built from the
+    documented name, a well-formed `python_class`, and the examples graph's
+    `canonical_name`. A sweep of all 663 documented operators: class-style and
+    spaced names disagreed on **245** before, **0** after. A name only the
+    examples graph knows is now marked `documentation: "missing"` with a
+    warning in `summary`, never an unmarked shell. `query_graph related` uses
+    the same resolution.
+  - `find_operator_examples("textTOP")` served Texture 3D TOP examples and
+    `"inTOP"` served Point File In TOP, because matching was by substring. It
+    now matches the type exactly; the substring fallback runs only when no
+    operator matches exactly, and every example it serves is marked
+    `match: "substring"` + `matched_operator`.
+  - A known operator with no examples (e.g. GLSL POP) returned a bare `[]`. It
+    now returns `{"_resolution": "no-examples", ...}` with a message pointing at
+    `get_operator_info` and `hybrid_search`. Unknown names still return `[]`.
 
 ## 0.2.1 — honesty pass: census-true ground truth, honest parsers, guarded KB
 

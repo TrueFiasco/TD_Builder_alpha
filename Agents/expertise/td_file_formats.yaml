@@ -309,9 +309,7 @@ operator_patterns:
     - .parm
     notes: 'GPU-accelerated point operators. Key learnings:
 
-      - forcePOP and forceradialPOP are SEPARATE operators
-
-      - forcePOP: general directional force (POP:force)
+      - forces come from forceradialPOP; there is no plain Force POP
 
       - forceradialPOP: radial force toward/away from point (POP:forceradial)
 

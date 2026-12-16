@@ -2,9 +2,10 @@
 
 HTTP endpoint handlers for the two session-management tools added by D3:
 
-  * ``saveProject``      POST /api/td/server/save            — a client-callable,
-    dialog-proof checkpoint of the last-saved .toe (wraps the shared
-    ``TouchDesignerApiService._snapshot_toe`` primitive; never ``project.save()``).
+  * ``saveProject``      POST /api/td/server/save            — ``mode="checkpoint"``
+    (default): a dialog-proof copy of the last-saved .toe (the shared
+    ``_snapshot_toe`` primitive); ``mode="increment"``: save unsaved work to the
+    next free numbered file (the one ``project.save(path)`` in the webserver).
   * ``getMutationStatus`` GET  /api/td/server/mutation_status — the post-timeout
     reconciliation surface (last committed mutation seq + snapshot/restore-point
     staleness), so a client that timed out can learn what actually committed.
@@ -15,6 +16,8 @@ hand-maintained) and the ``openapi.yaml`` routing source are deliberately NOT
 touched. The operationIds are the handler ``__name__``s below;
 ``MCP/live_tool_risk.json`` classifies them.
 """
+
+import json
 
 from mcp.services.api_service import api_service
 from utils.logging import log_message
@@ -31,12 +34,23 @@ __all__ = [
 def saveProject(**kwargs) -> Result:
     """Handler for POST /api/td/server/save.
 
-    Argless — the target is server-chosen (a caller-supplied path would invite
-    overwrite/validation surface). Delegates to the service, which fail-fast
-    JSON-errors on any I/O failure and never raises a TD modal.
+    One optional body field, ``mode``: ``"checkpoint"`` (default) or
+    ``"increment"``. No path argument: the target is server-chosen either way (a
+    caller-supplied path would invite overwrite/validation surface). Delegates to
+    the service, which fail-fast JSON-errors on any failure and attempts only saves
+    that cannot raise a TD modal.
     """
-    log_message("saveProject (save_td_project) called", LogLevel.DEBUG)
-    return api_service.save_project()
+    body = kwargs.get("body")
+    if isinstance(body, str):
+        try:
+            body = json.loads(body)
+        except ValueError:
+            body = {}
+    if not isinstance(body, dict):
+        body = {}
+    mode = body.get("mode") or "checkpoint"
+    log_message(f"saveProject (save_td_project, mode={mode}) called", LogLevel.DEBUG)
+    return api_service.save_project(mode=mode)
 
 
 def getMutationStatus(**kwargs) -> Result:

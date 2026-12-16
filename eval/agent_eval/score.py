@@ -34,7 +34,7 @@ import json
 import re
 import sys
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 AGENT_EVAL_DIR = Path(__file__).resolve().parent
 EVAL_DIR = AGENT_EVAL_DIR.parent
@@ -81,6 +81,12 @@ OFFLINE_TOOLS = KB_LOOKUP_TOOLS + (
 
 TRACE_ALIASES = {"kb_lookup_any": KB_LOOKUP_TOOLS}
 
+# Built-in Claude Code tools a scenario may opt in to with `builtin_tools`,
+# SCOPED TO ITS RUN DIR (ticket 26 / the s17 v3 file-first ruling: the agent
+# edits shader FILES and uses TD only to check). Nothing else can be opted in:
+# Bash/Grep/Glob would reopen the KB-off-disk route the Lane-M denylist closes.
+RUN_DIR_SCOPABLE_BUILTINS = ("Read", "Write", "Edit")
+
 
 # ---------------------------------------------------------------------------
 # Normalized run — the lane-independent shape both lanes score against
@@ -92,6 +98,7 @@ class ToolCall:
     ok: bool                  # envelope-level success (see _envelope_ok)
     result_text: str = ""
     live: bool = False        # True when the call went to td-builder-live
+    builtin: bool = False     # True for a built-in Claude Code tool (name unprefixed)
 
     @property
     def result_json(self):
@@ -109,6 +116,7 @@ class NormalizedRun:
     connection_evidence: str | None = None    # "init_event"|"tool_result"|"in_process"|None
     live_connection_evidence: str | None = None  # same vocabulary, td-builder-live server
     unexpected_tools: list = field(default_factory=list)  # non-td-builder tool_use names
+    builtin_calls: list = field(default_factory=list)     # [ToolCall] for those same tool_uses
     runner_error: str | None = None           # timeout / spawn / spend_cap / truncated...
     num_turns: int | None = None
     cost_usd: float | None = None
@@ -186,6 +194,10 @@ def parse_stream_json(lines) -> NormalizedRun:
                         calls_by_id[part.get("id") or ""] = tc
                     else:
                         run.unexpected_tools.append(full)
+                        tc = ToolCall(name=full, args=part.get("input") or {}, ok=True,
+                                      builtin=True)
+                        run.builtin_calls.append(tc)
+                        calls_by_id[part.get("id") or ""] = tc
         elif etype == "user":
             msg = ev.get("message") or {}
             content = msg.get("content")
@@ -218,7 +230,9 @@ def parse_stream_json(lines) -> NormalizedRun:
                 # connected server that returns only errors as a harness ERROR
                 # instead of the real model FAIL it is. Evidence is per-server:
                 # a live-prefixed result vouches for td-builder-live only.
-                if tc.live:
+                if tc.builtin:
+                    pass        # a built-in's result proves nothing about our servers
+                elif tc.live:
                     if run.live_connection_evidence is None:
                         run.live_connection_evidence = "tool_result"
                 elif run.connection_evidence is None:
@@ -584,12 +598,31 @@ def score_scenario(scenario: dict, run: NormalizedRun, work_dir: Path,
         return res
 
     # Harness-config leak: a built-in tool executing despite --disallowedTools
-    # is a runner fault, not a model capability fact.
+    # is a runner fault, not a model capability fact. A scenario's opted-in
+    # `builtin_tools` are tolerated ONLY while their path stays inside the run
+    # dir -- checked here whatever the CLI enforced, so a Read of the KB off
+    # disk is still an ERROR.
     tolerated = set(scenario.get("_tolerated_builtin_tools") or ())
-    leaked = [t for t in run.unexpected_tools if t not in tolerated]
-    if leaked:
+    scoped = set(scenario.get("builtin_tools") or ())
+    leaked, escaped = [], []
+    for tc in run.builtin_calls:
+        if tc.name in tolerated:
+            continue
+        if tc.name in scoped:
+            target = tc.args.get("file_path")
+            if target and _inside(Path(str(target)), work_dir):
+                continue
+            escaped.append(f"{tc.name}({target!r})")
+            continue
+        leaked.append(tc.name)
+    if leaked or escaped:
         res.verdict = "ERROR"
-        res.error = f"non-td-builder tool_use leaked through config: {sorted(set(leaked))}"
+        parts = []
+        if leaked:
+            parts.append(f"non-td-builder tool_use leaked through config: {sorted(set(leaked))}")
+        if escaped:
+            parts.append(f"opted-in built-in used outside the run dir: {escaped}")
+        res.error = "; ".join(parts)
         return res
 
     expect = scenario.get("expect") or {}
@@ -613,6 +646,19 @@ def score_scenario(scenario: dict, run: NormalizedRun, work_dir: Path,
     if res.failures:
         res.verdict = "FAIL"
     return res
+
+
+def _inside(p: Path, run_dir: Path) -> bool:
+    """`p` (relative paths resolve against `run_dir`) is the run dir or under it.
+    is_relative_to, not a string prefix: a sibling 'work_evil' is NOT inside
+    'work'. Windows-case-insensitive via casefold."""
+    try:
+        rd = run_dir.resolve()
+        rp = (p if p.is_absolute() else rd / p).resolve()
+        return rp == rd or Path(rp.as_posix().casefold()).is_relative_to(
+            Path(rd.as_posix().casefold()))
+    except (ValueError, OSError):
+        return False
 
 
 def _fail(res: ScoreResult, assertion: str, detail: str):
@@ -656,6 +702,32 @@ def _score_trace(items, run: NormalizedRun, res: ScoreResult):
                          for tc in hits):
                 _fail(res, f"trace.tool_result_re[{spec['tool']}:{pat}]",
                       f"no match in {len(hits)} result(s)")
+        elif "tool_args_re" in item:
+            # >= min_count (default 1) SUCCESSFUL calls to `tool` whose argument
+            # `arg` (or, with no `arg`, any string argument value) matches `re`.
+            # Covers td-builder calls AND opted-in built-ins: a successful
+            # Write/Edit on the shader file is the harness's own on-disk witness.
+            # Values are matched one by one, never as serialised JSON, so the
+            # result cannot depend on separators.
+            spec = item["tool_args_re"]
+            names = set(_names_for(spec["tool"]))
+            pat, key = spec["re"], spec.get("arg")
+            need = int(spec.get("min_count", 1))
+            tag = f"trace.tool_args_re[{spec['tool']}:{key or '*'}:{pat}]"
+            calls = [tc for tc in run.tool_calls + run.builtin_calls if tc.name in names]
+            if not calls:
+                _fail(res, tag, "tool never called")
+                continue
+            def _values(tc):
+                if key is not None:
+                    return [tc.args.get(key)]
+                return list(tc.args.values())
+            hits = sum(1 for tc in calls if tc.ok and any(
+                isinstance(v, str) and re.search(pat, v, re.MULTILINE)
+                for v in _values(tc)))
+            if hits < need:
+                _fail(res, tag, f"{hits} of {need} successful matching call(s) "
+                                f"({len(calls)} call(s) to the tool)")
         else:
             _fail(res, f"trace.unknown[{sorted(item)}]", "unknown trace assertion key")
 
@@ -815,22 +887,27 @@ def _score_artifact(spec, run: NormalizedRun, work_dir: Path, res: ScoreResult) 
                   "block/pattern absent")
 
     for req in spec.get("work_file_re") or []:
-        # docked content DATs are FILE-BACKED (shaders/<host>_pixel.glsl beside
-        # the artifact, not inside the .dir) — glob the whole run work dir
-        hits = sorted(work_dir.rglob(req["file_glob"]))
-        if not hits:
-            _fail(res, f"artifact.work_file_re[{req['file_glob']}]", "no file matched glob")
+        # Docked content DATs live in one of two places (ticket 17): a PROJECT
+        # build links them as files beside the artifact (shaders/<host>_pixel.glsl,
+        # glob the whole run work dir); a STANDALONE .tox embeds the text in the
+        # DAT itself (<any container>/<host>_pixel.text inside the expanded .dir).
+        # Either counts; re / not_re apply to whichever text is found.
+        texts = [(h.name, h.read_text(encoding="utf-8", errors="replace"))
+                 for h in sorted(work_dir.rglob(req["file_glob"]))]
+        texts += _embedded_dat_texts(artifacts, req["file_glob"])
+        if not texts:
+            stem = PurePosixPath(req["file_glob"].replace("\\", "/")).stem
+            _fail(res, f"artifact.work_file_re[{req['file_glob']}]",
+                  f"no file matched glob beside the build, and no embedded DAT text "
+                  f"({stem}.text/.table) inside the artifact")
             continue
-        if "re" in req and not any(
-                re.search(req["re"], h.read_text(encoding="utf-8", errors="replace"),
-                          re.MULTILINE) for h in hits):
+        if "re" in req and not any(re.search(req["re"], t, re.MULTILINE) for _, t in texts):
             _fail(res, f"artifact.work_file_re[{req['file_glob']}:{req['re']}]", "no match")
         if "not_re" in req:
-            for h in hits:
-                if re.search(req["not_re"], h.read_text(encoding="utf-8", errors="replace"),
-                             re.MULTILINE):
+            for name, t in texts:
+                if re.search(req["not_re"], t, re.MULTILINE):
                     _fail(res, f"artifact.work_file_re[{req['file_glob']}:!{req['not_re']}]",
-                          f"matched in {h.name}")
+                          f"matched in {name}")
 
     for req in spec.get("n_file") or []:
         hits = _glob_all(artifacts, req["file_glob"])
@@ -848,6 +925,46 @@ def _score_artifact(spec, run: NormalizedRun, work_dir: Path, res: ScoreResult) 
             if "not_re" in req and re.search(req["not_re"], text, re.MULTILINE):
                 _fail(res, f"artifact.n_file[{req['file_glob']}:!{req['not_re']}]", "matched")
     return artifacts
+
+
+def _decode_dat_text(path: Path) -> str:
+    """Text of an expanded DAT `.text`/`.table`. `.text` is TD's binary form
+    (b"2\\n*" + 5 x u32 + u32 length + utf-8 body); `.table` is b"1\\n*" + pad +
+    4 x u32 (?, rows, cols, ?) then cells (u32 type, u8 len, bytes, 3 pad),
+    returned as tab-separated rows. Anything else is read as plain utf-8."""
+    import struct
+    raw = path.read_bytes()
+    try:
+        if path.suffix == ".text" and raw[:3] == b"2\n*" and len(raw) >= 27:
+            (n,) = struct.unpack(">I", raw[23:27])
+            return raw[27:27 + n].decode("utf-8", errors="replace")
+        if path.suffix == ".table" and raw[:3] == b"1\n*" and len(raw) >= 22:
+            _, rows, cols, _ = struct.unpack("<4I", raw[6:22])
+            pos, out = 22, []
+            for _r in range(rows):
+                row = []
+                for _c in range(cols):
+                    ln = raw[pos + 4]
+                    row.append(raw[pos + 5:pos + 5 + ln].decode("utf-8", errors="replace"))
+                    pos += 5 + ln + 3
+                out.append("\t".join(row))
+            return "\n".join(out) + "\n"
+    except (struct.error, IndexError):
+        pass
+    return raw.decode("utf-8", errors="replace")
+
+
+def _embedded_dat_texts(artifacts, file_glob: str) -> list:
+    """(name, text) for every DAT inside the expanded artifacts whose name
+    matches the file glob's last segment without its extension:
+    `**/shaders/*_pixel.glsl` -> `<any container>/*_pixel.text` (or `.table`)."""
+    stem = PurePosixPath(file_glob.replace("\\", "/")).stem
+    out = []
+    for art in artifacts:
+        for ext in (".text", ".table"):
+            for h in sorted(art.dir.rglob(stem + ext)):
+                out.append((h.relative_to(art.dir).as_posix(), _decode_dat_text(h)))
+    return out
 
 
 def _glob_all(artifacts, pattern):
@@ -980,6 +1097,11 @@ def load_scenario(path: Path) -> dict:
     # never SKIP, so it would drag the heavy live-server import — and a
     # guaranteed ERROR — into the light-deps CI lanes. Refuse at LOAD time
     # rather than let it surface as a mystery ERROR mid-sweep.
+    bad = sorted(set(sc.get("builtin_tools") or ()) - set(RUN_DIR_SCOPABLE_BUILTINS))
+    if bad:
+        raise ValueError(
+            f"scenario {Path(path).name}: builtin_tools may only opt in "
+            f"{list(RUN_DIR_SCOPABLE_BUILTINS)} (run-dir scoped), not {bad}")
     if (sc.get("expect") or {}).get("live") and sc.get("surface") != "live":
         raise ValueError(
             f"scenario {Path(path).name}: expect.live needs surface:'live' "

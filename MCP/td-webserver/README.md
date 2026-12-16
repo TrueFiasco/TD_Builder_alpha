@@ -5,14 +5,23 @@ tools (`get_td_nodes`, `create_td_node`, `capture_op_viewer`,
 `execute_python_script`, …) can talk to a running TD instance.
 
 ## Files
-- `mcp_webserver_base.tox` — the base component (import this into your project)
-- `modules/mcp_webserver_script.py` — the WebServer DAT callback handler
-- `import_modules.py` — module loader used inside the .tox
-- `modules/` — supporting code
+- `mcp_webserver_base.tox` — the component (import this into your project). It is
+  **standalone**: it carries a copy of everything in `modules/`, so the single
+  `.tox` works wherever you put it, with nothing beside it.
+- `modules/` — the webserver code, as readable files. This is the source; the
+  copy inside the `.tox` is generated from it.
+- `import_modules.py` — the bootstrap embedded in the `.tox` (finds and loads
+  the modules).
+- `webserver_callbacks.py` — the WebServer DAT's callbacks, embedded in the
+  `.tox` (it asks its own bootstrap for the controller).
+- `build_standalone_tox.py` — regenerates the `.tox` from `modules/`.
+- `modules/mcp_webserver_script.py` — the callbacks file of `.tox` builds before
+  the standalone one; the standalone `.tox` neither embeds nor imports it.
 
 ## Use
 1. Open TouchDesigner (2025+).
-2. Import `mcp_webserver_base.tox` into your project (top level is fine).
+2. Drag `mcp_webserver_base.tox` into your project (top level is fine). Copying
+   just that one file into a project folder is fine too.
 3. Its WebServer DAT listens on `http://127.0.0.1:9981`
    (override via the `TD_API_URL` env var on the MCP server).
 4. The live MCP server (`../live_server.py`, registered as `td-builder-live`)
@@ -20,4 +29,107 @@ tools (`get_td_nodes`, `create_td_node`, `capture_op_viewer`,
    "TouchDesigner not running" message, and the offline server (`../server.py`)
    is unaffected either way.
 
-Verified working end-to-end against TD 099.2025.32460 (MCP API 1.4.1).
+Every request except the health check (`GET /api/td/server/td`) needs the shared
+token; see `MCP/COMM_LAYER.md`.
+
+## Where the code comes from
+
+At start-up the component uses the first of these that exists:
+
+1. a `modules` folder beside the component's External `.tox` file (this repo or
+   an install tree — edit the files, restart TouchDesigner, done);
+2. the folder named by the `TD_BUILDER_WEBSERVER_MODULES` environment variable
+   (the `modules` folder itself, or the folder holding it) — use this to run a
+   copy of the `.tox` saved elsewhere against the code in your repo;
+3. the copy embedded in the `.tox`.
+
+The textport says which one loaded, e.g.
+`[MCP] webserver modules loaded from the copy embedded in the .tox (built from MCP API 1.5.0 @ 1a2b3c4)`.
+If nothing loads (a broken module, or an old `.tox` with no embedded copy), every
+route answers **503** with a sentence naming each place it looked and the error —
+not TouchDesigner's bare 404.
+
+## Updating
+
+Which of the two you need depends on where the component in your project gets
+its code (the textport line above says which):
+
+- **Restart TouchDesigner** after updating the files, when the component loads
+  from a `modules` folder on disk (rule 1 or 2): it reads that code at start-up.
+  This updates the webserver code only; the bootstrap and callbacks DATs inside
+  the component stay as they were.
+- **Drag the new `mcp_webserver_base.tox` in by hand** (delete the old component
+  first, keep the same `Port`) when the component runs its embedded copy (rule 3,
+  e.g. a `.tox` copied into a project folder), and whenever `import_modules.py`
+  or `webserver_callbacks.py` changed. Components shipped before MCP API 1.5.0
+  have no embedded copy and no 503 message: drag the new one in once.
+
+## Two components in one TouchDesigner
+
+Loading never depends on what is already in memory: the component reads its
+code (from disk or from the `.tox`) and imports all of it through its own
+loader, setting aside anything cached under the same names (`mcp`, `utils`,
+`bootstrap_mcp`), then puts Python's import path back as it was. A module that
+is not a webserver's — your own `utils`, a pip-installed MCP SDK (also called
+`mcp`) — gets its name back afterwards. Each component serves the controller its
+own bootstrap loaded. Give each one its own `Port`.
+
+- **The new one loads:** the module names now belong to the new code. An older
+  component already running keeps serving its own (old) code, except two helpers
+  it imports by name at request time: the GLSL compile receipt after a change,
+  and the list of a GLSL operator's docked DATs on create. Those come from the
+  new code; both are guarded, so a mismatch only drops that extra information.
+- **The new one fails to load:** nothing in memory changes, the older component
+  keeps working exactly as before, and the new one answers 503 with the reason.
+
+To be able to go back after trying a new component beside an old one, paste
+this into the textport before dragging the new `.tox` in:
+
+```python
+# 1. BEFORE dragging in the new .tox: snapshot the webserver modules in memory.
+import sys; sys._tdb_ws_snapshot = ({k: m for k, m in sys.modules.items() if k.split('.')[0] in ('bootstrap_mcp', 'mcp', 'utils')}, list(sys.path), list(sys.meta_path))
+```
+
+and to go back, delete the new component, then paste:
+
+```python
+# 2. UNDO, after deleting the new component: put the old modules back.
+import sys; _m, _p, _mp = sys._tdb_ws_snapshot; [sys.modules.pop(k) for k in [k for k in sys.modules if k.split('.')[0] in ('bootstrap_mcp', 'mcp', 'utils')]]; sys.modules.update(_m); sys.path[:] = _p; sys.meta_path[:] = _mp
+```
+
+## Regenerating the `.tox`
+
+After changing `modules/` or `import_modules.py`, and at least once per release:
+
+```
+py -3.11 MCP/td-webserver/build_standalone_tox.py
+```
+
+TouchDesigner does not need to be open (`toecollapse`, which ships with it, does
+the packing). It also writes `mcp_webserver_base.hashes.json`; commit it with the
+`.tox`. A unit test fails, naming the command above, while the committed `.tox`
+no longer matches `modules/`, `import_modules.py` or `webserver_callbacks.py`.
+The stamp names the commit it was built from, so commit the source changes
+first, then build, then commit the `.tox`. Then load the new `.tox` once in
+TouchDesigner to check it. A repo or install tree runs the code on disk either
+way (rule 1 above); only copies of the `.tox` carried elsewhere run the embedded
+copy.
+
+## Before you save a show file: remove the component
+
+The component runs Python sent to it over HTTP. It is a development tool; a show
+machine should not carry it. Before saving a project you are going to ship,
+delete the component (select it and press Delete), or paste this into the
+textport to remove every copy anywhere in the project:
+
+```python
+[c.destroy() for c in root.findChildren(type=COMP) if c.op('mpc_webserver') and c.op('import_modules')]
+```
+
+To check a project is clean (prints `[]` when it is):
+
+```python
+print([c.path for c in root.findChildren(type=COMP) if c.op('mpc_webserver') and c.op('import_modules')])
+```
+
+Last verified end-to-end against TD 099.2025.33070 with MCP API 1.5.0 (embedded copy).

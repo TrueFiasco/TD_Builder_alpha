@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 from paths import resolve_td_tool, td_tool_missing_error
 
-from .toe_builder_bridge import ToeBuilderBridge
+from .toe_builder_bridge import ToeBuilderBridge, _truthy
 
 # Hang-guard for the toecollapse subprocess. Generous (toecollapse is normally fast);
 # this only catches a genuinely stuck process so the build can't block forever. NOTE:
@@ -32,6 +32,11 @@ class ToxBuilder(ToeBuilderBridge):
 
         network = design.get("network_design", design)
         component_name = component_name or network.get("project", "component")
+        # Ticket 17: a .tox is a standalone component by default -- shader/script text is
+        # embedded in its DATs and nothing is linked on disk. "standalone": false (a .tox
+        # meant for one project) links files relatively instead, like a .toe.
+        self.standalone = _truthy(network.get("standalone", True))
+        self._linked_files = []
 
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.project_dir = self.output_dir / f"{component_name}.tox.dir"
@@ -157,6 +162,16 @@ end
 
         for container in network.get("containers", []):
             self._write_container(container, component_name)
+
+        if not self.standalone and self._linked_files:
+            folders = sorted({p.split("/")[0] + "/" if "/" in p else p
+                              for p in self._linked_files})
+            w = (f"This .tox links {len(self._linked_files)} file(s) by relative path and "
+                 f"TouchDesigner resolves them against the folder of the open .toe: copy "
+                 f"{', '.join(repr(f) for f in folders)} from the output folder to sit "
+                 f"beside the .toe that loads this component.")
+            self.build_warnings.append(w)
+            self.log(f"    WARNING: {w}")
 
         toc_path = self._write_tox_toc(component_name)
         self._write_component_summary(component_name)

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -41,8 +42,10 @@ AGENT_IDENTITY_FIELDS = (
 
 # Soft-warn tier (hygiene bundle H4b): mismatch prints a WARNING in --compare
 # but NEVER refuses and never touches the exit code. engine_code_hash flips on
-# ANY MCP/engine/**/*.py edit, comments included -- acceptable ONLY because
-# this tier warns; it is not fit for the refuse tuple. It closes the
+# ANY *.py edit under MCP/engine OR MCP/server_core/meta_agentic/execution
+# (the builder, ToeBuilderBridge -- widened per issue 18's PR7 ruling),
+# comments included -- acceptable ONLY because this tier warns; it is not fit
+# for the refuse tuple. It closes the
 # server_version blind spot: a hand-bumped constant that stayed "0.2.0" across
 # builder changes that materially altered behavior (baseline _provenance
 # mixed_snapshot_disclosure: s01-s09 captured on a 4-stage validation
@@ -159,27 +162,41 @@ def user_store_identity(components_json: Path, index_dir: Path) -> str:
     return h.hexdigest()
 
 
-def engine_code_hash(engine_root: Path) -> str | None:
-    """sha256 over sorted (posix-relpath, file-sha256) pairs of engine_root/**/*.py.
+def engine_code_hash(*roots: Path, base: Path | None = None) -> str | None:
+    """sha256 over sorted (posix-relpath, file-sha256) pairs of <root>/**/*.py.
 
-    Soft-warn identity field (AGENT_IDENTITY_WARN_FIELDS): "did the engine
-    builder/validation code change since the baseline?". File bytes are hashed
-    with CRLF normalized to LF so the value is stable across checkout
-    newline conventions (core.autocrlf). Returns None when no .py files are
-    found (partial checkout) -- reads as "unknown" downstream (warn, never
-    refuse). Stdlib-only: pathlib + hashlib.
+    Soft-warn identity field (AGENT_IDENTITY_WARN_FIELDS): "did the
+    builder/validation code change since the baseline?". The eval passes two
+    trees (issue 18, owner ruling PR7): MCP/engine AND
+    MCP/server_core/meta_agentic/execution, where ToeBuilderBridge -- the
+    module that really builds -- lives.
+
+    Every path is recorded relative to `base` (default: the roots' common
+    parent; the eval passes the repo root), so a file that moves between
+    trees changes the hash and two files with the same name in different
+    trees cannot collide. Files are sorted by that recorded path, so the
+    order of `roots` does not matter; a file reachable from two roots counts
+    once. With one root and no `base` the value equals the old single-tree
+    hash. File bytes are hashed with CRLF normalized to LF so the value is
+    stable across checkout newline conventions (core.autocrlf). Returns None
+    when no .py files are found (partial checkout) -- reads as "unknown"
+    downstream (warn, never refuse). Stdlib-only: pathlib + hashlib.
     """
-    engine_root = Path(engine_root)
-    files = sorted(
-        (p for p in engine_root.rglob("*.py") if p.is_file()),
-        key=lambda p: p.relative_to(engine_root).as_posix(),
-    )
-    if not files:
+    roots = tuple(Path(r) for r in roots)
+    if not roots:
+        return None
+    base = Path(base) if base is not None else Path(os.path.commonpath(roots))
+    by_rel: dict[str, Path] = {}
+    for root in roots:
+        for p in root.rglob("*.py"):
+            if p.is_file():
+                by_rel[p.relative_to(base).as_posix()] = p
+    if not by_rel:
         return None
     h = hashlib.sha256()
-    for f in files:
-        rel = f.relative_to(engine_root).as_posix()
-        content = hashlib.sha256(f.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    for rel in sorted(by_rel):
+        content = hashlib.sha256(
+            by_rel[rel].read_bytes().replace(b"\r\n", b"\n")).hexdigest()
         h.update(rel.encode("utf-8") + b"\0" + content.encode("ascii") + b"\n")
     return h.hexdigest()
 

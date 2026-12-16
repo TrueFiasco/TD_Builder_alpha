@@ -50,6 +50,11 @@ thread and would freeze TD and the live connection for the whole duration with n
 so a static check returns an error naming `time.sleep` (best-effort — it can be
 obfuscated, don't rely on it as a sandbox). Split any delay across multiple tool calls.
 
+**Keep every script short.** While a script runs, TD answers nothing else, and the tool
+stops waiting after 120 s while the script may still be running. Split long work across
+calls; for big data print counts, shapes or a sample, never the whole thing (an answer over
+24 KB is cut in the middle).
+
 ### 2. GLSL compile errors are invisible via `.errors()`
 
 `get_td_node_errors` (which calls `node.errors()` server-side) **does not surface compute/GLSL shader compile failures**. A broken shader will run as a no-op, the node will look fine via the normal error API, and you will debug the wrong layer for hours.
@@ -101,31 +106,20 @@ The info DAT carries GLSL compile output; `op.warnings()` carries TD's runtime p
 
 Surface `op.warnings()` content to the user whenever it's populated — even on a "clean" compile.
 
-### 3. Saving: never `project.save()` from scripts — ask the user
+### 3. Saving: save often, never through a dialog
 
-TD can crash, sometimes during heavy compute, sometimes for no obvious reason. When it does, you lose every node created since the last save. But do **not** try to checkpoint from scripts:
+TD can crash, sometimes during heavy compute, sometimes for no obvious reason. When it does, you lose every change since the last save. Saving from a script is allowed; a save that can open a dialog is not.
 
-- **Never call `project.save()` — or any `ui.*` dialog call — from `execute_python_script`.** The live connection is served by a WebServer DAT handler running on TD's **single main thread**. If a save pops a modal dialog (Save-As on a never-saved project, an overwrite prompt on an incrementing save), that dialog blocks the main thread: TD freezes, the live connection hangs with no timeout rescue, and nothing can dismiss the dialog programmatically. One call can kill the whole session.
+- **To save work, call `save_td_project(mode="increment")`.** It saves the open project, unsaved changes included, to the next free numbered file beside it (`<name>.<N>.toe`), and the open project moves to that file. It refuses an untitled project, a missing folder and a target that exists. The file TouchDesigner really writes is not always the one asked for, so the answer reads it back from the project: use the name the answer gives, never one you worked out. It also warns, without blocking, about components with cooking off, large operator storage (saved with its component) and the webserver component being saved in the project; remove that component before saving a file that ships (`MCP/td-webserver/README.md` says how). An older webserver component lacks this mode; the answer then says the project was not saved.
+- **Why no dialogs:** the live connection runs on TD's **single main thread**. A dialog opened **by a script** (any `ui.*` dialog, an overwrite prompt) stops every later answer until someone clicks it, and nothing can dismiss it from code. A dialog the user opens from the menu does not stop answers. So in a script never call `ui.*` dialogs, and never `project.save()` with no path or onto a file that exists; the script tool refuses both forms (a deterrent: an aliased or computed call gets through). A save to a new path that does not exist yet is allowed.
+- **`save_td_project()` with no mode (`"checkpoint"`)** copies the last-saved `.toe` into the project's `Backup/` folder. It never touches the open project and never sees unsaved changes; `source_mtime` in the answer says how old the copy is.
 - **The server takes an automatic pre-mutation restore point** — a pure filesystem copy of the last-saved on-disk `.toe`, once per server process, before the first mutation. Its outcome is in `get_td_info`'s `restorePoint` field: `status: ok` means a rollback copy exists (at `path`); `skipped`/`unavailable` means there is **no rollback point**. Either way it captures **last-saved state only** — unsaved in-session edits are never in it.
-- **To checkpoint, ask the user to save manually (Ctrl+S)** at milestones — before any operation you know is heavy (large bakes, big point ops, .tox exports) and every so often during long sessions. Manual saves auto-increment (heart.01.toe, heart.02.toe, …), so user-side checkpointing is free.
-- **For a programmatic checkpoint, use the dialog-proof `save_td_project` live tool** (details below).
 
-**Checkpoint before a risky batch — use `save_td_project`.** It takes a **dialog-proof**
-filesystem copy of the last-saved `.toe` (into the project's `Backup/` folder) — no TD
-save/overwrite dialog can fire, so it is safe to call unattended.
+Save at milestones and before anything heavy (large bakes, big point ops, `.tox` exports).
 
-`save_td_project` captures **last-manual-save state only** (it copies what is on disk,
-not unsaved in-memory edits). The safe fresh-checkpoint recipe before a risky exec batch:
-
-1. Ask the artist to save (Ctrl+S).
-2. Call `save_td_project`.
-3. **Verify** the returned `source_mtime` advanced vs the prior value (from
-   `get_mutation_status.last_snapshot` or a previous receipt). If it did **not** advance,
-   the artist did not save — re-ask; do **not** proceed.
-4. Proceed. This bounds any rollback loss to the batch itself.
-
-After a client timeout, poll `get_mutation_status` (retry — it queues behind TD's busy
-main thread). Rolling back to a snapshot restores last-saved state and loses **every** API
+After a client timeout, call `get_mutation_status` once (it queues behind TD's busy main
+thread, so it answers when TD is free); if TD still does not answer, tell the user rather
+than retrying in a loop. Rolling back to a snapshot restores last-saved state and loses **every** API
 mutation since that save — surface that (`source_mtime` + the seq delta) before recommending it.
 
 ### 4. Place every node you create — never leave ops at (0,0)
@@ -144,7 +138,7 @@ Read direction in TD networks is **left → right** (data) with **control/ancill
 **One-shot create + position pattern:**
 
 ```python
-g = parent().create(td.geometryCOMP, 'jelly_geo')
+g = op('/project1').create(td.geometryCOMP, 'jelly_geo')   # no parent()/me in scripts: absolute paths
 g.nodeX, g.nodeY = 0, 0
 
 # A live-created geometryCOMP ships with a default torus1 child (render flag ON)
@@ -165,6 +159,16 @@ callback_dat.nodeX, callback_dat.nodeY = 0, -150   # sidecar, below
 script_sop.par.callbacks = callback_dat.path
 ```
 
+**Wiring into a component's input: pass a connector when the source is a component.**
+`connect()` takes an operator or a connector, but a component as the argument fails:
+
+```python
+comp = op('/project1/fx')
+comp.inputConnectors[0].connect(op('/project1/source_comp'))                   # fails: "Invalid number or type of arguments"
+comp.inputConnectors[0].connect(op('/project1/source_comp').outputConnectors[0])  # works
+comp.inputConnectors[1].connect(op('/project1/constant1'))                     # a plain TOP works directly
+```
+
 **Move an op *with* its docked children — they don't follow on their own.**
 
 When an op has docked DATs (GLSL shader/`info`, callback DATs, a Ramp's table, …),
@@ -172,7 +176,9 @@ setting the host's `nodeX`/`nodeY` moves **only the host** — the docked childr
 their own positions and visibly separate. TD's network editor moves the group when you
 *drag*, but the Python API has **no group-move**: you only get `op.docked` (read the
 children) plus per-op `nodeX`/`nodeY`. So the unit of layout is **the op plus its docked
-helpers**, and you position it with one primitive:
+helpers**, and you position it with one primitive. Every `execute_python_script` already
+has `place(host, x, y)`; it is the same code `create_td_node` uses. An older webserver
+component lacks it, so define it yourself if the name is missing:
 
 ```python
 def place(host, x, y):
@@ -181,7 +187,7 @@ def place(host, x, y):
     for i, child in enumerate(host.docked):   # reads docking live — generic, no per-op data
         child.nodeX, child.nodeY = x + i * 160, y - 120
 
-place(op('glsl1'), 0, 0)     # NOT `glsl1.nodeX = ...` directly when it has docked DATs
+place(op('/project1/glsl1'), 0, 0)   # NOT `glsl1.nodeX = ...` directly when it has docked DATs
 ```
 
 Prefer creating an op at its final position (the auto-docked children land correctly and
@@ -197,7 +203,7 @@ the live-side equivalent.)
 - Forgetting sidecar ops — leaving an Info DAT or callback DAT stacked on top of the op it serves
 - Setting `host.nodeX/nodeY` directly on an op that has docked children — it strands the children; move the group with `place(host, x, y)`
 
-**On `create_td_node`** (the MCP tool): it doesn't accept a position arg. Immediately follow up with a one-line `execute_python_script` (or batch several creates with positions in a single script) to position what you just created. Better: when creating more than one node, do them all in one `execute_python_script` so positions, connections, and params all land in the same call.
+**On `create_td_node`** (the MCP tool): pass `nodeX`/`nodeY` (whole numbers) and the node is placed at creation, docked helpers with it; the answer states the position read back from the node. An older webserver component ignores them, and the answer then says the node was not placed. When creating several nodes with wires and parameters, one `execute_python_script` lands them all in the same call.
 
 ### 5. Always use RELATIVE paths and keep assets local
 
@@ -207,6 +213,7 @@ Two related rules — break either one and the project becomes non-portable.
 - Prefer `op('siblingName')` or `op('../parent/foo')` over `op('/test/p02/foo')`.
 - Prefer relative parameter strings (`../cloudSurf`) over absolute (`/test/p02/cloudSurf`).
 - When in doubt, use `op('node').relativePath(target)` to derive the right relative string.
+- A container's Background TOP (`par.top`) set to `'bg'` resolves beside the container, in its parent. For a TOP inside the container write `'./bg'`.
 
 **Why this matters specifically:** if a network was built using absolute references and then exported as `.tox`, re-importing it at any other path can break every sampler / compute DAT / POP ref. Building relative-from-the-start sidesteps it entirely.
 
@@ -237,6 +244,9 @@ use `..` to watch the parent. An empty `op` or `pars` scope matches nothing and 
 The pulse-enable toggle on the Execute DAT is named `onpulse`, not `pulse` — enabling the
 wrong-named par leaves `onPulse` dark with no error.
 
+A new Panel Execute DAT has Off to On switched on, and Value Change, On to Off, While On
+and While Off switched off. Switch on the one your callback needs.
+
 Pulse/callback effects are not visible until the **next frame** — verify with a separate
 call/read, not inline in the same script that fired the pulse.
 
@@ -247,11 +257,15 @@ Always prefer `td-builder` / `td-builder-live` namespace tools over generic ones
 | Job | Use | Don't use |
 |---|---|---|
 | Health check | `get_server_info` | Anything else — this is the only reliable ping |
-| Create one op | `create_td_node` | `execute_python_script` to do `parent().create(...)` |
+| Create one op | `create_td_node` with `nodeX`/`nodeY` | `execute_python_script` for a single `op('/path').create(...)` |
+| Build or rebuild a network live, step by step | A build script kept as a `.py` file in the project folder, written so a second run changes nothing it already made, run with `execute_python_script` (`exec(open(path, encoding='utf-8').read())`; without the encoding Windows garbles non-ASCII text) | Pasting the same long script into each call |
+| Save work | `save_td_project(mode="increment")` | `project.save()` in a script |
+| After a change | `get_error_summary` is worth a call: it reports warnings and GLSL compile failures that `errors()` misses | Calling `errors()` by hand on each op |
 | Set one param | `update_td_node_parameters` | A script |
 | Set many params at once | `execute_python_script` (one script, one call) | N separate `update_td_node_parameters` calls |
 | Read one param | `get_td_node_parameters` | A script |
 | Run anything complex / loops / data | `execute_python_script` | — |
+| Change a value for a test | Read it first, then put back the value you read | Restoring the default |
 | Render capture | `capture_top_output` (param is `operator_path`, NOT `node_path`) | — |
 | Node errors (non-GLSL) | `get_td_node_errors` | — |
 | GLSL compile status | `get_glsl_status(node_path)` — reads the Info DAT + folds in `op.warnings()`, returns `{ok, compile_failed, compiler_errors, warnings}` | Reading `op('<node>_info').text` by hand (still fine, but the tool is the one-call answer) |
@@ -271,7 +285,7 @@ A lot of useful work does not need TD running. Use these whenever you can — th
 | Parse + summarise an existing network | `MCP/engine` lossless parser (`parsers/lossless_parser.py`) (Python) — backs the `td_validate.py` / `td_convert.py` launchers | Gives you a `TDNetwork` object you can introspect — node list, params, connections, no TD needed |
 | Validate a `.toe.dir` before importing | `python "Tools/offline Builder tools/td_validate.py" <path>` | 7-stage validator; catches mode-0/17 parm issues and orphan refs |
 | Convert format (LOSSLESS ↔ BASIC) | `python "Tools/offline Builder tools/td_convert.py"` | Same engine (`MCP/engine`) |
-| **Build a `.tox` offline, then import live** | `python "Tools/offline Builder tools/td_build.py"` or `TOEBuilder._build_lossless()` directly → produces `.toe.dir/` → `toecollapse` → `.tox` → drop into the live network | Useful when iterating on a small subnet without thrashing the live project |
+| **Build a `.tox` offline, then import live** | `python "Tools/offline Builder tools/td_build.py"` or `TOEBuilder._build_lossless()` directly → produces `.toe.dir/` → `toecollapse` → `.tox` → drop into the live network | For a self-contained component: build it offline and let the user drag it in. Never load a test `.tox` into an open show project. |
 | KB lookups (operator info, param names, examples, patterns) | `hybrid_search`, `get_operator_info`, `get_parameter_detail`, `find_operator_examples`, `find_operator_combination`, `find_parameter_usage`, `find_similar_networks`, `get_network_patterns`, `list_pop_operators` | These query the local vector DB / graph — no TD round-trip |
 
 The repo's CLI entry points are in `MCP/engine/cli/` (also exposed as the launchers in `Tools/offline Builder tools/`) and the round-trip pipeline is `td_fixture_pipeline.py`. The operator ground-truth JSON at `KB/operators.json` (663 entries = 640 of TouchDesigner 2025.32820's 647 creatable operators + 23 stale names; 7 live ops are missing) is the canonical reference if you need to read params directly (paths.py exposes it as `KB_OPERATORS`).
@@ -296,7 +310,7 @@ Take the exemplar's tool calls and adapt — don't paraphrase from memory.
 
 ### Anti-pattern: live introspection instead of KB lookup
 
-If you are about to write any of these in `execute_python_script`, **stop**. The KB has the answer:
+If you are about to write any of these in `execute_python_script`, **stop** and ask the KB first:
 
 - `[p.name for p in op.pars()]` — listing param names → `get_operator_info` returns them
 - `dir(op.par)` or `hasattr(op.par, 'thing')` — guessing if a param exists → `get_parameter_detail`
@@ -306,13 +320,15 @@ If you are about to write any of these in `execute_python_script`, **stop**. The
 
 In a recent session, ~10% of all `execute_python_script` calls were doing one of these. Every one of them was a KB query disguised as live introspection. Don't.
 
-### What to do when the KB tool times out or returns "warming"
+The two exceptions: the KB is **still loading**, or it **has no answer**. Then a live read of the op is allowed; say in your report that you made one and why.
 
-KB tools may return `{"status": "kb_warming", "retry_after_seconds": N}` on a fresh session — the vector DB plus the reranker typically take **5–10+ minutes** to load after server start (measured; the old "1–2 min" figure was wrong). If you see this: tell the user it may take that long, wait the `retry_after_seconds` the response gives you, and retry — repeatedly if needed. Do **not** fall back to live introspection because the KB is slow — that's how the prior session ended up with zero KB lookups across 729 calls. Wait it out.
+### What to do when the KB returns "warming"
+
+Exact lookups (`get_operator_info`, `get_parameter_detail`, `query_graph`, `find_operator_examples`, …) answer as soon as the knowledge graph has loaded, usually seconds after server start; `get_server_info` then reports `kb_status: "graph_ready"`. Semantic search takes minutes more, and until then `hybrid_search` and `register_component` return `{"status": "kb_warming", "retry_after_seconds": N}`. Use the exact lookups meanwhile and retry the search after `retry_after_seconds`. If even exact lookups say `kb_warming`, wait the given seconds and retry; a live read is allowed while that lasts.
 
 ### What to do when the KB returns no exemplar
 
-Tell the user explicitly. That's a real KB gap worth filling, not a license to guess. Then proceed cautiously: configure minimally, verify each param read-back, and surface any unexpected behavior immediately. Flag the missing exemplar in your final report so it can be added.
+Tell the user explicitly. That's a real KB gap worth filling, not a license to guess. A live read of the op is allowed now. Configure minimally, verify each param read-back, and surface any unexpected behavior immediately. Flag the missing exemplar in your final report so it can be added.
 
 ## Reading point data: double-cook flush
 
@@ -350,7 +366,16 @@ You cannot read keyboard input via the MCP. Keys 1/2/3 are for the user after ha
 | `"Compiled Successfully"` in info DAT + `op.warnings()` populated | Silent failure — typically a uniform assigned on the WRONG UI page (e.g. Constants instead of Vectors on a GLSL TOP). The shader runs; the uniform reads as 0. Check `op.warnings()` separately from the info DAT. |
 | GLSL TOP shader compiles but `uPhase` (or any scalar uniform) reads as 0 | TOP does NOT auto-declare Vectors-page uniforms — your shader must include `uniform float uPhase;` explicitly. |
 | GLSL POP shader fails: `uPhase already defined` or `uPhase is not defined` | POP auto-declares Arrays-page uniforms as a `float[]`. Use `uLfo[0]`, do NOT redeclare. (TOP and POP differ — symptom flips by op family.) |
-| Imported `.tox` from `td_build_project`, file-sync isn't pulling on-disk edits | The builder embeds shader text directly; it does not set `file`/`syncfile`/`loadonstart` on Text DATs holding shader source. After import, manually set those three params on each Text DAT so on-disk edits propagate. |
+| Imported `.tox` from `td_build_project`, file-sync isn't pulling on-disk edits | By design: a `.tox` build is standalone, its shader text embedded and no file linked. A `.toe` build, or a `.tox` with design-level `"standalone": false`, links each shader by relative path (`shaders/<op>.glsl`) with sync on; one DAT can ask for its own file with `"file": "shaders/x.glsl", "sync": true`. |
+| A file-synced Text DAT module "forgot" its global variables | Editing the file on disk reloads the module: same module object, its globals back to their starting values. |
+| `comp.inputConnectors[i].connect(x)` → `Invalid number or type of arguments` | `x` is a component. Pass `x.outputConnectors[0]` (rule 4) |
+| `No module named 'PIL'` / `'scipy'` | Not installed in TD's Python. `numpy`, `cv2`, `requests` and `yaml` are. |
+| `OSError: source code not available` from `inspect.getsource` on a DAT module or its function | Read the DAT's `.text` instead |
+| A Script operator cooked once and never again | It cooks when something asks for its result, then again only when something it reads changes (time, another operator). With nothing to depend on it stays at its first result. |
+| A Script operator cooks every frame | It reads a TOP that cooks every frame, so it does too. |
+| A GLSL TOP needs a 4th input | GLSL TOP has 3 inputs. GLSL Multi TOP starts with one connector that takes many. |
+| Constant TOP colour reads lower than set when alpha is below 1 | Its `premultrgbbyalpha` toggle is on by default, so colour is multiplied by alpha (1, 0.5, 0.25 at alpha 0.5 reads 0.5, 0.25, 0.125). |
+| A live tool says TD "accepted the connection but did not answer" | TD's main thread is blocked: the window is minimized, a long script is running, a script opened a dialog, or cooking is switched off. A paused timeline or a dialog the user opened from the menu does not cause it. Make one status check (`get_mutation_status` after a script), then tell the user; do not retry in a loop. |
 | Created op with name X but tool returned X1 | Name collision auto-suffix — use the returned name |
 | Re-imported `.tox` has all-broken references | Export wrote absolute paths — should have built with relative refs from the start (see rule 5) |
 | Project breaks when moved/zipped/opened elsewhere | Asset referenced by absolute path — copy assets into project folder, reference relatively |

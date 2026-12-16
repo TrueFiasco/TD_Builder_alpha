@@ -133,6 +133,19 @@ code + mode + value). Assertion vocabulary (closed set, in `score.py`):
   find_parameter_usage, find_similar_networks, get_parameter_detail,
   get_network_patterns`; it deliberately EXCLUDES `get_expert_prompt` and
   `get_server_info`) or an any-of list.
+  `tool_args_re` (`{"tool": ..., "re": ..., "arg": optional key, "min_count":
+  optional, default 1}`) — at least `min_count` SUCCESSFUL calls to `tool` whose
+  argument `arg` (or, with no `arg`, any string argument value) matches `re`.
+  Values are matched one by one, never as serialised JSON. It also sees the
+  scenario's opted-in built-ins (below), so a successful `Write`/`Edit` on a
+  run-dir file is the harness's own on-disk witness.
+- `builtin_tools` (top-level, optional): `["Read", "Write", "Edit"]` or a subset,
+  nothing else (`load_scenario` refuses it). Releases those tools from the Lane-M
+  denylist **scoped to the run dir** (`Tool(./**)`, the CLI's cwd; Read of the KB
+  roots denied explicitly). The scorer re-checks every such call: a path outside
+  the run dir books ERROR like any other built-in leak, whatever the CLI allowed.
+  For the file-first workflow (edit shader files, use TD only to check). The
+  replay lane does not re-execute built-in calls yet.
 - `artifact`: `tox`/`toe` (existence + expanded `.dir`), `ops_present`/`ops_absent`
   (type + min-count), `wires` (type-adjacency), `params` (code/mode/value/
   value_contains/value_re), `parm_line_re`, `network_has` (block/regex),
@@ -312,8 +325,11 @@ hermeticity-pin regression) refuses `--compare` instead of silently measuring
 KB ∪ user-store under a KB-only identity.
 
 The **soft (warn) tier** is `AGENT_IDENTITY_WARN_FIELDS`:
-`{engine_code_hash}` — a newline-normalized hash of `MCP/engine/**/*.py`, the
-builder/validation code that produced the run. It closes the `server_version`
+`{engine_code_hash}` — a newline-normalized hash of the `*.py` files under
+`MCP/engine` **and** `MCP/server_core/meta_agentic/execution` (where
+`ToeBuilderBridge`, the module that really builds, lives — issue 18, owner
+ruling PR7), each recorded by its repo-relative path, so a file moving between
+the two trees flips it. It is the builder/validation code that produced the run. It closes the `server_version`
 blind spot (a hand-bumped constant that stayed `"0.2.0"` while the validation
 pipeline went 4→6 stages, and is 7 on current main). It flips on any engine edit, comments included,
 which is exactly why it **warns and proceeds** — never refuses, never touches
@@ -516,6 +532,12 @@ Before tagging any post-remediation release:
   sweep; the old baseline reads the new field as *unknown* (warn) until the
   next capture stamps it. CI Lane R gained `--compare` in the same bundle, so
   the refusal/warn machinery now actually executes in hosted runs.
+- **`engine_code_hash` widened** (2026-12, issue 18 PR7 ruling): now also
+  covers `MCP/server_core/meta_agentic/execution` (the builder,
+  `ToeBuilderBridge`), with repo-relative paths. The value changes for every
+  run, so the first `--compare` after this change WARNS against the committed
+  baseline's stamp by design — soft tier, exit code untouched. Nothing was
+  re-blessed; the next `--capture-baseline` stamps the new value.
 - **baseline n=5** (2026-07-05, W2c deferred deliverable): first full n=5 capture,
   on merged `main` @ `6a2f461` (Merge W3a: builder correctness + grounding/
   bare-comp validators). Spend $8.21 (s10–s14), under the $25 cap. **Gate set

@@ -1,0 +1,189 @@
+"""kb_build/build_kb.py refuses to build on stale ground truth, BEFORE it deletes
+anything, and never receipts a stale graph as a success.
+
+HERMETIC: temporary folders and hand-built JSON only. No KB, no ML deps, and no
+real build is ever run -- `main()` is only driven far enough to prove it stops.
+
+WHY. The KB build reads its ground truth from the MAIN tree by design
+(kb_build/common.py). A main tree left checked out on an old branch has no
+census and an `operator_types.json` that is the old 685-entry wiki scrape; a
+rebuild in that state re-fabricates the phantom create tokens and every gate
+stays green, because KB/operators.json is gitignored. The build also used to
+catch a failed graph rebuild, copy the SHIPPED gpickle over it, and receipt
+those stale bytes as a successful build.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+for p in (str(REPO), str(REPO / "kb_build")):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import build_kb  # noqa: E402
+import common as C  # noqa: E402
+
+REAL_CENSUS = REPO / "eval" / "ground_truth" / "td_census.json"
+REAL_TYPES = REPO / "eval" / "ground_truth" / "operator_types.json"
+
+
+def _census(ops: dict[str, list[str]]) -> dict:
+    return {"_schema": "td_census/1", "operators": ops,
+            "by_family": {f: len(v) for f, v in ops.items()},
+            "total_operators": sum(len(v) for v in ops.values())}
+
+
+def _types(ops: dict[str, list[str]]) -> dict:
+    return {"operators": {f: [{"name": t, "td_create": t} for t in v]
+                          for f, v in ops.items()},
+            "by_family": {f: len(v) for f, v in ops.items()},
+            "total_operators": sum(len(v) for v in ops.values())}
+
+
+OPS = {"POP": ["noisePOP", "nullPOP"], "TOP": ["noiseTOP"]}
+
+
+def _write(tmp_path: Path, census, types_doc):
+    cp, tp = tmp_path / "td_census.json", tmp_path / "operator_types.json"
+    if census is not None:
+        cp.write_text(json.dumps(census), encoding="utf-8")
+    if types_doc is not None:
+        tp.write_text(json.dumps(types_doc), encoding="utf-8")
+    return cp, tp
+
+
+# --- preflight(): pure check over two files ---------------------------------
+
+def test_tracked_ground_truth_passes():
+    assert build_kb.preflight(REAL_CENSUS, REAL_TYPES) == []
+
+
+def test_matching_files_pass(tmp_path):
+    assert build_kb.preflight(*_write(tmp_path, _census(OPS), _types(OPS))) == []
+
+
+def test_missing_census_refuses(tmp_path):
+    problems = build_kb.preflight(*_write(tmp_path, None, _types(OPS)))
+    assert len(problems) == 1 and "census missing" in problems[0]
+
+
+def test_missing_operator_types_refuses(tmp_path):
+    problems = build_kb.preflight(*_write(tmp_path, _census(OPS), None))
+    assert len(problems) == 1 and "operator_types.json missing" in problems[0]
+
+
+def test_unreadable_census_refuses(tmp_path):
+    cp, tp = _write(tmp_path, None, _types(OPS))
+    cp.write_text("{not json", encoding="utf-8")
+    problems = build_kb.preflight(cp, tp)
+    assert len(problems) == 1 and "census unreadable" in problems[0]
+
+
+def test_phantom_in_operator_types_refuses(tmp_path):
+    stale = {"POP": OPS["POP"] + ["forcePOP"], "TOP": OPS["TOP"]}
+    problems = build_kb.preflight(*_write(tmp_path, _census(OPS), _types(stale)))
+    assert any("not in the census" in p and "forcePOP" in p for p in problems), problems
+
+
+def test_missing_real_operator_refuses(tmp_path):
+    short = {"POP": ["noisePOP"], "TOP": OPS["TOP"]}
+    problems = build_kb.preflight(*_write(tmp_path, _census(OPS), _types(short)))
+    assert any("missing from operator_types.json" in p and "nullPOP" in p
+               for p in problems), problems
+
+
+def test_old_685_entry_scrape_refuses(tmp_path):
+    """The ticket's own example: the old wiki scrape had 685 entries against a
+    647-operator census. It must hard-fail, whatever else it contains."""
+    census = json.loads(REAL_CENSUS.read_text(encoding="utf-8"))
+    ops = {f: list(v) for f, v in census["operators"].items()}
+    scrape = {f: list(v) for f, v in ops.items()}
+    scrape["POP"] += [f"phantom{i}POP" for i in range(685 - 647)]
+    problems = build_kb.preflight(*_write(tmp_path, census, _types(scrape)))
+    assert any("685" in p and "647" in p for p in problems), problems
+
+
+def test_legacy_shape_without_td_create_refuses(tmp_path):
+    """A file whose entries carry no OPType cannot be compared -- refuse."""
+    legacy = {"operators": {"POP": [{"name": "Noise_POP"}, {"name": "Null_POP"}],
+                            "TOP": [{"name": "Noise_TOP"}]}}
+    problems = build_kb.preflight(*_write(tmp_path, _census(OPS), legacy))
+    assert problems, "an operator_types.json with no td_create must not pass"
+
+
+# --- main(): the refusal happens before anything is touched ---------------------
+
+def test_main_refuses_before_deleting_anything(tmp_path, monkeypatch):
+    out = tmp_path / "out"
+    sentinel = out / "vector_db" / "chroma.sqlite3"
+    sentinel.parent.mkdir(parents=True)
+    sentinel.write_text("previous build", encoding="utf-8")
+
+    monkeypatch.setattr(C, "GT_CENSUS", tmp_path / "absent_census.json")
+    monkeypatch.setattr(C, "GT_OPERATOR_TYPES", REAL_TYPES)
+
+    def _must_not_run(*a, **k):
+        raise AssertionError("build work started after a failed preflight")
+    monkeypatch.setattr(C, "Identity", _must_not_run)
+    monkeypatch.setattr(C, "build_vector_db", _must_not_run)
+    monkeypatch.setattr(sys, "argv", ["build_kb.py", "--out", str(out)])
+
+    with pytest.raises(SystemExit) as ei:
+        build_kb.main()
+    assert ei.value.code not in (0, None)
+    assert sentinel.read_text(encoding="utf-8") == "previous build"
+
+
+def test_main_checks_the_file_identity_reads(tmp_path, monkeypatch):
+    """When the tracked operator_types.json is absent, Identity falls back to the
+    legacy corpus copy -- the preflight must check THAT file, not skip."""
+    cp, _ = _write(tmp_path, _census(OPS), None)
+    legacy = tmp_path / "legacy_operator_types.json"
+    legacy.write_text(json.dumps(_types({"POP": ["forcePOP"]})), encoding="utf-8")
+    monkeypatch.setattr(C, "GT_CENSUS", cp)
+    monkeypatch.setattr(C, "GT_OPERATOR_TYPES", tmp_path / "absent.json")
+    monkeypatch.setattr(C, "GT_OPERATOR_TYPES_LEGACY", legacy)
+    assert C.operator_types_path() == legacy
+    assert build_kb.preflight(C.GT_CENSUS, C.operator_types_path()) != []
+
+
+# --- graph: a failed rebuild is a failed build ------------------------------------
+
+def test_failed_graph_rebuild_raises_and_stages_no_stale_graph(tmp_path, monkeypatch):
+    shipped = tmp_path / "shipped"
+    shipped.mkdir()
+    (shipped / "knowledge_graph_enhanced.gpickle").write_bytes(b"stale shipped bytes")
+    monkeypatch.setattr(C, "SHIPPED_KB", shipped)
+
+    def _boom(idn, out_dir):
+        raise ValueError("graph rebuild exploded")
+    monkeypatch.setitem(sys.modules, "rebuild_graph",
+                        types.SimpleNamespace(build=_boom))
+
+    out = tmp_path / "out"
+    out.mkdir()
+    with pytest.raises(RuntimeError, match="graph rebuild failed"):
+        build_kb.stage_graph(object(), out)
+    assert not (out / "knowledge_graph_enhanced.gpickle").exists()
+
+
+def test_successful_graph_rebuild_returns_stats(tmp_path, monkeypatch):
+    shipped = tmp_path / "shipped"
+    shipped.mkdir()
+    (shipped / "knowledge_graph_enhanced.gpickle").write_bytes(b"x")
+    monkeypatch.setattr(C, "SHIPPED_KB", shipped)
+    seen = []
+
+    def _ok(idn, out_dir):
+        seen.append(out_dir)
+        return {"stats": {"nodes": 3}}
+    monkeypatch.setitem(sys.modules, "rebuild_graph", types.SimpleNamespace(build=_ok))
+    out = tmp_path / "out"
+    assert build_kb.stage_graph(object(), out) == {"nodes": 3}
+    assert seen == [out], "the graph must go to the build's own output folder"

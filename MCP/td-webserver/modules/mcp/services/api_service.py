@@ -6,13 +6,17 @@ Provides API functionality related to TouchDesigner
 import ast
 import contextlib
 import datetime
+import enum
 import hashlib
 import importlib
 import inspect
 import io
 import os
+import pickle
 import pydoc
+import re
 import shutil
+import time
 from typing import Any, Optional, Protocol
 
 import td
@@ -84,12 +88,172 @@ def _glsl_sidecar_summary(node):
 		return None
 
 
+def place(host, x, y):
+	"""Position an op AND its docked children as a group.
+
+	TD has no native group-move (only op.docked + per-op nodeX/nodeY). One
+	implementation for both callers: create_node's nodeX/nodeY and the ``place``
+	helper injected into execute_python_script. See the td-builder-howto skill,
+	"Place every node".
+	"""
+	host.nodeX, host.nodeY = x, y
+	for i, child in enumerate(host.docked):
+		child.nodeX, child.nodeY = x + i * 160, y - 120
+	return host
+
+
+def _whole_number(value) -> Optional[int]:
+	"""A network-editor coordinate: an int, or a float with no fraction. Else None."""
+	if isinstance(value, bool):
+		return None
+	if isinstance(value, int):
+		return value
+	if isinstance(value, float) and value.is_integer():
+		return int(value)
+	return None
+
+
+# --- save_td_project(mode="increment") (build-review ticket 08) -----------------
+# Pre-save checks are warnings only and stop after this many seconds, so a large
+# project is never stalled by them.
+_SAVE_CHECK_SECONDS = 2.0
+# Operator storage above this (pickled bytes, all operators together) is warned about:
+# storage is saved inside the .toe (a long real-world build shipped 35 MB of bench
+# frames that way).
+_STORAGE_WARN_BYTES = 1024 * 1024
+_NUMBERED_TOE = re.compile(r"^(?P<base>.+?)(?:\.(?P<n>\d+))?\.toe$", re.IGNORECASE)
+
+
+def _split_numbered(name: str):
+	"""``show.7.toe`` -> ("show", 7); ``show.toe`` -> ("show", None); else (None, None)."""
+	m = _NUMBERED_TOE.match(name or "")
+	if not m:
+		return None, None
+	n = m.group("n")
+	return m.group("base"), (int(n) if n is not None else None)
+
+
+def _next_numbered_path(folder: str, base: str) -> str:
+	"""``<folder>/<base>.<N>.toe`` with N above every number on disk for that base.
+
+	TouchDesigner has been seen to write N+1 when asked for N, so N+1 must be free
+	too: both are, because N is above every existing number. The loop is belt and
+	braces for a file appearing in between.
+	"""
+	pattern = re.compile(r"^" + re.escape(base) + r"\.(\d+)\.toe$", re.IGNORECASE)
+	highest = 0
+	for entry in os.listdir(folder):
+		m = pattern.match(entry)
+		if m:
+			highest = max(highest, int(m.group(1)))
+	n = highest + 1
+	while (os.path.exists(os.path.join(folder, f"{base}.{n}.toe"))
+			or os.path.exists(os.path.join(folder, f"{base}.{n + 1}.toe"))):
+		n += 1
+	return os.path.join(folder, f"{base}.{n}.toe")
+
+
+def _file_state(path: str):
+	"""(exists, mtime_ns, size) — to tell whether a file was written."""
+	try:
+		st = os.stat(path)
+		return True, st.st_mtime_ns, st.st_size
+	except OSError:
+		return False, None, None
+
+
+def _storage_bytes(storage) -> int:
+	"""Approximate saved size of an operator's storage (pickled, as TD saves it)."""
+	try:
+		return len(pickle.dumps(dict(storage), protocol=pickle.HIGHEST_PROTOCOL))
+	except Exception:  # noqa: BLE001 — unpicklable values: fall back to repr size
+		try:
+			return len(repr(storage))
+		except Exception:  # noqa: BLE001
+			return 0
+
+
+def _pre_save_warnings(seconds: float):
+	"""Warnings about what a save would write. Never blocks, never raises.
+
+	Components with cooking switched off, large operator storage (the biggest named),
+	and the webserver component itself being part of the project. Stops after
+	``seconds``; returns (warnings, complete).
+	"""
+	warnings = []
+	deadline = time.monotonic() + seconds
+	complete = True
+	try:
+		host = td.parent()
+		host_path = getattr(host, "path", None)
+		if host_path:
+			warnings.append(
+				f"The webserver component {host_path} is part of this project and is "
+				"saved with it. Remove it from a file you ship."
+			)
+	except Exception:  # noqa: BLE001
+		pass
+	cooking_off = []
+	storage = []
+	checked = total = 0
+	try:
+		root = td.op("/")
+		ops = list(root.findChildren()) if root is not None else []
+		total = len(ops)
+		for o in ops:
+			if time.monotonic() >= deadline:
+				complete = False
+				break
+			checked += 1
+			try:
+				if getattr(o, "isCOMP", False) and getattr(o, "allowCooking", True) is False:
+					cooking_off.append(o.path)
+				st = getattr(o, "storage", None)
+				if st:
+					storage.append((_storage_bytes(st), o.path))
+			except Exception:  # noqa: BLE001
+				continue
+	except Exception as e:  # noqa: BLE001
+		warnings.append(f"Pre-save checks could not run: {e}")
+		complete = False
+	if cooking_off:
+		shown = ", ".join(cooking_off[:5])
+		more = f" and {len(cooking_off) - 5} more" if len(cooking_off) > 5 else ""
+		warnings.append(
+			f"Cooking is switched off on {len(cooking_off)} component(s): {shown}{more}. "
+			"They are saved that way."
+		)
+	stored = sum(b for b, _ in storage)
+	if stored > _STORAGE_WARN_BYTES:
+		storage.sort(reverse=True)
+		biggest = ", ".join(f"{p} ({b // 1024} KB)" for b, p in storage[:3])
+		warnings.append(
+			f"Operator storage totals about {stored // 1024} KB and is saved in the file. "
+			f"Biggest: {biggest}."
+		)
+	if not complete and total:
+		warnings.append(
+			f"Pre-save checks stopped after {seconds:g} s ({checked} of {total} operators "
+			"checked); the save went ahead."
+		)
+	return warnings, complete
+
+
+def _save_to_new_file(target: str):
+	"""The ONE ``project.save`` call in the webserver (CI-pinned by
+	tests/unit/test_no_save_dialog_guard.py). Always an explicit path, and the caller
+	has made sure the path, and the next number up, do not exist: a save with no path
+	or onto an existing file is what raises TouchDesigner's dialogs.
+	"""
+	return td.project.save(target)
+
+
 class IApiService(Protocol):
 	"""API service interface"""
 
 	def get_td_info(self) -> Result: ...
 	def get_td_python_classes(self, mode: str = "full") -> Result: ...
-	def get_td_python_class_details(self, class_name: str) -> Result: ...
+	def get_td_python_class_details(self, class_name: str, mode: str = "own") -> Result: ...
 	def get_module_help(self, module_name: str, mode: str = "summary") -> Result: ...
 	def get_node_detail(self, node_path: str) -> Result: ...
 	def get_node_errors(self, node_path: str, recurse: bool = True) -> Result: ...
@@ -129,6 +293,68 @@ class _NoContextSentinel:
 
 	def __repr__(self):
 		return f"<unavailable: {self._name}>"
+
+
+_PLAIN_VALUE_TYPES = (str, int, float, bool, type(None))
+_PLAIN_STRING_MAX = 200
+
+
+def _plain_value(member):
+	"""(True, value) when ``member`` is a plain class value worth showing as-is.
+
+	A str/int/float/bool/None, or a tuple of those (as a list). A long string is
+	cut at about 200 characters. Anything else gives (False, None).
+	"""
+	if isinstance(member, _PLAIN_VALUE_TYPES):
+		if isinstance(member, str) and len(member) > _PLAIN_STRING_MAX:
+			return True, member[:_PLAIN_STRING_MAX] + "..."
+		return True, member
+	if isinstance(member, tuple) and all(isinstance(v, _PLAIN_VALUE_TYPES) for v in member):
+		return True, list(member)
+	return False, None
+
+
+def _own_description(member) -> str:
+	"""The member's own docstring, never only the docstring of its type.
+
+	inspect.getdoc falls back to the type's docstring, so a plain value would carry
+	Python's help text for str/int/bool. Properties and method descriptors carry
+	their own and keep it.
+	"""
+	doc = inspect.getdoc(member) or ""
+	if doc and not inspect.isclass(member):
+		try:
+			if doc == (inspect.getdoc(type(member)) or ""):
+				return ""
+		except Exception:
+			pass
+	return doc
+
+
+def _tdutils_definition_names() -> dict:
+	"""Public names DEFINED in TD's `tdutils.TDDefinitions` (ParMode, PaneType, ...).
+
+	TD exposes these to a Text DAT through `__main__`, not through `td`. Only objects
+	whose ``__module__`` starts with "tdutils" are returned, so the stdlib names that
+	module imports (sys, re, math, typing, ...) are not injected. Returns {} when the
+	module cannot be imported (older TD builds, unit tests).
+	"""
+	try:
+		defs = importlib.import_module("tdutils.TDDefinitions")
+	except Exception:
+		return {}
+	names = {}
+	for name in dir(defs):
+		if name.startswith("_"):
+			continue
+		try:
+			obj = getattr(defs, name)
+		except Exception:
+			continue
+		module = getattr(obj, "__module__", None)
+		if isinstance(module, str) and module.startswith("tdutils"):
+			names[name] = obj
+	return names
 
 
 class TouchDesignerApiService(IApiService):
@@ -435,8 +661,11 @@ class TouchDesignerApiService(IApiService):
 		targets.append(os.path.join(base, f"{stem}.{key}.tdbuilder-restore.toe"))
 		return targets
 
-	def save_project(self) -> Result:
-		"""Client-callable checkpoint (D3): a dialog-proof filesystem copy of the
+	def save_project(self, mode: str = "checkpoint") -> Result:
+		"""save_td_project. ``mode="checkpoint"`` (default): below. ``mode="increment"``:
+		``_save_increment`` — save unsaved work to the next free numbered file.
+
+		Checkpoint — client-callable (D3): a dialog-proof filesystem copy of the
 		last-saved .toe. Wraps the shared _snapshot_toe primitive — NEVER
 		project.save(), never an inline copyfile — so it cannot raise a TD modal in
 		ANY project state. Writes to <project_folder>/Backup/ (falls back to the
@@ -447,6 +676,14 @@ class TouchDesignerApiService(IApiService):
 		Captures LAST-MANUAL-SAVE state only — there is no dialog-safe way to flush
 		in-memory edits — so source_mtime discloses exactly how stale the copy is.
 		"""
+		mode = (mode or "checkpoint").strip().lower()
+		if mode == "increment":
+			return self._save_increment()
+		if mode != "checkpoint":
+			return error_result(
+				f"Unknown save mode {mode!r}: use \"checkpoint\" (copy the last-saved "
+				"file) or \"increment\" (save unsaved work to the next numbered file)."
+			)
 		try:
 			src = os.path.join(td.project.folder, td.project.name)
 		except Exception as e:  # noqa: BLE001
@@ -527,6 +764,113 @@ class TouchDesignerApiService(IApiService):
 			data["warning"] = warning
 		return success_result(data)
 
+	def _save_increment(self) -> Result:
+		"""save_td_project(mode="increment") (build-review ticket 08).
+
+		Saves the open project, unsaved work included, to the next free numbered file
+		beside it, and the project moves to that file (owner ruling: intended). Only a
+		save that cannot raise a dialog is attempted: an explicit path that does not
+		exist, with the next number up free too. Refuses an untitled project, a missing
+		folder, and a target that exists. Pre-save checks only warn. After saving, the
+		file really written is read back from project.name/project.folder; if it is
+		not on disk, the save failed.
+		"""
+		try:
+			folder = td.project.folder
+			name = td.project.name
+		except Exception as e:  # noqa: BLE001
+			return error_result(f"Cannot resolve the project path: {e}")
+		if not folder or not os.path.isdir(folder):
+			return error_result(
+				f"The project folder {folder!r} does not exist, so there is nowhere to "
+				"save beside it. Nothing was saved."
+			)
+		src = os.path.join(folder, name)
+		if not os.path.isfile(src):
+			return error_result(
+				"The project has never been saved to disk (untitled), so it has no "
+				"name or folder to number from, and saving it would open a dialog. Ask "
+				"the user to save it once (Ctrl+S), then retry. Nothing was saved."
+			)
+		base, _n = _split_numbered(name)
+		if base is None:
+			return error_result(
+				f"The project file {name!r} is not a .toe, so it cannot be numbered. "
+				"Nothing was saved."
+			)
+		try:
+			target = _next_numbered_path(folder, base)
+		except OSError as e:
+			return error_result(f"Cannot list the project folder: {e}. Nothing was saved.")
+		if os.path.exists(target):
+			return error_result(
+				f"{target} already exists; saving onto it could open TouchDesigner's "
+				"overwrite dialog. Nothing was saved."
+			)
+
+		warnings, complete = _pre_save_warnings(_SAVE_CHECK_SECONDS)
+
+		unnumbered = os.path.join(folder, f"{base}.toe")
+		before = _file_state(unnumbered)
+		try:
+			returned = _save_to_new_file(target)
+		except Exception as e:  # noqa: BLE001
+			return error_result(f"The save to {target} failed: {e}")
+		try:
+			now_folder, now_name = td.project.folder, td.project.name
+		except Exception as e:  # noqa: BLE001
+			return error_result(
+				f"Asked TouchDesigner to save to {target}, but the project path cannot be "
+				f"read back to confirm it: {e}"
+			)
+		written = os.path.join(now_folder, now_name)
+		moved = os.path.normcase(os.path.abspath(written)) != os.path.normcase(os.path.abspath(src))
+		if not moved or not os.path.isfile(written):
+			return error_result(
+				f"The save failed: asked for {target}, and TouchDesigner reports the "
+				f"project as {written}, which is "
+				+ ("still the old file" if not moved else "not on disk")
+				+ f" (save returned {returned!r}). Nothing new was written."
+			)
+		def same(a, b):
+			return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+		after = _file_state(unnumbered)
+		# Seen in a long real-world build: TouchDesigner also rewrote <base>.toe.
+		unnumbered_rewritten = bool(after[0] and after != before and not same(unnumbered, written))
+		landed = same(written, target)
+
+		mtime = self._iso_mtime(os.path.getmtime(written))
+		self._last_snapshot = {
+			"path": written,
+			"source_mtime": mtime,
+			"at_seq": self._mutation_seq,
+			"captured": "in_memory",
+		}
+		self._dirty_since_snapshot = False
+
+		message = f"Saved to {written}; the open project is now that file."
+		if not landed:
+			message += f" Asked for {target}; TouchDesigner wrote {written} instead."
+		if unnumbered_rewritten:
+			message += f" TouchDesigner also rewrote {unnumbered}."
+		return success_result({
+			"saved": True,
+			"mode": "increment",
+			"captured": "in_memory",
+			"path": written,
+			"asked_path": target,
+			"landed_as_asked": landed,
+			"previous_path": src,
+			"rebound": True,
+			"unnumbered_path": unnumbered,
+			"unnumbered_rewritten": unnumbered_rewritten,
+			"warnings": warnings,
+			"checks_complete": complete,
+			"mutation_seq": self._mutation_seq,
+			"message": message,
+		})
+
 	def get_mutation_status(self) -> Result:
 		"""Post-timeout reconciliation surface (D3). AUTHENTICATED — deliberately NOT
 		folded into the tokenless get_td_info. last_snapshot backs the explicit
@@ -597,35 +941,88 @@ class TouchDesignerApiService(IApiService):
 			classes.append({"name": name, "description": description})
 		return success_result({"mode": "full", "classes": classes})
 
-	def get_td_python_class_details(self, class_name: str) -> Result:
-		"""Get detailed information about a specific Python class or module"""
+	def get_td_python_class_details(self, class_name: str, mode: str = "own") -> Result:
+		"""Get detailed information about a specific Python class or module.
+
+		``mode`` (follows ``get_td_python_classes``'s summary/names/full):
+		  "own" (default): the members the class defines itself, with
+		    descriptions, plus ``inherits`` (its MRO, nearest first) and a line
+		    saying how to get the rest. One operator class can inherit another
+		    operator's class (pointfileinTOP -> moviefileinTOP -> TOP -> OP), so
+		    the chain is the real MRO, never a fixed depth.
+		  "chain": every member, names only, grouped under the class that
+		    defines it (an override is listed under the most derived definer).
+		  "full": every member with its description, inherited ones included
+		    (the old answer; about 80 KB for containerCOMP).
+		A module or other non-class object has no chain: all its members are
+		its own.
+		"""
+		mode = (mode or "own").strip().lower()
+		if mode not in ("own", "chain", "full"):
+			return error_result(
+				f"Invalid mode {mode!r}; use 'own' (default: the class's own members "
+				"and its chain), 'chain' (every member by defining class, names "
+				"only) or 'full' (every member with its description)."
+			)
 
 		obj = None
 		if hasattr(td, class_name):
 			obj = getattr(td, class_name)
 			log_message(f"Found {class_name} in td module", LogLevel.DEBUG)
 		else:
-			log_message(f"Class not found: {class_name}", LogLevel.WARNING)
-			return error_result(f"Class or module not found: {class_name}")
+			# Names scripts have from tdutils.TDDefinitions (ParMode, PaneType, ...).
+			definitions = _tdutils_definition_names()
+			if class_name in definitions:
+				obj = definitions[class_name]
+			else:
+				log_message(f"Class not found: {class_name}", LogLevel.WARNING)
+				return error_result(f"Class or module not found: {class_name}")
+
+		# The real MRO, nearest first, without `object`. Non-classes have none.
+		mro = []
+		if inspect.isclass(obj):
+			try:
+				mro = [c for c in inspect.getmro(obj) if c is not object]
+			except Exception:
+				mro = [obj]
+
+		def defined_in(name: str) -> str:
+			for cls in mro:
+				try:
+					if name in vars(cls):
+						return cls.__name__
+				except TypeError:
+					continue
+			return class_name
 
 		methods = []
 		properties = []
+		groups = {c.__name__: {"methods": [], "properties": []} for c in mro}
+		groups.setdefault(class_name, {"methods": [], "properties": []})
 
 		for name, member in inspect.getmembers(obj):
 			if name.startswith("_"):
 				continue
 
 			try:
-				info = {
-					"name": name,
-					"description": inspect.getdoc(member) or "",
-					"type": type(member).__name__,
-				}
-				if (
+				is_method = (
 					inspect.isfunction(member)
 					or inspect.ismethod(member)
 					or inspect.ismethoddescriptor(member)
-				):
+				)
+				owner = defined_in(name)
+				groups.setdefault(owner, {"methods": [], "properties": []})[
+					"methods" if is_method else "properties"
+				].append(name)
+				if mode == "chain" or (mode == "own" and owner != class_name):
+					continue
+				info = {"name": name, "type": type(member).__name__}
+				plain, value = (False, None) if is_method else _plain_value(member)
+				if plain:
+					info["value"] = value
+				else:
+					info["description"] = _own_description(member)
+				if is_method:
 					methods.append(info)
 				else:
 					properties.append(info)
@@ -639,14 +1036,43 @@ class TouchDesignerApiService(IApiService):
 		else:
 			type_info = type(obj).__name__
 
+		inherits = [c.__name__ for c in mro[1:]]
 		class_details = {
 			"name": class_name,
 			"type": type_info,
+			"mode": mode,
 			"description": inspect.getdoc(obj) or "",
-			"methods": methods,
-			"properties": properties,
+			"inherits": inherits,
 		}
+		# An Enum's members are what a caller needs (ParMode.CONSTANT, ...).
+		try:
+			if inspect.isclass(obj) and issubclass(obj, enum.Enum):
+				class_details["enum_members"] = [m.name for m in obj]
+		except Exception:
+			pass
+		if mode == "chain":
+			class_details["members_by_class"] = [
+				{"class": cls, **members} for cls, members in groups.items()
+				if members["methods"] or members["properties"] or cls == class_name
+			]
+			return success_result(class_details)
 
+		class_details["methods"] = methods
+		class_details["properties"] = properties
+		if mode == "own":
+			inherited = sum(
+				len(m["methods"]) + len(m["properties"])
+				for cls, m in groups.items() if cls != class_name
+			)
+			class_details["inherited_count"] = inherited
+			if inherited:
+				class_details["more"] = (
+					f"{inherited} inherited members not shown (from "
+					f"{' -> '.join(inherits)}). get_td_class_details("
+					f"class_name='{class_name}', mode='chain') lists them by name under "
+					f"the class that defines each; mode='full' adds every description; "
+					f"or ask for a base class by name, e.g. class_name='{inherits[0]}'."
+				)
 		return success_result(class_details)
 
 	def get_module_help(self, module_name: str, mode: str = "summary") -> Result:
@@ -947,8 +1373,28 @@ class TouchDesignerApiService(IApiService):
 		node_type: str,
 		node_name: Optional[str] = None,
 		parameters: Optional[dict[str, Any]] = None,
+		node_x: Optional[int] = None,
+		node_y: Optional[int] = None,
 	) -> Result:
-		"""Create a new node under the specified parent path"""
+		"""Create a new node under the specified parent path.
+
+		``node_x``/``node_y`` (whole numbers, optional) place it at creation, with its
+		docked children, through the shared ``place``; a missing one keeps the node's
+		own coordinate. The answer always carries the node's position read back
+		(``nodeX``/``nodeY``) and whether it was placed.
+		"""
+
+		coords = {}
+		for label, value in (("nodeX", node_x), ("nodeY", node_y)):
+			if value is None:
+				continue
+			whole = _whole_number(value)
+			if whole is None:
+				return error_result(
+					f"{label} must be a whole number (network-editor units), got {value!r}. "
+					"Nothing was created."
+				)
+			coords[label] = whole
 
 		self._ensure_restore_point_tracked()
 		parent_node = td.op(parent_path)
@@ -988,6 +1434,13 @@ class TouchDesignerApiService(IApiService):
 						LogLevel.WARNING,
 					)
 
+		if coords:
+			place(
+				new_node,
+				coords.get("nodeX", new_node.nodeX),
+				coords.get("nodeY", new_node.nodeY),
+			)
+
 		node_info = self._get_node_summary(new_node)
 		# W6.3 (B36) — surface path/name/type at top-level data so existing
 		# clients (td_live_client.py:436-438 reads data['path']) get a useful
@@ -998,6 +1451,10 @@ class TouchDesignerApiService(IApiService):
 			"name": new_node.name,
 			"type": new_node.OPType,
 			"result": node_info,
+			# Read back from the node, never echoed from the request.
+			"nodeX": new_node.nodeX,
+			"nodeY": new_node.nodeY,
+			"placed": bool(coords),
 		}
 		sidecars = _glsl_sidecar_summary(new_node)
 		if sidecars is not None:
@@ -1077,22 +1534,25 @@ class TouchDesignerApiService(IApiService):
 
 		self._ensure_restore_point_tracked()
 
-		# B16 — verified-available globals (probed via hasattr(td, ...) in live TD,
-		# 2026-05-14). `me` and `parent` get sentinels — they would otherwise be
-		# misleading (no node context; td.parent() resolves to /mcp_webserver_base).
-		# Names without `hasattr(td, ...)` (runEnv, clamp) are intentionally absent
-		# so users get a clean `NameError` instead of `AttributeError: 'NoneType'`.
+		# Script namespace rule, lowest layer first (a later layer wins on a clash):
+		#   1. the public names DEFINED in `tdutils.TDDefinitions` -- TD's value types
+		#      such as ParMode, PaneType, JustifyType, Bounds, ParChange. A Text DAT sees
+		#      these because TD puts them in `__main__`; they are NOT attributes of `td`.
+		#      Only objects whose __module__ starts with "tdutils" are taken (the module
+		#      also re-exports sys/re/math/typing names). Skipped if the module is absent.
+		#   2. the public names of the `td` module (what `from td import *` gives: run,
+		#      the operator classes such as textDAT/glslTOP/TOP, OP, Par, ...);
+		#   3. the entries below. `me` and `parent` get sentinels -- td.me / td.parent
+		#      would otherwise leak in and point at the webserver component
+		#      (td.parent() resolves to /mcp_webserver_base). `result` and `place` are
+		#      this tool's own.
 
-		# place(host, x, y): position an op AND its docked children as a group. TD has no
-		# native group-move (only op.docked + per-op nodeX/nodeY), so this is injected as a
-		# built-in layout helper. See the td-builder-howto skill, "Place every node".
-		def place(host, x, y):
-			host.nodeX, host.nodeY = x, y
-			for i, child in enumerate(host.docked):
-				child.nodeX, child.nodeY = x + i * 160, y - 120
-			return host
-
-		local_vars = {
+		local_vars = _tdutils_definition_names()
+		_td_names = getattr(td, "__all__", None) or [
+			n for n in dir(td) if not n.startswith("_")
+		]
+		local_vars.update({n: getattr(td, n) for n in _td_names if hasattr(td, n)})
+		local_vars.update({
 			# Workhorse functions
 			"op":        td.op,
 			"ops":       td.ops,
@@ -1127,9 +1587,10 @@ class TouchDesignerApiService(IApiService):
 			),
 			# Output channel
 			"result":    None,
-			# Layout helper (def'd above): move an op + its docked children as a group.
+			# Layout helper (module level, shared with create_node): move an op + its
+			# docked children as a group.
 			"place":     place,
-		}
+		})
 
 		stdout_capture = io.StringIO()
 		stderr_capture = io.StringIO()
@@ -1156,6 +1617,12 @@ class TouchDesignerApiService(IApiService):
 				"live connection for the duration with no rescue. Split the delay across "
 				"multiple tool calls instead."
 			)
+
+		# Same kind of guard for the save forms that can raise a dialog (owner ruling,
+		# build-review ticket 08: scripts may save, never through a dialog).
+		save_refusal = self._script_save_refusal(tree)
+		if save_refusal:
+			return error_result(save_refusal)
 
 		if (
 			tree.body
@@ -1247,6 +1714,56 @@ class TouchDesignerApiService(IApiService):
 			if isinstance(func, ast.Name) and func.id == "sleep":
 				return True
 		return False
+
+	@staticmethod
+	def _script_save_refusal(tree: ast.Module) -> Optional[str]:
+		"""Refuse the ``project.save`` forms that can raise a TouchDesigner dialog.
+
+		``project.save()`` / ``td.project.save()`` with no path (it can ask to
+		overwrite), and a save to a LITERAL path that already exists (overwrite
+		dialog). A save to a new explicit path is allowed. A deterrent, NOT a wall,
+		like the time.sleep guard: an aliased receiver (``p = project; p.save()``), a
+		computed path or ``getattr`` passes. A relative literal is checked against
+		the project folder.
+		"""
+		for node in ast.walk(tree):
+			if not isinstance(node, ast.Call):
+				continue
+			func = node.func
+			if not (isinstance(func, ast.Attribute) and func.attr == "save"):
+				continue
+			recv = func.value
+			if not (
+				(isinstance(recv, ast.Name) and recv.id == "project")
+				or (isinstance(recv, ast.Attribute) and recv.attr == "project")
+			):
+				continue
+			advice = (
+				'Use the save_td_project tool with mode="increment" '
+				'(save_td_project(mode="increment")): it saves to the next free '
+				"numbered file and reports the file really written. Or save to a new "
+				"path that does not exist yet. A dialog opened by a script blocks every "
+				"later request until someone clicks it."
+			)
+			if not node.args and not node.keywords:
+				return (
+					"project.save() with no path is not allowed in execute_python_script: "
+					"it can open TouchDesigner's overwrite dialog. " + advice
+				)
+			first = node.args[0] if node.args else None
+			if isinstance(first, ast.Constant) and isinstance(first.value, str):
+				path = first.value
+				if not os.path.isabs(path):
+					try:
+						path = os.path.join(td.project.folder, path)
+					except Exception:  # noqa: BLE001
+						pass
+				if os.path.exists(path):
+					return (
+						f"project.save({first.value!r}) targets a file that already exists, "
+						"which can open TouchDesigner's overwrite dialog. " + advice
+					)
+		return None
 
 	@staticmethod
 	def _script_assigns_result(tree: ast.Module) -> bool:
@@ -1642,10 +2159,40 @@ class TouchDesignerApiService(IApiService):
 		if isinstance(item, (int, float, str, bool)) or item is None:
 			return item
 
-		if hasattr(td, "op") and callable(td.op):
-			node = td.op(item)
-			if node and hasattr(node, "valid") and node.valid:
-				return self._get_node_summary(node)
+		# Containers recurse FIRST. They must never reach td.op(): from the webserver's
+		# context td.op(<dict/list/tuple>) resolves to an unrelated operator.
+		if isinstance(item, dict):
+			return {
+				(k if isinstance(k, str) else str(k)): self._process_item(v)
+				for k, v in item.items()
+			}
+		if isinstance(item, (list, tuple, set, frozenset)):
+			return [self._process_item(v) for v in item]
+
+		# numpy: scalars -> plain numbers, arrays -> shape/dtype (no text dump).
+		if type(item).__module__ == "numpy" or type(item).__module__.startswith("numpy."):
+			if hasattr(item, "shape") and getattr(item, "ndim", 0) > 0:
+				return f"<ndarray shape={tuple(item.shape)} dtype={item.dtype}>"
+			if hasattr(item, "item"):
+				try:
+					return item.item()
+				except Exception:
+					pass
+
+		# An operator is only ever recognised by type, never by asking td.op().
+		if hasattr(td, "OP") and isinstance(item, td.OP):
+			if getattr(item, "valid", True):
+				return self._get_node_summary(item)
+			return str(item)
+
+		if hasattr(td, "Par") and isinstance(item, td.Par):
+			try:
+				value = item.eval()
+				if hasattr(td, "OP") and isinstance(value, td.OP):
+					return value.path
+				return self._process_item(value)
+			except Exception as e:
+				return f"<Error: {str(e)}>"
 
 		if not callable(item) and hasattr(item, "name"):
 			return str(item)

@@ -81,6 +81,80 @@ def test_engine_code_hash_empty_reads_unknown(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# engine_code_hash over BOTH trees (issue 18, owner ruling PR7): the module
+# that really builds (ToeBuilderBridge) lives in
+# MCP/server_core/meta_agentic/execution, outside MCP/engine.
+# ---------------------------------------------------------------------------
+_ENGINE = "MCP/engine"
+_EXEC = "MCP/server_core/meta_agentic/execution"
+
+
+def _two_trees(repo: Path):
+    return repo / _ENGINE, repo / _EXEC
+
+
+def test_engine_code_hash_sees_builder_tree_edit(tmp_path):
+    _seed(tmp_path, {f"{_ENGINE}/core/a.py": b"x = 1\n",
+                     f"{_EXEC}/toe_builder_bridge.py": b"b = 1\n"})
+    roots = _two_trees(tmp_path)
+    h1 = identity.engine_code_hash(*roots, base=tmp_path)
+    (tmp_path / _EXEC / "toe_builder_bridge.py").write_bytes(b"b = 2\n")
+    assert identity.engine_code_hash(*roots, base=tmp_path) != h1, (
+        "blind to a builder (meta_agentic/execution) edit"
+    )
+
+
+def test_engine_code_hash_move_between_trees_changes_hash(tmp_path):
+    _seed(tmp_path, {f"{_ENGINE}/core/a.py": b"x = 1\n",
+                     f"{_EXEC}/m.py": b"m = 1\n"})
+    roots = _two_trees(tmp_path)
+    h1 = identity.engine_code_hash(*roots, base=tmp_path)
+    (tmp_path / _EXEC / "m.py").rename(tmp_path / _ENGINE / "m.py")
+    assert identity.engine_code_hash(*roots, base=tmp_path) != h1, (
+        "a file moved between the two trees left the hash unchanged"
+    )
+
+
+def test_engine_code_hash_same_relname_in_both_trees_no_collision(tmp_path):
+    # Same relative name, contents swapped between the trees: if paths were
+    # recorded relative to each tree, both layouts would hash identically.
+    _seed(tmp_path, {f"{_ENGINE}/util.py": b"A\n", f"{_EXEC}/util.py": b"B\n"})
+    roots = _two_trees(tmp_path)
+    h1 = identity.engine_code_hash(*roots, base=tmp_path)
+    _seed(tmp_path, {f"{_ENGINE}/util.py": b"B\n", f"{_EXEC}/util.py": b"A\n"})
+    assert identity.engine_code_hash(*roots, base=tmp_path) != h1, (
+        "same-named files in the two trees collide"
+    )
+
+
+def test_engine_code_hash_two_trees_newline_invariant_and_order_free(tmp_path):
+    _seed(tmp_path, {f"{_ENGINE}/a.py": b"x = 1\n", f"{_EXEC}/b.py": b"y = 2\n"})
+    eng, exe = _two_trees(tmp_path)
+    h = identity.engine_code_hash(eng, exe, base=tmp_path)
+    assert identity.engine_code_hash(exe, eng, base=tmp_path) == h, (
+        "argument order changed the hash"
+    )
+    (tmp_path / _EXEC / "b.py").write_bytes(b"y = 2\r\n")
+    assert identity.engine_code_hash(eng, exe, base=tmp_path) == h
+
+
+def test_engine_code_hash_two_trees_empty_reads_unknown(tmp_path):
+    assert identity.engine_code_hash(*_two_trees(tmp_path), base=tmp_path) is None
+
+
+def test_build_identity_hashes_both_trees():
+    # The real call site must cover the builder tree, not only MCP/engine.
+    repo = R.REPO_ROOT
+    expected = identity.engine_code_hash(
+        repo / "MCP" / "engine",
+        repo / "MCP" / "server_core" / "meta_agentic" / "execution",
+        base=repo,
+    )
+    assert expected is not None
+    assert R.engine_code_hash_for_repo() == expected
+
+
+# ---------------------------------------------------------------------------
 # git_sha never compared
 # ---------------------------------------------------------------------------
 def test_identities_differing_only_in_git_sha_match():

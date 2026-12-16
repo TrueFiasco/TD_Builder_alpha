@@ -3,6 +3,15 @@
 ## Unreleased
 
 ### Fixed
+- **The agent eval's code fingerprint now covers the module that really
+  builds** (issue 18, owner ruling PR7). The soft-warn identity field
+  `engine_code_hash` hashed only `MCP/engine`, while `ToeBuilderBridge` lives in
+  `MCP/server_core/meta_agentic/execution`, so builder changes never warned. It
+  now hashes both trees, records each file by its repo-relative path (a move
+  between the trees changes it; same-named files cannot collide), and keeps
+  LF/CRLF stability, "no files = unknown" and warn-only behaviour. The first
+  `--compare` after this change warns against the committed baseline by
+  design; nothing was re-blessed.
 - **The `td-builder-howto` skill describes the tools as they now are**
   (build-review ticket 14). It still told a model that `create_td_node` takes
   no position, that scripts must never save, and to wait out a KB warm-up of

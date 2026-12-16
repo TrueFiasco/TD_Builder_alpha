@@ -325,8 +325,11 @@ hermeticity-pin regression) refuses `--compare` instead of silently measuring
 KB ∪ user-store under a KB-only identity.
 
 The **soft (warn) tier** is `AGENT_IDENTITY_WARN_FIELDS`:
-`{engine_code_hash}` — a newline-normalized hash of `MCP/engine/**/*.py`, the
-builder/validation code that produced the run. It closes the `server_version`
+`{engine_code_hash}` — a newline-normalized hash of the `*.py` files under
+`MCP/engine` **and** `MCP/server_core/meta_agentic/execution` (where
+`ToeBuilderBridge`, the module that really builds, lives — issue 18, owner
+ruling PR7), each recorded by its repo-relative path, so a file moving between
+the two trees flips it. It is the builder/validation code that produced the run. It closes the `server_version`
 blind spot (a hand-bumped constant that stayed `"0.2.0"` while the validation
 pipeline went 4→6 stages, and is 7 on current main). It flips on any engine edit, comments included,
 which is exactly why it **warns and proceeds** — never refuses, never touches
@@ -529,6 +532,12 @@ Before tagging any post-remediation release:
   sweep; the old baseline reads the new field as *unknown* (warn) until the
   next capture stamps it. CI Lane R gained `--compare` in the same bundle, so
   the refusal/warn machinery now actually executes in hosted runs.
+- **`engine_code_hash` widened** (2026-12, issue 18 PR7 ruling): now also
+  covers `MCP/server_core/meta_agentic/execution` (the builder,
+  `ToeBuilderBridge`), with repo-relative paths. The value changes for every
+  run, so the first `--compare` after this change WARNS against the committed
+  baseline's stamp by design — soft tier, exit code untouched. Nothing was
+  re-blessed; the next `--capture-baseline` stamps the new value.
 - **baseline n=5** (2026-07-05, W2c deferred deliverable): first full n=5 capture,
   on merged `main` @ `6a2f461` (Merge W3a: builder correctness + grounding/
   bare-comp validators). Spend $8.21 (s10–s14), under the $25 cap. **Gate set

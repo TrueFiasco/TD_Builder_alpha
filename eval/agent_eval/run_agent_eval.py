@@ -236,6 +236,19 @@ def template_prompt(scenario: dict, work: Path, tvars: dict) -> str:
 # ---------------------------------------------------------------------------
 # Identity
 # ---------------------------------------------------------------------------
+# engine_code_hash covers BOTH trees (issue 18, owner ruling PR7): the engine
+# AND meta_agentic/execution, home of ToeBuilderBridge -- the module that
+# really builds. Paths are recorded relative to REPO_ROOT.
+ENGINE_CODE_ROOTS = (
+    REPO_ROOT / "MCP" / "engine",
+    REPO_ROOT / "MCP" / "server_core" / "meta_agentic" / "execution",
+)
+
+
+def engine_code_hash_for_repo() -> str | None:
+    return identity_mod.engine_code_hash(*ENGINE_CODE_ROOTS, base=REPO_ROOT)
+
+
 def build_identity(cfg: dict, lane: str, model_id: str | None) -> dict:
     import inproc
     ident = {
@@ -253,10 +266,9 @@ def build_identity(cfg: dict, lane: str, model_id: str | None) -> dict:
         "guidance_hash": identity_mod.sha256_text(
             GUIDANCE_PATH.read_text(encoding="utf-8")),
         # Soft-warn tier (AGENT_IDENTITY_WARN_FIELDS): the engine
-        # builder/validation code that produced this run. Closes the
-        # server_version blind spot; warns on drift, never refuses.
-        "engine_code_hash": identity_mod.engine_code_hash(
-            REPO_ROOT / "MCP" / "engine"),
+        # builder/validation code that produced this run (ENGINE_CODE_ROOTS).
+        # Closes the server_version blind spot; warns on drift, never refuses.
+        "engine_code_hash": engine_code_hash_for_repo(),
         # Informational only — in neither field tuple, never compared.
         "git_sha": identity_mod.git_sha(REPO_ROOT),
     }

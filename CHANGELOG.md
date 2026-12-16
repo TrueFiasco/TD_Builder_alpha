@@ -18,6 +18,9 @@
   expert prompts match.
 
 ### Fixed
+- **Text files linked to a DAT are read as UTF-8.** The builder writes them as
+  UTF-8 but never told TouchDesigner; a DAT that reads them as `cp1252` garbles
+  accents and dashes, and with sync on writes the garbled text back.
 - **`td_validate` understands components.** A node with `palette` or
   `external_tox` and no type used to return a Python traceback naming local
   folders, and a wired palette design always failed, while `td_build_project`

@@ -1704,6 +1704,12 @@ async def list_tools() -> list[Tool]:
                 "`\"comp/<inOp>\"`) — a component is never itself a data source. Wired comps "
                 "with a missing/unreadable .tox fail the build with the reason; wrapper-style "
                 ".toxes need `parameters.subcompname`.\n"
+                "4. Shader/script text: a .tox is standalone by default (text embedded in "
+                "its DATs, no files linked); design-level `\"standalone\": false`, and every "
+                ".toe, link files by relative path instead. GLSL ops take the shader in "
+                "`shader`/`pixel_shader`, `compute_shader`, `vertex_shader` (unknown names "
+                "get the stub shader). A DAT may take `\"file\": \"shaders/sim.glsl\", \"sync\": true`; "
+                "absolute, drive or `..` paths are refused.\n"
                 "Non-negotiables (KB-first params, string menu tokens, place/save, relative "
                 "paths): see docs/NON_NEGOTIABLES.md or the td-builder-howto skill."
             ),

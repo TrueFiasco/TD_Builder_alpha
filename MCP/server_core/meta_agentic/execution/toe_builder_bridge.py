@@ -1831,6 +1831,21 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                     # this file name, and in a shared output folder it may belong to an
                     # unrelated earlier build of an op with the same name.
                     body = authored or spec.get("stub", "")
+                    rel = f"{spec['file_dir']}/{child}.{spec['file_ext']}"
+                    found = self.output_dir / rel
+                    if not authored and found.is_file():
+                        try:
+                            edited = found.read_bytes().decode("utf-8") != spec.get("stub", "")
+                        except (OSError, UnicodeDecodeError):
+                            edited = True
+                        if edited:
+                            w = (f"'{child}': found '{rel}' in the output folder (hand-edited?) and "
+                                 f"did NOT use it -- this standalone component embeds the stub. "
+                                 f"Put the text in the design (e.g. `{host_name}`'s "
+                                 f"`{spec.get('role') or 'shader'}` field), or build with "
+                                 f"\"standalone\": false to link the file.")
+                            self.build_warnings.append(w)
+                            self.log(f"    WARNING: {w}")
                     if body and dat == "text":
                         self._write_binary_text(f"{child_rel}.text", body)
                     elif body:
@@ -1892,9 +1907,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         DAT (a GLSL TOP) so a TOP's pixel `shader` is never duplicated into its compute
         DAT -- the caller passes allow_generic=not has_pixel (see _write_docked_dats)."""
         role_fields = {
-            "pixel":     ["shader", "pixel", "pixelshader", "fragment", "frag", "content", "text"],
-            "compute":   ["compute", "computeshader"],
-            "vertex":    ["vertex", "vertexshader", "vert"],
+            "pixel":     ["shader", "pixel", "pixelshader", "pixel_shader", "fragment", "frag",
+                          "content", "text"],
+            "compute":   ["compute", "computeshader", "compute_shader"],
+            "vertex":    ["vertex", "vertexshader", "vertex_shader", "vert"],
             "callbacks": ["callbacks", "script", "callback"],
             "rules":     ["rules"],
         }

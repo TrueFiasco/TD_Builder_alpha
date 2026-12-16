@@ -16,6 +16,10 @@
   in `warnings`). Absolute, drive, UNC and `..` paths, on the field or on
   `parameters["file"]`, are refused with the operator and path named. A `.tox`
   built with `"standalone": false` warns which folder must sit beside the `.toe`.
+  A standalone rebuild that finds a hand-edited docked shader file it will not
+  use says so in `warnings`. `pixel_shader`, `compute_shader` and `vertex_shader`
+  are now accepted shader fields (they used to be ignored, leaving the stub), and
+  the `td_build_project` description names these fields.
 - **`get_parameter_detail` offers the nearest real names when a parameter is not
   found** (build-review ticket 19). A wrong name, even a one-letter typo, used to
   get only `Parameter 'X' not found on operator 'Y'`. The answer still starts with

@@ -306,3 +306,41 @@ def test_roundtrip_glsl_top_both_ways(tmp_path, standalone):
     else:
         assert p.get("file") == "0 shaders/st_pixel.glsl", p
         assert (out / "shaders" / "st_pixel.glsl").read_bytes() == AWKWARD.encode("utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Review additions: an ignored hand-edited file is reported; shader spellings
+# ---------------------------------------------------------------------------
+def test_standalone_warns_when_a_hand_edited_docked_file_is_ignored(tmp_path):
+    (tmp_path / "shaders").mkdir()
+    (tmp_path / "shaders" / "st_pixel.glsl").write_text("// HAND EDIT\n", encoding="utf-8")
+    b = _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}])
+    ws = [w for w in b.build_warnings if "shaders/st_pixel.glsl" in w]
+    assert len(ws) == 1, b.build_warnings
+    assert "did NOT use it" in ws[0] and '"standalone": false' in ws[0], ws[0]
+    assert "HAND EDIT" not in _text(_op_dir(tmp_path), "st_pixel")
+
+
+def test_standalone_no_warning_for_an_unedited_stub_file_or_authored_text(tmp_path):
+    # A project build leaves stub files; a later standalone build must not cry wolf.
+    _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}], standalone=False)
+    b = _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}])
+    assert not [w for w in b.build_warnings if "did NOT use" in w], b.build_warnings
+    (tmp_path / "shaders" / "st_pixel.glsl").write_text("// HAND EDIT\n", encoding="utf-8")
+    b = _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP", "shader": SHADER}])
+    assert not [w for w in b.build_warnings if "st_pixel" in w], b.build_warnings
+
+
+@pytest.mark.parametrize("op,field,child", [
+    ({"name": "st", "type": "glsl", "family": "TOP"}, "pixel_shader", "st_pixel"),
+    ({"name": "st", "type": "glsl", "family": "TOP"}, "compute_shader", "st_compute"),
+    ({"name": "pg", "type": "glsl", "family": "POP"}, "compute_shader", "pg_compute"),
+])
+def test_snake_case_shader_fields_are_accepted(tmp_path, op, field, child):
+    _tox(tmp_path, [dict(op, **{field: SHADER})])
+    assert _text(_op_dir(tmp_path), child) == SHADER
+
+
+def test_vertex_shader_spelling_is_accepted():
+    b = ToeBuilderBridge(Path("."), verbose=False)
+    assert b._authored_for_role({"vertex_shader": SHADER}, "vertex") == SHADER

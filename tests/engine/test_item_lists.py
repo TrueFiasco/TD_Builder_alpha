@@ -57,6 +57,7 @@ def test_points_get_the_definition_touchdesigner_writes(tmp_path):
     assert toc.index("p/l1.cparm") == toc.index("p/l1.parm") - 1     # the other way: all lost
 
 
+@pytest.mark.requires_kb
 @pytest.mark.parametrize("kind", ["line", "point", "primitive"])
 def test_a_whole_point_as_a_list_and_an_expression(tmp_path, kind):
     _, root = _build(tmp_path, dict(_line(
@@ -104,6 +105,7 @@ def _validate(*ops):
             [w.message for w in report.warnings if w.code == "ITEM_LIST_NO_EFFECT"])
 
 
+@pytest.mark.requires_kb
 @pytest.mark.parametrize("parameters, words", [
     ({"pt0pos": 5}, "'pt0pos' = 5 cannot be read. Write pt0posx / pt0posy / pt0posz"),
     ({"pt0pos": [1, 2, 3, 4]}, "cannot be read"),
@@ -121,6 +123,7 @@ def test_what_nobody_can_read_fails_validate_and_build_in_the_same_words(
     assert len(errors) == 1 and words in errors[0] and errors[0] in str(stopped.value)
 
 
+@pytest.mark.requires_kb
 @pytest.mark.parametrize("parameters, words", [
     ({"pt1color": [1, 0, 0]}, 'attr0name "color"'),
     ({"pt1linebreak": True}, "multiplelinestrips"),
@@ -157,6 +160,7 @@ def test_the_fields_follow_the_settings_as_in_touchdesigner():
                  attr0numcomps=2) == ['235934210 pt:pt0lsinfo Lsinfo 2 0 "" "" 2 0 "" "" Points 1']
 
 
+@pytest.mark.requires_kb
 def test_a_custom_attribute_reaches_its_points(tmp_path):
     b, root = _build(tmp_path, dict(_line(
         attr0name="custom", attr0customname="Rgb", attr0numcomps="3", pt0rgb=[1, 2, 3],

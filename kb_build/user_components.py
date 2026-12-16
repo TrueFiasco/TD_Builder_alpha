@@ -45,6 +45,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -979,36 +980,207 @@ def prepare_specs(specs: List[dict]) -> List[dict]:
                 "parse_warnings": sk.get("parse_warnings") or [],
                 "shadows_shipped": name in shipped,
             })
-        except (ComponentManifestError, UserComponentError) as e:
-            item.update({"ok": False,
-                         "error": {"kind": getattr(e, "kind", "error"),
-                                   "message": str(e)}})
+        except Exception as e:              # AM6: never sink the other specs
+            item.update({"ok": False, "error": _spec_error(e)})
         out.append(item)
     return out
+
+
+def _spec_error(e: BaseException) -> dict:
+    """Per-spec error record (AM6). Engine errors keep their kind; anything else
+    is still reported on ITS spec, named, instead of escaping and sinking the
+    whole batch into one opaque failure."""
+    kind = getattr(e, "kind", None)
+    if not kind:
+        kind = "os_error" if isinstance(e, OSError) else "unexpected_error"
+        return {"kind": kind, "message": f"{type(e).__name__}: {e}"}
+    return {"kind": kind, "message": str(e)}
+
+
+def _name_collisions(names: List[Optional[str]], registered) -> Dict[int, str]:
+    """A6: chunk ids are `user:block:<slug(name)>:...`, so two names with the
+    same slug ('Pulse Glow' / 'pulse_glow', 'Glow' / 'glow') would share one id
+    namespace and the second commit would overwrite the first's search chunks.
+    Returns {spec index: reason} for every spec whose name slug-collides with a
+    DIFFERENT registered name, or with any other spec in this batch (including
+    the same name twice — e.g. particle.v2.tox and particle.v3.tox both derive
+    'particle'; which one was meant is not knowable, so neither is committed)."""
+    by_slug: Dict[str, List[int]] = {}
+    for i, n in enumerate(names):
+        if n:
+            by_slug.setdefault(slug(n), []).append(i)
+    reg_by_slug: Dict[str, List[str]] = {}
+    for rn in registered:
+        reg_by_slug.setdefault(slug(rn), []).append(rn)
+    out: Dict[int, str] = {}
+    for s_, idxs in by_slug.items():
+        if len(idxs) > 1:
+            others = ", ".join(repr(names[j]) for j in idxs)
+            for i in idxs:
+                out[i] = (f"specs {others} in this call resolve to the same "
+                          f"component name / search-chunk ids ('{s_}'); give each "
+                          f"a distinct 'name' (names that differ only in case or "
+                          f"punctuation count as the same)")
+        for i in idxs:
+            if i in out:
+                continue
+            clash = [rn for rn in reg_by_slug.get(s_, []) if rn != names[i]]
+            if clash:
+                out[i] = (f"'{names[i]}' and the registered component "
+                          f"{clash[0]!r} resolve to the same search-chunk ids "
+                          f"('{s_}'); committing it would overwrite that "
+                          f"component's search entries. Choose another name, or "
+                          f"remove {clash[0]!r} first (remove_component)")
+    return out
+
+
+class _CommitFailed(Exception):
+    """One component's commit failed after its transaction began."""
+
+    def __init__(self, cause: BaseException, rollback_errors: List[str]):
+        super().__init__(str(cause))
+        self.cause = cause
+        self.rollback_errors = rollback_errors
+
+
+def _commit_one(coll, emb_model, regime: dict, name: str, entry: dict,
+                rows: List[dict], palette_copy: Optional[Tuple[Path, Path]]
+                ) -> bool:
+    """Commit ONE component as a unit (A7): embed → claim-check the chunk ids →
+    palette copy → store write → manifest → registry, the registry LAST. Any
+    failure after the first write restores the previous chunks (re-upserted
+    from their saved embeddings — no re-embed), the previous manifest bytes and
+    the palette file, then raises _CommitFailed; nothing names the component in
+    the registry unless all of it landed. Caller holds the commit lock.
+    Returns True when an existing registry entry was replaced."""
+    ids = [r["id"] for r in rows]
+    # 1. embed first — the commonest failure (model not cached offline) then
+    #    happens before anything is written.
+    try:
+        embs = emb_model.encode([r["text"] for r in rows], convert_to_numpy=True,
+                                show_progress_bar=False, batch_size=256,
+                                normalize_embeddings=bool(regime["normalize"]))
+        vecs = [[float(v) for v in e] for e in embs]
+    except Exception as e:
+        raise _CommitFailed(e, [])
+
+    # 2. A6 last line of defence: an id already held by ANOTHER name (a store
+    #    written before the collision check, or an orphan the registry no longer
+    #    lists) is never overwritten.
+    held = coll.get(ids=ids, include=["metadatas"])
+    for hid, meta in zip(held.get("ids") or [], held.get("metadatas") or []):
+        other = (meta or {}).get("name")
+        if other != name:
+            raise UserComponentError(
+                "name_collision",
+                f"search-chunk id {hid!r} already belongs to component {other!r}; "
+                f"committing '{name}' would overwrite it. Choose another name, or "
+                f"remove {other!r} first (remove_component / "
+                f"register_user_component.py --remove)")
+
+    # 3. snapshot what a rollback must restore
+    snap = coll.get(where={"name": name},
+                    include=["embeddings", "documents", "metadatas"])
+    mpath = user_index_dir() / "manifest.json"
+    manifest_before = mpath.read_bytes() if mpath.is_file() else None
+    backup_dir: Optional[str] = None
+    copied = False
+    try:
+        try:
+            if palette_copy is not None:
+                src, target = palette_copy
+                if target.exists():
+                    backup_dir = tempfile.mkdtemp(prefix="td_reg_backup_")
+                    shutil.copy2(target, Path(backup_dir) / target.name)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                copied = True
+                shutil.copy2(src, target)
+            coll.delete(where={"name": name})
+            coll.upsert(
+                ids=ids, embeddings=vecs, documents=[r["text"] for r in rows],
+                metadatas=[{**coerce_meta(r["meta"]), "orig_id": r["id"]}
+                           for r in rows])
+            hashes = dict(_read_user_manifest().get("semantic_hash") or {})
+            hashes[name] = semantic_hash_of_entry(entry)
+            _write_user_manifest(hashes, regime)
+            return upsert_registry_entry(name, entry)      # LAST
+        except Exception as e:
+            errs: List[str] = []
+            try:
+                coll.delete(ids=ids)
+                coll.delete(where={"name": name})
+                if snap.get("ids"):
+                    coll.upsert(
+                        ids=list(snap["ids"]),
+                        embeddings=[[float(v) for v in x]
+                                    for x in snap["embeddings"]],
+                        documents=list(snap["documents"]),
+                        metadatas=list(snap["metadatas"]))
+            except Exception as re_:
+                errs.append(f"search chunks not restored ({type(re_).__name__}: {re_})")
+            try:
+                if manifest_before is None:
+                    mpath.unlink(missing_ok=True)
+                else:
+                    tmp = mpath.with_name(mpath.name + ".tmp")
+                    tmp.write_bytes(manifest_before)
+                    os.replace(tmp, mpath)
+            except Exception as re_:
+                errs.append(f"manifest not restored ({type(re_).__name__}: {re_})")
+            if copied:
+                src, target = palette_copy
+                try:
+                    if backup_dir is not None:
+                        shutil.copy2(Path(backup_dir) / target.name, target)
+                    else:
+                        target.unlink(missing_ok=True)
+                except Exception as re_:
+                    errs.append(f"palette file {target} not restored "
+                                f"({type(re_).__name__}: {re_})")
+            raise _CommitFailed(e, errs)
+    finally:
+        if backup_dir is not None:
+            shutil.rmtree(backup_dir, ignore_errors=True)
 
 
 def commit_specs(specs: List[dict], *, save_to_palette: bool = False,
                  folder: str = "TD_Builder", overwrite: bool = False,
                  confirm_shadow: bool = False, model=None) -> List[dict]:
-    """Commit: per spec — optional palette copy, build_entry, registry upsert;
-    then ONE batched ingest under ONE commit lock. Stateless: each commit
-    re-parses its .tox (the authored summary describes whatever is committed;
-    operator_count is echoed so a gross prepare/commit mismatch is visible).
+    """Commit: per spec — checks + parse + build_entry (no writes); then, under
+    ONE commit lock, each component is committed as its own all-or-nothing unit
+    (_commit_one: palette copy, chunks, manifest, registry LAST, rolled back on
+    failure). Stateless: each commit re-parses its .tox (the authored summary
+    describes whatever is committed; operator_count is echoed so a gross
+    prepare/commit mismatch is visible).
+
+    Every per-spec failure is reported on that spec (AM6) — `ok:false` with an
+    `error` {kind, message}; an ingest failure is kind `ingest_failed` with
+    `rolled_back` (A7). Only batch-wide refusals raise: the lock, an unreadable
+    registry, and an embedding-regime change (A8).
 
     The caller is responsible for the post-commit reload_user_store() and for
     stamping `retrievable` onto the results."""
     shipped = shipped_component_names()
     results: List[dict] = []
-    staged: List[Tuple[str, dict, List[dict]]] = []      # (name, entry, rows)
+    # (result, name, entry, rows, palette_copy)
+    staged: List[Tuple[dict, str, dict, List[dict], Optional[Tuple[Path, Path]]]] = []
 
-    for spec in specs:
+    names = [spec.get("name") or (Path(spec["tox_path"]).name.split(".")[0]
+                                  if spec.get("tox_path") else None)
+             for spec in specs]
+    registered = set(load_registry()["components"])
+    collisions = _name_collisions(names, registered)
+
+    for idx, spec in enumerate(specs):
         tox = spec.get("tox_path")
-        name = spec.get("name") or (Path(tox).name.split(".")[0] if tox else None)
+        name = names[idx]
         res: dict = {"name": name, "ok": False}
         results.append(res)
         try:
             if not tox:
                 raise UserComponentError("bad_spec", "spec is missing 'tox_path'")
+            if idx in collisions:
+                raise UserComponentError("name_collision", collisions[idx])
             src_file = Path(tox)
             shadows = name in shipped
             res["shadows_shipped"] = shadows
@@ -1018,6 +1190,7 @@ def commit_specs(specs: List[dict], *, save_to_palette: bool = False,
 
             source = spec.get("source") or "project"
             emitted = spec.get("registry_tox_path")
+            palette_copy = None
             if save_to_palette:
                 if shadows and not confirm_shadow:
                     raise UserComponentError(
@@ -1036,11 +1209,11 @@ def commit_specs(specs: List[dict], *, save_to_palette: bool = False,
                         "palette_collision",
                         f"{target} already exists; pass overwrite=true to replace "
                         f"it (every overwrite is reported as 'replaced')")
-                replaced_file = target.exists()
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src_file, target)
-                if replaced_file:
+                if not src_file.exists():
+                    raise UserComponentError("bad_spec", f"not found: {src_file}")
+                if target.exists():
                     res["replaced"] = str(target)
+                palette_copy = (src_file, target)   # copied inside the commit unit
                 source = "user"
                 emitted = f"{folder}/{name}.tox"
             elif emitted is None:
@@ -1057,30 +1230,57 @@ def commit_specs(specs: List[dict], *, save_to_palette: bool = False,
                 use_cases=spec.get("use_cases"),
                 parameter_descriptions=spec.get("parameter_descriptions"))
             rows = component_block_rows(name, entry, shadows_shipped=shadows)
-            staged.append((name, entry, rows))
+            staged.append((res, name, entry, rows, palette_copy))
             res.update({
-                "ok": True,
                 "operator_count": entry.get("operator_count"),
                 "entry_summary": entry["summary"],
                 "chunk_count": len(rows),
                 "warnings": warnings,
             })
-        except (ComponentManifestError, UserComponentError) as e:
-            res["error"] = {"kind": getattr(e, "kind", "error"), "message": str(e)}
+        except Exception as e:              # AM6: never sink the other specs
+            res.pop("replaced", None)
+            res["error"] = _spec_error(e)
 
-    if staged:
-        with commit_lock():
-            # A8: refuse a regime-changing commit up front — before any registry
-            # write — so a mismatch never leaves the registry ahead of the store
-            # (ingest_incremental re-checks as the last line of defence).
-            _guard_regime_change(_resolve_user_regime(), allow_regime_change=False)
-            for name, entry, _rows in staged:
-                replaced = upsert_registry_entry(name, entry)
-                for res in results:
-                    if res.get("name") == name and res.get("ok"):
-                        res["replaced_registry_entry"] = replaced
-            all_rows = [r for _n, _e, rows in staged for r in rows]
-            hashes = {name: semantic_hash_of_entry(entry)
-                      for name, entry, _r in staged}
-            ingest_incremental(all_rows, hashes, model=model)
+    if not staged:
+        return results
+
+    with commit_lock():
+        # A8: refuse a regime-changing commit up front — before any write.
+        regime = _resolve_user_regime()
+        _guard_regime_change(regime, allow_regime_change=False)
+        load_registry()      # unreadable registry: refuse the batch before writes
+        _client, coll = _open_user_collection(create=True)
+        emb_model = None
+        load_error: Optional[BaseException] = None
+        try:
+            emb_model = (_raw_model(model) if model is not None
+                         else _load_embedder(regime))
+        except Exception as e:              # e.g. model not cached, offline
+            load_error = e
+
+        for res, name, entry, rows, palette_copy in staged:
+            try:
+                if load_error is not None:
+                    raise _CommitFailed(load_error, [])
+                replaced = _commit_one(coll, emb_model, regime, name, entry,
+                                       rows, palette_copy)
+                res["ok"] = True
+                res["replaced_registry_entry"] = replaced
+            except _CommitFailed as cf:
+                res.pop("replaced", None)
+                err = _spec_error(cf.cause)
+                res["error"] = {
+                    "kind": "ingest_failed",
+                    "message": (f"{err['message']} — not registered; any earlier "
+                                f"registration of '{name}' is unchanged"
+                                + ("" if not cf.rollback_errors else
+                                   "; ROLLBACK INCOMPLETE: "
+                                   + "; ".join(cf.rollback_errors)
+                                   + " — run register_user_component.py "
+                                     "--reindex-all")),
+                    "rolled_back": not cf.rollback_errors,
+                }
+            except Exception as e:          # claim-check refusal etc.
+                res.pop("replaced", None)
+                res["error"] = _spec_error(e)
     return results

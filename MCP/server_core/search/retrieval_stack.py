@@ -186,6 +186,9 @@ class RetrievalConfig:
         self.dense_top = int(os.environ.get("RS_DENSE_TOP", "40"))
         self.bm25_top = int(os.environ.get("RS_BM25_TOP", "40"))
         self.rerank_top = int(os.environ.get("RS_RERANK_TOP", "45"))
+        # Most processor threads the models may use. Reranking is ~99% of a search:
+        # on a 6-core machine one thread took 7 s, four took 3 s, more did not help.
+        self.threads = int(os.environ.get("RS_THREADS", "4"))
         self.rrf_k = int(os.environ.get("RS_RRF_K", "60"))
         self.rrf_prior = float(os.environ.get("RS_RRF_PRIOR", str(RRF_PRIOR)))
         # W7 user-component injection: dense pre-select cap (bounds cross-encoder
@@ -354,7 +357,9 @@ class RetrievalStack:
             from sentence_transformers import CrossEncoder
             try:
                 import torch
-                torch.set_num_threads(1)
+                # A ceiling, never a raise: the eval harness pins one thread for
+                # reproducible runs, and that pin must survive this load.
+                torch.set_num_threads(max(1, min(self.cfg.threads, torch.get_num_threads())))
             except Exception:
                 pass
             self._reranker = CrossEncoder(str(model_dir))

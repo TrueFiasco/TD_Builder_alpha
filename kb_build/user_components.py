@@ -59,7 +59,7 @@ bootstrap.setup()
 
 from paths import (  # noqa: E402
     KB_ROOT, kb_palette_components_path, user_components_path, user_index_dir,
-    user_palette_dir)
+    user_palette_dir, user_palette_dir_info)
 from core.component_manifest import (  # noqa: E402
     ComponentManifestError, manifest_from_tox)
 from core.component_manifest import offline_entry as _offline_entry  # noqa: E402
@@ -1409,7 +1409,10 @@ def commit_specs(specs: List[dict], *, save_to_palette: bool = False,
                         f"palette-saved adds require confirm_shadow=true to proceed")
                 _containment_check("name", name)
                 _containment_check("folder", folder)
-                pal_root = user_palette_dir().resolve()
+                pal_dir, pal_note = user_palette_dir_info()
+                pal_root = pal_dir.resolve()
+                if pal_note:
+                    res["palette_note"] = pal_note     # AM7: a guessed root
                 target = (pal_root / folder / f"{name}.tox").resolve()
                 if pal_root not in target.parents:
                     raise UserComponentError(

@@ -204,7 +204,7 @@ def test_am9_orphaned_manifest_name_is_reported(tmp_path):
     reg = tmp_path / "user_components.json"
     _write_registry(reg, {"kept": e})
     hashes = {"kept": uc.semantic_hash_of_entry(e), "gone": "h"}
-    stale, orphaned, err = rs._registry_staleness(hashes, reg)
+    stale, orphaned, err, _reg = rs._registry_staleness(hashes, reg)
     assert (stale, orphaned, err) == ([], ["gone"], None)
 
 
@@ -212,7 +212,7 @@ def test_am9_edited_entry_is_stale(tmp_path):
     rs = _rs()
     reg = tmp_path / "user_components.json"
     _write_registry(reg, {"a": {"summary": "edited"}})
-    stale, orphaned, err = rs._registry_staleness({"a": "old-hash"}, reg)
+    stale, orphaned, err, _reg = rs._registry_staleness({"a": "old-hash"}, reg)
     assert (stale, orphaned, err) == (["a"], [], None)
 
 
@@ -221,12 +221,28 @@ def test_am9_unreadable_registry_is_an_error_not_a_pass(tmp_path, content):
     rs = _rs()
     reg = tmp_path / "user_components.json"
     reg.write_text(content, encoding="utf-8")
-    stale, orphaned, err = rs._registry_staleness({"a": "h"}, reg)
+    stale, orphaned, err, _reg = rs._registry_staleness({"a": "h"}, reg)
     assert err and stale == [] and orphaned == []
 
 
 def test_am9_missing_registry_orphans_every_name(tmp_path):
     rs = _rs()
-    stale, orphaned, err = rs._registry_staleness(
+    stale, orphaned, err, _reg = rs._registry_staleness(
         {"a": "h", "b": "h"}, tmp_path / "user_components.json")
     assert orphaned == ["a", "b"] and err is None
+
+
+def test_am9_registry_is_the_judge_of_visibility():
+    rs = _rs()
+    hidden, incomplete = rs._user_visibility(
+        manifest_names={"a", "gone"}, store_names={"a", "b", "gone", "ghost"},
+        registered={"a", "b"})
+    assert hidden == ["ghost", "gone"]
+    assert incomplete == ["b"]          # registered, chunks, no manifest entry
+
+
+def test_am9_unreadable_registry_hides_nothing():
+    rs = _rs()
+    hidden, incomplete = rs._user_visibility(
+        manifest_names={"a"}, store_names={"a", "ghost"}, registered=None)
+    assert hidden == [] and incomplete == []

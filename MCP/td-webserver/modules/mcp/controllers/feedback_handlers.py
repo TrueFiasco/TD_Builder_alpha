@@ -146,6 +146,8 @@ def getCookErrors(**kwargs) -> Result:
         - source_filter: Optional operator path to filter by
         - severity_filter: Optional severity level ("info", "warning", "error", "fatal")
         - limit: Maximum errors to return (default: 100)
+        - include_interface: "false" leaves out TouchDesigner's own interface
+          (/ui, /sys) and counts what it left out (default: "true", every entry)
 
     Response:
         {
@@ -159,7 +161,9 @@ def getCookErrors(**kwargs) -> Result:
                         "frame": 1234
                     }
                 ],
-                "total_count": 1
+                "total_count": 1,
+                "matched_count": 1,
+                "interface_left_out": 0
             }
         }
     """
@@ -168,11 +172,15 @@ def getCookErrors(**kwargs) -> Result:
     source_filter = kwargs.get("source_filter") or kwargs.get("sourceFilter")
     severity_filter = kwargs.get("severity_filter") or kwargs.get("severityFilter")
     limit = int(kwargs.get("limit", 100))
+    include_interface = kwargs.get("include_interface", True)
+    if isinstance(include_interface, str):
+        include_interface = include_interface.strip().lower() not in ("false", "0", "no", "off")
 
     result = error_monitor.get_cook_errors(
         source_filter=source_filter,
         severity_filter=severity_filter,
-        limit=limit
+        limit=limit,
+        include_interface=bool(include_interface),
     )
 
     return result
@@ -230,7 +238,11 @@ def captureNetworkLayout(**kwargs) -> Result:
                     ...
                 ],
                 "connections": [
-                    {"from_path": "/project1/noise1", "to_path": "/project1/null1", "to_input": 0},
+                    {"from_path": "/project1/noise1", "from_output": 0,
+                     "to_path": "/project1/null1", "to_input": 0},
+                    {"from_path": "/project1/noise2", "from_output": 0,
+                     "to_path": "/project1/base1", "to_input": 0,
+                     "cross_comp": "into", "via": "/project1/base1/in1"},
                     ...
                 ],
                 "node_count": 5,

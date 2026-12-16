@@ -64,6 +64,13 @@ its code (the textport line above says which):
   or `webserver_callbacks.py` changed. Components shipped before MCP API 1.5.0
   have no embedded copy and no 503 message: drag the new one in once.
 
+`get_td_info` shows the version running ("MCP API"). A component older than 1.6.0
+works with the current client but cannot give the open project and its save state,
+read parameter values back, leave TouchDesigner's own interface out of
+`get_cook_errors` past its limit, keep a multi-line error together, report Engine
+COMP status, or give output indexes and cross-COMP wires in the network layout;
+the client says so in one line where it matters. Swap the component to get them.
+
 ## Two components in one TouchDesigner
 
 Loading never depends on what is already in memory: the component reads its

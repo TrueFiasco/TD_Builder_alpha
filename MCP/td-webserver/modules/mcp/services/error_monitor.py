@@ -25,6 +25,14 @@ from utils.glsl import (
     is_glsl_specific_compile_message,
 )
 from utils.logging import log_message
+from utils.td_errors import (
+    ENGINE_BLIND_NOTE,
+    engine_message,
+    engine_status,
+    find_engine_comps,
+    is_interface_path,
+    split_messages,
+)
 from utils.types import LogLevel, Result
 
 
@@ -149,29 +157,18 @@ class ErrorMonitorService:
         if not error_output:
             return records
 
-        for raw_line in error_output.strip().split("\n"):
-            line = raw_line.strip()
-            if not line:
-                continue
-
-            source = fallback_path
-            message = line
+        # One record per error, its lines kept together (an expression error
+        # spans several lines and only the last names the operator).
+        for message, path in split_messages(error_output):
+            source = path or fallback_path
             op_type = ""
-
-            # Try to extract `Message (node_path)` form.
-            if "(" in line and line.endswith(")"):
-                msg_part, path_part = line.rsplit("(", 1)
-                candidate = path_part.rstrip(")").strip()
-                # Only treat as a node path if it looks like one (starts with /).
-                if candidate.startswith("/"):
-                    source = candidate
-                    message = msg_part.strip()
-                    try:
-                        node = td.op(source)
-                        if node is not None and node.valid:
-                            op_type = getattr(node, "OPType", "") or ""
-                    except Exception:
-                        pass
+            if path:
+                try:
+                    node = td.op(source)
+                    if node is not None and node.valid:
+                        op_type = getattr(node, "OPType", "") or ""
+                except Exception:
+                    pass
 
             records.append({
                 "source": source,
@@ -200,29 +197,18 @@ class ErrorMonitorService:
         if not warning_output:
             return records
 
-        for raw_line in warning_output.strip().split("\n"):
-            line = raw_line.strip()
-            if not line:
-                continue
-
-            source = fallback_path
-            message = line
+        for message, path in split_messages(warning_output):
+            source = path or fallback_path
             op_type = ""
             op_is_glsl = False
-
-            if "(" in line and line.endswith(")"):
-                msg_part, path_part = line.rsplit("(", 1)
-                candidate = path_part.rstrip(")").strip()
-                if candidate.startswith("/"):
-                    source = candidate
-                    message = msg_part.strip()
-                    try:
-                        node = td.op(source)
-                        if node is not None and node.valid:
-                            op_type = getattr(node, "OPType", "") or ""
-                            op_is_glsl = is_glsl_family(node)
-                    except Exception:
-                        pass
+            if path:
+                try:
+                    node = td.op(source)
+                    if node is not None and node.valid:
+                        op_type = getattr(node, "OPType", "") or ""
+                        op_is_glsl = is_glsl_family(node)
+                except Exception:
+                    pass
 
             promote = is_glsl_specific_compile_message(message) or (
                 op_is_glsl and is_compile_failure_message(message)
@@ -320,6 +306,31 @@ class ErrorMonitorService:
             log_message(f"op.warnings() roll-up failed: {e}", LogLevel.WARNING)
             notes["op_warnings_scan_error"] = str(e)
 
+        # Source 4: Engine COMPs. Their loaded component runs in another process;
+        # the docked Info CHOP's error channels are what TouchDesigner offers here.
+        try:
+            engines = find_engine_comps(scope_op, td) if scope_op is not None else []
+            if engines:
+                notes["engine_comps"] = [str(e.path) for e in engines]
+                notes["engine_note"] = ENGINE_BLIND_NOTE
+            for eng in engines:
+                status = engine_status(eng)
+                if status["raised"]:
+                    all_records.append({
+                        "source": status["path"],
+                        "message": engine_message(status),
+                        "absframe": 0,
+                        "frame": 0,
+                        "severity": "error",
+                        "type": "engineCOMP",
+                        "kind": "engine_status",
+                    })
+                elif not status["status_read"]:
+                    notes.setdefault("engine_status_unread", []).append(status["path"])
+        except Exception as e:
+            log_message(f"Engine COMP status scan failed: {e}", LogLevel.WARNING)
+            notes["engine_scan_error"] = str(e)
+
         # Dedup by (source, message, absframe). DAT-sourced records win over
         # op_errors-sourced when they share a key (they carry severity).
         deduped: Dict[Tuple[str, str, int], Dict[str, Any]] = {}
@@ -340,10 +351,22 @@ class ErrorMonitorService:
         source_filter: Optional[str] = None,
         severity_filter: Optional[str] = None,
         limit: int = 100,
+        include_interface: bool = True,
     ) -> Result:
-        """Return cook + parameter-expression errors aggregated from all sources."""
+        """Return cook + parameter-expression errors aggregated from all sources.
+
+        ``include_interface=False`` leaves out TouchDesigner's own interface
+        (``/ui``, ``/sys``) and says how many entries that left out
+        (``interface_left_out``). The default stays True so a client that does not
+        know the argument gets every entry, as before.
+        """
         try:
             records, notes = self._collect_all_errors()
+            interface_left_out = 0
+            if not include_interface:
+                kept = [r for r in records if not is_interface_path(r.get("source"))]
+                interface_left_out = len(records) - len(kept)
+                records = kept
 
             # W-A1: order so a GLSL compile failure is FIRST (and never pushed past
             # the limit), then other errors/fatals, then warnings/info.
@@ -356,15 +379,14 @@ class ErrorMonitorService:
 
             records = sorted(records, key=_rank)
 
-            filtered: List[Dict[str, Any]] = []
+            matched: List[Dict[str, Any]] = []
             for rec in records:
                 if source_filter and source_filter not in rec.get("source", ""):
                     continue
                 if severity_filter and rec.get("severity") != severity_filter:
                     continue
-                filtered.append(rec)
-                if len(filtered) >= limit:
-                    break
+                matched.append(rec)
+            filtered = matched[:limit]
 
             log_message(
                 f"Aggregated {len(filtered)} errors "
@@ -377,6 +399,9 @@ class ErrorMonitorService:
                 "data": {
                     "errors": filtered,
                     "total_count": len(filtered),
+                    # Before the limit; interface entries left out are counted apart.
+                    "matched_count": len(matched),
+                    "interface_left_out": interface_left_out,
                     "notes": notes,
                 },
             }

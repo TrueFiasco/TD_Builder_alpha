@@ -308,6 +308,22 @@ def _status_message(response: httpx.Response) -> str:
     return f"TD Error ({code}): {body}" if body else f"TD Error ({code}): empty response body."
 
 
+def _why(data: dict) -> str:
+    """The reason a live answer could not be shown. TouchDesigner's own error when
+    it sent one; for ``success: true`` with nothing in it, say that (it used to read
+    "Failed: None")."""
+    error = data.get("error") if isinstance(data, dict) else None
+    if error:
+        return str(error)
+    if isinstance(data, dict) and data.get("success"):
+        return (
+            "TouchDesigner said the call worked but sent no result back, so there is "
+            "nothing to show. The webserver component in the project may not match "
+            "this client: call get_td_info and compare its MCP API version."
+        )
+    return "TouchDesigner gave no reason."
+
+
 class LiveFailure(list):
     """The content of a live answer that FAILED: what was asked did not happen, or
     happened only in part. A plain list of content blocks (callers that index it keep
@@ -487,7 +503,7 @@ async def capture_top_output(arguments: dict) -> Sequence[Union[TextContent, Ima
                         + _top_capture_size_note(img_data)
                     )
                 ]
-            return _fail(f"Capture failed: {data.get('error', 'Unknown error')}")
+            return _fail(f"Capture failed: {_why(data)}")
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=60.0))
@@ -523,10 +539,49 @@ async def get_top_info(arguments: dict) -> Sequence[TextContent]:
 | GPU Memory | {info['gpu_memory'] / 1024:.1f} KB |
 {cook_row}"""
                 return [TextContent(type="text", text=text)]
-            return _fail(f"Failed to get TOP info: {data.get('error')}")
+            return _fail(f"Failed to get TOP info: {_why(data)}")
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))
+
+
+_INTERFACE_ROOTS = ("/ui", "/sys")
+_COOK_CUT_ADVICE = "Pass a source_filter (an operator path) or a smaller limit."
+_SEVERITY_ICON = {"info": "ℹ️", "warning": "⚠️", "error": "❌", "fatal": "💀"}
+
+
+def _is_interface_path(path) -> bool:
+    """TouchDesigner's own interface networks (/ui, /sys), not the project.
+    Mirrors utils/td_errors.py in the webserver component."""
+    p = str(path or "")
+    return any(p == root or p.startswith(root + "/") for root in _INTERFACE_ROOTS)
+
+
+def _cook_error_lines(errors: list, matched=None) -> list:
+    """get_cook_errors: one entry per error; the lines of one error stay together,
+    indented under its operator."""
+    if not errors:
+        return ["No cook errors found in the project."]
+    head = f"## Cook Errors ({len(errors)} shown"
+    if isinstance(matched, int) and matched > len(errors):
+        head += f" of {matched}; raise limit to see the rest"
+    lines = [head + ")\n"]
+    for err in errors:
+        icon = _SEVERITY_ICON.get(err.get("severity"), "•")
+        frame = err.get("frame")
+        lines.append(f"{icon} **{err.get('source')}**" + (f" (frame {frame})" if frame else ""))
+        message = str(err.get("message") or "").replace("\n", "\n   ")
+        lines.append(f"   {message}\n")
+    return lines
+
+
+def _engine_note_lines(notes: dict) -> list:
+    """One line when Engine COMPs are in scope: what these tools cannot see."""
+    engines = notes.get("engine_comps") or []
+    if not engines:
+        return []
+    shown = ", ".join(engines[:5]) + (f" and {len(engines) - 5} more" if len(engines) > 5 else "")
+    return [f"\nEngine COMP(s) here: {shown}. {notes.get('engine_note', '')}".rstrip()]
 
 
 async def get_cook_errors(arguments: dict) -> Sequence[TextContent]:
@@ -540,6 +595,8 @@ async def get_cook_errors(arguments: dict) -> Sequence[TextContent]:
                 params["severity_filter"] = arguments["severity_filter"]
             if arguments.get("limit"):
                 params["limit"] = arguments["limit"]
+            include_interface = bool(arguments.get("include_interface"))
+            params["include_interface"] = "true" if include_interface else "false"
 
             response = await client.get("/api/feedback/errors/cook", params=params)
 
@@ -548,20 +605,26 @@ async def get_cook_errors(arguments: dict) -> Sequence[TextContent]:
 
             data = response.json()
             if data.get("success") and data.get("data"):
-                errors = data["data"]["errors"]
-                total = data["data"]["total_count"]
-
-                if not errors:
-                    return [TextContent(type="text", text="No cook errors found.")]
-
-                lines = [f"## Cook Errors ({total} total)\n"]
-                for err in errors:
-                    severity_icon = {"info": "ℹ️", "warning": "⚠️", "error": "❌", "fatal": "💀"}.get(err["severity"], "•")
-                    lines.append(f"{severity_icon} **{err['source']}** (frame {err['frame']})")
-                    lines.append(f"   {err['message']}\n")
-
-                return [TextContent(type="text", text="\n".join(lines))]
-            return _fail(f"Failed to get errors: {data.get('error')}")
+                payload = data["data"]
+                errors = payload["errors"]
+                left_out = payload.get("interface_left_out")
+                if left_out is None and not include_interface:
+                    # An older webserver component ignores include_interface: leave
+                    # TouchDesigner's own interface out here and count it.
+                    kept = [e for e in errors if not _is_interface_path(e.get("source"))]
+                    left_out = len(errors) - len(kept)
+                    errors = kept
+                matched = payload.get("matched_count")
+                lines = _cook_error_lines(errors, matched)
+                if left_out:
+                    lines.append(
+                        f"{left_out} more from TouchDesigner's own interface (/ui, /sys) "
+                        "left out; pass include_interface=true to see them."
+                    )
+                lines.extend(_engine_note_lines((payload.get("notes") or {})))
+                return [TextContent(type="text", text=_cut_answer(
+                    "\n".join(lines), advice=_COOK_CUT_ADVICE))]
+            return _fail(f"Failed to get errors: {_why(data)}")
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))
@@ -587,12 +650,34 @@ async def get_error_summary(arguments: dict) -> Sequence[TextContent]:
                         count = summary[severity]["count"]
                         icon = {"info": "ℹ️", "warning": "⚠️", "error": "❌", "fatal": "💀"}[severity]
                         lines.append(f"{icon} **{severity.upper()}**: {count}")
+                lines.extend(_engine_note_lines(data["data"].get("notes") or {}))
 
                 return [TextContent(type="text", text="\n".join(lines))]
-            return _fail(f"Failed to get summary: {data.get('error')}")
+            return _fail(f"Failed to get summary: {_why(data)}")
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))
+
+
+def _connection_line(conn: dict) -> str:
+    """One wire of capture_network_layout: source output -> target input, and
+    whether it crosses a COMP boundary (older components send neither)."""
+    out = conn.get("from_output")
+    src = conn.get("from_path")
+    if out is not None:
+        src = f"{src} (output {out})"
+    line = f"- {src} → {conn.get('to_path')} (input {conn.get('to_input')})"
+    if conn.get("kind") == "comp":
+        line += " [COMP connector]"
+    crossing = conn.get("cross_comp")
+    via = conn.get("via")
+    if crossing == "into":
+        line += f" [into this COMP{f', inside: {via}' if via else ''}]"
+    elif crossing == "out_of":
+        line += f" [out of this COMP{f', inside: {via}' if via else ''}]"
+    elif crossing:
+        line += " [crosses a COMP boundary]"
+    return line
 
 
 async def capture_network_layout(arguments: dict) -> Sequence[TextContent]:
@@ -623,10 +708,15 @@ async def capture_network_layout(arguments: dict) -> Sequence[TextContent]:
                 if connections:
                     lines.append("\n### Connections")
                     for conn in connections:
-                        lines.append(f"- {conn['from_path']} → {conn['to_path']} (input {conn['to_input']})")
+                        lines.append(_connection_line(conn))
+                    if connections and all("from_output" not in c for c in connections):
+                        lines.append(
+                            "\n(This webserver component does not report output "
+                            "indexes or wires that cross a COMP; swap it for the "
+                            "current mcp_webserver_base.tox to see them.)")
 
                 return [TextContent(type="text", text="\n".join(lines))]
-            return _fail(f"Failed to get layout: {data.get('error')}")
+            return _fail(f"Failed to get layout: {_why(data)}")
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))
@@ -658,7 +748,7 @@ async def get_python_exceptions(arguments: dict) -> Sequence[TextContent]:
                     lines.append(f"```\n{exc['message']}\n```\n")
 
                 return [TextContent(type="text", text="\n".join(lines))]
-            return _fail(f"Failed to get exceptions: {data.get('error')}")
+            return _fail(f"Failed to get exceptions: {_why(data)}")
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))
@@ -740,7 +830,7 @@ async def capture_op_viewer(arguments: dict) -> Sequence[Union[TextContent, Imag
 
             data1 = resp1.json()
             if not (data1.get("success") and data1.get("data")):
-                return _fail(f"Capture failed: {data1.get('error')}")
+                return _fail(f"Capture failed: {_why(data1)}")
 
             r1 = data1["data"]
             if not r1.get("two_phase"):
@@ -773,7 +863,7 @@ async def capture_op_viewer(arguments: dict) -> Sequence[Union[TextContent, Imag
 
                 data2 = resp2.json()
                 if not (data2.get("success") and data2.get("data")):
-                    return _fail(f"Capture failed: {data2.get('error')}")
+                    return _fail(f"Capture failed: {_why(data2)}")
                 if data2["data"].get("type") == "op_viewer_warming":
                     continue
                 return _render_op_capture(data2["data"])
@@ -847,7 +937,7 @@ async def get_glsl_status(arguments: dict) -> Sequence[TextContent]:
                     lines.append("\n**Warnings:**")
                     lines.extend(f"  - {ln}" for ln in warnings)
                 return [TextContent(type="text", text="\n".join(lines))]
-            return _fail(f"Failed to get GLSL status: {data.get('error')}")
+            return _fail(f"Failed to get GLSL status: {_why(data)}")
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))
@@ -856,6 +946,34 @@ async def get_glsl_status(arguments: dict) -> Sequence[TextContent]:
 # =============================================================================
 # CORE TD CRUD TOOLS (14 tools, incl. the D3/W6a session tools)
 # =============================================================================
+
+def _project_rows(project) -> str:
+    """get_td_info: which project file is open, its save number, unsaved work.
+    Older webserver components send no project block; say so in one row."""
+    if not isinstance(project, dict):
+        return ("| Project | not reported: this webserver component is older than this "
+                "client; swap in the current mcp_webserver_base.tox to see it |\n")
+    if project.get("withheld"):
+        return f"| Project | withheld ({project['withheld']}) |\n"
+    folder, name = project.get("folder"), project.get("name")
+    where = "/".join(p for p in (folder, name) if p) or "never saved"
+    rows = f"| Project file | {where} |\n"
+    number = project.get("saveNumber")
+    rows += f"| Save number | {number if number is not None else 'none in the file name'} |\n"
+    if project.get("saveVersion") or project.get("saveBuild"):
+        when = project.get("saveTime")
+        rows += (f"| Last saved | by TouchDesigner {project.get('saveVersion') or '?'}."
+                 f"{project.get('saveBuild') or '?'}{f', {when}' if when else ''} |\n")
+    modified = project.get("modified")
+    if modified is None:
+        unsaved = "unknown (TouchDesigner did not say)"
+    else:
+        unsaved = "yes" if modified else "no"
+    rows += f"| Unsaved changes | {unsaved} |\n"
+    if project.get("api_dirty_since_snapshot"):
+        rows += "| Edits through these tools since save_td_project | yes |\n"
+    return rows
+
 
 async def get_td_info(arguments: dict) -> Sequence[TextContent]:
     """Get TouchDesigner server information.
@@ -881,6 +999,7 @@ async def get_td_info(arguments: dict) -> Sequence[TextContent]:
 | OS | {info.get('osName', 'N/A')} {info.get('osVersion', '')} |
 | MCP API | {info.get('mcpApiVersion', 'N/A')} |
 """
+                text += _project_rows(info.get("project"))
                 # Session restore point (pre-mutation safety copy). Surface it so the
                 # AI can tell the user where rollback lives AND — critically — notice
                 # when the best-effort copy did NOT happen (skipped/unavailable), i.e.
@@ -901,7 +1020,7 @@ async def get_td_info(arguments: dict) -> Sequence[TextContent]:
                             "save_td_project to create a checkpoint).\n"
                         )
                 return [TextContent(type="text", text=text)]
-            return _fail(f"Failed: {data.get('error')}")
+            return _fail(f"Failed: {_why(data)}")
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=5.0))
@@ -942,7 +1061,7 @@ async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
                     lines.append(f"- `{node['name']}` ({node.get('opType', 'unknown')}) - {node['path']}")
                 lines.append(f"\n_{shown} of {total} node(s) shown._")
                 return [TextContent(type="text", text="\n".join(lines))]
-            return _fail(f"Failed: {data.get('error')}")
+            return _fail(f"Failed: {_why(data)}")
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))
@@ -962,7 +1081,7 @@ async def get_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
             data = response.json()
             if data.get("success") and data.get("data"):
                 return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
-            return _fail(f"Failed: {data.get('error')}")
+            return _fail(f"Failed: {_why(data)}")
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))
@@ -1053,14 +1172,56 @@ async def create_td_node(arguments: dict) -> Sequence[TextContent]:
                 path = node.get("path", "unknown")
                 text = f"Created node: {name} ({op_type}) at {path}"
                 text += _create_name_note(arguments.get("node_name"), node)
+                text += _create_parameters_note(node.get("parameters"))
                 text += _create_position_note(node, position)
                 text += _glsl_sidecar_note(node.get("glsl_sidecars"))
                 text += _restore_point_note(node)
                 return [TextContent(type="text", text=text)]
-            return _fail(f"Failed: {data.get('error')}")
+            return _fail(f"Failed: {_why(data)}")
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=60.0))
+
+
+def _read_back_note(result: dict, asked, partial: bool = False) -> str:
+    """What TouchDesigner holds after the write, where it is not what was asked
+    (a menu label kept as its token, a clamped number). Short when all match.
+    Older webserver components do not read back: say so."""
+    if "readBackChecked" not in result:
+        return ("\nNot read back: this webserver component is older than this client."
+                if partial else " (not read back: this webserver component is older "
+                "than this client).")
+    differs = result.get("readBackDiffers") or {}
+    if not differs:
+        if not result.get("readBackChecked"):
+            return ""
+        return "\nThe ones set read back as asked." if partial else ", read back as asked."
+    asked = asked if isinstance(asked, dict) else {}
+    lines = ["\n⚠️ Read back differently from what was asked:"]
+    for name, got in list(differs.items())[:20]:
+        lines.append(f"  - {name}: TouchDesigner holds {got!r} (asked {asked.get(name)!r})")
+    if len(differs) > 20:
+        lines.append(f"  ... and {len(differs) - 20} more")
+    lines.append("Check that this is what you meant; menu parameters take their token "
+                 "(get_td_node_parameters shows the values).")
+    return "\n".join(lines)
+
+
+def _create_parameters_note(report) -> str:
+    """create node with parameters (sent by a direct caller of the route): name
+    each parameter not set, and values read back differently."""
+    if not isinstance(report, dict):
+        return ""
+    out = ""
+    failed = report.get("failed") or []
+    if failed:
+        out += "\n⚠️ Parameters NOT set: " + "; ".join(
+            f"{f.get('name')}: {f.get('reason')}" for f in failed if isinstance(f, dict))
+    differs = report.get("readBackDiffers") or {}
+    if differs:
+        out += "\n⚠️ Read back differently: " + ", ".join(
+            f"{k} = {v!r}" for k, v in differs.items())
+    return out
 
 
 def _partial_update_text(node_path: str, updated: list, failed: list) -> str:
@@ -1101,6 +1262,7 @@ async def update_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
                 text = f"Updated {len(updated)} parameters"
                 if failed:
                     text = _partial_update_text(arguments["node_path"], updated, failed)
+                text += _read_back_note(result, arguments["properties"], partial=bool(failed))
                 text += _glsl_status_note(result.get("glslStatus"))
                 text += _restore_point_note(result)
                 # Partly done is a failed call: what was asked did not all happen.
@@ -1108,7 +1270,7 @@ async def update_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
             asked = arguments["properties"]
             asked = ", ".join(map(str, asked)) if isinstance(asked, dict) else repr(asked)
             return _fail(
-                f"Failed: {data.get('error')}\nNothing was set on {arguments['node_path']} "
+                f"Failed: {_why(data)}\nNothing was set on {arguments['node_path']} "
                 f"(asked: {asked}). Check the names with get_td_node_parameters."
             )
 
@@ -1132,7 +1294,7 @@ async def delete_td_node(arguments: dict) -> Sequence[TextContent]:
                 text = f"Deleted: {arguments['node_path']}"
                 text += _restore_point_note(data.get("data") or {})
                 return [TextContent(type="text", text=text)]
-            return _fail(f"Failed: {data.get('error')}")
+            return _fail(f"Failed: {_why(data)}")
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))
@@ -1161,7 +1323,7 @@ async def execute_python_script(arguments: dict) -> Sequence[TextContent]:
                     text += f"\n**Stderr**:\n```\n{result['stderr']}\n```\n"
                 text += _restore_point_note(result)
                 return [TextContent(type="text", text=_cut_answer(text))]
-            return _fail(_cut_answer(f"Failed: {data.get('error')}"))
+            return _fail(_cut_answer(f"Failed: {_why(data)}"))
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=120.0, script=True))
@@ -1194,7 +1356,7 @@ async def exec_node_method(arguments: dict) -> Sequence[TextContent]:
                 text = json.dumps(payload, indent=2)
                 text += note
                 return [TextContent(type="text", text=_cut_answer(text))]
-            return _fail(_cut_answer(f"Failed: {data.get('error')}"))
+            return _fail(_cut_answer(f"Failed: {_why(data)}"))
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0, script=True))
@@ -1216,7 +1378,7 @@ async def get_td_node_errors(arguments: dict) -> Sequence[TextContent]:
             data = response.json()
             if data.get("success") and data.get("data"):
                 return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
-            return _fail(f"Failed: {data.get('error')}")
+            return _fail(f"Failed: {_why(data)}")
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))
@@ -1242,7 +1404,7 @@ async def get_td_classes(arguments: dict) -> Sequence[TextContent]:
             data = response.json()
             if data.get("success") and data.get("data"):
                 return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
-            return _fail(f"Failed: {data.get('error')}")
+            return _fail(f"Failed: {_why(data)}")
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))
@@ -1309,7 +1471,7 @@ async def get_td_class_details(arguments: dict) -> Sequence[TextContent]:
             data = response.json()
             if data.get("success") and data.get("data"):
                 return [TextContent(type="text", text=_render_class_details(data["data"], mode, class_name))]
-            return _fail(f"Failed: {data.get('error')}")
+            return _fail(f"Failed: {_why(data)}")
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))
@@ -1337,7 +1499,7 @@ async def get_td_module_help(arguments: dict) -> Sequence[TextContent]:
             data = response.json()
             if data.get("success") and data.get("data"):
                 return [TextContent(type="text", text=data["data"].get("helpText", "No help available"))]
-            return _fail(f"Failed: {data.get('error')}")
+            return _fail(f"Failed: {_why(data)}")
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))
@@ -1407,7 +1569,7 @@ async def save_td_project(arguments: dict) -> Sequence[TextContent]:
                 if d.get("warning"):
                     text += f"\n⚠️ {d['warning']}\n"
                 return [TextContent(type="text", text=text)]
-            return _fail(f"Failed: {data.get('error')}")
+            return _fail(f"Failed: {_why(data)}")
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=60.0))
@@ -1425,7 +1587,7 @@ async def get_mutation_status(arguments: dict) -> Sequence[TextContent]:
             data = response.json()
             if data.get("success") and data.get("data"):
                 return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
-            return _fail(f"Failed: {data.get('error')}")
+            return _fail(f"Failed: {_why(data)}")
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))
@@ -1514,7 +1676,7 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_cook_errors",
-        description="Get all current cook errors from TouchDesigner. Errors indicate operators that failed to cook.",
+        description="Get the current cook errors of the project (TouchDesigner's own /ui and /sys are left out and counted unless include_interface=true). Errors indicate operators that failed to cook.",
         inputSchema={
             "type": "object",
             "properties": {
@@ -1531,6 +1693,11 @@ TD_LIVE_TOOLS: List[Tool] = [
                     "type": "integer",
                     "default": 100,
                     "description": "Maximum number of errors to return"
+                },
+                "include_interface": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Also list errors in TouchDesigner's own interface (/ui, /sys); by default they are left out and counted"
                 }
             },
             "required": []
@@ -1549,7 +1716,7 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="capture_network_layout",
-        description="Get network layout data showing operators and connections within a COMP. Returns node positions and connection graph.",
+        description="Get network layout data showing operators and connections within a COMP. Returns node positions and connection graph: each wire with its output and input index; wires into or out of the COMP are flagged, not left out.",
         inputSchema={
             "type": "object",
             "properties": {
@@ -1659,7 +1826,7 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_td_info",
-        description="Get TouchDesigner server information (version, OS, MCP API version). After a timeout, call it once: it says why TouchDesigner does not answer.",
+        description="The live server's identity and health call (there is no get_server_info here; that one is on the offline td-builder server): TouchDesigner version, MCP API version, which project file is open, its save number and whether it has unsaved changes. After a timeout, call it once: it says why TouchDesigner does not answer.",
         inputSchema={
             "type": "object",
             "properties": {},
@@ -2162,8 +2329,12 @@ async def call_live_tool(tool_name: str, arguments: dict):
     """
     handler = TD_LIVE_HANDLERS.get(tool_name)
     if handler is None:
+        hint = ""
+        if tool_name == "get_server_info":
+            hint = (" get_server_info is on the offline td-builder server; here, "
+                    "get_td_info gives the version, the open project and its save state.")
         return _fail(
-            f"Unknown live tool: {tool_name}. The live tools are: "
+            f"Unknown live tool: {tool_name}.{hint} The live tools are: "
             f"{', '.join(sorted(TD_LIVE_HANDLERS))}."
         )
     args, refusal, note = check_arguments(tool_name, arguments or {})

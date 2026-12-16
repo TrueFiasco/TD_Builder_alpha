@@ -82,6 +82,32 @@
   name) are now a `td_validate` error and a build error with the same message
   (`MCP/engine/core/glsl_uniforms.py` decides for both); `uniforms` on an operator
   that does not take them (GLSL MAT, ...) is a warning.
+- **The live tools tell more** (webserver component MCP API 1.6.0; **swap the
+  component in an existing project to get this**: delete it and drag in the new
+  `MCP/td-webserver/mcp_webserver_base.tox` with the same `Port`, or restart
+  TouchDesigner if it loads its code from a `modules` folder on disk; see
+  `MCP/td-webserver/README.md`, "Updating"). `get_cook_errors` answers for the
+  project by default and says in one line how many entries from TouchDesigner's
+  own interface (`/ui`, `/sys`) it left out (`include_interface=true` lists them):
+  with 90 such entries and 3 project errors the answer went from 9,066 to 389
+  bytes. The lines of one multi-line error (an expression error and its
+  `Context:` line) stay together in all three error tools. An Engine COMP whose
+  docked Info CHOP reports `initialize_fail`, `engine_error` or
+  `component_error` is an error, and the answer says that errors inside an
+  Engine COMP's loaded component are not visible to these tools.
+  `capture_network_layout` gives each wire's output index and keeps wires that
+  cross a COMP boundary (flagged) instead of dropping them. `get_td_info` says
+  which project file is open, its save number, the TouchDesigner version that
+  last saved it and whether there are unsaved changes (only to a caller with
+  the token); it names itself as the live server's identity call, and asking
+  the live server for `get_server_info` points at it.
+  `update_td_node_parameters` reads each value back and names any that
+  TouchDesigner holds differently (a menu label kept as its token, a clamped
+  number); when nothing could be set, each parameter's reason is kept. The
+  webserver's create route reports parameters it could not set instead of only
+  logging them. `success: true` with no data no longer reads "Failed: None".
+  A client newer than the component, or older, keeps working: what an older
+  component cannot say is named in one line.
 - **Live tools say when a call failed.** A live call that failed (the script
   raised or was refused, TouchDesigner did not answer or refused the request, the
   node was not found, parameters were only partly set) is now an MCP error

@@ -51,7 +51,8 @@ def test_points_get_the_definition_touchdesigner_writes(tmp_path):
     v = _values(root)
     assert {k: v[k] for k in v if k.startswith("pt")} == {
         "pt0posx": "67108928 1", "pt0posy": "67108928 2", "pt0posz": "67108928 0",
-        "pt1posx": "67108928 5", "pt1posy": "67108928 0", "pt1posz": "67108928 0"}
+        # TouchDesigner's own default for point 1 of a line is (1, 1, 0)
+        "pt1posx": "67108928 5", "pt1posy": "67108928 1", "pt1posz": "67108928 0"}
     assert v["divs"] == "0 3" and b.build_warnings == []
     toc = (tmp_path / "p.tox.toc").read_text(encoding="utf-8").split()
     assert toc.index("p/l1.cparm") == toc.index("p/l1.parm") - 1     # the other way: all lost
@@ -113,6 +114,7 @@ def _validate(*ops):
     ({"pt": 0}, "not a number of points"), ({"pt": -2}, "not a number of points"),
     ({"pt": True}, "not a number of points"), ({"pt": 2.9}, "not a number of points"),
     ({"pt": 200000}, "from 1 to 10000"), ({"pt99999posx": 1}, "at most 10000"),
+    ({"attr0customname": "Posx", "pt0posx": 5}, "'pos' and 'posx'"),
     ({"pt0posx": 1, "PT0POSX": 2}, "given twice"), ({"pt1posx": 1, "pt01posx": 2}, "given twice"),
 ])
 def test_what_nobody_can_read_fails_validate_and_build_in_the_same_words(
@@ -136,6 +138,40 @@ def test_a_field_the_operator_lacks_is_left_out_and_said(tmp_path, parameters, w
     assert len(b.build_warnings) == 1 and words in b.build_warnings[0]
     assert next(iter(parameters)) not in (root / "l1.parm").read_text(encoding="utf-8")
     assert _validate(_line(pt0posx=1, **parameters)) == ([], b.build_warnings)
+
+
+def _no_kb(**op):
+    """td_validate's half alone, without the knowledge base."""
+    return item_lists.design_item_list_findings(
+        {"operators": [dict({"name": "l1"}, **op)]}, lambda node: "POP:line")
+
+
+def test_a_setting_that_is_an_expression_keeps_its_field():
+    on = {"expr": "op('ctl').par.On"}
+    assert _no_kb(parameters={"multiplelinestrips": on, "pt0linebreak": True}) == []
+    assert _no_kb(parameters={"pt0linebreak": True}, expressions={"multiplelinestrips": "1"}) == []
+    assert _no_kb(parameters={"interpmethod": on, "pt0tanin": [1, 0, 0]}) == []
+    # unused, it adds nothing to the file
+    assert list(item_lists.point_fields("POP:line", {"multiplelinestrips": on})[0]) == ["pos"]
+    [(severity, text)] = _no_kb(parameters={
+        "attr0customname": "foo", "attr0numcomps": {"expr": "3"}, "pt0foo": [1, 2, 3]})
+    assert severity == "warning" and "write it as a plain value" in text
+
+
+def test_both_spellings_of_parameters_are_read_together():
+    assert _no_kb(params={"attr0name": "color"}, parameters={"pt0color": [1, 0, 0]}) == []
+    assert _no_kb(parameters={"attr0customname": "v", "attr0numcomps": 3.0, "pt0v3": 1}) == []
+
+
+@pytest.mark.requires_kb
+def test_td_validate_passes_the_items_of_a_design_written_with_params():
+    from validation.pipeline import ValidationPipeline
+    converter = FormatConverter()
+    op = {"name": "l1", "type": "line", "family": "POP",
+          "params": {"attr0name": "color", "pt0color": [1, 0, 0], "pt0posx": 2}}
+    report = ValidationPipeline(converter.registry).validate(
+        converter.from_builder({"operators": [op]}))
+    assert [str(e) for stage in report.stages for e in stage.errors] == []
 
 
 def test_the_fields_follow_the_settings_as_in_touchdesigner():
@@ -179,6 +215,15 @@ def test_a_primitive_pop_says_what_its_points_need(tmp_path):
 def test_a_field_given_by_its_label(tmp_path):
     _, root = _build(tmp_path, _line(Position=[1, 2, 3]))
     assert _values(root)["pt0posz"] == "67108928 3"
+    with pytest.raises(ValueError, match="same parameter"):
+        _build(tmp_path, _line(Position=[1, 2, 3], pt0pos=[4, 5, 6]))
+
+
+@pytest.mark.requires_kb
+def test_a_label_nobody_knows_is_left_out_and_said(tmp_path):
+    b, root = _build(tmp_path, _line(**{"No Such Label": 1, "divs": 3}))
+    assert list(_values(root)) == ["divs"]
+    assert len(b.build_warnings) == 1 and "'No Such Label'" in b.build_warnings[0]
 
 
 def test_the_design_is_never_written_to(tmp_path):

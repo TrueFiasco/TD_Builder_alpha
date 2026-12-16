@@ -54,6 +54,8 @@
   (`MCP/engine/core/item_lists.py`): a value nobody can read is refused, and a field
   the operator is not set up for (a colour without a `color` attribute) is left out
   with a warning that names the setting.
+- **A parameter label nobody knows is left out and named.** The builder wrote it into
+  the file as it stood, spaces included, which TouchDesigner cannot read.
 - **SOP captures report their bounds.** They asked for `pointBoundingBox`, which the
   SOP class does not have, so the bounds were always left out.
 - **A wire to an input an operator does not have is refused.** A second wire into a

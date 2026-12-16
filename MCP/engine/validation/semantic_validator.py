@@ -8,6 +8,7 @@ from pathlib import Path as PathLib
 sys.path.insert(0, str(PathLib(__file__).parent.parent))
 
 from typing import List, Dict, Any
+from core.item_lists import is_item
 from core.models import ValidationError, StageReport, OperatorFamily, TDNetwork
 from core.operator_registry import OperatorRegistry
 
@@ -159,6 +160,8 @@ class SemanticValidator:
 
         # Check each parameter
         for param_name, param_value in parameters.items():
+            if is_item(f"{family.value}:{type_name}", param_name):
+                continue  # a point or layer: the td_rules stage judges it (core/item_lists.py)
             # Check if parameter exists
             if not self.registry.has_parameter(family, type_name, param_name):
                 # Parameter doesn't exist

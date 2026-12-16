@@ -72,11 +72,27 @@ _HOW = {
 }
 
 
+_EXPRESSION = "\0expression"
+# the setting's value -> whether it switches a field on; any other value (an expression, a
+# label) cannot be judged here, and the field then exists when the design uses it
+_TOGGLE = {"on": True, "1": True, "true": True, "off": False, "0": False, "false": False}
+_TANGENT = {"cubicbeziertang": True, **dict.fromkeys(
+    ("linear", "cardinal", "bspline", "cubicbezier", "quadraticbezier"), False)}
+_DIVIDED = {"defpersegment": True, **dict.fromkeys(
+    ("none", "linestrip", "segment", "distseg"), False)}
+
+
 def _plain(value) -> str:
+    """A setting as text; _EXPRESSION when only TouchDesigner can say what it is."""
     if isinstance(value, dict):
+        if value.get("expr") or value.get("expression") \
+                or str(value.get("mode") or "").lower() in ("expression", "expr"):
+            return _EXPRESSION
         value = value.get("value")
     if isinstance(value, bool):
         return "on" if value else "off"
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
     return str("" if value is None else value).strip()
 
 
@@ -88,21 +104,29 @@ def _number(text):
         return 0
 
 
-def point_fields(td_type: str, params: Dict[str, Any]) -> Tuple[Dict[str, Field], List[str]]:
+def point_fields(td_type: str, params: Dict[str, Any],
+                 used: frozenset = frozenset()) -> Tuple[Dict[str, Field], List[str]]:
     """The fields one point has under these operator parameters, in TouchDesigner's order,
-    and the names of attributes whose storage is not known."""
+    and the names of attributes whose storage is not known. ``used``: the field names and
+    value names the design gives; they decide where a setting cannot be judged."""
     low = {str(k).lower(): _plain(v) for k, v in (params or {}).items()}
-    on = lambda code: low.get(code, "").lower() in ("on", "1", "true")  # noqa: E731
-    line, method = td_type == "POP:line", low.get("interpmethod", "").lower()
-    tangents = line and method == "cubicbeziertang"
-    show = {"divs": line and low.get("divmethod", "").lower() == "defpersegment"
-            and low.get("output", "").lower() != "ctrlpoints",
-            "linebreak": line and on("multiplelinestrips"),
-            "pos": td_type != "POP:point" or "createp" not in low or on("createp"),
-            "weight": line and on("enableweights"),
-            "method": line and on("interpmethodpersegment"),
+    line = td_type == "POP:line"
+
+    def on(code, values=_TOGGLE, default=False):
+        text = low.get(code, "").lower()
+        return default if not text else values.get(text)       # None = cannot be judged
+
+    tangents = on("interpmethod", _TANGENT)
+    show = {"divs": on("divmethod", _DIVIDED)
+            if low.get("output", "").lower() != "ctrlpoints" else False,
+            "linebreak": on("multiplelinestrips"), "weight": on("enableweights"),
+            "method": on("interpmethodpersegment"),
             "taninconstraint": tangents, "tanin": tangents, "tanout": tangents}
-    fields, unknown = {n: _FIXED[n] for n in _FIXED if show[n]}, []
+    show = {n: line and s for n, s in show.items()}
+    show["pos"] = td_type != "POP:point" or on("createp", default=True)
+    fields = {n: f for n, f in _FIXED.items()
+              if show[n] or (show[n] is None and used & {n, *(n + s for s in f.suffixes)})}
+    unknown = []
     for i in sorted({int(m.group(1)) for m in (re.match(r"attr(\d+)", k) for k in low) if m}):
         name = low.get(f"attr{i}name", "").lower() or "custom"
         if name in _ATTRIBUTES:
@@ -142,15 +166,22 @@ def take(td_type: str, params: Dict[str, Any], owner: str):
     layers = td_type == "TOP:layermix"
     base = "lay" if layers else "pt"
     what = "layer" if layers else "point"
-    fields, unknown = (_LAYER, []) if layers else point_fields(td_type, params)
-    # every value name one item can have -> (field, name end); "" = the whole field
+    rest, got, errors, warnings, count = {}, {}, [], [], 0
+    used = frozenset(re.sub(rf"^{base}\d*", "", str(c).lower()) for c in params
+                     if is_item(td_type, c))
+    fields, unknown = (_LAYER, []) if layers else point_fields(td_type, params, used)
+    # every value name one item can have -> (field, name end); None = the whole field
     ends = {}
     for f, spec in fields.items():
         for s in spec.suffixes:
-            ends.setdefault(f + s, (f, s))
-    for f, spec in fields.items():
+            if f + s in ends:
+                errors.append(f"'{owner}': the attributes '{ends[f + s][0]}' and '{f}' of its "
+                              f"points would both use the parameter {base}0{f + s}; rename one.")
+            ends[f + s] = (f, s)
+    for f in fields:
         ends.setdefault(f, (f, None))
-    rest, got, errors, warnings, count = {}, {}, [], [], 0
+    guess = any(re.match(r"attr\d", str(k), re.I) and _plain(v) == _EXPRESSION
+                for k, v in params.items())
 
     def give(item, field, suffix, value, code):
         if (item, field, suffix) in got:
@@ -184,13 +215,18 @@ def take(td_type: str, params: Dict[str, Any], owner: str):
         if field is None:
             known = next((f for f in _HOW if not layers and end in
                           [f] + [f + s for s in {**_FIXED, **_ATTRIBUTES}[f].suffixes]), None)
-            why = (f"a {what} of this operator has it only once the operator is set up for it: "
-                   f"{_HOW[known]}" if known and (known != "pos" or td_type == "POP:point")
-                   else f"the builder does not know how TouchDesigner stores the attribute "
-                        f"'{end}' with this name or type"
-                   if any(end.startswith(u) for u in unknown)
-                   else f"a {what} of this operator has no such field; it has "
-                        + (", ".join(f"{base}{item}{e}" for e in ends) or "none"))
+            if guess:
+                why = ("an attribute setting of this operator is an expression, so the builder "
+                       "cannot tell which fields a point has; write it as a plain value")
+            elif known and (known != "pos" or td_type == "POP:point"):
+                why = (f"a {what} of this operator has it only once the operator is set up for "
+                       f"it: {_HOW[known]}")
+            elif any(end.startswith(u) for u in unknown):
+                why = (f"the builder does not know how TouchDesigner stores the attribute '{end}' "
+                       f"with this name or type")
+            else:
+                why = (f"a {what} of this operator has no such field; it has "
+                       + (", ".join(f"{base}{item}{e}" for e in ends) or "none"))
             warnings.append(f"'{owner}': '{code}' has no effect, it was left out: {why}.")
             continue
         spec = fields[field]
@@ -216,10 +252,9 @@ def take(td_type: str, params: Dict[str, Any], owner: str):
     # A new Line POP has two points, and TouchDesigner puts point i at (i, i, 0).
     is_line = td_type == "POP:line"
     items = max([count, 2 if is_line else 1] + [k[0] + 1 for k in got])
-    touched = {k[:2] for k in got}
 
     def default(item, field, n):
-        if is_line and field == "pos" and n < 2 and (item, field) not in touched:
+        if is_line and field == "pos" and n < 2:
             return item
         return fields[field].defaults[n]
 
@@ -244,8 +279,12 @@ def design_item_list_findings(builder_json, token_of: Callable[[dict], Optional[
         for node in nodes if isinstance(nodes, list) else []:
             if not isinstance(node, dict):
                 continue
-            params = node.get("parameters") or node.get("params")
-            if isinstance(params, dict) and not node.get("palette"):
+            params = {}        # merged as the builder does
+            for key in ("params", "parameters"):
+                params.update(node[key] if isinstance(node.get(key), dict) else {})
+            if isinstance(node.get("expressions"), dict):
+                params.update({k: {"expr": e} for k, e in node["expressions"].items()})
+            if params and not node.get("palette"):
                 name = str(node.get("name") or node.get("path") or "?")
                 _c, _r, _v, errors, warnings = take(token_of(node) or "", params, name)
                 findings.extend([("error", e) for e in errors]

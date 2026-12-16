@@ -1650,6 +1650,13 @@ end
                     and str(td_param_name).lower() != str(param_name).lower()):
                 td_param_name = param_name
 
+            if re.search(r"\s", str(td_param_name)):
+                # no parameter of TouchDesigner has a space in its name: the line would be junk
+                self._warn(f"'{name}': no parameter with the label '{param_name}' was found, so "
+                           f"it was left out. Use the parameter's own name "
+                           f"(get_operator_info lists them).")
+                continue
+
             # {"expr": "...", "value": ...} was taken apart above (_value_and_expr).
             if promote and isinstance(param_value, str):
                 # Auto-detect expression strings containing TD Python patterns; both
@@ -2047,8 +2054,12 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             found = {c: resolve_param_name(kind, fam, c) for c in params
                      if isinstance(c, str) and re.search(r"[A-Z /]", c)
                      and not _ITEM_LISTS.is_item(td_type, c)}
-            params = {found[c] if _ITEM_LISTS.is_item(td_type, found.get(c, "")) else c: v
-                      for c, v in params.items()}
+            found = {c: code for c, code in found.items() if _ITEM_LISTS.is_item(td_type, code)}
+            for c, code in found.items():
+                if code in params:
+                    raise ValueError(f"'{name}': '{c}' and '{code}' are the same parameter; "
+                                     f"give it once.")
+            params = {found.get(c, c): v for c, v in params.items()}
         cparm, rest, values, errors, warnings = _ITEM_LISTS.take(td_type, params, name)
         if errors:
             raise ValueError(" ".join(errors))

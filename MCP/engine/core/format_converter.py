@@ -16,6 +16,7 @@ from .models import (
 from .operator_registry import OperatorRegistry
 from .glsl_uniforms import design_uniform_findings
 from .custom_pars import design_custom_par_findings
+from .item_lists import design_item_list_findings
 from . import input_limits as _input_limits
 from . import wires as _wires
 from .component_registry import (
@@ -251,6 +252,8 @@ class FormatConverter:
         # set the builder uses (core/glsl_uniforms.py); the td_rules stage reports them.
         network.uniform_findings = design_uniform_findings(builder_json)
         network.custom_par_findings = design_custom_par_findings(builder_json)
+        network.item_list_findings = design_item_list_findings(
+            builder_json, lambda node: ":".join(self._split_family(node)))
         # Operators wired below the inputs they need: a hint, never an error.
         network.input_findings = input_notes
 

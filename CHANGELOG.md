@@ -46,9 +46,14 @@
   arrive.** TouchDesigner keeps these lists like custom parameters: a `.cparm` file
   beside the operator defines the fields. The builder never wrote it, so
   TouchDesigner dropped every value and opened the operator with its default items,
-  while the build said SUCCESS. It writes the definition now; a whole point may be a
-  list (`pt0pos: [1, 2, 3]`), `pt: 4` asks for four points, and a point that cannot
-  be read stops the build in words.
+  while the build said SUCCESS. It writes the definition now, worked out from the
+  operator's settings as TouchDesigner does (colour, texture, normal, custom
+  attributes, line breaks, weights, tangents; equal to the file of all 1,639 such POPs
+  in TouchDesigner's samples). A whole point may be a list (`pt0pos: [1, 2, 3]`) and
+  `pt: 4` asks for four points. `td_validate` and the builder share the rules
+  (`MCP/engine/core/item_lists.py`): a value nobody can read is refused, and a field
+  the operator is not set up for (a colour without a `color` attribute) is left out
+  with a warning that names the setting.
 - **SOP captures report their bounds.** They asked for `pointBoundingBox`, which the
   SOP class does not have, so the bounds were always left out.
 - **A wire to an input an operator does not have is refused.** A second wire into a

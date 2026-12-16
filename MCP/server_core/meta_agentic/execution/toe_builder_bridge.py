@@ -19,7 +19,6 @@ import logging
 
 from .param_name_resolver import resolve_param_name, resolve_menu_value
 from .output_guard import OutputGuard
-from . import item_lists as _ITEM_LISTS
 
 logger = logging.getLogger(__name__)
 
@@ -249,6 +248,26 @@ def _import_wires():
 
 
 _WIRES = _import_wires()
+
+
+def _import_item_lists():
+    """engine core.item_lists -- the points of a Line/Point/Primitive POP and the layers of
+    a Layer Mix TOP, shared with td_validate -- with the same by-file fallback."""
+    try:
+        from core import item_lists as il
+        if hasattr(il, "take"):
+            return il
+    except Exception:
+        pass
+    import importlib.util
+    p = Path(__file__).resolve().parents[3] / "engine" / "core" / "item_lists.py"
+    spec = importlib.util.spec_from_file_location("td_builder_item_lists", str(p))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_ITEM_LISTS = _import_item_lists()
 
 
 def _import_input_limits():
@@ -2020,10 +2039,21 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
 
     def _item_list(self, name, td_type, params):
         """The points of a Line/Point/Primitive POP and the layers of a Layer Mix TOP:
-        -> (.cparm text or None, the other parameters, .parm lines). See item_lists.py."""
-        cparm, rest, values, problems = _ITEM_LISTS.take(td_type, params, name)
-        if problems:
-            raise ValueError(" ".join(problems))
+        -> (.cparm text or None, the other parameters, .parm lines). The rules are
+        engine/core/item_lists.py's, which td_validate shares."""
+        if _ITEM_LISTS.is_item(td_type, "pt" if td_type.startswith("POP:") else "lay"):
+            # a field may be given by its label ("Position"), like any other parameter
+            fam, _, kind = td_type.partition(":")
+            found = {c: resolve_param_name(kind, fam, c) for c in params
+                     if isinstance(c, str) and re.search(r"[A-Z /]", c)
+                     and not _ITEM_LISTS.is_item(td_type, c)}
+            params = {found[c] if _ITEM_LISTS.is_item(td_type, found.get(c, "")) else c: v
+                      for c, v in params.items()}
+        cparm, rest, values, errors, warnings = _ITEM_LISTS.take(td_type, params, name)
+        if errors:
+            raise ValueError(" ".join(errors))
+        for w in warnings:
+            self._warn(w)
         lines = []
         for code, value in values:
             value, expr, promote = self._value_and_expr(name, code, value)

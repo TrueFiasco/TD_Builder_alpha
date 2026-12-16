@@ -17,6 +17,9 @@ bootstrap.setup()
 
 from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
+from core import item_lists  # noqa: E402
+from core.format_converter import FormatConverter  # noqa: E402
+from validation.td_rules_validator import TDRulesValidator  # noqa: E402
 
 SAVED_BY_TD = '''?
 pages 1 Points
@@ -58,7 +61,7 @@ def test_points_get_the_definition_touchdesigner_writes(tmp_path):
 def test_a_whole_point_as_a_list_and_an_expression(tmp_path, kind):
     _, root = _build(tmp_path, dict(_line(
         pt0pos=[1, 2, 3], pt2posx={"expr": "absTime.seconds"},
-        pt1color=[1, 0, 0]), type=kind))
+        pt1color=[1, 0, 0], attr0name="color"), type=kind))
     v = _values(root)
     assert [v[f"pt0pos{c}"] for c in "xyz"] == ["67108928 1", "67108928 2", "67108928 3"]
     assert v["pt2posx"] == "67108977 0 absTime.seconds"
@@ -68,7 +71,15 @@ def test_a_whole_point_as_a_list_and_an_expression(tmp_path, kind):
 
 def test_the_number_of_points(tmp_path):
     _, root = _build(tmp_path, _line(pt=4))
-    assert _values(root)["pt3posz"] == "67108928 0" and "pt" not in _values(root)
+    v = _values(root)
+    assert v["pt3posz"] == "67108928 0" and "pt" not in v and "pt4posx" not in v
+    assert [v[f"pt3pos{c}"].split()[1] for c in "xy"] == ["3", "3"]   # as TouchDesigner adds it
+
+
+def test_a_line_keeps_its_second_point(tmp_path):
+    _, root = _build(tmp_path, _line(pt0posx=4))
+    v = _values(root)
+    assert [v[f"pt1pos{c}"].split()[1] for c in "xyz"] == ["1", "1", "0"]
 
 
 def test_expressions_listed_elsewhere_reach_a_point(tmp_path):
@@ -86,9 +97,91 @@ def test_layers_keep_the_name_of_their_operator(tmp_path):
     assert "lay:lay0top" in (root / "m1.cparm").read_text(encoding="utf-8")
 
 
-def test_a_point_nobody_can_read_fails_in_words(tmp_path):
-    with pytest.raises(ValueError, match="'l1': 'pt0pos' = 5 cannot be read"):
-        _build(tmp_path, _line(pt0pos=5))
+def _validate(*ops):
+    network = FormatConverter().from_builder({"operators": list(ops)})
+    report = TDRulesValidator(registry=object()).validate(network)
+    return ([e.message for e in report.errors if e.code == "ITEM_LIST_INVALID"],
+            [w.message for w in report.warnings if w.code == "ITEM_LIST_NO_EFFECT"])
+
+
+@pytest.mark.parametrize("parameters, words", [
+    ({"pt0pos": 5}, "'pt0pos' = 5 cannot be read. Write pt0posx / pt0posy / pt0posz"),
+    ({"pt0pos": [1, 2, 3, 4]}, "cannot be read"),
+    ({"pt0posx": [1, 2]}, "cannot be read"),
+    ({"pt": 0}, "not a number of points"), ({"pt": -2}, "not a number of points"),
+    ({"pt": True}, "not a number of points"), ({"pt": 2.9}, "not a number of points"),
+    ({"pt": 200000}, "from 1 to 10000"), ({"pt99999posx": 1}, "at most 10000"),
+    ({"pt0posx": 1, "PT0POSX": 2}, "given twice"), ({"pt1posx": 1, "pt01posx": 2}, "given twice"),
+])
+def test_what_nobody_can_read_fails_validate_and_build_in_the_same_words(
+        tmp_path, parameters, words):
+    with pytest.raises(ValueError) as stopped:
+        _build(tmp_path, _line(**parameters))
+    errors, _ = _validate(_line(**parameters))
+    assert len(errors) == 1 and words in errors[0] and errors[0] in str(stopped.value)
+
+
+@pytest.mark.parametrize("parameters, words", [
+    ({"pt1color": [1, 0, 0]}, 'attr0name "color"'),
+    ({"pt1linebreak": True}, "multiplelinestrips"),
+    ({"pt0tanin": [1, 2, 3]}, 'interpmethod to "cubicbeziertang"'),
+    ({"pt0position": [1, 2]}, "has no such field; it has pt0posx"),
+    ({"pt0pointscale": 2, "attr0name": "pointscale"}, "does not know how TouchDesigner stores"),
+])
+def test_a_field_the_operator_lacks_is_left_out_and_said(tmp_path, parameters, words):
+    b, root = _build(tmp_path, _line(pt0posx=1, **parameters))
+    assert len(b.build_warnings) == 1 and words in b.build_warnings[0]
+    assert next(iter(parameters)) not in (root / "l1.parm").read_text(encoding="utf-8")
+    assert _validate(_line(pt0posx=1, **parameters)) == ([], b.build_warnings)
+
+
+def test_the_fields_follow_the_settings_as_in_touchdesigner():
+    """Definitions copied from operators TouchDesigner itself saved."""
+    def lines(kind, **params):
+        fields, _ = item_lists.point_fields(kind, params)
+        return item_lists.cparm_text("pt", fields).splitlines()[3:-1]
+    pos = 'pt:pt0pos Position 2 0 "" "" 2 0 "" "" 2 0 "" "" Points'
+    assert lines("POP:line", interpmethod="cubicbeziertang", output="ctrlpoints") == [
+        f"235942657 {pos} 1",
+        '235933967 pt:pt0taninconstraint "In Tangent Constraint" 2 1 "" "" Points 4097 3 '
+        'none None sym Symmetric aligned Aligned 2',
+        '235942657 pt:pt0tanin "Tangent In" 2 -0.5 "" "" 2 0 "" "" 2 0 "" "" Points 3',
+        '235942657 pt:pt0tanout "Tangent Out" 2 0.5 "" "" 2 0 "" "" 2 0 "" "" Points 4']
+    assert lines("POP:line", enableweights="on", divmethod="defpersegment")[::2] == [
+        '772804866 pt:pt0divs Divisions 1 3 1 1 1 1 10 2 1 "" "" Points 1',
+        '772804865 pt:pt0weight Weight 1 3 0.0001 0.0001 1 1 10 2 1 "" "" Points 3']
+    assert lines("POP:line", multiplelinestrips=True, attr0name="color") == [
+        '235933955 pt:pt0linebreak "Line Break" 2 0 "" "" Points 1', f"235942657 {pos} 2",
+        '235938817 pt:pt0color Color 2 1 "" "" 2 1 "" "" 2 1 "" "" 2 1 "" "" Points 3']
+    assert lines("POP:point", createp="off", attr0customname="LSInfo", attr0type="uint",
+                 attr0numcomps=2) == ['235934210 pt:pt0lsinfo Lsinfo 2 0 "" "" 2 0 "" "" Points 1']
+
+
+def test_a_custom_attribute_reaches_its_points(tmp_path):
+    b, root = _build(tmp_path, dict(_line(
+        attr0name="custom", attr0customname="Rgb", attr0numcomps="3", pt0rgb=[1, 2, 3],
+        pt1rgb2=7), type="point"))
+    v = _values(root)
+    assert [v[f"pt0rgb{n}"].split()[1] for n in "123"] == ["1", "2", "3"]
+    assert v["pt1rgb2"] == "67108928 7" and b.build_warnings == []
+
+
+def test_a_primitive_pop_says_what_its_points_need(tmp_path):
+    b, _ = _build(tmp_path, dict(_line(pt0posx=1), type="primitive"))
+    assert len(b.build_warnings) == 1 and "addpts" in b.build_warnings[0]
+
+
+@pytest.mark.requires_kb
+def test_a_field_given_by_its_label(tmp_path):
+    _, root = _build(tmp_path, _line(Position=[1, 2, 3]))
+    assert _values(root)["pt0posz"] == "67108928 3"
+
+
+def test_the_design_is_never_written_to(tmp_path):
+    op = _line(pt0pos=[1, 2, 3], pt=3)
+    before = repr(op)
+    _build(tmp_path, op)
+    assert repr(op) == before
 
 
 @pytest.mark.requires_kb

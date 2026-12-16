@@ -875,6 +875,12 @@ def _is_expression(value: str, *param_names: str) -> bool:
 # loadonstart; TD resolves a relative `file` against the folder of the OPEN project.
 # Never an absolute path from either.
 _DAT_FILE_LINK_PARAMS = ("file", "syncfile", "loadonstart")
+# The files are written as UTF-8 without a byte order mark. A DAT that has the Default
+# Read Encoding menu is told so: left to a guess, or on the cp1252 many projects carry, a
+# non-ASCII character is garbled on load and, with sync on, written back garbled.
+_DATS_WITH_READ_ENCODING = frozenset((
+    "DAT:text", "DAT:table", "DAT:filein", "DAT:execute", "DAT:chopexec", "DAT:datexec",
+    "DAT:opexec", "DAT:panelexec", "DAT:parexec", "DAT:pargroupexec"))
 _DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
 
@@ -1761,7 +1767,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # Ticket 17: the DAT's file text, and in a project build its relative link.
         script = op.get("script", "") or op.get("text", "") or op.get("textContent", "") or op.get("content", "") or ""
         if file_link:
-            script = self._apply_file_link(op, name, file_link, script, parm_lines)
+            script = self._apply_file_link(op, name, file_link, script, parm_lines, td_type)
 
         # external-tox reference lines (raw, see the external_tox block above).
         parm_lines.extend(external_raw_lines)
@@ -1823,7 +1829,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         sync = _truthy(op.get("sync")) or _truthy(taken.get("syncfile", False))
         return {"path": rel, "sync": sync}
 
-    def _apply_file_link(self, op: dict, name: str, link: dict, script, parm_lines: list):
+    def _apply_file_link(self, op: dict, name: str, link: dict, script, parm_lines: list,
+                         td_type: str = ""):
         """Ticket 17: carry out a DAT's file link. Returns the text to embed in the DAT.
 
         Project build: write `file` (+ `syncfile on`/`loadonstart on` when synced) into
@@ -1854,6 +1861,9 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         if link["sync"]:
             parm_lines.append(_parm_line("syncfile", 0, "on"))
             parm_lines.append(_parm_line("loadonstart", 0, "on"))
+        if td_type in _DATS_WITH_READ_ENCODING and \
+                not any(ln.startswith("defaultreadencoding ") for ln in parm_lines):
+            parm_lines.append(_parm_line("defaultreadencoding", 0, "utf8"))
         # The design's text wins, but a file changed since the builder wrote it is kept
         # as a Backup/ copy first (output_guard), and the build's warnings say where.
         if text is not None:
@@ -1965,7 +1975,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                     self._linked_files.append(rel)
                     parm = ("?\n" + _parm_line("file", 0, rel) + "\n"
                             + _parm_line("syncfile", 0, "on") + "\n"
-                            + _parm_line("loadonstart", 0, "on") + "\n")
+                            + _parm_line("loadonstart", 0, "on") + "\n"
+                            + _parm_line("defaultreadencoding", 0, "utf8") + "\n")
                 if dat == "text":
                     parm += _parm_line("language", 0, spec.get("language") or "text") + "\n"
                     if spec.get("extension"):

@@ -116,13 +116,9 @@ Add to `td_problems.yaml`:
 ```yaml
 problems:
   DESIGN-{{ID}}:
-    description: "{{problem description}}"
-    discovered: "{{timestamp}}"
-    pattern_affected: "{{pattern_name}}"
-    root_cause: "{{why it happens}}"
-    fix: "{{how to fix}}"
-    prevention: "{{how to avoid}}"
-    status: "open|resolved"
+    problem: "{{what goes wrong}}"
+    cause: "{{why it happens}}"
+    fix: "{{what to do instead}}"
 ```
 
 #### If Existing Pattern Updated

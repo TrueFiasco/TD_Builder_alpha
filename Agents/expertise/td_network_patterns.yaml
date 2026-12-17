@@ -159,7 +159,7 @@ workflows:
       operators:
       - noiseTOP
       role: Particle initialization
-      notes: "Set amp=2.0, offset=-1.0 for centered -1 to 1 range"
+      notes: "Set amp=1, offset=0, format=rgba32float for about -1 to 1"
     - step: 3
       operators:
       - feedbackTOP
@@ -191,17 +191,21 @@ workflows:
       value: "glsl_sim"
     - operator: noiseTOP
       param: amp
-      value: 2.0
+      value: 1.0
     - operator: noiseTOP
       param: offset
-      value: -1.0
+      value: 0.0
+    - operator: noiseTOP
+      param: format
+      value: rgba32float
     # Design `uniforms`: an expression goes in `expr` (one per component), never as the value.
     uniforms:
     - name: uMousePos
       value: [0, 0]
       expr: ["op('mouse_select')['tx']", "op('mouse_select')['ty']"]
     - name: uDeltaTime
-      value: 0.016  # a constant: absTime.step is unreliable here
+      value: 0
+      expr: absTime.stepSeconds  # seconds; absTime.step counts frames
     - name: uTime
       value: 0
       expr: absTime.seconds

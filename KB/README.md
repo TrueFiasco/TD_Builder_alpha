@@ -15,6 +15,10 @@ verifies its sha256, and extracts the runtime artifacts below into this folder. 
 nothing while that release is in place, and updates a KB fetched from an older one (the old files
 move to `previous-<date>/` here). `python scripts/check_deps.py` confirms the result.
 
+**When updating, close your AI app first** (Claude, Cursor, ChatGPT): its running TD Builder server
+keeps these files in use, and the script then stops without changing anything. Open the app again
+afterwards; the server reads the knowledge base only when it starts.
+
 ## Contents
 
 | File / dir | What it is | Ships how |

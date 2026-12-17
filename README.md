@@ -42,6 +42,7 @@ pip install -e ".[dev]"
 
 # 3. Download the knowledge base (~108 MB zip) — public HTTPS, no GitHub account needed
 #    Run it again after updating the code: it fetches the KB only if the release changed.
+#    Close your AI app first when updating: its running server keeps the KB files in use.
 python scripts\fetch_vector_db.py
 
 # 4. Verify your install
@@ -55,8 +56,10 @@ python scripts\check_deps.py        # expect all green
 #    Live:     .venv\Scripts\python.exe MCP\live_server.py  (td-builder-live, 22 tools — only with TD open)
 ```
 
-> **First run:** the first KB-dependent call loads the knowledge base (~180 MB) + the local embedding
-> model + the bundled reranker (one-time, typically **5–10+ min**), then every call is fast.
+> **After each start** the server loads the knowledge base in the background: exact lookups answer
+> within seconds, searches after about half a minute (14–26 s measured on a 6-core PC). Until then a
+> search answers "still loading" and says when to retry. The very first run also downloads the small
+> embedding model once.
 
 ## Modes
 
@@ -81,7 +84,7 @@ The KB and builder are gated by a published eval harness ([eval/](eval/)) — ev
 ## Run the gate
 
 ```powershell
-py -3.11 -m pytest tests\acceptance tests\measure -q   # ~22 checks; live tests need TD open
+py -3.11 -m pytest tests\acceptance tests\measure -q   # ~50 checks; live tests need TD open
 ```
 
 ## Updating the TouchDesigner component
@@ -97,7 +100,8 @@ An older component keeps working with a newer client, without the newer answers.
 
 - BASIC-mode `.toe` building (from-scratch networks) emits parameter-format warnings; the LOSSLESS
   round-trip path (the CLIs / `td_fixture_pipeline`) is solid.
-- `td_build_project(palette=…)` is a known-broken path (deferred to a later release).
+- Palette components go on an operator (`{"name": "b1", "palette": "bloom"}`); a `palette` key on
+  the whole design is refused with a message saying so.
 - See [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).
 
 ## License

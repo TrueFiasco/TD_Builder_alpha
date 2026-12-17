@@ -6,7 +6,7 @@ taught us — which patterns worked, which failed, and why — as a structured l
 
 ## Inputs
 - Execution results: {{execution_log}}
-- Current expertise: loaded (operators, patterns, parameters, network_building, problems).
+- Current expertise: loaded (network_building, problems, parameters, patterns).
 
 ## Lesson Rules
 - Include evidence pointers (source_path, chunk_id, excerpt_hash, td_version); >=3 only required for patterns/recipes.

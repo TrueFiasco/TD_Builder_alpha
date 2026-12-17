@@ -6,7 +6,7 @@ taught us — which patterns worked, which failed, and why — as a structured l
 
 ## Inputs
 - Execution results: {{execution_log}}
-- Current expertise: td_glsl.yaml, td_operators.yaml, td_parameters.yaml, td_problems.yaml
+- Current expertise: td_glsl.yaml, td_problems.yaml, td_parameters.yaml
 
 ## Lesson Rules
 - Include evidence pointers (source_path, chunk_id, excerpt_hash, td_version); >=3 only required for patterns/recipes.

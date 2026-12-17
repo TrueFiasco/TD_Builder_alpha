@@ -80,6 +80,11 @@ each YAML depends on how wiring consumes them. The single defensible "if forced"
 `td_operators_trimmed.yaml`; everything else should wait. Also: nothing reads `expertise_inputs:` — decide
 whether to wire it or drop it during the wiring work.
 
+**Update (2026-12):** `expertise_inputs:` has been read since 2026-07: `get_expert_prompt` adds those files
+to the expert's prompt. Files longer than the size limits were cut or dropped without notice; now every
+listed file has to arrive (`tests/engine/test_expert_expertise.py`), and the two big catalogues
+(`td_operators.yaml`, `palette_semantic_catalog.yaml`) are no longer listed.
+
 ---
 
 ## #14 — Propose-only housekeeping (decisions, not auto-fixes)

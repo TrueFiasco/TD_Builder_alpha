@@ -21,14 +21,11 @@ source_of_truth:
 expertise_inputs:
   - path: "Agents/expertise/td_glsl.yaml"
     purpose: "GLSL TOP/MAT/POP/SOP patterns, recipes, and known problems maintained by this expert"
-  - path: "Agents/expertise/td_operators.yaml"
-    purpose: "Operator mental models and usage patterns"
-  - path: "Agents/expertise/td_parameters.yaml"
-    purpose: "Parameter usage patterns by operator/family"
-  - path: "Agents/expertise/td_network_patterns.yaml"
-    purpose: "Pattern templates for common TD workflows"
+  # Operator facts come from the KB tools; td_operators.yaml (230 KB) does not fit here.
   - path: "Agents/expertise/td_problems.yaml"
     purpose: "Known problems and pitfalls to avoid"
+  - path: "Agents/expertise/td_parameters.yaml"
+    purpose: "Parameter usage patterns by operator/family"
 
 # Expertise files this expert writes (self_improve lessons target these sections)
 expertise_outputs:

@@ -3,6 +3,21 @@
 ## Unreleased
 
 ### Changed
+- **The experts receive the known problems.** Four experts list `td_problems.yaml`, but
+  the size limit on an expert's prompt dropped it without notice, so none ever saw it.
+  It now comes near the front, whole, and a test fails when a listed file does not
+  arrive. To make room, the operator and palette catalogues are no longer listed: only
+  their first 7 % and 13 % arrived, and the KB tools answer those questions. Four
+  prompts are about 12,000 characters shorter, the UI expert's 32,000.
+- **The known problems are corrected and shortened** (17 entries to 11). Three gave wrong
+  advice: the time step in seconds is `absTime.stepSeconds` (`absTime.step` counts
+  frames), a Noise TOP is centred on 0 with `offset=0` (not -1), and a GLSL POP declares
+  the uniforms of all its pages. Faults since fixed in the builder are gone. The same
+  wrong time and noise advice is corrected in the other expertise files.
+- The documentation and the "still loading" answer give the real load time of the
+  knowledge base, about half a minute after a server start (they said 5 to 10 minutes or
+  more). The README no longer calls palette components broken, and says to close the AI
+  app before updating the knowledge base.
 - **The knowledge base is rebuilt: version 0.2.2, TouchDesigner 2025.33070** (release
   `kb-v0.2.2`; run `python scripts/fetch_vector_db.py` after updating). 669 entries and 6,549 chunks (were 663 and 6,447); every one of the 650
   operators TouchDesigner can create has an entry. Search quality on the same

@@ -17,7 +17,7 @@ py -3.11 -m pytest tests\acceptance tests\measure -q     # ~34 checks
   open project (inside a throwaway sandbox container) and P20 writes a file beside it, so a
   reachable port alone is not treated as consent. To keep a run away from an open
   TouchDesigner altogether, set `TD_API_URL=http://127.0.0.1:9`.
-- The first KB-dependent test warms the knowledge base (typically 5–10+ min, one-time).
+- The first KB-dependent test loads the knowledge base (about half a minute).
 
 ## Layout
 | File | Role |

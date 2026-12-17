@@ -696,13 +696,12 @@ problems:
         - .res.xy = inverse / texel size (1/w, 1/h), NOT the resolution
       status: "validated"
     - id: "GLSL-TOP-ABSTIME-STEP"
-      description: "absTime.step expression in GLSL TOP uniform may return unexpected value (1.0)."
-      fix: "Use constant value for deltaTime (0.016 for 60fps)."
+      description: "absTime.step as deltaTime runs a simulation about 60 times too fast: it counts frames, so it is normally 1.0."
+      fix: "Use absTime.stepSeconds for deltaTime."
       prevention: |
         For time-sensitive simulations:
-        - Use absTime.seconds for total time (works reliably)
-        - Use constant 0.016 for deltaTime (60fps assumed)
-        - Shader can include fallback: float dt = uDeltaTime > 0.0 ? uDeltaTime : 0.016;
+        - Use absTime.seconds for total time
+        - Use absTime.stepSeconds for deltaTime (seconds since the last frame)
       status: "validated"
 
 feedbackTOP:

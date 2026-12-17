@@ -9,7 +9,7 @@ Executing as **Network Builder** expert. Task: turn the plan/design_spec into a 
 - Plan: {{execution_plan}}
 - Intent/context: {{intent}}
 - Constraints: TD version {{td_version_or_unknown}}, allowed families/operators, module boundaries.
-- Expertise: the curated YAMLs declared in this expert's config are appended to this prompt (network_building, operators, parameters, patterns, problems — see "Curated expertise" below).
+- Expertise: the curated YAMLs declared in this expert's config are appended to this prompt (network_building, problems, parameters, patterns — see "Curated expertise" below).
 
 ### Design-Spec Input (when an earlier td_designer step produced one)
 - Design spec: {{design_spec}} - from the td_designer step with operators, hierarchy, connections

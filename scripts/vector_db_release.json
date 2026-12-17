@@ -1,12 +1,12 @@
 {
   "repo": "TrueFiasco/TD_Builder_alpha",
-  "tag": "v0.2.0",
-  "asset": "td_builder_kb_v0.2.0.zip",
-  "sha256": "fb1ceb472b0fd9ed519a32d7115a1571d9640d3dc5c0c6b26cc463cc68ae4b76",
-  "size_mb": 116.47,
+  "tag": "kb-v0.2.2",
+  "asset": "td_builder_kb_v0.2.2.zip",
+  "sha256": "414d2afb945528678b5779b99260daf828436d42f0853e9b3e77da7e1bce2ef1",
+  "size_mb": 108.68,
   "artifact_sha256": {
-    "knowledge_graph_enhanced.gpickle": "2e492c926dfd30f09800ef356d54f8abdbe066d251a7c666994764b40de9daab",
-    "lexical_index/bm25.pkl": "a875dc9401a5bb4a233309e00536f94d6cb455a159984f2bdccc5d0cd1c70a9b"
+    "knowledge_graph_enhanced.gpickle": "e06b364be308833485e22672ebe62467497f4c4e0d4bf583f4484e531ea55295",
+    "lexical_index/bm25.pkl": "70fef9ebefe0959f14db9d123adbb9ec24887bc09af5e3dd4aa4c53b94e31841"
   },
   "contents": [
     "operators.json",

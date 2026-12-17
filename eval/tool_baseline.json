@@ -17,7 +17,7 @@
           "resolved": true,
           "returned_name": "Noise TOP",
           "name_correct": true,
-          "n_params": 40,
+          "n_params": 54,
           "retokenized_name": false
         },
         {
@@ -26,7 +26,7 @@
           "resolved": true,
           "returned_name": "Blur TOP",
           "name_correct": true,
-          "n_params": 22,
+          "n_params": 32,
           "retokenized_name": false
         },
         {
@@ -44,7 +44,7 @@
           "resolved": true,
           "returned_name": "Feedback TOP",
           "name_correct": true,
-          "n_params": 16,
+          "n_params": 18,
           "retokenized_name": false
         },
         {
@@ -53,7 +53,7 @@
           "resolved": true,
           "returned_name": "Composite TOP",
           "name_correct": true,
-          "n_params": 33,
+          "n_params": 43,
           "retokenized_name": false
         },
         {
@@ -62,7 +62,7 @@
           "resolved": true,
           "returned_name": "Geometry COMP",
           "name_correct": true,
-          "n_params": 120,
+          "n_params": 161,
           "retokenized_name": false
         },
         {
@@ -71,7 +71,7 @@
           "resolved": true,
           "returned_name": "Audio File In CHOP",
           "name_correct": true,
-          "n_params": 29,
+          "n_params": 32,
           "retokenized_name": false
         },
         {
@@ -80,7 +80,7 @@
           "resolved": true,
           "returned_name": "Transform TOP",
           "name_correct": true,
-          "n_params": 31,
+          "n_params": 49,
           "retokenized_name": false
         },
         {
@@ -89,7 +89,7 @@
           "resolved": true,
           "returned_name": "Render TOP",
           "name_correct": true,
-          "n_params": 69,
+          "n_params": 90,
           "retokenized_name": false
         },
         {
@@ -98,7 +98,7 @@
           "resolved": true,
           "returned_name": "Constant CHOP",
           "name_correct": true,
-          "n_params": 20,
+          "n_params": 23,
           "retokenized_name": false
         },
         {
@@ -107,7 +107,7 @@
           "resolved": true,
           "returned_name": "Math CHOP",
           "name_correct": true,
-          "n_params": 21,
+          "n_params": 25,
           "retokenized_name": false
         },
         {
@@ -116,7 +116,7 @@
           "resolved": true,
           "returned_name": "Camera COMP",
           "name_correct": true,
-          "n_params": 89,
+          "n_params": 133,
           "retokenized_name": false
         },
         {
@@ -125,7 +125,7 @@
           "resolved": true,
           "returned_name": "Level TOP",
           "name_correct": true,
-          "n_params": 44,
+          "n_params": 46,
           "retokenized_name": false
         },
         {
@@ -134,7 +134,7 @@
           "resolved": true,
           "returned_name": "Lag CHOP",
           "name_correct": true,
-          "n_params": 20,
+          "n_params": 30,
           "retokenized_name": false
         },
         {
@@ -150,9 +150,9 @@
     },
     "get_parameter_detail": {
       "n": 13,
-      "param_found": 12,
-      "default_present": 12,
-      "default_correct": 12,
+      "param_found": 13,
+      "default_present": 13,
+      "default_correct": 13,
       "verifiable": 13,
       "inconclusive": 0,
       "gt_file_missing": 0,
@@ -273,11 +273,11 @@
           "label_code": "lag",
           "probe_code": "lag1",
           "from": "pa-11",
-          "param_found": false,
-          "tool_default": null,
+          "param_found": true,
+          "tool_default": 0.20000000298023224,
           "gt_default": 0.20000000298023224,
           "gt_status": "tuplet",
-          "status": "wrong"
+          "status": "correct"
         },
         {
           "op": "Trail CHOP",
@@ -305,7 +305,7 @@
     },
     "find_operator_examples": {
       "n": 15,
-      "has_example": 14,
+      "has_example": 15,
       "detail": [
         {
           "op": "Noise TOP",
@@ -333,11 +333,11 @@
         },
         {
           "op": "Audio File In CHOP",
-          "n_examples": 0
+          "n_examples": 6
         },
         {
           "op": "Transform TOP",
-          "n_examples": 10
+          "n_examples": 6
         },
         {
           "op": "Render TOP",
@@ -353,11 +353,11 @@
         },
         {
           "op": "Camera COMP",
-          "n_examples": 2
+          "n_examples": 1
         },
         {
           "op": "Level TOP",
-          "n_examples": 10
+          "n_examples": 8
         },
         {
           "op": "Lag CHOP",
@@ -371,8 +371,8 @@
     },
     "find_operator_combination": {
       "n": 8,
-      "has_hit_connected": 4,
-      "has_hit_cooccur": 4,
+      "has_hit_connected": 7,
+      "has_hit_cooccur": 8,
       "detail": [
         {
           "intent": "feedback-trails",
@@ -382,11 +382,9 @@
             "TOP:level"
           ],
           "howto": "ho-02",
-          "n_connected": 0,
-          "n_cooccur": 0,
-          "token_unresolved_ops": [
-            "TOP:composite"
-          ]
+          "n_connected": 3,
+          "n_cooccur": 3,
+          "token_unresolved_ops": []
         },
         {
           "intent": "instance-from-chop",
@@ -397,10 +395,8 @@
           ],
           "howto": "ho-05",
           "n_connected": 0,
-          "n_cooccur": 0,
-          "token_unresolved_ops": [
-            "COMP:geometry"
-          ]
+          "n_cooccur": 5,
+          "token_unresolved_ops": []
         },
         {
           "intent": "render-3d-scene",
@@ -410,12 +406,9 @@
             "TOP:render"
           ],
           "howto": "ho-10",
-          "n_connected": 0,
-          "n_cooccur": 0,
-          "token_unresolved_ops": [
-            "COMP:geometry",
-            "COMP:camera"
-          ]
+          "n_connected": 2,
+          "n_cooccur": 5,
+          "token_unresolved_ops": []
         },
         {
           "intent": "audio-reactive",
@@ -436,11 +429,9 @@
             "TOP:composite"
           ],
           "howto": "ho-12",
-          "n_connected": 0,
-          "n_cooccur": 0,
-          "token_unresolved_ops": [
-            "TOP:composite"
-          ]
+          "n_connected": 2,
+          "n_cooccur": 4,
+          "token_unresolved_ops": []
         },
         {
           "intent": "noise-displace",
@@ -476,20 +467,16 @@
           "token_unresolved_ops": []
         }
       ],
-      "token_unresolved_ops": [
-        "COMP:camera",
-        "COMP:geometry",
-        "TOP:composite"
-      ]
+      "token_unresolved_ops": []
     },
     "get_network_patterns": {
       "min_freq_5": {
-        "count": 11,
-        "polluted": 11
+        "count": 10,
+        "polluted": 0
       },
       "min_freq_2": {
-        "count": 45,
-        "polluted": 45
+        "count": 43,
+        "polluted": 0
       }
     }
   },

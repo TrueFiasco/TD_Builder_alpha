@@ -2,11 +2,11 @@
   "harness_version": "0.1.0",
   "embedding_model": "all-MiniLM-L6-v2",
   "collection": "td_unified",
-  "collection_count": 6447,
+  "collection_count": 6549,
   "kb_root": "KB",
   "code_root": "MCP/server_core",
   "gt_operators": "KB/operators.json",
-  "gt_types": "New KB build/Resources/operator_ground_truth/operator_types.json",
+  "gt_types": "eval/ground_truth/operator_types.json",
   "config": {
     "k": 5,
     "ndcg_k": 10,
@@ -52,12 +52,12 @@
               1.0
             ],
             "ndcg_at_10": [
-              0.7228,
-              0.7228
+              0.7215,
+              0.7215
             ]
           },
           "mrr": 1.0,
-          "ndcg_at_10": 0.7228
+          "ndcg_at_10": 0.7215
         },
         "operator_lookup": {
           "n": 12,
@@ -68,16 +68,16 @@
               1.0
             ],
             "mrr": [
-              0.8264,
-              0.8264
+              0.7806,
+              0.7806
             ],
             "ndcg_at_10": [
-              0.1999,
-              0.1999
+              0.1923,
+              0.1923
             ]
           },
-          "mrr": 0.8264,
-          "ndcg_at_10": 0.1999
+          "mrr": 0.7806,
+          "ndcg_at_10": 0.1923
         },
         "palette_discovery": {
           "n": 12,
@@ -88,16 +88,16 @@
               1.0
             ],
             "mrr": [
-              0.8194,
-              0.8194
+              0.8125,
+              0.8125
             ],
             "ndcg_at_10": [
-              0.7023,
-              0.7023
+              0.7007,
+              0.7007
             ]
           },
-          "mrr": 0.8194,
-          "ndcg_at_10": 0.7023
+          "mrr": 0.8125,
+          "ndcg_at_10": 0.7007
         },
         "parameter": {
           "n": 12,
@@ -108,16 +108,16 @@
               1.0
             ],
             "mrr": [
-              0.9444,
-              0.9444
+              0.9583,
+              0.9583
             ],
             "ndcg_at_10": [
-              0.9414,
-              0.9414
+              0.9465,
+              0.9465
             ]
           },
-          "mrr": 0.9444,
-          "ndcg_at_10": 0.9414
+          "mrr": 0.9583,
+          "ndcg_at_10": 0.9465
         },
         "python": {
           "n": 12,
@@ -128,16 +128,16 @@
               0.9167
             ],
             "mrr": [
-              0.8869,
-              0.8869
+              0.8854,
+              0.8854
             ],
             "ndcg_at_10": [
-              0.727,
-              0.727
+              0.7048,
+              0.7048
             ]
           },
-          "mrr": 0.8869,
-          "ndcg_at_10": 0.727
+          "mrr": 0.8854,
+          "ndcg_at_10": 0.7048
         }
       },
       "aggregate": {
@@ -149,19 +149,19 @@
             0.9306
           ],
           "mrr": [
-            0.8399,
-            0.8399
+            0.8332,
+            0.8332
           ],
           "ndcg_at_10": [
-            0.6308,
-            0.6308
+            0.6262,
+            0.6262
           ]
         },
-        "mrr": 0.8399,
-        "ndcg_at_10": 0.6308
+        "mrr": 0.8332,
+        "ndcg_at_10": 0.6262
       },
       "name_integrity": {
-        "identity_bearing_chunks_checked": 389,
+        "identity_bearing_chunks_checked": 417,
         "unresolved_violations": 0,
         "unresolved_distinct": [],
         "unresolved_examples": [],
@@ -170,8 +170,8 @@
         "retokenized_examples": [],
         "_band": {
           "identity_bearing_chunks_checked": [
-            388,
-            389
+            417,
+            417
           ],
           "unresolved_violations": [
             0,
@@ -236,257 +236,21 @@
       "trial_aggregates": [
         {
           "recall_at_5": 0.9306,
-          "mrr": 0.8399,
-          "ndcg_at_10": 0.6308
+          "mrr": 0.8332,
+          "ndcg_at_10": 0.6262
         },
         {
           "recall_at_5": 0.9306,
-          "mrr": 0.8399,
-          "ndcg_at_10": 0.6308
+          "mrr": 0.8332,
+          "ndcg_at_10": 0.6262
         },
         {
           "recall_at_5": 0.9306,
-          "mrr": 0.8399,
-          "ndcg_at_10": 0.6308
+          "mrr": 0.8332,
+          "ndcg_at_10": 0.6262
         }
       ],
       "deterministic": true
-    },
-    "legacy": {
-      "repeats": 3,
-      "per_category": {
-        "build_instruction": {
-          "n": 12,
-          "recall_at_5": 0.5,
-          "_band": {
-            "recall_at_5": [
-              0.5,
-              0.5833
-            ],
-            "mrr": [
-              0.3396,
-              0.4229
-            ],
-            "ndcg_at_10": [
-              0.3075,
-              0.3586
-            ]
-          },
-          "mrr": 0.3396,
-          "ndcg_at_10": 0.3075
-        },
-        "howto": {
-          "n": 12,
-          "recall_at_5": 1.0,
-          "_band": {
-            "recall_at_5": [
-              1.0,
-              1.0
-            ],
-            "mrr": [
-              1.0,
-              1.0
-            ],
-            "ndcg_at_10": [
-              0.702,
-              0.702
-            ]
-          },
-          "mrr": 1.0,
-          "ndcg_at_10": 0.702
-        },
-        "operator_lookup": {
-          "n": 12,
-          "recall_at_5": 0.8333,
-          "_band": {
-            "recall_at_5": [
-              0.8333,
-              0.8333
-            ],
-            "mrr": [
-              0.8001,
-              0.8001
-            ],
-            "ndcg_at_10": [
-              0.2923,
-              0.3038
-            ]
-          },
-          "mrr": 0.8001,
-          "ndcg_at_10": 0.3038
-        },
-        "palette_discovery": {
-          "n": 12,
-          "recall_at_5": 0.9167,
-          "_band": {
-            "recall_at_5": [
-              0.9167,
-              0.9167
-            ],
-            "mrr": [
-              0.65,
-              0.65
-            ],
-            "ndcg_at_10": [
-              0.5692,
-              0.5692
-            ]
-          },
-          "mrr": 0.65,
-          "ndcg_at_10": 0.5692
-        },
-        "parameter": {
-          "n": 12,
-          "recall_at_5": 0.8333,
-          "_band": {
-            "recall_at_5": [
-              0.8333,
-              0.8333
-            ],
-            "mrr": [
-              0.5425,
-              0.5425
-            ],
-            "ndcg_at_10": [
-              0.5397,
-              0.5397
-            ]
-          },
-          "mrr": 0.5425,
-          "ndcg_at_10": 0.5397
-        },
-        "python": {
-          "n": 12,
-          "recall_at_5": 0.9167,
-          "_band": {
-            "recall_at_5": [
-              0.9167,
-              0.9167
-            ],
-            "mrr": [
-              0.7917,
-              0.7917
-            ],
-            "ndcg_at_10": [
-              0.6438,
-              0.6438
-            ]
-          },
-          "mrr": 0.7917,
-          "ndcg_at_10": 0.6438
-        }
-      },
-      "aggregate": {
-        "n": 72,
-        "recall_at_5": 0.8333,
-        "_band": {
-          "recall_at_5": [
-            0.8333,
-            0.8472
-          ],
-          "mrr": [
-            0.6873,
-            0.7012
-          ],
-          "ndcg_at_10": [
-            0.5091,
-            0.5195
-          ]
-        },
-        "mrr": 0.6873,
-        "ndcg_at_10": 0.511
-      },
-      "name_integrity": {
-        "identity_bearing_chunks_checked": 408,
-        "unresolved_violations": 0,
-        "unresolved_distinct": [],
-        "unresolved_examples": [],
-        "retokenized_name_surfaced": 0,
-        "retokenized_distinct": [],
-        "retokenized_examples": [],
-        "_band": {
-          "identity_bearing_chunks_checked": [
-            407,
-            408
-          ],
-          "unresolved_violations": [
-            0,
-            0
-          ],
-          "retokenized_name_surfaced": [
-            0,
-            0
-          ]
-        }
-      },
-      "negative": {
-        "n": 6,
-        "score_floor": 0.2,
-        "abstention_rate": 1.0,
-        "mean_top1_score": -0.3661,
-        "detail": [
-          {
-            "id": "ne-01",
-            "category": "negative",
-            "abstained": true,
-            "top1_score": -0.2588,
-            "floor": 0.2
-          },
-          {
-            "id": "ne-02",
-            "category": "negative",
-            "abstained": true,
-            "top1_score": -0.6036,
-            "floor": 0.2
-          },
-          {
-            "id": "ne-03",
-            "category": "negative",
-            "abstained": true,
-            "top1_score": -0.0577,
-            "floor": 0.2
-          },
-          {
-            "id": "ne-04",
-            "category": "negative",
-            "abstained": true,
-            "top1_score": -0.2425,
-            "floor": 0.2
-          },
-          {
-            "id": "ne-05",
-            "category": "negative",
-            "abstained": true,
-            "top1_score": -0.4584,
-            "floor": 0.2
-          },
-          {
-            "id": "ne-06",
-            "category": "negative",
-            "abstained": true,
-            "top1_score": -0.5756,
-            "floor": 0.2
-          }
-        ]
-      },
-      "trial_aggregates": [
-        {
-          "recall_at_5": 0.8333,
-          "mrr": 0.6873,
-          "ndcg_at_10": 0.5091
-        },
-        {
-          "recall_at_5": 0.8472,
-          "mrr": 0.7012,
-          "ndcg_at_10": 0.5195
-        },
-        {
-          "recall_at_5": 0.8333,
-          "mrr": 0.6873,
-          "ndcg_at_10": 0.511
-        }
-      ],
-      "deterministic": false
     }
   },
   "baseline": {
@@ -525,12 +289,12 @@
             1.0
           ],
           "ndcg_at_10": [
-            0.7228,
-            0.7228
+            0.7215,
+            0.7215
           ]
         },
         "mrr": 1.0,
-        "ndcg_at_10": 0.7228
+        "ndcg_at_10": 0.7215
       },
       "operator_lookup": {
         "n": 12,
@@ -541,16 +305,16 @@
             1.0
           ],
           "mrr": [
-            0.8264,
-            0.8264
+            0.7806,
+            0.7806
           ],
           "ndcg_at_10": [
-            0.1999,
-            0.1999
+            0.1923,
+            0.1923
           ]
         },
-        "mrr": 0.8264,
-        "ndcg_at_10": 0.1999
+        "mrr": 0.7806,
+        "ndcg_at_10": 0.1923
       },
       "palette_discovery": {
         "n": 12,
@@ -561,16 +325,16 @@
             1.0
           ],
           "mrr": [
-            0.8194,
-            0.8194
+            0.8125,
+            0.8125
           ],
           "ndcg_at_10": [
-            0.7023,
-            0.7023
+            0.7007,
+            0.7007
           ]
         },
-        "mrr": 0.8194,
-        "ndcg_at_10": 0.7023
+        "mrr": 0.8125,
+        "ndcg_at_10": 0.7007
       },
       "parameter": {
         "n": 12,
@@ -581,16 +345,16 @@
             1.0
           ],
           "mrr": [
-            0.9444,
-            0.9444
+            0.9583,
+            0.9583
           ],
           "ndcg_at_10": [
-            0.9414,
-            0.9414
+            0.9465,
+            0.9465
           ]
         },
-        "mrr": 0.9444,
-        "ndcg_at_10": 0.9414
+        "mrr": 0.9583,
+        "ndcg_at_10": 0.9465
       },
       "python": {
         "n": 12,
@@ -601,16 +365,16 @@
             0.9167
           ],
           "mrr": [
-            0.8869,
-            0.8869
+            0.8854,
+            0.8854
           ],
           "ndcg_at_10": [
-            0.727,
-            0.727
+            0.7048,
+            0.7048
           ]
         },
-        "mrr": 0.8869,
-        "ndcg_at_10": 0.727
+        "mrr": 0.8854,
+        "ndcg_at_10": 0.7048
       }
     },
     "aggregate": {
@@ -622,19 +386,19 @@
           0.9306
         ],
         "mrr": [
-          0.8399,
-          0.8399
+          0.8332,
+          0.8332
         ],
         "ndcg_at_10": [
-          0.6308,
-          0.6308
+          0.6262,
+          0.6262
         ]
       },
-      "mrr": 0.8399,
-      "ndcg_at_10": 0.6308
+      "mrr": 0.8332,
+      "ndcg_at_10": 0.6262
     },
     "name_integrity": {
-      "identity_bearing_chunks_checked": 389,
+      "identity_bearing_chunks_checked": 417,
       "unresolved_violations": 0,
       "unresolved_distinct": [],
       "unresolved_examples": [],
@@ -643,8 +407,8 @@
       "retokenized_examples": [],
       "_band": {
         "identity_bearing_chunks_checked": [
-          388,
-          389
+          417,
+          417
         ],
         "unresolved_violations": [
           0,
@@ -709,21 +473,26 @@
     "trial_aggregates": [
       {
         "recall_at_5": 0.9306,
-        "mrr": 0.8399,
-        "ndcg_at_10": 0.6308
+        "mrr": 0.8332,
+        "ndcg_at_10": 0.6262
       },
       {
         "recall_at_5": 0.9306,
-        "mrr": 0.8399,
-        "ndcg_at_10": 0.6308
+        "mrr": 0.8332,
+        "ndcg_at_10": 0.6262
       },
       {
         "recall_at_5": 0.9306,
-        "mrr": 0.8399,
-        "ndcg_at_10": 0.6308
+        "mrr": 0.8332,
+        "ndcg_at_10": 0.6262
       }
     ],
     "deterministic": true
   },
-  "notes": "Baseline = the shipped enhanced path (use_legacy=False), the gate later phases must beat. Today enhanced==legacy ranking (same dense MiniLM TDDocSearch); they diverge once Phase 2 edits _enhanced_search. recall@k is hit-rate (success@k). Name-integrity ground truth is operators.json + operator_ground_truth/operator_types.json."
+  "notes": "Baseline = the shipped enhanced path (use_legacy=False), the gate later phases must beat. Today enhanced==legacy ranking (same dense MiniLM TDDocSearch); they diverge once Phase 2 edits _enhanced_search. recall@k is hit-rate (success@k). Name-integrity ground truth is operators.json + operator_ground_truth/operator_types.json.",
+  "identity": {
+    "kb_manifest_version": "0.2.2",
+    "kb_sha": "8e60f8333042437ffcbb568daa3c58b7c381d8c3921f7d95b9968c43107b23de",
+    "kb_root": "KB"
+  }
 }

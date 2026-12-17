@@ -1,44 +1,44 @@
 {
   "seed": 0,
-  "total_items": 1107,
+  "total_items": 1114,
   "max_total": 1800,
   "operators_total_by_family": {
-    "CHOP": 175,
-    "TOP": 153,
+    "CHOP": 173,
+    "TOP": 150,
     "SOP": 113,
-    "DAT": 74,
+    "DAT": 75,
     "COMP": 42,
     "MAT": 13,
-    "POP": 100
+    "POP": 103
   },
   "operators_covered_by_family": {
-    "CHOP": 166,
-    "TOP": 146,
+    "CHOP": 165,
+    "TOP": 144,
     "SOP": 109,
-    "DAT": 68,
-    "COMP": 40,
+    "DAT": 69,
+    "COMP": 41,
     "MAT": 13,
-    "POP": 99
+    "POP": 102
   },
   "operator_lookup_emit_by_family": {
-    "CHOP": 131,
+    "CHOP": 135,
     "TOP": 102,
     "SOP": 95,
-    "DAT": 59,
-    "COMP": 15,
+    "DAT": 60,
+    "COMP": 16,
     "MAT": 9,
-    "POP": 73
+    "POP": 77
   },
   "coverage_pct_by_family": {
-    "CHOP": 94.9,
-    "TOP": 95.4,
+    "CHOP": 95.4,
+    "TOP": 96.0,
     "SOP": 96.5,
-    "DAT": 91.9,
-    "COMP": 95.2,
+    "DAT": 92.0,
+    "COMP": 97.6,
     "MAT": 100.0,
     "POP": 99.0
   },
-  "worst_family_coverage_pct": 91.9,
+  "worst_family_coverage_pct": 92.0,
   "param_kind_by_family": {
     "CHOP": {
       "scalar": 10,
@@ -102,7 +102,7 @@
     "tuplet"
   ],
   "chunk_type_counts": {
-    "operator_overview": 487,
+    "operator_overview": 494,
     "parameter_group": 310,
     "block_overview": 60,
     "class_method": 130,
@@ -110,7 +110,7 @@
     "concept": 80
   },
   "category_counts": {
-    "operator_lookup": 487,
+    "operator_lookup": 494,
     "parameter": 310,
     "palette_discovery": 60,
     "python": 130,
@@ -143,8 +143,8 @@
   "answer_leaks": 0,
   "kb_matchable": {
     "operator_lookup": [
-      487,
-      487
+      494,
+      494
     ],
     "parameter": [
       310,
@@ -485,12 +485,6 @@
       "family": "COMP",
       "reason": "name_leak_in_summary",
       "covered_via": "parameter"
-    },
-    {
-      "operator": "Build a List COMP",
-      "family": "COMP",
-      "reason": "name_leak_in_summary",
-      "covered_via": null
     },
     {
       "operator": "Button COMP",
@@ -1289,7 +1283,6 @@
     "Audio Web Render CHOP",
     "Band EQ CHOP",
     "Base COMP",
-    "Build a List COMP",
     "EtherDream CHOP",
     "Font SOP",
     "GLSL Create POP",

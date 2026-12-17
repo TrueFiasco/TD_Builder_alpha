@@ -41,8 +41,8 @@ at **099.2025.33070** on 2026-12-16 (new: glTF In COMP, glTF Out COMP, Script PO
 | number | what it actually is |
 |---|---|
 | **650** | **TouchDesigner's creatable operator count** — CHOP 165 · TOP 146 · SOP 112 · DAT 71 · COMP 42 · MAT 13 · POP 101. Quote this for "how many operators does TD have". Also the size of `operator_types.json`. |
-| **663** | entries in `KB/operators.json` — *not* a TD count. 23 fossils, 10 missing, so `663 − 23 + 10 = 650`. |
-| **640** | **KB coverage** of the census (663 − 23). Quote this for "how much does the KB cover". |
+| **669** | entries in `KB/operators.json` — *not* a TD count. 19 fossils, none missing, so `669 − 19 + 0 = 650`. |
+| **650** | **KB coverage** of the census (669 − 19). Quote this for "how much does the KB cover". Equal to the first number since the rebuild of 2026-12-17; it stops being equal as soon as TouchDesigner adds an operator. |
 
 `scripts/census_guard.py` asserts all three mechanically, and
 `scripts/docs_lint.py` checks that the docs quoting them still agree.
@@ -118,25 +118,23 @@ change, and a human decides what the new truth is: `FAMILY_PINS`, `EXPECTED_BUIL
 `expected_*` in `scripts/docs_lint_rules.json` and the compound claims in the five
 instruction surfaces. `py -3.11 scripts/census_guard.py` lists exactly what moved.
 
-## Still outstanding — W7c's worklist
+## Where the KB and the census differ
 
-These are KB **content** changes; they need a re-embed and are not this file's job.
+The rebuild of 2026-12-17 added the ten missing operators and removed four entries
+with no use left (`wrnchAI CHOP`, `Build a List COMP`, `Impulse Force COMP`,
+`Line Thick POP`).
 
-**23 fossils in the KB** (retired or renamed away): `Band EQ CHOP`,
-`Parametric EQ CHOP` (→ `audiobandeqCHOP`/`audioparaeqCHOP`), `FreeD CHOP`,
-`Stype CHOP` (→ `freedinCHOP`/`stypeinCHOP`), `EtherDream CHOP`,
-`Helios DAC CHOP`, `RealSense CHOP`, `Scan CHOP`, `wrnchAI CHOP`,
-`Build a List COMP`, `Impulse Force COMP`, `Indices DAT`, `UDT In DAT`,
-`UDT Out DAT`, `Web DAT`, `Force POP`, `GLSL Create POP`, `Line Thick POP`,
-`Font SOP`, `CUDA TOP`, `Layer TOP`, `SVG TOP`, `Simple Render TOP`.
+**19 fossils stay in the KB on purpose** (retired or renamed away). Each is marked
+deprecated or points to its successor, so a search for the old name explains itself:
+`Band EQ CHOP`, `Parametric EQ CHOP`, `FreeD CHOP`, `Stype CHOP`, `EtherDream CHOP`,
+`Helios DAC CHOP`, `RealSense CHOP`, `Scan CHOP`, `Indices DAT`, `UDT In DAT`,
+`UDT Out DAT`, `Web DAT`, `Force POP`, `GLSL Create POP`, `Font SOP`, `CUDA TOP`,
+`Layer TOP`, `SVG TOP`, `Simple Render TOP`.
 
-**10 real ops the KB is missing:** `freedinCHOP`, `stypeinCHOP`, `tcpipDAT`,
-`alembicoutPOP`, `textPOP`, `tracePOP`, `triangulatePOP`, and, new in 2025.33070,
-`gltfinCOMP`, `gltfoutCOMP`, `scriptPOP`.
+**No real operator is missing.**
 
-The approved fix for both lists is tracked data that the next KB build applies:
-`kb_build/corrections_data/` (see `kb_build/corrections.py`). Until that rebuild
-the shipped KB still holds 663 entries.
+The data behind it is tracked and applied by every KB build:
+`kb_build/corrections_data/` (see `kb_build/corrections.py`).
 
 Both lists are pinned as allowlists in `scripts/census_guard.py`, with anti-rot
 checks: an entry that stops being a hole (or a fossil) is itself a finding, so
@@ -145,9 +143,8 @@ the lists cannot silently accumulate dead names.
 ## Provenance and licensing
 
 - **TD build pin:** `099.2025.33070`, recorded **inside** `td_census.json` (not
-  only in this prose) so tests can assert it. Note `KB/manifest.json` still pins
-  the KB's own capture at `0.99.2025.32460` — the KB is 360 builds older, which
-  is why a few "fossils" are really cross-version renames.
+  only in this prose) so tests can assert it. `KB/manifest.json`
+  names the same build since the rebuild of 2026-12-17.
 - **Licensing note:** committed with owner sign-off (2026-07-04, extended to the
   census 2026-07-18). The content (operator display names, class names, and the
   inheritance chain) is a strict subset of the information already published in

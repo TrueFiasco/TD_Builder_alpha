@@ -33,6 +33,8 @@ import corrections
 import opsnippets
 import td_stubs
 
+REPO = Path(__file__).resolve().parents[1]      # this checkout (C.MAIN is the main tree)
+
 # (module, label) in plan build order. Missing modules are skipped (so the index
 # can grow one section at a time). §6.1 + §6.2 share ingest_operators.
 SECTION_ORDER = [
@@ -150,17 +152,33 @@ def stage_graph(idn, out_dir: Path) -> dict:
                            f"the shipped gpickle is NOT a substitute") from e
 
 
+def _lock_path(p: Path) -> str:
+    """An input's path as the lock names it. The lock ships in the public KB
+    download, so it never carries this machine's folders: corpus files are named
+    from the corpus, repo files from the repo (this checkout or the main tree),
+    anything else from 'TouchDesigner/' on when it is a file of the installed
+    program, and by its bare file name otherwise."""
+    p = Path(p)
+    for root in (C.RES, REPO, C.MAIN):
+        if root in p.parents:
+            return p.relative_to(root).as_posix()
+    for i, part in enumerate(p.parts):
+        if part.lower().startswith("touchdesigner"):
+            return "/".join(("TouchDesigner",) + p.parts[i + 1:])
+    return p.name
+
+
 def write_sources_lock(inputs: list[Path], out_dir: Path, td_build: str):
     recs = []
     for p in sorted(set(inputs), key=lambda x: str(x)):
         if p.exists() and p.is_file():
-            recs.append({"path": str(p.relative_to(C.RES)) if C.RES in p.parents else str(p),
+            recs.append({"path": _lock_path(p),
                          "sha256": _sha256(p), "size": p.stat().st_size})
         else:
-            recs.append({"path": str(p), "missing": True})
+            recs.append({"path": _lock_path(p), "missing": True})
     lock = {
         "td_build": td_build,
-        "corpus_root": str(C.RES),
+        "corpus_root": _lock_path(C.RES),
         "embedding_model": C.MODEL_ID,
         "generated": datetime.now(timezone.utc).isoformat(),
         "inputs": recs,

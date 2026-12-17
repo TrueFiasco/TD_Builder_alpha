@@ -22,9 +22,9 @@ REQUIRES THE KB, in two ways that must BOTH be respected:
 THE THREE NUMBERS, never to be conflated (owner ruling), all asserted here
 against the artifacts rather than quoted:
     650 = operators in TouchDesigner   (the census, build 2025.33070)
-    640 = KB coverage                  (663 entries minus 23 fossils)
-    663 = KB entries
-Live-verified: 663 - 23 + 10 = 650.
+    650 = KB coverage                  (669 entries minus 19 fossils)
+    669 = KB entries
+669 - 19 + 0 = 650.
 """
 from __future__ import annotations
 
@@ -68,24 +68,24 @@ def test_reconciliation_is_clean():
     assert G.check_kb_reconciliation(CENSUS, _kb_operators(), GT) == []
 
 
-def test_the_gap_is_exactly_the_ten_known_holes():
+def test_the_gap_is_exactly_the_known_holes():
     census_types = {t for names in CENSUS["operators"].values() for t in names}
     resolved, _ = G.resolve_kb_to_census(_kb_operators(), GT)
     assert census_types - resolved == set(G.KNOWN_HOLES)
 
 
-def test_kb_entries_absent_from_the_census_are_exactly_the_23_fossils():
+def test_kb_entries_absent_from_the_census_are_exactly_the_19_fossils():
     _, unresolved = G.resolve_kb_to_census(_kb_operators(), GT)
     assert set(unresolved) == set(G.KNOWN_FOSSILS)
 
 
 def test_the_owner_arithmetic_closes():
-    """663 KB entries - 23 fossils + 10 holes = 650 census, derived rather than
+    """669 KB entries - 19 fossils + 0 holes = 650 census, derived rather than
     asserted -- this is the ruling reproduced from the artifacts."""
     resolved, unresolved = G.resolve_kb_to_census(_kb_operators(), GT)
-    assert len(_kb_operators()) == 663
-    assert len(unresolved) == 23
-    assert len(G.KNOWN_HOLES) == 10
+    assert len(_kb_operators()) == 669
+    assert len(unresolved) == 19
+    assert len(G.KNOWN_HOLES) == 0
     assert len(_kb_operators()) - len(unresolved) + len(G.KNOWN_HOLES) == 650
     assert CENSUS["total_operators"] == 650
 
@@ -106,28 +106,28 @@ def test_counts_are_clean():
     assert G.check_counts(CENSUS, _kb_operators(), GT) == []
 
 
-def test_kb_coverage_is_640():
+def test_kb_coverage_is_the_whole_census():
     census_types = {t for names in CENSUS["operators"].values() for t in names}
     resolved, _ = G.resolve_kb_to_census(_kb_operators(), GT)
-    assert len(census_types & resolved) == 640
+    assert len(census_types & resolved) == 650
 
 
 def test_len_kb_operators_is_the_only_honest_entry_count():
-    """STANDING TRAP PIN. `len(OperatorRegistry().operators)` is 735, not 663 --
+    """STANDING TRAP PIN. `len(OperatorRegistry().operators)` is larger than 669 --
     the registry additionally keys every operator under its build_token alias
     (operator_registry.py:129-139). A count-truth check written against the
     registry would pin a fiction and pass while lying.
 
     This test exists so that "simplifying" the loader to use the registry turns
-    something red instead of silently changing what 663 means.
+    something red instead of silently changing what 669 means.
     """
     from engine.core.operator_registry import OperatorRegistry
 
     reg = OperatorRegistry()
-    assert len(_kb_operators()) == 663
+    assert len(_kb_operators()) == 669
     assert len(reg.operators) > len(_kb_operators()), (
         "the registry is expected to be alias-inflated; if this fails the alias "
-        "keying changed and the 663 number must be re-derived deliberately")
+        "keying changed and the 669 number must be re-derived deliberately")
     assert reg.get_statistics()["total_operators"] == len(reg.operators)
 
 
@@ -160,12 +160,9 @@ def test_an_operator_filed_under_the_wrong_family_is_caught():
 def test_a_stale_hole_allowlist_is_caught():
     """Anti-rot. An allowlisted hole that is no longer a hole must be removed, or
     the allowlist accumulates dead entries and the check quietly loses teeth."""
-    c = copy.deepcopy(CENSUS)
-    c["operators"]["POP"].remove("textPOP")
-    c["by_family"]["POP"] -= 1
-    c["total_operators"] -= 1
-    findings = G.check_kb_reconciliation(c, _kb_operators(), GT)
-    assert any("textPOP" in f and "no longer one" in f for f in findings)
+    findings = G.check_kb_reconciliation(CENSUS, _kb_operators(), GT,
+                                         known_holes=G.KNOWN_HOLES | {"noiseTOP"})
+    assert any("noiseTOP" in f and "no longer one" in f for f in findings)
 
 
 def test_a_wrong_count_is_caught():

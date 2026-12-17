@@ -22,10 +22,10 @@ Five checks, against the committed census snapshot:
 
 THE THREE NUMBERS, which must never be conflated (owner ruling):
     650 = operators in TouchDesigner   (this census, build 2025.33070)
-    640 = KB coverage                  (663 entries minus 23 fossils)
-    663 = KB entries                   -- and ONLY where it literally means that
-Live-verified: 663 - 23 + 10 = 650. The next KB rebuild applies the approved
-corrections (kb_build/corrections.py) and moves these pins.
+    650 = KB coverage                  (669 entries minus 19 fossils)
+    669 = KB entries                   -- and ONLY where it literally means that
+669 - 19 + 0 = 650: since the rebuild of 2026-12-17 every creatable operator has an
+entry. Two of the numbers are equal today; they still mean different things.
 
 Checkers are pure functions returning a list of finding strings, so the negative
 tests can doctor a snapshot in memory and assert the exact finding. `--self-test`
@@ -56,8 +56,8 @@ KB_OPERATORS_PATH = REPO / "KB" / "operators.json"
 EXPECTED_SCHEMA = "td_census/1"
 EXPECTED_BUILD = "099.2025.33070"
 EXPECTED_TOTAL = 650
-EXPECTED_KB_ENTRIES = 663
-EXPECTED_KB_COVERAGE = 640
+EXPECTED_KB_ENTRIES = 669
+EXPECTED_KB_COVERAGE = 650
 
 # Owner ruling, live-verified 2026-07-17 and re-verified 2026-07-18 at 32820;
 # re-captured at 2025.33070 on 2026-12-16 (+glTF In/Out COMP, +Script POP).
@@ -66,26 +66,23 @@ FAMILY_PINS: dict[str, int] = {
     "COMP": 42, "MAT": 13, "POP": 101,
 }
 
-# Real operators the KB has no entry for at all. Sourced from
-# eval/ground_truth/README.md and re-derived live. W7c adds them; until then they
-# are a KNOWN, bounded gap rather than an unbounded one.
-KNOWN_HOLES: frozenset[str] = frozenset({
-    "freedinCHOP", "stypeinCHOP", "tcpipDAT", "alembicoutPOP",
-    "textPOP", "tracePOP", "triangulatePOP",
-    "gltfinCOMP", "gltfoutCOMP", "scriptPOP",     # new in 2025.33070
-})
+# Real operators the KB has no entry for at all. None since the rebuild of
+# 2026-12-17, which added the last ten. A new TouchDesigner build may bring new
+# ones: name them here until a rebuild adds them, so the gap stays bounded.
+KNOWN_HOLES: frozenset[str] = frozenset()
 
 # KB entries that are not creatable in the pinned build -- deprecated classes and
 # pre-rename fossils. Keyed (family, name) because that is how the KB identifies
-# them; they have no OPType, which is the point. W7c retires them.
+# them; they have no OPType, which is the point. Kept on purpose, each marked
+# deprecated or pointing to its successor, so a search for the old name explains
+# itself (owner ruling, 2026-12-16).
 KNOWN_FOSSILS: frozenset[tuple[str, str]] = frozenset({
     ("CHOP", "Band EQ CHOP"), ("CHOP", "EtherDream CHOP"), ("CHOP", "FreeD CHOP"),
     ("CHOP", "Helios DAC CHOP"), ("CHOP", "Parametric EQ CHOP"),
     ("CHOP", "RealSense CHOP"), ("CHOP", "Scan CHOP"), ("CHOP", "Stype CHOP"),
-    ("CHOP", "wrnchAI CHOP"), ("COMP", "Build a List COMP"),
-    ("COMP", "Impulse Force COMP"), ("DAT", "Indices DAT"), ("DAT", "UDT In DAT"),
+    ("DAT", "Indices DAT"), ("DAT", "UDT In DAT"),
     ("DAT", "UDT Out DAT"), ("DAT", "Web DAT"), ("POP", "Force POP"),
-    ("POP", "GLSL Create POP"), ("POP", "Line Thick POP"), ("SOP", "Font SOP"),
+    ("POP", "GLSL Create POP"), ("SOP", "Font SOP"),
     ("TOP", "CUDA TOP"), ("TOP", "Layer TOP"), ("TOP", "SVG TOP"),
     ("TOP", "Simple Render TOP"),
 })
@@ -267,13 +264,13 @@ def check_counts(census: dict, kb_operators: list[dict], gt: dict) -> list[str]:
                    f"{EXPECTED_TOTAL} (the '650 operators in TD' number)")
     if len(kb_operators) != EXPECTED_KB_ENTRIES:
         out.append(f"counts: KB has {len(kb_operators)} entries != "
-                   f"{EXPECTED_KB_ENTRIES} (the '663 KB entries' number)")
+                   f"{EXPECTED_KB_ENTRIES} (the 'KB entries' number)")
     resolved, _ = resolve_kb_to_census(kb_operators, gt)
     census_types = {t for names in (census.get("operators") or {}).values() for t in names}
     coverage = len(census_types & resolved)
     if coverage != EXPECTED_KB_COVERAGE:
         out.append(f"counts: KB covers {coverage} of the census != "
-                   f"{EXPECTED_KB_COVERAGE} (the '640 KB coverage' number)")
+                   f"{EXPECTED_KB_COVERAGE} (the 'KB coverage' number)")
     gt_total = sum(len(v) for v in (gt.get("operators") or {}).values())
     if gt_total != EXPECTED_TOTAL:
         out.append(f"counts: ground truth holds {gt_total} entries != "
@@ -284,8 +281,9 @@ def check_counts(census: dict, kb_operators: list[dict], gt: dict) -> list[str]:
 # ---------------------------------------------------------------------------
 # Self-test: the red-green demonstration
 # ---------------------------------------------------------------------------
-def _mutations(census: dict, gt: dict) -> list[tuple[str, Callable, str]]:
-    """(label, doctor_fn, substring the resulting finding must contain)."""
+def _mutations(census: dict, gt: dict) -> list[tuple[str, Callable, str, frozenset]]:
+    """(label, doctor_fn, substring the resulting finding must contain, the hole
+    allowlist to check with)."""
     def wrong_build(c, g):
         c["td_build"] = "099.2025.32460"
 
@@ -307,24 +305,26 @@ def _mutations(census: dict, gt: dict) -> list[tuple[str, Callable, str]]:
         g["operators"]["POP"].append({"name": "Source_POP", "td_create": "sourcePOP"})
 
     def stale_allowlist(c, g):
-        c["operators"]["POP"].remove("textPOP")   # textPOP stops being a hole
-        c["by_family"]["POP"] -= 1
-        c["total_operators"] -= 1
+        pass                                  # the allowlist is what is doctored
+
+    # An operator the KB does have, so the row works with an empty KNOWN_HOLES too.
+    stale = KNOWN_HOLES | {"noiseTOP"}
 
     return [
-        ("td_build changed to the older 32460", wrong_build, "td_build mismatch"),
-        ("a CHOP dropped, by_family left stale", desync_by_family, "by_family says"),
-        ("a CHOP dropped consistently (pin broken)", break_family_pin, "family pin: CHOP"),
-        ("bogusCHOP injected into the census", unlisted_hole, "not an allowlisted hole"),
-        ("phantom Source_POP injected into the GT", phantom_in_gt, "not in the census"),
-        ("textPOP removed (allowlist goes stale)", stale_allowlist, "no longer one"),
+        ("td_build changed to the older 32460", wrong_build, "td_build mismatch", KNOWN_HOLES),
+        ("a CHOP dropped, by_family left stale", desync_by_family, "by_family says", KNOWN_HOLES),
+        ("a CHOP dropped consistently (pin broken)", break_family_pin, "family pin: CHOP", KNOWN_HOLES),
+        ("bogusCHOP injected into the census", unlisted_hole, "not an allowlisted hole", KNOWN_HOLES),
+        ("phantom Source_POP injected into the GT", phantom_in_gt, "not in the census", KNOWN_HOLES),
+        ("noiseTOP allowlisted as a hole (allowlist goes stale)", stale_allowlist, "no longer one", stale),
     ]
 
 
-def run_all(census: dict, kb_operators: list[dict], gt: dict) -> list[str]:
+def run_all(census: dict, kb_operators: list[dict], gt: dict,
+            known_holes: frozenset = KNOWN_HOLES) -> list[str]:
     return (check_snapshot(census)
             + check_family_pins(census)
-            + check_kb_reconciliation(census, kb_operators, gt)
+            + check_kb_reconciliation(census, kb_operators, gt, known_holes)
             + check_gt_subset(census, gt)
             + check_counts(census, kb_operators, gt))
 
@@ -341,10 +341,10 @@ def self_test(census: dict, kb_operators: list[dict], gt: dict) -> int:
         return 2
 
     failures = 0
-    for label, doctor, expect in _mutations(census, gt):
+    for label, doctor, expect, holes in _mutations(census, gt):
         c2, g2 = copy.deepcopy(census), copy.deepcopy(gt)
         doctor(c2, g2)
-        found = run_all(c2, kb_operators, g2)
+        found = run_all(c2, kb_operators, g2, holes)
         hit = [f for f in found if expect in f]
         status = "red " if hit else "MISS"
         print(f"  [{status}] {label}")

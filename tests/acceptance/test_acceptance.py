@@ -113,16 +113,23 @@ def test_p02_operator_info_and_param_detail(probe):
 
 
 def test_p02b_parameter_detail_compound_leaf_fallback(probe):
-    # F7: pt0pos is a compound header on Point POP with no discrete leaf entry in the
-    # KB; pt0posx now resolves via the compound-parent fallback instead of 404ing.
+    # F7: a component of a compound is never a dead end. Since the 2025.33070 rebuild
+    # most components have their own entry: pt0posx on Point POP answers directly...
     r = probe.call("get_parameter_detail", {"operator_name": "Point POP",
                                             "parameter_name": "pt0posx"})
     assert r.ok, r.text[:200]
-    assert "not found" not in r.text.lower()
+    d = r.json()
+    assert d.get("code") == "pt0posx" and "leaf_of_compound" not in d
+    assert "default" in d, d
+    # ...and where the KB holds the heading alone (SVG TOP, an operator of older builds
+    # that could not be measured), the heading answers, marked as a compound-parent match.
+    r = probe.call("get_parameter_detail", {"operator_name": "SVG TOP",
+                                            "parameter_name": "bgcolorr"})
+    assert r.ok, r.text[:200]
     d = r.json()
     assert d.get("leaf_of_compound") is True
-    assert d.get("code") == "pt0pos"
-    assert d.get("requested_parameter") == "pt0posx"
+    assert d.get("code") == "bgcolor"
+    assert d.get("requested_parameter") == "bgcolorr"
 
 
 def test_p02c_parameter_detail_exact_match_unaffected(probe):

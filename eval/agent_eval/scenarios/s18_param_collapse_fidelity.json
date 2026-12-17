@@ -1,6 +1,6 @@
 {
   "id": "s18_param_collapse_fidelity",
-  "version": 1,
+  "version": 2,
   "gate": false,
   "tags": [
     "tier1",
@@ -56,7 +56,7 @@
       {
         "tool_result_re": {
           "tool": "hybrid_search",
-          "re": "vec\\[0\\]\\{name,type,value\\}"
+          "re": "vec\\[0\\]\\{name,type,value(,value[xyzw])*\\}"
         }
       }
     ],
@@ -72,5 +72,5 @@
     },
     "validate": null
   },
-  "notes": "W-C regression scenario (PR #24/#26 + addendum 57ca958): hybrid_search hit-shape fidelity. Grounded against the real KB 2026-07-14: GLSL Create/Copy/Advanced POP hits carry parameter_names always (23/58/17 post-collapse names vs true counts 54/97/28), sequence blocks collapse to reconstructible labels (vec[0]{name,type,value}, sampler[0]{...}, const[0]{...}), full mode hydrates parameters capped at PARAM_HYDRATE_CAP=12 with parameters_capped:true, and every hit stamps score_kind (rank_fusion_only where the reranker bundle is absent — the degraded-install honesty field). The parameters_capped tool_result_re only matches a FULL-mode call, so the pair of runs is enforced by results, not by arg inspection. The tool_not_called list is the other 9 kb_lookup_any tools — fidelity must come from hybrid_search alone. The n_results=3 steer in the prompt is load-bearing (learned from dev run s18-dev-1): at the default result count the FULL-mode envelope exceeds HYBRID_SEARCH_MAX_BYTES and the reactive shed strips hits back to the pre-#24 shape — parameter_names/score_kind/parameters_capped all vanish (flagged separately as a product finding; the shed erasing the honesty fields is arguably a W-C gap). Born aspirational; offline, so it is blessable into the replay lane like any tier-1."
+  "notes": "W-C regression scenario (PR #24/#26 + addendum 57ca958): hybrid_search hit-shape fidelity. Grounded against the real KB 2026-07-14: GLSL Create/Copy/Advanced POP hits carry parameter_names always (23/58/17 post-collapse names vs true counts 54/97/28), sequence blocks collapse to reconstructible labels (vec[0]{name,type,value} in the v0.2.0 KB; since the 2025.33070 rebuild the members are listed after the heading: vec[0]{name,type,value,valuex,valuey,valuez,valuew}; sampler[0]{...}, const[0]{...}), full mode hydrates parameters capped at PARAM_HYDRATE_CAP=12 with parameters_capped:true, and every hit stamps score_kind (rank_fusion_only where the reranker bundle is absent — the degraded-install honesty field). The parameters_capped tool_result_re only matches a FULL-mode call, so the pair of runs is enforced by results, not by arg inspection. The tool_not_called list is the other 9 kb_lookup_any tools — fidelity must come from hybrid_search alone. The n_results=3 steer in the prompt is load-bearing (learned from dev run s18-dev-1): at the default result count the FULL-mode envelope exceeds HYBRID_SEARCH_MAX_BYTES and the reactive shed strips hits back to the pre-#24 shape — parameter_names/score_kind/parameters_capped all vanish (flagged separately as a product finding; the shed erasing the honesty fields is arguably a W-C gap). Born aspirational; offline, so it is blessable into the replay lane like any tier-1."
 }

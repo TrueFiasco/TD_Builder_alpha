@@ -573,3 +573,24 @@ def test_an_interrupted_swap_puts_everything_back(fetch, monkeypatch, tmp_path, 
     with pytest.raises(expected):
         fetch.main()
     assert _state(fetch.KB_DIR) == before and not _aside(fetch)
+
+
+def test_a_broken_store_stays_put_when_the_swap_fails(fetch, monkeypatch, tmp_path):
+    """"Nothing was changed" has to be true for a KB whose store is unusable too."""
+    _release(fetch, monkeypatch, tmp_path)
+    _install_kb(fetch)
+    (fetch.KB_DIR / "vector_db" / "chroma.sqlite3").write_bytes(b"not a database")
+    before, rename = _state(fetch.KB_DIR), Path.rename
+
+    def failing(self, target):
+        if self == fetch.KB_DIR / "operators.json":
+            raise PermissionError("in use")
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", failing)
+    with pytest.raises(SystemExit, match="Nothing was changed"):
+        fetch.main()
+    assert _state(fetch.KB_DIR) == before
+    monkeypatch.setattr(Path, "rename", rename)
+    assert fetch.main() == 0
+    _assert_new_kb(fetch)

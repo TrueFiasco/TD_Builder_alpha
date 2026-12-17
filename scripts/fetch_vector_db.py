@@ -391,7 +391,8 @@ def main(argv: list[str] | None = None) -> int:
     staging = KB_DIR / ".incoming"        # inside KB/: a rename must not cross drives
     try:
         _unpack(zip_path, staging, m)
-        _retire_unhealthy_vector_db()
+        if not (staging / "vector_db").exists():   # else the swap moves the old one aside
+            _retire_unhealthy_vector_db()
         _swap_in(staging)
     finally:
         shutil.rmtree(staging, ignore_errors=True)

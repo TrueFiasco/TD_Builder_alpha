@@ -603,6 +603,15 @@ def _why_no_usage(ref: dict, summary: dict, parameter_name: Optional[str]) -> No
             f"from the default). get_parameter_detail('{name}', '{parameter_name}') "
             f"gives its default, range and menu tokens.")
         return
+    current = _current_param_code(wiki, parameter_name)
+    if current:
+        summary["_resolution"] = "renamed-parameter"
+        summary["message"] = (
+            f"'{parameter_name}' on {name} is now called '{current}'. None of its {n} use(s) "
+            f"in the example networks sets it under either name. "
+            f"get_parameter_detail('{name}', '{current}') gives its default, range and menu "
+            f"tokens.")
+        return
     nearest = _nearest_param_codes(wiki, parameter_name)
     summary["_resolution"] = "unknown-parameter"
     summary["nearest"] = nearest
@@ -613,12 +622,37 @@ def _why_no_usage(ref: dict, summary: dict, parameter_name: Optional[str]) -> No
            f"get_operator_info('{name}') lists them."))
 
 
+def _usage_by_any_name(ref: dict, parameter_name: Optional[str]) -> dict:
+    """parameter_usage_summary, knowing the parameters TouchDesigner renamed: an older
+    example sets `maxrows` on a Layout TOP where the parameter is now `numrows`. Asked
+    for one name, the other is looked up too; an old name listed says what it is now."""
+    s = knowledge_graph.parameter_usage_summary(ref, parameter_name)
+    info = knowledge_graph.get_operator_info(ref["name"]) or {}
+    wiki = info.get("wiki_parameters") or {}
+    if parameter_name and not s["parameters"]:
+        current = _current_param_code(wiki, parameter_name)
+        detail = _find_param_code(wiki, parameter_name) or {}
+        for other in [current] if current else detail.get("former_names") or []:
+            t = knowledge_graph.parameter_usage_summary(ref, other)
+            if t["parameters"]:
+                s = t
+                s["message"] = (f"'{parameter_name}' is now called '{current}'." if current else
+                                f"The examples set '{parameter_name}' under its old name "
+                                f"'{other}'.")
+                break
+    for p in s["parameters"]:
+        now = _current_param_code(wiki, p["name"])
+        if now:
+            p["now_called"] = now
+    return s
+
+
 def _parameter_usage_short(refs, query: str, parameter_name: Optional[str]) -> dict:
     """find_parameter_usage's default answer: per operator, which
     parameters the examples set, how often, the common values and example ids."""
     summaries = []
     for ref in refs:
-        s = knowledge_graph.parameter_usage_summary(ref, parameter_name)
+        s = _usage_by_any_name(ref, parameter_name)
         if not s["parameters"]:
             _why_no_usage(ref, s, parameter_name)
         summaries.append(s)
@@ -1395,6 +1429,7 @@ def _find_param_code(wiki_params, code: str):
                 **{k: p[k] for k in ("min", "max") if p.get(k) is not None},
                 # Set these, not the group's own name.
                 **({"members": p["tuple_components"]} if _is_group(p) else {}),
+                **({"former_names": p["former_names"]} if p.get("former_names") else {}),
             }
         return {"code": found_code, "value": str(p)}
 
@@ -1409,6 +1444,16 @@ def _find_param_code(wiki_params, code: str):
                 if c.lower() == target:
                     return _detail(c, p)
     return None
+
+
+def _current_param_code(wiki_params, old: Optional[str]) -> Optional[str]:
+    """What TouchDesigner calls a parameter it renamed: 'inset' on an Extrude POP is
+    'taper'. None when ``old`` is not a former name on this operator."""
+    items = (wiki_params.items() if isinstance(wiki_params, dict) else
+             [(p.get("code"), p) for p in wiki_params or [] if isinstance(p, dict)])
+    want = (old or "").lower()
+    return next((c for c, p in items if isinstance(p, dict)
+                 and want in (p.get("former_names") or [])), None)
 
 
 def _param_codes_of(wiki_params) -> list:
@@ -3659,6 +3704,17 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
 
             # 1) Exact match first (unchanged behavior).
             param_detail = _find_param_code(wiki_params, parameter_name)
+
+            # 1b) An old name TouchDesigner still accepts: answer with the current one.
+            if param_detail is None:
+                current = _current_param_code(wiki_params, parameter_name)
+                if current:
+                    param_detail = _find_param_code(wiki_params, current)
+                    param_detail["requested_parameter"] = parameter_name
+                    param_detail["_note"] = (
+                        f"'{parameter_name}' is now called '{current}'. Use '{current}': "
+                        f"TouchDesigner still accepts the old name, but what it means and its "
+                        f"menu words can differ.")
 
             # 2) On a miss, try the compound-parent fallback: TD exposes compound params
             #    (color, pt0pos, vec0value, ...) as per-component leaves (pt0posx/y/z,

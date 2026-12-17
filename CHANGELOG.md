@@ -26,6 +26,13 @@
   group (`size` on a Rectangle POP) its type and `members` (`sizeu`, `sizev`), the
   names `op.par` really has. `list_pop_operators` and the family listing leave out
   operators that cannot be created.
+- **An old parameter name leads to the current one.** TouchDesigner renamed many
+  parameters and still accepts the old names, in scripts and in files. For the 99 found
+  that way on 57 operators (asked of a running 2025.33070), `get_parameter_detail` and
+  `find_parameter_usage` answer an old name with the current parameter (`inset` on an
+  Extrude POP is now `taper`), and examples that set the old name are found under the
+  new one. `td_validate` warns about an old name instead of refusing it; a name
+  TouchDesigner never had is still an error. Takes effect with the next KB rebuild.
 - The operator census is TouchDesigner 2025.33070: 650 operators.
 - **How to build is chosen by the job** (owner ruling, ticket 16). A new project
   or self-contained component is built offline; several nodes in an open project

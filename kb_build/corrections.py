@@ -208,7 +208,8 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
     counts = {k: 0 for k in ("retired", "pointers", "deprecated", "duplicates",
                              "unreal", "renamed_in_build", "buttons", "renames", "added",
                              "groups", "group_members", "group_members_refreshed", "stale_members",
-                             "types", "limits", "menu_blocks", "new_operators", "descriptions")}
+                             "types", "limits", "former_names", "menu_blocks", "new_operators",
+                             "descriptions")}
     by_key = {(o.get("family"), o.get("name")): o for o in operators}
 
     def find(fam: str, name: str, why: str) -> dict:
@@ -363,6 +364,20 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
                         changed = True
                 counts["limits"] += changed
 
+        # Edit 9: the old names TouchDesigner still accepts, on the current parameter.
+        former: dict[str, list[str]] = {}
+        for old, new in c.get("former_names", {}).items():
+            listed = {p.get("code") for p in params}
+            if new not in listed or old in listed or old in real:
+                raise CorrectionError(f"{name}: former name {old} -> {new}: {new} is not in "
+                                      f"the registry, or {old} still is a parameter")
+            former.setdefault(new, []).append(old)
+        for p in params:
+            olds = sorted(former.get(p.get("code"), []))
+            if olds and p.get("former_names") != olds:
+                p["former_names"] = olds
+                counts["former_names"] += len(olds)
+
         # Edit 14: the unused menu block nobody reads.
         if c.get("drop_menu_block"):
             bi = o.get("build_instructions")
@@ -422,7 +437,8 @@ def summary_line(counts: dict[str, int]) -> str:
         f"  edit 6  retired: {c['retired']}, pointers: {c['pointers']}, "
         f"deprecated: {c['deprecated']}",
         f"  edit 7  new operators: {c['new_operators']}",
-        f"  edit 9  names gone in this build removed: {c['renamed_in_build']}",
+        f"  edit 9  names gone in this build removed: {c['renamed_in_build']}, "
+        f"old names noted on the current parameter: {c['former_names']}",
         f"  edit 10 buttons removed: {c['buttons']}",
         f"  edit 11 types filled: {c['types']}, exact duplicates dropped: {c['duplicates']}",
         f"  edit 13 hard limits: {c['limits']}",

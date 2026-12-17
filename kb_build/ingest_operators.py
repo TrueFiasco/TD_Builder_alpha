@@ -85,6 +85,11 @@ def _limits(p: dict) -> str:
     return ""
 
 
+def _former(p: dict) -> str:
+    """', formerly inset' for a parameter TouchDesigner renamed."""
+    return f", formerly {'/'.join(p['former_names'])}" if p.get("former_names") else ""
+
+
 def _status(o: dict) -> str:
     """', deprecated, use X' for an operator TouchDesigner no longer creates."""
     lc = o.get("lifecycle")
@@ -142,7 +147,7 @@ def build(idn: C.Identity) -> list[dict]:
                 dr = _default_repr(p)
                 g = _gist(p.get("description"), words=5)
                 seg = f"{p['code']} ({p.get('display_name') or p['code']}"
-                seg += f", {dr})" if dr else ")"
+                seg += (f", {dr}" if dr else "") + _former(p) + ")"
                 seg += _limits(p)
                 # menu LABELS (Add/Subtract/Multiply, RMS Power, …) — the operation vocab
                 seg += _menu_labels(p)

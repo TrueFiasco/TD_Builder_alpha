@@ -21,6 +21,8 @@ The approved edits, by number:
   7  operators the KB does not have                          -> new_operators
   9  pathsop became pathop, and 39 more names this build
      renamed or dropped (approved 17 Dec 2026)               -> remove_renamed
+     the current name of each old one TouchDesigner still
+     accepts (approved 17 Dec 2026)                          -> former_names
  10  resmenu / armenu are buttons, not parameters            -> remove_buttons
  11  missing types (duplicates are dropped generically)      -> types
  13  hard limits (clampMin / clampMax)                       -> limits
@@ -31,6 +33,7 @@ Usage (the inputs are not tracked; pass their paths):
       --measured measured-parameters-33070.json \\
       --measured-new measured-new-operators-33070.json \\
       --measured-groups measured-groups-button-slider-33070.json \\
+      --old-names measured-old-names-33070.json \\
       --tokens new-operator-tokens-33070.txt --kb KB/operators.json [--check]
 """
 from __future__ import annotations
@@ -175,7 +178,7 @@ def group_members(name: str, code: str, listed: list[str], own: dict[str, list[s
 
 
 def generate(edits: dict, measured: dict, measured_new: dict, tokens: str, kb: dict,
-             measured_groups: dict) -> tuple[dict, str, list[str]]:
+             measured_groups: dict, old_names: dict) -> tuple[dict, str, list[str]]:
     """Returns (corrections document, measured-names text, notes)."""
     notes: list[str] = []
     kb_ops = {o["name"]: o for o in kb["operators"]}
@@ -265,6 +268,19 @@ def generate(edits: dict, measured: dict, measured_new: dict, tokens: str, kb: d
         if names_:
             notes.append(f"{len(names_)} listed groups {what}: {', '.join(names_)}")
 
+    # Old names TouchDesigner still answers to, asked of a running one: op.par.inset
+    # on an Extrude POP is the parameter `taper`.
+    by_type = {m["opType"]: name for name, m in meas.items()}
+    for optype, pairs in old_names["operators"].items():
+        name = by_type[optype]
+        for old, new in sorted(pairs.items()):
+            if new is None:
+                continue
+            if old in after[name] or new not in after[name]:
+                raise SystemExit(f"gen_corrections: {name}: {old} is now {new}, but the KB "
+                                 f"keeps {old} or lacks {new}")
+            op(name).setdefault("former_names", {})[old] = new
+
     skipped = []
     for name, m in sorted(meas.items()):
         for code, spec in m["pars"].items():
@@ -334,6 +350,7 @@ def generate(edits: dict, measured: dict, measured_new: dict, tokens: str, kb: d
                 "lifecycle": "edit 6", "new_operators": "edit 7",
                 "remove_renamed": "edit 9", "remove_buttons": "edit 10",
                 "types": "edit 11 (exact duplicates are dropped without a list)",
+                "former_names": "edit 9 (old code TouchDesigner still accepts -> current code)",
                 "limits": "edit 13: [min, max], null where not hard",
                 "drop_menu_block": "edit 14",
             },
@@ -374,7 +391,7 @@ def dumps(doc: dict) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     for a in ("--edits", "--measured", "--measured-new", "--measured-groups",
-              "--tokens", "--kb"):
+              "--old-names", "--tokens", "--kb"):
         ap.add_argument(a, type=Path, required=True)
     ap.add_argument("--out-dir", type=Path, default=DATA_DIR)
     ap.add_argument("--check", action="store_true", help="compare, write nothing")
@@ -386,7 +403,7 @@ def main() -> int:
     measured = load(args.measured)
     doc, names, notes = generate(load(args.edits), measured, load(args.measured_new),
                                  args.tokens.read_text(encoding="utf-8"), load(args.kb),
-                                 load(args.measured_groups))
+                                 load(args.measured_groups), load(args.old_names))
     tail = str(measured["td_build"]).split(".", 1)[-1].replace(".", "_")
     targets = {args.out_dir / f"kb_{tail}.json": dumps(doc),
                args.out_dir / f"measured_names_{tail}.txt": names}

@@ -70,6 +70,7 @@ def _data() -> dict:
                 "group_records": [{"code": "colorg", "display_name": "Color", "type": "float",
                                    "default": 1.0}],
                 "types": {"text": "string"},
+                "former_names": {"brightness": "level"},
                 "limits": {"level": [0, 1]},
                 "drop_menu_block": True},
             "Constant TOP": {"family": "TOP", "td_type": "constantTOP",
@@ -130,6 +131,7 @@ def test_every_edit_lands():
     assert next(p for p in cp["parameters"] if p["code"] == "text")["type"] == "string"
     lvl = next(p for p in cp["parameters"] if p["code"] == "level")
     assert (lvl["min"], lvl["max"]) == (0, 1)
+    assert lvl["former_names"] == ["brightness"] and counts["former_names"] == 1
     assert "menu_parameters" not in cp["build_instructions"] and "avoid" in cp["build_instructions"]
     ren = next(p for p in b["Constant TOP"]["parameters"])
     assert ren["code"] == "premultrgbbyalpha" and ren["type"] == "toggle"
@@ -197,6 +199,10 @@ def test_never_removes_a_measured_name():
      "no members"),
     (lambda d: d["operators"]["Corner Pin TOP"]["groups"].__setitem__("level", ["colorr"]),
      "is itself a parameter"),
+    (lambda d: d["operators"]["Corner Pin TOP"]["former_names"].__setitem__("old", "ghost"),
+     "former name old -> ghost"),
+    (lambda d: d["operators"]["Corner Pin TOP"]["former_names"].__setitem__("text", "level"),
+     "text still is a parameter"),
     (lambda d: d["lifecycle"].__setitem__("Nope POP", {"family": "POP",
                                                         "lifecycle": "deprecated"}), "Nope POP"),
     (lambda d: d["lifecycle"]["Layer TOP"].__setitem__("successor", "Nope TOP"), "successor"),
@@ -315,6 +321,20 @@ def test_a_renamed_parameter_goes_under_its_old_name_only(op, old, new):
     assert old in DATA["operators"][op]["remove_renamed"]
     assert new in MEAS[op] and old not in MEAS[op]
     assert new not in DATA["operators"][op]["remove_renamed"]
+    assert DATA["operators"][op]["former_names"][old] == new
+
+
+def test_tracked_former_names_lead_from_a_removed_name_to_a_real_one():
+    pairs = [(op, old, new) for op, o in DATA["operators"].items()
+             for old, new in o.get("former_names", {}).items()]
+    assert len(pairs) == 99
+    for op, old, new in pairs:
+        o = DATA["operators"][op]
+        assert new in MEAS[op] and old not in MEAS[op], (op, old, new)
+        dropped = o.get("remove_unreal", []) + o.get("remove_renamed", []) + list(o.get("rename", {}))
+        assert old in dropped, (op, old)
+        if old in o.get("rename", {}):      # TouchDesigner agrees with edit 2
+            assert o["rename"][old]["code"] == new, (op, old)
 
 
 def test_start_and_end_angles_are_members_of_their_group():
@@ -368,7 +388,8 @@ def test_chunks_name_the_lifecycle_and_hard_limits():
              "parameters": [{"code": "opacity", "display_name": "Opacity", "type": "float",
                              "default": 1.0, "page": "Post", "min": 0, "max": 1},
                             {"code": "gain", "display_name": "Gain", "type": "float",
-                             "default": 1.0, "page": "Post", "max": 10}]},
+                             "default": 1.0, "page": "Post", "max": 10,
+                             "former_names": ["boost"]}]},
         ]
 
         def identity_meta(self, o):
@@ -381,7 +402,7 @@ def test_chunks_name_the_lifecycle_and_hard_limits():
     assert font["meta"]["lifecycle"] == "deprecated"
     assert "Deprecated: Font SOP cannot be created" in rows[("Font SOP", "operator_overview")]["text"]
     level = rows[("Level TOP", "parameter_group")]["text"]
-    assert "opacity (Opacity, 1.0) [0..1]" in level and "gain (Gain, 1.0) [<=10]" in level
+    assert "opacity (Opacity, 1.0) [0..1]" in level and "gain (Gain, 1.0, formerly boost) [<=10]" in level
     assert "Level TOP (TOP operator) 'Post'" in level
 
 

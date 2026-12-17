@@ -1,5 +1,5 @@
-"""Operators TouchDesigner no longer creates, and hard limits, are visible in
-the lookups that read KB/operators.json.
+"""Operators TouchDesigner no longer creates, hard limits and the new name of a
+renamed parameter are visible in the lookups that read KB/operators.json.
 
 The corrections (kb_build/corrections.py) give a kept old operator `lifecycle`
 and `successor`, and a parameter with a hard limit `min` / `max`. A field that
@@ -151,3 +151,87 @@ def test_a_group_names_the_parameters_a_script_must_use(monkeypatch):
         compact = json.loads(_call(monkeypatch, _FakeGraph({"wiki_parameters": params}),
                                    "get_operator_info", {"operator_name": "Rectangle POP"}))
         assert compact["parameters"] == {"size": "group", "sizeu": "float"}
+
+
+# --- parameters TouchDesigner renamed ----------------------------------------------
+EXTRUDE = {"wiki_parameters": {
+    "taper": {"code": "taper", "display_name": "Taper", "type": "float", "default": 0.0,
+              "former_names": ["inset"]},
+    "axis": {"code": "axis", "type": "menu"}}}
+
+
+@pytest.mark.parametrize("as_list", [False, True])
+def test_an_old_parameter_name_answers_with_the_current_one(monkeypatch, as_list):
+    """TouchDesigner still accepts `inset`, so "not found" with no hint is a dead end."""
+    info = EXTRUDE if not as_list else {"wiki_parameters": list(EXTRUDE["wiki_parameters"].values())}
+    out = json.loads(_detail(monkeypatch, info, "Extrude POP", "Inset"))
+    assert (out["code"], out["requested_parameter"]) == ("taper", "Inset")
+    assert "'Inset' is now called 'taper'" in out["_note"]
+    now = json.loads(_detail(monkeypatch, info, "Extrude POP", "taper"))
+    assert now["former_names"] == ["inset"] and "_note" not in now
+    assert "former_names" not in json.loads(_detail(monkeypatch, info, "Extrude POP", "axis"))
+    assert _detail(monkeypatch, info, "Extrude POP", "nothing").startswith("Parameter 'nothing' not")
+
+
+class _UsageGraph(_FakeGraph):
+    """Examples that set `used` on the operator, two uses in all."""
+    def __init__(self, info, *used):
+        super().__init__(info)
+        self._used = used
+
+    def resolve_operator(self, name):
+        return {"status": "ok", "operators": [{"name": name, "family": "POP",
+                                               "tokens": ["extrudePOP"]}]}
+
+    def parameter_usage_summary(self, ref, parameter_name):
+        return {"operator": ref["name"], "used_in": {"instances": 2, "examples": 1},
+                "parameters": [{"name": u, "set_on": 1} for u in self._used
+                               if parameter_name in (None, u)]}
+
+
+def _usage(monkeypatch, graph, param=None):
+    return json.loads(_call(monkeypatch, graph, "find_parameter_usage",
+                            {"operator_type": "Extrude POP", "parameter_name": param}))
+
+
+def test_usage_is_found_under_the_old_and_the_current_name(monkeypatch):
+    old, new = _UsageGraph(EXTRUDE, "inset"), _UsageGraph(EXTRUDE, "taper")
+    out = _usage(monkeypatch, old, "taper")
+    assert out["parameters"] == [{"name": "inset", "set_on": 1, "now_called": "taper"}]
+    assert out["message"] == "The examples set 'taper' under its old name 'inset'."
+    assert _usage(monkeypatch, old, "inset")["parameters"][0]["now_called"] == "taper"
+    out = _usage(monkeypatch, new, "inset")
+    assert out["parameters"] == [{"name": "taper", "set_on": 1}]
+    assert out["message"] == "'inset' is now called 'taper'."
+    assert "now_called" in _usage(monkeypatch, old)["parameters"][0], "in the full list too"
+
+
+def test_usage_of_a_renamed_parameter_nobody_sets(monkeypatch):
+    out = _usage(monkeypatch, _UsageGraph(EXTRUDE, "axis"), "inset")
+    assert out["_resolution"] == "renamed-parameter" and out["parameters"] == []
+    assert "now called 'taper'" in out["message"]
+
+
+def test_validate_warns_about_an_old_name_and_still_refuses_a_wrong_one(tmp_path):
+    for p in (str(_REPO), str(_REPO / "MCP" / "engine")):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    from core.operator_registry import OperatorRegistry
+    from validation.semantic_validator import SemanticValidator
+    kb = tmp_path / "operators.json"
+    kb.write_text(json.dumps({"operators": [
+        {"type": "operator", "name": "Extrude POP", "family": "POP", "build_token": "POP:extrude",
+         "parameters": list(EXTRUDE["wiki_parameters"].values())}]}), encoding="utf-8")
+    check = SemanticValidator(OperatorRegistry(kb)).validate
+
+    def design(**params):
+        return {"operators": [{"family": "POP", "type": "extrude", "path": "/ex",
+                               "parameters": params}]}
+    rep = check(design(inset=0.2))
+    assert rep.status == "PASS" and not rep.errors
+    (w,) = rep.warnings
+    assert w.code == "RENAMED_PARAMETER" and "now called 'taper'" in w.message
+    assert not check(design(taper=0.2)).warnings
+    rep = check(design(nothing=1, inset=1))
+    assert rep.status == "FAIL" and [e.code for e in rep.errors] == ["UNKNOWN_PARAMETER"]
+    assert len(rep.warnings) == 1

@@ -230,6 +230,7 @@ class ParamSpec:
     max_value: Optional[float] = None
     menu_options: Optional[List[str]] = None
     required: bool = False
+    former_names: List[str] = field(default_factory=list)  # old codes TouchDesigner accepts
 
 
 @dataclass
@@ -258,6 +259,11 @@ class OperatorSpec:
     def has_parameter(self, code: str) -> bool:
         """Check if parameter exists."""
         return any(param.code == code for param in self.parameters)
+
+    def current_name(self, old_code: str) -> Optional[str]:
+        """What TouchDesigner calls a parameter it renamed ('inset' -> 'taper'),
+        None when ``old_code`` is not a former name of one."""
+        return next((p.code for p in self.parameters if old_code in p.former_names), None)
 
 
 @dataclass

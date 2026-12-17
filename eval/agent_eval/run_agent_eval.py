@@ -566,14 +566,15 @@ def run_replay_once(scenario: dict, trial_dir: Path, tvars: dict) -> tuple[Norma
     steps = [json.loads(ln) for ln in
              trace_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
     t0 = time.time()
-    for step in steps:
-        if "_meta" in step:
-            continue
-        args = _template_args(step.get("args") or {}, work, tvars)
-        is_live = live_probe is not None and step["tool"] in live_names
-        r = (live_probe if is_live else probe).call(step["tool"], args)
-        run.tool_calls.append(ToolCall(name=step["tool"], args=args,
-                                       ok=r.ok, result_text=r.text, live=is_live))
+    with inproc.trial_user_store(trial_dir):
+        for step in steps:
+            if "_meta" in step:
+                continue
+            args = _template_args(step.get("args") or {}, work, tvars)
+            is_live = live_probe is not None and step["tool"] in live_names
+            r = (live_probe if is_live else probe).call(step["tool"], args)
+            run.tool_calls.append(ToolCall(name=step["tool"], args=args, ok=r.ok,
+                                           result_text=r.text, live=is_live))
     run.duration_s = round(time.time() - t0, 2)
     (trial_dir / "replay_calls.json").write_text(json.dumps(
         [{"tool": tc.name, "ok": tc.ok} for tc in run.tool_calls], indent=2),

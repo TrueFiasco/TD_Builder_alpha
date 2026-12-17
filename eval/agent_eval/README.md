@@ -464,6 +464,20 @@ Before tagging any post-remediation release:
 
 ## Changelog
 
+- **Replay trials get their own component store; s21 v2** (2026-12-17): the first
+  nightly that really compared (`edcb999`) went red on s21, for two reasons that
+  are the harness's, not the product's. (1) Lane R shared one component store
+  across the sweep, so s21's `knotgen` met the copy s19 had registered from
+  another file and was refused (`name_taken`, the 2026-12 rule). Each replay trial
+  now runs with a fresh empty `TD_BUILDER_USER_DIR` / `TD_USER_PALETTE_DIR`
+  (`inproc.trial_user_store`), as Lane M always did. (2) A component whose
+  parameter descriptions run long is now stored as several search hits, and s21 only accepted the one-hit wording;
+  its pattern accepts both (`version` 1 → 2, prompt byte-identical). No
+  re-capture and no re-bless: v2 accepts everything v1 accepted, so the recorded
+  5/5 still holds, and the trace holds calls only. The baseline record keeps the
+  `version` it was measured under (1), so a later partial capture that leaves s21
+  out will name it as version drift: expected, no recapture needed. The wording s19–s21 look for is
+  now also checked on every pull request (`tests/unit/test_registration_atomic.py`).
 - **1.1.0 / W7 re-bless** (2026-07-18, main @ `05e6a98`; capture run
   `model-20260717-232224`): refreshed `baseline.json` to the **18-tool** offline
   identity (`register_component`, PR #37) so Lane R `--compare` and the nightly

@@ -11,6 +11,8 @@ scorer's out-of-band validation deliberately imports the ENGINE directly
 
 from __future__ import annotations
 
+import contextlib
+import os
 import sys
 from pathlib import Path
 
@@ -45,6 +47,37 @@ def ensure_warm():
     if callable(ensure):
         ensure()
     _WARMED = True
+
+
+@contextlib.contextmanager
+def trial_user_store(trial_dir: Path):
+    """One replay trial's own empty component store and palette folder.
+
+    Lane M starts a server per trial with fresh dirs; Lane R shares one server,
+    so without this a component registered by one scenario is still there in the
+    next: s21's 'knotgen' is refused (kind 'name_taken') because s19 registered
+    its own copy under that name. Both paths are read from the environment at
+    call time; the search stack keeps the open store, so it is reloaded on the
+    way in and on the way out. An empty store answers (False, reason) there,
+    which is the normal state, not an error."""
+    reload_store = getattr(getattr(get_probe().mod, "hybrid_search", None),
+                           "reload_user_store", lambda: None)
+    dirs = {"TD_BUILDER_USER_DIR": Path(trial_dir) / "user_dir",
+            "TD_USER_PALETTE_DIR": Path(trial_dir) / "palette_dir"}
+    before = {k: os.environ.get(k) for k in dirs}
+    try:
+        for k, d in dirs.items():
+            d.mkdir(parents=True, exist_ok=True)
+            os.environ[k] = str(d.resolve())
+        reload_store()
+        yield
+    finally:
+        for k, v in before.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        reload_store()
 
 
 def tool_names() -> list[str]:

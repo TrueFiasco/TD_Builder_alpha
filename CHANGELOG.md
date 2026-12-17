@@ -256,6 +256,12 @@
   and nothing above it. `get_server_info` explains `dense_count`, which now keeps
   the measured count when the search store fails to open. The GLSL expert no
   longer lists the nonexistent "GLSL Create POP".
+- **The nightly replay check no longer fails on its own leftovers.** Its first real
+  comparison went red on one scenario: the replayed scenarios shared one component
+  store, so a component registered by one was refused in the next, and the scenario
+  did not accept long parameter descriptions arriving as two search hits. Each replayed
+  scenario now starts with an empty store, and the pattern accepts both forms.
+  Registering and finding a component work as before.
 - **The nightly replay check compares again, and says so when it cannot.** On
   the hosted runner (no TouchDesigner) the agent-eval replay lane died building
   a fixture with the missing `toecollapse` and still showed green, so nothing

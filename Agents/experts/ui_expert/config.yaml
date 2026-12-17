@@ -6,10 +6,8 @@ description: Designs TouchDesigner UI layouts for performance and interactive ap
 expertise_inputs:
   - path: Agents/expertise/ui_design_patterns.yaml
     purpose: Widget catalog, layout templates, wiring patterns
-  - path: Agents/expertise/palette_semantic_catalog.yaml
-    purpose: Semantic catalog of TD palette components (buildable via per-operator `palette` fields; names in KB/palette_components.json)
-  - path: Agents/expertise/td_operators.yaml
-    purpose: Operator validation
+  # Palette widgets and operator facts come from the KB tools: hybrid_search describes
+  # every palette component, and the whole catalogue (120 KB) does not fit here.
 
 validation_sources:
   # Ground truth now comes from the MCP tools (get_operator_info / get_parameter_detail / hybrid_search),

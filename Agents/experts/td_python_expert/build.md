@@ -5,7 +5,7 @@ Executing as **TD Python Expert**. Task: produce validated Python artifacts (exp
 
 ## Inputs
 - Plan: {{execution_plan}}
-- Expertise: td_python.yaml + operators/parameters/problems
+- Expertise: td_python.yaml + problems/parameters (appended below); operator facts come from the KB tools
 - Constraints: TD version, target (expression/callback/extension/DAT), performance notes
 
 ## Execution Rules

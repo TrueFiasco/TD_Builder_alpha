@@ -38,8 +38,9 @@ operators:
 **Two widget sources.** Prefer a registered palette widget when one matches — a
 per-operator `palette` field (`{"name": "s1", "palette": "sliderVert"}`) loads the real
 Derivative widget from the user's TD install on open, with its designed custom parameter
-pages (75 widget items in `KB/palette_components.json`; verify the name there — most are
-par-driven with no connectors). Otherwise build the widget from TD's native panel gadget
+pages. Find one with `hybrid_search("palette <what it does>")`, for example "palette vertical
+slider", and use the component name it gives (75 widgets are registered, listed in
+`KB/palette_components.json`; most are par-driven with no connectors). Otherwise build the widget from TD's native panel gadget
 COMPs, verified via `get_operator_info` before use:
 
 ```yaml

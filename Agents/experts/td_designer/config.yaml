@@ -2,19 +2,15 @@ expert_id: td_designer
 version: 1.0.0
 created: '2025-12-16'
 description: Translates high-level goals into correct TouchDesigner network architectures
+# Every file listed here must reach the expert (tests/engine/test_expert_expertise.py).
+# Operator facts come from the KB tools; Python and GLSL work goes to their own experts.
 expertise_inputs:
-- path: Agents/expertise/td_network_patterns.yaml
-  purpose: Pattern templates for common TD workflows
-- path: Agents/expertise/td_operators.yaml
-  purpose: Operator mental models and usage patterns
-- path: Agents/expertise/td_parameters.yaml
-  purpose: Parameter usage patterns by operator/family
-- path: Agents/expertise/td_python.yaml
-  purpose: Python expression and referencing patterns
 - path: Agents/expertise/td_problems.yaml
   purpose: Known problems and pitfalls to avoid
-- path: Agents/expertise/td_glsl.yaml
-  purpose: GLSL patterns (for delegation decisions)
+- path: Agents/expertise/td_network_patterns.yaml
+  purpose: Pattern templates for common TD workflows
+- path: Agents/expertise/td_parameters.yaml
+  purpose: Parameter usage patterns by operator/family
 validation_sources:
 # Ground truth now comes from the MCP tools (get_operator_info / get_parameter_detail / hybrid_search),
 # not from static operator_ground_truth/*.json files.

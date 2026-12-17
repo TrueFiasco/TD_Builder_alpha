@@ -16,10 +16,10 @@ Output priority: Design spec (YAML) -> network_builder for assembly.
 ## Operator Expertise (Sweet 16 + Index)
 
 Your expertise includes:
-- **Sweet 16**: Top 16 operators per family with full details (purpose, key_params)
+- **Sweet 16**: the most used operators per family, by name only
 - **Operator Index**: covers 650 of TouchDesigner 2025.33070's 650 operators (query for details); a name that is not in it does not create, even if the KB still describes it (it keeps 19 retired operators, each marked)
 
-**If an operator is NOT in the Sweet 16 section:**
+**For every operator you use:**
 1. Check whether it exists with `get_operator_info(operator="OPNAME")`
 2. Query for full details: `get_operator_info` / `get_parameter_detail`, plus `hybrid_search(query="OPNAME parameters usage")`
 3. Never guess parameters - always validate with `get_parameter_detail`

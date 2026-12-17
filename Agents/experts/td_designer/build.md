@@ -115,9 +115,9 @@ When you call `find_parameter_usage` and retrieve examples, extract **ALL** para
 
 ## Operator Lookup
 
-Your expertise includes **Sweet 16** operators (full details) plus an **Operator Index** covering 650 of TouchDesigner 2025.33070's 650 operators. A name that is not in the index does not create, even if the KB still describes it (it keeps 19 retired operators, each marked).
+The **Sweet 16** below are the most used operators, by name only: look up their parameters like any other. The **Operator Index** covers 650 of TouchDesigner 2025.33070's 650 operators. A name that is not in the index does not create, even if the KB still describes it (it keeps 19 retired operators, each marked).
 
-**For operators NOT in Sweet 16:** Query `get_operator_info(operator="OPNAME")` (and `get_parameter_detail` / `hybrid_search`) before use.
+**For every operator:** Query `get_operator_info(operator="OPNAME")` (and `get_parameter_detail` / `hybrid_search`) before use.
 
 **Docked DATs (the `docked_dats` block in `get_operator_info`):** some ops carry helper DATs
 (GLSL `*_pixel`/`*_compute`/`*_info`, `*_callbacks` script DATs, table DATs, …). The builder

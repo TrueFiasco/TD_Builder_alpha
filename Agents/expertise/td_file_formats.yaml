@@ -530,9 +530,9 @@ parameter_learnings:
 
       WORKS: absTime.seconds - for total time
 
-      UNRELIABLE: absTime.step - may return unexpected values (1.0 instead of ~0.016)
+      WORKS: absTime.stepSeconds - for deltaTime in seconds
 
-      RECOMMENDATION: Use constants for deltaTime (0.016 for 60fps)
+      NOT SECONDS: absTime.step - counts frames, so it is normally 1.0
 
       '
     glsl_uniforms: '- uTDOutputInfo.res.zw = output resolution (.xy is the inverse 1/w,1/h)
@@ -565,9 +565,11 @@ parameter_learnings:
   Noise_TOP:
     centering: 'Default output is 0-1 range. To center at 0 (output -1 to 1):
 
-      - amp: 2.0 (scale to 0-2)
+      - amp: 1.0 (the spread around the middle)
 
-      - offset: -1.0 (shift to -1 to 1)
+      - offset: 0.0 (the middle of the range, 0.5 by default)
+
+      - format: rgba32float (8-bit formats cannot hold negative values)
 
       Use for particle initialization when positions need centered coordinates.
 

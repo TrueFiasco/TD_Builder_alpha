@@ -56,3 +56,62 @@ def test_formerly_starved_expert_gets_yaml_content(server, expert, first_yaml, c
     assert isinstance(p, str) and not p.startswith("ERROR"), p[:200]
     assert first_yaml in p, f"{expert}: {first_yaml} not injected"
     assert content_key in p, f"{expert}: expected key {content_key!r} from {first_yaml}"
+
+
+# ---------------------------------------------------------------------------
+# Does the listed knowledge ARRIVE? The tests above only look for each expert's
+# first file, so they stayed green while the size limits in
+# _load_expert_expertise dropped td_problems.yaml from all four experts that
+# list it, and cut td_operators.yaml to its first 7 %.
+# ---------------------------------------------------------------------------
+
+# (expert, file) pairs whose file is longer than the per-file limit, so its end
+# is cut. This list may only get shorter: a file that has to be added here
+# should be split or shortened instead.
+KNOWN_CUT = {
+    ("critic", "critique_patterns.yaml"),
+    ("critic", "creative_vision.yaml"),
+    ("network_builder", "td_network_patterns.yaml"),
+    ("td_designer", "td_network_patterns.yaml"),
+    ("td_glsl_expert", "td_glsl.yaml"),
+}
+
+
+def _declared(server, expert):
+    """The expertise files an expert's config.yaml lists, as paths."""
+    yaml = pytest.importorskip("yaml")
+    cfg = yaml.safe_load(
+        (server.EXPERTS_DIR / expert / "config.yaml").read_text(encoding="utf-8"))
+    root = server.EXPERTS_DIR.parent.parent
+    return [root / item["path"] for item in cfg["expertise_inputs"]]
+
+
+def test_every_listed_expertise_file_reaches_the_expert_whole(server):
+    missing, cut = [], set()
+    for expert in server.AVAILABLE_EXPERTS:
+        prompt = server.load_expert_prompt(expert, "build")
+        for path in _declared(server, expert):
+            if not path.exists():
+                missing.append(f"{expert}: {path.name} does not exist")
+            elif f"### {path.name} - " not in prompt:
+                missing.append(f"{expert}: {path.name} is listed but never sent")
+            elif path.read_text(encoding="utf-8") not in prompt:
+                cut.add((expert, path.name))
+    assert missing == [], "\n  ".join(["expertise an expert never receives:", *missing])
+    assert cut - KNOWN_CUT == set(), (
+        "these files are cut off part-way; shorten or split them, or take them "
+        f"out of the expert's config.yaml: {sorted(cut - KNOWN_CUT)}")
+    assert KNOWN_CUT - cut == set(), (
+        f"these arrive whole now; take them out of KNOWN_CUT: {sorted(KNOWN_CUT - cut)}")
+
+
+@pytest.mark.parametrize("expert", [
+    "network_builder", "td_designer", "td_glsl_expert", "td_python_expert"])
+def test_the_known_problems_reach_the_experts_that_build(server, expert):
+    yaml = pytest.importorskip("yaml")
+    path = server.EXPERTS_DIR.parent / "expertise" / "td_problems.yaml"
+    problems = yaml.safe_load(path.read_text(encoding="utf-8"))["problems"]
+    assert len(problems) >= 10
+    prompt = server.load_expert_prompt(expert, "build")
+    lost = [pid for pid, p in problems.items() if pid not in prompt or not p.get("fix")]
+    assert lost == [], f"{expert} never sees {lost}"

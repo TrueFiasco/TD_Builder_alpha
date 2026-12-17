@@ -255,6 +255,13 @@ def test_only_the_opted_in_tools_are_released():
     assert "Write" in disallowed and "Edit" in disallowed and "Read" not in disallowed
 
 
+def test_only_named_builtins_are_available_at_all():
+    """An allowlist, so a tool a newer CLI adds is not offered to the model."""
+    assert R.available_builtins({}) == "ToolSearch"
+    assert R.available_builtins({"builtin_tools": ["Read", "Write"]}) == "ToolSearch,Read,Write"
+    assert not set(R.AVAILABLE_BUILTINS) & set(R.DISALLOWED_BUILTINS)
+
+
 def test_rule_path_forms():
     assert R.rule_path(Path("C:/repo/KB")) == "//c/repo/KB"
     assert R.rule_path(Path("/tmp/run/KB")) == "//tmp/run/KB"

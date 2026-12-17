@@ -21,6 +21,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "MCP" / "server_core"))   # output_budget (pure)
 sys.path.insert(0, str(REPO / "MCP" / "live_client"))   # td_live_client (light deps)

@@ -411,14 +411,13 @@ def test_retire_graveyard_collision_uniquified(fetch, monkeypatch):
 # ---------------------------------------------------------------------------
 # a KB from another release: updated when it was fetched, kept when it was built
 # ---------------------------------------------------------------------------
-def _install_old_kb(fetch, source="fetch_vector_db", receipt=True):
-    kb = fetch.KB_DIR
-    for rel, data in {GPICKLE: b"old-graph", BM25: b"old-bm25", "operators.json": b"{}",
-                      "models/ms-marco-MiniLM-L-6-v2/config.json": b"{}"}.items():
-        (kb / rel).parent.mkdir(parents=True, exist_ok=True)
-        (kb / rel).write_bytes(data)
-    (kb / "vector_db").mkdir()
-    con = sqlite3.connect(kb / "vector_db" / "chroma.sqlite3")
+RERANKER = "models/ms-marco-MiniLM-L-6-v2/config.json"
+CONTENTS = ["operators.json", GPICKLE, "vector_db/", "lexical_index/", "models/", "sources.lock.json"]
+
+
+def _store(vdb: Path):
+    vdb.mkdir(parents=True)
+    con = sqlite3.connect(vdb / "chroma.sqlite3")
     con.executescript("CREATE TABLE collections(id TEXT, name TEXT);"
                       "CREATE TABLE segments(id TEXT, collection TEXT);"
                       "CREATE TABLE embeddings(id INTEGER, segment_id TEXT);"
@@ -426,76 +425,151 @@ def _install_old_kb(fetch, source="fetch_vector_db", receipt=True):
                       "INSERT INTO segments VALUES('s','c');"
                       "INSERT INTO embeddings VALUES(1,'s');")
     con.close()
-    (kb / "README.md").write_text("tracked", encoding="utf-8")
+
+
+def _write_kb(root: Path, mark: bytes):
+    for rel, data in {GPICKLE: mark + b"-graph", BM25: mark + b"-bm25", "operators.json": mark,
+                      RERANKER: mark, "sources.lock.json": mark}.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(data)
+    _store(root / "vector_db")
+    (root / "vector_db" / mark.decode()).write_bytes(mark)      # a segment of its own
+
+
+def _release(fetch, monkeypatch, tmp_path, sha=None):
+    """A whole release zip, pinned in the manifest and 'downloaded' by the stub."""
+    src, zp = tmp_path / "release_src", tmp_path / "kb.zip"
+    if not src.exists():
+        _write_kb(src, b"new")
+        with zipfile.ZipFile(zp, "w") as zf:
+            for f in sorted(src.rglob("*")):
+                if f.is_file():
+                    zf.write(f, f.relative_to(src).as_posix())
+    _manifest(fetch, zp, {r: ki.sha256_file(src / r) for r in (GPICKLE, BM25)}, sha=sha)
+    m = json.loads(fetch.MANIFEST.read_text(encoding="utf-8"))
+    fetch.MANIFEST.write_text(json.dumps({**m, "contents": CONTENTS}), encoding="utf-8")
+    return _stub_https(fetch, monkeypatch, zp)
+
+
+def _install_kb(fetch, mark=b"old", source="fetch_vector_db", receipt=True):
+    _write_kb(fetch.KB_DIR, mark)
+    (fetch.KB_DIR / "README.md").write_text("tracked", encoding="utf-8")
     if receipt:
-        ki.write_receipt(kb, source=source, extra={"release_tag": "vOld"})
+        ki.write_receipt(fetch.KB_DIR, source=source, extra={"release_tag": "vOld"})
     assert fetch._already_populated()
+
+
+def _state(root: Path):
+    return {f.relative_to(root).as_posix(): f.read_bytes() for f in root.rglob("*") if f.is_file()}
 
 
 def _aside(fetch):
     return list(fetch.KB_DIR.glob("previous-*"))
 
 
-def test_a_kb_fetched_from_another_release_is_updated(fetch, monkeypatch, tmp_path, capsys):
-    zp, pins = _make_zip(tmp_path)
-    _manifest(fetch, zp, pins)
-    _stub_https(fetch, monkeypatch, zp)
-    _install_old_kb(fetch)
+def _assert_new_kb(fetch):
+    now = {k: v for k, v in _state(fetch.KB_DIR).items() if not k.startswith("previous-")}
+    assert now["operators.json"] == b"new" and "vector_db/new" in now
+    assert "vector_db/old" not in now                           # never a mix of two stores
+    assert json.loads(now[ki.RECEIPT_NAME])["release_tag"] == "vT"
+    assert not (fetch.KB_DIR / ".incoming").exists()
+
+
+def test_a_kb_fetched_from_another_release_is_updated(fetch, monkeypatch, tmp_path):
+    _release(fetch, monkeypatch, tmp_path)
+    _install_kb(fetch)
+    before = _state(fetch.KB_DIR)
     assert fetch.main() == 0
-    assert (fetch.KB_DIR / GPICKLE).read_bytes() == b"graph-bytes-v1"
-    (old,) = _aside(fetch)
-    assert (old / GPICKLE).read_bytes() == b"old-graph" and (old / "vector_db").is_dir()
-    assert (old / "kb_receipt.json").exists()
+    _assert_new_kb(fetch)
     assert (fetch.KB_DIR / "README.md").read_text(encoding="utf-8") == "tracked"
-    assert json.loads((fetch.KB_DIR / ki.RECEIPT_NAME).read_text(encoding="utf-8"))["release_tag"] == "vT"
+    (old,) = _aside(fetch)
+    assert _state(old) == {k: v for k, v in before.items() if k != "README.md"}
 
 
 @pytest.mark.parametrize("how", ["built", "no receipt", "changed"])
 def test_a_kb_that_is_not_a_fetched_release_is_kept_unless_asked(fetch, monkeypatch, tmp_path, capsys, how):
-    zp, pins = _make_zip(tmp_path)
-    _manifest(fetch, zp, pins)
-    calls = _stub_https(fetch, monkeypatch, zp)
-    _install_old_kb(fetch, source="kb_build" if how == "built" else "fetch_vector_db",
-                    receipt=how != "no receipt")
+    calls = _release(fetch, monkeypatch, tmp_path)
+    _install_kb(fetch, source="kb_build" if how == "built" else "fetch_vector_db",
+                receipt=how != "no receipt")
     if how == "changed":
         (fetch.KB_DIR / BM25).write_bytes(b"edited")
+    before = _state(fetch.KB_DIR)
     assert fetch.main() == 0
-    assert not calls and not _aside(fetch)
-    assert (fetch.KB_DIR / GPICKLE).read_bytes() == b"old-graph"
+    assert not calls and _state(fetch.KB_DIR) == before
     assert "--replace" in capsys.readouterr().out
     assert fetch.main(["--replace"]) == 0
-    assert (fetch.KB_DIR / GPICKLE).read_bytes() == b"graph-bytes-v1"
+    _assert_new_kb(fetch)
     assert len(_aside(fetch)) == 1
 
 
+def test_a_kb_built_without_the_reranker_is_moved_aside_not_overwritten(fetch, monkeypatch, tmp_path):
+    """It does not count as populated, so no --replace is needed; its files are kept."""
+    _release(fetch, monkeypatch, tmp_path)
+    _install_kb(fetch, source="kb_build")
+    shutil.rmtree(fetch.KB_DIR / "models")
+    assert fetch.main() == 0
+    _assert_new_kb(fetch)
+    (old,) = _aside(fetch)
+    assert (old / "operators.json").read_bytes() == b"old" and (old / "vector_db" / "old").exists()
+
+
 def test_the_pinned_release_is_left_alone(fetch, monkeypatch, tmp_path, capsys):
-    zp, _ = _make_zip(tmp_path)
-    _install_old_kb(fetch)
-    _manifest(fetch, zp, {r: ki.sha256_file(fetch.KB_DIR / r) for r in (GPICKLE, BM25)})
-    calls = _stub_https(fetch, monkeypatch, zp)
+    calls = _release(fetch, monkeypatch, tmp_path)
+    _install_kb(fetch, mark=b"new")
     assert fetch.main(["--replace"]) == 0
     assert not calls and not _aside(fetch) and "nothing to do" in capsys.readouterr().out
 
 
-def test_a_failed_update_leaves_the_old_kb_working(fetch, monkeypatch, tmp_path):
-    zp, pins = _make_zip(tmp_path)
-    _manifest(fetch, zp, pins, sha="0" * 64)
-    _stub_https(fetch, monkeypatch, zp)
-    _install_old_kb(fetch)
+def test_a_half_extracted_release_is_fetched_again(fetch, monkeypatch, tmp_path, capsys):
+    """What an older version of this script left when the disk filled up: the
+    pickles match the pins, but the last files of the bundle are not there."""
+    _release(fetch, monkeypatch, tmp_path)
+    _install_kb(fetch, mark=b"new", receipt=False)
+    (fetch.KB_DIR / "sources.lock.json").unlink()
+    assert fetch.main() == 0
+    assert "incomplete" in capsys.readouterr().out
+    _assert_new_kb(fetch)
+
+
+def test_a_bad_download_changes_nothing(fetch, monkeypatch, tmp_path):
+    _release(fetch, monkeypatch, tmp_path, sha="0" * 64)
+    _install_kb(fetch)
+    before = _state(fetch.KB_DIR)
     with pytest.raises(SystemExit):
-        fetch.main()                               # a bad download: nothing moved
-    assert not _aside(fetch) and fetch._already_populated()
+        fetch.main()
+    assert _state(fetch.KB_DIR) == before
 
-    _manifest(fetch, zp, pins)
-    rename = Path.rename
 
-    def locked(self, target):
-        if self == fetch.KB_DIR / "operators.json":
-            raise PermissionError("in use")
+def test_a_failed_extraction_changes_nothing(fetch, monkeypatch, tmp_path):
+    _release(fetch, monkeypatch, tmp_path)
+    _install_kb(fetch)
+    before = _state(fetch.KB_DIR)
+
+    def disk_full(self, path):
+        self.extract("operators.json", path)
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(zipfile.ZipFile, "extractall", disk_full)
+    with pytest.raises(SystemExit, match="Nothing in KB/ was changed"):
+        fetch.main()
+    assert _state(fetch.KB_DIR) == before and not (fetch.KB_DIR / ".incoming").exists()
+
+
+@pytest.mark.parametrize("error, expected", [(PermissionError("in use"), SystemExit),
+                                             (KeyboardInterrupt(), KeyboardInterrupt)])
+@pytest.mark.parametrize("at", ["moving out", "moving in"])
+def test_an_interrupted_swap_puts_everything_back(fetch, monkeypatch, tmp_path, at, error, expected):
+    _release(fetch, monkeypatch, tmp_path)
+    _install_kb(fetch)
+    before = _state(fetch.KB_DIR)
+    rename, stop = Path.rename, (fetch.KB_DIR if at == "moving out" else fetch.KB_DIR / ".incoming")
+
+    def failing(self, target):
+        if self == stop / "operators.json":
+            raise error
         return rename(self, target)
 
-    monkeypatch.setattr(Path, "rename", locked)
-    with pytest.raises(SystemExit, match="Nothing was changed"):
-        fetch.main()                               # a file in use: what moved goes back
-    assert not _aside(fetch) and fetch._already_populated()
-    assert (fetch.KB_DIR / GPICKLE).read_bytes() == b"old-graph"
+    monkeypatch.setattr(Path, "rename", failing)
+    with pytest.raises(expected):
+        fetch.main()
+    assert _state(fetch.KB_DIR) == before and not _aside(fetch)

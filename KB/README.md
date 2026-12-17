@@ -11,8 +11,9 @@ python scripts/fetch_vector_db.py
 ```
 
 Downloads `td_builder_kb_v0.2.2.zip` over public HTTPS (no API key, no `gh`, no GitHub account),
-verifies its sha256, and extracts the runtime artifacts below into this folder. Re-running is a no-op
-once populated. `python scripts/check_deps.py` confirms the result.
+verifies its sha256, and extracts the runtime artifacts below into this folder. Re-running does
+nothing while that release is in place, and updates a KB fetched from an older one (the old files
+move to `previous-<date>/` here). `python scripts/check_deps.py` confirms the result.
 
 ## Contents
 

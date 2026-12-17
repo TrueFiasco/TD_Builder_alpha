@@ -13,10 +13,14 @@
   removed and gain ten for the new operators.
 - **`fetch_vector_db.py` updates a KB from an older release.** It used to stop at
   "already populated", so an update of the code kept the old data under the new
-  version label. Now the old files move to `KB/previous-<date>/` (nothing is deleted)
-  and the pinned release is fetched; if a file is in use, everything goes back. A KB
-  built on this machine, changed, or of unknown origin is kept unless `--replace` is
-  given.
+  version label. Now the pinned release is fetched, unpacked and checked in a side
+  folder and then swapped in; what it replaces moves to `KB/previous-<date>/` (nothing
+  is deleted). A full disk, a file in use or an interruption leaves the KB as it was;
+  before, a first install cut off while unpacking could pass for a complete one. A
+  complete KB built on this machine, changed, or of unknown origin is kept unless
+  `--replace` is given.
+- The designer prompts' operator index lists all 650 operators (glTF In/Out COMP and
+  Script POP were missing), and the prompts describe it as it is.
 - **The knowledge base build describes TouchDesigner 2025.33070** (owner-approved
   edits 1-14; in the KB since 0.2.2).
   The corrections are tracked data, `kb_build/corrections_data/`, applied to the

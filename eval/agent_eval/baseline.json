@@ -37,7 +37,7 @@
           "prior": "0.2.0"
         },
         "kb_sha": {
-          "current": "8e60f8333042437ffcbb568daa3c58b7c381d8c3921f7d95b9968c43107b23de",
+          "current": "8bea61d1ed7a49dc9805ff4d9e2d5d90dd4d673189e135eef01e4d3eec490ce9",
           "prior": "1a273d114ae9ebca531ac410dd5c01bb747046617de9dee5a87423a3e9207633"
         }
       },
@@ -140,7 +140,7 @@
     "guidance_hash": "c5db2446b0aab8fe9a446f0ba53c252b01a98bfe43cf9508fa9cf71f17570acc",
     "kb_manifest_version": "0.2.2",
     "kb_root": "KB",
-    "kb_sha": "8e60f8333042437ffcbb568daa3c58b7c381d8c3921f7d95b9968c43107b23de",
+    "kb_sha": "8bea61d1ed7a49dc9805ff4d9e2d5d90dd4d673189e135eef01e4d3eec490ce9",
     "live_tool_inventory_hash": "dd7ba185ea8bb72723151ca1e7422c5f411a94426b64d878e046cafe0ece2245",
     "model_id": "claude-sonnet-4-6",
     "scenario_set_version": "1.1.0",

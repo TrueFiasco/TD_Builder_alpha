@@ -226,6 +226,17 @@ def test_operator_index_lists_only_creatable_operators():
         "census:\n  " + "\n  ".join(bad))
 
 
+def test_operator_index_lists_every_creatable_operator():
+    """The designer prompts say: a name that is not in the index does not create."""
+    doc = yaml.safe_load(
+        (EXPERTISE / "td_operators_v2.yaml").read_text(encoding="utf-8"))
+    census = json.loads((REPO / "eval" / "ground_truth" / "td_census.json")
+                        .read_text(encoding="utf-8"))["operators"]
+    missing = {fam: sorted({t[:-len(fam)] for t in types} - {str(n) for n in doc["operator_index"][fam]})
+               for fam, types in census.items()}
+    assert {f: m for f, m in missing.items() if m} == {}
+
+
 def test_operator_catalogue_names_only_creatable_operators():
     doc = yaml.safe_load(
         (EXPERTISE / "td_operators.yaml").read_text(encoding="utf-8"))

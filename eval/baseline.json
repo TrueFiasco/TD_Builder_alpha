@@ -489,10 +489,10 @@
     ],
     "deterministic": true
   },
-  "notes": "Baseline = the shipped enhanced path (use_legacy=False), the gate later phases must beat. Today enhanced==legacy ranking (same dense MiniLM TDDocSearch); they diverge once Phase 2 edits _enhanced_search. recall@k is hit-rate (success@k). Name-integrity ground truth is operators.json + operator_ground_truth/operator_types.json.",
+  "notes": "Baseline = the shipped enhanced path (use_legacy=False), the gate later phases must beat. recall@k is hit-rate (success@k). Name-integrity ground truth is operators.json + operator_ground_truth/operator_types.json.",
   "identity": {
     "kb_manifest_version": "0.2.2",
-    "kb_sha": "8e60f8333042437ffcbb568daa3c58b7c381d8c3921f7d95b9968c43107b23de",
+    "kb_sha": "8bea61d1ed7a49dc9805ff4d9e2d5d90dd4d673189e135eef01e4d3eec490ce9",
     "kb_root": "KB"
   }
 }

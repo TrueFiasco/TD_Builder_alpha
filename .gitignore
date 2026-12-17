@@ -61,7 +61,8 @@ MCP/server_core/output/
 !eval/agent_eval/fixtures/*.tox.dir/**
 
 # === KB — fetched via scripts/fetch_vector_db.py, never committed ===
-# The runtime KB ships as one GitHub Release asset (td_builder_kb_v0.2.0.zip)
+# The runtime KB ships as one GitHub Release asset (named in
+# scripts/vector_db_release.json)
 # and is extracted into KB/ on the user's machine. Keep the generated artifacts
 # out of git so a clone never carries ~180 MB. The small KB files that DO ship
 # in git — KB/README.md, KB/manifest.json, KB/wiki_supplemental/,
@@ -80,6 +81,7 @@ KB/sources.lock.json
 KB/kb_receipt.json
 # The release files fetch_vector_db.py moved aside when it updated the KB.
 KB/previous-*/
+KB/.incoming/
 # Dev-only KB inputs (snippet/palette captures) — not shipped at all (V0.2 work)
 KB/sources/
 # Dev/QA artifacts present in the dev KB (via the local junction) but not part

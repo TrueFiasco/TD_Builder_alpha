@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -119,6 +121,75 @@ def test_sweep_with_tools_runs_the_build_and_a_break_fails(
     sweep = R.run_sweep(_sweep_args(tmp_path), R.load_config(), sc, "replay", None, {})
     assert sweep["results"]["s01_chop_chain"][0].verdict == "FAIL"
     assert R.write_outputs(_sweep_args(tmp_path), R.load_config(), sweep, sc) == 1
+
+
+# ---------------------------------------------------------------------------
+# each replay trial has its own component store
+# ---------------------------------------------------------------------------
+class _FakeServer:
+    """Keeps a 'search stack' the way the real one does: what is loaded changes
+    only on reload, from the folder the environment names at that moment."""
+
+    def __init__(self):
+        self.mod = self
+        self.hybrid_search = self
+        self.loaded = None
+        self.seen = []
+        self.fail = False
+
+    def reload_user_store(self):
+        self.loaded = os.environ.get("TD_BUILDER_USER_DIR")
+        return False, "user store absent"
+
+    def call(self, tool, args):
+        if tool != "get_server_info":
+            store = Path(os.environ["TD_BUILDER_USER_DIR"])
+            palette = Path(os.environ["TD_USER_PALETTE_DIR"])
+            self.seen.append((store, palette, self.loaded,
+                              sorted(x.name for x in store.iterdir())))
+            (store / "user_components.json").write_text("{}", encoding="utf-8")
+            if self.fail:
+                raise RuntimeError("server died")
+        return SimpleNamespace(ok=True, text="{}")
+
+
+@pytest.fixture
+def fake_server(monkeypatch, tmp_path):
+    import inproc
+    srv = _FakeServer()
+    monkeypatch.setattr(inproc, "get_probe", lambda: srv)
+    monkeypatch.setattr(inproc, "ensure_warm", lambda: None)
+    traces = tmp_path / "traces"
+    traces.mkdir()
+    for sid in ("a", "b"):
+        (traces / f"{sid}.jsonl").write_text(
+            json.dumps({"tool": "register_component", "args": {}}) + "\n", encoding="utf-8")
+    monkeypatch.setattr(R, "TRACES_DIR", traces)
+    monkeypatch.setenv("TD_BUILDER_USER_DIR", str(tmp_path / "session"))
+    monkeypatch.delenv("TD_USER_PALETTE_DIR", raising=False)
+    return srv
+
+
+def test_replay_trials_never_see_each_others_components(fake_server, tmp_path):
+    """s19 and s21 both register a 'knotgen' from their own run dir. In one
+    shared store the second is refused (kind 'name_taken'): the first nightly
+    that really compared went red there, 2026-12-17."""
+    for sid in ("a", "b"):
+        R.run_replay_once({"id": sid}, tmp_path / sid, {})
+    (s1, p1, l1, in1), (s2, p2, l2, in2) = fake_server.seen
+    assert s1 != s2 and p1 != p2
+    assert in1 == in2 == []                         # each starts empty
+    assert (Path(l1), Path(l2)) == (s1, s2)         # and the search looks there
+    assert s1.parent == (tmp_path / "a").resolve()
+
+
+def test_replay_restores_the_session_store_even_after_a_crash(fake_server, tmp_path):
+    fake_server.fail = True
+    with pytest.raises(RuntimeError, match="server died"):
+        R.run_replay_once({"id": "a"}, tmp_path / "a", {})
+    assert os.environ["TD_BUILDER_USER_DIR"] == str(tmp_path / "session")
+    assert "TD_USER_PALETTE_DIR" not in os.environ
+    assert fake_server.loaded == str(tmp_path / "session")
 
 
 # ---------------------------------------------------------------------------

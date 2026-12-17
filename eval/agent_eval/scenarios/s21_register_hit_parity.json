@@ -1,6 +1,6 @@
 {
   "id": "s21_register_hit_parity",
-  "version": 1,
+  "version": 2,
   "gate": true,
   "tags": [
     "tier1",
@@ -49,7 +49,7 @@
       {
         "tool_result_re": {
           "tool": "hybrid_search",
-          "re": "Custom parameters:[\\s\\S]{0,400}?menu tokens: trefoil\\|figure8\\|torus\\|circle"
+          "re": "(?:Custom parameters|custom parameters, continued):[\\s\\S]{0,400}?menu tokens: trefoil\\|figure8\\|torus\\|circle"
         }
       },
       {
@@ -69,5 +69,5 @@
     },
     "validate": null
   },
-  "notes": "W7 Δ1 regression scenario (PR #37): palette-parity of the user-hit envelope, at the AGENT surface. The server-level guarantee is already unit-pinned in tests/retrieval_user/test_register_component_server.py; what this adds is that the MODEL sees the honest shape and reports the absence rather than hallucinating the fields it expects from operator hits. Parity is structural, not special-cased: user chunk metadata carries 'name' (kb_build/user_components.py base_meta), never 'operator_name', and mcp_server's hydration gate only fires when meta['operator_name'] / a top-level operator_name / a top-level 'name' resolves — a user hit satisfies none, so _hydrate_hit_params is never called and no parameter_names/parameters/parameters_capped appear, exactly as shipped Derivative palette block hits behave. The parity regex depends on hit SERIALIZATION ORDER: RetrievalStack.search emits {content, metadata, score, score_kind} in that order, so 'license_tier' (inside metadata) always precedes 'score_kind', and the trailing \\s*\\} proves the hit object CLOSES right after score_kind — any hydration field would append after it and break the match. The {0,1200} lazy span is bounded well above the ~400-char metadata block and cannot skate into the next hit, since every hit stamps score_kind. score_kind accepts reranked OR dense_fallback so the scenario is portable across a healthy install and a no-cross-encoder one (the KB ships the reranker, so 'reranked' is the normal value; dense_fallback is W7's no-CE value for user-injected chunks). Non-compact mode is deliberate: it is the mode where KB operator hits DO carry hydrated 'parameters', so a user hit lacking them is a real contrast rather than a mode artifact. See s19 notes for fixture provenance."
+  "notes": "W7 Δ1 regression scenario (PR #37): palette-parity of the user-hit envelope, at the AGENT surface. The server-level guarantee is already unit-pinned in tests/retrieval_user/test_register_component_server.py; what this adds is that the MODEL sees the honest shape and reports the absence rather than hallucinating the fields it expects from operator hits. Parity is structural, not special-cased: user chunk metadata carries 'name' (kb_build/user_components.py base_meta), never 'operator_name', and mcp_server's hydration gate only fires when meta['operator_name'] / a top-level operator_name / a top-level 'name' resolves — a user hit satisfies none, so _hydrate_hit_params is never called and no parameter_names/parameters/parameters_capped appear, exactly as shipped Derivative palette block hits behave. The parity regex depends on hit SERIALIZATION ORDER: RetrievalStack.search emits {content, metadata, score, score_kind} in that order, so 'license_tier' (inside metadata) always precedes 'score_kind', and the trailing \\s*\\} proves the hit object CLOSES right after score_kind — any hydration field would append after it and break the match. The {0,1200} lazy span is bounded well above the ~400-char metadata block and cannot skate into the next hit, since every hit stamps score_kind. score_kind accepts reranked OR dense_fallback so the scenario is portable across a healthy install and a no-cross-encoder one (the KB ships the reranker, so 'reranked' is the normal value; dense_fallback is W7's no-CE value for user-injected chunks). Non-compact mode is deliberate: it is the mode where KB operator hits DO carry hydrated 'parameters', so a user hit lacking them is a real contrast rather than a mode artifact. v2 (2026-12-17): the menu-token pattern also accepts a later part of a split parameter list ('custom parameters, continued:'), because since 2026-12 a component's I/O text longer than the embedding window is stored as several hits. Prompt byte-identical, and the pattern accepts everything v1 did, so the recorded 5/5 still holds. See s19 notes for fixture provenance."
 }

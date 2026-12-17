@@ -18,6 +18,7 @@ binary. The real-Chroma counterparts live in tests/retrieval_user.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -480,6 +481,31 @@ def test_am13_a_short_parameter_list_keeps_its_one_chunk():
     io = [r for r in rows if r["chunk_type"] == "block_io"]
     assert [r["id"] for r in io] == ["user:block:small:io"]
     assert "part 1 of" not in io[0]["text"] and "continues" not in io[0]["text"]
+
+
+@pytest.mark.parametrize("sid", ["s19_register_search_roundtrip",
+                                 "s20_register_exact_name", "s21_register_hit_parity"])
+def test_am13_the_replayed_scenarios_still_find_their_wording(sid):
+    """The nightly replay searches the component text for fixed wording. Its own
+    tests run only at night, so a change of the chunk layout is checked here
+    against the very spec each recorded run registered."""
+    ev = REPO / "eval" / "agent_eval"
+    calls = [json.loads(ln) for ln in (ev / "traces" / f"{sid}.jsonl")
+             .read_text(encoding="utf-8").splitlines()]
+    spec = [c["args"]["specs"][0] for c in calls if c.get("tool") == "register_component"
+            and not c["args"].get("prepare")][-1]
+    entry, _ = uc.build_entry(
+        uc.parse_component(ev / "fixtures" / "knotgen.tox.dir"), source="project",
+        tox_path="knotgen.tox", summary=spec["summary"], use_cases=spec["use_cases"],
+        parameter_descriptions=spec["parameter_descriptions"])
+    text = "\n".join(r["text"] for r in uc.component_block_rows(spec["name"], entry))
+    scenario = json.loads((ev / "scenarios" / f"{sid}.json").read_text(encoding="utf-8"))
+    wanted = [a["tool_result_re"]["re"] for a in scenario["expect"]["trace"]
+              if "tool_result_re" in a and re.search(
+                  "ustom parameters|menu tokens|Numpoints|Scale", a["tool_result_re"]["re"])]
+    assert wanted
+    for rx in wanted:
+        assert re.search(rx, text), f"{sid} no longer finds {rx!r}"
 
 
 def test_am13_update_and_remove_cover_every_part(env, monkeypatch):

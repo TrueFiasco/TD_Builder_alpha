@@ -41,6 +41,7 @@ py -3.11 -m venv .venv
 pip install -e ".[dev]"
 
 # 3. Download the knowledge base (~108 MB zip) — public HTTPS, no GitHub account needed
+#    Run it again after updating the code: it fetches the KB only if the release changed.
 python scripts\fetch_vector_db.py
 
 # 4. Verify your install
@@ -73,7 +74,7 @@ The KB and builder are gated by a published eval harness ([eval/](eval/)) — ev
   offline `.tox` files into a running TouchDesigner).
 - **Retrieval quality**: labeled benchmark (recall@k / MRR / nDCG) with a frozen trend gate,
   held-out paraphrases against overfitting, and a coverage tier spanning **≥90% of operators in
-  every family** (all 663 KB entries enumerated). Hybrid retrieval (dense + BM25 + reranker) took
+  every family** (all 669 KB entries enumerated). Hybrid retrieval (dense + BM25 + reranker) took
   the aggregate score from 0.86 → 0.93 over dense-only.
 - **Name integrity**: zero retokenized operator names in returned chunks (was 294 pre-redesign).
 

@@ -295,3 +295,42 @@ def test_main_refuses_a_census_without_a_build(tmp_path, monkeypatch):
         build_kb.main()
     assert ei.value.code == 2
     assert not (tmp_path / "out").exists()
+
+
+# ---------------------------------------------------------------------------
+# the lock ships in the public download: no folder of this machine in it
+# ---------------------------------------------------------------------------
+def test_sources_lock_names_its_inputs_without_local_folders(tmp_path, monkeypatch):
+    main = tmp_path / "somebody" / "main"
+    repo = main / ".claude" / "worktrees" / "wt"
+    td = tmp_path / "Program Files" / "Derivative" / "TouchDesigner.2025.33070"
+    res = main / "New KB build" / "Resources"
+    files = {res / "expertise" / "a.yaml": "expertise/a.yaml",
+             repo / "kb_build" / "corrections_data" / "kb.json": "kb_build/corrections_data/kb.json",
+             main / "KB" / "operators.json": "KB/operators.json",
+             td / "Config" / "Help.json": "TouchDesigner/Config/Help.json",
+             tmp_path / "elsewhere" / "x.json": "x.json",
+             tmp_path / "TouchDesigner Projects" / "a client" / "y.json": "y.json"}
+    for f in files:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("{}", encoding="utf-8")
+    missing = main / "KB" / "gone.json"
+    monkeypatch.setattr(build_kb.C, "MAIN", main)
+    monkeypatch.setattr(build_kb.C, "RES", res)
+    monkeypatch.setattr(build_kb, "REPO", repo)
+    build_kb.write_sources_lock([*files, missing], tmp_path, "099.2025.33070")
+    text = (tmp_path / "sources.lock.json").read_text(encoding="utf-8")
+    lock = json.loads(text)
+    assert {r["path"] for r in lock["inputs"]} == set(files.values()) | {"KB/gone.json"}
+    assert [r["path"] for r in lock["inputs"] if r.get("missing")] == ["KB/gone.json"]
+    assert lock["corpus_root"] == "New KB build/Resources"
+    assert not any(w in text for w in ("somebody", "worktrees", "Projects", "client"))
+
+
+def test_registry_header_counts_this_build():
+    old = {"total_operators": 673, "parsed_at": "2025-12-05",
+           "regrounded": {"build_tokens_added": 637, "operators_out": 663}}
+    new = build_kb.registry_header(old, 669, "099.2025.33070")
+    assert new == {"total_operators": 669, "td_build": "099.2025.33070",
+                   "parsed_at": "2025-12-05", "regrounded": {"build_tokens_added": 637}}
+    assert old["total_operators"] == 673 and build_kb.registry_header(None, 1, "b")["td_build"] == "b"

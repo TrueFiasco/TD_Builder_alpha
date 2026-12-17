@@ -37,7 +37,9 @@ def _cap(env_name: str, default: int) -> int:
 
 # Generous defaults: a normal component/query serialises well under these; only a
 # genuinely huge network or heavy multi-result enrichment trips the budget.
-HYBRID_SEARCH_MAX_BYTES = _cap("TD_HYBRID_SEARCH_MAX_BYTES", 96 * 1024)  # 96 KB
+# 64 KB: a client may refuse a longer answer outright (Claude Code did at 88,000
+# characters), and a shed answer is worth more than a refused one.
+HYBRID_SEARCH_MAX_BYTES = _cap("TD_HYBRID_SEARCH_MAX_BYTES", 64 * 1024)
 
 # Stage-3 shed: chars of a hit's `content` snippet kept (enough for the
 # operator-identifying lead sentence; the omitted length is always reported).

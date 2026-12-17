@@ -10,17 +10,18 @@ fetched on install, which keeps the repo lean.
 python scripts/fetch_vector_db.py
 ```
 
-Downloads `td_builder_kb_v0.2.0.zip` over public HTTPS (no API key, no `gh`, no GitHub account),
-verifies its sha256, and extracts the runtime artifacts below into this folder. Re-running is a no-op
-once populated. `python scripts/check_deps.py` confirms the result.
+Downloads `td_builder_kb_v0.2.2.zip` over public HTTPS (no API key, no `gh`, no GitHub account),
+verifies its sha256, and extracts the runtime artifacts below into this folder. Re-running does
+nothing while that release is in place, and updates a KB fetched from an older one (the old files
+move to `previous-<date>/` here). `python scripts/check_deps.py` confirms the result.
 
 ## Contents
 
 | File / dir | What it is | Ships how |
 |---|---|---|
-| `operators.json` (~34 MB) | Enriched operator specs — the source of truth for validation + lookups | **fetched** |
+| `operators.json` (~36 MB) | Enriched operator specs — the source of truth for validation + lookups | **fetched** |
 | `knowledge_graph_enhanced.gpickle` (~9 MB) | The knowledge graph (operators, params, examples, patterns) | **fetched** |
-| `vector_db/` (~41 MB) | ChromaDB vector store — 6,447 condensed pointer chunks, embedded with **all-MiniLM-L6-v2** (local, key-free) | **fetched** |
+| `vector_db/` (~43 MB) | ChromaDB vector store — 6,549 condensed pointer chunks, embedded with **all-MiniLM-L6-v2** (local, key-free) | **fetched** |
 | `lexical_index/bm25.pkl` (~8 MB) | BM25 lexical index backing hybrid (dense + sparse) retrieval | **fetched** |
 | `models/ms-marco-MiniLM-L-6-v2/` (~87 MB) | Bundled cross-encoder reranker (offline, key-free) | **fetched** |
 | `sources.lock.json` | Build provenance (pinned source revisions) | **fetched** |

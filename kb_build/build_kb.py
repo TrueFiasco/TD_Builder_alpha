@@ -33,6 +33,8 @@ import corrections
 import opsnippets
 import td_stubs
 
+REPO = Path(__file__).resolve().parents[1]      # this checkout (C.MAIN is the main tree)
+
 # (module, label) in plan build order. Missing modules are skipped (so the index
 # can grow one section at a time). §6.1 + §6.2 share ingest_operators.
 SECTION_ORDER = [
@@ -150,17 +152,42 @@ def stage_graph(idn, out_dir: Path) -> dict:
                            f"the shipped gpickle is NOT a substitute") from e
 
 
+def _lock_path(p: Path) -> str:
+    """An input's path as the lock names it. The lock ships in the public KB
+    download, so it never carries this machine's folders: corpus files are named
+    from the corpus, repo files from the repo (this checkout or the main tree),
+    a file of the installed program (Derivative/TouchDesigner...) from
+    'TouchDesigner/' on, and anything else by its bare file name."""
+    p = Path(p)
+    for root in (C.RES, REPO, C.MAIN):
+        if root in p.parents:
+            return p.relative_to(root).as_posix()
+    for i, part in enumerate(p.parts[1:], start=1):
+        if part.lower().startswith("touchdesigner") and p.parts[i - 1].lower() == "derivative":
+            return "/".join(("TouchDesigner",) + p.parts[i + 1:])
+    return p.name
+
+
+def registry_header(meta: dict, n_operators: int, td_build: str) -> dict:
+    """operators.json's ``metadata`` for this build. It used to be carried over
+    unchanged, so the file kept the operator counts of much earlier stages."""
+    out = {**(meta or {}), "total_operators": n_operators, "td_build": td_build}
+    if isinstance(out.get("regrounded"), dict):
+        out["regrounded"] = {k: v for k, v in out["regrounded"].items() if k != "operators_out"}
+    return out
+
+
 def write_sources_lock(inputs: list[Path], out_dir: Path, td_build: str):
     recs = []
     for p in sorted(set(inputs), key=lambda x: str(x)):
         if p.exists() and p.is_file():
-            recs.append({"path": str(p.relative_to(C.RES)) if C.RES in p.parents else str(p),
+            recs.append({"path": _lock_path(p),
                          "sha256": _sha256(p), "size": p.stat().st_size})
         else:
-            recs.append({"path": str(p), "missing": True})
+            recs.append({"path": _lock_path(p), "missing": True})
     lock = {
         "td_build": td_build,
-        "corpus_root": str(C.RES),
+        "corpus_root": _lock_path(C.RES),
         "embedding_model": C.MODEL_ID,
         "generated": datetime.now(timezone.utc).isoformat(),
         "inputs": recs,
@@ -252,7 +279,8 @@ def main():
     # Was a verbatim copy of the shipped operators.json; now writes the Identity's
     # registry — regrounded base (build-gate) + injected tuplet components — so the
     # runtime get_parameter_detail resolves tuplet codes (lag1=0.2) and the staged
-    # registry matches the chunks. Classes/concepts/metadata are preserved.
+    # registry matches the chunks. Classes/concepts are preserved.
+    idn.raw["metadata"] = registry_header(idn.raw.get("metadata"), len(idn.operators), td_build)
     (out_dir / "operators.json").write_text(
         json.dumps(idn.raw, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"[operators] registry source={idn.source_path.name}  "

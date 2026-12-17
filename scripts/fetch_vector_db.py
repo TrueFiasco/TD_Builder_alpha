@@ -10,12 +10,17 @@ no `gh` CLI, no auth, no GitHub account needed. If the release is private it
 falls back to `gh release download` (your `gh` token).
 
 Skips if `KB/` is already populated (`operators.json` + a non-empty `vector_db/` +
-the Phase-2 `lexical_index/bm25.pkl` and bundled `models/` reranker).
+the Phase-2 `lexical_index/bm25.pkl` and bundled `models/` reranker) with the pinned
+release. A KB this script fetched from another release is updated. A complete KB built
+on this machine, or one of unknown origin, is left alone unless you pass `--replace`.
+The new files are unpacked and checked in a side folder first, then swapped in; what
+they replace moves to `KB/previous-<date>/`, nothing is deleted.
 Reads repo/tag/asset/sha256 (and optional direct `url`) from
 `scripts/vector_db_release.json`, verifies the hash, and extracts into `KB/`.
 """
 from __future__ import annotations
 
+import argparse
 import contextlib
 import hashlib
 import json
@@ -109,6 +114,96 @@ def _already_populated() -> bool:
     return lexical and reranker
 
 
+def _installed_release(m: dict) -> str:
+    """What the populated KB/ is, measured against the pinned release:
+
+      "current"    - the pickled artifacts are the pinned ones (or nothing is pinned);
+      "incomplete" - the same, but a file of the release is missing;
+      "older"      - this script fetched it, from another release, and it is unchanged;
+      "other"      - built here, changed since, or of unknown origin.
+    """
+    pins = m.get("artifact_sha256") or {}
+    on_disk = {rel: _sha256(KB_DIR / rel) for rel in pins if (KB_DIR / rel).exists()}
+    if all(on_disk.get(rel) == str(pin).lower() for rel, pin in pins.items()):
+        complete = all((KB_DIR / c.rstrip("/")).exists() for c in m.get("contents") or [])
+        return "current" if complete else "incomplete"
+    try:
+        receipt = json.loads((KB_DIR / "kb_receipt.json").read_text(encoding="utf-8"))
+        unchanged = all(receipt["artifacts"][rel]["sha256"] == sha
+                        for rel, sha in on_disk.items())
+        if receipt["source"] == "fetch_vector_db" and unchanged:
+            return "older"
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return "other"
+
+
+def _unpack(zip_path: Path, staging: Path, m: dict) -> None:
+    """Extract, check and receipt the bundle in ``staging``; KB/ is not touched."""
+    if staging.exists():                  # left by a run that was cut off
+        shutil.rmtree(staging)
+    staging.mkdir(parents=True)
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            zf.extractall(staging)
+    except (OSError, zipfile.BadZipFile) as e:
+        sys.exit(f"Could not unpack {zip_path.name} ({e}).\n"
+                 "  Is the disk full? Nothing in KB/ was changed.")
+    missing = [c for c in m.get("contents") or [] if not (staging / c.rstrip("/")).exists()]
+    if missing:
+        sys.exit(f"The release zip lacks {', '.join(missing)}, which the manifest lists - "
+                 "fix scripts/vector_db_release.json. Nothing in KB/ was changed.")
+    _verify_and_receipt_artifacts(m, staging)
+
+
+def _swap_in(staging: Path) -> None:
+    """Put the checked bundle into KB/; what it replaces moves to KB/previous-<date>/.
+
+    All or nothing: if a file cannot be moved (a running MCP server holds
+    vector_db open) or the run is interrupted, every file goes back to where it
+    was. The receipt goes in last.
+    """
+    names = sorted((p.name for p in staging.iterdir()),     # vector_db is the one in use
+                   key=lambda n: (n == "kb_receipt.json", n != "vector_db", n))
+    stem = f"previous-{time.strftime('%Y%m%d-%H%M%S')}"
+    aside, n = KB_DIR / stem, 0
+    while aside.exists():
+        n += 1
+        aside = KB_DIR / f"{stem}-{n}"
+    old = [name for name in names if (KB_DIR / name).exists()]
+    moves = ([(KB_DIR / name, aside / name) for name in old]
+             + [(staging / name, KB_DIR / name) for name in names])
+    if old:
+        aside.mkdir(parents=True)
+    tried = []
+    try:
+        for src, dst in moves:
+            tried.append((src, dst))
+            src.rename(dst)
+    except BaseException as e:
+        stuck = []
+        for src, dst in reversed(tried):
+            if src.exists():
+                continue                  # this one never moved
+            try:
+                dst.rename(src)
+            except OSError:
+                stuck.append(f"{dst} -> {src}")
+        if stuck:
+            sys.exit(f"The update failed ({e!r}) and these could not be put back. Move them "
+                     "by hand:\n  " + "\n  ".join(stuck))
+        if old:
+            aside.rmdir()
+        if not isinstance(e, OSError):
+            raise
+        sys.exit(f"Could not put the new knowledge base in place ({e}).\n"
+                 "  Another process holds KB/ open - stop the MCP server (and anything\n"
+                 "  else using the KB), then re-run this script. Nothing was changed.")
+    if old:
+        print(f"The files it replaces are now in {aside}")
+        print("  (delete that folder once the new knowledge base works)")
+
+
 def _retire_unhealthy_vector_db() -> None:
     """Move an existing-but-unhealthy vector_db/ aside before extraction.
 
@@ -166,8 +261,8 @@ def _kb_integrity():
     return mod
 
 
-def _verify_and_receipt_artifacts(m: dict) -> None:
-    """Post-extract: pin-check the pickled artifacts, then write the KB receipt.
+def _verify_and_receipt_artifacts(m: dict, kb: Path) -> None:
+    """Pin-check the pickled artifacts extracted to ``kb``, then write its receipt.
 
     The zip-level sha256 above already proves the bundle; this closes two gaps:
       - artifact pins (manifest `artifact_sha256`) drifting from the published
@@ -180,7 +275,7 @@ def _verify_and_receipt_artifacts(m: dict) -> None:
     pins = m.get("artifact_sha256") or {}
     if pins:
         for rel, expected in pins.items():
-            p = KB_DIR / rel
+            p = kb / rel
             if not p.exists():
                 sys.exit(f"Pinned artifact missing after extract: {rel}\n"
                          "The release zip and the manifest's artifact_sha256 disagree - "
@@ -194,10 +289,9 @@ def _verify_and_receipt_artifacts(m: dict) -> None:
     else:
         print("WARNING: no artifact_sha256 pins in the manifest - the runtime will rely "
               "on the KB receipt alone for pickle integrity.")
-    rp = ki.write_receipt(KB_DIR, source="fetch_vector_db",
-                          extra={"release_asset": m.get("asset"), "release_tag": m.get("tag")})
-    if rp:
-        print(f"Wrote KB receipt: {rp}")
+    if ki.write_receipt(kb, source="fetch_vector_db",
+                        extra={"release_asset": m.get("asset"), "release_tag": m.get("tag")}):
+        print("Wrote the KB receipt.")
 
 
 def _download_https(url: str, dest: Path) -> bool:
@@ -225,13 +319,33 @@ def _download_gh(repo: str, tag: str, asset: str, out_dir: Path) -> bool:
     return r.returncode == 0
 
 
-def main() -> int:
-    if _already_populated():
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Fetch the TD Builder knowledge base into KB/")
+    ap.add_argument("--replace", action="store_true",
+                    help="replace a KB that is not a fetched release (built here, or of "
+                         "unknown origin); its files are moved aside, not deleted")
+    args = ap.parse_args(argv or [])
+
+    populated = _already_populated()
+    if populated and not MANIFEST.exists():     # no release to compare with
         print(f"KB/ already populated - nothing to do. ({KB_DIR})")
         return 0
-
     m = _load_manifest()
     repo, tag, asset = m["repo"], m["tag"], m["asset"]
+    if populated:
+        installed = _installed_release(m)
+        if installed == "current":
+            print(f"KB/ already populated - nothing to do. ({KB_DIR})")
+            return 0
+        if installed == "other" and not args.replace:
+            print(f"KB/ is populated, but not with release {tag}: it was built on this "
+                  f"machine, changed, or is of unknown origin. ({KB_DIR})\n"
+                  "  Nothing was changed. To fetch the release and move these files "
+                  "aside, run:\n    python scripts/fetch_vector_db.py --replace")
+            return 0
+        print(f"KB/ holds an incomplete copy of {tag} - fetching it again."
+              if installed == "incomplete" else
+              f"KB/ holds another knowledge base than {tag} - updating it.")
     expected_sha = m.get("sha256")
     url = m.get("url") or f"https://github.com/{repo}/releases/download/{tag}/{asset}"
 
@@ -273,12 +387,15 @@ def main() -> int:
         print("WARNING: no sha256 in manifest - skipping verification.")
 
     KB_DIR.mkdir(parents=True, exist_ok=True)
-    _retire_unhealthy_vector_db()
     print(f"Extracting the KB bundle into {KB_DIR} ...")
-    with zipfile.ZipFile(zip_path) as zf:
-        zf.extractall(KB_DIR)
-
-    _verify_and_receipt_artifacts(m)
+    staging = KB_DIR / ".incoming"        # inside KB/: a rename must not cross drives
+    try:
+        _unpack(zip_path, staging, m)
+        if not (staging / "vector_db").exists():   # else the swap moves the old one aside
+            _retire_unhealthy_vector_db()
+        _swap_in(staging)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
     zip_path.unlink(missing_ok=True)
     try:
@@ -290,4 +407,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

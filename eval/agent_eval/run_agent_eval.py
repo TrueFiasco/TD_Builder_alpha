@@ -78,6 +78,11 @@ DISALLOWED_BUILTINS = [
     "TodoRead", "KillShell", "BashOutput", "SlashCommand", "Skill",
     "EnterPlanMode", "ExitPlanMode",
 ]
+# The built-ins a Lane-M run may have at all (--tools): only ToolSearch, which
+# loads the MCP tools' schemas. The denylist above names known tools, so each new
+# CLI release could add one it does not know (Artifact and Monitor did, 2.1.283),
+# and a run that used it was booked as ERROR. The denylist stays as a second line.
+AVAILABLE_BUILTINS = ("ToolSearch",)
 
 
 # ---------------------------------------------------------------------------
@@ -412,6 +417,11 @@ def builtin_tool_flags(scenario: dict, deny_roots) -> tuple[list, list]:
     return allowed, disallowed
 
 
+def available_builtins(scenario: dict) -> str:
+    """The --tools value: the fixed set plus the scenario's opted-in built-ins."""
+    return ",".join([*AVAILABLE_BUILTINS, *(scenario.get("builtin_tools") or ())])
+
+
 def run_model_once(scenario: dict, trial_dir: Path, cfg: dict, model_id: str,
                    guided: bool, tvars: dict) -> tuple[NormalizedRun, Path]:
     work = trial_dir / "work"
@@ -465,6 +475,7 @@ def run_model_once(scenario: dict, trial_dir: Path, cfg: dict, model_id: str,
     cmd = [_cli_exe(cfg), "-p", "--model", model_id,
            "--output-format", "stream-json", "--verbose",
            "--mcp-config", str(cfg_path), "--strict-mcp-config",
+           "--tools", available_builtins(scenario),
            "--allowedTools", allowed, "--disallowedTools", disallowed]
     if guided:
         cmd += ["--append-system-prompt", GUIDANCE_PATH.read_text(encoding="utf-8")]

@@ -21,6 +21,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "MCP" / "server_core"))   # output_budget (pure)
 sys.path.insert(0, str(REPO / "MCP" / "live_client"))   # td_live_client (light deps)
@@ -573,3 +575,43 @@ def test_hydrate_parameter_names_visible_in_both_modes():
             assert "parameters" not in result
         else:
             assert set(result["parameters"].keys()) == set(names)
+
+
+# ---------------------------------------------------------------------------
+# hybrid_search's sample examples: small ones whole, large ones in short form
+# ---------------------------------------------------------------------------
+class _Graph:
+    def resolve_operator(self, name):
+        return {"operators": [{"name": name, "tokens": ["POP:glsl"]}]}
+
+
+def _example(n_ops: int, blob: int = 0) -> dict:
+    ops = [{"name": f"glsl{i}", "type": "POP:glsl" if i == 0 else "POP:math",
+            "parameters": {"p": "v", "code": "x" * blob}} for i in range(n_ops)]
+    return {"example_id": "POP/glslPOP/example2", "label": "L", "operators": ops,
+            "connections": [{"from": f"glsl{i}", "to": f"glsl{i + 1}", "to_input": "0"}
+                            for i in range(n_ops - 1)]}
+
+
+def test_small_sample_examples_go_out_whole(monkeypatch):
+    monkeypatch.setattr(srv, "knowledge_graph", _Graph())
+    rels = {"GLSL POP": {"sample_examples": [_example(3)]}, "Gone POP": {"error": "not found"}}
+    srv._shorten_sample_examples(rels)
+    assert rels["GLSL POP"]["sample_examples"] == [_example(3)]
+    srv._shorten_sample_examples(None)            # an answer without relationships
+
+
+@pytest.mark.parametrize("n_ops, blob, counted", [(12, 900, False), (163, 0, True), (200, 900, True)])
+def test_large_sample_examples_are_shortened_and_say_how_to_get_them(monkeypatch, n_ops, blob, counted):
+    monkeypatch.setattr(srv, "knowledge_graph", _Graph())
+    rels = {"GLSL POP": {"sample_examples": [_example(n_ops, blob), _example(2)]}}
+    srv._shorten_sample_examples(rels)
+    big, small = rels["GLSL POP"]["sample_examples"]
+    assert small == _example(2)
+    assert len(json.dumps(big)) < srv.SAMPLE_EXAMPLE_MAX_BYTES + 300
+    assert "example_id='POP/glslPOP/example2'" in big["_note"]
+    if counted:                                   # too long even by name: counted by type
+        assert big["operator_types"] == {"POP:math": n_ops - 1, "POP:glsl": 1}
+        assert (big["operator_count"], big["connection_count"]) == (n_ops, n_ops - 1)
+    else:
+        assert len(big["operators"]) == n_ops and big["parameters"]["glsl0"]["p"] == "v"

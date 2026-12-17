@@ -3,8 +3,31 @@
 ## Unreleased
 
 ### Changed
+- **The knowledge base is rebuilt: version 0.2.2, TouchDesigner 2025.33070** (release
+  `kb-v0.2.2`; run `python scripts/fetch_vector_db.py` after updating). 669 entries and 6,549 chunks (were 663 and 6,447); every one of the 650
+  operators TouchDesigner can create has an entry. Search quality on the same
+  questions is level: recall@5 0.9306 on the labelled set (unchanged; MRR 0.840 to
+  0.833, nDCG@10 0.631 to 0.626), and on the held-out set 57 of 72 in the first five
+  (were 59). `sources.lock.json`, which ships in the download, names its inputs without
+  the build machine's folders. The coverage questions drop the three whose operator was
+  removed and gain ten for the new operators.
+- **`fetch_vector_db.py` updates a KB from an older release.** It used to stop at
+  "already populated", so an update of the code kept the old data under the new
+  version label. Now the pinned release is fetched, unpacked and checked in a side
+  folder and then swapped in; what it replaces moves to `KB/previous-<date>/` (nothing
+  is deleted). A full disk, a file in use or an interruption leaves the KB as it was;
+  before, a first install cut off while unpacking could pass for a complete one. A
+  complete KB built on this machine, changed, or of unknown origin is kept unless
+  `--replace` is given.
+- **A search answer no longer swells with a large example.** `hybrid_search` attaches
+  example networks to its top operators; one over 4 KB now goes out in short form, with
+  the `find_operator_examples` call that returns it in full. A 163-operator GLSL POP
+  example, new in KB 0.2.2, had made answers of 88,000 characters, which Claude Code
+  refuses. The overall limit of a search answer is 64 KB (was 96 KB).
+- The designer prompts' operator index lists all 650 operators (glTF In/Out COMP and
+  Script POP were missing), and the prompts describe it as it is.
 - **The knowledge base build describes TouchDesigner 2025.33070** (owner-approved
-  edits 1-14; they reach `KB/` with the next rebuild, the shipped KB is unchanged).
+  edits 1-14; in the KB since 0.2.2).
   The corrections are tracked data, `kb_build/corrections_data/`, applied to the
   operator registry on every build, so a rebuild no longer undoes them; a correction
   that no longer fits stops the build, and none may remove a name measured in a
@@ -32,7 +55,7 @@
   `find_parameter_usage` answer an old name with the current parameter (`inset` on an
   Extrude POP is now `taper`), and examples that set the old name are found under the
   new one. `td_validate` warns about an old name instead of refusing it; a name
-  TouchDesigner never had is still an error. Takes effect with the next KB rebuild.
+  TouchDesigner never had is still an error. Needs KB 0.2.2.
 - The operator census is TouchDesigner 2025.33070: 650 operators.
 - **How to build is chosen by the job** (owner ruling, ticket 16). A new project
   or self-contained component is built offline; several nodes in an open project

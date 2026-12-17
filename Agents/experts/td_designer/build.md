@@ -115,7 +115,7 @@ When you call `find_parameter_usage` and retrieve examples, extract **ALL** para
 
 ## Operator Lookup
 
-Your expertise includes **Sweet 16** operators (full details) plus an **Operator Index** of 663 names covering 640 of TouchDesigner 2025.33070's 650 operators — 23 of the listed names are retired/renamed and will NOT create, and 10 real operators are absent.
+Your expertise includes **Sweet 16** operators (full details) plus an **Operator Index** covering 650 of TouchDesigner 2025.33070's 650 operators. A name that is not in the index does not create, even if the KB still describes it (it keeps 19 retired operators, each marked).
 
 **For operators NOT in Sweet 16:** Query `get_operator_info(operator="OPNAME")` (and `get_parameter_detail` / `hybrid_search`) before use.
 

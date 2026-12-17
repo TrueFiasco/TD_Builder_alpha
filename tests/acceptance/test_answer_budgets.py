@@ -203,3 +203,25 @@ def test_parameter_usage_returns_each_example_body_once(probe):
                 seen.add(ex["example_id"])
             else:
                 assert ex["_body_in_earlier_hit"] and ex["example_id"] in seen
+
+
+# --------------------------------------------------------------------------
+# hybrid_search: a large example network must not swell every search that meets
+# its operator (one 163-operator GLSL POP example made answers of 88,000
+# characters, which the client refused)
+# --------------------------------------------------------------------------
+@pytest.mark.parametrize("query", ["GLSL POP compute shader uniforms points",
+                                   "Clip Blender CHOP character animation",
+                                   "render pass with several lights and cameras"])
+def test_compact_search_fits_budget_and_points_to_the_full_example(probe, query):
+    r = probe.call("hybrid_search", {"query": query, "n_results": 3, "compact": True})
+    assert r.ok, r.text[:300]
+    assert _size(r.text) < BUDGET, f"{query}: {_size(r.text)} bytes"
+    rels = json.loads(r.text)["relationships"]
+    samples = [(op, ex) for op, rel in rels.items() for ex in rel.get("sample_examples") or []]
+    for op, ex in samples:
+        assert len(json.dumps(ex)) < 4 * 1024 + 300, (op, ex.get("example_id"))
+        if "_note" in ex:
+            full = probe.call("find_operator_examples",
+                              {"operator": op, "example_id": ex["example_id"]})
+            assert full.ok and "unknown-example" not in full.text

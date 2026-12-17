@@ -2,7 +2,7 @@ schema_version: '2.0'
 last_updated: '2025-12-20T23:30:00Z'
 validated_against: td_universal_parsed.json
 usage_note: |
-  IMPORTANT: 647 creatable operators (eval/ground_truth/td_census.json), not just the Sweet 16 below!
+  IMPORTANT: 650 creatable operators (eval/ground_truth/td_census.json), not just the Sweet 16 below!
   Sweet 16 = commonly used operators with full parameter documentation.
   All operators in operator_index are valid build targets.
   For any operator not in Sweet 16, use it directly - the builder supports all TD operators.
@@ -1005,6 +1005,8 @@ operator_index:
   - usd
   - widget
   - window
+  - gltfin
+  - gltfout
   DAT:
   - artnet
   - audiodevices
@@ -1192,6 +1194,7 @@ operator_index:
   - tube
   - twist
   - zed
+  - script
   SOP:
   - add
   - alembic

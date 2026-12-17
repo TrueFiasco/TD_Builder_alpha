@@ -25,7 +25,7 @@ Ask the model to use these tools:
   479 parsed example networks.
 
 Expected: structured results drawn from the canonical KB
-(`KB/operators.json` — 663 entries covering 640 of TouchDesigner 2025.33070's 650 operators) — real parameter names, no hallucination.
+(`KB/operators.json` — 669 entries covering 650 of TouchDesigner 2025.33070's 650 operators) — real parameter names, no hallucination.
 
 ## 2. Build a network offline as a `.tox`
 

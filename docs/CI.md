@@ -205,7 +205,7 @@ belt-and-braces rather than load-bearing. The lane therefore:
    the untracked main-tree corpus, absent on CI. See
    [`eval/ground_truth/README.md`](../eval/ground_truth/README.md) for
    provenance: the main-tree corpus stays authoritative; the committed file is
-   a pinned snapshot (TD build `0.99.2025.32460`);
+   a pinned snapshot (TD build `099.2025.33070`, the census build);
 3. gates with `python scripts/ci_compare_eval.py eval/baseline.json
    <candidate>`: aggregate recall@5/MRR/nDCG@10 may drop ≤ **0.02**,
    per-category metrics ≤ **0.05** (one flipped query in an n=12 category

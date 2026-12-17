@@ -193,6 +193,10 @@ def test_never_removes_a_measured_name():
      "ghost"),
     (lambda d: d["operators"]["Corner Pin TOP"]["groups"].__setitem__("ghost", ["ghostx"]),
      "group ghost"),
+    (lambda d: d["operators"]["Corner Pin TOP"]["groups"].__setitem__("color", []),
+     "no members"),
+    (lambda d: d["operators"]["Corner Pin TOP"]["groups"].__setitem__("level", ["colorr"]),
+     "is itself a parameter"),
     (lambda d: d["lifecycle"].__setitem__("Nope POP", {"family": "POP",
                                                         "lifecycle": "deprecated"}), "Nope POP"),
     (lambda d: d["lifecycle"]["Layer TOP"].__setitem__("successor", "Nope TOP"), "successor"),
@@ -273,14 +277,17 @@ def test_tracked_data_sizes_are_the_approved_ones():
         return sum(len(o.get(key, [])) for o in ops)
     assert total("remove_unreal") == 150          # edit 1
     assert total("rename") == 31                  # edit 2
-    assert total("groups") == 1407                # edit 3
+    # edit 3: the approved list has 1,407 groups. 54 are parameters of their own,
+    # 13 have real names the list does not hold, and Divide SOP `angle` is grouped
+    # by enrich_tuplets already: none of those is marked here.
+    assert total("groups") == 1339
     assert total("group_records") == 3105
     assert total("add") == 1507                   # edit 4
     assert total("remove_renamed") == 14          # edit 9
     assert total("remove_buttons") == 290         # edit 10
     assert total("types") == 170                  # edit 11
-    # edit 13: 1,867 measured hard limits; 44 sit on hidden parameters the KB
-    # does not list, and the new operators carry their own.
+    # edit 13: 1,867 measured hard limits; 44 sit on parameters the KB does not
+    # list (36 hidden, 8 visible), and the new operators carry their own.
     assert total("limits") == 1823
     assert sum(1 for o in ops if o.get("drop_menu_block")) == 4     # edit 14
 
@@ -393,3 +400,21 @@ def test_every_tracked_record_has_its_measured_default():
     assert not [(n, r["code"]) for n, r in recs if r.get("note") or r["source"] == "td_33070_stub"]
     sizeu = next(r for n, r in recs if (n, r["code"]) == ("Rectangle POP", "sizeu"))
     assert sizeu["display_name"] == "Size" and sizeu["default"] == 1.0
+
+
+def test_tracked_groups_are_touchdesigners_own():
+    """The first list matched members by the start of their name: Composite TOP
+    `r` (Rotate, a parameter) became a group of resolutionw / resolutionh, and
+    Camera COMP `p` took in the members of five other groups."""
+    g = {n: c.get("groups", {}) for n, c in DATA["operators"].items()}
+    assert "r" not in g["Composite TOP"]
+    assert g["Composite TOP"]["resolution"] == ["resolutionw", "resolutionh"]
+    assert g["Camera COMP"]["p"] == ["px", "py", "pz"]
+    assert g["Button COMP"]["resize"] == ["resizel", "resizer", "resizeb", "resizet"]
+    assert g["Line POP"]["pt0pos"] == ["pt0posx", "pt0posy", "pt0posz"]
+    assert "roll" not in g.get("Geometry COMP", {})
+    for name, groups in g.items():
+        seen = [m for members in groups.values() for m in members]
+        assert len(seen) == len(set(seen)), f"{name}: a parameter belongs to one group only"
+        assert not set(groups) & MEAS.get(name, set()), name
+        assert all(groups.values()), name

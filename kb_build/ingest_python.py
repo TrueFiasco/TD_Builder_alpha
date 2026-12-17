@@ -69,8 +69,9 @@ AUTHORED_PATTERNS: list[dict] = [
     {   # edit 5, topic "custom"
         "name": "custom_parameters",
         "description": ("Add custom parameters to a component: appendCustomPage makes the "
-                        "page, the page's append* functions add parameters (custom "
-                        "parameter names start with a capital letter), and a menu's "
+                        "page, the page's append* functions add parameters (a name "
+                        "is a capital letter, then lowercase letters and digits only: "
+                        "Mysize, not MySize or My_size), and a menu's "
                         "entries are set on the parameter with menuNames and menuLabels."),
         "code": ("page = op('base1').appendCustomPage('Custom1')\n"
                  "page.appendFloat('Size')\n"
@@ -88,7 +89,8 @@ AUTHORED_PATTERNS: list[dict] = [
                         "a parameter; menuIndex is fine inside an expression."),
         "code": ("op('switch1').par.index.bindExpr = \"op('ctl').par.Mode\"\n"
                  "# not bindExpr = \"op('ctl').par.Mode.menuIndex\" (a plain number)\n"
-                 "op('switch1').par.index.expr = \"op('ctl').par.Mode.menuIndex\"  # fine"),
+                 "# or an expression instead; setting expr ends the binding:\n"
+                 "# op('switch1').par.index.expr = \"op('ctl').par.Mode.menuIndex\""),
         "requires": [("Par", "bindExpr"), ("Par", "menuIndex"), ("Par", "expr")],
     },
     {   # edit 12, rule (b); checked in TouchDesigner 2025.33070

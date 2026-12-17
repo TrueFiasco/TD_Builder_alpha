@@ -141,14 +141,14 @@ def test_exact_match_is_not_marked_loose(kg):
 
 # --- C. known operator, no examples: say so ---------------------------------------
 @pytest.mark.parametrize("name, kw", [
-    ("glslPOP", {"family": "POP"}),
-    ("GLSL POP", {}),
+    ("glslcopyPOP", {"family": "POP"}),        # GLSL POP itself gets examples with the
+    ("GLSL Copy POP", {}),                     # 2025.33070 rebuild
 ])
 def test_known_operator_without_examples_says_so(kg, name, kw):
     r = _examples(kg, name, **kw)
     assert isinstance(r, dict), r
     assert r["_resolution"] == "no-examples"
-    assert r["operator"] == "GLSL POP"
+    assert r["operator"] == "GLSL Copy POP"
     assert r["examples"] == []
     assert "get_operator_info" in r["message"] and "hybrid_search" in r["message"]
 

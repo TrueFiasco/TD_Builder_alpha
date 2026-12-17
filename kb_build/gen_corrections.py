@@ -29,6 +29,7 @@ Usage (the inputs are not tracked; pass their paths):
   py -3.11 kb_build/gen_corrections.py --edits edits.json \\
       --measured measured-parameters-33070.json \\
       --measured-new measured-new-operators-33070.json \\
+      --measured-groups measured-groups-button-slider-33070.json \\
       --tokens new-operator-tokens-33070.txt --kb KB/operators.json [--check]
 """
 from __future__ import annotations
@@ -148,8 +149,20 @@ def _new_operator(label: str, meas: dict, build_token: str, docked: list) -> dic
             "docked": docked, "parameters": params}
 
 
-def generate(edits: dict, measured: dict, measured_new: dict, tokens: str,
-             kb: dict) -> tuple[dict, str, list[str]]:
+def _tuplets(measured: dict, extra: dict) -> dict[str, dict[str, list[str]]]:
+    """{operator: {group: its parameters}} as TouchDesigner groups them."""
+    out: dict[str, dict[str, list[str]]] = {}
+    for name, m in measured.items():
+        t = out.setdefault(name, {})
+        for code, p in m["pars"].items():
+            t.setdefault(p.get("tuplet") or code, []).append(code)
+    for name, groups in extra.items():
+        out.setdefault(name, {}).update(groups)
+    return out
+
+
+def generate(edits: dict, measured: dict, measured_new: dict, tokens: str, kb: dict,
+             measured_groups: dict) -> tuple[dict, str, list[str]]:
     """Returns (corrections document, measured-names text, notes)."""
     notes: list[str] = []
     kb_ops = {o["name"]: o for o in kb["operators"]}
@@ -177,7 +190,6 @@ def generate(edits: dict, measured: dict, measured_new: dict, tokens: str,
         op(x["op"]).setdefault("add", []).append(_no_prose(x["after"]))
     for x in edits["tuple_groups"]:
         o = op(x["op"])
-        o.setdefault("groups", {})[_code(x["where"])] = x["after"]["tuple_components"]
         for r in x["after"]["add_component_records"]:
             o.setdefault("group_records", []).append(_measured(
                 _no_prose(r), meas.get(x["op"], {}).get("pars", {}).get(r["code"])))
@@ -210,6 +222,36 @@ def generate(edits: dict, measured: dict, measured_new: dict, tokens: str,
             s.discard(old)
             s.add(rec["code"])
         s.update(r["code"] for r in o.get("add", []) + o.get("group_records", []))
+
+    # Edit 3: the list named each group; which parameters are in it is
+    # TouchDesigner's own grouping. (The list matched members by the start of
+    # their name, so Composite TOP `r`, Rotate, took in resolutionw.)
+    tuplets = _tuplets(meas, measured_groups["operators"])
+    itself, unlisted, changed = [], [], []
+    for x in edits["tuple_groups"]:
+        name, code, listed = x["op"], _code(x["where"]), x["after"]["tuple_components"]
+        own = tuplets.get(name)
+        if own is None:
+            raise SystemExit(f"gen_corrections: no measured groups for {name}")
+        if code in (meas.get(name) or {}).get("pars", {}):
+            itself.append(f"{name}.{code}")
+            continue
+        # Fields of a list item exist only once the item does (Line POP pt0pos).
+        members = own.get(code) or [m for m in listed if not any(m in v for v in own.values())]
+        if not members or set(members) - after[name]:
+            unlisted.append(f"{name}.{code} ({' '.join(members) or 'no members'})")
+            continue
+        if sorted(members) != sorted(listed):
+            changed.append(f"{name}.{code}")
+        op(name).setdefault("groups", {})[code] = members
+    for what, names_ in (("are parameters themselves and are not marked as groups", itself),
+                         ("have real names that are not on the approved list and are left "
+                          "unmarked", unlisted),
+                         ("take their members from the measurement instead of the list",
+                          changed)):
+        if names_:
+            notes.append(f"{len(names_)} listed groups {what}: {', '.join(names_)}")
+
     skipped = []
     for name, m in sorted(meas.items()):
         for code, spec in m["pars"].items():
@@ -318,7 +360,8 @@ def dumps(doc: dict) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    for a in ("--edits", "--measured", "--measured-new", "--tokens", "--kb"):
+    for a in ("--edits", "--measured", "--measured-new", "--measured-groups",
+              "--tokens", "--kb"):
         ap.add_argument(a, type=Path, required=True)
     ap.add_argument("--out-dir", type=Path, default=DATA_DIR)
     ap.add_argument("--check", action="store_true", help="compare, write nothing")
@@ -329,7 +372,8 @@ def main() -> int:
 
     measured = load(args.measured)
     doc, names, notes = generate(load(args.edits), measured, load(args.measured_new),
-                                 args.tokens.read_text(encoding="utf-8"), load(args.kb))
+                                 args.tokens.read_text(encoding="utf-8"), load(args.kb),
+                                 load(args.measured_groups))
     tail = str(measured["td_build"]).split(".", 1)[-1].replace(".", "_")
     targets = {args.out_dir / f"kb_{tail}.json": dumps(doc),
                args.out_dir / f"measured_names_{tail}.txt": names}

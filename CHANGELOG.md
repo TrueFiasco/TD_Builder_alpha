@@ -9,9 +9,11 @@
   operator registry on every build, so a rebuild no longer undoes them; a correction
   that no longer fits stops the build, and none may remove a name measured in a
   running TouchDesigner. In numbers: 150 parameter names that do not exist and 290
-  button names removed, 31 renamed, 1,507 missing ones added, 1,407 groups marked with
-  their 3,105 real names, `pathsop` gone from 14 components, 170 types filled, exact
-  duplicates dropped, 1,823 hard limits. Ten operators are new (glTF In/Out COMP,
+  button names removed, 31 renamed, 1,507 missing ones added, 1,339 groups marked with
+  their real names as TouchDesigner groups them, `pathsop` gone from 14 components, 170
+  types filled, exact duplicates dropped, 1,823 hard limits (44 more sit on parameters
+  the KB does not list, 36 of them hidden). The build refuses when the installed
+  TouchDesigner is not the version the corrections were measured on. Ten operators are new (glTF In/Out COMP,
   Script, Text, Trace, Triangulate and Alembic Out POP, FreeD In and Stype In CHOP,
   TCP/IP DAT). Of the 23 that TouchDesigner no longer creates, 4 are removed, 7 point
   to their successor and 12 stay, marked deprecated. Also new: the Par, Page and custom

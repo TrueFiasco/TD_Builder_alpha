@@ -44,7 +44,8 @@ py -3.11 eval/run_eval.py --backend enhanced --repeats 5 \
 **Corrections.** The registry the build reads is not tracked, so a fix made only to
 `KB/operators.json` is undone by the next build. Approved fixes are tracked data for
 the census build instead. The build refuses, before touching `--out`, when that data,
-the census or the installed TouchDesigner they name is missing. A new TouchDesigner
+the census or a file it reads from the installed TouchDesigner is missing, or when
+the installed version is not the one in the census. A new TouchDesigner
 build needs a new census, a new measurement and a new corrections file. Parameter
 descriptions and operator summaries are Derivative's: they are read from the installed
 TouchDesigner and never go into the tracked file.

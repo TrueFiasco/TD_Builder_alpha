@@ -108,6 +108,13 @@ class InstalledHelp:
         return None
 
 
+def help_paths(census_path: Path) -> list[Path]:
+    """The parameter help files read (for sources.lock); [] when the census
+    names no install."""
+    root = json.loads(Path(census_path).read_text(encoding="utf-8")).get("td_install_root")
+    return [Path(root) / "Config" / f for f in InstalledHelp.HELP_FILES] if root else []
+
+
 def summary_from_html(page_html: str) -> Optional[str]:
     """The text between an offline help page's Summary heading and the next
     heading: how the existing operator records got their summaries."""
@@ -273,6 +280,11 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
             hits = [p for p in params if p.get("code") == code]
             if not hits:
                 raise CorrectionError(f"{name}: group {code} is not in the registry")
+            if not members:
+                raise CorrectionError(f"{name}: group {code} has no members")
+            if code in real:
+                raise CorrectionError(f"{name}: group {code} is itself a parameter "
+                                      f"TouchDesigner has")
             missing = [m for m in members if m not in codes and m in real]
             if missing:
                 raise CorrectionError(f"{name}: group {code}: members {missing} are "

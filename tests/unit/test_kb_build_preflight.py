@@ -28,6 +28,7 @@ for p in (str(REPO), str(REPO / "kb_build")):
 
 import build_kb  # noqa: E402
 import common as C  # noqa: E402
+import corrections  # noqa: E402
 
 REAL_CENSUS = REPO / "eval" / "ground_truth" / "td_census.json"
 REAL_TYPES = REPO / "eval" / "ground_truth" / "operator_types.json"
@@ -152,6 +153,57 @@ _REAL = json.loads(REAL_CENSUS.read_text(encoding="utf-8"))
                     reason="needs the installed TouchDesigner the census was captured on")
 def test_tracked_corrections_pass_on_this_machine():
     assert build_kb.preflight_corrections(REAL_CENSUS) == []
+
+
+def _fake_install(root: Path) -> Path:
+    """Every file the build reads from the installed TouchDesigner, empty."""
+    import opsnippets
+    import td_stubs
+    files = [root / "Config" / f for f in corrections.InstalledHelp.HELP_FILES]
+    files += td_stubs.input_paths(root)
+    files += [opsnippets.snippet_tox(t, root) for t in opsnippets.RECAPTURE]
+    files.append(root / opsnippets.TOEEXPAND_REL)
+    for f in files:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("{}", encoding="utf-8")
+    (root / "help").mkdir()
+    return root
+
+
+def _census_of(tmp_path, root: Path) -> Path:
+    real = json.loads(REAL_CENSUS.read_text(encoding="utf-8"))
+    cp, _ = _write(tmp_path, dict(real, td_install_root=str(root),
+                                  offline_help_root=str(root / "help")), None)
+    return cp
+
+
+def test_another_installed_version_refuses(tmp_path, monkeypatch):
+    """TouchDesigner updates in place: the census names the folder, not what is
+    in it now. Mixing two versions' texts would be silent."""
+    cp = _census_of(tmp_path, _fake_install(tmp_path / "TD"))
+    monkeypatch.setattr(build_kb, "installed_build", lambda root: "0.99.2025.33070")
+    assert build_kb.preflight_corrections(cp) == []
+    monkeypatch.setattr(build_kb, "installed_build", lambda root: "0.99.2025.40000")
+    problems = build_kb.preflight_corrections(cp)
+    assert len(problems) == 1 and "2025.40000" in problems[0] and "2025.33070" in problems[0]
+    monkeypatch.setattr(build_kb, "installed_build", lambda root: None)
+    assert "cannot tell which version" in build_kb.preflight_corrections(cp)[0]
+
+
+def test_every_file_read_from_touchdesigner_is_checked_first(tmp_path, monkeypatch):
+    import opsnippets
+    import td_stubs
+    monkeypatch.setattr(build_kb, "installed_build", lambda root: "0.99.2025.33070")
+    root = _fake_install(tmp_path / "TD")
+    cp = _census_of(tmp_path, root)
+    gone = [td_stubs.input_paths(root)[0], opsnippets.snippet_tox("glslPOP", root),
+            root / opsnippets.TOEEXPAND_REL]
+    for f in gone:
+        f.unlink()
+    problems = build_kb.preflight_corrections(cp)
+    assert len(problems) == 3
+    for f in gone:
+        assert any(str(f) in p for p in problems), f
 
 
 # --- main(): the refusal happens before anything is touched ---------------------

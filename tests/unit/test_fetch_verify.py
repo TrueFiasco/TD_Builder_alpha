@@ -406,3 +406,96 @@ def test_retire_graveyard_collision_uniquified(fetch, monkeypatch):
     assert not vdb.exists()
     moved = fetch.KB_DIR / "vector_db.bad-20260716-120000-2"
     assert (moved / "chroma.sqlite3").exists()
+
+
+# ---------------------------------------------------------------------------
+# a KB from another release: updated when it was fetched, kept when it was built
+# ---------------------------------------------------------------------------
+def _install_old_kb(fetch, source="fetch_vector_db", receipt=True):
+    kb = fetch.KB_DIR
+    for rel, data in {GPICKLE: b"old-graph", BM25: b"old-bm25", "operators.json": b"{}",
+                      "models/ms-marco-MiniLM-L-6-v2/config.json": b"{}"}.items():
+        (kb / rel).parent.mkdir(parents=True, exist_ok=True)
+        (kb / rel).write_bytes(data)
+    (kb / "vector_db").mkdir()
+    con = sqlite3.connect(kb / "vector_db" / "chroma.sqlite3")
+    con.executescript("CREATE TABLE collections(id TEXT, name TEXT);"
+                      "CREATE TABLE segments(id TEXT, collection TEXT);"
+                      "CREATE TABLE embeddings(id INTEGER, segment_id TEXT);"
+                      "INSERT INTO collections VALUES('c','td_unified');"
+                      "INSERT INTO segments VALUES('s','c');"
+                      "INSERT INTO embeddings VALUES(1,'s');")
+    con.close()
+    (kb / "README.md").write_text("tracked", encoding="utf-8")
+    if receipt:
+        ki.write_receipt(kb, source=source, extra={"release_tag": "vOld"})
+    assert fetch._already_populated()
+
+
+def _aside(fetch):
+    return list(fetch.KB_DIR.glob("previous-*"))
+
+
+def test_a_kb_fetched_from_another_release_is_updated(fetch, monkeypatch, tmp_path, capsys):
+    zp, pins = _make_zip(tmp_path)
+    _manifest(fetch, zp, pins)
+    _stub_https(fetch, monkeypatch, zp)
+    _install_old_kb(fetch)
+    assert fetch.main() == 0
+    assert (fetch.KB_DIR / GPICKLE).read_bytes() == b"graph-bytes-v1"
+    (old,) = _aside(fetch)
+    assert (old / GPICKLE).read_bytes() == b"old-graph" and (old / "vector_db").is_dir()
+    assert (old / "kb_receipt.json").exists()
+    assert (fetch.KB_DIR / "README.md").read_text(encoding="utf-8") == "tracked"
+    assert json.loads((fetch.KB_DIR / ki.RECEIPT_NAME).read_text(encoding="utf-8"))["release_tag"] == "vT"
+
+
+@pytest.mark.parametrize("how", ["built", "no receipt", "changed"])
+def test_a_kb_that_is_not_a_fetched_release_is_kept_unless_asked(fetch, monkeypatch, tmp_path, capsys, how):
+    zp, pins = _make_zip(tmp_path)
+    _manifest(fetch, zp, pins)
+    calls = _stub_https(fetch, monkeypatch, zp)
+    _install_old_kb(fetch, source="kb_build" if how == "built" else "fetch_vector_db",
+                    receipt=how != "no receipt")
+    if how == "changed":
+        (fetch.KB_DIR / BM25).write_bytes(b"edited")
+    assert fetch.main() == 0
+    assert not calls and not _aside(fetch)
+    assert (fetch.KB_DIR / GPICKLE).read_bytes() == b"old-graph"
+    assert "--replace" in capsys.readouterr().out
+    assert fetch.main(["--replace"]) == 0
+    assert (fetch.KB_DIR / GPICKLE).read_bytes() == b"graph-bytes-v1"
+    assert len(_aside(fetch)) == 1
+
+
+def test_the_pinned_release_is_left_alone(fetch, monkeypatch, tmp_path, capsys):
+    zp, _ = _make_zip(tmp_path)
+    _install_old_kb(fetch)
+    _manifest(fetch, zp, {r: ki.sha256_file(fetch.KB_DIR / r) for r in (GPICKLE, BM25)})
+    calls = _stub_https(fetch, monkeypatch, zp)
+    assert fetch.main(["--replace"]) == 0
+    assert not calls and not _aside(fetch) and "nothing to do" in capsys.readouterr().out
+
+
+def test_a_failed_update_leaves_the_old_kb_working(fetch, monkeypatch, tmp_path):
+    zp, pins = _make_zip(tmp_path)
+    _manifest(fetch, zp, pins, sha="0" * 64)
+    _stub_https(fetch, monkeypatch, zp)
+    _install_old_kb(fetch)
+    with pytest.raises(SystemExit):
+        fetch.main()                               # a bad download: nothing moved
+    assert not _aside(fetch) and fetch._already_populated()
+
+    _manifest(fetch, zp, pins)
+    rename = Path.rename
+
+    def locked(self, target):
+        if self == fetch.KB_DIR / "operators.json":
+            raise PermissionError("in use")
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", locked)
+    with pytest.raises(SystemExit, match="Nothing was changed"):
+        fetch.main()                               # a file in use: what moved goes back
+    assert not _aside(fetch) and fetch._already_populated()
+    assert (fetch.KB_DIR / GPICKLE).read_bytes() == b"old-graph"

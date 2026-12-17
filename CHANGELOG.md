@@ -4,14 +4,19 @@
 
 ### Changed
 - **The knowledge base is rebuilt: version 0.2.2, TouchDesigner 2025.33070** (release
-  `kb-v0.2.2`; run `scripts/fetch_vector_db.py` after moving the old `KB/` artifacts
-  aside). 669 entries and 6,549 chunks (were 663 and 6,447); every one of the 650
+  `kb-v0.2.2`; run `python scripts/fetch_vector_db.py` after updating). 669 entries and 6,549 chunks (were 663 and 6,447); every one of the 650
   operators TouchDesigner can create has an entry. Search quality on the same
   questions is level: recall@5 0.9306 on the labelled set (unchanged; MRR 0.840 to
   0.833, nDCG@10 0.631 to 0.626), and on the held-out set 57 of 72 in the first five
   (were 59). `sources.lock.json`, which ships in the download, names its inputs without
   the build machine's folders. The coverage questions drop the three whose operator was
   removed and gain ten for the new operators.
+- **`fetch_vector_db.py` updates a KB from an older release.** It used to stop at
+  "already populated", so an update of the code kept the old data under the new
+  version label. Now the old files move to `KB/previous-<date>/` (nothing is deleted)
+  and the pinned release is fetched; if a file is in use, everything goes back. A KB
+  built on this machine, changed, or of unknown origin is kept unless `--replace` is
+  given.
 - **The knowledge base build describes TouchDesigner 2025.33070** (owner-approved
   edits 1-14; in the KB since 0.2.2).
   The corrections are tracked data, `kb_build/corrections_data/`, applied to the

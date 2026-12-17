@@ -78,6 +78,8 @@ KB/sources.lock.json
 # Load-time trust receipt written by fetch_vector_db/kb_build/receipt_kb —
 # machine-local by design (it blesses THIS machine's extracted bytes)
 KB/kb_receipt.json
+# The release files fetch_vector_db.py moved aside when it updated the KB.
+KB/previous-*/
 # Dev-only KB inputs (snippet/palette captures) — not shipped at all (V0.2 work)
 KB/sources/
 # Dev/QA artifacts present in the dev KB (via the local junction) but not part

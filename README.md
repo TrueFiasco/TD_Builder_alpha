@@ -41,6 +41,7 @@ py -3.11 -m venv .venv
 pip install -e ".[dev]"
 
 # 3. Download the knowledge base (~108 MB zip) — public HTTPS, no GitHub account needed
+#    Run it again after updating the code: it fetches the KB only if the release changed.
 python scripts\fetch_vector_db.py
 
 # 4. Verify your install

@@ -10,12 +10,16 @@ no `gh` CLI, no auth, no GitHub account needed. If the release is private it
 falls back to `gh release download` (your `gh` token).
 
 Skips if `KB/` is already populated (`operators.json` + a non-empty `vector_db/` +
-the Phase-2 `lexical_index/bm25.pkl` and bundled `models/` reranker).
+the Phase-2 `lexical_index/bm25.pkl` and bundled `models/` reranker) with the pinned
+release. A KB this script fetched from another release is updated: the old files move
+to `KB/previous-<date>/`, nothing is deleted. A KB built on this machine, or one of
+unknown origin, is left alone unless you pass `--replace`.
 Reads repo/tag/asset/sha256 (and optional direct `url`) from
 `scripts/vector_db_release.json`, verifies the hash, and extracts into `KB/`.
 """
 from __future__ import annotations
 
+import argparse
 import contextlib
 import hashlib
 import json
@@ -107,6 +111,62 @@ def _already_populated() -> bool:
     lexical = (KB_DIR / "lexical_index" / "bm25.pkl").exists()
     reranker = (KB_DIR / "models" / "ms-marco-MiniLM-L-6-v2" / "config.json").exists()
     return lexical and reranker
+
+
+def _installed_release(m: dict) -> str:
+    """What the populated KB/ is, measured against the pinned release:
+
+      "current" - the pickled artifacts are the pinned ones (or nothing is pinned);
+      "older"   - this script fetched it, from another release, and it is unchanged;
+      "other"   - built here, changed since, or of unknown origin.
+    """
+    pins = m.get("artifact_sha256") or {}
+    on_disk = {rel: _sha256(KB_DIR / rel) for rel in pins if (KB_DIR / rel).exists()}
+    if all(on_disk.get(rel) == str(pin).lower() for rel, pin in pins.items()):
+        return "current"
+    try:
+        receipt = json.loads((KB_DIR / "kb_receipt.json").read_text(encoding="utf-8"))
+        unchanged = all(receipt["artifacts"][rel]["sha256"] == sha
+                        for rel, sha in on_disk.items())
+        if receipt["source"] == "fetch_vector_db" and unchanged:
+            return "older"
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return "other"
+
+
+def _set_aside_previous_kb(m: dict) -> None:
+    """Move the installed release files to KB/previous-<date>/ before extraction.
+
+    Called only after the new bundle is downloaded and sha-verified. All or
+    nothing: if one file cannot be moved (a running MCP server holds vector_db
+    open), the files already moved go back and the old KB keeps working.
+    """
+    names = [c.rstrip("/") for c in m.get("contents") or
+             ("operators.json", "knowledge_graph_enhanced.gpickle", "vector_db",
+              "lexical_index", "models", "sources.lock.json", "docked_contents.json")]
+    names.sort(key=lambda n: n != "vector_db")     # the one likely to be in use goes first
+    stem = f"previous-{time.strftime('%Y%m%d-%H%M%S')}"
+    aside, n = KB_DIR / stem, 0
+    while aside.exists():
+        n += 1
+        aside = KB_DIR / f"{stem}-{n}"
+    aside.mkdir(parents=True)
+    moved = []
+    try:
+        for name in [*names, "kb_receipt.json"]:
+            if (KB_DIR / name).exists():
+                (KB_DIR / name).rename(aside / name)
+                moved.append(name)
+    except OSError as e:
+        for name in moved:
+            (aside / name).rename(KB_DIR / name)
+        aside.rmdir()
+        sys.exit(f"Could not move the old knowledge base aside ({e}).\n"
+                 "  Another process holds KB/ open - stop the MCP server (and anything\n"
+                 "  else using the KB), then re-run this script. Nothing was changed.")
+    print(f"The old knowledge base is now in {aside}")
+    print("  (delete that folder once the new one works)")
 
 
 def _retire_unhealthy_vector_db() -> None:
@@ -225,13 +285,33 @@ def _download_gh(repo: str, tag: str, asset: str, out_dir: Path) -> bool:
     return r.returncode == 0
 
 
-def main() -> int:
-    if _already_populated():
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Fetch the TD Builder knowledge base into KB/")
+    ap.add_argument("--replace", action="store_true",
+                    help="replace a KB that is not a fetched release (built here, or of "
+                         "unknown origin); its files are moved aside, not deleted")
+    args = ap.parse_args(argv or [])
+
+    populated = _already_populated()
+    if populated and not MANIFEST.exists():     # no release to compare with
         print(f"KB/ already populated - nothing to do. ({KB_DIR})")
         return 0
-
     m = _load_manifest()
     repo, tag, asset = m["repo"], m["tag"], m["asset"]
+    set_aside = False
+    if populated:
+        installed = _installed_release(m)
+        if installed == "current":
+            print(f"KB/ already populated - nothing to do. ({KB_DIR})")
+            return 0
+        if installed == "other" and not args.replace:
+            print(f"KB/ is populated, but not with release {tag}: it was built on this "
+                  f"machine, changed, or is of unknown origin. ({KB_DIR})\n"
+                  "  Nothing was changed. To fetch the release and move these files "
+                  "aside, run:\n    python scripts/fetch_vector_db.py --replace")
+            return 0
+        print(f"KB/ holds another knowledge base than {tag} - updating it.")
+        set_aside = True
     expected_sha = m.get("sha256")
     url = m.get("url") or f"https://github.com/{repo}/releases/download/{tag}/{asset}"
 
@@ -273,6 +353,8 @@ def main() -> int:
         print("WARNING: no sha256 in manifest - skipping verification.")
 
     KB_DIR.mkdir(parents=True, exist_ok=True)
+    if set_aside:
+        _set_aside_previous_kb(m)
     _retire_unhealthy_vector_db()
     print(f"Extracting the KB bundle into {KB_DIR} ...")
     with zipfile.ZipFile(zip_path) as zf:
@@ -290,4 +372,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

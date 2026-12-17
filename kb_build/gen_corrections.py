@@ -19,7 +19,8 @@ The approved edits, by number:
   4  add real parameters that are missing                    -> add
   6  operators that no longer exist                          -> lifecycle
   7  operators the KB does not have                          -> new_operators
-  9  pathsop became pathop                                   -> remove_renamed
+  9  pathsop became pathop, and 39 more names this build
+     renamed or dropped (approved 17 Dec 2026)               -> remove_renamed
  10  resmenu / armenu are buttons, not parameters            -> remove_buttons
  11  missing types (duplicates are dropped generically)      -> types
  13  hard limits (clampMin / clampMax)                       -> limits
@@ -190,10 +191,11 @@ def generate(edits: dict, measured: dict, measured_new: dict, tokens: str, kb: d
         return ops.setdefault(name, rec)
 
     for key, group in (("remove_unreal", "remove_ghost_params"),
-                       ("remove_buttons", "remove_resmenu_armenu")):
+                       ("remove_buttons", "remove_resmenu_armenu"),
+                       ("remove_renamed", "remove_gone_params")):
         for x in edits[group]:
             op(x["op"]).setdefault(key, []).append(_code(x["where"]))
-    for x in edits["version_check"]:                     # edit 9: only pathsop
+    for x in edits["version_check"]:                     # edit 9: of these only pathsop
         if x["code"] == "pathsop":
             op(x["op"]).setdefault("remove_renamed", []).append("pathsop")
     for x in edits["rename_params"]:

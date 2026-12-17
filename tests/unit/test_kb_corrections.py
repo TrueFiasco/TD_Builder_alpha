@@ -277,18 +277,17 @@ def test_tracked_data_sizes_are_the_approved_ones():
         return sum(len(o.get(key, [])) for o in ops)
     assert total("remove_unreal") == 150          # edit 1
     assert total("rename") == 31                  # edit 2
-    # edit 3: the approved list has 1,407 groups. 54 are parameters of their own,
-    # 13 have real names the list does not hold, and Divide SOP `angle` is grouped
-    # by enrich_tuplets already: none of those is marked here.
-    assert total("groups") == 1339
-    assert total("group_records") == 3105
-    assert total("add") == 1507                   # edit 4
-    assert total("remove_renamed") == 14          # edit 9
+    # edit 3: the approved list has 1,407 groups. 54 are parameters of their own and
+    # Divide SOP `angle` is grouped by enrich_tuplets already: not marked here.
+    assert total("groups") == 1352
+    assert total("group_records") == 3131
+    assert total("add") == 1516                   # edit 4
+    assert total("remove_renamed") == 14 + 39     # edit 9: pathsop, and 39 more
     assert total("remove_buttons") == 290         # edit 10
     assert total("types") == 170                  # edit 11
-    # edit 13: 1,867 measured hard limits; 44 sit on parameters the KB does not
-    # list (36 hidden, 8 visible), and the new operators carry their own.
-    assert total("limits") == 1823
+    # edit 13: 1,867 measured hard limits; 36 sit on hidden parameters the KB does
+    # not list, and the new operators carry their own.
+    assert total("limits") == 1831
     assert sum(1 for o in ops if o.get("drop_menu_block")) == 4     # edit 14
 
 
@@ -304,6 +303,27 @@ def test_tracked_removals_are_never_measured_names():
     for name, o in DATA["operators"].items():
         for key in ("remove_unreal", "remove_buttons", "remove_renamed"):
             assert not set(o.get(key, [])) & MEAS.get(name, set()), (name, key)
+
+
+@pytest.mark.parametrize("op, old, new", [
+    ("Extrude POP", "inset", "taper"), ("Layout TOP", "maxrows", "numrows"),
+    ("Movie File Out TOP", "preset", "qualitymode"),
+    ("PBR MAT", "metalnessmapfilter", "metallicmapfilter")])
+def test_a_renamed_parameter_goes_under_its_old_name_only(op, old, new):
+    """TouchDesigner answers to the old name with the new one (checked live), so
+    the KB lists the new one alone."""
+    assert old in DATA["operators"][op]["remove_renamed"]
+    assert new in MEAS[op] and old not in MEAS[op]
+    assert new not in DATA["operators"][op]["remove_renamed"]
+
+
+def test_start_and_end_angles_are_members_of_their_group():
+    for op, group in (("Circle POP", "angle"), ("Torus SOP", "angleu"),
+                      ("Circle TOP", "arcangle"), ("Bone COMP", "xrange")):
+        o = DATA["operators"][op]
+        members = [f"begin{group}", f"end{group}"]
+        assert o["groups"][group] == members and set(members) <= MEAS[op]
+        assert set(members) <= {r["code"] for r in o["group_records"]}
 
 
 def test_tracked_limits_are_hard_only_and_well_formed():
@@ -398,6 +418,7 @@ def test_every_tracked_record_has_its_measured_default():
     recs = [(n, r) for n, c in DATA["operators"].items()
             for key in ("add", "group_records") for r in c.get(key, [])]
     assert not [(n, r["code"]) for n, r in recs if r.get("note") or r["source"] == "td_33070_stub"]
+    assert "None Page" not in K.data_path(BUILD).read_text(encoding="utf-8"), "a page-less record has no section"
     sizeu = next(r for n, r in recs if (n, r["code"]) == ("Rectangle POP", "sizeu"))
     assert sizeu["display_name"] == "Size" and sizeu["default"] == 1.0
 

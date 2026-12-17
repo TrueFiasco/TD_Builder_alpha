@@ -1,0 +1,395 @@
+"""The owner-approved KB corrections (kb_build/corrections.py) apply exactly
+what was approved, and say so loudly when they no longer fit.
+
+HERMETIC: hand-made registries plus the tracked corrections file. No KB, no
+installed TouchDesigner (one test that reads the installed help skips without it).
+
+WHY. A rebuild reads an untracked registry from the main tree, so a correction
+made only to KB/operators.json is undone by the next build. The approved edits
+for TouchDesigner 2025.33070 are therefore tracked data that every build
+applies. They must never delete a name TouchDesigner has, never skip a
+correction that no longer matches its input, and carry no Derivative prose.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+for p in (str(REPO), str(REPO / "kb_build")):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import corrections as K  # noqa: E402
+
+BUILD = "099.2025.33070"
+
+
+def _registry() -> list[dict]:
+    def par(code, **kw):
+        return {"code": code, "display_name": code, "section": "Parameters - A Page", **kw}
+    return [
+        {"name": "Corner Pin TOP", "family": "TOP", "summary": "Pins corners.",
+         "parameters": [par("pinp1", description="old"), par("resmenu"),
+                        par("color", default=None), par("colorr", default=1.0),
+                        par("level", type="float", default=1.0),
+                        par("level", type="float", default=1.0),     # exact copy
+                        par("text")],
+         "build_instructions": {"menu_parameters": {"x": 1}, "avoid": []}},
+        {"name": "Constant TOP", "family": "TOP", "summary": "A colour.",
+         "parameters": [par("multrgbbyalpha", description="Multiply RGB by alpha.")]},
+        {"name": "Layer TOP", "family": "TOP", "summary": "Layers.", "python_class": None,
+         "parameters": [par("a")], "build_token": None},
+        {"name": "Layer Mix TOP", "family": "TOP", "summary": "Mixes layers.",
+         "parameters": []},
+        {"name": "Font SOP", "family": "SOP", "summary": "Makes text.",
+         "python_class": "fontSOP_Class", "parameters": [par("text")]},
+        {"name": "Text SOP", "family": "SOP", "summary": "Text.", "parameters": []},
+        {"name": "wrnchAI CHOP", "family": "CHOP", "summary": "Gone.", "parameters": []},
+        {"name": "FreeD CHOP", "family": "CHOP", "summary": "Tracking.",
+         "python_class": "freedCHOP_Class", "parameters": [par("port")]},
+    ]
+
+
+def _data() -> dict:
+    rec = {"code": "premultrgbbyalpha", "display_name": "Pre-Multiply RGB by Alpha",
+           "type": "toggle", "default": True}
+    return {
+        "td_build": BUILD,
+        "operators": {
+            "Corner Pin TOP": {
+                "family": "TOP", "td_type": "cornerpinTOP",
+                "remove_unreal": ["pinp1"], "remove_buttons": ["resmenu"],
+                "add": [{"code": "pintoplefty", "display_name": "Pin Top Left",
+                         "type": "float", "default": 0.0}],
+                "groups": {"color": ["colorr", "colorg", "colorb"]},
+                "group_records": [{"code": "colorg", "display_name": "Color", "type": "float",
+                                   "default": 1.0}],
+                "types": {"text": "string"},
+                "limits": {"level": [0, 1]},
+                "drop_menu_block": True},
+            "Constant TOP": {"family": "TOP", "td_type": "constantTOP",
+                             "rename": {"multrgbbyalpha": rec}},
+        },
+        "lifecycle": {
+            "wrnchAI CHOP": {"family": "CHOP", "lifecycle": "retired"},
+            "FreeD CHOP": {"family": "CHOP", "lifecycle": "renamed",
+                           "successor": "FreeD In CHOP"},
+            "Layer TOP": {"family": "TOP", "lifecycle": "replaced",
+                          "successor": "Layer Mix TOP"},
+            "Font SOP": {"family": "SOP", "lifecycle": "deprecated", "successor": "Text SOP"},
+        },
+        "new_operators": {
+            "FreeD In CHOP": {"family": "CHOP", "td_type": "freedinCHOP",
+                              "build_token": "CHOP:freedin", "help_key": "freedCHOP",
+                              "formerly": "FreeD CHOP", "docked": [],
+                              "parameters": [{"code": "port", "type": "int", "default": 40000,
+                                              "max": 65535}]},
+        },
+    }
+
+
+MEASURED = {"Corner Pin TOP": {"pintoplefty", "colorr", "colorg", "level", "text"}}
+
+
+def _help_desc(td_type, code):
+    return {("cornerpinTOP", "pintoplefty"): "Top left pin.",
+            ("freedCHOP", "port"): "The port."}.get((td_type, code))
+
+
+def _apply(ops, data=None, measured=MEASURED):
+    return K.apply(ops, data or _data(), measured, param_description=_help_desc,
+                   summary=lambda page: "The FreeD CHOP reads tracking." if page else None,
+                   page_of=lambda fam, name: "FreeD_In_CHOP" if name == "FreeD In CHOP" else None)
+
+
+def _by(ops):
+    return {o["name"]: o for o in ops}
+
+
+def _codes(o):
+    return [p["code"] for p in o["parameters"]]
+
+
+def test_every_edit_lands():
+    ops = _registry()
+    counts, retired = _apply(ops)
+    b = _by(ops)
+    cp = b["Corner Pin TOP"]
+    assert "pinp1" not in _codes(cp) and "resmenu" not in _codes(cp)
+    assert _codes(cp).count("level") == 1, "exact copies are dropped"
+    added = next(p for p in cp["parameters"] if p["code"] == "pintoplefty")
+    assert added["description"] == "Top left pin.", "descriptions come from the installed help"
+    color = next(p for p in cp["parameters"] if p["code"] == "color")
+    assert color["tuple_group"] is True and color["tuple_components"] == ["colorr", "colorg", "colorb"]
+    assert "colorg" in _codes(cp)
+    assert next(p for p in cp["parameters"] if p["code"] == "text")["type"] == "string"
+    lvl = next(p for p in cp["parameters"] if p["code"] == "level")
+    assert (lvl["min"], lvl["max"]) == (0, 1)
+    assert "menu_parameters" not in cp["build_instructions"] and "avoid" in cp["build_instructions"]
+    ren = next(p for p in b["Constant TOP"]["parameters"])
+    assert ren["code"] == "premultrgbbyalpha" and ren["type"] == "toggle"
+    assert ren["description"] == "Multiply RGB by alpha.", "a rename keeps the old description"
+    assert retired == {("CHOP", "wrnchAI CHOP")} and "wrnchAI CHOP" not in b
+    assert counts["unreal"] == counts["buttons"] == counts["renames"] == counts["added"] == 1
+    assert counts["duplicates"] == 1 and counts["limits"] == 1 and counts["menu_blocks"] == 1
+
+
+def test_lifecycle_pointers_and_deprecated():
+    ops = _registry()
+    _apply(ops)
+    b = _by(ops)
+    fd, lay, font = b["FreeD CHOP"], b["Layer TOP"], b["Font SOP"]
+    assert (fd["lifecycle"], fd["successor"]) == ("renamed", "FreeD In CHOP")
+    assert fd["parameters"] == [] and fd["python_class"] is None, "a pointer keeps no parameters"
+    assert fd["summary"] == ("FreeD CHOP was renamed to FreeD In CHOP and cannot be created "
+                             "in TouchDesigner 2025.33070. Use FreeD In CHOP.")
+    assert lay["summary"] == "Layer TOP no longer exists in TouchDesigner 2025.33070. Use Layer Mix TOP."
+    assert "renamed" not in lay["summary"], "only claim a rename the operator's own text makes"
+    assert font["lifecycle"] == "deprecated" and _codes(font) == ["text"]
+    assert font["summary"].startswith("Deprecated: Font SOP cannot be created in "
+                                      "TouchDesigner 2025.33070; use Text SOP instead. ")
+    assert font["summary"].endswith("Makes text.")
+    assert "32820" not in json.dumps(ops)
+
+
+def test_new_operator_record():
+    ops = _registry()
+    _apply(ops)
+    n = _by(ops)["FreeD In CHOP"]
+    assert n["summary"] == "Formerly named FreeD CHOP. The FreeD CHOP reads tracking."
+    assert n["build_token"] == "CHOP:freedin" and n["python_class"] == "freedinCHOP_Class"
+    assert n["parameters"][0]["description"] == "The port.", "help read under the old type"
+    assert n["parameters"][0]["max"] == 65535 and "min" not in n["parameters"][0]
+
+
+def test_idempotent():
+    ops = _registry()
+    _apply(ops)
+    once = copy.deepcopy(ops)
+    counts, _ = _apply(ops)
+    assert ops == once
+    assert not any(counts.values()), counts
+
+
+def test_never_removes_a_measured_name():
+    data = _data()
+    data["operators"]["Corner Pin TOP"]["remove_unreal"].append("level")
+    with pytest.raises(K.CorrectionError, match="measurement lists as real"):
+        _apply(_registry(), data)
+
+
+@pytest.mark.parametrize("mutate, match", [
+    (lambda d: d["operators"].__setitem__("Nope TOP", {"family": "TOP"}), "Nope TOP"),
+    (lambda d: d["operators"]["Constant TOP"]["rename"].__setitem__(
+        "gone", {"code": "alsogone"}), "neither name"),
+    (lambda d: d["operators"]["Corner Pin TOP"]["types"].__setitem__("ghost", "string"),
+     "ghost"),
+    (lambda d: d["operators"]["Corner Pin TOP"]["limits"].__setitem__("ghost", [0, 1]),
+     "ghost"),
+    (lambda d: d["operators"]["Corner Pin TOP"]["groups"].__setitem__("ghost", ["ghostx"]),
+     "group ghost"),
+    (lambda d: d["lifecycle"].__setitem__("Nope POP", {"family": "POP",
+                                                        "lifecycle": "deprecated"}), "Nope POP"),
+    (lambda d: d["lifecycle"]["Layer TOP"].__setitem__("successor", "Nope TOP"), "successor"),
+])
+def test_a_correction_that_no_longer_fits_raises(mutate, match):
+    data = _data()
+    mutate(data)
+    with pytest.raises(K.CorrectionError, match=match):
+        _apply(_registry(), data)
+
+
+def test_new_operator_without_a_summary_raises():
+    with pytest.raises(K.CorrectionError, match="no summary"):
+        K.apply(_registry(), _data(), MEASURED, param_description=_help_desc,
+                summary=lambda page: None, page_of=lambda fam, name: "FreeD_In_CHOP")
+
+
+def test_summary_from_html_takes_the_summary_section():
+    page = ('<h2><span class="mw-headline" id="Summary">Summary</span></h2>'
+            '<p>The <a href="x">Text POP</a> makes &amp; draws.</p><table><tr><td>t</td></tr>'
+            '</table><h2><span class="mw-headline" id="Parameters">P</span></h2><p>no</p>')
+    assert K.summary_from_html(page) == "The Text POP makes & draws. t"
+    assert K.summary_from_html("<p>no summary</p>") is None
+
+
+def test_installed_help_reads_both_help_files_and_experimental_pages(tmp_path):
+    cfg = tmp_path / "TD" / "Config"
+    cfg.mkdir(parents=True)
+    (cfg / "TDParameterHelp.json").write_text(json.dumps({"help": {"CHOPs": {
+        "freedCHOP": {"parameters": {"port": {"summary": "Port."}}}}}}), encoding="utf-8")
+    (cfg / "TDParameterHelpExperimental.json").write_text(json.dumps({"help": {"POPs": {
+        "Experimental:scriptPOP": {"parameters": {"callbacks": {"summary": "Cb."}}}}}}),
+        encoding="utf-8")
+    off = tmp_path / "help"
+    off.mkdir()
+    (off / "Experimental-GlTF_In_COMP.htm").write_text(
+        '<span class="mw-headline" id="Summary">S</span></h2><p>Imports glTF.</p><h2>',
+        encoding="utf-8")
+    h = K.InstalledHelp(tmp_path / "TD", off)
+    assert h.param_description("freedCHOP", "port") == "Port."
+    assert h.param_description("scriptPOP", "callbacks") == "Cb."
+    assert h.param_description("scriptPOP", "nothing") is None
+    assert h.summary("GlTF_In_COMP") == "Imports glTF."
+
+
+def test_installed_help_missing_raises(tmp_path):
+    with pytest.raises(K.CorrectionError, match="TDParameterHelp.json"):
+        K.InstalledHelp(tmp_path, tmp_path)
+
+
+# --- the tracked data ---------------------------------------------------------
+
+DATA, MEAS = K.load(BUILD)
+
+
+def test_tracked_data_matches_the_owner_ruling():
+    life = DATA["lifecycle"]
+    by = {}
+    for name, v in life.items():
+        by.setdefault(v["lifecycle"], set()).add(name)
+    assert by["retired"] == {"wrnchAI CHOP", "Build a List COMP", "Impulse Force COMP",
+                             "Line Thick POP"}
+    assert by["renamed"] == {"FreeD CHOP", "Stype CHOP", "Force POP", "Simple Render TOP"}
+    assert {n: life[n]["successor"] for n in by["replaced"]} == {
+        "CUDA TOP": "CPlusPlus TOP", "GLSL Create POP": "GLSL Advanced POP",
+        "Layer TOP": "Layer Mix TOP"}
+    assert len(by["deprecated"]) == 12
+    new = DATA["new_operators"]
+    assert len(new) == 10
+    assert {new["FreeD In CHOP"]["formerly"], new["Stype In CHOP"]["formerly"]} == \
+        {"FreeD CHOP", "Stype CHOP"}
+
+
+def test_tracked_data_sizes_are_the_approved_ones():
+    ops = DATA["operators"].values()
+
+    def total(key):
+        return sum(len(o.get(key, [])) for o in ops)
+    assert total("remove_unreal") == 150          # edit 1
+    assert total("rename") == 31                  # edit 2
+    assert total("groups") == 1407                # edit 3
+    assert total("group_records") == 3105
+    assert total("add") == 1507                   # edit 4
+    assert total("remove_renamed") == 14          # edit 9
+    assert total("remove_buttons") == 290         # edit 10
+    assert total("types") == 170                  # edit 11
+    # edit 13: 1,867 measured hard limits; 44 sit on hidden parameters the KB
+    # does not list, and the new operators carry their own.
+    assert total("limits") == 1823
+    assert sum(1 for o in ops if o.get("drop_menu_block")) == 4     # edit 14
+
+
+def test_tracked_data_carries_no_derivative_prose():
+    text = K.data_path(BUILD).read_text(encoding="utf-8")
+    assert '"description"' not in text and '"summary"' not in text
+    for o in DATA["operators"].values():
+        for key in ("remove_unreal", "remove_buttons", "remove_renamed"):
+            assert all(isinstance(c, str) and " " not in c for c in o.get(key, []))
+
+
+def test_tracked_removals_are_never_measured_names():
+    for name, o in DATA["operators"].items():
+        for key in ("remove_unreal", "remove_buttons", "remove_renamed"):
+            assert not set(o.get(key, [])) & MEAS.get(name, set()), (name, key)
+
+
+def test_tracked_limits_are_hard_only_and_well_formed():
+    for o in DATA["operators"].values():
+        for code, lim in o.get("limits", {}).items():
+            assert len(lim) == 2 and any(v is not None for v in lim), code
+
+
+def test_missing_corrections_say_so():
+    with pytest.raises(K.CorrectionError, match="no KB corrections for TouchDesigner"):
+        K.load("099.2025.1")
+
+
+_CENSUS = json.loads((REPO / "eval" / "ground_truth" / "td_census.json").read_text(encoding="utf-8"))
+_INSTALL = Path(_CENSUS.get("td_install_root") or "/nonexistent")
+
+
+@pytest.mark.skipif(not (_INSTALL / "Config" / "TDParameterHelp.json").is_file(),
+                    reason="needs the installed TouchDesigner the census was captured on")
+def test_installed_help_has_a_summary_for_every_new_operator():
+    h = K.InstalledHelp(_INSTALL, Path(_CENSUS["offline_help_root"]))
+    types_doc = json.loads((REPO / "eval" / "ground_truth" / "operator_types.json")
+                           .read_text(encoding="utf-8"))
+    pages = {e["td_create"]: e["name"] for es in types_doc["operators"].values() for e in es}
+    for name, n in DATA["new_operators"].items():
+        assert h.summary(pages[n["td_type"]]), name
+
+
+# --- the search chunks --------------------------------------------------------
+
+def test_chunks_name_the_lifecycle_and_hard_limits():
+    import ingest_operators
+
+    class _Idn:
+        operators = [
+            {"name": "Font SOP", "family": "SOP", "summary": "Deprecated: Font SOP cannot "
+             "be created in TouchDesigner 2025.33070; use Text SOP instead. Makes text.",
+             "lifecycle": "deprecated", "successor": "Text SOP",
+             "parameters": [{"code": "fontsize", "display_name": "Size", "type": "float",
+                             "default": 1.0, "page": "Font", "min": 0}]},
+            {"name": "Level TOP", "family": "TOP", "summary": "Levels.",
+             "parameters": [{"code": "opacity", "display_name": "Opacity", "type": "float",
+                             "default": 1.0, "page": "Post", "min": 0, "max": 1},
+                            {"code": "gain", "display_name": "Gain", "type": "float",
+                             "default": 1.0, "page": "Post", "max": 10}]},
+        ]
+
+        def identity_meta(self, o):
+            return {"name": o["name"], "family": o["family"]}
+
+    rows = {(r["meta"]["name"], r["chunk_type"]): r for r in ingest_operators.build(_Idn())}
+    font = rows[("Font SOP", "parameter_group")]
+    assert font["text"].startswith("Font SOP (SOP operator, deprecated, use Text SOP) 'Font'")
+    assert "fontsize (Size, 1.0) [>=0]" in font["text"]
+    assert font["meta"]["lifecycle"] == "deprecated"
+    assert "Deprecated: Font SOP cannot be created" in rows[("Font SOP", "operator_overview")]["text"]
+    level = rows[("Level TOP", "parameter_group")]["text"]
+    assert "opacity (Opacity, 1.0) [0..1]" in level and "gain (Gain, 1.0) [<=10]" in level
+    assert "Level TOP (TOP operator) 'Post'" in level
+
+
+def test_a_real_group_member_the_registry_lacks_raises():
+    measured = {"Corner Pin TOP": MEASURED["Corner Pin TOP"] | {"colorb"}}
+    with pytest.raises(K.CorrectionError, match=r"members \['colorb'\] are real"):
+        _apply(_registry(), measured=measured)
+
+
+def test_members_injected_from_the_older_capture_go_when_the_build_names_others():
+    """enrich_tuplets reads the July capture, where Rectangle POP `size` was
+    sizex / sizey; 2025.33070 has sizeu / sizev. The rebuild must not add the
+    old pair beside the new one -- but a member the measurement lists stays."""
+    def registry():
+        ops = _registry()
+        cp = _by(ops)["Corner Pin TOP"]
+        color = next(p for p in cp["parameters"] if p["code"] == "color")
+        color.update(tuple_group=True, tuple_components=["colorx", "colorr"])
+        cp["parameters"].append({"code": "colorx", "source": "ground_truth", "default": 0.0})
+        return ops
+    ops = registry()
+    counts, _ = _apply(ops)
+    codes = _codes(_by(ops)["Corner Pin TOP"])
+    assert "colorx" not in codes and {"colorr", "colorg"} <= set(codes)
+    assert counts["stale_members"] == 1
+    ops = registry()
+    _apply(ops, measured={"Corner Pin TOP": MEASURED["Corner Pin TOP"] | {"colorx"}})
+    assert "colorx" in _codes(_by(ops)["Corner Pin TOP"]), "measured as real: never removed"
+
+
+def test_every_tracked_record_has_its_measured_default():
+    """Five group members were listed before TouchDesigner was measured and had
+    no default; the generator fills those from the measurement."""
+    recs = [(n, r) for n, c in DATA["operators"].items()
+            for key in ("add", "group_records") for r in c.get(key, [])]
+    assert not [(n, r["code"]) for n, r in recs if r.get("note") or r["source"] == "td_33070_stub"]
+    sizeu = next(r for n, r in recs if (n, r["code"]) == ("Rectangle POP", "sizeu"))
+    assert sizeu["display_name"] == "Size" and sizeu["default"] == 1.0

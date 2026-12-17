@@ -21,7 +21,17 @@ nodes:
   4. CENSUS NODES — give every operator in the live census an Operator node
      (keyed on family + OPType), so an operator new since the graph was made is
      not invisible to list_pop_operators / query_graph(family=...). Nodes for
-     operators the census no longer has are reported, never deleted.
+     operators the census no longer has are reported; only the ones the
+     registry retires are deleted (step 6).
+  5. RECAPTURED EXAMPLES (edit 8) -- the ExampleNetwork nodes of the
+     operators in opsnippets.RECAPTURE get the examples read again from the
+     installed TouchDesigner (operators inside components included), with
+     their OperatorInstance / ParameterConfig nodes and wires.
+  6. LIFECYCLE (edits 6 and 7) -- the Operator nodes of retired operators
+     (``idn.retired``) are removed with their edges; a kept old operator's node
+     carries ``lifecycle`` and ``successor`` from the registry, so family
+     listings can leave it out while a lookup by its old name still finds the
+     pointer.
 
 Reads the shipped gpickle, writes the rebuilt one to the output folder it is
 given (build_kb passes its --out; the stand-alone command takes --out, default
@@ -37,6 +47,7 @@ from collections import Counter
 from pathlib import Path
 
 import common as C
+import opsnippets
 
 # TD short .n-token base -> canonical OPType base. The 3 that break the measured
 # intents (geo/cam/comp) plus well-known TD abbreviations; each canonical target is
@@ -143,14 +154,128 @@ def add_census_operator_nodes(nodes: dict, census: dict[str, list[str]],
     return report
 
 
-def build(idn: C.Identity, out_dir: Path | None = None) -> dict:
+def inject_recaptured(nodes: dict, edges: list, fresh: dict[str, list[dict]]) -> dict:
+    """Put the recaptured examples (opsnippets.recaptured) into the graph:
+    the ExampleNetwork node's operators / connections / network_pattern /
+    is_useful, and its OperatorInstance + ParameterConfig nodes with their
+    CONTAINS_OPERATOR / HAS_PARAMETER / CONNECTS_TO edges (old ones replaced).
+    A node the graph lacks is created under its operator. Mutates both."""
+    import copy
+
+    stats = Counter()
+    old_ids: set[str] = set()
+    new_edges: list[dict] = []
+    for optype, examples in sorted(fresh.items()):
+        fam = opsnippets.primary_type(optype).partition(":")[0]
+        for ex in examples:
+            eid = f"{fam}/{optype}/{ex['name']}"
+            nid = f"ex:{eid}"
+            node = nodes.get(nid)
+            if node is None:
+                node = nodes[nid] = {
+                    "type": "ExampleNetwork", "id": nid, "example_id": eid,
+                    "operator_type": f"{fam}/{optype}", "example_name": ex["name"],
+                    "label": "", "topic": "", "text_explanation": "", "has_text": False}
+                if f"op:{fam}/{optype}" in nodes:
+                    new_edges.append({"from": f"op:{fam}/{optype}", "to": nid,
+                                      "type": "DEMONSTRATES",
+                                      "properties": {"example_name": ex["name"]}})
+                stats["examples_created"] += 1
+            ops = copy.deepcopy(ex["operators"])
+            node["operators"] = ops
+            node["connections"] = copy.deepcopy(ex["connections"])
+            node["network_pattern"] = dict(ex.get("network_pattern") or {})
+            node["has_network"] = bool(ops)
+            node["is_useful"] = any(not _is_helper(o, node["operator_type"]) for o in ops)
+            if not node.get("text_explanation"):
+                readme = opsnippets.readme_text(ex)
+                if readme:
+                    node["text_explanation"] = " ".join(readme.split())[:600]
+                    node["has_text"] = True
+            stats["examples_recaptured"] += 1
+            stats["examples_useful"] += int(node["is_useful"])
+
+            prefix = f"inst:{eid}/"
+            old_ids |= {k for k, n in nodes.items()
+                        if (n.get("type") == "OperatorInstance" and k.startswith(prefix))
+                        or (n.get("type") == "ParameterConfig"
+                            and str(n.get("operator_instance", "")).startswith(prefix))}
+            for o in ops:
+                iid = prefix + o["name"]
+                role = "documentation" if _is_helper(o, node["operator_type"]) else "functional"
+                nodes[iid] = {"type": "OperatorInstance", "id": iid, "name": o["name"],
+                              "operator_type": o["type"], "in_example": eid,
+                              "parameters": dict(o.get("parameters") or {})}
+                new_edges.append({"from": nid, "to": iid, "type": "CONTAINS_OPERATOR",
+                                  "properties": {"operator_type": o["type"], "role": role}})
+                for pk, pv in (o.get("parameters") or {}).items():
+                    pid = f"param:{iid}/{pk}"
+                    nodes[pid] = {"type": "ParameterConfig", "id": pid, "parameter_name": pk,
+                                  "value": pv, "operator_instance": iid}
+                    new_edges.append({"from": iid, "to": pid, "type": "HAS_PARAMETER",
+                                      "properties": {"parameter_name": pk,
+                                                     "is_key_parameter": False}})
+            for c in node["connections"]:
+                new_edges.append({"from": prefix + c["from"], "to": prefix + c["to"],
+                                  "type": "CONNECTS_TO",
+                                  "properties": {"to_input": c.get("to_input", "0")}})
+    keep_new = {e["to"] for e in new_edges} | {e["from"] for e in new_edges}
+    stale = old_ids - keep_new
+    for k in stale:
+        nodes.pop(k, None)
+    if old_ids:
+        edges[:] = [e for e in edges
+                    if e.get("from") not in old_ids and e.get("to") not in old_ids]
+    edges.extend(new_edges)
+    stats["stale_nodes_removed"] = len(stale)
+    return dict(stats)
+
+
+def apply_lifecycle(nodes: dict, edges: list, idn: C.Identity) -> dict:
+    """Remove the Operator nodes (and edges) of retired operators; tag the
+    nodes of kept old ones with ``lifecycle`` / ``successor``. Matched on
+    family + the spelling-insensitive name or canonical name; a node the
+    census lists is never touched. Mutates both; returns what it did."""
+    census = {(f, t) for f, ts in (idn.census or {}).items() for t in ts}
+    retired = {(f, C._norm(n)) for f, n in getattr(idn, "retired", set()) or ()}
+    kept = {(o.get("family"), C._norm(o.get("name"))): o
+            for o in idn.operators if o.get("lifecycle")}
+    removed, tagged = [], []
+    for nid, n in list(nodes.items()):
+        if n.get("type") != "Operator":
+            continue
+        fam = n.get("family")
+        if (fam, n.get("name")) in census:
+            continue
+        keys = {C._norm(n.get("name")), C._norm(n.get("canonical_name"))} - {""}
+        if any((fam, k) in retired for k in keys):
+            del nodes[nid]
+            removed.append(nid)
+            continue
+        rec = next((kept[(fam, k)] for k in sorted(keys) if (fam, k) in kept), None)
+        if rec is not None:
+            n["lifecycle"] = rec["lifecycle"]
+            n["successor"] = rec.get("successor")
+            tagged.append(nid)
+    if removed:
+        gone = set(removed)
+        edges[:] = [e for e in edges if e.get("from") not in gone and e.get("to") not in gone]
+    return {"removed": sorted(removed), "tagged": sorted(tagged)}
+
+
+def build(idn: C.Identity, out_dir: Path | None = None,
+          fresh: dict[str, list[dict]] | None = None) -> dict:
     """Rebuild the graph into ``out_dir`` (default C.OUT, the stand-alone
     command's folder). build_kb MUST pass its own output folder: writing to
     the default instead left ``--out X`` without a graph while the default
-    folder was overwritten unasked."""
+    folder was overwritten unasked. ``fresh``: the recaptured examples
+    (default opsnippets.recaptured(), the same ones the chunks use)."""
+    if fresh is None:
+        fresh = opsnippets.recaptured()
     src = C.SHIPPED_KB / "knowledge_graph_enhanced.gpickle"
     g = pickle.loads(src.read_bytes())
     nodes, edges = g["nodes"], g["edges"]
+    recaptured = inject_recaptured(nodes, edges, fresh)
 
     # verify abbreviation targets exist in operators.json (family base set)
     fam_bases = {}
@@ -233,6 +358,12 @@ def build(idn: C.Identity, out_dir: Path | None = None) -> dict:
             n["optype"] = n["n_token"] or ""      # census-gated, never a stripped class
             stats["operators_identity_enriched"] += 1
 
+    # --- retired operators lose their node; kept old ones carry the pointer ---
+    lifecycle = apply_lifecycle(nodes, edges, idn)
+    stats["operator_nodes_retired"] = len(lifecycle["removed"])
+    stats["operator_nodes_tagged"] = len(lifecycle["tagged"])
+    print(f"[graph] lifecycle: removed {lifecycle['removed']}; tagged {lifecycle['tagged']}")
+
     # --- every census operator gets a node; ones the census lacks are reported ---
     census = idn.census
     if not census:
@@ -257,6 +388,8 @@ def build(idn: C.Identity, out_dir: Path | None = None) -> dict:
             "abbrev_applied": {f"{k[0]}:{k[1]}": v for k, v in applied.items()},
             "abbrev_skipped": {f"{k[0]}:{k[1]}": v for k, v in dropped_abbrev.items()},
             "census": census_report,
+            "lifecycle": lifecycle,
+            "recaptured_examples": recaptured,
             "stats": dict(stats)}
 
 

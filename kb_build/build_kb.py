@@ -29,6 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as C
+import corrections
 
 # (module, label) in plan build order. Missing modules are skipped (so the index
 # can grow one section at a time). §6.1 + §6.2 share ingest_operators.
@@ -118,6 +119,17 @@ def preflight(census_path: Path, op_types_path: Path) -> list[str]:
     return problems
 
 
+def preflight_corrections(census_path: Path) -> list[str]:
+    """The approved corrections for the census build (kb_build/corrections_data)
+    and the installed TouchDesigner whose help supplies their descriptions and
+    summaries. [] means go; otherwise one clear sentence."""
+    try:
+        C.load_corrections(census_path)
+    except corrections.CorrectionError as e:
+        return [str(e)]
+    return []
+
+
 def stage_graph(idn, out_dir: Path) -> dict:
     """Rebuild the graph (canonical identity + OPType normalization + readMe
     filter, §6.11) into ``out_dir`` -- the build's own --out, never the default
@@ -159,6 +171,8 @@ def main():
 
     # Before ANYTHING under --out is created, overwritten or deleted.
     problems = preflight(C.GT_CENSUS, C.operator_types_path())
+    if not problems:
+        problems = preflight_corrections(C.GT_CENSUS)
     if problems:
         print("[preflight] REFUSED -- ground truth is missing or stale "
               "(is the main tree on `main`?). Nothing was changed.")
@@ -188,6 +202,9 @@ def main():
         # REPORTED, never overwritten, until it is arbitrated against live TD.
         print(f"  ! python_class unverified: {fam} {name}: {cur!r} != derived {derived!r}")
     print(f"  TouchDesigner build (from the census): {td_build}")
+    if getattr(idn, "corrections", None):
+        print(f"  corrections for TouchDesigner {td_build} (kb_build/corrections_data):")
+        print(corrections.summary_line(idn.corrections))
     # Not an error either: these operators are not in the census, so they get
     # no create token. Listed so a missing token is never silent.
     print(f"  create token: none for {len(idn.n_token_missing)} operators not in the census"
@@ -195,7 +212,9 @@ def main():
              if idn.n_token_missing else ""))
 
     rows: list[dict] = []
-    inputs: list[Path] = [idn.source_path, C.GT_OPERATOR_TYPES, C.GT_CENSUS]
+    inputs: list[Path] = [idn.source_path, C.GT_OPERATOR_TYPES, C.GT_CENSUS,
+                          corrections.data_path(td_build),
+                          corrections.measured_names_path(td_build)]
     section_counts: dict[str, int] = {}
 
     for mod_name, label in SECTION_ORDER:

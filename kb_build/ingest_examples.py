@@ -10,6 +10,11 @@ semantic dumps' own description field is usually empty).
 Identity: operator_name + python_class are taken from the Identity registry
 (canonical), set ONLY when the optype resolves — a real_example never asserts an
 unresolved python_class, so the name-integrity gate stays at 0 unresolved.
+
+Edit 8: the examples of the operators in ``opsnippets.RECAPTURE`` (GLSL POP,
+Neighbor POP, Feedback POP, Text DAT) come from the installed TouchDesigner,
+read again with the operators inside components; the corpus copies of those
+four are not used. Every other operator's examples are read as before.
 """
 from __future__ import annotations
 
@@ -17,6 +22,7 @@ import csv
 import json
 
 import common as C
+import opsnippets
 
 _HELPER_NAMES = {"readme", "annotate"}
 _HELPER_TYPES = {"DAT:text", "COMP:annotate"}
@@ -48,12 +54,11 @@ def _op_for_optype(idn: C.Identity, optype: str):
     return idn.by_pyclass.get(optype + "_Class")
 
 
-def build(idn: C.Identity) -> list[dict]:
+def _snippet_docs(fresh: dict[str, list[dict]]):
+    """(optype, examples) per corpus snippet file, the recaptured ones swapped in."""
     import glob
 
-    curators = _curator_index()
-    rows: list[dict] = []
-
+    seen = set()
     for path in sorted(glob.glob(str(C.SNIPPETS / "semantic" / "*.json"))):
         try:
             with open(path, encoding="utf-8") as f:
@@ -61,11 +66,27 @@ def build(idn: C.Identity) -> list[dict]:
         except Exception:
             continue
         optype = data.get("operator_type") or ""
+        seen.add(optype)
+        yield optype, fresh.get(optype, data.get("examples", []))
+    for optype in sorted(set(fresh) - seen):
+        yield optype, fresh[optype]
+
+
+def build(idn: C.Identity, fresh: dict[str, list[dict]] | None = None) -> list[dict]:
+    """``fresh``: {optype: examples} that replace the corpus copies; default
+    the installed OPSnippets of opsnippets.RECAPTURE (the build stops if they
+    cannot be read)."""
+    if fresh is None:
+        fresh = opsnippets.recaptured()
+    curators = _curator_index()
+    rows: list[dict] = []
+
+    for optype, examples in _snippet_docs(fresh):
         op_rec = _op_for_optype(idn, optype)
         primary_name = op_rec.get("name") if op_rec else optype
         family = op_rec.get("family") if op_rec else None
 
-        for ex in data.get("examples", []):
+        for ex in examples:
             ex_name = ex.get("name") or "example"
             ops = ex.get("operators", []) or []
             # distinct co-op types, helpers stripped
@@ -108,4 +129,4 @@ def build(idn: C.Identity) -> list[dict]:
     return rows
 
 
-INPUTS = [C.SNIPPETS / "index.tsv"]
+INPUTS = [C.SNIPPETS / "index.tsv", *opsnippets.input_paths()]

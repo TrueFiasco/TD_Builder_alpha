@@ -4,8 +4,8 @@ Two committed files, one generated from the other:
 
 | file | what it is |
 |---|---|
-| `td_census.json` (~52 KB) | a versioned dump of **TouchDesigner's own `families[]` class registry** at build `099.2025.32820` — the creatable-operator authority, 647 entries, plus each operator's inheritance chain. Captured by `scripts/capture_td_census.py`. This is CI's stand-in for a live TouchDesigner. |
-| `operator_types.json` (~48 KB) | `{family -> [{name, td_create}]}`, **647 entries, generated from the census** by `kb_build/gen_operator_types.py`. It is a subset of reality **by construction**. |
+| `td_census.json` (~52 KB) | a versioned dump of **TouchDesigner's own `families[]` class registry** at build `099.2025.33070` — the creatable-operator authority, 650 entries, plus each operator's inheritance chain. Captured by `scripts/capture_td_census.py`. This is CI's stand-in for a live TouchDesigner. |
+| `operator_types.json` (~48 KB) | `{family -> [{name, td_create}]}`, **650 entries, generated from the census** by `kb_build/gen_operator_types.py`. It is a subset of reality **by construction**. |
 
 `eval/predicates.py` `GroundTruth.__init__` reads `operator_types.json`
 unconditionally, so without it the retrieval eval cannot run on a fresh clone
@@ -35,12 +35,13 @@ invisible. A miss degrades gracefully; a confident wrong answer does not.
 
 ## The three counts — which is which
 
-Live-verified against `families[]` at **099.2025.32820**, twice.
+Live-verified against `families[]` at **099.2025.32820**, twice, and re-captured
+at **099.2025.33070** on 2026-12-16 (new: glTF In COMP, glTF Out COMP, Script POP).
 
 | number | what it actually is |
 |---|---|
-| **647** | **TouchDesigner's creatable operator count** — CHOP 165 · TOP 146 · SOP 112 · DAT 71 · COMP 40 · MAT 13 · POP 100. Quote this for "how many operators does TD have". Also the size of `operator_types.json`. |
-| **663** | entries in `KB/operators.json` — *not* a TD count. 23 fossils, 7 missing, so `663 − 23 + 7 = 647`. |
+| **650** | **TouchDesigner's creatable operator count** — CHOP 165 · TOP 146 · SOP 112 · DAT 71 · COMP 42 · MAT 13 · POP 101. Quote this for "how many operators does TD have". Also the size of `operator_types.json`. |
+| **663** | entries in `KB/operators.json` — *not* a TD count. 23 fossils, 10 missing, so `663 − 23 + 10 = 650`. |
 | **640** | **KB coverage** of the census (663 − 23). Quote this for "how much does the KB cover". |
 
 `scripts/census_guard.py` asserts all three mechanically, and
@@ -51,7 +52,7 @@ Live-verified against `families[]` at **099.2025.32820**, twice.
 ```powershell
 # 1. capture the registry (needs TouchDesigner RUNNING and NOT minimized --
 #    a minimized TD accepts the socket but never answers)
-py -3.11 scripts/capture_td_census.py --dry-run   # verify 647 first
+py -3.11 scripts/capture_td_census.py --dry-run   # verify 650 first
 py -3.11 scripts/capture_td_census.py
 
 # 2. regenerate the operator list from it (needs a local TD install for names)
@@ -63,7 +64,7 @@ py -3.11 scripts/census_guard.py
 py -3.11 scripts/census_guard.py --self-test
 ```
 
-The capture **refuses to write** if the total moves off 647 unless you pass
+The capture **refuses to write** if the total moves off 650 unless you pass
 `--allow-count-change --reason "..."`. A count change is either a TD upgrade or a
 broken capture, and the second is far more likely.
 
@@ -71,8 +72,8 @@ broken capture, and the second is far more likely.
 
 | source | authoritative for | caveat |
 |---|---|---|
-| live `families[]` registry | **what is creatable** (647) | needs TD running |
-| offline help **operator** pages | **how names are spelled** (647/647) | a documentation superset — it retains pages for retired ops (`Font_SOP.htm`, `CUDA_TOP.htm`), so it is not a creatable list |
+| live `families[]` registry | **what is creatable** (650) | needs TD running |
+| offline help **operator** pages | **how names are spelled** (650/650; glTF In/Out COMP ship only as `Experimental-` pages, and the prefix is not part of the name) | a documentation superset — it retains pages for retired ops (`Font_SOP.htm`, `CUDA_TOP.htm`), so it is not a creatable list |
 | offline help **class** pages | *nothing* | **under half complete**: 1,442 `*_Class` names are referenced, only 656 ship. `Bind_CHOP.htm` links `bindCHOP_Class`, which is not in the tree at all. Do not use it to arbitrate class names — use live TD. |
 | wiki scrape | *nothing* | invents and omits |
 
@@ -129,8 +130,13 @@ These are KB **content** changes; they need a re-embed and are not this file's j
 `UDT Out DAT`, `Web DAT`, `Force POP`, `GLSL Create POP`, `Line Thick POP`,
 `Font SOP`, `CUDA TOP`, `Layer TOP`, `SVG TOP`, `Simple Render TOP`.
 
-**7 real ops the KB is missing:** `freedinCHOP`, `stypeinCHOP`, `tcpipDAT`,
-`alembicoutPOP`, `textPOP`, `tracePOP`, `triangulatePOP`.
+**10 real ops the KB is missing:** `freedinCHOP`, `stypeinCHOP`, `tcpipDAT`,
+`alembicoutPOP`, `textPOP`, `tracePOP`, `triangulatePOP`, and, new in 2025.33070,
+`gltfinCOMP`, `gltfoutCOMP`, `scriptPOP`.
+
+The approved fix for both lists is tracked data that the next KB build applies:
+`kb_build/corrections_data/` (see `kb_build/corrections.py`). Until that rebuild
+the shipped KB still holds 663 entries.
 
 Both lists are pinned as allowlists in `scripts/census_guard.py`, with anti-rot
 checks: an entry that stops being a hole (or a fossil) is itself a finding, so
@@ -138,7 +144,7 @@ the lists cannot silently accumulate dead names.
 
 ## Provenance and licensing
 
-- **TD build pin:** `099.2025.32820`, recorded **inside** `td_census.json` (not
+- **TD build pin:** `099.2025.33070`, recorded **inside** `td_census.json` (not
   only in this prose) so tests can assert it. Note `KB/manifest.json` still pins
   the KB's own capture at `0.99.2025.32460` — the KB is 360 builds older, which
   is why a few "fossils" are really cross-version renames.

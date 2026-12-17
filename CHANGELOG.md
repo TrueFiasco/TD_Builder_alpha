@@ -3,6 +3,27 @@
 ## Unreleased
 
 ### Changed
+- **The knowledge base build describes TouchDesigner 2025.33070** (owner-approved
+  edits 1-14; they reach `KB/` with the next rebuild, the shipped KB is unchanged).
+  The corrections are tracked data, `kb_build/corrections_data/`, applied to the
+  operator registry on every build, so a rebuild no longer undoes them; a correction
+  that no longer fits stops the build, and none may remove a name measured in a
+  running TouchDesigner. In numbers: 150 parameter names that do not exist and 290
+  button names removed, 31 renamed, 1,507 missing ones added, 1,407 groups marked with
+  their 3,105 real names, `pathsop` gone from 14 components, 170 types filled, exact
+  duplicates dropped, 1,823 hard limits. Ten operators are new (glTF In/Out COMP,
+  Script, Text, Trace, Triangulate and Alembic Out POP, FreeD In and Stype In CHOP,
+  TCP/IP DAT). Of the 23 that TouchDesigner no longer creates, 4 are removed, 7 point
+  to their successor and 12 stay, marked deprecated. Also new: the Par, Page and custom
+  parameter Python facts, five checked Python recipes, examples for the GLSL, Neighbor
+  and Feedback POP and the Text DAT. Derivative's text is read from the installed
+  TouchDesigner at build time, never tracked.
+- `get_operator_info` and `get_parameter_detail` show what the KB then holds: an
+  operator's `lifecycle` and `successor`, a parameter's hard `min` / `max`, and for a
+  group (`size` on a Rectangle POP) its type and `members` (`sizeu`, `sizev`), the
+  names `op.par` really has. `list_pop_operators` and the family listing leave out
+  operators that cannot be created.
+- The operator census is TouchDesigner 2025.33070: 650 operators.
 - **How to build is chosen by the job** (owner ruling, ticket 16). A new project
   or self-contained component is built offline; several nodes in an open project
   live, with a script; one or two nodes or a few settings with the node tools;

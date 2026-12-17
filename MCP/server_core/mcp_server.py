@@ -1351,6 +1351,25 @@ def _hydrate_hit_params(result: dict, full_info: dict, compact: bool,
         result['parameters_capped'] = True
 
 
+def _lifecycle_warning(name: str, info: dict) -> str:
+    """One sentence for an operator TouchDesigner no longer creates, or ''."""
+    lc, succ = info.get("lifecycle"), info.get("successor")
+    if lc == "renamed":
+        return f"{name} was renamed to {succ}; TouchDesigner cannot create it. Use {succ}."
+    if lc == "replaced":
+        return f"{name} no longer exists in TouchDesigner. Use {succ}."
+    if lc == "deprecated":
+        return (f"{name} is deprecated: TouchDesigner cannot create it"
+                + (f"; use {succ} instead." if succ else "."))
+    return ""
+
+
+def _is_group(p: dict) -> bool:
+    """One row in TouchDesigner's dialog that stands for several parameters
+    (Rectangle POP ``size``: ``sizeu``, ``sizev``). ``op.par`` has only those."""
+    return bool(p.get("tuple_group") and p.get("tuple_components"))
+
+
 def _find_param_code(wiki_params, code: str):
     """Exact, case-insensitive lookup of ``code`` in a wiki_parameters dict OR list.
 
@@ -1366,12 +1385,16 @@ def _find_param_code(wiki_params, code: str):
             return {
                 "code": found_code,
                 "name": p.get("display_name", found_code),
-                "type": p.get("type", "unknown"),
+                "type": p.get("type") or ("group" if _is_group(p) else "unknown"),
                 "description": p.get("description", "No description available"),
                 "section": p.get("section", ""),
                 "default": p.get("default"),
                 "options": _build_menu_options(p),
                 "range": p.get("range"),
+                # Hard limits only (TouchDesigner clamps outside them).
+                **{k: p[k] for k in ("min", "max") if p.get(k) is not None},
+                # Set these, not the group's own name.
+                **({"members": p["tuple_components"]} if _is_group(p) else {}),
             }
         return {"code": found_code, "value": str(p)}
 
@@ -3270,7 +3293,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     # Dict format: {"param_code": {"description": ..., ...}}
                     for code, p in wiki_params.items():
                         if isinstance(p, dict):
-                            ptype = p.get("type", "unknown")
+                            ptype = p.get("type") or ("group" if _is_group(p) else "unknown")
                             desc = p.get("description", "")
                             # Infer type from description if not explicit
                             if ptype == "unknown":
@@ -3290,7 +3313,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     for p in wiki_params:
                         if isinstance(p, dict):
                             code = p.get("code", p.get("name", ""))
-                            ptype = p.get("type", "unknown")
+                            ptype = p.get("type") or ("group" if _is_group(p) else "unknown")
                             # Normalize type names
                             if "menu" in ptype.lower():
                                 ptype = "menu"
@@ -3313,7 +3336,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 }
                 # Whether exemplars exist is cheap and steers the next call
                 # (find_operator_examples); carry it when the KB has it.
-                for _k in ("example_count", "has_examples"):
+                for _k in ("example_count", "has_examples", "lifecycle", "successor"):
                     if _k in info:
                         compact_info[_k] = info[_k]
                 compact_info["_note"] = (
@@ -3658,8 +3681,12 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                         )
                         param_detail = parent_detail
 
+            warning = _lifecycle_warning(operator_name, info)
             if not param_detail:
                 msg = f"Parameter '{parameter_name}' not found on operator '{operator_name}'"
+                if warning and not _param_codes_of(wiki_params):
+                    # A pointer keeps no parameters: say where they went.
+                    return [TextContent(type="text", text=f"{msg}. {warning}")]
                 if candidate:
                     msg += f" (also checked '{candidate}' as a possible compound parent; not found)"
                 # Ticket 19: offer the operator's own nearest names (never invented ones),
@@ -3670,8 +3697,14 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 else:
                     msg += (f". No close match among its {len(_param_codes_of(wiki_params))} "
                             f"parameters; call get_operator_info for the full list.")
+                if warning:
+                    msg += f" {warning}"
                 return [TextContent(type="text", text=msg)]
 
+            if warning:
+                param_detail["operator_lifecycle"] = info.get("lifecycle")
+                param_detail["successor"] = info.get("successor")
+                param_detail["warning"] = warning
             return [TextContent(
                 type="text",
                 text=json.dumps(param_detail)

@@ -105,6 +105,29 @@ def source_td_build(census_path: Optional[Path] = None) -> Optional[str]:
     return str(tb) if tb else None
 
 
+def load_corrections(census_path: Optional[Path] = None):
+    """The approved corrections for the census build, with the installed
+    TouchDesigner's help to fill in Derivative's text: (data, measured names,
+    InstalledHelp). Raises corrections.CorrectionError with a clear sentence
+    when the census, the corrections or the installed help are missing."""
+    import corrections
+    p = Path(census_path) if census_path is not None else GT_CENSUS
+    try:
+        census = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise corrections.CorrectionError(f"the census is missing or unreadable: {p} ({e})")
+    td_build = census.get("td_build")
+    if not td_build:
+        raise corrections.CorrectionError(f"the census names no TouchDesigner build: {p}")
+    data, measured = corrections.load(td_build)
+    roots = [census.get("td_install_root"), census.get("offline_help_root")]
+    if not all(roots):
+        raise corrections.CorrectionError(
+            f"the census does not record where TouchDesigner is installed "
+            f"(td_install_root, offline_help_root): {p}")
+    return data, measured, corrections.InstalledHelp(Path(roots[0]), Path(roots[1]))
+
+
 COLLECTION = "td_unified"
 MODEL_ID = "all-MiniLM-L6-v2"
 
@@ -573,6 +596,21 @@ class Identity:
         # list) so BOTH the parameter_group chunks and the emitted operators.json
         # carry e.g. lag1/lag2=0.2.
         self.tuplets_injected: int = enrich_tuplets(self.operators)
+        # The owner-approved corrections for the census build (kb_build/
+        # corrections.py): after the tuplets, so a corrected group keeps its
+        # measured members; before the rules, docked DATs and class backfill,
+        # which then see the corrected names and the new operators.
+        import corrections
+        data, measured, helpdoc = load_corrections()
+        pages = {(fam, _norm(e.get("name"))): e.get("name")
+                 for fam, es in (json.loads(operator_types_path().read_text(
+                     encoding="utf-8")).get("operators") or {}).items() for e in es}
+        self.corrections: dict[str, int]
+        self.retired: set[tuple[str, str]]
+        self.corrections, self.retired = corrections.apply(
+            self.operators, data, measured,
+            param_description=helpdoc.param_description, summary=helpdoc.summary,
+            page_of=lambda fam, name: pages.get((fam, _norm(name))))
         # Grounded write-rules + wrong-token prose fixes (same mutate-raw contract)
         self.param_rules_applied: int = enrich_param_rules(self.operators)
         # Live-harvested docked-DAT summaries (same mutate-raw contract)

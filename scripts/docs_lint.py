@@ -142,7 +142,7 @@ def check_operator_counts(rules: dict, findings: list[Finding]) -> None:
     """Docs' operator-count claims must match the artifacts.
 
     THREE numbers are legitimate and mean different things (owner ruling):
-        647 = operators in TouchDesigner  (eval/ground_truth/td_census.json)
+        650 = operators in TouchDesigner  (eval/ground_truth/td_census.json, 2025.33070)
         640 = KB coverage                 (663 entries minus 23 fossils)
         663 = KB entries                  (KB/manifest.json)
     A naive "number near the word operator" rule cannot tell them apart, and
@@ -152,7 +152,7 @@ def check_operator_counts(rules: dict, findings: list[Finding]) -> None:
 
     So this pins the SHAPE instead. PR #47 left every corrected surface with one
     rigid compound phrase carrying all three numbers AND the build in fixed
-    positions ("640 of TouchDesigner 2025.32820's 647 ... operators"). Matching
+    positions ("640 of TouchDesigner 2025.33070's 650 ... operators"). Matching
     that phrase yields exactly the real claims and nothing else.
 
     Ground truth is read from two TRACKED files, so this runs in the KB-free

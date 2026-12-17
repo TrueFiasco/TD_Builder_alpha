@@ -196,6 +196,11 @@ class UnifiedGraphQuery:
                             'parameters': params,
                             'related_operators': op.get('related_operators', []),
                         }
+                        # An operator TouchDesigner no longer creates: renamed,
+                        # replaced or deprecated, and what to use instead.
+                        if op.get('lifecycle'):
+                            self.enriched_wiki[name.lower()]['lifecycle'] = op['lifecycle']
+                            self.enriched_wiki[name.lower()]['successor'] = op.get('successor')
 
                 self.enriched_loaded = True
                 enrichment_meta = enriched_data.get('metadata', {}).get('enrichment', {})
@@ -679,6 +684,10 @@ class UnifiedGraphQuery:
                 if not merged.get('summary'):
                     merged['summary'] = enriched['summary']
 
+            if enriched.get('lifecycle'):
+                merged['lifecycle'] = enriched['lifecycle']
+                merged['successor'] = enriched.get('successor')
+
         # TE5: the description arrives under both keys, nearly always the same
         # text (662 of 663 operators). `summary` is the field readers use
         # (compact mode, tests, the skill); drop a byte-identical duplicate.
@@ -1091,6 +1100,11 @@ class UnifiedGraphQuery:
                 enh_ops = self.enhanced_graph_query.get_operators_by_family(family)
                 for op in enh_ops or []:
                     op_name = op.get('name', op.get('operator_name'))
+                    # A renamed or deprecated operator's node keeps its pointer
+                    # (`lifecycle`, `successor`) for lookups by its old name,
+                    # but a family listing offers only operators to build.
+                    if op.get('lifecycle'):
+                        continue
                     if op_name and op_name not in operators:
                         operators.add(op_name)
                         results.append({

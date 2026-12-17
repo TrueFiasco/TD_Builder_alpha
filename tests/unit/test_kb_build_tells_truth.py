@@ -79,6 +79,10 @@ def ground(tmp_path, monkeypatch):
     monkeypatch.setattr(C, "GT_OPERATOR_TYPES", tmp_path / "operator_types.json")
     monkeypatch.setattr(C, "PARAMS_GT", tmp_path / "params")
     monkeypatch.setattr(C, "GT", tmp_path / "gt")
+    # The approved corrections are for the real registry (test_kb_corrections.py).
+    no_help = types.SimpleNamespace(param_description=lambda *a: None, summary=lambda *a: None)
+    monkeypatch.setattr(C, "load_corrections",
+                        lambda *a, **k: ({"td_build": "099.2025.33070"}, {}, no_help))
     return tmp_path
 
 
@@ -157,7 +161,7 @@ def test_graph_rebuild_creates_nodes_and_keeps_optype_honest(ground, monkeypatch
     (shipped / "knowledge_graph_enhanced.gpickle").write_bytes(pickle.dumps(g))
     monkeypatch.setattr(C, "SHIPPED_KB", shipped)
     idn = C.Identity()
-    res = rebuild_graph.build(idn, ground / "out")
+    res = rebuild_graph.build(idn, ground / "out", fresh={})
     out = pickle.loads((ground / "out" / "knowledge_graph_enhanced.gpickle").read_bytes())
     fd = out["nodes"]["op:CHOP/freedCHOP"]
     assert fd["n_token"] is None and fd["optype"] == "", "no token stripped from the class"
@@ -238,7 +242,7 @@ def test_text_dat_example_is_kept(tmp_path, monkeypatch):
     monkeypatch.setattr(C, "SNIPPETS", sn)
     rec = {"name": "Text DAT", "family": "DAT", "python_class": "textDAT_Class"}
     idn = types.SimpleNamespace(by_pyclass={"textDAT_Class": rec})
-    rows = {r["meta"]["example_id"]: r for r in ingest_examples.build(idn)}
+    rows = {r["meta"]["example_id"]: r for r in ingest_examples.build(idn, fresh={})}
     assert "textDAT/example1" in rows, "the Text DAT's own example was dropped"
     assert "Network: DAT:text." in rows["textDAT/example1"]["text"]
     assert "Network: CHOP:lfo, CHOP:null." in rows["nullCHOP/example1"]["text"], \

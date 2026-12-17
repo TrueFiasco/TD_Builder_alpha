@@ -99,14 +99,15 @@ def test_missing_real_operator_refuses(tmp_path):
 
 
 def test_old_685_entry_scrape_refuses(tmp_path):
-    """The ticket's own example: the old wiki scrape had 685 entries against a
-    647-operator census. It must hard-fail, whatever else it contains."""
+    """The ticket's own example: the old wiki scrape had 685 entries against the
+    census. It must hard-fail, whatever else it contains."""
     census = json.loads(REAL_CENSUS.read_text(encoding="utf-8"))
+    real = census["total_operators"]
     ops = {f: list(v) for f, v in census["operators"].items()}
     scrape = {f: list(v) for f, v in ops.items()}
-    scrape["POP"] += [f"phantom{i}POP" for i in range(685 - 647)]
+    scrape["POP"] += [f"phantom{i}POP" for i in range(685 - real)]
     problems = build_kb.preflight(*_write(tmp_path, census, _types(scrape)))
-    assert any("685" in p and "647" in p for p in problems), problems
+    assert any("685" in p and str(real) in p for p in problems), problems
 
 
 def test_legacy_shape_without_td_create_refuses(tmp_path):
@@ -115,6 +116,42 @@ def test_legacy_shape_without_td_create_refuses(tmp_path):
                             "TOP": [{"name": "Noise_TOP"}]}}
     problems = build_kb.preflight(*_write(tmp_path, _census(OPS), legacy))
     assert problems, "an operator_types.json with no td_create must not pass"
+
+
+# --- preflight_corrections(): the approved corrections and the installed help ----
+
+def test_corrections_for_another_build_refuse(tmp_path):
+    census = dict(_census(OPS), td_build="099.2025.1")
+    cp, _ = _write(tmp_path, census, _types(OPS))
+    problems = build_kb.preflight_corrections(cp)
+    assert len(problems) == 1 and "no KB corrections for TouchDesigner 099.2025.1" in problems[0]
+
+
+def test_a_census_without_install_roots_refuses(tmp_path):
+    real = json.loads(REAL_CENSUS.read_text(encoding="utf-8"))
+    census = {k: v for k, v in real.items() if k not in ("td_install_root", "offline_help_root")}
+    cp, _ = _write(tmp_path, census, None)
+    problems = build_kb.preflight_corrections(cp)
+    assert len(problems) == 1 and "td_install_root" in problems[0]
+
+
+def test_a_missing_installed_help_refuses(tmp_path):
+    real = json.loads(REAL_CENSUS.read_text(encoding="utf-8"))
+    census = dict(real, td_install_root=str(tmp_path / "noTD"),
+                  offline_help_root=str(tmp_path / "noTD" / "help"))
+    cp, _ = _write(tmp_path, census, None)
+    problems = build_kb.preflight_corrections(cp)
+    assert len(problems) == 1 and "TDParameterHelp.json" in problems[0]
+
+
+_REAL = json.loads(REAL_CENSUS.read_text(encoding="utf-8"))
+
+
+@pytest.mark.skipif(not (Path(_REAL.get("td_install_root") or "/none") / "Config"
+                         / "TDParameterHelp.json").is_file(),
+                    reason="needs the installed TouchDesigner the census was captured on")
+def test_tracked_corrections_pass_on_this_machine():
+    assert build_kb.preflight_corrections(REAL_CENSUS) == []
 
 
 # --- main(): the refusal happens before anything is touched ---------------------

@@ -3,7 +3,7 @@
 
 Writes a versioned snapshot of TD's own `families[]` class registry so CI has a
 stand-in for a live TouchDesigner. The snapshot is the *creatable* authority:
-647 operators at build 099.2025.32820. It is NOT the same set as the `td`
+650 operators at build 099.2025.33070. It is NOT the same set as the `td`
 module's class namespace (693 opSubclasses -- that tier includes retired
 operators whose class still exists), and it is NOT the wiki scrape.
 
@@ -55,8 +55,8 @@ TD_API_URL = os.environ.get("TD_API_URL", "http://127.0.0.1:9981")
 EXEC_ENDPOINT = "/api/td/server/exec"
 
 SCHEMA = "td_census/1"
-EXPECTED_TOTAL = 647
-EXPECTED_BUILD = "099.2025.32820"
+EXPECTED_TOTAL = 650
+EXPECTED_BUILD = "099.2025.33070"
 
 # Runs inside TouchDesigner. `families` is an injected global; `me`/`parent` are
 # not available (scripts run outside any node). Prints one JSON object.
@@ -193,7 +193,7 @@ def _guard(raw: dict, expect_total: int, expect_build: str | None,
                 print(f"  ! count change accepted: {msg} -- {reason}", file=sys.stderr)
         else:
             problems.append(
-                f"{msg}. The owner ruling pins 647; a mismatch usually means the "
+                f"{msg}. The owner ruling pins {expect_total}; a mismatch usually means the "
                 f"CAPTURE is wrong, not the ruling. If TD genuinely changed, "
                 f"re-run with --expect-total N --allow-count-change --reason '...'"
             )

@@ -11,7 +11,7 @@ Mirror SOP, Normals SOP, Scatter SOP, Gradient TOP) and it omitted 7 real ones
 triangulatePOP). Grounding a model against it produced confident wrong answers.
 
 THE FIX IS STRUCTURAL, not a patch: the operator SET now comes from TD's own
-`families[]` registry (the creatable authority, 647), so the ground truth is a
+`families[]` registry (the creatable authority), so the ground truth is a
 subset of reality BY CONSTRUCTION. Phantoms cannot come back -- there is no
 longer a step that could invent one.
 
@@ -69,6 +69,11 @@ FAMILY_ORDER = ["CHOP", "TOP", "SOP", "DAT", "COMP", "MAT", "POP"]
 # the running one, which is exactly the mismatch this module must not make silently.
 _LEGACY_HELP_GLOB = r"C:\Program Files\Derivative\TouchDesigner.*"
 _HELP_SUBPATH = Path("Samples") / "Learn" / "OfflineHelp" / "https.docs.derivative.ca"
+
+# Some operators new in a build ship their page only under this prefix
+# (`Experimental-GlTF_In_COMP.htm`). The prefix is not part of the name, and a
+# plain page wins whenever one exists.
+_EXPERIMENTAL_PREFIX = "Experimental-"
 
 
 def resolve_help_tree(census: dict, cli: Path | None) -> tuple[Path, str]:
@@ -173,6 +178,10 @@ def build(census: dict, help_idx: dict[str, list[str]], census_sha: str,
         for optype in census["operators"].get(fam, []):
             pages = help_idx.get(_norm(optype), [])
             if not pages:
+                pages = [p[len(_EXPERIMENTAL_PREFIX):] for p in
+                         help_idx.get(_norm(_EXPERIMENTAL_PREFIX + optype), [])
+                         if p.startswith(_EXPERIMENTAL_PREFIX)]
+            if not pages:
                 missing.append((fam, optype))
                 continue
             if len(pages) > 1:
@@ -262,7 +271,7 @@ def main() -> int:
         return 2
 
     # A stale tree paired with a newer census is THE post-upgrade hazard. The
-    # 647/647 join in build() is the hard gate -- a new operator would have no
+    # exact join in build() is the hard gate -- a new operator would have no
     # page and abort -- but name the suspicion up front rather than letting it
     # surface as a confusing list of unmatched operators.
     build_tail = census.get("td_build", "").split(".", 1)[-1]

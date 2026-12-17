@@ -149,8 +149,8 @@ def _real_codes(kg, op):
     ("Constant TOP", "size1"),
     ("Window COMP", "cookrate"),
     ("Constant TOP", "outputresolutoin"),
-    ("glslPOP", "sampler0top"),
-    ("Constant TOP", "resolutionh"),
+    ("glslPOP", "sampler0topp"),
+    ("Constant TOP", "resolutionhh"),
 ])
 def test_the_build_reports_guesses_against_the_real_kb(kg, monkeypatch, op, guess):
     with contextlib.redirect_stdout(io.StringIO()):
@@ -173,6 +173,6 @@ def test_real_kb_typo_returns_the_real_name(kg, monkeypatch):
 @pytest.mark.requires_kb
 def test_real_kb_sequence_guess_lists_real_block_members(kg, monkeypatch):
     with contextlib.redirect_stdout(io.StringIO()):
-        text = _detail(monkeypatch, kg, "glslPOP", "sampler0top")
+        text = _detail(monkeypatch, kg, "glslPOP", "sampler0topp")
     names = _suggested(text)
     assert names and all(n.startswith("sampler0") for n in names), text

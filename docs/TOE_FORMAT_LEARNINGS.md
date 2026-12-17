@@ -77,7 +77,7 @@ end
 
 ## Files Generated
 
-- `eval/ground_truth/operator_types.json` - the 647 creatable operators, generated
+- `eval/ground_truth/operator_types.json` - the 650 creatable operators, generated
   from the live TouchDesigner census by `kb_build/gen_operator_types.py`
   (was "all 685 valid operators" from a wiki scrape that invented 13 operators
   and omitted 7 real ones; the corpus path above is a legacy fallback only)

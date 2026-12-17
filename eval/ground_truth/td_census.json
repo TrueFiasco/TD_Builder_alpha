@@ -1,10 +1,10 @@
 {
   "_schema": "td_census/1",
-  "td_build": "099.2025.32820",
+  "td_build": "099.2025.33070",
   "td_product": "TouchDesigner",
-  "td_install_root": "C:/Program Files/Derivative/TouchDesigner.2025.32820",
-  "offline_help_root": "C:/Program Files/Derivative/TouchDesigner.2025.32820/Samples/Learn/OfflineHelp/https.docs.derivative.ca",
-  "captured_utc": "2026-07-18T17:58:27Z",
+  "td_install_root": "C:/Program Files/Derivative/TouchDesigner",
+  "offline_help_root": "C:/Program Files/Derivative/TouchDesigner/Samples/Learn/OfflineHelp/https.docs.derivative.ca",
+  "captured_utc": "2026-12-16T23:35:49Z",
   "capture_method": "families[] class registry (c.__name__); creatable tier",
   "capture_script": "scripts/capture_td_census.py",
   "notes": "Creatable operators only. The td module exposes MORE classes (retired operators keep a class), so never enumerate td for a census. Names are OPTypes -- NOT the builder '.n' create token (that is 'CHOP:ableton', recorded as build_token in KB/operators.json).",
@@ -17,13 +17,13 @@
     "SOP",
     "TOP"
   ],
-  "total_operators": 647,
+  "total_operators": 650,
   "by_family": {
     "CHOP": 165,
-    "COMP": 40,
+    "COMP": 42,
     "DAT": 71,
     "MAT": 13,
-    "POP": 100,
+    "POP": 101,
     "SOP": 112,
     "TOP": 146
   },
@@ -217,6 +217,8 @@
       "geometryCOMP",
       "geotextCOMP",
       "glslCOMP",
+      "gltfinCOMP",
+      "gltfoutCOMP",
       "handleCOMP",
       "lightCOMP",
       "listCOMP",
@@ -404,6 +406,7 @@
       "rectanglePOP",
       "rerangePOP",
       "revolvePOP",
+      "scriptPOP",
       "selectPOP",
       "skinPOP",
       "skindeformPOP",
@@ -1445,6 +1448,12 @@
       "COMP",
       "OP"
     ],
+    "gltfinCOMP": [
+      "geometryCOMP",
+      "ObjectCOMP",
+      "COMP",
+      "OP"
+    ],
     "nvidiaflexsolverCOMP": [
       "geometryCOMP",
       "ObjectCOMP",
@@ -1507,6 +1516,11 @@
       "OP"
     ],
     "glslCOMP": [
+      "PanelCOMP",
+      "COMP",
+      "OP"
+    ],
+    "gltfoutCOMP": [
       "PanelCOMP",
       "COMP",
       "OP"
@@ -2192,6 +2206,10 @@
       "OP"
     ],
     "revolvePOP": [
+      "POP",
+      "OP"
+    ],
+    "scriptPOP": [
       "POP",
       "OP"
     ],

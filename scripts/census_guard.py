@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Mechanical census drift guard (W3 Census Lock, board GT7).
 
-Today's ground-truth drift -- KB 663, eval ground truth 685, live TouchDesigner
-647 -- was found BY HAND, in an audit. Nothing was red. This module makes the
+The ground-truth drift of July 2026 -- KB 663, eval ground truth 685, live
+TouchDesigner 647 -- was found BY HAND, in an audit. Nothing was red. This module makes the
 next drift fail a gate instead.
 
 Five checks, against the committed census snapshot:
@@ -21,10 +21,11 @@ Five checks, against the committed census snapshot:
       with no KB; the KB-side half runs in tests/unit/test_census_guard.py.
 
 THE THREE NUMBERS, which must never be conflated (owner ruling):
-    647 = operators in TouchDesigner   (this census)
+    650 = operators in TouchDesigner   (this census, build 2025.33070)
     640 = KB coverage                  (663 entries minus 23 fossils)
     663 = KB entries                   -- and ONLY where it literally means that
-Live-verified: 663 - 23 + 7 = 647.
+Live-verified: 663 - 23 + 10 = 650. The next KB rebuild applies the approved
+corrections (kb_build/corrections.py) and moves these pins.
 
 Checkers are pure functions returning a list of finding strings, so the negative
 tests can doctor a snapshot in memory and assert the exact finding. `--self-test`
@@ -53,15 +54,16 @@ GT_PATH = REPO / "eval" / "ground_truth" / "operator_types.json"
 KB_OPERATORS_PATH = REPO / "KB" / "operators.json"
 
 EXPECTED_SCHEMA = "td_census/1"
-EXPECTED_BUILD = "099.2025.32820"
-EXPECTED_TOTAL = 647
+EXPECTED_BUILD = "099.2025.33070"
+EXPECTED_TOTAL = 650
 EXPECTED_KB_ENTRIES = 663
 EXPECTED_KB_COVERAGE = 640
 
-# Owner ruling, live-verified 2026-07-17 and re-verified 2026-07-18.
+# Owner ruling, live-verified 2026-07-17 and re-verified 2026-07-18 at 32820;
+# re-captured at 2025.33070 on 2026-12-16 (+glTF In/Out COMP, +Script POP).
 FAMILY_PINS: dict[str, int] = {
     "CHOP": 165, "TOP": 146, "SOP": 112, "DAT": 71,
-    "COMP": 40, "MAT": 13, "POP": 100,
+    "COMP": 42, "MAT": 13, "POP": 101,
 }
 
 # Real operators the KB has no entry for at all. Sourced from
@@ -70,6 +72,7 @@ FAMILY_PINS: dict[str, int] = {
 KNOWN_HOLES: frozenset[str] = frozenset({
     "freedinCHOP", "stypeinCHOP", "tcpipDAT", "alembicoutPOP",
     "textPOP", "tracePOP", "triangulatePOP",
+    "gltfinCOMP", "gltfoutCOMP", "scriptPOP",     # new in 2025.33070
 })
 
 # KB entries that are not creatable in the pinned build -- deprecated classes and
@@ -261,7 +264,7 @@ def check_counts(census: dict, kb_operators: list[dict], gt: dict) -> list[str]:
     out: list[str] = []
     if census.get("total_operators") != EXPECTED_TOTAL:
         out.append(f"counts: census total {census.get('total_operators')} != "
-                   f"{EXPECTED_TOTAL} (the '647 operators in TD' number)")
+                   f"{EXPECTED_TOTAL} (the '650 operators in TD' number)")
     if len(kb_operators) != EXPECTED_KB_ENTRIES:
         out.append(f"counts: KB has {len(kb_operators)} entries != "
                    f"{EXPECTED_KB_ENTRIES} (the '663 KB entries' number)")

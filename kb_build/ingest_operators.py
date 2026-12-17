@@ -73,6 +73,32 @@ def _key_params(o: dict, limit: int = 6) -> list[str]:
     return out
 
 
+def _limits(p: dict) -> str:
+    """A hard limit, compactly: ' [0..1]', ' [>=1]', ' [<=100]'; '' when soft."""
+    lo, hi = p.get("min"), p.get("max")
+    if lo is not None and hi is not None:
+        return f" [{lo}..{hi}]"
+    if lo is not None:
+        return f" [>={lo}]"
+    if hi is not None:
+        return f" [<={hi}]"
+    return ""
+
+
+def _former(p: dict) -> str:
+    """', formerly inset' for a parameter TouchDesigner renamed."""
+    return f", formerly {'/'.join(p['former_names'])}" if p.get("former_names") else ""
+
+
+def _status(o: dict) -> str:
+    """', deprecated, use X' for an operator TouchDesigner no longer creates."""
+    lc = o.get("lifecycle")
+    if not lc:
+        return ""
+    succ = o.get("successor")
+    return f", {lc}" + (f", use {succ}" if succ else "")
+
+
 def _menu_labels(p: dict, cap: int = 6) -> str:
     """Compact menu-label list for a single menu param, e.g. [Add/Subtract/Multiply]."""
     labels = [str(x) for x in (p.get("menuLabels") or []) if x][:cap]
@@ -86,6 +112,9 @@ def build(idn: C.Identity) -> list[dict]:
         if not name:
             continue
         ident = idn.identity_meta(o)
+        if o.get("lifecycle"):
+            ident["lifecycle"] = o["lifecycle"]
+            ident["successor"] = o.get("successor")
         family = o.get("family") or ""
         pyc = o.get("python_class") or ""
         summary = " ".join((o.get("summary") or "").split())
@@ -118,7 +147,8 @@ def build(idn: C.Identity) -> list[dict]:
                 dr = _default_repr(p)
                 g = _gist(p.get("description"), words=5)
                 seg = f"{p['code']} ({p.get('display_name') or p['code']}"
-                seg += f", {dr})" if dr else ")"
+                seg += (f", {dr}" if dr else "") + _former(p) + ")"
+                seg += _limits(p)
                 # menu LABELS (Add/Subtract/Multiply, RMS Power, …) — the operation vocab
                 seg += _menu_labels(p)
                 rule = C.PARAM_RULES.get((family, name, p["code"]))
@@ -131,7 +161,7 @@ def build(idn: C.Identity) -> list[dict]:
             more = f" (+{len(params) - 12} more)" if len(params) > 12 else ""
             # Lead with name + page + display-name index (repeat name + explicit family
             # to fight MiniLM cross-family confusion; Phase-2 rerank resolves the rest).
-            text = (f"{name} ({family} operator) '{page}' parameters: {head}. "
+            text = (f"{name} ({family} operator{_status(o)}) '{page}' parameters: {head}. "
                     f"Codes & defaults — " + "; ".join(parts) + more
                     + f". class {pyc}. Hydrate: get_parameter_detail('{name}', <code>).")
             pmeta = dict(ident)

@@ -119,8 +119,8 @@ def test_unknown_parameter_is_said_to_be_unknown():
 
 
 def test_known_parameter_never_set_and_operator_in_no_example_say_so():
-    d = _json("find_parameter_usage", {"operator_type": "Point Generator POP",
-                                       "parameter_name": "numpoints"})
+    d = _json("find_parameter_usage", {"operator_type": "Quantize POP",
+                                       "parameter_name": "attrclass"})
     assert d["_resolution"] == "no-examples" and "gap in the examples" in d["message"]
     # a real parameter on an operator used in examples, but never changed there
     srv_d = _json("find_parameter_usage", {"operator_type": "Noise TOP"})

@@ -21,10 +21,10 @@ REQUIRES THE KB, in two ways that must BOTH be respected:
 
 THE THREE NUMBERS, never to be conflated (owner ruling), all asserted here
 against the artifacts rather than quoted:
-    647 = operators in TouchDesigner   (the census)
+    650 = operators in TouchDesigner   (the census, build 2025.33070)
     640 = KB coverage                  (663 entries minus 23 fossils)
     663 = KB entries
-Live-verified: 663 - 23 + 7 = 647.
+Live-verified: 663 - 23 + 10 = 650.
 """
 from __future__ import annotations
 
@@ -68,7 +68,7 @@ def test_reconciliation_is_clean():
     assert G.check_kb_reconciliation(CENSUS, _kb_operators(), GT) == []
 
 
-def test_the_gap_is_exactly_the_seven_known_holes():
+def test_the_gap_is_exactly_the_ten_known_holes():
     census_types = {t for names in CENSUS["operators"].values() for t in names}
     resolved, _ = G.resolve_kb_to_census(_kb_operators(), GT)
     assert census_types - resolved == set(G.KNOWN_HOLES)
@@ -80,14 +80,14 @@ def test_kb_entries_absent_from_the_census_are_exactly_the_23_fossils():
 
 
 def test_the_owner_arithmetic_closes():
-    """663 KB entries - 23 fossils + 7 holes = 647 census, derived rather than
+    """663 KB entries - 23 fossils + 10 holes = 650 census, derived rather than
     asserted -- this is the ruling reproduced from the artifacts."""
     resolved, unresolved = G.resolve_kb_to_census(_kb_operators(), GT)
     assert len(_kb_operators()) == 663
     assert len(unresolved) == 23
-    assert len(G.KNOWN_HOLES) == 7
-    assert len(_kb_operators()) - len(unresolved) + len(G.KNOWN_HOLES) == 647
-    assert CENSUS["total_operators"] == 647
+    assert len(G.KNOWN_HOLES) == 10
+    assert len(_kb_operators()) - len(unresolved) + len(G.KNOWN_HOLES) == 650
+    assert CENSUS["total_operators"] == 650
 
 
 # --------------------------------------------------------------------------
@@ -170,8 +170,8 @@ def test_a_stale_hole_allowlist_is_caught():
 
 def test_a_wrong_count_is_caught():
     c = copy.deepcopy(CENSUS)
-    c["total_operators"] = 648
-    assert any("647" in f for f in G.check_counts(c, _kb_operators(), GT))
+    c["total_operators"] = 651
+    assert any("650" in f for f in G.check_counts(c, _kb_operators(), GT))
 
 
 def test_self_test_harness_reports_all_six_mutations_red():

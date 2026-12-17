@@ -1,24 +1,24 @@
 {
-  "total_operators": 647,
+  "total_operators": 650,
   "by_family": {
     "CHOP": 165,
     "TOP": 146,
     "SOP": 112,
     "DAT": 71,
-    "COMP": 40,
+    "COMP": 42,
     "MAT": 13,
-    "POP": 100
+    "POP": 101
   },
   "provenance": {
     "generator": "kb_build/gen_operator_types.py",
     "operator_set_source": "eval/ground_truth/td_census.json (live families[] registry -- creatable authority)",
     "name_source": "TouchDesigner shipped OfflineHelp operator page names, joined on lowercase-alphanumeric normalisation",
-    "td_build": "099.2025.32820",
-    "td_install_root": "C:/Program Files/Derivative/TouchDesigner.2025.32820",
-    "help_tree": "C:/Program Files/Derivative/TouchDesigner.2025.32820/Samples/Learn/OfflineHelp/https.docs.derivative.ca",
+    "td_build": "099.2025.33070",
+    "td_install_root": "C:/Program Files/Derivative/TouchDesigner",
+    "help_tree": "C:/Program Files/Derivative/TouchDesigner/Samples/Learn/OfflineHelp/https.docs.derivative.ca",
     "help_tree_resolved_from": "census (app.samplesFolder at capture time)",
-    "census_captured_utc": "2026-07-18T17:58:27Z",
-    "census_sha256": "85faead7491afe0d3254e1c874639864e2a76fd03a6f10f1f850920528a9d3f8",
+    "census_captured_utc": "2026-12-16T23:35:49Z",
+    "census_sha256": "b2834cbcf46a76264bd726dea4095886adc47b84182792fa52e1851ff7ad28c9",
     "subset_of_reality": "by construction -- the operator set is the live registry; no step can introduce a name TD does not have"
   },
   "semantics": {
@@ -939,8 +939,8 @@
         "td_create": "ndioutTOP"
       },
       {
-        "name": "NVIDIA_Denoise_TOP",
-        "td_create": "nvidiadenoiseTOP"
+        "name": "NVIDIA_Background_TOP",
+        "td_create": "nvidiabackgroundTOP"
       },
       {
         "name": "NVIDIA_Flex_TOP",
@@ -979,8 +979,8 @@
         "td_create": "nullTOP"
       },
       {
-        "name": "Nvidia_Background_TOP",
-        "td_create": "nvidiabackgroundTOP"
+        "name": "Nvidia_Denoise_TOP",
+        "td_create": "nvidiadenoiseTOP"
       },
       {
         "name": "OAK_Select_TOP",
@@ -2097,6 +2097,14 @@
         "td_create": "geometryCOMP"
       },
       {
+        "name": "GlTF_In_COMP",
+        "td_create": "gltfinCOMP"
+      },
+      {
+        "name": "GlTF_Out_COMP",
+        "td_create": "gltfoutCOMP"
+      },
+      {
         "name": "Handle_COMP",
         "td_create": "handleCOMP"
       },
@@ -2543,6 +2551,10 @@
       {
         "name": "SOP_to_POP",
         "td_create": "soptoPOP"
+      },
+      {
+        "name": "Script_POP",
+        "td_create": "scriptPOP"
       },
       {
         "name": "Select_POP",

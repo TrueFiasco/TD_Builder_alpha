@@ -80,6 +80,8 @@ def kb_dirs(tmp_path, monkeypatch):
     census.write_text(json.dumps({"td_build": "099.2025.32820",
                                   "operators": {"TOP": ["noiseTOP"]}}), encoding="utf-8")
     monkeypatch.setattr(C, "GT_CENSUS", census)
+    # No installed TouchDesigner here: no recaptured OPSnippet examples.
+    monkeypatch.setattr(rebuild_graph.opsnippets, "recaptured", lambda *a, **k: {})
     return types.SimpleNamespace(tmp=tmp_path, shipped=shipped, default=default)
 
 
@@ -131,6 +133,7 @@ def test_build_kb_out_gets_graph_and_receipt_default_untouched(kb_dirs, monkeypa
     old.write_bytes(b"previous default-folder graph")
 
     monkeypatch.setattr(build_kb, "preflight", lambda *a: [])
+    monkeypatch.setattr(build_kb, "preflight_corrections", lambda *a: [])
     monkeypatch.setattr(C, "Identity", lambda: _FakeIdentity(kb_dirs.tmp))
     monkeypatch.setattr(C, "GT", kb_dirs.tmp / "no_gt")
     fake_ingest = types.SimpleNamespace(

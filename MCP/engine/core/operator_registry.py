@@ -103,7 +103,8 @@ class OperatorRegistry:
                     code=param_data.get("code", ""),
                     display_name=param_data.get("display_name", ""),
                     description=param_data.get("description", ""),
-                    section=param_data.get("section", "")
+                    section=param_data.get("section", ""),
+                    former_names=list(param_data.get("former_names") or [])
                 )
                 parameters.append(param_spec)
 

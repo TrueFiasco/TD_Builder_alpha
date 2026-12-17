@@ -30,6 +30,9 @@ py -3.11 eval/run_eval.py --backend enhanced --repeats 5 \
 |---|---|---|
 | `common.py` | — | Identity join, chunk contract, MiniLM embed + Chroma `td_unified` round-trip |
 | `build_kb.py` | — | orchestrator → `vector_db/`, `operators.json`, gpickle, `manifest.json`, `sources.lock.json` |
+| `corrections.py` | — | applies `corrections_data/kb_<build>.json` to the registry in `Identity.__init__` |
+| `gen_corrections.py` | — | regenerates that file from the approved edit list and the measurement (`--check`) |
+| `td_stubs.py` / `opsnippets.py` | — | read Python facts and OPSnippets examples from the installed TouchDesigner |
 | `ingest_palette.py` | 6.4 | `block_overview` / `block_usecase` / `block_io` |
 | `ingest_operators.py` | 6.1 / 6.2 | `operator_overview` / `parameter_group` |
 | `ingest_python.py` | 6.3 | `class_method` / `python_pattern` / `callback` |
@@ -37,6 +40,15 @@ py -3.11 eval/run_eval.py --backend enhanced --repeats 5 \
 | `ingest_examples.py` | 6.7 | `real_example` (OPSnippets) |
 | `ingest_concepts.py` | 6.5 | `concept` |
 | `ingest_build.py` | 6.9 | `build_instruction` |
+
+**Corrections.** The registry the build reads is not tracked, so a fix made only to
+`KB/operators.json` is undone by the next build. Approved fixes are tracked data for
+the census build instead. The build refuses, before touching `--out`, when that data,
+the census or a file it reads from the installed TouchDesigner is missing, or when
+the installed version is not the one in the census. A new TouchDesigner
+build needs a new census, a new measurement and a new corrections file. Parameter
+descriptions and operator summaries are Derivative's: they are read from the installed
+TouchDesigner and never go into the tracked file.
 
 Not yet implemented: §6.8 curriculum `lesson_pattern` (needs `expand_toe_file`
 on the curriculum `.tox`; the howto metric is already met by §6.6 recipes).

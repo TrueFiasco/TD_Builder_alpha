@@ -54,8 +54,8 @@ class SemanticValidator:
 
         # Validate each operator
         for idx, operator in enumerate(operators_data):
-            operator_errors = self._validate_operator(operator, idx)
-            errors.extend(operator_errors)
+            for found in self._validate_operator(operator, idx):
+                (warnings if found.severity == "warning" else errors).append(found)
 
         status = "PASS" if len(errors) == 0 else "FAIL"
 
@@ -164,6 +164,22 @@ class SemanticValidator:
                 continue  # a point or layer: the td_rules stage judges it (core/item_lists.py)
             # Check if parameter exists
             if not self.registry.has_parameter(family, type_name, param_name):
+                spec = self.registry.get_operator(family, type_name)
+                current = spec.current_name(param_name) if spec else None
+                if current:
+                    # TouchDesigner renamed it and still accepts the old name.
+                    errors.append(ValidationError(
+                        code="RENAMED_PARAMETER",
+                        stage="semantic",
+                        severity="warning",
+                        message=(f"Parameter '{param_name}' of {family.value}:{type_name} is now "
+                                 f"called '{current}'. TouchDesigner still accepts the old "
+                                 f"name, but what it means and its menu words can differ"),
+                        location=f"operators[{op_index}].parameters.{param_name}",
+                        path=op_path,
+                        suggestion=f"Use '{current}'"
+                    ))
+                    continue
                 # Parameter doesn't exist
                 errors.append(ValidationError(
                     code="UNKNOWN_PARAMETER",

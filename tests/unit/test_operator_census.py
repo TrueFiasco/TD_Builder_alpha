@@ -57,10 +57,10 @@ def _entries():
 
 
 def test_totals_match_the_census():
-    assert GT["total_operators"] == 647
+    assert GT["total_operators"] == 650
     assert GT["by_family"] == {
         "CHOP": 165, "TOP": 146, "SOP": 112, "DAT": 71,
-        "COMP": 40, "MAT": 13, "POP": 100,
+        "COMP": 42, "MAT": 13, "POP": 101,
     }
 
 
@@ -136,7 +136,7 @@ def test_names_survive_normalisation_collisions():
 def test_provenance_block_is_populated():
     p = GT["provenance"]
     assert p["generator"] == "kb_build/gen_operator_types.py"
-    assert p["td_build"] == "099.2025.32820"
+    assert p["td_build"] == "099.2025.33070"
     assert len(p["census_sha256"]) == 64
     assert "semantics" in GT and "td_create" in GT["semantics"]
 
@@ -178,10 +178,14 @@ def test_census_records_where_it_came_from():
     regenerating after an upgrade is `capture -> generate` with no source change."""
     assert CENSUS["td_install_root"], "census must record its TD install root"
     assert CENSUS["offline_help_root"], "census must record its offline-help root"
+    import re as _re
+
     build_tail = CENSUS["td_build"].split(".", 1)[-1]
-    assert build_tail in CENSUS["td_install_root"], (
-        "TouchDesigner install roots are version-stamped; if this fails the "
-        "recorded root does not belong to the recorded build")
+    stamp = _re.search(r"TouchDesigner\.(\d{4}\.\d+)", CENSUS["td_install_root"])
+    # A side-by-side install is version-stamped and must name the recorded
+    # build; the default install folder (unstamped) cannot be checked by name.
+    assert stamp is None or stamp.group(1) == build_tail, (
+        "the recorded root is a version-stamped install of a different build")
 
 
 def test_provenance_records_the_resolved_help_tree():
@@ -225,3 +229,31 @@ def test_generator_is_deterministic():
     assert r.returncode == 0, f"stdout:\n{r.stdout}\nstderr:\n{r.stderr}"
     assert "census (app.samplesFolder" in r.stdout, (
         "the default must resolve from the census, not a hardcoded path:\n" + r.stdout)
+
+
+def _fake_census(ops: dict) -> dict:
+    return {"td_build": "099.2025.1", "captured_utc": "x", "operators": ops}
+
+
+def test_an_experimental_only_page_names_the_operator(tmp_path):
+    """TouchDesigner ships some new operators' pages only under an
+    `Experimental-` prefix (glTF In COMP, glTF Out COMP). The page still spells
+    the name; the prefix is not part of it. A plain page wins when both exist."""
+    from kb_build.gen_operator_types import build, index_help_pages
+
+    for page in ("Experimental-GlTF_In_COMP", "Script_POP",
+                 "Experimental-Script_POP"):
+        (tmp_path / f"{page}.htm").write_text("x", encoding="utf-8")
+    doc = build(_fake_census({"COMP": ["gltfinCOMP"], "POP": ["scriptPOP"]}),
+                index_help_pages(tmp_path), "0" * 64, tmp_path, "test")
+    assert doc["operators"]["COMP"] == [{"name": "GlTF_In_COMP", "td_create": "gltfinCOMP"}]
+    assert doc["operators"]["POP"] == [{"name": "Script_POP", "td_create": "scriptPOP"}]
+
+
+def test_a_missing_page_still_refuses(tmp_path):
+    from kb_build.gen_operator_types import build, index_help_pages
+
+    (tmp_path / "Experimental-Other_COMP.htm").write_text("x", encoding="utf-8")
+    with pytest.raises(SystemExit, match="gltfinCOMP"):
+        build(_fake_census({"COMP": ["gltfinCOMP"]}),
+              index_help_pages(tmp_path), "0" * 64, tmp_path, "test")

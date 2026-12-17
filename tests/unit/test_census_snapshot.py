@@ -6,9 +6,9 @@ in BOTH ci.yml lanes -- including the hermetic lane, which actively fails if
 KB/operators.json is present.
 
 The snapshot is CI's stand-in for a live TouchDesigner: a dump of TD's own
-`families[]` class registry at build 099.2025.32820, captured by
+`families[]` class registry at build 099.2025.33070, captured by
 scripts/capture_td_census.py. It is the creatable authority behind the owner
-ruling (647 operators in TD), so these assertions ARE that ruling, pinned.
+ruling (650 operators in TD), so these assertions ARE that ruling, pinned.
 
 The negative tests matter as much as the positive ones. A checker that crashed
 on malformed input would "pass" a negative test that only asserted truthiness,
@@ -44,7 +44,7 @@ def test_snapshot_is_clean():
 def test_build_id_is_inside_the_json():
     """Not in sibling prose. operator_types.json's predecessor recorded its TD pin
     only in a README paragraph, so no test could assert it."""
-    assert CENSUS["td_build"] == "099.2025.32820"
+    assert CENSUS["td_build"] == "099.2025.33070"
     assert CENSUS["_schema"] == "td_census/1"
     assert CENSUS["captured_utc"].endswith("Z")
 
@@ -92,7 +92,7 @@ def test_every_operator_has_a_chain_terminating_at_OP():
 
 
 def test_chain_variety_is_small_and_base_heavy():
-    """647 operators share only 12 distinct chains, and no leaf class is shared by
+    """650 operators share only 12 distinct chains, and no leaf class is shared by
     two operators. So ALL duplicated class surface is inherited from a handful of
     bases -- which is why deduplicating by DEFINING class (not per operator) is
     the lever for tool-response size. Pinned so the shape of that claim is
@@ -115,9 +115,9 @@ def test_an_operator_class_may_subclass_another_operator_class():
 def test_family_pins_match_the_owner_ruling():
     assert CENSUS["by_family"] == {
         "CHOP": 165, "TOP": 146, "SOP": 112, "DAT": 71,
-        "COMP": 40, "MAT": 13, "POP": 100,
+        "COMP": 42, "MAT": 13, "POP": 101,
     }
-    assert CENSUS["total_operators"] == 647
+    assert CENSUS["total_operators"] == 650
     assert G.check_family_pins(CENSUS) == []
 
 

@@ -603,6 +603,15 @@ def _why_no_usage(ref: dict, summary: dict, parameter_name: Optional[str]) -> No
             f"from the default). get_parameter_detail('{name}', '{parameter_name}') "
             f"gives its default, range and menu tokens.")
         return
+    current = _current_param_code(wiki, parameter_name)
+    if current:
+        summary["_resolution"] = "renamed-parameter"
+        summary["message"] = (
+            f"'{parameter_name}' on {name} is now called '{current}'. None of its {n} use(s) "
+            f"in the example networks sets it under either name. "
+            f"get_parameter_detail('{name}', '{current}') gives its default, range and menu "
+            f"tokens.")
+        return
     nearest = _nearest_param_codes(wiki, parameter_name)
     summary["_resolution"] = "unknown-parameter"
     summary["nearest"] = nearest
@@ -613,12 +622,37 @@ def _why_no_usage(ref: dict, summary: dict, parameter_name: Optional[str]) -> No
            f"get_operator_info('{name}') lists them."))
 
 
+def _usage_by_any_name(ref: dict, parameter_name: Optional[str]) -> dict:
+    """parameter_usage_summary, knowing the parameters TouchDesigner renamed: an older
+    example sets `maxrows` on a Layout TOP where the parameter is now `numrows`. Asked
+    for one name, the other is looked up too; an old name listed says what it is now."""
+    s = knowledge_graph.parameter_usage_summary(ref, parameter_name)
+    info = knowledge_graph.get_operator_info(ref["name"]) or {}
+    wiki = info.get("wiki_parameters") or {}
+    if parameter_name and not s["parameters"]:
+        current = _current_param_code(wiki, parameter_name)
+        detail = _find_param_code(wiki, parameter_name) or {}
+        for other in [current] if current else detail.get("former_names") or []:
+            t = knowledge_graph.parameter_usage_summary(ref, other)
+            if t["parameters"]:
+                s = t
+                s["message"] = (f"'{parameter_name}' is now called '{current}'." if current else
+                                f"The examples set '{parameter_name}' under its old name "
+                                f"'{other}'.")
+                break
+    for p in s["parameters"]:
+        now = _current_param_code(wiki, p["name"])
+        if now:
+            p["now_called"] = now
+    return s
+
+
 def _parameter_usage_short(refs, query: str, parameter_name: Optional[str]) -> dict:
     """find_parameter_usage's default answer: per operator, which
     parameters the examples set, how often, the common values and example ids."""
     summaries = []
     for ref in refs:
-        s = knowledge_graph.parameter_usage_summary(ref, parameter_name)
+        s = _usage_by_any_name(ref, parameter_name)
         if not s["parameters"]:
             _why_no_usage(ref, s, parameter_name)
         summaries.append(s)
@@ -1351,6 +1385,25 @@ def _hydrate_hit_params(result: dict, full_info: dict, compact: bool,
         result['parameters_capped'] = True
 
 
+def _lifecycle_warning(name: str, info: dict) -> str:
+    """One sentence for an operator TouchDesigner no longer creates, or ''."""
+    lc, succ = info.get("lifecycle"), info.get("successor")
+    if lc == "renamed":
+        return f"{name} was renamed to {succ}; TouchDesigner cannot create it. Use {succ}."
+    if lc == "replaced":
+        return f"{name} no longer exists in TouchDesigner. Use {succ}."
+    if lc == "deprecated":
+        return (f"{name} is deprecated: TouchDesigner cannot create it"
+                + (f"; use {succ} instead." if succ else "."))
+    return ""
+
+
+def _is_group(p: dict) -> bool:
+    """One row in TouchDesigner's dialog that stands for several parameters
+    (Rectangle POP ``size``: ``sizeu``, ``sizev``). ``op.par`` has only those."""
+    return bool(p.get("tuple_group") and p.get("tuple_components"))
+
+
 def _find_param_code(wiki_params, code: str):
     """Exact, case-insensitive lookup of ``code`` in a wiki_parameters dict OR list.
 
@@ -1366,12 +1419,17 @@ def _find_param_code(wiki_params, code: str):
             return {
                 "code": found_code,
                 "name": p.get("display_name", found_code),
-                "type": p.get("type", "unknown"),
+                "type": p.get("type") or ("group" if _is_group(p) else "unknown"),
                 "description": p.get("description", "No description available"),
                 "section": p.get("section", ""),
                 "default": p.get("default"),
                 "options": _build_menu_options(p),
                 "range": p.get("range"),
+                # Hard limits only (TouchDesigner clamps outside them).
+                **{k: p[k] for k in ("min", "max") if p.get(k) is not None},
+                # Set these, not the group's own name.
+                **({"members": p["tuple_components"]} if _is_group(p) else {}),
+                **({"former_names": p["former_names"]} if p.get("former_names") else {}),
             }
         return {"code": found_code, "value": str(p)}
 
@@ -1386,6 +1444,16 @@ def _find_param_code(wiki_params, code: str):
                 if c.lower() == target:
                     return _detail(c, p)
     return None
+
+
+def _current_param_code(wiki_params, old: Optional[str]) -> Optional[str]:
+    """What TouchDesigner calls a parameter it renamed: 'inset' on an Extrude POP is
+    'taper'. None when ``old`` is not a former name on this operator."""
+    items = (wiki_params.items() if isinstance(wiki_params, dict) else
+             [(p.get("code"), p) for p in wiki_params or [] if isinstance(p, dict)])
+    want = (old or "").lower()
+    return next((c for c, p in items if isinstance(p, dict)
+                 and want in (p.get("former_names") or [])), None)
 
 
 def _param_codes_of(wiki_params) -> list:
@@ -3270,7 +3338,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     # Dict format: {"param_code": {"description": ..., ...}}
                     for code, p in wiki_params.items():
                         if isinstance(p, dict):
-                            ptype = p.get("type", "unknown")
+                            ptype = p.get("type") or ("group" if _is_group(p) else "unknown")
                             desc = p.get("description", "")
                             # Infer type from description if not explicit
                             if ptype == "unknown":
@@ -3290,7 +3358,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     for p in wiki_params:
                         if isinstance(p, dict):
                             code = p.get("code", p.get("name", ""))
-                            ptype = p.get("type", "unknown")
+                            ptype = p.get("type") or ("group" if _is_group(p) else "unknown")
                             # Normalize type names
                             if "menu" in ptype.lower():
                                 ptype = "menu"
@@ -3313,7 +3381,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 }
                 # Whether exemplars exist is cheap and steers the next call
                 # (find_operator_examples); carry it when the KB has it.
-                for _k in ("example_count", "has_examples"):
+                for _k in ("example_count", "has_examples", "lifecycle", "successor"):
                     if _k in info:
                         compact_info[_k] = info[_k]
                 compact_info["_note"] = (
@@ -3637,6 +3705,17 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             # 1) Exact match first (unchanged behavior).
             param_detail = _find_param_code(wiki_params, parameter_name)
 
+            # 1b) An old name TouchDesigner still accepts: answer with the current one.
+            if param_detail is None:
+                current = _current_param_code(wiki_params, parameter_name)
+                if current:
+                    param_detail = _find_param_code(wiki_params, current)
+                    param_detail["requested_parameter"] = parameter_name
+                    param_detail["_note"] = (
+                        f"'{parameter_name}' is now called '{current}'. Use '{current}': "
+                        f"TouchDesigner still accepts the old name, but what it means and its "
+                        f"menu words can differ.")
+
             # 2) On a miss, try the compound-parent fallback: TD exposes compound params
             #    (color, pt0pos, vec0value, ...) as per-component leaves (pt0posx/y/z,
             #    colorr/g/b/a) that have no separate KB entry. Retry against the stripped
@@ -3658,8 +3737,12 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                         )
                         param_detail = parent_detail
 
+            warning = _lifecycle_warning(operator_name, info)
             if not param_detail:
                 msg = f"Parameter '{parameter_name}' not found on operator '{operator_name}'"
+                if warning and not _param_codes_of(wiki_params):
+                    # A pointer keeps no parameters: say where they went.
+                    return [TextContent(type="text", text=f"{msg}. {warning}")]
                 if candidate:
                     msg += f" (also checked '{candidate}' as a possible compound parent; not found)"
                 # Ticket 19: offer the operator's own nearest names (never invented ones),
@@ -3670,8 +3753,14 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 else:
                     msg += (f". No close match among its {len(_param_codes_of(wiki_params))} "
                             f"parameters; call get_operator_info for the full list.")
+                if warning:
+                    msg += f" {warning}"
                 return [TextContent(type="text", text=msg)]
 
+            if warning:
+                param_detail["operator_lifecycle"] = info.get("lifecycle")
+                param_detail["successor"] = info.get("successor")
+                param_detail["warning"] = warning
             return [TextContent(
                 type="text",
                 text=json.dumps(param_detail)

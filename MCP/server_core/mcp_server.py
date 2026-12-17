@@ -730,8 +730,8 @@ def _parameter_usage_short(refs, query: str, parameter_name: Optional[str]) -> d
 # --------------------------------------------------------------------------
 # Lazy knowledge-base init  (FAST STARTUP — fixes Desktop init timeouts)
 # --------------------------------------------------------------------------
-# The enhanced graph (~37k nodes) + ChromaDB + sentence-transformers take
-# 5-10+ min to load. Doing that at import blocks the MCP `initialize` handshake,
+# The enhanced graph (~40k nodes) + ChromaDB + sentence-transformers take about
+# half a minute to load. Doing that at import blocks the MCP `initialize` handshake,
 # so trivial tools (get_server_info) and the client connection itself time out
 # in Claude/ChatGPT Desktop — especially with multiple servers contending.
 # Fix: resolve bundle paths now (cheap) and DEFER the heavy construction to
@@ -862,7 +862,7 @@ def _kb_check(needs_semantic: bool = False) -> Optional[Dict[str, Any]]:
         return {
             "status": "kb_warming",
             "message": (
-                "Semantic search is still loading (it can take several minutes "
+                "Semantic search is still loading (usually under a minute "
                 "after server start). Exact lookups already work: use "
                 "get_operator_info, get_parameter_detail, query_graph, "
                 "find_operator_examples now, and retry this call after 30 s. "
@@ -875,8 +875,8 @@ def _kb_check(needs_semantic: bool = False) -> Optional[Dict[str, Any]]:
             "status": "kb_warming",
             "message": (
                 "KB is still loading. Wait and retry after 10 s; exact lookups "
-                "answer within seconds of server start, semantic search takes "
-                "several minutes more. While the KB is still loading, a live read "
+                "answer within seconds of server start, semantic search usually "
+                "within a minute. While the KB is still loading, a live read "
                 "of the operator is allowed."
             ),
             "retry_after_seconds": 10,
@@ -4211,8 +4211,8 @@ async def main():
         file=sys.stderr,
     )
     # Warm the KB in the background so the first KB-dependent tool call
-    # doesn't pay the ~5-10+ min load on a silent socket (clients time out at
-    # ~4 min). Non-blocking: get_server_info / live-TD stay instant; a first
+    # doesn't pay for the load (about half a minute) on a silent socket.
+    # Non-blocking: get_server_info / live-TD stay instant; a first
     # KB call either finds it already warm or briefly waits on _kb_lock.
     #
     # Delay 2s before kicking off the load, so the MCP `initialize` answer is

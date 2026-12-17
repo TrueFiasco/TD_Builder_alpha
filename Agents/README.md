@@ -6,7 +6,7 @@ reads `experts/` and `expertise/` directly from here (via `TD_BUILDER_ROOT`/this
 | Path | What it is | Used by |
 |---|---|---|
 | `experts/` | 6 expert prompt sets (`td_designer`, `network_builder`, `td_glsl_expert`, `td_python_expert`, `ui_expert`, `critic`). Each has `build.md` / `plan.md` / `self_improve.md`. | the `get_expert_prompt` tool — an LLM loads an expert's prompt to apply its TD knowledge |
-| `expertise/` | Hand-curated YAML "working memory" (operator patterns, GLSL/Python templates, build rules, palette catalogs). | **`td_network_building.yaml`** is read by the builder (`td_build_project`) for conversion/build rules; the rest are curated-but-unwired (human reference / pending expert wiring). |
+| `expertise/` | Hand-curated YAML "working memory" (known problems, network patterns, GLSL/Python templates, build rules). | `get_expert_prompt` adds the files an expert's `config.yaml` lists under `expertise_inputs` to its prompt: 10 of the 19. `td_build_project` also reads `td_network_building.yaml`, and the KB build reads `palette_semantic_catalog.yaml`. The others are not used. |
 | `td-builder-howto/` | The `SKILL.md` how-to skill. | Claude Code / skill-aware clients |
 | `td_network_analysis/` | A skill for analyzing existing TD networks. | Claude Code / skill-aware clients |
 | `Strategies/` | Notes on rules/enforcement for using the experts well (with and without orchestration). | humans + prompt authors |

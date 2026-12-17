@@ -377,7 +377,7 @@ The two exceptions: the KB is **still loading**, or it **has no answer**. Then a
 
 ### What to do when the KB returns "warming"
 
-Exact lookups (`get_operator_info`, `get_parameter_detail`, `query_graph`, `find_operator_examples`, …) answer as soon as the knowledge graph has loaded, usually seconds after server start; `get_server_info` then reports `kb_status: "graph_ready"`. Semantic search takes minutes more, and until then `hybrid_search` and `register_component` return `{"status": "kb_warming", "retry_after_seconds": N}`. Use the exact lookups meanwhile and retry the search after `retry_after_seconds`. If even exact lookups say `kb_warming`, wait the given seconds and retry; a live read is allowed while that lasts.
+Exact lookups (`get_operator_info`, `get_parameter_detail`, `query_graph`, `find_operator_examples`, …) answer as soon as the knowledge graph has loaded, usually seconds after server start; `get_server_info` then reports `kb_status: "graph_ready"`. Semantic search usually follows within a minute, and until then `hybrid_search` and `register_component` return `{"status": "kb_warming", "retry_after_seconds": N}`. Use the exact lookups meanwhile and retry the search after `retry_after_seconds`. If even exact lookups say `kb_warming`, wait the given seconds and retry; a live read is allowed while that lasts.
 
 ### What to do when the KB returns no exemplar
 

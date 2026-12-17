@@ -13,6 +13,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Sequence, Dict, Callable, List, Optional, Union
 import base64
+import collections
 import contextlib
 import threading
 from io import TextIOWrapper
@@ -528,6 +529,40 @@ def _example_brief(ex: dict, tokens) -> dict:
         if k in ex:
             out[k] = ex[k]
     return out
+
+
+# hybrid_search attaches up to two example networks to each of its top operators.
+# Most are small (median about 2 KB); one this big goes out in short form instead,
+# with the call that returns it in full. Without it, one 163-operator example made
+# every search that met its operator too long for the client to accept.
+SAMPLE_EXAMPLE_MAX_BYTES = 4 * 1024
+
+
+def _shorten_sample_examples(relationships) -> None:
+    """Replace each oversized ``sample_examples`` entry, in place: the brief form,
+    and when even that is too long, counts per operator type instead of the lists."""
+    if not isinstance(relationships, dict):
+        return
+    for op_name, rel in relationships.items():
+        examples = rel.get("sample_examples") if isinstance(rel, dict) else None
+        if not isinstance(examples, list):
+            continue
+        for i, ex in enumerate(examples):
+            if not isinstance(ex, dict) or _emitted_bytes(ex) <= SAMPLE_EXAMPLE_MAX_BYTES:
+                continue
+            refs = (knowledge_graph.resolve_operator(op_name).get("operators") or []
+                    if knowledge_graph else [])
+            brief = _example_brief(ex, [t for r in refs for t in r.get("tokens", [])])
+            if _emitted_bytes(brief) > SAMPLE_EXAMPLE_MAX_BYTES:
+                types = collections.Counter(brief.pop("operators").values())
+                brief["operator_types"] = dict(types.most_common(20))
+                brief["operator_count"] = sum(types.values())
+                brief["connection_count"] = len(brief.pop("connections"))
+                if _emitted_bytes(brief) > SAMPLE_EXAMPLE_MAX_BYTES:
+                    brief.pop("parameters", None)
+            brief["_note"] = (f"Short form of a large example. In full: find_operator_examples("
+                              f"operator='{op_name}', example_id='{ex.get('example_id')}')")
+            examples[i] = brief
 
 
 def _examples_short(result, tokens, operator: str, display: Optional[str]):
@@ -3166,6 +3201,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                             _hydrate_hit_params(result, full_info, compact)
                         except Exception:
                             pass
+
+                _shorten_sample_examples(results.get('relationships'))
 
             # Output budget (W4b): if the enriched envelope is oversized, shed the
             # per-result parameter lists and add a non-error `_truncation` signal.

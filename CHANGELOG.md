@@ -19,6 +19,11 @@
   before, a first install cut off while unpacking could pass for a complete one. A
   complete KB built on this machine, changed, or of unknown origin is kept unless
   `--replace` is given.
+- **A search answer no longer swells with a large example.** `hybrid_search` attaches
+  example networks to its top operators; one over 4 KB now goes out in short form, with
+  the `find_operator_examples` call that returns it in full. A 163-operator GLSL POP
+  example, new in KB 0.2.2, had made answers of 88,000 characters, which Claude Code
+  refuses. The overall limit of a search answer is 64 KB (was 96 KB).
 - The designer prompts' operator index lists all 650 operators (glTF In/Out COMP and
   Script POP were missing), and the prompts describe it as it is.
 - **The knowledge base build describes TouchDesigner 2025.33070** (owner-approved

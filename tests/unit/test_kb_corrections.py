@@ -418,3 +418,28 @@ def test_tracked_groups_are_touchdesigners_own():
         assert len(seen) == len(set(seen)), f"{name}: a parameter belongs to one group only"
         assert not set(groups) & MEAS.get(name, set()), name
         assert all(groups.values()), name
+
+
+def test_the_generator_trusts_the_list_only_for_fields_of_a_list_item():
+    """Line POP has no points when it is created, so `pt0pos` cannot be measured.
+    Any other group TouchDesigner does not list stops the generator."""
+    import gen_corrections as G
+    own = {"t": ["tx", "ty"]}
+    assert G.group_members("Line POP", "t", ["tx", "ty", "tstepx"], own, ["pt"]) == ["tx", "ty"]
+    pt = ["pt0posx", "pt0posy"]
+    assert G.group_members("Line POP", "pt0pos", pt, own, ["attr", "pt"]) == pt
+    for code, seqs in (("pt0pos", []), ("pos", ["pt"]), ("ptpos", ["pt"])):
+        with pytest.raises(SystemExit, match="not a group TouchDesigner lists"):
+            G.group_members("Line POP", code, pt, own, seqs)
+
+
+def test_loading_the_corrections_refuses_another_installed_version(monkeypatch):
+    """Every build command loads them, rebuild_graph.py on its own too."""
+    import common as C
+    monkeypatch.setattr(K, "InstalledHelp", lambda *a: None)
+    monkeypatch.setattr(K, "installed_build", lambda root: "0.99.2025.40000")
+    census = REPO / "eval" / "ground_truth" / "td_census.json"
+    with pytest.raises(K.CorrectionError, match="2025.40000 is installed"):
+        C.load_corrections(census)
+    monkeypatch.setattr(K, "installed_build", lambda root: "0.99.2025.33070")
+    assert C.load_corrections(census)[0]["td_build"] == BUILD

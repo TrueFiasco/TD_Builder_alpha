@@ -109,7 +109,8 @@ def load_corrections(census_path: Optional[Path] = None):
     """The approved corrections for the census build, with the installed
     TouchDesigner's help to fill in Derivative's text: (data, measured names,
     InstalledHelp). Raises corrections.CorrectionError with a clear sentence
-    when the census, the corrections or the installed help are missing."""
+    when the census, the corrections or the installed help are missing, or another
+    TouchDesigner version is installed."""
     import corrections
     p = Path(census_path) if census_path is not None else GT_CENSUS
     try:
@@ -125,7 +126,9 @@ def load_corrections(census_path: Optional[Path] = None):
         raise corrections.CorrectionError(
             f"the census does not record where TouchDesigner is installed "
             f"(td_install_root, offline_help_root): {p}")
-    return data, measured, corrections.InstalledHelp(Path(roots[0]), Path(roots[1]))
+    helpdoc = corrections.InstalledHelp(Path(roots[0]), Path(roots[1]))
+    corrections.check_installed(Path(roots[0]), td_build)
+    return data, measured, helpdoc
 
 
 COLLECTION = "td_unified"

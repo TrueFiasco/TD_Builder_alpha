@@ -121,50 +121,20 @@ def preflight(census_path: Path, op_types_path: Path) -> list[str]:
     return problems
 
 
-def installed_build(td_root: Path) -> str | None:
-    """The version in ``td_root`` ('0.99.2025.33070'): ProductVersion of its
-    TouchDesigner.exe (FileVersion is a constant). None when it cannot be read."""
-    import ctypes
-    if not hasattr(ctypes, "windll"):
-        return None
-    exe, ver = str(Path(td_root) / "bin" / "TouchDesigner.exe"), ctypes.windll.version
-    size = ver.GetFileVersionInfoSizeW(exe, None)
-    buf = ctypes.create_string_buffer(size or 1)
-    if not size or not ver.GetFileVersionInfoW(exe, 0, size, buf):
-        return None
-    ptr, n = ctypes.c_void_p(), ctypes.c_uint()
-    if not ver.VerQueryValueW(buf, r"\VarFileInfo\Translation", ctypes.byref(ptr),
-                              ctypes.byref(n)) or n.value < 4:
-        return None
-    lang, page = ctypes.cast(ptr, ctypes.POINTER(ctypes.c_ushort))[0:2]
-    key = rf"\StringFileInfo\{lang:04x}{page:04x}\ProductVersion"
-    if not ver.VerQueryValueW(buf, key, ctypes.byref(ptr), ctypes.byref(n)) or not n.value:
-        return None
-    return ctypes.wstring_at(ptr.value).strip() or None
-
-
 def preflight_corrections(census_path: Path) -> list[str]:
     """The approved corrections for the census build (kb_build/corrections_data)
     and the installed TouchDesigner the build reads text, type files and examples
     from: every file there, and the version the census names. [] means go;
     otherwise one clear sentence per problem."""
     try:
-        data, _, _ = C.load_corrections(census_path)
+        C.load_corrections(census_path)
     except corrections.CorrectionError as e:
         return [str(e)]
     root = opsnippets.td_install_root(census_path)
     files = (td_stubs.input_paths(root) + opsnippets.input_paths(census_path)
              + [root / opsnippets.TOEEXPAND_REL])
-    problems = [f"a file of the installed TouchDesigner is missing: {f}"
-                for f in files if not f.is_file()]
-    want, have = str(data["td_build"]), installed_build(root)
-    if have is None:
-        problems.append(f"cannot tell which version of TouchDesigner is in {root}; "
-                        f"the build needs {want}")
-    elif have.split(".")[-2:] != want.split(".")[-2:]:
-        problems.append(f"TouchDesigner {have} is installed in {root}, but the census and "
-                        f"the corrections are for {want}: its texts would not match them")
-    return problems
+    return [f"a file of the installed TouchDesigner is missing: {f}"
+            for f in files if not f.is_file()]
 
 
 def stage_graph(idn, out_dir: Path) -> dict:

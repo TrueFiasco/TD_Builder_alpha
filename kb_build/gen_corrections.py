@@ -161,6 +161,18 @@ def _tuplets(measured: dict, extra: dict) -> dict[str, dict[str, list[str]]]:
     return out
 
 
+def group_members(name: str, code: str, listed: list[str], own: dict[str, list[str]],
+                  sequences) -> list[str]:
+    """The parameters of group ``code``: TouchDesigner's own grouping. The list is
+    trusted only for a field of a list item (Line POP `pt0pos`), which exists once
+    the item does and so is never in a measurement of new operators."""
+    if code in own:
+        return own[code]
+    if any(re.match(rf"{re.escape(s)}\d+", code) for s in sequences):
+        return listed
+    raise SystemExit(f"gen_corrections: {name}.{code} is not a group TouchDesigner lists")
+
+
 def generate(edits: dict, measured: dict, measured_new: dict, tokens: str, kb: dict,
              measured_groups: dict) -> tuple[dict, str, list[str]]:
     """Returns (corrections document, measured-names text, notes)."""
@@ -236,10 +248,9 @@ def generate(edits: dict, measured: dict, measured_new: dict, tokens: str, kb: d
         if code in (meas.get(name) or {}).get("pars", {}):
             itself.append(f"{name}.{code}")
             continue
-        # Fields of a list item exist only once the item does (Line POP pt0pos).
-        members = own.get(code) or [m for m in listed if not any(m in v for v in own.values())]
-        if not members or set(members) - after[name]:
-            unlisted.append(f"{name}.{code} ({' '.join(members) or 'no members'})")
+        members = group_members(name, code, listed, own, (meas.get(name) or {}).get("seq") or ())
+        if set(members) - after[name]:
+            unlisted.append(f"{name}.{code} ({' '.join(members)})")
             continue
         if sorted(members) != sorted(listed):
             changed.append(f"{name}.{code}")

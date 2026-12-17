@@ -181,19 +181,19 @@ def test_another_installed_version_refuses(tmp_path, monkeypatch):
     """TouchDesigner updates in place: the census names the folder, not what is
     in it now. Mixing two versions' texts would be silent."""
     cp = _census_of(tmp_path, _fake_install(tmp_path / "TD"))
-    monkeypatch.setattr(build_kb, "installed_build", lambda root: "0.99.2025.33070")
+    monkeypatch.setattr(corrections, "installed_build", lambda root: "0.99.2025.33070")
     assert build_kb.preflight_corrections(cp) == []
-    monkeypatch.setattr(build_kb, "installed_build", lambda root: "0.99.2025.40000")
+    monkeypatch.setattr(corrections, "installed_build", lambda root: "0.99.2025.40000")
     problems = build_kb.preflight_corrections(cp)
     assert len(problems) == 1 and "2025.40000" in problems[0] and "2025.33070" in problems[0]
-    monkeypatch.setattr(build_kb, "installed_build", lambda root: None)
+    monkeypatch.setattr(corrections, "installed_build", lambda root: None)
     assert "cannot tell which version" in build_kb.preflight_corrections(cp)[0]
 
 
 def test_every_file_read_from_touchdesigner_is_checked_first(tmp_path, monkeypatch):
     import opsnippets
     import td_stubs
-    monkeypatch.setattr(build_kb, "installed_build", lambda root: "0.99.2025.33070")
+    monkeypatch.setattr(corrections, "installed_build", lambda root: "0.99.2025.33070")
     root = _fake_install(tmp_path / "TD")
     cp = _census_of(tmp_path, root)
     gone = [td_stubs.input_paths(root)[0], opsnippets.snippet_tox("glslPOP", root),

@@ -108,6 +108,41 @@ class InstalledHelp:
         return None
 
 
+def installed_build(td_root: Path) -> Optional[str]:
+    """The version in ``td_root`` ('0.99.2025.33070'): ProductVersion of its
+    TouchDesigner.exe (FileVersion is a constant). None when it cannot be read."""
+    import ctypes
+    if not hasattr(ctypes, "windll"):
+        return None
+    exe, ver = str(Path(td_root) / "bin" / "TouchDesigner.exe"), ctypes.windll.version
+    size = ver.GetFileVersionInfoSizeW(exe, None)
+    buf = ctypes.create_string_buffer(size or 1)
+    if not size or not ver.GetFileVersionInfoW(exe, 0, size, buf):
+        return None
+    ptr, n = ctypes.c_void_p(), ctypes.c_uint()
+    if not ver.VerQueryValueW(buf, r"\VarFileInfo\Translation", ctypes.byref(ptr),
+                              ctypes.byref(n)) or n.value < 4:
+        return None
+    lang, page = ctypes.cast(ptr, ctypes.POINTER(ctypes.c_ushort))[0:2]
+    key = rf"\StringFileInfo\{lang:04x}{page:04x}\ProductVersion"
+    if not ver.VerQueryValueW(buf, key, ctypes.byref(ptr), ctypes.byref(n)) or not n.value:
+        return None
+    return ctypes.wstring_at(ptr.value).strip() or None
+
+
+def check_installed(td_root: Path, td_build: str) -> None:
+    """Raise unless ``td_root`` holds the version the corrections are for:
+    TouchDesigner updates in place, and the census only names the folder."""
+    have = installed_build(td_root)
+    if have is None:
+        raise CorrectionError(f"cannot tell which version of TouchDesigner is in {td_root}; "
+                              f"the build needs {td_build}")
+    if have.split(".")[-2:] != str(td_build).split(".")[-2:]:
+        raise CorrectionError(f"TouchDesigner {have} is installed in {td_root}, but the census "
+                              f"and the corrections are for {td_build}: its texts would not "
+                              f"match them")
+
+
 def help_paths(census_path: Path) -> list[Path]:
     """The parameter help files read (for sources.lock); [] when the census
     names no install."""

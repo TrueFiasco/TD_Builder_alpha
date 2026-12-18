@@ -125,6 +125,9 @@ class NormalizedRun:
     model_id: str | None = None
     raw_result_event: dict | None = None
     assistant_messages: int = 0
+    # The init event's memory_paths.auto: set when the CLI ran with auto-memory
+    # on, i.e. with the maintainer's MEMORY.md in the model's context.
+    auto_memory_path: str | None = None
 
 
 def _envelope_ok(text: str) -> bool:
@@ -165,6 +168,7 @@ def parse_stream_json(lines) -> NormalizedRun:
             continue
         etype = ev.get("type")
         if etype == "system" and ev.get("subtype") == "init":
+            run.auto_memory_path = (ev.get("memory_paths") or {}).get("auto") or None
             for srv in ev.get("mcp_servers") or []:
                 if srv.get("status") != "connected":
                     continue
@@ -565,7 +569,8 @@ def _first_call_index(run: NormalizedRun, ref) -> int | None:
 def score_scenario(scenario: dict, run: NormalizedRun, work_dir: Path,
                    skip_reason: str | None = None) -> ScoreResult:
     """The deterministic gate. Order matters (§4 + R-3):
-    SKIP -> runner ERROR -> connection barrier ERROR -> tool-leak ERROR ->
+    SKIP -> runner ERROR -> auto-memory ERROR -> connection barrier ERROR ->
+    tool-leak ERROR ->
     assertions (artifact/validation/trace/response/discipline) -> live-outcome
     probe (ERROR dominates) -> PASS/FAIL."""
     sid = scenario["id"]
@@ -580,6 +585,18 @@ def score_scenario(scenario: dict, run: NormalizedRun, work_dir: Path,
     if run.runner_error:
         res.verdict = "ERROR"
         res.error = f"runner: {run.runner_error}"
+        return res
+
+    # Hermeticity: a run whose CLI had auto-memory on carried the maintainer's
+    # own MEMORY.md (project notes, TouchDesigner gotchas) in its first
+    # message, so it measured the model PLUS that memory. The runner turns
+    # auto-memory off (run_agent_eval._subprocess_env); this catches a CLI that
+    # stops honouring the switch. ERROR, never FAIL: the harness leaked.
+    if run.auto_memory_path:
+        res.verdict = "ERROR"
+        res.error = (f"auto-memory was on ({run.auto_memory_path}): the "
+                     "maintainer's MEMORY.md reached the model, so this run is "
+                     "not a clean measurement")
         return res
 
     # R-3 — the connection barrier: no positive MCP connection evidence means

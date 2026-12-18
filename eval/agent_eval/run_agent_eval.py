@@ -84,6 +84,10 @@ DISALLOWED_BUILTINS = [
 # and a run that used it was booked as ERROR. The denylist stays as a second line.
 AVAILABLE_BUILTINS = ("ToolSearch",)
 
+# The Claude Code environment variable that turns auto-memory off (see
+# _subprocess_env). Checked against CLI 2.1.283 on 2026-12-18.
+AUTO_MEMORY_OFF_ENV = "CLAUDE_CODE_DISABLE_AUTO_MEMORY"
+
 
 # ---------------------------------------------------------------------------
 # Config / environment
@@ -354,6 +358,17 @@ def _subprocess_env() -> dict:
     for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL",
                 "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_BASE_URL"):
         env.pop(var, None)
+    # Auto-memory OFF, in every arm (found 2026-12-18 by sending a trial's
+    # real request to a local stand-in API). Claude Code keys auto-memory to
+    # the git repository, and a trial's cwd sits inside this repo (runs/ under
+    # eval/agent_eval), so on a CLI with auto-memory (2.1.283 has it; the
+    # 2.1.81 that captured baseline.json did not) every trial got the
+    # maintainer's own ~/.claude/projects/<repo>/memory/MEMORY.md in its first
+    # message, as instructions that "OVERRIDE any default behavior". The scorer
+    # books ERROR when a transcript still reports an auto-memory path
+    # (score.py, the auto-memory check), so a CLI that stops honouring this
+    # variable cannot contaminate a run quietly.
+    env[AUTO_MEMORY_OFF_ENV] = "1"
     return env
 
 

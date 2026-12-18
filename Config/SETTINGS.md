@@ -66,6 +66,14 @@ Set all three in the MCP client config's `"env"` block for `td-builder-live` (se
 The **live server reads only the process environment** — it does not load the root `.env` (that
 file feeds the offline server's search stack).
 
+One setting belongs to **TouchDesigner's own environment**, not to the MCP client config, because
+the webserver component inside TouchDesigner reads it:
+- `TD_BUILDER_LIVE_LOCAL_ONLY` (default: unset) — unset, the component's port answers every
+  machine on the network that presents the token. Set to `1`, the port is bound to `127.0.0.1`
+  and callers from other machines are refused. Set it where TouchDesigner will inherit it
+  (Windows: `setx TD_BUILDER_LIVE_LOCAL_ONLY 1`), then restart TouchDesigner. See
+  `MCP/COMM_LAYER.md`, "Local-only lock".
+
 ## Feedback records (D4 — opt-in, local-only)
 A diagnostic aid for your own debugging and for filing issue reports. **Off by default**;
 set `TD_FEEDBACK_ENABLED=true` (env, `.env`, or `search_config.json → "feedback_enabled"`)

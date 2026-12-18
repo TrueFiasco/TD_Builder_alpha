@@ -2,7 +2,22 @@
 
 ## Unreleased
 
+### Added
+- **A lock that makes the live bridge answer this machine only.** Set
+  `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own environment and restart it.
+  The webserver component then binds its port to `127.0.0.1` (the Web Server DAT's
+  Local Address parameter) and refuses, with 403 and before the token check, any
+  caller that is not on this machine, any request from a web page, and any request
+  addressed to another name. Off by default: with the variable unset nothing
+  changes. The textport says which it is each time the server starts. Needs the new
+  component (MCP API 1.8.0); an older one ignores the variable.
+
 ### Changed
+- **The documents no longer say the live bridge cannot be kept to this machine.**
+  Three places said the Web Server DAT binds every interface and cannot be
+  restricted. Measured on TouchDesigner 2025.33070: left blank, its Local Address
+  listens on `0.0.0.0`; set to `127.0.0.1`, it listens there alone. They now say
+  the port is open to the network by default, and how to close it.
 - **The experts receive the known problems.** Four experts list `td_problems.yaml`, but
   the size limit on an expert's prompt dropped it without notice, so none ever saw it.
   It now comes near the front, whole, and a test fails when a listed file does not

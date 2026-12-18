@@ -66,13 +66,17 @@ Set all three in the MCP client config's `"env"` block for `td-builder-live` (se
 The **live server reads only the process environment** — it does not load the root `.env` (that
 file feeds the offline server's search stack).
 
-One setting belongs to **TouchDesigner's own environment**, not to the MCP client config, because
-the webserver component inside TouchDesigner reads it:
+Two settings belong to **TouchDesigner's own environment**, not to the MCP client config, because
+the webserver component inside TouchDesigner reads them:
 - `TD_BUILDER_LIVE_LOCAL_ONLY` (default: unset) — unset, the component's port answers every
   machine on the network that presents the token. Set to `1`, the port is bound to `127.0.0.1`
   and callers from other machines are refused. Set it where TouchDesigner will inherit it
   (Windows: `setx TD_BUILDER_LIVE_LOCAL_ONLY 1`), then restart TouchDesigner. See
   `MCP/COMM_LAYER.md`, "Local-only lock".
+- `TD_BUILDER_LIVE_UNDO` (default: unset = on) — unset, each live edit (a node tool,
+  `exec_node_method`, one `execute_python_script` call) is one undo step in TouchDesigner's
+  Edit > Undo. Set to `0` (or `false`/`no`/`off`) to make no undo steps, as before MCP API 1.9.0.
+  Read on every edit. See `MCP/td-webserver/README.md`, "Undo".
 
 ## Feedback records (D4 — opt-in, local-only)
 A diagnostic aid for your own debugging and for filing issue reports. **Off by default**;

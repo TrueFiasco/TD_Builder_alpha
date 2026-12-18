@@ -82,6 +82,37 @@ open to the network and nothing says so. One that runs 1.8.0 code from disk but
 still has its older callbacks DAT refuses other machines' callers, but moves the
 port to `127.0.0.1` only when its first request arrives and prints no line about
 it at start; drag the new `.tox` in.
+A component older than 1.9.0 makes no undo steps (see "Undo" below): Ctrl+Z in
+TouchDesigner does not take back what the agent did, and the client says so after
+each edit.
+
+## Undo
+
+Since MCP API 1.9.0 each edit the component serves is one undo step: create,
+update and delete through the node tools, `exec_node_method`, and one whole
+`execute_python_script` call. TouchDesigner's Edit > Undo names it
+`TD Builder: <tool> <target>` (`TD Builder: create_td_node /project1/noise1`; a
+script is named by its first line of code), and Ctrl+Z takes it back. Read-only
+requests open no step. The code is `modules/utils/undo.py`.
+
+- A script that fails part way: what ran before the error is the step, and the
+  error answer says so.
+- A script that opens its own undo block folds into the agent's step: one Ctrl+Z
+  takes the whole script back. A block the script leaves open is closed with it.
+- A step whose only change is one delete shows as TouchDesigner's own "Delete
+  Node".
+- A request that changes nothing undoable (a script that only reads) leaves no
+  step. Each edit's answer carries `undo`: `{step, recorded}`, and `why` when it
+  is not a step.
+- `get_mutation_status` counts the agent's edits; it does not see an undo the
+  artist makes. Undo steps are gone when TouchDesigner closes; the restore point
+  and `save_td_project` are for that.
+- `TD_BUILDER_LIVE_UNDO=0` in TouchDesigner's environment switches the steps off
+  (read on every edit).
+
+Measured on TouchDesigner 2025.33070: creating 100 nodes in one step costs no
+measurable time over creating them with no step, and one Ctrl+Z removes all of
+them.
 
 ## Two components in one TouchDesigner
 

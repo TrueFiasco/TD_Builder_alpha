@@ -110,3 +110,5 @@ TD Builder is licensed under the **GNU Affero General Public License v3.0 or lat
 (AGPL-3.0-or-later)** — see [LICENSE](LICENSE). Note AGPL **§13 (Remote Network Interaction)**: if you
 run a modified version of these MCP servers for others to interact with over a network, you must offer
 those users the Corresponding Source of your modified version.
+
+Built by TRUE FIASCO. I take TouchDesigner development work: https://truefiasco.org/services/consulting/

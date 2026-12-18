@@ -21,7 +21,7 @@ source_of_truth:
 expertise_inputs:
   - path: "Agents/expertise/td_glsl.yaml"
     purpose: "GLSL TOP/MAT/POP/SOP patterns, recipes, and known problems maintained by this expert"
-  # Operator facts come from the KB tools; td_operators.yaml (230 KB) does not fit here.
+  # Operator facts come from the KB tools (get_operator_info / get_parameter_detail).
   - path: "Agents/expertise/td_problems.yaml"
     purpose: "Known problems and pitfalls to avoid"
   - path: "Agents/expertise/td_parameters.yaml"

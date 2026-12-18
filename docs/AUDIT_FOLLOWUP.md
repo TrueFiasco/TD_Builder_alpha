@@ -85,6 +85,12 @@ to the expert's prompt. Files longer than the size limits were cut or dropped wi
 listed file has to arrive (`tests/engine/test_expert_expertise.py`), and the two big catalogues
 (`td_operators.yaml`, `palette_semantic_catalog.yaml`) are no longer listed.
 
+**Update (2026-12-18):** the prune decision is made. The eight files no expert listed and no code
+read (`collaborative_workflow`, `orchestrator_patterns`, `palette_expertise`, `prebuilt_solution_expert`,
+`td_file_formats`, `td_operators`, `td_operators_trimmed`, `td_operators_v2`) are quarantined under
+`quarantine/guidance_2026_12/`; the manifest in `quarantine/README.md` lists what in them was true and
+where it goes. `palette_semantic_catalog.yaml` stays: the KB build reads it.
+
 ---
 
 ## #14 — Propose-only housekeeping (decisions, not auto-fixes)

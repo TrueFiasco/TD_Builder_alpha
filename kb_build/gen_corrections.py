@@ -10,7 +10,10 @@ the step; ``--check`` verifies the tracked file without writing.
 
 Only what was approved goes in, and no prose from Derivative: parameter
 descriptions and operator summaries are read from the installed TouchDesigner at
-build time. Names, types, defaults, menu words and limits are kept.
+build time. Names, types, defaults, menu words and limits are kept, except the
+words of a menu TouchDesigner fills from the measuring machine (its network
+addresses, fonts or devices): kb_build/machine_menus.py drops those and marks the
+parameter, so nothing about that machine reaches the tracked file.
 
 The approved edits, by number:
   1  remove parameter names TouchDesigner does not have     -> remove_unreal
@@ -43,6 +46,8 @@ import json
 import re
 import sys
 from pathlib import Path
+
+import machine_menus
 
 HERE = Path(__file__).resolve().parent
 DATA_DIR = HERE / "corrections_data"
@@ -91,7 +96,11 @@ def _name(meas: dict) -> str:
 
 
 def _no_prose(rec: dict) -> dict:
-    return {k: v for k, v in rec.items() if k != "description" and v is not None}
+    """A record as it may be tracked: no Derivative prose, and no menu values the
+    measuring machine filled in (machine_menus.py)."""
+    out = {k: v for k, v in rec.items() if k != "description" and v is not None}
+    machine_menus.strip(out)
+    return out
 
 
 def _measured(rec: dict, spec: dict | None) -> dict:
@@ -142,6 +151,7 @@ def _new_operator(label: str, meas: dict, build_token: str, docked: list) -> dic
         if p.get("style") in ("Menu", "StrMenu") and p.get("menuNames"):
             rec["menuNames"] = p["menuNames"]
             rec["menuLabels"] = p.get("menuLabels") or []
+            machine_menus.strip(rec)
         lim = _limits(p)
         if lim:
             if lim[0] is not None:

@@ -3,6 +3,17 @@
 ## Unreleased
 
 ### Changed
+- **Menus TouchDesigner fills from the machine keep no values in the KB data.** The
+  corrections for 2025.33070 were measured on one machine and recorded its network
+  addresses (the Local Address menu of five operators) and its installed fonts (Text POP
+  Font) in a tracked file. Those lists describe that machine and are wrong on any other.
+  `kb_build/machine_menus.py` now drops them in the generator and in every KB build, by
+  the parameter's name (address, font, device, serial port, sensor, camera, sender) or by
+  the shape of a value (an address, a drive path, a URL, a COM port, a GUID, a device id),
+  and marks the parameter `machine_menu: true`. `get_parameter_detail` and the
+  `query_graph params` short form say the values come from the machine and how to read them
+  live. A test fails if any tracked data file lists such values again. The fetched KB
+  (`kb-v0.2.2`) still carries them until the next rebuild.
 - **The experts receive the known problems.** Four experts list `td_problems.yaml`, but
   the size limit on an expert's prompt dropped it without notice, so none ever saw it.
   It now comes near the front, whole, and a test fails when a listed file does not

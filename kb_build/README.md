@@ -31,7 +31,7 @@ py -3.11 eval/run_eval.py --backend enhanced --repeats 5 \
 | `common.py` | — | Identity join, chunk contract, MiniLM embed + Chroma `td_unified` round-trip |
 | `build_kb.py` | — | orchestrator → `vector_db/`, `operators.json`, gpickle, `manifest.json`, `sources.lock.json` |
 | `corrections.py` | — | applies `corrections_data/kb_<build>.json` to the registry in `Identity.__init__` |
-| `gen_corrections.py` | — | regenerates that file from the approved edit list and the measurement (`--check`) |
+| `gen_corrections.py` | — | regenerates that file from the approved edit list and the measurement (`--check`); for a later build also from what it changed (`--previous-measured`) |
 | `machine_menus.py` | — | drops the values of menus TouchDesigner fills from the machine (addresses, fonts, devices) and marks them `machine_menu`; used by both of the above |
 | `td_stubs.py` / `opsnippets.py` | — | read Python facts and OPSnippets examples from the installed TouchDesigner |
 | `ingest_palette.py` | 6.4 | `block_overview` / `block_usecase` / `block_io` |
@@ -46,8 +46,11 @@ py -3.11 eval/run_eval.py --backend enhanced --repeats 5 \
 `KB/operators.json` is undone by the next build. Approved fixes are tracked data for
 the census build instead. The build refuses, before touching `--out`, when that data,
 the census or a file it reads from the installed TouchDesigner is missing, or when
-the installed version is not the one in the census. A new TouchDesigner
-build needs a new census, a new measurement and a new corrections file. Parameter
+the installed version is not the one in the census; and it stops, before writing,
+when a menu list of a measured operator is not the one TouchDesigner offered
+(`corrections.check_menus`). A new TouchDesigner build needs a new census
+(`scripts/capture_td_census.py`), a new measurement (`scripts/measure_td_parameters.py`,
+written outside the repository: it holds machine values) and a new corrections file. Parameter
 descriptions and operator summaries are Derivative's: they are read from the installed
 TouchDesigner and never go into the tracked file.
 

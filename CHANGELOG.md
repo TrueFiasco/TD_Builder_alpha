@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+### Changed
+- **The KB follows TouchDesigner 2025.33550.** The census was recaptured on 2025.33550
+  (655 creatable operators, was 650; the census now records the count change and its
+  reason), `operator_types.json` regenerated from it, and the corrections the next KB
+  build applies are now those for 2025.33550 (`kb_build/corrections_data/kb_2025_33550.json`,
+  measured with the new `scripts/measure_td_parameters.py`). They carry every edit
+  approved for 2025.33070 plus what 2025.33550 changed: five operators (Color Mix POP,
+  Delaunay POP, Time Filter POP, Nuitrack CHOP, Nuitrack TOP), 40 parameters on 14
+  operators, two renamed parameters (`quadreprojsop` is `quadreprojop` on Camera COMP,
+  `netmode` is `meshmode` on glTF Out COMP; the old names still work and are recorded as
+  accepted), Blob Track CHOP `searchmode` now a menu, and two Video Device Out TOP
+  defaults. The KB itself changes only with the next rebuild (until then the published
+  KB covers 650 of the 655 operators). The input limits the builder checks
+  (`MCP/engine/core/op_inputs.json`) follow 2025.33550 now: Delete POP and Group POP take
+  a second input; OAK Device CHOP, OAK Select CHOP, Substance Select TOP and Web Render
+  TOP take none.
+  **If you still run 2025.33070:** after that rebuild the KB describes five operators, 40
+  parameters and the names `quadreprojop` and `meshmode` your build does not have (use
+  `quadreprojsop` and `netmode` there), and the builder refuses a wire into OAK Device
+  CHOP, OAK Select CHOP, Substance Select TOP and Web Render TOP that 2025.33070 accepts.
+- **Every menu list in the KB is TouchDesigner's own.** 73 menu lists, all from an older
+  parameter capture, disagreed with TouchDesigner 2025.33070 itself: they lacked 155
+  words (Count CHOP `zigzag`, `quat` and `dquat` on the POP attribute types) and listed 28
+  it does not show. The corrections now take the words and labels of every fixed menu
+  from the measurement (126 lists corrected, 73 filled, 56 parameters typed as menus),
+  record 11 old words TouchDesigner still accepts with the word each becomes (Circle POP
+  `pointNormals` is `point`, MIDI In CHOP `preserveduty` is `preservetimesteps`), and the
+  KB build now fails when a listed menu differs from the measurement. Measured on the
+  way: a word a menu does not know raises nothing in TouchDesigner, it sets the menu's
+  first entry.
+- **The palette harvest reads the TouchDesigner the census names**, its palette and its
+  `toeexpand`, refuses a running TouchDesigner of another build, and stamps that build
+  (it stamped 2025.32820 whatever it read).
+
 ### Added
 - **A lock that makes the live bridge answer this machine only.** Set
   `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own environment and restart it.

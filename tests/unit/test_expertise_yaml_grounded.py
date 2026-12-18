@@ -227,14 +227,22 @@ def test_operator_index_lists_only_creatable_operators():
 
 
 def test_operator_index_lists_every_creatable_operator():
-    """The designer prompts say: a name that is not in the index does not create."""
+    """The designer prompts say: a name that is not in the index does not create.
+    An operator the KB has no entry for yet (census_guard.KNOWN_HOLES: the five
+    TouchDesigner 2025.33550 added, until the next rebuild) cannot be built either,
+    so it joins the index in the change that rebuilds the KB with it."""
+    sys.path.insert(0, str(REPO / "scripts"))
+    import census_guard
     doc = yaml.safe_load(
         (EXPERTISE / "td_operators_v2.yaml").read_text(encoding="utf-8"))
     census = json.loads((REPO / "eval" / "ground_truth" / "td_census.json")
                         .read_text(encoding="utf-8"))["operators"]
-    missing = {fam: sorted({t[:-len(fam)] for t in types} - {str(n) for n in doc["operator_index"][fam]})
+    missing = {fam: sorted({t[:-len(fam)] for t in types if t not in census_guard.KNOWN_HOLES}
+                           - {str(n) for n in doc["operator_index"][fam]})
                for fam, types in census.items()}
     assert {f: m for f, m in missing.items() if m} == {}
+    listed = {f"{n}{fam}" for fam, names in doc["operator_index"].items() for n in names}
+    assert not listed & census_guard.KNOWN_HOLES, "in the index before the KB has it"
 
 
 def test_operator_catalogue_names_only_creatable_operators():

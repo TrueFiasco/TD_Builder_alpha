@@ -3,7 +3,7 @@
 
 Writes a versioned snapshot of TD's own `families[]` class registry so CI has a
 stand-in for a live TouchDesigner. The snapshot is the *creatable* authority:
-650 operators at build 099.2025.33070. It is NOT the same set as the `td`
+655 operators at build 099.2025.33550. It is NOT the same set as the `td`
 module's class namespace (693 opSubclasses -- that tier includes retired
 operators whose class still exists), and it is NOT the wiki scrape.
 
@@ -32,8 +32,12 @@ response).
 Usage:
     python scripts/capture_td_census.py --dry-run
     python scripts/capture_td_census.py
-    python scripts/capture_td_census.py --expect-total 648 --allow-count-change \\
-        --reason "TD 2025.34000 adds a family"
+    python scripts/capture_td_census.py --expect-total 660 --expect-build 099.2025.34000 \\
+        --allow-count-change --reason "TD 2025.34000 adds five operators"
+
+A total other than EXPECTED_TOTAL is a count change: it needs --allow-count-change
+and a --reason, and the snapshot records both counts, both builds and the reason
+under "count_change". After such a capture, pin the new count and build here.
 """
 from __future__ import annotations
 
@@ -55,8 +59,8 @@ TD_API_URL = os.environ.get("TD_API_URL", "http://127.0.0.1:9981")
 EXEC_ENDPOINT = "/api/td/server/exec"
 
 SCHEMA = "td_census/1"
-EXPECTED_TOTAL = 650
-EXPECTED_BUILD = "099.2025.33070"
+EXPECTED_TOTAL = 655
+EXPECTED_BUILD = "099.2025.33550"
 
 # Runs inside TouchDesigner. `families` is an injected global; `me`/`parent` are
 # not available (scripts run outside any node). Prints one JSON object.
@@ -162,9 +166,26 @@ def _exec_in_td(script: str, timeout: float = 120.0) -> dict:
     return json.loads(stdout)
 
 
+def count_change(raw: dict, pinned_total: int = EXPECTED_TOTAL,
+                 pinned_build: str = EXPECTED_BUILD) -> dict | None:
+    """The change against the pinned count, or None when the count is the pinned one."""
+    total = raw.get("total_operators")
+    if total == pinned_total:
+        return None
+    return {"from_total": pinned_total, "from_build": pinned_build,
+            "to_total": total, "to_build": raw.get("td_build")}
+
+
 def _guard(raw: dict, expect_total: int, expect_build: str | None,
-           allow_count_change: bool, reason: str | None) -> list[str]:
-    """Return a list of guard failures; empty means the capture is trustworthy."""
+           allow_count_change: bool, reason: str | None,
+           pinned_total: int = EXPECTED_TOTAL) -> list[str]:
+    """Return a list of guard failures; empty means the capture is trustworthy.
+
+    A count other than the pinned one is a count change. It is accepted only with
+    --allow-count-change and a --reason, and the reason is written into the
+    snapshot (build_snapshot), so the tracked file says why its count moved.
+    --expect-total states the count the caller expects: the capture must have it.
+    """
     problems: list[str] = []
 
     if raw.get("malformed"):
@@ -184,19 +205,20 @@ def _guard(raw: dict, expect_total: int, expect_build: str | None,
             f"--help-tree explicitly when generating.")
 
     total = raw.get("total_operators")
-    if total != expect_total:
-        msg = f"total_operators is {total}, expected {expect_total}"
-        if allow_count_change:
-            if not reason:
-                problems.append(f"{msg}; --allow-count-change requires --reason")
-            else:
-                print(f"  ! count change accepted: {msg} -- {reason}", file=sys.stderr)
-        else:
+    if expect_total != pinned_total and total != expect_total:
+        problems.append(f"total_operators is {total}, but --expect-total says {expect_total}")
+    if total != pinned_total:
+        msg = f"total_operators is {total}, pinned {pinned_total}"
+        if not allow_count_change:
             problems.append(
-                f"{msg}. The owner ruling pins {expect_total}; a mismatch usually means the "
+                f"{msg}. The owner ruling pins {pinned_total}; a mismatch usually means the "
                 f"CAPTURE is wrong, not the ruling. If TD genuinely changed, "
-                f"re-run with --expect-total N --allow-count-change --reason '...'"
+                f"re-run with --expect-total {total} --allow-count-change --reason '...'"
             )
+        elif not (reason or "").strip():
+            problems.append(f"{msg}; --allow-count-change requires --reason")
+        else:
+            print(f"  ! count change accepted: {msg} -- {reason}", file=sys.stderr)
 
     build = raw.get("td_build")
     if expect_build and build != expect_build:
@@ -221,9 +243,10 @@ def _guard(raw: dict, expect_total: int, expect_build: str | None,
     return problems
 
 
-def build_snapshot(raw: dict) -> dict:
-    """Shape the raw capture into the committed snapshot (build id INSIDE the JSON)."""
-    return {
+def build_snapshot(raw: dict, reason: str | None = None) -> dict:
+    """Shape the raw capture into the committed snapshot (build id INSIDE the JSON).
+    A count change against the pin is recorded with its reason."""
+    snap = {
         "_schema": SCHEMA,
         "td_build": raw["td_build"],
         "td_product": raw.get("td_product"),
@@ -247,6 +270,19 @@ def build_snapshot(raw: dict) -> dict:
         "operators": raw["operators"],
         "inherits": raw["inherits"],
     }
+    change = count_change(raw)
+    if change:
+        change["reason"] = (reason or "").strip()
+        snap["count_change"] = change
+    return snap
+
+
+def _shown(path: Path) -> str:
+    """The path as the user should read it: repo-relative when inside the repo."""
+    try:
+        return path.resolve().relative_to(REPO).as_posix()
+    except ValueError:
+        return path.resolve().as_posix()
 
 
 def main() -> int:
@@ -286,20 +322,23 @@ def main() -> int:
             print(f"  - {p}", file=sys.stderr)
         return 1
 
-    snapshot = build_snapshot(raw)
+    snapshot = build_snapshot(raw, args.reason)
+    # A relative --out is relative to where the script runs; resolve it once, so
+    # printing it never fails after the file is written (it used to).
+    out = args.out.resolve()
     if args.dry_run:
-        print(f"\n  dry-run: clean; would write {args.out.relative_to(REPO).as_posix()} "
+        print(f"\n  dry-run: clean; would write {_shown(out)} "
               f"({len(json.dumps(snapshot, indent=2))} bytes)")
         return 0
 
-    args.out.parent.mkdir(parents=True, exist_ok=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
     # Explicit LF: the generator records a sha of this file and the ubuntu lane
     # reads LF bytes, so the working tree must match its own git blob. (The
     # generator also normalises when hashing -- autocrlf re-introduces CRLF on
     # the next Windows checkout regardless of what we write here.)
-    args.out.write_text(json.dumps(snapshot, indent=2) + "\n",
-                        encoding="utf-8", newline="\n")
-    print(f"\n  wrote {args.out.relative_to(REPO).as_posix()}")
+    out.write_text(json.dumps(snapshot, indent=2) + "\n",
+                   encoding="utf-8", newline="\n")
+    print(f"\n  wrote {_shown(out)}")
     return 0
 
 

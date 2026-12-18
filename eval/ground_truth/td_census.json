@@ -1,10 +1,10 @@
 {
   "_schema": "td_census/1",
-  "td_build": "099.2025.33070",
+  "td_build": "099.2025.33550",
   "td_product": "TouchDesigner",
-  "td_install_root": "C:/Program Files/Derivative/TouchDesigner",
-  "offline_help_root": "C:/Program Files/Derivative/TouchDesigner/Samples/Learn/OfflineHelp/https.docs.derivative.ca",
-  "captured_utc": "2026-12-16T23:35:49Z",
+  "td_install_root": "C:/Program Files/Derivative/TouchDesigner.2025.33550",
+  "offline_help_root": "C:/Program Files/Derivative/TouchDesigner.2025.33550/Samples/Learn/OfflineHelp/https.docs.derivative.ca",
+  "captured_utc": "2026-12-18T14:49:09Z",
   "capture_method": "families[] class registry (c.__name__); creatable tier",
   "capture_script": "scripts/capture_td_census.py",
   "notes": "Creatable operators only. The td module exposes MORE classes (retired operators keep a class), so never enumerate td for a census. Names are OPTypes -- NOT the builder '.n' create token (that is 'CHOP:ableton', recorded as build_token in KB/operators.json).",
@@ -17,15 +17,15 @@
     "SOP",
     "TOP"
   ],
-  "total_operators": 650,
+  "total_operators": 655,
   "by_family": {
-    "CHOP": 165,
+    "CHOP": 166,
     "COMP": 42,
     "DAT": 71,
     "MAT": 13,
-    "POP": 101,
+    "POP": 104,
     "SOP": 112,
-    "TOP": 146
+    "TOP": 147
   },
   "operators": {
     "CHOP": [
@@ -125,6 +125,7 @@
       "mouseoutCHOP",
       "ncamCHOP",
       "noiseCHOP",
+      "nuitrackCHOP",
       "nullCHOP",
       "oakdeviceCHOP",
       "oakselectCHOP",
@@ -342,12 +343,14 @@
       "cacheselectPOP",
       "choptoPOP",
       "circlePOP",
+      "colormixPOP",
       "connectivityPOP",
       "convertPOP",
       "copyPOP",
       "cplusplusPOP",
       "curvePOP",
       "dattoPOP",
+      "delaunayPOP",
       "deletePOP",
       "dimensionPOP",
       "dmxfixturePOP",
@@ -418,6 +421,7 @@
       "switchPOP",
       "textPOP",
       "texturemapPOP",
+      "timefilterPOP",
       "topologyPOP",
       "toptoPOP",
       "torusPOP",
@@ -611,6 +615,7 @@
       "noiseTOP",
       "normalmapTOP",
       "notchTOP",
+      "nuitrackTOP",
       "nullTOP",
       "nvidiabackgroundTOP",
       "nvidiadenoiseTOP",
@@ -1354,6 +1359,10 @@
       "CHOP",
       "OP"
     ],
+    "nuitrackCHOP": [
+      "CHOP",
+      "OP"
+    ],
     "baseCOMP": [
       "COMP",
       "OP"
@@ -1957,6 +1966,10 @@
       "POP",
       "OP"
     ],
+    "colormixPOP": [
+      "POP",
+      "OP"
+    ],
     "connectivityPOP": [
       "POP",
       "OP"
@@ -1974,6 +1987,10 @@
       "OP"
     ],
     "dattoPOP": [
+      "POP",
+      "OP"
+    ],
+    "delaunayPOP": [
       "POP",
       "OP"
     ],
@@ -2254,6 +2271,10 @@
       "OP"
     ],
     "texturemapPOP": [
+      "POP",
+      "OP"
+    ],
+    "timefilterPOP": [
       "POP",
       "OP"
     ],
@@ -3337,6 +3358,17 @@
     "nvidiartxvideoTOP": [
       "TOP",
       "OP"
+    ],
+    "nuitrackTOP": [
+      "TOP",
+      "OP"
     ]
+  },
+  "count_change": {
+    "from_total": 650,
+    "from_build": "099.2025.33070",
+    "to_total": 655,
+    "to_build": "099.2025.33550",
+    "reason": "TouchDesigner 2025.33550 (installed 2026-12-18) adds Color Mix POP, Delaunay POP, Time Filter POP, Nuitrack CHOP and Nuitrack TOP; none removed (tickets 51/52)"
   }
 }

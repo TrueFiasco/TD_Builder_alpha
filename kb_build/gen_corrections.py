@@ -79,6 +79,9 @@ for _s in ("OP", "COMP", "PanelCOMP", "Object", "TOP", "TOPMulti", "CHOP", "SOP"
 
 _CODE = re.compile(r"code='([^']+)'")
 
+# The unknown word tried beside the others on each menu (measure_td_parameters).
+CONTROL_WORD = "zz_not_a_word"
+
 
 def _code(where: str) -> str:
     return _CODE.search(where).group(1)
@@ -103,17 +106,28 @@ def _no_prose(rec: dict) -> dict:
     return out
 
 
-def _measured(rec: dict, spec: dict | None) -> dict:
+def live_mark(td_build: str) -> str:
+    """The source mark of a value read from a running TouchDesigner of this build:
+    '099.2025.33550' -> 'live_33550'."""
+    return "live_" + str(td_build).rsplit(".", 1)[-1]
+
+
+def _record(code: str, spec: dict, live: str) -> dict:
+    """A parameter record from its measured values (no limits: edit 13 carries them)."""
+    page = spec.get("page")
+    return _no_prose({"code": code, "display_name": spec.get("label") or code,
+                      "type": STYLE_TYPE[spec.get("style")], "default": spec.get("default"),
+                      "page": page, "readOnly": spec.get("readOnly"),
+                      "section": f"Parameters - {page} Page" if page else None,
+                      "source": live})
+
+
+def _measured(rec: dict, spec: dict | None, live: str = "live_33070") -> dict:
     """A record listed from the type stubs alone (name and kind, no default) with
     its values from the measurement; any other record unchanged."""
     if rec.get("source") != "td_33070_stub" or not spec:
         return rec
-    page = spec.get("page")
-    return _no_prose({"code": rec["code"], "display_name": spec.get("label") or rec["code"],
-                      "type": STYLE_TYPE[spec.get("style")], "default": spec.get("default"),
-                      "page": page, "readOnly": spec.get("readOnly"),
-                      "section": f"Parameters - {page} Page" if page else None,
-                      "source": "live_33070"})
+    return _record(rec["code"], spec, live)
 
 
 def _limits(spec: dict):
@@ -123,8 +137,10 @@ def _limits(spec: dict):
             _num(spec["max"]) if spec.get("clampMax") else None]
 
 
-def _new_operator(label: str, meas: dict, build_token: str, docked: list) -> dict:
-    """A full record for a new operator from the measurement (edit 7)."""
+def _new_operator(label: str, meas: dict, build_token: str, docked: list,
+                  live: str = "live_33070", former: dict | None = None) -> dict:
+    """A full record for a new operator from the measurement (edit 7).
+    ``former``: {current code: [old codes TouchDesigner still accepts]}."""
     pars = {c: p for c, p in meas["pars"].items() if c != "pageindex"}
     members: dict[str, list[str]] = {}
     for c, p in pars.items():
@@ -138,7 +154,7 @@ def _new_operator(label: str, meas: dict, build_token: str, docked: list) -> dic
         if t in members and members[t][0] == c and t not in pars:
             params.append({"code": t, "display_name": p.get("label") or t, "page": page,
                            "section": f"Parameters - {page} Page" if page else None,
-                           "source": "live_33070", "tuple_group": True,
+                           "source": live, "tuple_group": True,
                            "tuple_components": members[t]})
         if p.get("style") not in STYLE_TYPE:
             raise SystemExit(f"gen_corrections: no KB type for style {p.get('style')!r} "
@@ -147,7 +163,9 @@ def _new_operator(label: str, meas: dict, build_token: str, docked: list) -> dic
                "type": STYLE_TYPE[p.get("style")], "default": p.get("default"),
                "page": page, "readOnly": p.get("readOnly"),
                "section": f"Parameters - {page} Page" if page else None,
-               "source": "live_33070"}
+               "source": live}
+        if (former or {}).get(c):
+            rec["former_names"] = sorted(former[c])
         if p.get("style") in ("Menu", "StrMenu") and p.get("menuNames"):
             rec["menuNames"] = p["menuNames"]
             rec["menuLabels"] = p.get("menuLabels") or []
@@ -187,12 +205,160 @@ def group_members(name: str, code: str, listed: list[str], own: dict[str, list[s
     raise SystemExit(f"gen_corrections: {name}.{code} is not a group TouchDesigner lists")
 
 
+# Fields a later build may change on a parameter the KB lists (edit 17).
+# pageindex is the open page, never a parameter the KB lists.
+_UPDATE_FIELDS = (("label", "display_name"), ("default", "default"), ("page", "page"))
+
+
+def by_optype(measured: dict, measured_new: dict) -> dict[str, dict]:
+    """{OPType: parameters} of one measurement (both of its files)."""
+    out = {m["opType"]: m["pars"] for m in measured["operators"].values()}
+    out.update({t: m["pars"] for t, m in measured_new.items()})
+    return out
+
+
+def build_delta(meas: dict, prev: dict[str, dict], after: dict[str, set], live: str,
+                notes: list[str]) -> dict[str, dict]:
+    """What TouchDesigner changed between the build the edits were approved on
+    (``prev``, by OPType) and the measured one, on the operators the KB lists:
+    {KB name: {"add": [...], "remove_renamed": [...], "update": {code: {...}}}}.
+
+    Edit 15 adds a parameter the build added unless it is hidden (the KB does not
+    list hidden ones), with the record of its group when it has one; edit 16
+    drops one the build removed; edit 17 takes a changed label, default, page or
+    style of one the KB lists. An operator the earlier measurement lacks is left
+    out: nothing is known about what changed on it."""
+    out: dict[str, dict] = {}
+    unmeasured, hidden = [], []
+    for name, m in sorted(meas.items()):
+        p0 = prev.get(m["opType"])
+        if p0 is None:
+            unmeasured.append(name)
+            continue
+        p1, listed = m["pars"], after.get(name, set())
+        rec: dict = {}
+        added = [c for c in p1 if c not in p0 and c not in listed and c != "pageindex"]
+        for c in added:
+            if p1[c].get("hidden"):
+                hidden.append(f"{name}.{c}")
+                continue
+            if p1[c].get("style") not in STYLE_TYPE:
+                raise SystemExit(f"gen_corrections: no KB type for style "
+                                 f"{p1[c].get('style')!r} ({name}.{c})")
+            t = p1[c].get("tuplet") or c
+            members = [x for x in p1 if (p1[x].get("tuplet") or x) == t]
+            if t != c and t not in p1 and t not in listed and members[0] == c:
+                page = p1[c].get("page")
+                rec.setdefault("add", []).append(_no_prose({
+                    "code": t, "display_name": p1[c].get("label") or t, "page": page,
+                    "section": f"Parameters - {page} Page" if page else None,
+                    "source": live, "tuple_group": True, "tuple_components": members}))
+            rec.setdefault("add", []).append(_record(c, p1[c], live))
+        gone = sorted(c for c in p0 if c not in p1 and c in listed)
+        if gone:
+            rec["remove_renamed"] = gone
+        for c in sorted(set(p0) & set(p1) & listed):
+            a, b, upd = p0[c], p1[c], {}
+            if c == "pageindex":
+                continue
+            for field, key in _UPDATE_FIELDS:
+                if a.get(field) != b.get(field) and b.get(field) is not None:
+                    if machine_menus.machine_shape(b.get(field)):
+                        notes.append(f"{name}.{c}: the new {field} looks like a machine "
+                                     f"value and is left out")
+                        continue
+                    upd[key] = b[field]
+            if upd.get("page"):
+                upd["section"] = f"Parameters - {upd['page']} Page"
+            if a.get("style") != b.get("style"):
+                upd["type"] = STYLE_TYPE[b.get("style")]
+                upd.setdefault("default", b.get("default"))
+            if upd:
+                rec.setdefault("update", {})[c] = upd
+        if rec:
+            out[name] = rec
+    if unmeasured:
+        notes.append(f"{len(unmeasured)} operators were not in the earlier measurement, so "
+                     f"what changed on them is not known: {', '.join(unmeasured)}")
+    if hidden:
+        notes.append(f"{len(hidden)} parameters the build added are hidden and left out, "
+                     f"as the KB lists no hidden one: {', '.join(hidden)}")
+    return out
+
+
+def menu_lists(meas: dict, after: dict[str, set], listed_words: dict[str, set]
+               ) -> tuple[dict[str, dict], dict[str, dict]]:
+    """Edit 18: ({KB name: {code: [words, labels]}} of every fixed menu the KB
+    lists, {KB name: {code: [words, labels]}} of every text menu the KB lists
+    words for), both as measured. A menu TouchDesigner fills from the machine
+    (machine_menus) keeps no words, and an empty list (filled from an input once
+    there is one) is not a list."""
+    fixed: dict[str, dict] = {}
+    text: dict[str, dict] = {}
+    for name, m in sorted(meas.items()):
+        for c, p in m["pars"].items():
+            words = p.get("menuNames")
+            if not words or c not in after.get(name, set()):
+                continue
+            if machine_menus.is_machine_menu({"code": c, "menuNames": words,
+                                              "menuLabels": p.get("menuLabels")}):
+                continue
+            pair = [list(words), list(p.get("menuLabels") or [])]
+            if p.get("style") == "Menu":
+                fixed.setdefault(name, {})[c] = pair
+            elif p.get("style") == "StrMenu" and c in listed_words.get(name, set()):
+                text.setdefault(name, {})[c] = pair
+    return fixed, text
+
+
+def former_words(tried: dict, meas: dict) -> tuple[dict[str, dict], list[str]]:
+    """Edit 19: {KB name: {code: {old word: the word it becomes}}} from the words
+    tried live (scripts/measure_td_parameters.py --menu-words). A word TouchDesigner
+    does not know sets the menu to its first entry: a tried word counts as
+    accepted only when it reads back differently from the unknown control word
+    tried beside it, on both tries, as a word the menu lists. A menu that keeps
+    the control word as it is accepts any word; it is named, not recorded."""
+    by_type = {m["opType"]: name for name, m in meas.items()}
+    out: dict[str, dict] = {}
+    open_menus = []
+    for optype, codes in sorted(tried.items()):
+        name = by_type.get(optype)
+        for code, words in sorted(codes.items()):
+            control = words.get(CONTROL_WORD)
+            if not control:
+                raise SystemExit(f"gen_corrections: {optype}.{code}: no control word "
+                                 f"{CONTROL_WORD!r} was tried beside the others")
+            ctl = [t["reads"] for t in control["tries"]]
+            if ctl == [CONTROL_WORD] * len(ctl):
+                open_menus.append(f"{name or optype}.{code}")
+                continue
+            current = set((meas.get(name) or {}).get("pars", {}).get(code, {}).get("menuNames") or [])
+            for word, rec in sorted(words.items()):
+                reads = [t["reads"] for t in rec["tries"]]
+                if (word == CONTROL_WORD or word.isdigit() or word in current
+                        or reads == ctl or len(set(reads)) != 1 or reads[0] not in current
+                        or any(t.get("set_error") for t in rec["tries"])):
+                    continue
+                if name is None:
+                    raise SystemExit(f"gen_corrections: {optype} is not an operator the KB lists")
+                out.setdefault(name, {}).setdefault(code, {})[word] = reads[0]
+    notes = [f"{len(open_menus)} menus keep any word set on them (an unknown word stays as "
+             f"it is): {', '.join(open_menus)}"] if open_menus else []
+    return out, notes
+
+
 def generate(edits: dict, measured: dict, measured_new: dict, tokens: str, kb: dict,
-             measured_groups: dict, old_names: dict) -> tuple[dict, str, list[str]]:
-    """Returns (corrections document, measured-names text, notes)."""
+             measured_groups: dict, old_names: dict, previous: dict | None = None,
+             tried_words: dict | None = None) -> tuple[dict, str, list[str]]:
+    """Returns (corrections document, measured-names text, notes).
+
+    ``previous``: {OPType: parameters} of the build the edits were approved on,
+    when the measurement is of a later one (edits 15 to 17). ``tried_words``: the
+    menu words tried live (edit 19)."""
     notes: list[str] = []
     kb_ops = {o["name"]: o for o in kb["operators"]}
     meas = measured["operators"]
+    live = live_mark(measured["td_build"])
     ops: dict[str, dict] = {}
 
     def op(name: str) -> dict:
@@ -219,7 +385,7 @@ def generate(edits: dict, measured: dict, measured_new: dict, tokens: str, kb: d
         o = op(x["op"])
         for r in x["after"]["add_component_records"]:
             o.setdefault("group_records", []).append(_measured(
-                _no_prose(r), meas.get(x["op"], {}).get("pars", {}).get(r["code"])))
+                _no_prose(r), meas.get(x["op"], {}).get("pars", {}).get(r["code"]), live))
     for x in edits["type_backfill"]:
         op(x["op"]).setdefault("types", {})[_code(x["where"])] = x["after"]
     for name in ("CHOP to TOP", "Composite TOP", "DAT to CHOP", "Table DAT"):  # edit 14
@@ -249,6 +415,18 @@ def generate(edits: dict, measured: dict, measured_new: dict, tokens: str, kb: d
             s.discard(old)
             s.add(rec["code"])
         s.update(r["code"] for r in o.get("add", []) + o.get("group_records", []))
+
+    # Edits 15 to 17: what a later build changed.
+    if previous is not None:
+        for name, d in build_delta(meas, previous, after, live, notes).items():
+            o = op(name)
+            o.setdefault("add", []).extend(d.get("add", []))
+            if d.get("remove_renamed"):
+                o.setdefault("remove_renamed", []).extend(d["remove_renamed"])
+            if d.get("update"):
+                o["update"] = d["update"]
+            after[name].difference_update(d.get("remove_renamed", []))
+            after[name].update(r["code"] for r in d.get("add", []))
 
     # Edit 3: the list named each group; which parameters are in it is
     # TouchDesigner's own grouping. (The list matched members by the start of
@@ -281,15 +459,55 @@ def generate(edits: dict, measured: dict, measured_new: dict, tokens: str, kb: d
     # Old names TouchDesigner still answers to, asked of a running one: op.par.inset
     # on an Extrude POP is the parameter `taper`.
     by_type = {m["opType"]: name for name, m in meas.items()}
+    new_former: dict[str, dict[str, list[str]]] = {}
+    unlisted_pairs = []
     for optype, pairs in old_names["operators"].items():
-        name = by_type[optype]
+        name = by_type.get(optype)
         for old, new in sorted(pairs.items()):
             if new is None:
                 continue
-            if old in after[name] or new not in after[name]:
+            if name is None:                    # an operator the KB gets under edit 7
+                if optype not in measured_new or new not in measured_new[optype]["pars"]:
+                    raise SystemExit(f"gen_corrections: {optype}: {old} is now {new}, which "
+                                     f"the measurement does not have")
+                new_former.setdefault(optype, {}).setdefault(new, []).append(old)
+                continue
+            if old in after[name]:
                 raise SystemExit(f"gen_corrections: {name}: {old} is now {new}, but the KB "
-                                 f"keeps {old} or lacks {new}")
+                                 f"keeps {old}")
+            if new not in after[name]:          # hidden under both names: nothing to say
+                unlisted_pairs.append(f"{name}.{old}")
+                continue
             op(name).setdefault("former_names", {})[old] = new
+    if unlisted_pairs:
+        notes.append(f"{len(unlisted_pairs)} old names lead to a parameter the KB does not "
+                     f"list (hidden) and are left out: {', '.join(unlisted_pairs)}")
+
+    # Edit 18: the words of every menu the KB lists, as measured.
+    listed_words: dict[str, set] = {}
+    for name, o in kb_ops.items():
+        listed_words[name] = {p["code"] for p in o.get("parameters") or [] if p.get("menuNames")}
+    for name, o in ops.items():
+        for r in (o.get("add", []) + o.get("group_records", [])
+                  + list(o.get("rename", {}).values())):
+            if r.get("menuNames"):
+                listed_words.setdefault(name, set()).add(r["code"])
+    fixed, text = menu_lists(meas, after, listed_words)
+    for name, menus in fixed.items():
+        op(name)["menus"] = menus
+    for name, menus in text.items():
+        op(name)["text_menus"] = menus
+
+    # Edit 19: old menu words TouchDesigner still accepts.
+    if tried_words is not None:
+        words, wnotes = former_words(tried_words, meas)
+        notes.extend(wnotes)
+        for name, codes in words.items():
+            for code, pairs in codes.items():
+                if code not in (fixed.get(name) or {}):
+                    raise SystemExit(f"gen_corrections: {name}.{code}: old words for a "
+                                     f"menu the KB does not list")
+            op(name)["former_words"] = codes
 
     skipped = []
     for name, m in sorted(meas.items()):
@@ -341,7 +559,7 @@ def generate(edits: dict, measured: dict, measured_new: dict, tokens: str, kb: d
         if len(docked) != len(m.get("docked") or []):
             raise SystemExit(f"gen_corrections: {optype}: measured {m.get('docked')} docked "
                              f"operators, the token file names {len(docked)}")
-        rec = _new_operator(name, m, tok[host], docked)
+        rec = _new_operator(name, m, tok[host], docked, live, new_former.get(optype))
         if optype in HELP_KEY:
             rec["help_key"] = HELP_KEY[optype]
         if name in FORMERLY:
@@ -363,6 +581,12 @@ def generate(edits: dict, measured: dict, measured_new: dict, tokens: str, kb: d
                 "former_names": "edit 9 (old code TouchDesigner still accepts -> current code)",
                 "limits": "edit 13: [min, max], null where not hard",
                 "drop_menu_block": "edit 14",
+                "update": "edit 17: fields a later build changed (code -> {field: value})",
+                "menus": "edit 18: the words and labels of a fixed menu, as measured "
+                         "(code -> [words, labels]); the parameter is a menu",
+                "text_menus": "edit 18: the same for a text menu the KB lists words for",
+                "former_words": "edit 19: old words of a menu TouchDesigner still accepts "
+                                "(code -> {old word: the word it becomes})",
             },
             "no_prose": "descriptions and summaries come from the installed "
                         "TouchDesigner at build time",
@@ -400,9 +624,16 @@ def dumps(doc: dict) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    for a in ("--edits", "--measured", "--measured-new", "--measured-groups",
-              "--old-names", "--tokens", "--kb"):
+    for a in ("--edits", "--measured", "--measured-new", "--old-names", "--tokens", "--kb"):
         ap.add_argument(a, type=Path, required=True)
+    ap.add_argument("--measured-groups", type=Path,
+                    help="groups of operators the measurement lacks (2025.33070: Button and "
+                         "Slider COMP)")
+    ap.add_argument("--previous-measured", type=Path,
+                    help="the measurement of the build the edits were approved on")
+    ap.add_argument("--previous-measured-new", type=Path,
+                    help="its new-operators file")
+    ap.add_argument("--menu-words", type=Path, help="menu words tried live (edit 19)")
     ap.add_argument("--out-dir", type=Path, default=DATA_DIR)
     ap.add_argument("--check", action="store_true", help="compare, write nothing")
     args = ap.parse_args()
@@ -411,9 +642,16 @@ def main() -> int:
         return json.loads(p.read_text(encoding="utf-8"))
 
     measured = load(args.measured)
+    previous = None
+    if args.previous_measured:
+        previous = by_optype(load(args.previous_measured),
+                             load(args.previous_measured_new) if args.previous_measured_new
+                             else {})
+    groups = load(args.measured_groups) if args.measured_groups else {"operators": {}}
+    tried = load(args.menu_words)["operators"] if args.menu_words else None
     doc, names, notes = generate(load(args.edits), measured, load(args.measured_new),
                                  args.tokens.read_text(encoding="utf-8"), load(args.kb),
-                                 load(args.measured_groups), load(args.old_names))
+                                 groups, load(args.old_names), previous, tried)
     tail = str(measured["td_build"]).split(".", 1)[-1].replace(".", "_")
     targets = {args.out_dir / f"kb_{tail}.json": dumps(doc),
                args.out_dir / f"measured_names_{tail}.txt": names}

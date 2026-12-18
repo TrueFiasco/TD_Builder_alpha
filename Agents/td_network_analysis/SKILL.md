@@ -9,7 +9,7 @@ description: Load when analyzing, explaining, or reviewing an EXISTING TouchDesi
 
 This skill enables AI agents to analyze, understand, and explain TouchDesigner networks by combining:
 - One-call network expansion + parsing (`expand_toe_file` — runs `toeexpand` for you)
-- Operator documentation covering 650 of TouchDesigner 2025.33070's 650 operators (the KB's 669 entries also include 19 retired/renamed names that no longer exist)
+- Operator documentation covering 650 of TouchDesigner 2025.33550's 655 operators (the KB's 669 entries also include 19 retired/renamed names that no longer exist; the 5 new in 2025.33550 come with the next KB rebuild)
 - Performance analysis patterns
 - Best practice guidelines
 

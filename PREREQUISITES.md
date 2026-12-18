@@ -6,7 +6,7 @@
 |---|---|
 | **Python** | `>=3.10,<3.14`. **3.11 recommended.** Python 3.14+ is **not supported** (ChromaDB / its deps). |
 | **pip packages** | `pip install -e ".[dev]"` from the release root. Core deps: `mcp`, `sentence-transformers`, `chromadb`, `numpy`, `scikit-learn`, `networkx`, `pyyaml`, `jsonschema`, `httpx`. **No API-key packages** — this release is key-free. |
-| **An MCP-capable client** | Claude Desktop, ChatGPT Desktop, or Cursor (see `docs/SETUP/` and `MCP/README.md`). |
+| **An MCP-capable client** | Claude Code, Claude Desktop, ChatGPT Desktop, or Cursor (see `docs/SETUP/` and `MCP/README.md`). |
 
 ## Required only for some features
 

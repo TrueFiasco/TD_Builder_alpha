@@ -56,6 +56,10 @@ python scripts\check_deps.py        # expect all green
 #    Live:     .venv\Scripts\python.exe MCP\live_server.py  (td-builder-live, 22 tools — only with TD open)
 ```
 
+Step 5 for your client: [Claude Code](docs/SETUP/claude-code.md) ·
+[Claude Desktop](docs/SETUP/claude-desktop.md) · [Cursor](docs/SETUP/cursor.md) ·
+[ChatGPT Desktop](docs/SETUP/chatgpt-desktop.md).
+
 > **After each start** the server loads the knowledge base in the background: exact lookups answer
 > within seconds, searches after about half a minute (14–26 s measured on a 6-core PC). Until then a
 > search answers "still loading" and says when to retry. The very first run also downloads the small

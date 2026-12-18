@@ -51,7 +51,7 @@ Use `claude_desktop_config.json` (template below — replace `<RELEASE_ROOT>` wi
   `TD_API_URL`) and reads the token from `~/.td_builder/api_token` itself. To let only this machine
   reach the port, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own environment (not in
   the client config) and restart TouchDesigner: see [COMM_LAYER.md](COMM_LAYER.md), "Local-only lock".
-- See `docs/SETUP/` for ChatGPT-desktop and Cursor variants.
+- See `docs/SETUP/` for Claude Code (`claude mcp add`), ChatGPT-desktop and Cursor variants.
 
 ## What each server exposes
 

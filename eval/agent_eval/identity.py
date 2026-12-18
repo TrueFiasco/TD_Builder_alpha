@@ -61,6 +61,49 @@ AGENT_IDENTITY_FIELDS = (
 # code fingerprint, already only warns.
 AGENT_IDENTITY_WARN_FIELDS = ("engine_code_hash", "server_version")
 
+# A/B guidance arms (2026-12-18, AB_GUIDANCE.md). Stamped ONLY when an arm is
+# on, so a run without one carries none of them and its identity block, and
+# every comparison of it, is exactly what it was before. Compared whenever
+# EITHER side has the field: a skill-arm run against a run without skills (or
+# with other skill files) refuses like any hard-tier drift. `skills` (the
+# folder names) rides along for the human reader and is never compared.
+AGENT_IDENTITY_ARM_FIELDS = ("skills_hash", "experts")
+
+
+def skills_identity(skill_dirs) -> dict:
+    """{"skills": [folder names], "skills_hash": sha256} for the skill folders a
+    skill-arm trial is given. The hash covers every file of every folder,
+    each recorded as <folder name>/<relative path>, bytes with CRLF
+    normalized to LF (stable across core.autocrlf), sorted by that path; so
+    an edit, an added reference file or a renamed folder all change it."""
+    dirs = [Path(d) for d in skill_dirs]
+    h = hashlib.sha256()
+    entries = []
+    for d in dirs:
+        for f in d.rglob("*"):
+            if f.is_file() and not _skill_file_skipped(f, d):
+                entries.append((f"{d.name}/{f.relative_to(d).as_posix()}", f))
+    for rel, f in sorted(entries):
+        content = hashlib.sha256(f.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        h.update(rel.encode("utf-8") + b"\0" + content.encode("ascii") + b"\n")
+    return {"skills": sorted(d.name for d in dirs), "skills_hash": h.hexdigest()}
+
+
+# Never part of a skill: version-control and Python cache folders.
+SKILL_COPY_IGNORE = (".git", "__pycache__")
+
+
+def _skill_file_skipped(f: Path, root: Path) -> bool:
+    return any(part in SKILL_COPY_IGNORE for part in f.relative_to(root).parts)
+
+
+def arm_identity_mismatches(current: dict, prior: dict | None) -> list:
+    """[(field, prior, current)] over AGENT_IDENTITY_ARM_FIELDS, comparing a
+    field only when at least one side carries it (absent = no arm)."""
+    prior = prior or {}
+    return [(f, prior.get(f), current.get(f)) for f in AGENT_IDENTITY_ARM_FIELDS
+            if (f in current or f in prior) and current.get(f) != prior.get(f)]
+
 
 def redact_path(p, extra_roots: tuple[Path, ...] = ()) -> str:
     """Tree-relative form of a provenance path for COMMITTED files.

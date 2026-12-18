@@ -159,8 +159,8 @@ When your design includes ANY of: `dattoCHOP`, `choptodatDAT`, or DAT→CHOP dat
 
 1. **MUST consult** the Cross-Family Data Conversion section below
 2. **Determine table layout** before building:
-   - `cpr` (channels per row) = channel names in first COLUMN
-   - `cpc` (channels per column) = channel names in first ROW
+   - `output: "chanperrow"` (channel per row) = channel names in first COLUMN
+   - `output: "chanpercol"` (channel per column) = channel names in first ROW
 3. **Match DAT layout to datto output mode** - mismatches cause empty CHOP output
 
 ### GLSL Shaders (BUG-010, BUG-014, BUG-015)
@@ -447,12 +447,9 @@ design:
         rows: 5
         cols: 5
 
-  # Connection list
-  connections:
-    - from: "grid1"
-      to: "geo1"
-      type: "reference"
-      param: "instanceop"
+  # Connection list: wires only. grid1 reaches geo1 through geo1's
+  # `instanceop` parameter above, not through a connection.
+  connections: []
 
   # Expression bindings (for parameters using op() references)
   expressions:
@@ -530,25 +527,26 @@ connections:
     input_index: 0        # Which input of target
 ```
 
-### Reference Connections
-Parameter references using `op()` syntax.
+### References (a parameter, not a connection)
+An operator named in another operator's parameter. Write it on the target;
+a `connections` entry with `type: "reference"` is refused.
 ```yaml
-connections:
-  - from: "grid1"
-    to: "geo1"
-    type: "reference"
-    param: "instanceop"   # Parameter that holds reference
+operators:
+  - name: "geo1"
+    type: "geoCOMP"
+    parameters:
+      instanceop: "grid1"   # the parameter that holds the reference
 ```
 
-### Export Connections
-CHOP exports to parameters.
+### Exports (a parameter expression, not a connection)
+A CHOP channel driving a parameter. Write it as an expression on the target;
+a `connections` entry with `type: "export"` is refused.
 ```yaml
-connections:
-  - from: "slider1"
-    to: "noise1"
-    type: "export"
-    source_channel: "v1"
-    target_param: "amp"
+operators:
+  - name: "noise1"
+    type: "noiseCHOP"
+    parameters:
+      amp: {"expr": "op('slider1')['v1']"}
 ```
 
 ## Flag Reference
@@ -623,16 +621,13 @@ expression: "op('../show_controls')['speed']"  # WRONG - container!
 
 ### DATto CHOP (CRITICAL)
 
-**dattoCHOP does NOT use wire connections!** It uses the `dat` parameter to reference the source DAT.
+**A dattoCHOP has no input in TouchDesigner:** it reads the DAT named in its `dat`
+parameter. Set `dat` yourself, as below. (A wire from the DAT also builds: the builder
+turns a conversion operator's first wire into its source parameter, and accepts only that
+one wire. Naming `dat` is clearer, and you still set `firstrow`/`firstcolumn`/`output`.)
 
 ```yaml
-# WRONG - wiring DAT to dattoCHOP
-connections:
-  - from: "table1"
-    to: "datto1"
-    type: "wire"  # ❌ This will NOT work!
-
-# CORRECT - reference via parameter
+# PREFERRED - name the source DAT in the parameter
 operators:
   - name: "table1"
     type: "tableDAT"
@@ -853,10 +848,13 @@ Use these shorthand names (NOT the full names):
 
 ### 3. Conversion Operators Auto-Populate from Wires
 
-Wire connections automatically set required params:
-- `sphere1 → sopto1` sets `sopto1.sop = "sphere1"` automatically
-- `noise1 → chopto1` sets `chopto1.chop = "noise1"` automatically
-- No need to manually set `sop`, `chop`, `dat`, `top` params
+The builder turns a conversion operator's FIRST wire into its source parameter, when the
+design has not set that parameter itself (one wire only; these operators have no inputs in
+TouchDesigner):
+- `sphere1 → sopto1` sets `sopto1.sop` to `op('sphere1')`
+- `noise1 → chopto1` sets `chopto1.chop` to `op('noise1')`
+- So a wire OR the `sop`/`chop`/`dat`/`top` parameter is enough; a parameter you set wins.
+  The other settings (attribscope, chanscope, firstrow, ...) still need setting.
 
 ### 4. sopToCHOP DEFAULT SAMPLING (CRITICAL - BUG FIX)
 

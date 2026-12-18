@@ -44,7 +44,7 @@ problems:
   PROB-014:
     problem: "A GLSL POP fails to compile with \"'P' : undeclared identifier\" (or another attribute's name)"
     cause: "A shader can only write the attributes listed in outputattrs"
-    fix: "List every attribute the shader writes, for example outputattrs='P Cd'. The builder fills in 'P' only when the parameter is left out"
+    fix: "List every attribute the shader writes, for example outputattrs='P Color' (a POP's colour attribute is Color; Cd is the SOP name). The builder fills in 'P' only when the parameter is left out"
 
   PROB-015:
     problem: "Instancing looks for an attribute named 'True'"

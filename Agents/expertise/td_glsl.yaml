@@ -13,10 +13,9 @@ overview:
     - texture: "GLSL TOP samples an input TOP with texture(sTD2DInputs[i], vUV.st) -- the standard GLSL call. NOTE: there is no TDTexture2D helper (common hallucination); always use texture()."
     - sTD2DInputs: "Array of sampler2D inputs for GLSL TOP"
     - uTD2DInfos: "Input sizing info; uTD2DInfos[i].res = vec4(1/w,1/h,w,h) -> resolution is .zw, inverse/texel is .xy"
-    - vVert: "Vertex position in GLSL MAT VS"
-    - vColor: "Per-vertex color in GLSL MAT VS"
-    - vTexCoord0: "Primary UV set in GLSL MAT VS/PS"
-    - TDWorldSpace: "Matrix helpers TDWorld, TDWorldInverse, TDProjection"
+    - TDPos: "GLSL MAT VS attributes: TDPos(), TDNormal(), TDTexCoord(layer), TDPointColor()"
+    - TDWorldToProj: "GLSL MAT VS: gl_Position = TDWorldToProj(TDDeform(TDPos()))"
+    - uTDMats: "GLSL MAT matrices: uTDMats[TDCameraIndex()].world/.worldCam/.proj (no TDWorld/TDProjection uniforms)"
 
 # =========================================================================
 # BUILTIN UNIFORMS - What exists in TouchDesigner GLSL
@@ -54,20 +53,11 @@ builtin_uniforms:
       context: "GLSL TOP"
       note: "Use this when you need the OUTPUT resolution (most common case)"
 
-    TDWorld:
-      type: "mat4"
-      description: "World transformation matrix"
-      context: "GLSL MAT vertex shader"
-
-    TDWorldCam:
-      type: "mat4"
-      description: "World-to-camera transformation matrix"
-      context: "GLSL MAT vertex shader"
-
-    TDProjection:
-      type: "mat4"
-      description: "Camera projection matrix"
-      context: "GLSL MAT vertex shader"
+    uTDMats:
+      type: "TDMatrix[]"
+      description: "Matrix block per camera: .world, .worldCam, .proj, .camProj, ..."
+      context: "GLSL MAT"
+      note: "For gl_Position use TDWorldToProj(TDDeform(TDPos())), not a matrix product: it handles instancing, deforms and multi-camera"
 
   # CRITICAL: Uniforms that DO NOT EXIST
   NOT_AVAILABLE:
@@ -429,7 +419,8 @@ standalone_shader_pattern:
       name: "procedural_noise"
       type: "glslTOP"
       parameters:
-        outputresolution: [1920, 1080]
+        outputresolution: "custom"  # a menu
+        resolution: [1920, 1080]    # written as resolutionw/h
       uniforms:
         - name: "uTime"
           value: 0
@@ -469,10 +460,9 @@ standalone_shader_pattern:
       }
 
 glsl_top:
-  # CRITICAL: TD auto-provides #version and vUV - do NOT include them in shader code!
+  # CRITICAL: TD auto-provides #version, vUV and sTD2DInputs[] - do NOT include them in shader code!
   template: |
-    // TD provides: #version 450 core, in vec2 vUV
-    uniform sampler2D sTD2DInputs[1];
+    // TD provides: #version 450 core, in vec2 vUV, uniform sampler2D sTD2DInputs[]
     out vec4 fragColor;
     void main() {
         vec4 c = texture(sTD2DInputs[0], vUV);  // vUV is TD-provided
@@ -483,7 +473,7 @@ glsl_top:
     - Keep branches simple; avoid dynamic loops for performance.
     - Declare outputs explicitly: out vec4 fragColor;
     - For multi-input, document channel meaning (e.g., input0=color, input1=mask).
-    - Validate compile logs in TD; ensure #version 450 core by default.
+    - Validate compile logs in TD (the info DAT); write no #version line, TD adds it.
   resolution_uniforms:
     input_resolution: "uTD2DInfos[0].res.zw"
     output_resolution: "uTDOutputInfo.res.zw"
@@ -499,10 +489,9 @@ glsl_top:
   templates:
     pass_through:
       description: "Sample input0 and write to fragColor."
-      # NOTE: TD auto-provides #version and vUV - do NOT include them!
+      # NOTE: TD auto-provides #version, vUV and sTD2DInputs[] - do NOT include them!
       code: |
-        // TD provides: #version 450 core, in vec2 vUV
-        uniform sampler2D sTD2DInputs[1];
+        // TD provides: #version 450 core, in vec2 vUV, uniform sampler2D sTD2DInputs[]
         out vec4 fragColor;
         void main() {
             fragColor = texture(sTD2DInputs[0], vUV);
@@ -514,10 +503,9 @@ glsl_top:
           excerpt_hash: "sha256:pass"
     mask_multiply:
       description: "Multiply color input by mask input (r channel)."
-      # NOTE: TD auto-provides #version and vUV - do NOT include them!
+      # NOTE: TD auto-provides #version, vUV and sTD2DInputs[] - do NOT include them!
       code: |
-        // TD provides: #version 450 core, in vec2 vUV
-        uniform sampler2D sTD2DInputs[2];
+        // TD provides: #version 450 core, in vec2 vUV, uniform sampler2D sTD2DInputs[]
         out vec4 fragColor;
         void main() {
             vec4 color = texture(sTD2DInputs[0], vUV);
@@ -531,54 +519,46 @@ glsl_top:
           excerpt_hash: "sha256:mask"
 
 glsl_mat:
+  # Source: KB/wiki_supplemental/Write_a_GLSL_Material.md. TD adds #version and declares
+  # TDPos(), TDTexCoord(), TDDeform(), TDWorldToProj(); do not write them yourself.
   vertex_template: |
-    #version 450 core
-    layout(location = 0) in vec3 P;
-    layout(location = 4) in vec2 uv[1];
-    uniform mat4 TDWorld;
-    uniform mat4 TDWorldCam;
-    uniform mat4 TDProjection;
-    out vec2 vUV;
+    out vec2 vTexCoord;
     void main() {
-        vUV = uv[0];
-        gl_Position = TDProjection * TDWorldCam * TDWorld * vec4(P, 1.0);
+        vTexCoord = TDTexCoord(0u).st;
+        gl_Position = TDWorldToProj(TDDeform(TDPos()));
     }
   pixel_template: |
-    #version 450 core
-    in vec2 vUV;
-    uniform sampler2D sTD2DInputs[1];
+    // sTD2DInputs is a GLSL TOP name. A GLSL MAT reads a TOP through its Samplers page:
+    // sampler0name = 'sColorMap', sampler0top = the TOP; declare it at the TOP's dimension.
+    uniform sampler2D sColorMap;
+    in vec2 vTexCoord;
     out vec4 fragColor;
     void main() {
-        vec4 c = texture(sTD2DInputs[0], vUV);
-        fragColor = c;
+        fragColor = texture(sColorMap, vTexCoord);
     }
   guidelines:
-    - Use TDWorldCam/TDProjection for correct space transforms.
+    - Position with gl_Position = TDWorldToProj(TDDeform(TDPos())); a hand-built matrix product skips instancing, deforms and multi-camera rendering.
     - Pass UVs through from VS; avoid recomputing in PS.
-    - For instancing, use TDInstance matrices; respect instance attributes (index, color).
+    - For instancing, TDDeform() already applies the instance transform; use TDInstanceID(), not gl_InstanceID, for the instance index.
+    - Textures come from the Samplers page (sampler0name + sampler0top), declared in source as uniform sampler2D <name>.
+    - Write no #version line; TD adds it.
     - Keep PS side effects minimal; no imageStore unless using compute.
   templates:
     textured_mat:
       description: "Basic textured GLSL MAT (VS+PS)."
       vertex: |
-        #version 450 core
-        layout(location = 0) in vec3 P;
-        layout(location = 4) in vec2 uv[1];
-        uniform mat4 TDWorld;
-        uniform mat4 TDWorldCam;
-        uniform mat4 TDProjection;
-        out vec2 vUV;
+        out vec2 vTexCoord;
         void main() {
-            vUV = uv[0];
-            gl_Position = TDProjection * TDWorldCam * TDWorld * vec4(P, 1.0);
+            vTexCoord = TDTexCoord(0u).st;
+            gl_Position = TDWorldToProj(TDDeform(TDPos()));
         }
       pixel: |
-        #version 450 core
-        in vec2 vUV;
-        uniform sampler2D sTD2DInputs[1];
+        // Samplers page: sampler0name = 'sColorMap', sampler0top = the TOP
+        uniform sampler2D sColorMap;
+        in vec2 vTexCoord;
         out vec4 fragColor;
         void main() {
-            fragColor = texture(sTD2DInputs[0], vUV);
+            fragColor = texture(sColorMap, vTexCoord);
         }
       td_version: "2023.1"
       evidence:
@@ -607,10 +587,10 @@ glsl_pop:
   templates:
     ping_pong_update:
       description: "GLSL TOP ping-pong update for pos/vel packed in RGBA."
-      # NOTE: TD auto-provides #version and vUV - do NOT include them!
+      # NOTE: TD auto-provides #version, vUV and sTD2DInputs[] - do NOT include them!
       code: |
-        // TD provides: #version 450 core, in vec2 vUV
-        uniform sampler2D sTD2DInputs[1]; // input0: prev state (pos.xyz, vel.x)
+        // TD provides: #version 450 core, in vec2 vUV, uniform sampler2D sTD2DInputs[]
+        // input0: prev state (pos.xyz, vel.x)
         uniform float uDt;
         out vec4 fragColor;
         void main() {
@@ -650,10 +630,10 @@ general_glsl:
 recipes:
   glsl_pop_minimal:
     description: "Ping-pong GLSL TOP particle updater"
-    # NOTE: TD auto-provides #version and vUV - do NOT include them!
+    # NOTE: TD auto-provides #version, vUV and sTD2DInputs[] - do NOT include them!
     snippet: |
-      // TD provides: #version 450 core, in vec2 vUV
-      uniform sampler2D sTD2DInputs[1]; // input0: prev state RGBA
+      // TD provides: #version 450 core, in vec2 vUV, uniform sampler2D sTD2DInputs[]
+      // input0: prev state RGBA
       uniform float uDt;
       out vec4 fragColor;
       void main() {

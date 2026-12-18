@@ -1,10 +1,14 @@
 """Shared-secret token auth for the TouchDesigner MCP WebServer DAT.
 
-The WebServer DAT binds ALL interfaces (it cannot bind loopback-only), so on a
-venue/studio LAN any peer can otherwise reach the unauthenticated CRUD/exec
-routes. This module is the practical control: a shared secret the MCP client
-sends as `Authorization: Bearer <token>` and the controller verifies BEFORE
-routing.
+By default the WebServer DAT listens on every network interface (measured on
+TouchDesigner 2025.33070: ``0.0.0.0``), so on a venue/studio LAN any peer can
+reach the port. This module is the control that is always on: a shared secret the
+MCP client sends as `Authorization: Bearer <token>` and the controller verifies
+BEFORE routing.
+
+The DAT CAN be bound to this machine alone, through its Local Address parameter
+(present on 2025.33070; the 2025.32820 parameter capture does not have it). That
+is the opt-in lock, ``TD_BUILDER_LIVE_LOCAL_ONLY``, in utils/net_policy.py.
 
 Token lifecycle
 ---------------
@@ -147,6 +151,11 @@ def token_from_request(request: Any) -> Optional[str]:
         return raw[len(BEARER_PREFIX):].strip() or None
     # Tolerate a bare token with no scheme.
     return raw or None
+
+
+def header_value(request: Any, name: str) -> Optional[str]:
+    """One HTTP header of a TD WebServer DAT request dict (case-blind), or None."""
+    return _header_value(request, name)
 
 
 def _header_value(request: Any, name: str) -> Optional[str]:

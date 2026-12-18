@@ -22,8 +22,12 @@ tools (`get_td_nodes`, `create_td_node`, `capture_op_viewer`,
 1. Open TouchDesigner (2025+).
 2. Drag `mcp_webserver_base.tox` into your project (top level is fine). Copying
    just that one file into a project folder is fine too.
-3. Its WebServer DAT listens on `http://127.0.0.1:9981`
-   (override via the `TD_API_URL` env var on the MCP server).
+3. Its WebServer DAT listens on port 9981; the MCP server reaches it at
+   `http://127.0.0.1:9981` (override via the `TD_API_URL` env var on the MCP
+   server). By default the port is open on every network interface, guarded by
+   the token. To answer this machine only, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in
+   TouchDesigner's environment and restart it (see `MCP/COMM_LAYER.md`); the
+   textport line `[MCP] HTTP server started on port 9981: …` says which it is.
 4. The live MCP server (`../live_server.py`, registered as `td-builder-live`)
    talks to it; with TD not running the live tools return a clear
    "TouchDesigner not running" message, and the offline server (`../server.py`)
@@ -73,6 +77,11 @@ the client says so in one line where it matters. Swap the component to get them.
 A component older than 1.7.0 does not report failed Python callbacks, the timeline
 in `get_td_info` or the wired inputs in `get_td_nodes`, and counts TouchDesigner's
 own interface in `get_error_summary`; those parts are simply left out.
+A component older than 1.8.0 ignores `TD_BUILDER_LIVE_LOCAL_ONLY`: its port stays
+open to the network and nothing says so. One that runs 1.8.0 code from disk but
+still has its older callbacks DAT refuses other machines' callers, but moves the
+port to `127.0.0.1` only when its first request arrives and prints no line about
+it at start; drag the new `.tox` in.
 
 ## Two components in one TouchDesigner
 

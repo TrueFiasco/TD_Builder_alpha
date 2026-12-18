@@ -238,6 +238,9 @@ def test_main_refuses_a_menu_list_that_is_not_touchdesigners(tmp_path, monkeypat
     build. corrections.apply() raises inside Identity; main stops there, before
     any stage writes under --out."""
     out = tmp_path / "out"
+    # The tracked census, not common.GT_CENSUS (a path in the main tree, absent on
+    # CI), and no installed TouchDesigner: both preflights are stubbed.
+    monkeypatch.setattr(C, "GT_CENSUS", REAL_CENSUS)
     monkeypatch.setattr(build_kb, "preflight", lambda *a: [])
     monkeypatch.setattr(build_kb, "preflight_corrections", lambda *a: [])
 

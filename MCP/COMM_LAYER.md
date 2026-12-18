@@ -58,15 +58,45 @@ embedding model (all-MiniLM-L6-v2); there are no cloud providers and no
 agent-spawning tools. Every **offline** tool works with no credentials.
 
 The **live** `td-builder-live` server is the one exception: because its TD-side
-WebServer DAT is reachable over the network, it uses a **local shared-secret
-token** (not a cloud key) to authenticate requests. See below.
+WebServer DAT is, by default, reachable over the network, it uses a **local
+shared-secret token** (not a cloud key) to authenticate requests. See below.
 
 ## Live-server security / auth
 The live tools talk to a **WebServer DAT** inside TouchDesigner (default
-`http://127.0.0.1:9981`). That DAT **binds all network interfaces and cannot be
-restricted to loopback**, so without auth anyone on the same LAN (a venue or
-studio Wi-Fi) could reach `execute_python_script` — unauthenticated remote Python
-execution. The shared-secret token is the practical control.
+`http://127.0.0.1:9981`). **By default that DAT listens on every network
+interface** (measured on TouchDesigner 2025.33070: `0.0.0.0:9981`), so without
+auth anyone on the same LAN (a venue or studio Wi-Fi) could reach
+`execute_python_script` — unauthenticated remote Python execution. The
+shared-secret token is the control that is always on. To close the port to other
+machines as well, switch on the local-only lock.
+
+**Local-only lock (opt-in, off by default).** Set `TD_BUILDER_LIVE_LOCAL_ONLY=1`
+(`1`, `true`, `yes` or `on`) in the environment **TouchDesigner** starts with,
+then restart TouchDesigner. On Windows: `setx TD_BUILDER_LIVE_LOCAL_ONLY 1`. It is
+read by TouchDesigner, so the MCP client's `env` block is the wrong place for it.
+It needs a webserver component with MCP API 1.8.0 or later (`get_td_info` shows
+the version); an older one ignores the variable and says nothing. With the lock on:
+- **The port is bound to this machine.** The WebServer DAT's Local Address
+  parameter is set to `127.0.0.1`; `netstat -an | findstr 9981` then shows
+  `127.0.0.1:9981` where it showed `0.0.0.0:9981`, and another machine's
+  connection is refused.
+- **Any other caller is refused with 403**, before the token check and on the
+  health route too: a caller whose address is not this machine, a request with an
+  `Origin` header (a web page in a browser), and a request addressed to a name
+  other than `127.0.0.1` / `localhost`. This second layer covers a TouchDesigner
+  build whose WebServer DAT has no Local Address parameter (2025.33070 has it; the
+  2025.32820 parameter capture does not), and a connection that was already open
+  when the port moved.
+- **The textport says which it is** each time the server starts:
+  `[MCP] HTTP server started on port 9981: local only. …` or
+  `…: open to the network (token required). …`.
+
+Removing the variable and restarting TouchDesigner puts the Local Address back as
+it was. An address you typed into that parameter yourself is never changed. Use
+`127.0.0.1` in `TD_API_URL`, not `localhost`: the DAT has no IPv6 listener, so
+`localhost` costs about two seconds a call on Windows. A component that runs the
+new code from disk but still has its older callbacks DAT sets the address when its
+first request arrives, not at server start; drag the new `.tox` in to get both.
 
 **Scheme.** Every request must carry `Authorization: Bearer <token>`; the
 controller verifies it (constant-time) **before routing** and returns **401**
@@ -85,15 +115,23 @@ cross-origin responses or complete a preflight for the `Authorization` header.
 - **Remote client (client and TD on different machines):** copy the token *value*
   from the TD machine's `~/.td_builder/api_token` and set `TD_API_TOKEN` in the
   MCP client config's `env` block. (You could also point both at a shared
-  `TD_API_TOKEN_FILE`.)
+  `TD_API_TOKEN_FILE`.) This works while the local-only lock is off. With the lock
+  on, reach TouchDesigner through an SSH tunnel to `127.0.0.1:9981` on its
+  machine: the caller is then local, and the traffic is encrypted on the way.
 - **Rotation:** delete the token file (and clear any `TD_API_TOKEN` env), then
   **restart TouchDesigner** — the TD-side token is cached in-process for the
   session. Update the client to match.
 
 **Residual risks / limits (this release).**
+- **Open by default.** Until the local-only lock is switched on, the port answers
+  any machine that can reach it and presents the token.
 - **Plaintext HTTP.** The token and all payloads travel unencrypted. On an
-  untrusted LAN, tunnel it (SSH/VPN) or keep everything on `127.0.0.1`. **TLS is
-  out of scope this release** — token auth is the control, not confidentiality.
+  untrusted LAN, switch on the local-only lock (the traffic then stays on the
+  machine) or tunnel it (SSH/VPN). **TLS is out of scope this release** — token
+  auth is the control, not confidentiality.
+- **The token does not expire.** Rotate it by hand (above).
+- **No request-size limit.** TouchDesigner has received the whole body before the
+  controller sees it; the token is checked before the body is parsed.
 - **Screenshare leak.** Only the token *path* is printed on generation, never the
   value; still, treat `~/.td_builder/api_token` as a secret.
 - **File permissions.** `chmod 600` is applied on POSIX only; on Windows the file

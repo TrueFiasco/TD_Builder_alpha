@@ -37,7 +37,7 @@ WEBSERVER = REPO / "MCP" / "td-webserver"
 MODULES = WEBSERVER / "modules"
 README = WEBSERVER / "README.md"
 # The webserver's MCP API version (modules/utils/version.py); bump both together.
-MCP_API_VERSION = "1.7.0"
+MCP_API_VERSION = "1.8.0"
 
 
 def _load(name: str, path: Path):
@@ -104,6 +104,7 @@ def _run(body: str, tmp_path: Path) -> dict:
 	env["TD_API_TOKEN"] = "test-token"  # never write ~/.td_builder/api_token
 	env.pop(boot_mod.MODULES_ENV, None)
 	env.pop("TD_LIVE_READONLY", None)
+	env.pop("TD_BUILDER_LIVE_LOCAL_ONLY", None)  # the lock tests switch it on themselves
 	# -S: no site-packages, like TouchDesigner's Python (which has no MCP SDK). The
 	# SDK case is covered by a pip-style `mcp` package in the user-modules test.
 	proc = subprocess.run(
@@ -260,6 +261,189 @@ def test_public_info_route_gives_the_open_project_only_with_the_token(tmp_path):
 	code, project, timeline = out["with_token"]
 	assert code == 200 and project["name"] == "show.3.toe" and project["saveNumber"] == 3
 	assert timeline == {"frame": 7, "rate": 60, "playing": True, "cookRate": 60}
+
+
+# --------------------------------------------------------------------------------
+# The local-only lock (TD_BUILDER_LIVE_LOCAL_ONLY), through the real controller.
+# The policy itself is unit-tested in test_live_local_only.py.
+# --------------------------------------------------------------------------------
+
+_LOCK_HELPERS = textwrap.dedent(
+	"""
+	import types
+	td = sys.modules["td"]
+	td.app = types.SimpleNamespace(version="099", build="2025.1", osName="W", osVersion="10")
+	td.project = types.SimpleNamespace(name="show.3.toe", folder="D:/work", cookRate=60)
+	td.root = types.SimpleNamespace(time=types.SimpleNamespace(frame=7, rate=60, play=True))
+	LOCK = "TD_BUILDER_LIVE_LOCAL_ONLY"
+	TOKEN = {"Authorization": "Bearer test-token"}
+	# What TouchDesigner 2025.33070 hands the callback: "ip:port".
+	LOCAL, NETWORK = "127.0.0.1:53548", "192.168.1.20:53549"
+
+	class Par:
+		def __init__(self, value=""):
+			self.val = value
+		def eval(self):
+			return self.val
+
+	class Dat:
+		# Stand-in for the Web Server DAT: its parameters and its storage.
+		def __init__(self, address=""):
+			self.par = types.SimpleNamespace(localaddress=Par(address), port=Par(9981))
+			self.storage = {}
+		def store(self, key, value):
+			self.storage[key] = value
+		def fetch(self, key, default=None, search=True, storeDefault=False):
+			return self.storage.get(key, default)
+		def unstore(self, *keys):
+			for key in keys:
+				self.storage.pop(key, None)
+
+	def call(c, client, headers=None, path="/api/td/server/td", dat=None):
+		req = {"method": "GET", "uri": path, "pars": {}, "data": ""}
+		if client is not None:
+			req["clientAddress"] = client
+		req.update(headers or {})
+		resp = c.onHTTPRequest(dat, req, {})
+		body = json.loads(resp.get("data") or "null") or {}
+		return [resp.get("statusCode"), body.get("error") or "", body.get("hint") or ""]
+	"""
+)
+
+
+def _run_lock(body: str, tmp_path: Path) -> dict:
+	return _run(_LOCK_HELPERS + textwrap.dedent(body), tmp_path)
+
+
+def test_without_the_lock_a_network_caller_is_treated_as_before(tmp_path):
+	"""Variable unset (the default): where the caller is makes no difference."""
+	out = _run_lock(
+		"""
+		c = boot_embedded()["controller"]
+		print(json.dumps({
+			"no_token": call(c, NETWORK, path="/api/td/nodes"),
+			"token": call(c, NETWORK, TOKEN),
+			"origin": call(c, NETWORK, {**TOKEN, "Origin": "http://evil.example"}),
+			"no_address": call(c, None, TOKEN),
+		}))
+		""",
+		tmp_path,
+	)
+	assert out["no_token"][0] == 401
+	assert [out[k][0] for k in ("token", "origin", "no_address")] == [200, 200, 200]
+
+
+def test_the_lock_refuses_a_network_caller_whatever_token_it_sends(tmp_path):
+	out = _run_lock(
+		"""
+		c = boot_embedded()["controller"]
+		os.environ[LOCK] = "1"
+		print(json.dumps({
+			"network_token": call(c, NETWORK, TOKEN),
+			"network_health": call(c, NETWORK),
+			"network_exec": call(c, NETWORK, TOKEN, path="/api/td/server/exec"),
+			"no_address": call(c, None, TOKEN),
+			"local_origin": call(c, LOCAL, {**TOKEN, "Origin": "http://evil.example"}),
+			"local_other_host": call(c, LOCAL, {**TOKEN, "Host": "evil.example:9981"}),
+			"local_token": call(c, LOCAL, {**TOKEN, "Host": "127.0.0.1:9981"}),
+			"local_no_token": call(c, LOCAL, path="/api/td/nodes"),
+		}))
+		""",
+		tmp_path,
+	)
+	refused = ("network_token", "network_health", "network_exec", "no_address",
+	           "local_origin", "local_other_host")
+	for leg in refused:
+		status, error, hint = out[leg]
+		assert status == 403, (leg, out[leg])
+		assert "TD_BUILDER_LIVE_LOCAL_ONLY" in error, leg
+		assert "127.0.0.1" in hint and "SSH tunnel" in hint, leg
+	assert "192.168.1.20:53549" in out["network_token"][1]
+	assert out["local_token"][0] == 200
+	assert out["local_no_token"][0] == 401  # on this machine the token is still needed
+
+
+def test_the_lock_moves_the_listen_address_at_server_start_and_on_the_first_request(tmp_path):
+	"""A new callbacks DAT calls the controller's onServerStart. A component that
+	still has the old callbacks DAT, running new code from disk, is covered by the
+	first request it serves."""
+	out = _run_lock(
+		"""
+		c = boot_embedded()["controller"]
+		os.environ[LOCK] = "1"
+		old, new = Dat(), Dat()
+		first = call(c, LOCAL, TOKEN, dat=old)
+		after_first = old.par.localaddress.val
+		old.par.localaddress.val = ""
+		call(c, LOCAL, TOKEN, dat=old)                 # only the first request sets it
+		said_locked = c.onServerStart(new)
+		locked = [new.par.localaddress.val, dict(new.storage)]
+		del os.environ[LOCK]
+		said_open = c.onServerStart(new)
+		print(json.dumps({
+			"first": first, "after_first": after_first, "after_second": old.par.localaddress.val,
+			"said_locked": said_locked, "locked": locked,
+			"said_open": said_open, "opened": [new.par.localaddress.val, dict(new.storage)],
+		}))
+		""",
+		tmp_path,
+	)
+	assert out["first"][0] == 200
+	assert out["after_first"] == "127.0.0.1" and out["after_second"] == ""
+	assert out["locked"][0] == "127.0.0.1" and len(out["locked"][1]) == 1
+	assert out["said_locked"].startswith("local only") and "127.0.0.1" in out["said_locked"]
+	assert out["opened"] == ["", {}]
+	assert "open to the network" in out["said_open"]
+
+
+def test_without_the_lock_the_listen_address_is_never_written(tmp_path):
+	out = _run_lock(
+		"""
+		c = boot_embedded()["controller"]
+		typed, blank = Dat("127.0.0.1"), Dat("")
+		call(c, NETWORK, TOKEN, dat=blank)
+		said_blank = c.onServerStart(blank)
+		said_typed = c.onServerStart(typed)
+		print(json.dumps({
+			"blank": [blank.par.localaddress.val, dict(blank.storage)],
+			"typed": [typed.par.localaddress.val, dict(typed.storage)],
+			"said_blank": said_blank, "said_typed": said_typed,
+		}))
+		""",
+		tmp_path,
+	)
+	assert out["blank"] == ["", {}] and out["typed"] == ["127.0.0.1", {}]
+	assert "open to the network" in out["said_blank"]
+	assert "127.0.0.1 only" in out["said_typed"]
+
+
+def test_callbacks_dat_asks_its_controller_who_can_reach_the_server(tmp_path):
+	"""onServerStart prints what its controller says about the lock. The 503
+	stand-in of a failed boot has no such method, and the server still starts."""
+	out = _run_lock(
+		f"""
+		import contextlib, io
+		class _Op:
+			module = im
+		def start(result, dat):
+			im._boot_result = result
+			ns = {{"op": lambda name: _Op if name == "import_modules" else None}}
+			exec(open({str(WEBSERVER / "webserver_callbacks.py")!r}, encoding="utf-8").read(), ns)
+			seen = io.StringIO()
+			with contextlib.redirect_stdout(seen):
+				ns["onServerStart"](dat)
+			return seen.getvalue().strip()
+		os.environ[LOCK] = "1"
+		dat = Dat()
+		good = start(boot_embedded(), dat)
+		failed = start(im.boot([], None, None, None, "no embedded copy inside this .tox"), Dat())
+		print(json.dumps({{"good": good, "address": dat.par.localaddress.val, "failed": failed}}))
+		""",
+		tmp_path,
+	)
+	assert out["good"].startswith("[MCP] HTTP server started on port 9981: local only")
+	assert out["address"] == "127.0.0.1"
+	assert out["failed"] == "[MCP] HTTP server started on port 9981"
 
 
 def test_disk_modules_win_over_the_embedded_copy(tmp_path):

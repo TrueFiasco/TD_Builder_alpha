@@ -18,7 +18,19 @@ _controller = _boot["controller"]
 
 
 def onServerStart(webServerDAT):
-	print(f"[MCP] HTTP server started on port {webServerDAT.par.port.eval()}")
+	# The controller makes the listen address follow the local-only lock
+	# (TD_BUILDER_LIVE_LOCAL_ONLY) and says who can reach the server. Setting the
+	# address restarts the server, so this runs a second time with nothing left to
+	# change. The 503 stand-in of a failed boot has no such method.
+	said = ""
+	hook = getattr(_controller, "onServerStart", None)
+	if hook is not None:
+		try:
+			said = hook(webServerDAT) or ""
+		except Exception as e:  # noqa: BLE001 — the server must still start
+			said = f"the local-only check failed: {e}"
+	port = webServerDAT.par.port.eval()
+	print(f"[MCP] HTTP server started on port {port}" + (f": {said}" if said else ""))
 	return
 
 

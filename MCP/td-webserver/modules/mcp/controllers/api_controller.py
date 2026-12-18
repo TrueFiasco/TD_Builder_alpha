@@ -17,7 +17,7 @@ from mcp.controllers.tier_policy import (
 	read_only_denial,
 	read_only_enabled,
 )
-from utils import auth
+from utils import auth, net_policy
 from utils.error_handling import ErrorCategory
 from utils.logging import log_message
 from utils.serialization import safe_serialize
@@ -234,6 +234,11 @@ class APIControllerOpenAPI(IController):
 		except Exception as e:  # noqa: BLE001 — never let auth init block boot
 			log_message(f"Token init at boot failed: {e}", LogLevel.ERROR)
 
+		# Local-only lock (utils/net_policy.py): has the Web Server DAT's listen
+		# address been checked against it yet? Set by onServerStart, or by the
+		# first request when the callbacks DAT is too old to call onServerStart.
+		self._bind_checked = False
+
 		self.router = OpenAPIRouter()
 		self.register_handlers()
 
@@ -292,6 +297,33 @@ class APIControllerOpenAPI(IController):
 		# browser-enforced, and requests still carry the Bearer token.
 		response["headers"]["Content-Type"] = "application/json"
 
+		# Local-only lock (opt-in: TD_BUILDER_LIVE_LOCAL_ONLY, utils/net_policy.py).
+		# With the variable unset nothing here refuses anything. With it set, a
+		# caller that is not on this machine is refused BEFORE the token check and
+		# before the health route: 403, whatever token it sends.
+		if not self._bind_checked:
+			self._follow_lock(webServerDAT, announce=True)
+		if net_policy.local_only_enabled():
+			denial = self._local_only_denial(request)
+			if denial is not None:
+				client = request.get("clientAddress", "?") if isinstance(request, dict) else "?"
+				log_message(
+					f"403 local-only lock refused a request from {client}",
+					LogLevel.WARNING,
+				)
+				response["statusCode"] = 403
+				response["statusReason"] = "Forbidden"
+				response["data"] = json.dumps(
+					{
+						"success": False,
+						"data": None,
+						"error": denial,
+						"hint": net_policy.DENIAL_HINT,
+						"errorCategory": str(ErrorCategory.PERMISSION),
+					}
+				)
+				return response
+
 		try:
 			method, path, query_params, body = self._normalize_request(request)
 		except Exception as e:
@@ -313,10 +345,13 @@ class APIControllerOpenAPI(IController):
 				response["data"] = "{}"
 				return response
 
-			# Shared-secret auth — fail closed BEFORE routing (covers the LAN
-			# vector). Inside this try, so any extract/compare exception is
-			# caught below and becomes a 500 (still denied). Exactly one route
-			# (PUBLIC_ROUTES) is reachable tokenless for a graceful "is TD up".
+			# Shared-secret auth — fail closed BEFORE routing. This is the control
+			# that is always on: unless the local-only lock above is set, the port
+			# is open to the network and the token is all that stands between a
+			# LAN peer and the exec route. Inside this try, so any extract/compare
+			# exception is caught below and becomes a 500 (still denied). Exactly
+			# one route (PUBLIC_ROUTES) is reachable tokenless for a graceful "is
+			# TD up".
 			try:
 				authorized = auth.token_matches(auth.token_from_request(request))
 			except Exception:  # noqa: BLE001 - fail closed; the public route still answers
@@ -433,6 +468,43 @@ class APIControllerOpenAPI(IController):
 			LogLevel.DEBUG,
 		)
 		return response
+
+	def onServerStart(self, webServerDAT: Any) -> str:
+		"""Called by the callbacks DAT each time the Web Server DAT starts. Makes its
+		listen address follow the local-only lock and returns what the textport
+		should say about who can reach the server. Never raises."""
+		return self._follow_lock(webServerDAT)
+
+	def _follow_lock(self, webServerDAT: Any, announce: bool = False) -> str:
+		"""Set (or give back) the Web Server DAT's listen address; see
+		``net_policy.apply_bind``. ``announce`` logs the outcome when something
+		changed or the lock could not move the socket: the first-request path has no
+		callbacks DAT printing it."""
+		self._bind_checked = True
+		status = net_policy.apply_bind(webServerDAT)
+		said = net_policy.describe(status)
+		if announce and (
+			status.get("changed") or (status.get("lock") and status.get("listen") != "loopback")
+		):
+			log_message(f"Web Server DAT: {said}", LogLevel.WARNING)
+		return said
+
+	@staticmethod
+	def _local_only_denial(request: Any) -> Optional[str]:
+		"""Why the local-only lock refuses this request, or None. Only called with
+		the lock on, so anything that goes wrong here refuses (fails closed)."""
+		try:
+			client = request.get("clientAddress") if isinstance(request, dict) else None
+			return net_policy.caller_denial(
+				client,
+				origin=auth.header_value(request, "Origin"),
+				host=auth.header_value(request, "Host"),
+			)
+		except Exception as e:  # noqa: BLE001 - the lock is on: refuse
+			return (
+				f"Forbidden: the local-only check failed ({e.__class__.__name__}), so "
+				f"the request is refused."
+			)
 
 	@staticmethod
 	def _withhold_project(result) -> None:

@@ -56,8 +56,12 @@ toecollapse project.toe.toc          # TD's CLI — final .toe.dir -> .toe
 ## 3. Inspect it live (optional — needs TouchDesigner)
 
 1. Launch TouchDesigner, import
-   `MCP\td-webserver\mcp_webserver_base.tox` (WebServer DAT →
-   `http://127.0.0.1:9981`).
+   `MCP\td-webserver\mcp_webserver_base.tox`. Its WebServer DAT listens on
+   port 9981 on every network interface by default, guarded by a token; the
+   live server calls it at `http://127.0.0.1:9981`. For a demo on a shared
+   network, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own
+   environment before starting it, so only this machine can reach the port
+   (see `MCP/COMM_LAYER.md`, "Local-only lock").
 2. Now the live tools activate. Ask the model to:
    - `get_td_nodes` — list nodes in the live project.
    - `create_td_node` / `update_td_node_parameters` — edit the live network.

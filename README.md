@@ -61,6 +61,12 @@ python scripts\check_deps.py        # expect all green
 > search answers "still loading" and says when to retry. The very first run also downloads the small
 > embedding model once.
 
+> **Live tools** need TouchDesigner open with `MCP/td-webserver/mcp_webserver_base.tox` in the
+> project. Its port, 9981, is open to the network by default; every request except the health check
+> needs the token the component writes to `~/.td_builder/api_token`, which the live server reads by
+> itself. To let only this machine in, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own
+> environment and restart TouchDesigner: see [MCP/COMM_LAYER.md](MCP/COMM_LAYER.md), "Local-only lock".
+
 ## Modes
 
 There is **one mode: key-free**. KB semantic search uses a local embedding model

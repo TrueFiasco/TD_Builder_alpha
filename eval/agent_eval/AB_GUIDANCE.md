@@ -171,9 +171,10 @@ The ledger of past runs: `baseline.json` (n=5 per scenario, guided arm, CLI
 baseline scenarios sum to $4.98 per pass. The 17 Dec round (CLI 2.1.283, auto-
 memory on) ran 17 scenarios once for $6.50; its trials fit the plan's pricing
 exactly with cache writes at $6/M tokens, cache reads $0.30/M and output $15/M
-(s08: 23,825 written, 156,433 read, 4,349 out = $0.2552, as reported). No run
-of any other arm exists yet, so the other arms are priced from the content
-they add, at those rates, at about 4 bytes per token:
+(s08: 23,825 written, 156,433 read, 4,349 out = $0.2552, as reported). Of
+the other arms only the smoke trial below exists, so they are priced from the
+content they add, at those rates, at about 4 bytes per token (the smoke trial
+landed inside its estimate):
 
 | Added to the context | Size | Per trial |
 |---|---|---|
@@ -227,3 +228,20 @@ Check in `runs/smoke-skill-1/s01_chop_chain/`: `meta.json` lists the skill and
 the `skills_home` cwd; `score.json` `advisory.guidance` shows `skills_offered`
 with `td-builder-howto` and no maintainer skills, and, if the model loaded it,
 `from_trial_skills: true`.
+
+**Result, 2026-12-18** (claude-sonnet-4-6, CLI 2.1.283, one trial; a first
+data point, not a measurement): PASS, $0.45, 15 turns, 91 s.
+
+- The model loaded `td-builder-howto` as its very first action (turn 1), from
+  the trial's own folder (`from_trial_skills: true`), before ToolSearch or any
+  KB lookup.
+- It fetched one expert, `network_builder/build`, and read part 1 of 3 only,
+  though the answer tells it to read every part.
+- Six KB lookups, then `td_validate`, then `td_build_project` (turn 9);
+  KB-first ratio 0.75.
+- Isolation held: the init event shows no auto-memory, only Claude Code's own
+  plugins, and Read, Skill and ToolSearch as the only built-ins.
+- Cost: 48,283 tokens written to the cache ($0.29), 288,971 read ($0.09),
+  4,743 out ($0.07). The writes are about twice a guided trial's, the skill
+  (about 40K characters) and the expert part being in the context; s01's
+  guided median is $0.29, so this arm added about $0.15 here.

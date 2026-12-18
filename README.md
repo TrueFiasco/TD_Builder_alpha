@@ -91,6 +91,9 @@ The KB and builder are gated by a published eval harness ([eval/](eval/)) — ev
   the aggregate score from 0.86 → 0.93 over dense-only.
 - **Name integrity**: zero retokenized operator names in returned chunks (was 294 pre-redesign).
 
+What has and has not been tested — operating systems, TouchDesigner builds, clients and kinds of
+project — is listed in [docs/WHAT_IS_TESTED.md](docs/WHAT_IS_TESTED.md).
+
 ## Run the gate
 
 ```powershell

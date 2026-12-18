@@ -509,11 +509,7 @@ design_patterns:
           - name: "sphere1"
             type: "sphereSOP"
             flags: {display: on, render: on}
-    connections:
-      - from: "instance_source (SOP or CHOP)"
-        to: "geo1"
-        type: "reference"
-        param: "instanceop"
+    connections: []  # instanceop below holds the reference; a "reference" connection is refused
     parameters:
       - operator: "geometryCOMP"
         param: "instancing"
@@ -858,11 +854,7 @@ design_patterns:
           - name: "sphere1"
             type: "sphereSOP"
             flags: {display: on, render: on}
-    connections:
-      - from: "chop_source"
-        to: "geo1"
-        type: "reference"
-        param: "instanceop"
+    connections: []  # instanceop below holds the reference; a "reference" connection is refused
     parameters:
       - operator: "geometryCOMP"
         param: "instancing"
@@ -902,20 +894,17 @@ design_patterns:
         type: "lightCOMP"
       - name: "render1"
         type: "renderTOP"
-    connections:
-      - from: "geo1"
-        to: "render1"
-        type: "reference"
-        param: "geometry"
-      - from: "camera1"
-        to: "render1"
-        type: "reference"
-        param: "camera"
-      - from: "light1"
-        to: "render1"
-        type: "reference"
-        param: "lights"
+    connections: []  # the render TOP names its inputs in parameters; "reference" connections are refused
     parameters:
+      - operator: "renderTOP"
+        param: "geometry"
+        value: "geo1"
+      - operator: "renderTOP"
+        param: "camera"
+        value: "camera1"
+      - operator: "renderTOP"
+        param: "lights"
+        value: "light1"
       - operator: "renderTOP"
         param: "resolutionw"
         value: "1920"

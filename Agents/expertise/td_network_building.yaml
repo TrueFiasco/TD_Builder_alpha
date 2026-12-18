@@ -40,7 +40,7 @@ build_rules:
   confidence: 1.0
   source: Claude Desktop testing 2025-12-20
   validated: true
-  critical_note: Wire connections alone do NOT configure conversion operators
+  critical_note: In TouchDesigner a wire alone does NOT configure a conversion operator (it has no input). The builder sets the source parameter below from the first wire when the design leaves it unset
   conversion_operator_params:
     soptoChop:
       td_type: "CHOP:sopto"

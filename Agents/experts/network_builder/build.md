@@ -25,7 +25,7 @@ When receiving a design_spec from a td_designer step:
 1) Source-of-truth only: operator/parameter existence from the MCP tools (get_operator_info / get_parameter_detail / hybrid_search); usage evidence from find_operator_examples / find_operator_combination / find_similar_networks.
 2) No hallucinations: every operator/param/connection must trace to plan or evidence.
 3) Docked DATs are automatic: when `get_operator_info` lists a `docked_dats` block, the builder auto-creates + docks + file-backs + wires those helper DATs (GLSL `*_pixel`/`*_compute`/`*_info`, `*_callbacks` scripts, table DATs, …). Do NOT add them as separate operators or set their link params (`pixeldat`/`callbacks`/`dat`/…) — supply only the content (shader → `shader`, callbacks → `callbacks`/`script`). Hand-adding them creates duplicates.
-4) Validate before build: run the `td_validate` MCP tool (5 blocking + 2 advisory stages) on builder JSON before any build attempt.
+4) Validate before build: run the `td_validate` MCP tool (6 blocking + 1 advisory stages) on builder JSON before any build attempt.
 5) Artifact by intent: a whole **project** → `mode="toe"` (a real `.toe`); a reusable **component** → `mode="tox"` (a `.tox`). Fall back to Text DAT, then instructions, only if a build actually errors — graceful degradation, not a default.
 6) **MANDATORY TOOL CALL**: every build MUST go through the `td_build_project` MCP tool (a TD Builder non-negotiable; canonical: docs/NON_NEGOTIABLES.md). No exceptions.
 

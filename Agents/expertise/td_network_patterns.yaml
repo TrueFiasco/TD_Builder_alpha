@@ -55,9 +55,9 @@ workflows:
     - operator: analyze
       param: function
       typical_values:
-      - Peak
-      - RMS
-      notes: Peak for transients, RMS for energy
+      - highestpeakvalue
+      - rmspower
+      notes: highestpeakvalue for transients, rmspower for energy (menu tokens, not labels)
     - operator: beat
       param: threshold
       typical_range:
@@ -257,9 +257,13 @@ workflows:
       _confidence: 0.9
   glsl_templates:
     glsl_top_basic:
-      code: "#version 450 core\nuniform sampler2D sTD2DInputs[1];\nin vec2 vUV;\n\
-        out vec4 fragColor;\nvoid main() {\n    vec4 c = texture(sTD2DInputs[0], vUV);\n\
-        \    fragColor = c;\n}"
+      code: |
+        // TD provides: #version, in vec2 vUV, uniform sampler2D sTD2DInputs[] - do not declare them
+        out vec4 fragColor;
+        void main() {
+            vec4 c = texture(sTD2DInputs[0], vUV);
+            fragColor = c;
+        }
       type: fragment_shader
       target: GLSL TOP
       inputs:
@@ -273,47 +277,65 @@ workflows:
     _updated_by: glsl_validator
     _confidence: 0.95
     glsl_mat_vertex:
-      code: "#version 450 core\nlayout(location = 0) in vec3 P;\nlayout(location =\
-        \ 4) in vec2 uv[1];\nuniform mat4 TDWorld;\nuniform mat4 TDWorldCam;\nuniform\
-        \ mat4 TDProjection;\nout vec2 vUV;\nvoid main() {\n    vUV = uv[0];\n   \
-        \ gl_Position = TDProjection * TDWorldCam * TDWorld * vec4(P, 1.0);\n}"
+      code: |
+        // TD provides: #version, TDPos(), TDTexCoord(), TDDeform(), TDWorldToProj()
+        out vec2 vTexCoord;
+        void main() {
+            vTexCoord = TDTexCoord(0u).st;
+            gl_Position = TDWorldToProj(TDDeform(TDPos()));
+        }
       type: vertex_shader
       target: GLSL MAT
       inputs:
-      - P
-      - uv
+      - TDPos()
+      - TDTexCoord(0u)
       outputs:
       - gl_Position
-      - vUV
+      - vTexCoord
       builtins_used:
-      - TDWorld
-      - TDWorldCam
-      - TDProjection
+      - TDPos
+      - TDTexCoord
+      - TDDeform
+      - TDWorldToProj
       _last_updated: '2025-12-16T02:41:03.265580'
       _updated_by: glsl_validator
       _confidence: 0.95
     glsl_mat_pixel:
-      code: "#version 450 core\nin vec2 vUV;\nuniform sampler2D sTD2DInputs[1];\n\
-        out vec4 fragColor;\nvoid main() {\n    vec4 c = texture(sTD2DInputs[0], vUV);\n\
-        \    fragColor = c;\n}"
+      code: |
+        // Samplers page: sampler0name = 'sColorMap', sampler0top = the TOP (no sTD2DInputs in a MAT)
+        uniform sampler2D sColorMap;
+        in vec2 vTexCoord;
+        out vec4 fragColor;
+        void main() {
+            fragColor = texture(sColorMap, vTexCoord);
+        }
       type: pixel_shader
       target: GLSL MAT
       inputs:
-      - vUV
-      - sTD2DInputs
+      - vTexCoord
+      - sColorMap
       outputs:
       - fragColor
       _last_updated: '2025-12-16T02:41:03.265580'
       _updated_by: glsl_validator
       _confidence: 0.95
     glsl_blur:
-      code: "#version 450 core\nuniform sampler2D sTD2DInputs[1];\nuniform vec2 uResolution;\n\
-        uniform float uBlurSize;\nin vec2 vUV;\nout vec4 fragColor;\nvoid main() {\n\
-        \    vec4 sum = vec4(0.0);\n    vec2 texelSize = 1.0 / uResolution;\n    for(int\
-        \ x = -2; x <= 2; x++) {\n        for(int y = -2; y <= 2; y++) {\n       \
-        \     vec2 offset = vec2(float(x), float(y)) * texelSize * uBlurSize;\n  \
-        \          sum += texture(sTD2DInputs[0], vUV + offset);\n        }\n    }\n\
-        \    fragColor = sum / 25.0;\n}"
+      code: |
+        // TD provides: #version, in vec2 vUV, uniform sampler2D sTD2DInputs[] - do not declare them
+        uniform vec2 uResolution;
+        uniform float uBlurSize;
+        out vec4 fragColor;
+        void main() {
+            vec4 sum = vec4(0.0);
+            vec2 texelSize = 1.0 / uResolution;
+            for(int x = -2; x <= 2; x++) {
+                for(int y = -2; y <= 2; y++) {
+                    vec2 offset = vec2(float(x), float(y)) * texelSize * uBlurSize;
+                    sum += texture(sTD2DInputs[0], vUV + offset);
+                }
+            }
+            fragColor = sum / 25.0;
+        }
       type: fragment_shader
       target: GLSL TOP
       effect: box_blur
@@ -325,14 +347,28 @@ workflows:
       _updated_by: glsl_validator
       _confidence: 0.9
     glsl_noise:
-      code: "#version 450 core\nin vec2 vUV;\nout vec4 fragColor;\nuniform float uTime;\n\
-        uniform float uScale;\n\nfloat hash(vec2 p) {\n    return fract(sin(dot(p,\
-        \ vec2(127.1, 311.7))) * 43758.5453);\n}\n\nfloat noise(vec2 p) {\n    vec2\
-        \ i = floor(p);\n    vec2 f = fract(p);\n    f = f * f * (3.0 - 2.0 * f);\n\
-        \    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),\n           \
-        \    mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);\n\
-        }\n\nvoid main() {\n    float n = noise(vUV * uScale + uTime);\n    fragColor\
-        \ = vec4(vec3(n), 1.0);\n}"
+      code: |
+        // TD provides: #version, in vec2 vUV - do not declare them
+        out vec4 fragColor;
+        uniform float uTime;
+        uniform float uScale;
+
+        float hash(vec2 p) {
+            return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+        }
+
+        float noise(vec2 p) {
+            vec2 i = floor(p);
+            vec2 f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+                       mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+        }
+
+        void main() {
+            float n = noise(vUV * uScale + uTime);
+            fragColor = vec4(vec3(n), 1.0);
+        }
       type: fragment_shader
       target: GLSL TOP
       effect: value_noise
@@ -344,11 +380,16 @@ workflows:
       _updated_by: glsl_validator
       _confidence: 0.9
     glsl_feedback:
-      code: "#version 450 core\nuniform sampler2D sTD2DInputs[2]; // 0: live input,\
-        \ 1: feedback\nuniform float uDecay;\nin vec2 vUV;\nout vec4 fragColor;\n\
-        void main() {\n    vec4 live = texture(sTD2DInputs[0], vUV);\n    vec4 feedback\
-        \ = texture(sTD2DInputs[1], vUV) * uDecay;\n    fragColor = max(live, feedback);\n\
-        }"
+      code: |
+        // TD provides: #version, in vec2 vUV, uniform sampler2D sTD2DInputs[] - do not declare them
+        // sTD2DInputs[0]: live input, sTD2DInputs[1]: feedback
+        uniform float uDecay;
+        out vec4 fragColor;
+        void main() {
+            vec4 live = texture(sTD2DInputs[0], vUV);
+            vec4 feedback = texture(sTD2DInputs[1], vUV) * uDecay;
+            fragColor = max(live, feedback);
+        }
       type: fragment_shader
       target: GLSL TOP
       effect: feedback_decay
@@ -468,11 +509,7 @@ design_patterns:
           - name: "sphere1"
             type: "sphereSOP"
             flags: {display: on, render: on}
-    connections:
-      - from: "instance_source (SOP or CHOP)"
-        to: "geo1"
-        type: "reference"
-        param: "instanceop"
+    connections: []  # instanceop below holds the reference; a "reference" connection is refused
     parameters:
       - operator: "geometryCOMP"
         param: "instancing"
@@ -491,8 +528,8 @@ design_patterns:
         cause: "Used wire instead of reference for instanceop"
         fix: "instanceop is a path reference, not a wire input"
 
-  # BUG-006 FIX: Analyze CHOP function parameter integer mappings
-  # BUG-013 FIX: Added format field to specify integer requirement
+  # Analyze CHOP function: a menu, so give the token string, never its index
+  # (tokens from get_parameter_detail('Analyze CHOP', 'function')).
   analyze_chop:
     description: "Analyze CHOP performs various analysis functions on input channels"
     complexity: "easy"
@@ -501,29 +538,26 @@ design_patterns:
     canonical_type: "CHOP:analyze"
     function_parameter:
       description: "Analysis function to perform"
-      format: integer  # BUG-013: Specifies this menu requires INTEGER values
-      CRITICAL_NOTE: "Use INTEGER values, not strings! function=2 not function='min'"
+      format: string  # a menu token
       values:
-        0: {name: "average", description: "Average value of all samples"}
-        1: {name: "maximum", description: "Maximum value"}
-        2: {name: "minimum", description: "Minimum value"}
-        3: {name: "maximumindex", description: "Index of maximum value"}
-        4: {name: "minimumindex", description: "Index of minimum value"}
-        5: {name: "sum", description: "Sum of all samples"}
-        6: {name: "rms", description: "Root Mean Square (audio energy)"}
-        7: {name: "absmax", description: "Maximum of absolute values"}
-        8: {name: "absmin", description: "Minimum of absolute values"}
-        9: {name: "length", description: "Number of samples"}
-        10: {name: "median", description: "Median value"}
-        11: {name: "standarddev", description: "Standard deviation"}
+        average: "Average value of all samples (the default)"
+        maximum: "Maximum value"
+        minimum: "Minimum value"
+        maximumindex: "Index of maximum value"
+        minimumindex: "Index of minimum value"
+        sum: "Sum of all samples"
+        rmspower: "RMS power (audio energy)"
+        highestpeakvalue: "Value of the highest peak"
+        totalpeaks: "Number of peaks"
+      more: "firstpeakvalue/index, lastpeakvalue/index, highestpeakindex, lowestpeakvalue/index, duplicates"
       common_uses:
-        audio_level: 6  # rms
-        peak_detection: 1  # maximum
-        normalization: [1, 2]  # max/min for range
+        audio_level: "rmspower"
+        peak_detection: "maximum"
+        normalization: ["maximum", "minimum"]
     common_errors:
       - error: "All analyze CHOPs output same value"
-        cause: "Used string 'min'/'max' which defaults to 0 (average)"
-        fix: "Use integers: function=1 for max, function=2 for min"
+        cause: "'min'/'max' are not tokens of this menu, so each stayed on the default, average"
+        fix: "Use the tokens: function='maximum', function='minimum'"
 
   # BUG-013: Noise CHOP type parameter
   noise_chop:
@@ -820,11 +854,7 @@ design_patterns:
           - name: "sphere1"
             type: "sphereSOP"
             flags: {display: on, render: on}
-    connections:
-      - from: "chop_source"
-        to: "geo1"
-        type: "reference"
-        param: "instanceop"
+    connections: []  # instanceop below holds the reference; a "reference" connection is refused
     parameters:
       - operator: "geometryCOMP"
         param: "instancing"
@@ -864,20 +894,17 @@ design_patterns:
         type: "lightCOMP"
       - name: "render1"
         type: "renderTOP"
-    connections:
-      - from: "geo1"
-        to: "render1"
-        type: "reference"
-        param: "geometry"
-      - from: "camera1"
-        to: "render1"
-        type: "reference"
-        param: "camera"
-      - from: "light1"
-        to: "render1"
-        type: "reference"
-        param: "lights"
+    connections: []  # the render TOP names its inputs in parameters; "reference" connections are refused
     parameters:
+      - operator: "renderTOP"
+        param: "geometry"
+        value: "geo1"
+      - operator: "renderTOP"
+        param: "camera"
+        value: "camera1"
+      - operator: "renderTOP"
+        param: "lights"
+        value: "light1"
       - operator: "renderTOP"
         param: "resolutionw"
         value: "1920"
@@ -1240,8 +1267,8 @@ design_patterns:
     notes: "For full shader work, load get_expert_prompt('td_glsl_expert') and follow it"
     common_errors:
       - error: "Compile error"
-        cause: "Missing #version or syntax error"
-        fix: "Use #version 450 core, check GLSL syntax"
+        cause: "A #version line written in the source (TD adds its own), a redeclared TD built-in (vUV, sTD2DInputs), or a syntax error"
+        fix: "Remove any #version line and built-in declarations, then read the error in the operator's info DAT"
       - error: "Black output"
         cause: "fragColor not assigned"
         fix: "Ensure all code paths write to fragColor"

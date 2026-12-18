@@ -13,6 +13,15 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Changed
+- **Guidance corrected from checks on a running TouchDesigner 2025.33070.** The Python
+  expertise set the Extension Object to `op.MyClass`, which raises AttributeError and
+  shows only in the component's `scriptErrors()`; it now gives
+  `op('./MyClass').module.MyClass(me)`. Node spacing was 150/150 in the skill and
+  150/100 in the designer prompt: both now say 150/150, give the measured node size
+  (130 by 90), and say to leave room for docked helper DATs, which sit 120 below
+  their op. The skill says where a GLSL compile failure shows (a warning on a GLSL
+  TOP, an error without the reason on a GLSL MAT or POP) and that the Feedback POP
+  `play` toggle is set, not pulsed.
 - **Menus TouchDesigner fills from the machine keep no values in the KB data.** The
   corrections for 2025.33070 were measured on one machine and recorded its network
   addresses (the Local Address menu of five operators) and its installed fonts (Text POP

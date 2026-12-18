@@ -13,6 +13,13 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Changed
+- **Two KB notes about fixed builder faults are gone.** The Select CHOP `channames`
+  note said a space-separated name list keeps only its first channel in an offline
+  build, and the Table DAT `cellexpr` note said expressions with parentheses may not be
+  written correctly. Both came from the time the builder wrote values with spaces
+  unquoted; every value and expression is now quoted, which
+  `tests/engine/test_builder_parm_quoting.py` checks against TouchDesigner's own save.
+  The notes leave the KB's parameter descriptions at the next KB build.
 - **Menus TouchDesigner fills from the machine keep no values in the KB data.** The
   corrections for 2025.33070 were measured on one machine and recorded its network
   addresses (the Local Address menu of five operators) and its installed fonts (Text POP

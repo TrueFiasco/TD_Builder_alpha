@@ -337,14 +337,6 @@ PARAM_RULES: dict[tuple[str, str, str], str] = {
         "it must be selected here; otherwise the shader fails to compile with "
         "\"'P' : undeclared identifier\".",
     # --- migrated from Agents/expertise (2026-07-02 review; sources noted) ---
-    ("CHOP", "Select CHOP", "channames"):
-        "Space-separated name lists can fail in offline .tox builds (only the first "
-        "channel selected) — prefer wildcard patterns ('t*') over 'tx ty'; never "
-        "comma-separate.",  # PROB-002, validated
-    ("DAT", "Table DAT", "cellexpr"):
-        "Python expressions with parentheses may not serialize correctly into "
-        ".toe/.tox — prefer simple literals in cell expressions, or verify the "
-        "built file.",  # PROB-012, validated workaround
     ("COMP", "Geometry COMP", "instanceactive"):
         "Per-instance active SELECTOR (StrMenu naming an attribute), NOT an on/off "
         "switch — a boolean here makes TD hunt for an attribute literally named "

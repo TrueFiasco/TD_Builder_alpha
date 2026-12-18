@@ -13,6 +13,17 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Changed
+- **Menus TouchDesigner fills from the machine keep no values in the KB data.** The
+  corrections for 2025.33070 were measured on one machine and recorded its network
+  addresses (the Local Address menu of five operators) and its installed fonts (Text POP
+  Font) in a tracked file. Those lists describe that machine and are wrong on any other.
+  `kb_build/machine_menus.py` now drops them in the generator and in every KB build, by
+  the parameter's name (address, font, device, serial port, sensor, camera, sender) or by
+  the shape of a value (an address, a drive path, a URL, a COM port, a GUID, a device id),
+  and marks the parameter `machine_menu: true`. `get_parameter_detail` and the
+  `query_graph params` short form say the values come from the machine and how to read them
+  live. A test fails if any tracked data file lists such values again. The fetched KB
+  (`kb-v0.2.2`) still carries them until the next rebuild.
 - **The documents no longer say the live bridge cannot be kept to this machine.**
   Three places said the Web Server DAT binds every interface and cannot be
   restricted. Measured on TouchDesigner 2025.33070: left blank, its Local Address

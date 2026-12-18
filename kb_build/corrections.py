@@ -13,6 +13,10 @@ apply() is idempotent, never removes a name the measurement lists as real, and
 raises when the data names an operator or parameter that is neither in the
 registry nor already corrected: a correction that no longer fits its input is a
 finding, never something to skip.
+
+Last, apply() drops the values of every menu TouchDesigner fills from the
+machine (network addresses, fonts, devices; kb_build/machine_menus.py) across
+the whole registry, whichever source listed them, and marks the parameter.
 """
 from __future__ import annotations
 
@@ -21,6 +25,8 @@ import json
 import re
 from pathlib import Path
 from typing import Callable, Optional
+
+import machine_menus
 
 DATA_DIR = Path(__file__).resolve().parent / "corrections_data"
 
@@ -209,7 +215,7 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
                              "unreal", "renamed_in_build", "buttons", "renames", "added",
                              "groups", "group_members", "group_members_refreshed", "stale_members",
                              "types", "limits", "former_names", "menu_blocks", "new_operators",
-                             "descriptions")}
+                             "descriptions", "machine_menus")}
     by_key = {(o.get("family"), o.get("name")): o for o in operators}
 
     def find(fam: str, name: str, why: str) -> dict:
@@ -415,6 +421,10 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
         by_key[(fam, name)] = rec
         counts["new_operators"] += 1
 
+    # Menus filled from the machine keep no values, whichever source listed them.
+    for o in operators:
+        counts["machine_menus"] += machine_menus.strip_all(o.get("parameters") or [])
+
     # A pointer must point somewhere real.
     for name, lc in data.get("lifecycle", {}).items():
         succ = lc.get("successor")
@@ -443,4 +453,5 @@ def summary_line(counts: dict[str, int]) -> str:
         f"  edit 11 types filled: {c['types']}, exact duplicates dropped: {c['duplicates']}",
         f"  edit 13 hard limits: {c['limits']}",
         f"  edit 14 menu blocks dropped: {c['menu_blocks']}",
+        f"  menus TouchDesigner fills from the machine, values dropped: {c['machine_menus']}",
     ])

@@ -1172,6 +1172,16 @@ def _build_menu_options(param: Dict[str, Any]) -> List[Dict[str, str]]:
     ]
 
 
+# A menu TouchDesigner fills from the machine it runs on keeps no values in the KB
+# (kb_build/machine_menus.py): the list of the machine that was measured is wrong
+# on every other one.
+_MACHINE_MENU_NOTE = (
+    "TouchDesigner fills this menu from the machine it runs on (its network "
+    "addresses, installed fonts or attached devices), so the knowledge base keeps "
+    "no list. Any value that machine offers is valid; the live server can read "
+    "them: op('<path>').par.{code}.menuNames.")
+
+
 _COMPOUND_LEAF_LETTER_SUFFIXES = ("x", "y", "z", "w", "r", "g", "b", "a")
 
 
@@ -1465,6 +1475,9 @@ def _find_param_code(wiki_params, code: str):
                 # Set these, not the group's own name.
                 **({"members": p["tuple_components"]} if _is_group(p) else {}),
                 **({"former_names": p["former_names"]} if p.get("former_names") else {}),
+                **({"machine_menu": True,
+                    "options_note": _MACHINE_MENU_NOTE.format(code=found_code)}
+                   if p.get("machine_menu") else {}),
             }
         return {"code": found_code, "value": str(p)}
 
@@ -3464,14 +3477,20 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                             entry = {k: p[k] for k in ("type", "default") if k in p}
                             if p.get("menuNames"):
                                 entry["menu"] = p["menuNames"]
+                            elif p.get("machine_menu"):
+                                entry["machine_menu"] = True
                             short[code] = entry
+                        note = ("Short form: each parameter's type, default and menu "
+                                "tokens. get_parameter_detail(operator_name, "
+                                "parameter_name) gives one parameter's description; "
+                                "compact=false gives every full record (large).")
+                        if any(e.get("machine_menu") for e in short.values()):
+                            note += (" machine_menu: TouchDesigner fills that menu from the "
+                                     "machine it runs on, so the knowledge base keeps no list.")
                         return [TextContent(type="text", text=json.dumps({
                             "operator": operator,
                             "parameters": short,
-                            "_note": ("Short form: each parameter's type, default and menu "
-                                      "tokens. get_parameter_detail(operator_name, "
-                                      "parameter_name) gives one parameter's description; "
-                                      "compact=false gives every full record (large)."),
+                            "_note": note,
                         }, default=str))]
                 else:
                     result = knowledge_graph.get_related_operators(operator)

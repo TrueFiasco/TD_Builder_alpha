@@ -32,6 +32,7 @@ py -3.11 eval/run_eval.py --backend enhanced --repeats 5 \
 | `build_kb.py` | — | orchestrator → `vector_db/`, `operators.json`, gpickle, `manifest.json`, `sources.lock.json` |
 | `corrections.py` | — | applies `corrections_data/kb_<build>.json` to the registry in `Identity.__init__` |
 | `gen_corrections.py` | — | regenerates that file from the approved edit list and the measurement (`--check`) |
+| `machine_menus.py` | — | drops the values of menus TouchDesigner fills from the machine (addresses, fonts, devices) and marks them `machine_menu`; used by both of the above |
 | `td_stubs.py` / `opsnippets.py` | — | read Python facts and OPSnippets examples from the installed TouchDesigner |
 | `ingest_palette.py` | 6.4 | `block_overview` / `block_usecase` / `block_io` |
 | `ingest_operators.py` | 6.1 / 6.2 | `operator_overview` / `parameter_group` |

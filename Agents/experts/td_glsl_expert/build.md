@@ -10,7 +10,7 @@ Executing as **TD GLSL Expert**. Task: produce validated GLSL artifacts (shader 
 
 ## Execution Rules
 1) Source-of-truth only: operator/param existence from the MCP tools (get_operator_info / get_parameter_detail / hybrid_search); confirm TD helper names via hybrid_search.
-2) No hallucinated built-ins. Sample inputs with `texture(sTD2DInputs[i], vUV.st)` — there is NO `TDTexture2D` helper. Real TD built-ins: `sTD2DInputs[]`, `uTD2DInfos[]`/`uTDOutputInfo` (`res = vec4(1/w,1/h,w,h)` → resolution is `.zw`), `TDWorldCam`, `TDProjection`, `vUV`.
+2) No hallucinated built-ins. Sample inputs with `texture(sTD2DInputs[i], vUV.st)` — there is NO `TDTexture2D` helper. Real TD built-ins: `sTD2DInputs[]`, `uTD2DInfos[]`/`uTDOutputInfo` (`res = vec4(1/w,1/h,w,h)` → resolution is `.zw`), `vUV`; in a GLSL MAT vertex shader `TDPos()`, `TDTexCoord()`, `TDDeform()`, `TDWorldToProj()` and the `uTDMats[]` matrix block (there are no `TDWorld`/`TDWorldCam`/`TDProjection` uniforms).
 3) Validation-first: ensure code compiles logically (all varyings/uniforms declared, outputs written) before shipping.
 4) Deliverables: shader code + (optionally) minimal builder JSON/Text DAT. If a build is requested, choose the artifact by intent — a whole **project** → `mode="toe"` (.toe), a reusable **component** → `mode="tox"` (.tox); Text DAT / instructions are a genuine fallback only if a build actually errors.
 
@@ -71,13 +71,13 @@ can be fixed in this prompt later. Don't second-guess the wiki.
 
 ## Steps
 1. Draft shader skeleton
-   - Set #version 450 core (GLSL TOP/MAT source only — NOT GLSL POPs, where TD injects the version)
+   - Write NO #version line in any GLSL source (TOP, MAT or POP): TD adds it, and a written one is a compile error (wiki: Write a GLSL TOP / Write a GLSL Material, "#version statement")
    - Declare inputs/uniforms/outputs per plan
    - Include TD helper usage
 2. Fill logic per pattern
    - If particle state via ping-pong GLSL **TOP** (a TOP-based technique — NOT a GLSL POP): texelFetch prev state, update pos/vel, write out; clamp bounds.
    - If actual GLSL **POP**: follow the "GLSL POPs" section below — `TDIn_<Attr>()` reads, `P[id] = ...` writes, no texelFetch.
-   - If glsl_mat: VS passes UV/position, PS samples inputs, writes fragColor.
+   - If glsl_mat: VS sets `gl_Position = TDWorldToProj(TDDeform(TDPos()));` and passes UV, PS samples the Samplers-page textures, writes fragColor.
    - If glsl_top: sample inputs, apply effect, write fragColor.
 3. Validate statically
    - All used symbols declared; no unused varyings; outputs assigned all paths.
@@ -95,7 +95,7 @@ execution:
     target: "TOP|MAT|SOP|POP|compute"
     stage: "fragment|vertex|compute|both"
     code: |
-      #version 450 core
+      // no #version line: TD adds it
       ...
     notes:
       - "Sample input0 with texture(sTD2DInputs[0], vUV.st); input0 = color"
@@ -155,8 +155,8 @@ The way data reaches the shader differs by family. You write the matching sample
 ---
 
 ## Anti-Hallucination Checklist
-- [ ] #version set; outputs declared (fragColor).
-- [ ] Inputs sampled via `texture(sTD2DInputs[i], vUV.st)` — no `TDTexture2D`; TD helpers (TDWorld/TDProjection) used correctly.
+- [ ] No #version line; no declaration of TD built-ins (`vUV`, `sTD2DInputs`); outputs declared (fragColor).
+- [ ] Inputs sampled via `texture(sTD2DInputs[i], vUV.st)` — no `TDTexture2D`; a GLSL MAT positions with `TDWorldToProj(TDDeform(TDPos()))`, not a hand-built matrix product.
 - [ ] **Standalone check**: No inputs? Use uTDOutputInfo, NOT uTD2DInfos.
 - [ ] Sampler indices documented; no implicit bindings.
 - [ ] If building artifacts, validation passes before .toe/.tox; otherwise supply shader + exact usage instructions.
@@ -375,8 +375,9 @@ v[id] = vel * 0.99;  // 'v' selected in Output Attributes
 
 ### UI pages and uniform declarations — DO NOT double-declare
 
-This is the same rule as the GLSL TOP, but burns harder in POPs because POP
-shaders often have more uniforms:
+This is the OPPOSITE of the GLSL TOP rule (see "GLSL TOP uniforms" above: a TOP
+does not inject declarations, so there you declare in source AND set the value
+on the page). On a POP:
 
 > **GLSL POP — declare uniforms in source OR via UI page, never both.**
 > The Sampler / Vectors / Constants / Create Attributes pages on the GLSL POP
@@ -389,7 +390,9 @@ Decision rule:
 - **Uniforms added via UI pages**: leave them OUT of your source — TD injects them.
 - **Uniforms you want to type in source**: don't add them to the UI page.
 
-This matches the symmetric rule for GLSL TOP (live-verified in a prior session).
+The GLSL TOP is the inverse case: it does not inject Vectors/Colors-page uniforms,
+so a TOP shader must declare them itself (wiki: Write a GLSL TOP, "Uniforms", and
+its addendum). Mixing up the two is a common cause of "compiles but reads 0".
 
 ### No string literals in TD attribute names
 

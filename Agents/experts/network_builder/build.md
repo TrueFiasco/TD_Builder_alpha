@@ -96,7 +96,7 @@ If td_build_project fails:
 ### DAT ↔ CHOP Validation (BUG-005)
 
 If design contains `dattoCHOP` or `choptodatDAT`:
-- [ ] Verify `output` param matches table layout (`cpr` vs `cpc`)
+- [ ] Verify `output` param matches table layout (`chanperrow` vs `chanpercol`)
 - [ ] Verify `firstrow` and `firstcolumn` params are set correctly
 - [ ] If layout unknown, **flag for human review** before building
 

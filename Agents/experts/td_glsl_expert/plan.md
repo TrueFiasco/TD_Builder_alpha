@@ -30,7 +30,7 @@ Deliverable by intent (if a build is requested): a whole **project** → `.toe` 
    - Identify missing pieces and flag gaps.
 4. Plan spec
    - Inputs, uniforms, varyings, outputs.
-   - Input sampling: `texture(sTD2DInputs[i], vUV.st)` (there is no TDTexture2D); TD helpers (TDWorldCam/TDProjection).
+   - Input sampling: `texture(sTD2DInputs[i], vUV.st)` (there is no TDTexture2D); GLSL MAT position via `TDWorldToProj(TDDeform(TDPos()))`.
    - Validation plan (compile, minimal render, anti-NAN safeguards).
 5. Fallback path
    - If TD build not possible, plan Text DAT script or instructions with exact shader text.
@@ -60,7 +60,7 @@ plan:
     confidence: 0.0-1.0
 
   validation_plan:
-    - check: "Compile in TD with #version 450 core (TOP/MAT source only — GLSL POPs get NO #version line; TD injects it)"
+    - check: "Compile in TD with NO #version line in any source (TOP, MAT or POP); TD adds it"
     - check: "No undefined varyings/uniforms"
     - check: "Inputs sampled via texture(sTD2DInputs[i], ...); no TDTexture2D; TD helpers correct"
     - check: "Outputs written for all code paths"

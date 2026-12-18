@@ -16,40 +16,26 @@ parameters:
       function:
         type: "menu"
         description: "What statistical measure to extract from the signal"
+        # Keys are the menu tokens (get_parameter_detail('Analyze CHOP', 'function')), not labels.
+        # Analyze CHOP has no threshold parameter.
         observed_values:
-          Peak:
+          highestpeakvalue:
             count: 8
             contexts: ["beat detection", "transient detection"]
-          RMS:
+          rmspower:
             count: 5
             contexts: ["audio energy", "power measurement"]
-          Average:
+          average:
             count: 12
             contexts: ["signal smoothing", "general monitoring"]
-          Maximum:
+          maximum:
             count: 3
             contexts: ["peak tracking", "range finding"]
-          Minimum:
+          minimum:
             count: 2
             contexts: ["floor detection", "range finding"]
         default: "average"
-        default_override_reason: "Default 'Average' often not suitable for beat detection - use 'Peak' instead"
-        source: "TEMPLATE_B_Operator.md"
-
-      threshold:
-        type: "float"
-        description: "Minimum level to register (0-1)"
-        observed_range: [0.0, 1.0]
-        common_values:
-          0.3:
-            count: 3
-            context: "Sensitive detection - catches subtle signals"
-          0.5:
-            count: 6
-            context: "Balanced threshold - default"
-          0.7:
-            count: 2
-            context: "Strong signals only - reduces noise"
+        default_override_reason: "Default 'average' often not suitable for beat detection - use 'highestpeakvalue' instead"
         source: "TEMPLATE_B_Operator.md"
 
       timeslice:
@@ -111,7 +97,7 @@ parameters:
         type: "menu"
         description: "Noise algorithm"
         observed_values: {}
-        default: "Sparse"
+        default: "simplex3d"
 
       resolution:
         type: "menu/int"
@@ -134,11 +120,11 @@ parameters:
         typical_use: "Fade feedback over time"
 
     composite:
-      operation:
+      operand:
         type: "menu"
-        description: "Blend mode"
+        description: "Blend mode (label 'Operation'; the parameter is operand)"
         observed_values: {}
-        common_modes: ["Add", "Over", "Multiply", "Screen"]
+        common_modes: ["add", "over", "multiply", "screen"]
 
   SOP:
     grid:
@@ -184,7 +170,7 @@ parameter_sets:
     operators: ["analyze"]
     parameters:
       - param: "function"
-        value: "Peak"
+        value: "highestpeakvalue"
       - param: "timeslice"
         value: "On"
     reason: "Audio-rate analysis requires timeslice"

@@ -159,8 +159,8 @@ When your design includes ANY of: `dattoCHOP`, `choptodatDAT`, or DAT→CHOP dat
 
 1. **MUST consult** the Cross-Family Data Conversion section below
 2. **Determine table layout** before building:
-   - `cpr` (channels per row) = channel names in first COLUMN
-   - `cpc` (channels per column) = channel names in first ROW
+   - `output: "chanperrow"` (channel per row) = channel names in first COLUMN
+   - `output: "chanpercol"` (channel per column) = channel names in first ROW
 3. **Match DAT layout to datto output mode** - mismatches cause empty CHOP output
 
 ### GLSL Shaders (BUG-010, BUG-014, BUG-015)

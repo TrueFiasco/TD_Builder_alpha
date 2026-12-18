@@ -1464,6 +1464,8 @@ async def exec_node_method(arguments: dict) -> Sequence[TextContent]:
                 note = _restore_point_note(payload)
                 if note:
                     payload = {k: v for k, v in payload.items() if k != "restorePoint"}
+                # `undo` is said in words only when the edit is not an undo step.
+                payload = {k: v for k, v in payload.items() if k != "undo"}
                 text = json.dumps(payload, indent=2)
                 text += note
                 text += _undo_note(data["data"])

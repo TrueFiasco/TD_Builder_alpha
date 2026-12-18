@@ -611,7 +611,7 @@ def test_client_says_an_older_component_makes_edits_not_undoable(monkeypatch, to
 @pytest.mark.parametrize("tool,arguments,data", _TOOLS, ids=[t[0] for t in _TOOLS])
 def test_client_adds_nothing_when_the_edit_is_a_step(monkeypatch, tool, arguments, data):
     text = _run(monkeypatch, tool, arguments, {**data, "undo": dict(_STEP)})
-    assert "undo" not in text.lower() or tool == "exec_node_method"
+    assert "undo" not in text.lower()
     assert "Not undoable" not in text and "Not an undo step" not in text
 
 

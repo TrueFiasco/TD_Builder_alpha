@@ -589,3 +589,43 @@ def test_stand_in_no_experts_arm(stand_in, tmp_path):
     assert meta["experts"] is False and meta["guided"] is False
     assert sweep["arm"] == {"config": "bare", "experts": False}
     assert R._arm_label(sweep["arm"]) == "none-experts"
+
+
+# ---------------------------------------------------------------------------
+# Claude Code's own folder (the saved-tool-result defect, found in the first
+# A/B round, 2026-12-18)
+# ---------------------------------------------------------------------------
+# When a tool answer is too big, Claude Code saves it under
+# <config dir>/projects/<project>/<session>/tool-results/ and tells the model
+# to Read it. Claude Code lets a session read its OWN saved results without a
+# permission rule (CLI 2.1.283, reproduced free with the real CLI, the real
+# td-builder server and the stand-in API: a 2-line Read returned content and
+# the scorer booked the trial ERROR). In the skill arm Read exists, so the
+# model could read what every other arm only sees as a 2 KB preview. The arm
+# denies Read on the whole config folder; with the rule the same read was
+# refused and the trial scored PASS.
+def _skill_cmd(**kw):
+    return R.model_cli_command("claude", "m", Path("C:/t/c.json"), _scenario(**kw), False,
+                               False, skills=True, run_dir=Path("C:/t/work"))
+
+
+def test_skill_arm_denies_read_of_claude_codes_own_folder(monkeypatch):
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    assert "Read(~/.claude/**)" in _flag(_skill_cmd(), "--disallowedTools").split(",")
+    # also when a scenario opts in its own Read of the run dir
+    opted = _skill_cmd(builtin_tools=["Read", "Write", "Edit"])
+    assert "Read(~/.claude/**)" in _flag(opted, "--disallowedTools").split(",")
+
+
+def test_a_moved_config_folder_is_denied_where_it_is(monkeypatch, tmp_path):
+    moved = tmp_path / "claude-config"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(moved))
+    denied = _flag(_skill_cmd(), "--disallowedTools").split(",")
+    assert f"Read({R.rule_path(moved)}/**)" in denied
+    assert "Read(~/.claude/**)" not in denied
+
+
+@pytest.mark.parametrize("guided", [True, False])
+def test_todays_arms_get_no_config_folder_rule(guided):
+    cmd = R.model_cli_command("claude", "m", Path("C:/t/c.json"), _scenario(), False, guided)
+    assert not any(".claude" in d for d in _flag(cmd, "--disallowedTools").split(","))

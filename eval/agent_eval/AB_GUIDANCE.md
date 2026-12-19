@@ -119,7 +119,15 @@ arm.
 - **The skill arm's files.** The CLI's working folder is the trial's
   `skills_home/`, which holds only `.claude/skills/`. Read works there and is
   refused anywhere else (the scored `work/` folder, the KB, the repository);
-  writing into the skills is refused. The scored `work/` folder is where it is
+  writing into the skills is refused. One exception needed a rule: when a
+  tool answer is too big, Claude Code saves it under its own folder
+  (`~/.claude/projects/<project>/<session>/tool-results/`) and lets the session
+  Read it with no permission rule, so a skill-arm model could read in full
+  what every other arm only sees as a 2 KB preview (one s04 trial of the first
+  round tried; it failed only on size). The arm therefore denies Read on
+  Claude Code's whole folder (`~/.claude`, or `CLAUDE_CONFIG_DIR`); reproduced
+  and checked free with the real CLI, the real td-builder server and the
+  stand-in. The scored `work/` folder is where it is
   in every arm, so scoring is unchanged. Before running, the arm checks every
   folder above the trial for `CLAUDE.md`, `AGENTS.md`, `.claude/CLAUDE.md`,
   `.claude/rules`, `.claude/skills`, `.claude/commands` and

@@ -533,6 +533,19 @@ def rule_path(path: Path) -> str:
     return out
 
 
+def claude_config_read_deny() -> str:
+    """The skill arm's Read deny rule for Claude Code's own folder
+    (CLAUDE_CONFIG_DIR, else ~/.claude). Claude Code saves a too-big tool
+    answer under <that folder>/projects/<project>/<session>/tool-results/ and
+    lets the session Read it without any permission rule (CLI 2.1.283,
+    reproduced 2026-12-18: a 2-line Read of the saved get_operator_info answer
+    came back and the trial booked ERROR). Without the rule a skill-arm model
+    could read in full what every other arm sees only as a 2 KB preview. The
+    folder also holds the maintainer's settings, skills and memory."""
+    moved = os.environ.get("CLAUDE_CONFIG_DIR")
+    return f"Read({rule_path(Path(moved))}/**)" if moved else "Read(~/.claude/**)"
+
+
 def kb_deny_roots() -> list[Path]:
     """KB directories an opted-in Read must never reach: this checkout's and,
     from a worktree, the main tree's."""
@@ -612,6 +625,7 @@ def model_cli_command(exe: str, model_id: str, cfg_path: Path, scenario: dict,
         denied = [d for d in denied if d not in SKILL_ARM_BUILTINS]
         if "Read" not in opted:
             denied = denied + [f"Read({rule_path(r)}/**)" for r in kb_deny_roots()]
+        denied = denied + [claude_config_read_deny()]
     cmd = [exe, "-p", "--model", model_id,
            "--output-format", "stream-json", "--verbose",
            "--mcp-config", str(cfg_path), "--strict-mcp-config",

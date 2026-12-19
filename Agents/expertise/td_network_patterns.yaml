@@ -408,12 +408,12 @@ workflows:
 anti_patterns:
 - pattern: Direct TOP to CHOP connection
   problem: Type mismatch - different data types
-  solution: Insert toptoChop operator between them
+  solution: Insert toptoCHOP operator between them
   learned_from: Type system rules
   first_discovered: null
 - pattern: Direct CHOP to SOP connection
   problem: Type mismatch
-  solution: Use choptoSop or reference CHOP in SOP parameters
+  solution: Use choptoSOP or reference CHOP in SOP parameters
   learned_from: Type system rules
   first_discovered: null
 - pattern: Feedback without fade

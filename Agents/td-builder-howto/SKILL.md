@@ -10,7 +10,7 @@ You are working against a live TouchDesigner instance via the `td-builder-live` 
 ## The non-negotiables
 
 The always-on ≤2KB summary of these rules is the canonical single source at
-[`docs/NON_NEGOTIABLES.md`](../../docs/NON_NEGOTIABLES.md) (also delivered as the
+`docs/NON_NEGOTIABLES.md` in the TD Builder repo (also delivered as the
 MCP server `instructions=` and by `get_server_info`). This section is the **deep
 layer** for most of them — worked detail for the exec-scope, GLSL, save, place,
 and relative-path rules (the menu-token and build-pipeline rules live in the
@@ -82,34 +82,11 @@ recompiles on its next cook, and no mutation receipt exists for a file edit. Cal
 GLSL op fed by a DAT synced to that file, force-cooks them (so the recompile actually
 happens), and reports each one's status in one call.
 
-The manual recipe below is still valid (and is what the tools do under the hood).
-After ANY edit to a GLSL TOP or GLSL POP, read its info DAT and scan for **both errors and warnings in the same pass**:
+**Without the tool** (it does the same): after ANY edit to a GLSL TOP or GLSL POP, read its Info DAT (`op('<node>_info').text`) for errors and warnings in the same pass, and read `op('<node>').warnings()` separately. The script is in [reference.md](reference.md#checking-a-glsl-compile-by-hand). The Info DAT is the source of truth for compile status.
 
-```python
-info = op('<shader_node>_info').text
-errors   = [ln for ln in info.splitlines() if 'ERROR:' in ln or 'Compile Failed' in ln]
-warnings = [ln for ln in info.splitlines() if 'WARNING:' in ln]
-print(f'errors: {len(errors)}  warnings: {len(warnings)}')
-for ln in errors:   print('  E ' + ln)
-for ln in warnings: print('  W ' + ln)
-```
-
-- `ERROR:` / `Compile Failed` — fatal. The shader is not running. Fix before doing anything else.
-- `WARNING:` — informational, NOT fatal, but **read them** — they often surface real problems (uniform unassigned, deprecated feature, type-narrowing) that look fine until they bite later. Surface warnings to the user even when there are no errors.
-
-The info DAT is the source of truth for shader compile status. Always check it after a shader edit.
-
-**The info DAT is necessary but not sufficient.** Also read `op('<node>').warnings()` separately:
-
-```python
-node_warnings = op('<shader_node>').warnings()
-if node_warnings:
-    print('node.warnings():', node_warnings)
-```
-
-The info DAT carries GLSL compile output; `op.warnings()` carries TD's runtime parameter/binding warnings on the op itself. The two surfaces report different problem classes. The killer pattern: **"Compiled Successfully" in the info DAT + non-empty `op.warnings()` is a silent failure.** Typical cause: a uniform assigned on the wrong UI page (e.g. Constants instead of Vectors on a GLSL TOP), an unbound sampler, a deprecated feature still allowed but flagged. The shader runs; the uniform you assigned silently reads as 0 (GLSL TOP; on a GLSL MAT its value is undefined, seen on 2025.33550 only).
-
-Surface `op.warnings()` content to the user whenever it's populated — even on a "clean" compile.
+- `ERROR:` / `Compile Failed`: fatal, the shader is not running. Fix it before anything else.
+- `WARNING:`: not fatal, but read them (an unassigned uniform, a deprecated feature, type narrowing) and surface them to the user even when there are no errors.
+- **"Compiled Successfully" in the Info DAT + non-empty `op.warnings()` is a silent failure.** The Info DAT carries the compile output; `op.warnings()` the op's parameter and binding warnings. Typical cause: a uniform assigned on the wrong UI page (Constants instead of Vectors on a GLSL TOP), an unbound sampler. The shader runs; the uniform you assigned silently reads as 0 (GLSL TOP; on a GLSL MAT its value is undefined, seen on 2025.33550 only). Surface `op.warnings()` to the user whenever it is populated, even on a clean compile.
 
 ### 3. Saving: save often, never through a dialog
 
@@ -158,7 +135,7 @@ script_sop = g.create(td.scriptSOP, 'build')
 script_sop.nodeX, script_sop.nodeY = 0, 0
 
 out_sop = g.create(td.outSOP, 'out1')
-out_sop.nodeX, out_sop.nodeY = 200, 0
+out_sop.nodeX, out_sop.nodeY = 150, 0
 out_sop.inputConnectors[0].connect(script_sop)
 
 callback_dat = g.create(td.textDAT, 'build_callbacks')
@@ -282,27 +259,7 @@ When a job fits more than one row:
 
 Both report warnings, GLSL compile failures and failed Python callbacks that `errors()` misses. The whole-project list leaves out TouchDesigner's own interface (`/ui`, `/sys`) and says how many it left out, but it still holds problems that were there before: read it before and after a rename or delete, and compare. (`get_error_summary` gives the same totals as counts only.) If the piece is not in TouchDesigner yet, say that this check is still to do.
 
-**A rename or delete needs the search too.** "No references found" is true only if you looked at every `.expr` and `.bindExpr` (whatever the mode), exports, and the text of DATs (a Parameter Execute DAT callback reads a parameter by name). Renaming an op or channel from a script does not update what refers to it, and a broken reference is reported only once the node holding it cooks, or the script holding it runs. A node nobody is viewing can stay silent. Look for the old name before the change, and fix what you find:
-
-```python
-import re
-old = re.compile(r'(?<!\w)' + re.escape('old_name') + r'(?!\w)')
-hits = []
-for o in op('/project1').findChildren():      # a very large project: one branch per call
-    for p in o.pars():
-        texts = [p.expr, p.bindExpr, p.val]
-        if p.mode == ParMode.EXPORT and p.exportOP:
-            texts.append(f'{p.exportOP.path} {p.exportSource!r}')  # !r: the channel's name, not its value
-        for s in texts:
-            if isinstance(s, str) and old.search(s):
-                hits.append(f'{o.path}.{p.name}: {s[:120]}')
-                break
-    if o.family == 'DAT' and old.search(o.text):
-        hits.append(f'{o.path} (text)')
-result = hits[:200]
-```
-
-It cannot find a name that a script or a wildcard pattern builds.
+**A rename or delete needs the search too.** "No references found" is true only if you looked at every `.expr` and `.bindExpr` (whatever the mode), exports, and the text of DATs (a Parameter Execute DAT callback reads a parameter by name). Renaming an op or channel from a script does not update what refers to it, and a broken reference is reported only once the node holding it cooks, or the script holding it runs. A node nobody is viewing can stay silent. Look for the old name before the change, with the search script in [reference.md](reference.md#searching-for-an-old-name), and fix what you find. It cannot find a name that a script or a wildcard pattern builds.
 
 **Leave no build scripts in the user's project.** Send a script straight to TouchDesigner; the session transcript keeps it. A long script you rerun again and again may sit in the session's temporary folder: write it so a second run changes nothing it already made, and run it with `exec(open(path, encoding='utf-8').read())` (without the encoding Windows garbles non-ASCII text). Save one in the project only when the user asks.
 
@@ -347,6 +304,19 @@ A lot of useful work does not need TD running. Use these whenever you can — th
 The repo's CLI entry points are in `MCP/engine/cli/` (also exposed as the launchers in `Tools/offline Builder tools/`) and the round-trip pipeline is `td_fixture_pipeline.py`. The operator ground-truth JSON at `KB/operators.json` (669 entries = 650 of TouchDesigner 2025.33550's 655 creatable operators + 19 retired names, each marked with its `lifecycle`; the 5 operators 2025.33550 added arrive with the next KB rebuild) is the canonical reference if you need to read params directly (paths.py exposes it as `KB_OPERATORS`).
 
 **Looking at what is there** usually needs no live session: reach for the offline tools first. For building, choose by the job (*How to build* above).
+
+## Expert prompts
+
+`get_expert_prompt(expert_name=...)` returns an expert's prompt with its expertise files (`phase` `build` by default, or `plan`, `self_improve`). Fetch it before the job:
+
+| Expert | Purpose | Fetch it |
+|---|---|---|
+| `td_designer` | Brief → network design: ops, parameters, wires | Before designing a network to build |
+| `network_builder` | Design → validated `.toe`/`.tox` | Before building a design of more than a few ops |
+| `td_glsl_expert` | GLSL shaders (TOP, POP, MAT) and their uniforms | Before writing or fixing a shader |
+| `td_python_expert` | Expressions, callbacks, extensions, DAT scripts | Before an extension, callback or long script |
+| `ui_expert` | Control panels and widgets | Before building a panel |
+| `critic` | Scores a design, lists fixes | Before calling a large design done |
 
 ## KB-first is mandatory, not a recommendation
 

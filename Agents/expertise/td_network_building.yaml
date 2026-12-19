@@ -29,10 +29,10 @@ build_rules:
   source: TD type system
   validated: true
   conversions:
-    TOP_to_CHOP: toptoChop
-    CHOP_to_TOP: choptotop
-    CHOP_to_SOP: choptoSop
-    SOP_to_CHOP: soptoChop
+    TOP_to_CHOP: toptoCHOP
+    CHOP_to_TOP: choptoTOP
+    CHOP_to_SOP: choptoSOP
+    SOP_to_CHOP: soptoCHOP
     TOP_to_SOP: Not direct - use texture in material
     SOP_to_TOP: Render
 
@@ -42,7 +42,7 @@ build_rules:
   validated: true
   critical_note: In TouchDesigner a wire alone does NOT configure a conversion operator (it has no input). The builder sets the source parameter below from the first wire when the design leaves it unset
   conversion_operator_params:
-    soptoChop:
+    soptoCHOP:
       td_type: "CHOP:sopto"
       required_param: "sop"
       description: "Converts SOP geometry data to CHOP channels"
@@ -113,33 +113,33 @@ build_rules:
           note: "Only includes N because normals were explicitly needed for 3D geometry effects"
 
       note: "ALWAYS set attribscope to P unless user explicitly requests normals/UVs/other attributes"
-    choptotop:
+    choptoTOP:
       td_type: "TOP:chopto"
       required_param: "chop"
       description: "Path to CHOP operator to convert"
       optional_params: ["dataformat", "rchan", "gchan", "bchan"]
       example: '"chop": "null1", "dataformat": "rgb"'
-    dattochop:
+    dattoCHOP:
       td_type: "CHOP:datto"
       required_param: "dat"
       description: "Path to DAT operator to convert"
       example: '"dat": "table1"'
-    toptochop:
+    toptoCHOP:
       td_type: "CHOP:topto"
       required_param: "top"
       description: "Path to TOP operator to convert"
       example: '"top": "moviefilein1"'
-    choptosop:
+    choptoSOP:
       td_type: "SOP:chopto"
       required_param: "chop"
       description: "Path to CHOP operator to convert"
       example: '"chop": "noise1"'
-    choptodat:
+    choptoDAT:
       td_type: "DAT:chopto"
       required_param: "chop"
       description: "Path to CHOP operator to convert"
       example: '"chop": "null1"'
-    soptodat:
+    soptoDAT:
       td_type: "DAT:sopto"
       required_param: "sop"
       description: "Path to SOP operator to convert"
@@ -176,10 +176,10 @@ connection_rules:
     DAT_to_DAT: true
     MAT_to_COMP: true
   requires_conversion:
-    TOP_to_CHOP: toptoChop
-    CHOP_to_TOP: choptotop
-    CHOP_to_SOP: choptoSop
-    SOP_to_CHOP: soptoChop
+    TOP_to_CHOP: toptoCHOP
+    CHOP_to_TOP: choptoTOP
+    CHOP_to_SOP: choptoSOP
+    SOP_to_CHOP: soptoCHOP
   invalid_connections:
     MAT_to_CHOP: Materials cannot connect to CHOPs
     DAT_to_TOP: Use parameter references instead

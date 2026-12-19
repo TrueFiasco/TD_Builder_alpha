@@ -26,9 +26,10 @@
   },
 
   "links": {
-    "_comment": "Links are read from every Markdown file in a skill folder (fenced code and inline code are skipped; URLs and in-page anchors are skipped). must_stay_inside_skill: a link may not leave the skill folder, because an installed copy of a skill is only that folder (the Agent Skills specification asks for paths relative to the skill root). must_resolve: a link inside the folder must find its file.",
+    "_comment": "Links are read from every Markdown file in a skill folder (fenced code and inline code are skipped; URLs and in-page anchors are skipped). must_stay_inside_skill: a link may not leave the skill folder, because an installed copy of a skill is only that folder (the Agent Skills specification asks for paths relative to the skill root). must_resolve: a link inside the folder must find its file. every_markdown_file_reached: every Markdown file in the folder must be reached by links from SKILL.md, directly or through another reached file: a client loads SKILL.md and reaches the other files only by following its links, so a file nothing links to is never read (added 2026-12-19 with ticket 20, when worked detail first moved out of the td-builder-howto SKILL.md).",
     "must_stay_inside_skill": true,
-    "must_resolve": true
+    "must_resolve": true,
+    "every_markdown_file_reached": true
   },
 
   "size_budget": {
@@ -41,7 +42,7 @@
       "Agents/td-builder-howto": {
         "max_lines": 500,
         "max_chars": 42000,
-        "reason": "Set from its size, not as a target. On 2026-12-18 it is 40116 characters; open pull requests 104 (+647) and 106 (+416) bring it to 41179 once both merge, and 42000 leaves about 800 characters above that. It is already about twice the default. The guidance restructure (ticket 31) decides its real budget; lower this then."
+        "reason": "Set from its size, not as a target. On 2026-12-18 it is 40116 characters; open pull requests 104 (+647) and 106 (+416) bring it to 41179 once both merge, and 42000 leaves about 800 characters above that. It is already about twice the default. On 2026-12-19 ticket 20 moved two worked scripts (the manual GLSL compile check and the old-name search) into reference.md in the same folder, leaving it at 41266 with the experts table added. The guidance restructure (ticket 31) decides its real budget; lower this then."
       }
     }
   },
@@ -54,13 +55,6 @@
       "detail": "td-network-analysis",
       "reason": "The folder uses underscores and the skill's name uses hyphens. Fixing it means renaming the folder (the name is the valid form), and the skill is being rewritten as a short skill.",
       "removed_by": "ticket 22 (finish the network-analysis skill as a short skill), whose acceptance list includes 'its name matches its folder' and updating this list"
-    },
-    {
-      "rule": "link-inside-skill",
-      "skill": "Agents/td-builder-howto",
-      "detail": "../../docs/NON_NEGOTIABLES.md",
-      "reason": "The skill links the always-on rules by a path that works only inside the repo; in an installed copy the link points at nothing. The installed copy on the owner's machine already writes the path as plain text instead. The fix is that one line, but SKILL.md is changed by open pull requests 104 and 106, so it waits for them.",
-      "removed_by": "a one-line change to Agents/td-builder-howto/SKILL.md (the path as plain text, as in the installed copy) once pull requests 104 and 106 are merged; it also removes one of the two hand-sync differences ticket 23's installer would otherwise have to produce"
     }
   ]
 }

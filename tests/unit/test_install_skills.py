@@ -478,3 +478,26 @@ def test_the_repo_skills_install_with_no_link_left_pointing_out_of_their_folder(
                          commit, "2026-12-18")[0].decode("utf-8")
     assert "`docs/NON_NEGOTIABLES.md` in the TD Builder repo" in text
     assert text.replace("\r\n", "\n").split("\n")[5].startswith("<!-- Installed copy, written by")
+
+
+def test_the_howto_skill_installs_every_file_it_links_to(tmp_path):
+    """Worked detail moved out of SKILL.md into the skill folder (ticket 20)
+    must install with it, and SKILL.md's link to it must survive the install
+    unchanged, so the installed skill reaches it as the repo copy does."""
+    import re
+    skills, _ = I.discover_skills(REPO)
+    howto = next(s for s in skills if s.name == "td-builder-howto")
+    linked = set(re.findall(r"\]\(([a-z0-9_-]+\.md)(?:#[^)]*)?\)",
+                            (howto.src_dir / "SKILL.md").read_text(encoding="utf-8")))
+    assert linked, "SKILL.md links no file of its own folder"
+    assert linked <= set(howto.files), sorted(linked - set(howto.files))
+
+    target = tmp_path / "skills"
+    target.mkdir()
+    assert I.main(["install", "--target", str(target), "--skill", "td-builder-howto"]) == 0
+    installed = target / "td-builder-howto"
+    for rel in sorted(linked):
+        assert (installed / rel).is_file(), f"{rel} was not installed"
+    text = (installed / "SKILL.md").read_text(encoding="utf-8")
+    for rel in sorted(linked):
+        assert f"]({rel}" in text, f"the link to {rel} did not survive the install"

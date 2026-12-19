@@ -85,6 +85,11 @@ it at start; drag the new `.tox` in.
 A component older than 1.9.0 makes no undo steps (see "Undo" below): Ctrl+Z in
 TouchDesigner does not take back what the agent did, and the client says so after
 each edit.
+A component older than 1.10.0 lets a numbered save write one number above the one
+asked (see "Saving to the next numbered file"), adds a
+number to a `create_td_node` name that is taken instead of refusing, and lets the
+node tools delete or change the component itself; the client says so where it can
+tell (after a save, after a renamed create).
 
 ## Undo
 
@@ -113,6 +118,61 @@ requests open no step. The code is `modules/utils/undo.py`.
 Measured on TouchDesigner 2025.33070: creating 100 nodes in one step costs no
 measurable time over creating them with no step, and one Ctrl+Z removes all of
 them.
+
+## Saving to the next numbered file
+
+`save_td_project(mode="increment")` saves the open project to `<name>.<N>.toe`,
+N above every number on disk, and the project moves there. Two things
+TouchDesigner does on such a save (measured on 2025.33550 and 2025.33070):
+
+- **Increment Filename preference** (`ui.preferences['general.inc']`; 2 by
+  default here): at 1 or 2 `project.save(path)` writes the asked number plus one.
+  Since MCP API 1.10.0 the component sets it to 0 for the save and puts the value it read back
+  afterwards, also when the save fails; no dialog is involved. If it cannot be
+  put back, the answer says so and gives the value to set by hand.
+- **`<name>.toe`**: TouchDesigner rewrites it with every numbered save (creates
+  it if it was not there), whatever the preference, so it then holds the new
+  save. The component does not undo this (owner's decision); the answer says
+  "also rewritten" (or "created") by TouchDesigner.
+
+The file really written is still read back from the project, and the answer
+names it if it is not the one asked. A component older than 1.10.0 leaves the
+preference on, so the number can be one higher than asked; the client says so
+after each save.
+
+## Creating a node with a name that is taken
+
+Since MCP API 1.10.0 `create_td_node` with a `node_name` that a child of the
+parent already has (any type, a docked helper included) creates nothing: the
+answer names the node there, its type, path and docked helpers, and says to use
+it or choose another name. A retry after a timeout is therefore told that the
+first attempt made the node, instead of making a second one. Scripts are not
+affected: `create()` in a script still adds a number. A component older than
+1.10.0 adds the number (`noise1` -> `noise2`); the client says so.
+
+## The node tools leave this component alone
+
+Since MCP API 1.10.0 the node tools refuse to change the component serving the
+request (`td.parent()` in a request) or anything inside it: `delete_td_node` on
+it, inside it, or on a component that contains it; `update_td_node_parameters`
+on it or inside it; `create_td_node` inside it; `exec_node_method` `destroy` or
+`changeType` on those. Deleting or editing it cut the live connection, which
+looked like TouchDesigner hanging. The answer says why and that nothing changed;
+reading it still works. A script can still do it, and the skill says not to:
+change the component by hand. A component older than 1.10.0 does what it is
+told.
+
+## GLSL POP output attributes
+
+A GLSL POP whose `outputattrs` names an attribute its output does not have (not
+in the input, not created by the op) compiles with no error and no warning
+(measured on 2025.33550 with `P Cd` on a Grid POP). Since MCP API 1.10.0 the
+compile-status receipt after an edit of a GLSL POP lists such names
+(`missing_output_attributes`: the names, the attribute class, what the output
+has), and the client turns it into a note. Wildcard names count as missing when
+they match nothing. The check is in the live receipt only, not in `td_validate`
+(owner's answer). This receipt is imported at request time, so an older
+component beside a newer one gets it too (see below).
 
 ## Two components in one TouchDesigner
 

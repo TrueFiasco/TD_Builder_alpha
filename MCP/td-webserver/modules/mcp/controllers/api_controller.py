@@ -29,6 +29,10 @@ from utils.types import LogLevel, Result
 PUBLIC_ROUTES = {("GET", "/api/td/server/td")}
 
 
+# Keys of a failed result passed through to the client beside the error text.
+_ERROR_DETAIL_KEYS = ("existing", "protected")
+
+
 class ApiServiceProtocol(Protocol):
 	"""Protocol defining the API service interface"""
 
@@ -443,6 +447,9 @@ class APIControllerOpenAPI(IController):
 							if hasattr(error_category, "__str__")
 							else None
 						),
+						# What a refusal names, for the client (MCP API 1.10.0): the
+						# node a taken name belongs to, the protected component.
+						**{k: result[k] for k in _ERROR_DETAIL_KEYS if k in result},
 					}
 				)
 

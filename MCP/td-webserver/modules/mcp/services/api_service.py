@@ -114,6 +114,63 @@ def place(host, x, y):
 	return host
 
 
+def _bridge_component_path() -> Optional[str]:
+	"""Path of the webserver component serving this request (``td.parent()`` in a
+	request is the component holding the webserver DAT), or None if it cannot be
+	told. The root is never treated as the component."""
+	try:
+		host = td.parent()
+	except Exception:  # noqa: BLE001
+		return None
+	path = getattr(host, "path", None)
+	if not isinstance(path, str) or not path.startswith("/") or path == "/":
+		return None
+	return path.rstrip("/")
+
+
+# exec_node_method methods that delete or replace the operator they are called on.
+_BRIDGE_UNSAFE_METHODS = frozenset({"destroy", "changeType"})
+
+
+def _bridge_refusal(path, action: str, around: bool = False) -> Optional[Result]:
+	"""Ticket 11: the node tools never delete or change the webserver component they
+	talk through, nor anything inside it (``around``: nor a component containing it,
+	for a delete). Returns the refusal, or None when ``path`` is not protected."""
+	bridge = _bridge_component_path()
+	if bridge is None or not isinstance(path, str) or not path:
+		return None
+	target = path.rstrip("/") or "/"
+	if target == bridge:
+		where = f"{target} is the TD Builder webserver component this tool talks through"
+	elif target.startswith(bridge + "/"):
+		where = f"{target} is inside the TD Builder webserver component {bridge}, which this tool talks through"
+	elif around and (target == "/" or bridge.startswith(target + "/")):
+		where = f"{target} contains the TD Builder webserver component {bridge}, which this tool talks through"
+	else:
+		return None
+	return error_result(
+		f"Refused: {where}. The node tools do not change it: {action} it can break the "
+		"live connection, and that looks like TouchDesigner hanging. Nothing was "
+		"changed. Reading it still works. A "
+		"script (execute_python_script) could still do it; do not: ask the user to "
+		"change the component by hand.",
+		{"protected": bridge},
+	)
+
+
+def _child_named(parent, name: str):
+	"""The child of ``parent`` named exactly ``name``, or None. Compares names, so
+	wildcard characters in ``name`` match nothing but themselves (``parent.op()``
+	would treat them as a pattern)."""
+	try:
+		for child in getattr(parent, "children", None) or []:
+			if getattr(child, "name", None) == name:
+				return child
+	except Exception:  # noqa: BLE001 — a parent that cannot list: leave it to create()
+		return None
+	return None
+
+
 def _whole_number(value) -> Optional[int]:
 	"""A network-editor coordinate: an int, or a float with no fraction. Else None."""
 	if isinstance(value, bool):
@@ -343,13 +400,57 @@ def _pre_save_warnings(seconds: float):
 	return warnings, complete
 
 
-def _save_to_new_file(target: str):
+# TouchDesigner's Increment Filename preference (ticket 15, measured on 2025.33550
+# and 2025.33070): at 1 or 2 ``project.save(path)`` writes the asked number PLUS ONE;
+# at 0 it writes exactly the path. Read and set from a script with no dialog; a new
+# value applies to the next save at once.
+_INCREMENT_PREF = "general.inc"
+
+
+@contextlib.contextmanager
+def _increment_preference_off(report: dict):
+	"""Switch the Increment Filename preference to 0 for the save, and put back the
+	value read, also when the save raises. Fills ``report``: ``before``,
+	``switched_off``, ``restored`` (None when nothing was switched), and
+	``read_error`` / ``switch_error`` / ``restore_error`` when one of those failed.
+	Never raises on its own account: a preference that cannot be read or set leaves
+	the save as it was, and the read-back after the save still catches a bumped number.
+	"""
+	report.update({"before": None, "switched_off": False, "restored": None})
+	prefs = None
+	try:
+		prefs = td.ui.preferences
+		report["before"] = prefs[_INCREMENT_PREF]
+	except Exception as e:  # noqa: BLE001
+		report["read_error"] = str(e) or type(e).__name__
+		prefs = None
+	if prefs is not None and report["before"] != 0:
+		try:
+			prefs[_INCREMENT_PREF] = 0
+			report["switched_off"] = True
+		except Exception as e:  # noqa: BLE001
+			report["switch_error"] = str(e) or type(e).__name__
+	try:
+		yield report
+	finally:
+		if report["switched_off"]:
+			try:
+				prefs[_INCREMENT_PREF] = report["before"]
+				report["restored"] = prefs[_INCREMENT_PREF] == report["before"]
+			except Exception as e:  # noqa: BLE001
+				report["restored"] = False
+				report["restore_error"] = str(e) or type(e).__name__
+
+
+def _save_to_new_file(target: str, pref_report: Optional[dict] = None):
 	"""The ONE ``project.save`` call in the webserver (CI-pinned by
 	tests/unit/test_no_save_dialog_guard.py). Always an explicit path, and the caller
 	has made sure the path, and the next number up, do not exist: a save with no path
-	or onto an existing file is what raises TouchDesigner's dialogs.
+	or onto an existing file is what raises TouchDesigner's dialogs. The Increment
+	Filename preference is off for the call, so the file written is the path asked.
 	"""
-	return td.project.save(target)
+	with _increment_preference_off(pref_report if pref_report is not None else {}):
+		return td.project.save(target)
 
 
 class IApiService(Protocol):
@@ -971,18 +1072,22 @@ class TouchDesignerApiService(IApiService):
 
 		warnings, complete = _pre_save_warnings(_SAVE_CHECK_SECONDS)
 
+		def same(a, b):
+			return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
 		unnumbered = os.path.join(folder, f"{base}.toe")
 		before = _file_state(unnumbered)
+		pref = {}
 		try:
-			returned = _save_to_new_file(target)
+			returned = _save_to_new_file(target, pref)
 		except Exception as e:  # noqa: BLE001
-			return error_result(f"The save to {target} failed: {e}")
+			return error_result(f"The save to {target} failed: {e}" + self._save_aftermath(pref))
 		try:
 			now_folder, now_name = td.project.folder, td.project.name
 		except Exception as e:  # noqa: BLE001
 			return error_result(
 				f"Asked TouchDesigner to save to {target}, but the project path cannot be "
-				f"read back to confirm it: {e}"
+				f"read back to confirm it: {e}" + self._save_aftermath(pref)
 			)
 		written = os.path.join(now_folder, now_name)
 		moved = os.path.normcase(os.path.abspath(written)) != os.path.normcase(os.path.abspath(src))
@@ -992,12 +1097,13 @@ class TouchDesignerApiService(IApiService):
 				f"project as {written}, which is "
 				+ ("still the old file" if not moved else "not on disk")
 				+ f" (save returned {returned!r}). Nothing new was written."
+				+ self._save_aftermath(pref)
 			)
-		def same(a, b):
-			return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
+		# Measured on 2025.33550 and 2025.33070: every numbered save also writes
+		# <base>.toe (creates it if absent), whatever the preference. Reported, not undone
+		# (owner's decision on ticket 15).
 		after = _file_state(unnumbered)
-		# Seen in a long real-world build: TouchDesigner also rewrote <base>.toe.
 		unnumbered_rewritten = bool(after[0] and after != before and not same(unnumbered, written))
 		landed = same(written, target)
 
@@ -1014,8 +1120,10 @@ class TouchDesignerApiService(IApiService):
 		if not landed:
 			message += f" Asked for {target}; TouchDesigner wrote {written} instead."
 		if unnumbered_rewritten:
-			message += f" TouchDesigner also rewrote {unnumbered}."
-		return success_result({
+			message += (f" TouchDesigner also {'rewrote' if before[0] else 'made'} {unnumbered}"
+						" with this save.")
+		message += self._save_aftermath(pref)
+		data = {
 			"saved": True,
 			"mode": "increment",
 			"captured": "in_memory",
@@ -1025,12 +1133,26 @@ class TouchDesignerApiService(IApiService):
 			"previous_path": src,
 			"rebound": True,
 			"unnumbered_path": unnumbered,
+			"unnumbered_existed": before[0],
 			"unnumbered_rewritten": unnumbered_rewritten,
+			"increment_preference": pref,
 			"warnings": warnings,
 			"checks_complete": complete,
 			"mutation_seq": self._mutation_seq,
 			"message": message,
-		})
+		}
+		return success_result(data)
+
+	@staticmethod
+	def _save_aftermath(pref: dict) -> str:
+		"""The Increment Filename preference, in words, when it could not be put back
+		(success or failure answer); "" otherwise."""
+		out = ""
+		if pref.get("switched_off") and pref.get("restored") is False:
+			out += (f" TouchDesigner's Increment Filename preference could not be set back to "
+					f"{pref.get('before')!r} ({pref.get('restore_error') or 'it reads differently'}): "
+					"it is 0 now. Set it back in Edit > Preferences > General.")
+		return out
 
 	def get_mutation_status(self) -> Result:
 		"""Post-timeout reconciliation surface (D3). AUTHENTICATED — deliberately NOT
@@ -1593,6 +1715,18 @@ class TouchDesignerApiService(IApiService):
 				f"Parent node not found at path: {parent_path}",
 			)
 
+		refused = _bridge_refusal(getattr(parent_node, "path", parent_path), "creating nodes in")
+		if refused is not None:
+			return refused
+
+		# Ticket 10 ("refuse and tell"): a name that is taken creates nothing, whatever
+		# the type there. TouchDesigner's create() would add a number (noise1 ->
+		# noise2), so a retry after a timeout made a second node.
+		if node_name is not None:
+			taken = _child_named(parent_node, node_name)
+			if taken is not None:
+				return self._name_taken(taken, node_name)
+
 		# One undo step: the node, its parameters and its position (utils/undo.py).
 		parent_shown = str(getattr(parent_node, "path", parent_path)).rstrip("/")
 		undo_target = (
@@ -1639,6 +1773,9 @@ class TouchDesignerApiService(IApiService):
 			"nodeX": new_node.nodeX,
 			"nodeY": new_node.nodeY,
 			"placed": bool(coords),
+			# Since MCP API 1.10.0 a taken name is refused before create(), so a name
+			# that differs from the one asked was changed for its characters only.
+			"nameChecked": node_name is not None,
 		}
 		if param_report is not None:
 			result["parameters"] = param_report
@@ -1648,6 +1785,25 @@ class TouchDesignerApiService(IApiService):
 		result["undo"] = undo_report
 		return success_result(self._stamp_mutation(result, "create_node", new_node.path))
 
+	@staticmethod
+	def _name_taken(taken, node_name: str) -> Result:
+		"""The refusal for a taken name: the node there, its type, path and docked
+		helpers, and what to do (use it, or another name)."""
+		path = str(getattr(taken, "path", ""))
+		op_type = str(getattr(taken, "OPType", "") or type(taken).__name__)
+		docked = []
+		with contextlib.suppress(Exception):
+			docked = [str(getattr(d, "name", "")) for d in (getattr(taken, "docked", None) or [])]
+		helpers = f", with docked {', '.join(docked)}" if docked else ""
+		return error_result(
+			f"A node named `{node_name}` already exists at {path} ({op_type}{helpers}). "
+			"Nothing was created. Use it (get_td_node_parameters / "
+			f"update_td_node_parameters on {path}), or choose another name. If an earlier "
+			"create_td_node call timed out, this may be the node it made.",
+			{"existing": {"name": str(getattr(taken, "name", node_name)), "type": op_type,
+						  "path": path, "docked": docked}},
+		)
+
 	def delete_node(self, node_path: str) -> Result:
 		"""Delete the node at the specified path"""
 
@@ -1655,6 +1811,9 @@ class TouchDesignerApiService(IApiService):
 		node = td.op(node_path)
 		if node is None or not node.valid:
 			return error_result(f"Node not found at path: {node_path}")
+		refused = _bridge_refusal(getattr(node, "path", node_path), "deleting", around=True)
+		if refused is not None:
+			return refused
 
 		node_info = self._get_node_summary(node)
 		with undo_steps.step(
@@ -1685,6 +1844,11 @@ class TouchDesignerApiService(IApiService):
 
 		if not hasattr(node, method):
 			return error_result(f"Method {method} not found on node {node_path}")
+		if method in _BRIDGE_UNSAFE_METHODS:
+			refused = _bridge_refusal(
+				getattr(node, "path", node_path), f"calling {method}() on", around=(method == "destroy"))
+			if refused is not None:
+				return refused
 
 		method_name = method
 		method = getattr(node, method)
@@ -2123,6 +2287,9 @@ class TouchDesignerApiService(IApiService):
 
 		if node is None or not node.valid:
 			return error_result(f"Node not found at path: {node_path}")
+		refused = _bridge_refusal(getattr(node, "path", node_path), "changing parameters on")
+		if refused is not None:
+			return refused
 
 		# One undo step: every parameter written, and the GLSL receipt's docked
 		# `<name>_info` DAT when it makes one (utils/undo.py).

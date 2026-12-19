@@ -484,10 +484,28 @@ def _glsl_status_note(gs) -> str:
         # on-disk file feeding it when the DAT is file-synced.
         lines.extend(_shader_source_lines(gs.get("shader_sources")))
         lines.append("Fix the shader before continuing — the op is running as a no-op.")
-        return "\n".join(lines)
+        return "\n".join(lines) + _missing_output_attrs_note(gs)
     if gs.get("is_glsl"):
-        return f"\n\n✅ GLSL compile OK on `{node}`."
+        return f"\n\n✅ GLSL compile OK on `{node}`." + _missing_output_attrs_note(gs)
     return ""
+
+
+def _missing_output_attrs_note(gs: dict) -> str:
+    """Ticket 16 (MCP API 1.10.0): names in a GLSL POP's outputattrs that its output
+    does not have. TouchDesigner ignores them with no error and no warning."""
+    m = gs.get("missing_output_attributes")
+    if not isinstance(m, dict) or not m.get("names"):
+        return ""
+    names = ", ".join(f"`{n}`" for n in m["names"])
+    cls = m.get("attrclass")
+    present = ", ".join(m.get("present") or []) or "none"
+    return (
+        f"\n⚠️ outputattrs names {names}, which the output of `{gs.get('checked_node', '?')}` "
+        f"does not have{f' as a {cls} attribute' if cls else ''} (it has: {present}). "
+        "TouchDesigner ignores it silently: a shader that writes it fails to compile, one "
+        "that does not leaves it missing. Fix the name, or create the attribute (Create "
+        "Attributes on the GLSL POP)."
+    )
 
 
 # =============================================================================
@@ -1244,13 +1262,23 @@ def _create_position_note(node: dict, asked: dict) -> str:
 
 
 def _create_name_note(asked, node: dict) -> str:
-    """A name asked for and not given: say so, so later calls use the real one."""
+    """A name asked for and not given: say so, so later calls use the real one.
+    Since MCP API 1.10.0 the webserver refuses a taken name (``nameChecked``), so a
+    different name means characters a node name cannot hold; an older component
+    added a number to a taken name."""
     got = node.get("name")
     if not asked or not got or got == asked:
         return ""
+    if node.get("nameChecked"):
+        return (
+            f"\n⚠️ Asked for the name `{asked}`; TouchDesigner named it `{got}` (it has "
+            f"characters a node name cannot hold). Use `{got}` from now on."
+        )
     return (
-        f"\n⚠️ Asked for the name `{asked}`; TouchDesigner named it `{got}` (the name "
-        f"was taken, or has characters a node name cannot hold). Use `{got}` from now on."
+        f"\n⚠️ Asked for the name `{asked}`; TouchDesigner named it `{got}`. This webserver "
+        "component is older than this client (MCP API before 1.10.0): it adds a number "
+        "to a taken name instead of refusing, so a node with that name may already have "
+        f"been there (or a timed-out earlier call made it). Use `{got}` from now on."
     )
 
 
@@ -1376,6 +1404,9 @@ async def update_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
                 text += _undo_note(result)
                 # Partly done is a failed call: what was asked did not all happen.
                 return _fail(text) if failed else [TextContent(type="text", text=text)]
+            if data.get("protected"):
+                # Refused before anything was written (the webserver component).
+                return _fail(f"Failed: {_why(data)}")
             asked = arguments["properties"]
             asked = ", ".join(map(str, asked)) if isinstance(asked, dict) else repr(asked)
             return _fail(
@@ -1619,6 +1650,33 @@ async def get_td_module_help(arguments: dict) -> Sequence[TextContent]:
         return _fail(await _failure_message(e, read_timeout=20.0))
 
 
+def _unnumbered_lines(d: dict) -> str:
+    """What TouchDesigner did to ``<base>.toe`` (it writes it on every numbered save,
+    creating it if absent; reported, not undone), and the Increment Filename
+    preference. Since MCP API 1.10.0 the webserver switches that preference off for
+    the save (``increment_preference``); an older component does not."""
+    unnumbered = d.get("unnumbered_path")
+    text = ""
+    if d.get("unnumbered_rewritten") and unnumbered:
+        what = "rewritten" if d.get("unnumbered_existed", True) else "created"
+        text += f"- **Also {what} by TouchDesigner**: `{unnumbered}` (it now holds this save)\n"
+    if "increment_preference" not in d:
+        return text + (
+            "- ⚠️ **Older webserver component** (MCP API before 1.10.0): it does not switch "
+            "off TouchDesigner's Increment Filename preference for the save, so the number "
+            "written may be one above the one asked. Swap in the current "
+            "mcp_webserver_base.tox.\n"
+        )
+    pref = d.get("increment_preference") or {}
+    if pref.get("switched_off") and pref.get("restored") is False:
+        text += (
+            f"- ⚠️ **TouchDesigner's Increment Filename preference is 0 now** and could not "
+            f"be set back to {pref.get('before')!r} ({pref.get('restore_error') or 'no detail'}). "
+            "Tell the user to set it back in Edit > Preferences > General.\n"
+        )
+    return text
+
+
 def _render_increment_save(d: dict) -> str:
     """save_td_project(mode="increment"): the file really written, read back by the
     webserver from project.name/folder, never the one asked for."""
@@ -1630,8 +1688,7 @@ def _render_increment_save(d: dict) -> str:
             "above instead\n"
         )
     text += f"- **The open project is now**: `{d.get('path')}` (was `{d.get('previous_path')}`)\n"
-    if d.get("unnumbered_rewritten"):
-        text += f"- **Also rewritten by TouchDesigner**: `{d.get('unnumbered_path')}`\n"
+    text += _unnumbered_lines(d)
     text += f"- **mutation_seq** (receipt): {d.get('mutation_seq')}\n"
     warnings = d.get("warnings") or []
     if warnings:
@@ -2007,7 +2064,10 @@ TD_LIVE_TOOLS: List[Tool] = [
             "write code into, the <name>_info DAT where compile errors land, and "
             "the pre-wired shader-source pars; use those, do not create your own. "
             "Pass nodeX/nodeY to place the node at creation (docked helpers move with "
-            "it); the reply states the position the node really has."
+            "it); the reply states the position the node really has. A node_name that "
+            "already exists in the parent (any type) is refused: nothing is created and "
+            "the reply names the node there, its type and path; use it or choose another "
+            "name (a retry after a timeout is told the first attempt made it)."
         ),
         inputSchema={
             "type": "object",
@@ -2046,7 +2106,10 @@ TD_LIVE_TOOLS: List[Tool] = [
             "fires nothing). To fire a pulse par's onPulse, run op('/path').par.<x>.pulse() "
             "via execute_python_script (exec_node_method cannot resolve dotted par paths). "
             "GLSL-affecting writes get a compile-status receipt; if the checked GLSL op "
-            "has no Info DAT, a persistent <name>_info is created and docked to it."
+            "has no Info DAT, a persistent <name>_info is created and docked to it; on a "
+            "GLSL POP it also names any outputattrs entry its output does not have. "
+            "Refused on the TD Builder webserver component this tool talks through and "
+            "anything inside it (nothing is changed; reading them works)."
         ),
         inputSchema={
             "type": "object",
@@ -2066,7 +2129,11 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=DESTRUCTIVE,
         name="delete_td_node",
-        description="Delete an operator from running TouchDesigner.",
+        description=(
+            "Delete an operator from running TouchDesigner. Refused for the TD Builder "
+            "webserver component this tool talks through, anything inside it, and a "
+            "component that contains it: deleting it cuts the live connection."
+        ),
         inputSchema={
             "type": "object",
             "properties": {
@@ -2267,9 +2334,11 @@ TD_LIVE_TOOLS: List[Tool] = [
             "mode=\"increment\": saves the project WITH unsaved work to the next free "
             "numbered file beside it (<name>.<N>.toe, N above every number on disk), and "
             "the open project MOVES to that file. Refused for an untitled project, a "
-            "missing folder, or a target that exists. Reports the file really written "
-            "(read back from the project; TouchDesigner has been seen to write N+1 and to "
-            "rewrite the unnumbered <name>.toe) and warns, without blocking, about "
+            "missing folder, or a target that exists. TouchDesigner's Increment Filename "
+            "preference is off for the save (else it writes N+1) and put back after. "
+            "TouchDesigner also writes the unnumbered <name>.toe on every numbered save "
+            "(it then holds this save); the reply says so. Reports the file really "
+            "written (read back from the project) and warns, without blocking, about "
             "components with cooking off, large operator storage and the webserver "
             "component being saved in the project. Use this, not project.save() in a "
             "script, to save work.\n"

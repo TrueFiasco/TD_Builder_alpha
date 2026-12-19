@@ -393,3 +393,187 @@ def test_client_schema_offers_both_modes():
     tool = next(t for t in live.TD_LIVE_TOOLS if t.name == "save_td_project")
     mode = tool.inputSchema["properties"]["mode"]
     assert mode["enum"] == ["checkpoint", "increment"] and mode["default"] == "checkpoint"
+
+
+# ---- ticket 15: the Increment Filename preference and <base>.toe ------------------
+#
+# Measured on 2025.33550 and 2025.33070 (ticket 15 finding): with the preference
+# ``ui.preferences['general.inc']`` at 1 or 2, ``project.save(path)`` writes the asked
+# number plus one; at 0 it writes exactly the path. Separately, every save to a
+# numbered name also writes ``<base>.toe`` (creating it if absent), whatever the
+# preference. The save now switches the preference off for the call and puts it back
+# (also when the save fails), and puts ``<base>.toe`` back as it was (owner-side
+# decision: the user's own file is not overwritten behind their back).
+
+class _Prefs(dict):
+    """A fake ``ui.preferences``: records every write; can refuse reads or writes."""
+
+    def __init__(self, value=2, fail_read=False, fail_write=False):
+        super().__init__({"general.inc": value})
+        self.writes = []
+        self.fail_read, self.fail_write = fail_read, fail_write
+
+    def __getitem__(self, key):
+        if self.fail_read:
+            raise KeyError(key)
+        return super().__getitem__(key)
+
+    def __setitem__(self, key, value):
+        if self.fail_write:
+            raise RuntimeError("preference is read-only")
+        self.writes.append(value)
+        super().__setitem__(key, value)
+
+
+class _TDProject(_Project):
+    """Behaves as TouchDesigner was measured to: the number written depends on the
+    preference, and ``<base>.toe`` is rewritten on every numbered save."""
+
+    def __init__(self, folder, name, prefs, raises=False):
+        super().__init__(folder, name, "as_asked")
+        self.prefs, self.raises = prefs, raises
+        self.pref_during_save = []
+
+    def save(self, *args, **kwargs):
+        self.calls.append(args)
+        self.pref_during_save.append(dict.get(self.prefs, "general.inc"))
+        path = args[0]
+        head, n, ext = path.rsplit(".", 2)
+        with open(head + ".toe", "wb") as f:
+            f.write(b"rewritten by TouchDesigner")
+        if self.raises:
+            raise RuntimeError("disk full")
+        if dict.get(self.prefs, "general.inc") not in (0, None):
+            path = f"{head}.{int(n) + 1}.{ext}"
+        with open(path, "wb") as f:
+            f.write(b"saved")
+        self.folder, self.name = os.path.dirname(path), os.path.basename(path)
+        return True
+
+
+@pytest.fixture
+def td_like(monkeypatch, tmp_path):
+    """make(name, files, prefs, raises) -> (service, project); files map name -> bytes."""
+
+    def make(name="x.3.toe", files=None, prefs=None, raises=False):
+        files = {"x.3.toe": b"three", "x.toe": b"the user's own x.toe"} if files is None else files
+        for n, data in files.items():
+            (tmp_path / n).write_bytes(data)
+        prefs = _Prefs() if prefs is None else prefs
+        proj = _TDProject(tmp_path, name, prefs, raises=raises)
+        monkeypatch.setattr(api.td, "project", proj)
+        monkeypatch.setattr(api.td, "ui", types.SimpleNamespace(preferences=prefs))
+        monkeypatch.setattr(api.td, "op", lambda p: _Root(()) if p == "/" else None)
+        monkeypatch.setattr(api.td, "parent", lambda: types.SimpleNamespace(path="/mcp_webserver_base"))
+        return api.TouchDesignerApiService(), proj
+
+    return make
+
+
+def test_preference_is_off_for_the_save_so_the_number_is_exact(td_like, tmp_path):
+    svc, proj = td_like()
+    r = svc.save_project(mode="increment")
+    assert r["success"] is True, r.get("error")
+    d = r["data"]
+    assert proj.pref_during_save == [0]
+    assert d["path"] == d["asked_path"] == str(tmp_path / "x.4.toe")
+    assert d["landed_as_asked"] is True
+    assert not (tmp_path / "x.5.toe").exists()
+    assert proj.prefs["general.inc"] == 2
+    assert d["increment_preference"] == {"before": 2, "switched_off": True, "restored": True}
+
+
+def test_preference_goes_back_when_the_save_raises(td_like):
+    svc, proj = td_like(raises=True)
+    r = svc.save_project(mode="increment")
+    assert r["success"] is False and "disk full" in r["error"]
+    assert proj.pref_during_save == [0]
+    assert proj.prefs["general.inc"] == 2
+
+
+def test_preference_already_off_is_left_alone(td_like, tmp_path):
+    prefs = _Prefs(value=0)
+    svc, proj = td_like(prefs=prefs)
+    d = svc.save_project(mode="increment")["data"]
+    assert prefs.writes == []
+    assert d["path"] == str(tmp_path / "x.4.toe")
+    assert d["increment_preference"]["switched_off"] is False
+
+
+def test_a_preference_that_cannot_be_read_does_not_stop_the_save(td_like, tmp_path):
+    prefs = _Prefs(fail_read=True)
+    svc, proj = td_like(prefs=prefs)
+    r = svc.save_project(mode="increment")
+    assert r["success"] is True
+    assert prefs.writes == []
+    d = r["data"]
+    assert d["increment_preference"]["switched_off"] is False
+    assert "read_error" in d["increment_preference"]
+    # The read-back safety net still reports the file really written.
+    assert d["path"] == str(tmp_path / "x.5.toe") and d["landed_as_asked"] is False
+
+
+def test_rewritten_unnumbered_file_is_reported_not_undone(td_like, tmp_path):
+    svc, _ = td_like()
+    d = svc.save_project(mode="increment")["data"]
+    assert (tmp_path / "x.toe").read_bytes() == b"rewritten by TouchDesigner"
+    assert d["unnumbered_rewritten"] is True and d["unnumbered_existed"] is True
+    assert "unnumbered_restored" not in d
+    assert "also rewrote" in d["message"] and str(tmp_path / "x.toe") in d["message"]
+    # No helper files left beside the project.
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["x.3.toe", "x.4.toe", "x.toe"]
+
+
+def test_created_unnumbered_file_is_reported(td_like, tmp_path):
+    svc, _ = td_like(files={"x.3.toe": b"three"})
+    d = svc.save_project(mode="increment")["data"]
+    assert (tmp_path / "x.toe").exists()
+    assert d["unnumbered_existed"] is False and d["unnumbered_rewritten"] is True
+    assert "also made" in d["message"]
+
+
+def test_a_preference_left_off_is_said_loudly(td_like, tmp_path, monkeypatch):
+    prefs = _Prefs()
+    svc, proj = td_like(prefs=prefs)
+    real = proj.save
+
+    def save_then_lock(*a, **k):
+        out = real(*a, **k)
+        prefs.fail_write = True
+        return out
+
+    monkeypatch.setattr(proj, "save", save_then_lock)
+    d = svc.save_project(mode="increment")["data"]
+    assert d["increment_preference"]["restored"] is False
+    assert "Increment Filename" in d["message"] and "2" in d["message"]
+
+
+# ---- ticket 15: client ------------------------------------------------------------
+
+_INC_NEW = dict(_INC, path="C:/p/show.8.toe", landed_as_asked=True, unnumbered_path="C:/p/show.toe",
+                unnumbered_existed=True, unnumbered_rewritten=True,
+                increment_preference={"before": 2, "switched_off": True, "restored": True})
+
+
+def test_client_says_touchdesigner_rewrote_the_unnumbered_file(monkeypatch):
+    text, _ = _save(monkeypatch, {"mode": "increment"}, _INC_NEW)
+    assert "Also rewritten by TouchDesigner" in text and "show.toe" in text
+    assert "older" not in text.lower() and "put back" not in text
+
+
+def test_client_says_touchdesigner_created_the_unnumbered_file(monkeypatch):
+    text, _ = _save(monkeypatch, {"mode": "increment"}, dict(_INC_NEW, unnumbered_existed=False))
+    assert "Also created by TouchDesigner" in text and "show.toe" in text
+
+
+def test_client_is_loud_when_the_preference_was_not_put_back(monkeypatch):
+    text, _ = _save(monkeypatch, {"mode": "increment"},
+                    dict(_INC_NEW, increment_preference={"before": 2, "switched_off": True,
+                                                         "restored": False, "restore_error": "x"}))
+    assert "Increment Filename" in text and "2" in text
+
+
+def test_client_says_an_older_component_leaves_the_preference_on(monkeypatch):
+    text, _ = _save(monkeypatch, {"mode": "increment"}, dict(_INC, unnumbered_path="C:/p/show.toe"))
+    assert "older" in text.lower() and "1.10.0" in text and "Increment Filename" in text
+    assert "Also rewritten by TouchDesigner" in text and "show.toe" in text

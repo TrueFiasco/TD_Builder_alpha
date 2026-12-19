@@ -227,6 +227,35 @@ def _wired_inputs(node) -> list:
 	return out
 
 
+def _driven_by(par, mode_name) -> dict:
+	"""What drives a bound or exported parameter (ticket 12). Measured on
+	2025.33550: a bind has ``bindExpr`` (``bindMaster`` is the Par it resolves to);
+	an export has ``exportOP`` and ``exportSource``, a Channel (``name``) for a CHOP
+	export, a Cell (``row``, ``col``) for a DAT export. Never raises."""
+	out = {}
+	try:
+		if mode_name == "BIND":
+			text = getattr(par, "bindExpr", None)
+			if text:
+				out["bindExpr"] = str(text)
+		elif mode_name == "EXPORT":
+			src_op = getattr(par, "exportOP", None)
+			if src_op is not None:
+				out["exportOP"] = str(getattr(src_op, "path", src_op))
+			src = getattr(par, "exportSource", None)
+			if src is not None:
+				kind = type(src).__name__
+				desc = {"type": kind}
+				if hasattr(src, "row") and hasattr(src, "col"):
+					desc.update(row=src.row, col=src.col)
+				elif hasattr(src, "name"):
+					desc["name"] = str(src.name)
+				out["exportSource"] = desc
+	except Exception:  # noqa: BLE001 - the sidecar must never break a read
+		pass
+	return out
+
+
 def _same_value(asked, got) -> bool:
 	"""Whether a value read back is the one asked for (numbers by value, so 1 and
 	1.0 and "1" agree; anything else by its text)."""
@@ -460,7 +489,8 @@ class IApiService(Protocol):
 	def get_td_python_classes(self, mode: str = "full") -> Result: ...
 	def get_td_python_class_details(self, class_name: str, mode: str = "own") -> Result: ...
 	def get_module_help(self, module_name: str, mode: str = "summary") -> Result: ...
-	def get_node_detail(self, node_path: str) -> Result: ...
+	def get_node_detail(self, node_path: str, pattern: Optional[str] = None,
+						limit: Optional[int] = None, offset: int = 0) -> Result: ...
 	def get_node_errors(self, node_path: str, recurse: bool = True) -> Result: ...
 	def update_node(self, node_path: str, properties: dict[str, Any]) -> Result: ...
 	def exec_node_method(
@@ -1436,15 +1466,24 @@ class TouchDesignerApiService(IApiService):
 		"""Alias for get_node_detail for backwards compatibility"""
 		return self.get_node_detail(node_path)
 
-	def get_node_detail(self, node_path: str) -> Result:
-		"""Get node at the specified path"""
+	def get_node_detail(
+		self,
+		node_path: str,
+		pattern: Optional[str] = None,
+		limit: Optional[int] = None,
+		offset: int = 0,
+	) -> Result:
+		"""A node and its parameters (ticket 12, MCP API 1.11.0: ``pattern`` keeps
+		matching names, ``offset``/``limit`` page them in whole entries; the answer
+		counts them and gives ``nextOffset`` while more follow)."""
 
 		node = td.op(node_path)
 
 		if node is None or not node.valid:
 			return error_result(f"Node not found at path: {node_path}")
 
-		node_info = self._get_node_summary(node)
+		patterns = [p for p in re.split(r"[\s,]+", pattern or "") if p]
+		node_info = self._get_node_summary(node, patterns, limit, offset)
 		return success_result(node_info)
 
 	def get_node_errors(self, node_path: str, recurse: bool = True) -> Result:
@@ -1747,10 +1786,17 @@ class TouchDesignerApiService(IApiService):
 				)
 
 			param_report = None
+			glsl_receipt = None
 			if parameters is not None:
 				# Every name not set is reported with its reason, never only logged.
 				set_names, failed, differs = self._write_properties(new_node, parameters)
-				param_report = {"set": set_names, "failed": failed, "readBackDiffers": differs}
+				param_report = {"set": set_names, "failed": failed, "readBackDiffers": differs,
+								# Ticket 09 (MCP API 1.11.0): the same read-back count
+								# as update_td_node_parameters.
+								"readBackChecked": len(set_names)}
+				# The same GLSL compile receipt as update_td_node_parameters.
+				if set_names and isinstance(parameters, dict):
+					glsl_receipt = _run_glsl_receipt(new_node, parameters)
 
 			if coords:
 				place(
@@ -1779,6 +1825,8 @@ class TouchDesignerApiService(IApiService):
 		}
 		if param_report is not None:
 			result["parameters"] = param_report
+		if glsl_receipt is not None:
+			result["glslStatus"] = glsl_receipt
 		sidecars = _glsl_sidecar_summary(new_node)
 		if sidecars is not None:
 			result["glsl_sidecars"] = sidecars
@@ -2343,7 +2391,7 @@ class TouchDesignerApiService(IApiService):
 			else:
 				return error_result("No matching properties to update")
 
-	def _get_node_properties(self, node):
+	def _get_node_properties(self, node, pars=None):
 		"""Return (params_dict, expressions_dict).
 
 		params_dict holds scalar evaluated values (backwards-compatible with the
@@ -2358,7 +2406,7 @@ class TouchDesignerApiService(IApiService):
 		"""
 		params_dict = {}
 		expressions_dict = {}
-		for par in node.pars("*"):
+		for par in (node.pars("*") if pars is None else pars):
 			eval_error = None
 			try:
 				value = par.eval()
@@ -2385,6 +2433,8 @@ class TouchDesignerApiService(IApiService):
 						entry["mode"] = mode_name.lower()
 					if expr:
 						entry["expr"] = expr
+					# Ticket 12: what drives a bound or exported parameter.
+					entry.update(_driven_by(par, mode_name))
 					if eval_error:
 						entry["eval_error"] = eval_error
 					if entry:
@@ -2419,17 +2469,32 @@ class TouchDesignerApiService(IApiService):
 			)
 			return {"name": node.name if hasattr(node, "name") else "unknown"}
 
-	def _get_node_summary(self, node) -> dict:
+	def _get_node_summary(self, node, patterns=None, limit=None, offset=0) -> dict:
 		"""Get detailed information about a node"""
 		try:
-			params, expressions = self._get_node_properties(node)
+			pars = list(node.pars(*patterns) if patterns else node.pars("*"))
+			total = len(pars)
+			offset = max(int(offset or 0), 0)
+			end = total if limit is None else min(offset + int(limit), total)
+			shown = pars[offset:end]
+			params, expressions = self._get_node_properties(node, shown)
 			node_info = {
 				"id": node.id,
 				"name": node.name,
 				"path": node.path,
 				"opType": node.OPType,
 				"properties": params,
+				# Ticket 12 (MCP API 1.11.0): how many parameters match, how many are
+				# here, and where the next page starts.
+				"parameterCount": total,
+				"returnedCount": len(shown),
+				"offset": offset,
+				"truncated": end < total,
 			}
+			if end < total:
+				node_info["nextOffset"] = end
+			if patterns:
+				node_info["pattern"] = " ".join(patterns)
 			inputs = _wired_inputs(node)
 			if inputs:
 				node_info["inputs"] = inputs

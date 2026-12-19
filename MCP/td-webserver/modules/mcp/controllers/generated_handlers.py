@@ -105,12 +105,28 @@ def get_nodes(**kwargs) -> Result:
     )
 
 
+def _whole(raw, minimum: int):
+    """A query value as a whole number >= minimum, else None (query values are
+    strings)."""
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, str) and raw.strip().isdigit():
+        raw = int(raw.strip())
+    if isinstance(raw, int) and raw >= minimum:
+        return raw
+    return None
+
+
 def get_node_detail(**kwargs) -> Result:
     """
     Handler for GET /api/nodes/detail
 
     Query parameters:
         - nodePath: Required. Path to the node.
+        - pattern: Optional (MCP API 1.11.0). Parameter names to keep:
+          TouchDesigner patterns, several separated by spaces or commas.
+        - limit, offset: Optional (MCP API 1.11.0). Page the parameters in whole
+          entries.
     """
     log_message(f"get_node_detail called with kwargs: {kwargs}", LogLevel.DEBUG)
 
@@ -121,7 +137,13 @@ def get_node_detail(**kwargs) -> Result:
             "error": "Missing required parameter: nodePath"
         }
 
-    return api_service.get_node_detail(node_path)
+    pattern = kwargs.get("pattern")
+    return api_service.get_node_detail(
+        node_path,
+        pattern=pattern if isinstance(pattern, str) and pattern.strip() else None,
+        limit=_whole(kwargs.get("limit"), 1),
+        offset=_whole(kwargs.get("offset"), 0) or 0,
+    )
 
 
 def get_node_errors(**kwargs) -> Result:

@@ -24,6 +24,13 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Changed
+- **Two KB notes about fixed builder faults are gone.** The Select CHOP `channames`
+  note said a space-separated name list keeps only its first channel in an offline
+  build, and the Table DAT `cellexpr` note said expressions with parentheses may not be
+  written correctly. Both came from the time the builder wrote values with spaces
+  unquoted; every value and expression is now quoted, which
+  `tests/engine/test_builder_parm_quoting.py` checks against TouchDesigner's own save.
+  The notes leave the KB's parameter descriptions at the next KB build.
 - **Guidance corrected from checks on a running TouchDesigner 2025.33070.** The Python
   expertise set the Extension Object to `op.MyClass`, which raises AttributeError and
   shows only in the component's `scriptErrors()`; it now gives

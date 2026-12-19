@@ -7,6 +7,7 @@ Author: FELIX (Feature Engineer)
 Date: 2024-12-25n"""
 
 import base64
+import time
 from typing import Any, Optional
 
 import td
@@ -164,6 +165,32 @@ def _cooked_since(node, before) -> bool:
         return before is not None and now != before
     except Exception:  # noqa: BLE001
         return False
+
+
+# Ticket 40 (MCP API 1.13.0): get_cook_performance.
+COOK_PERF_DEFAULT_LIMIT = 20
+COOK_PERF_MAX_LIMIT = 100
+COOK_PERF_SCAN_SECONDS = 1.0
+COOK_PERF_SORTS = ("total", "cpu", "gpu")
+_COOK_PERF_FAMILIES = ("TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP")
+# TouchDesigner's own interface: left out of a scan from the root, as in get_cook_errors.
+_INTERFACE_ROOTS = ("/ui", "/sys")
+
+
+def _ms(node, attr) -> float:
+    try:
+        value = float(getattr(node, attr, 0.0) or 0.0)
+    except Exception:  # noqa: BLE001
+        return 0.0
+    return value if value > 0 else 0.0
+
+
+def _share(ms: float, budget: Optional[float]) -> Optional[float]:
+    return round(ms / budget * 100.0, 3) if budget else None
+
+
+def _is_interface(path: str) -> bool:
+    return any(path == r or path.startswith(r + "/") for r in _INTERFACE_ROOTS)
 
 
 class CaptureService:
@@ -399,6 +426,175 @@ class CaptureService:
                 'success': False,
                 'error': f"Exception getting TOP info: {str(e)}"
             }
+
+    def get_cook_performance(
+        self,
+        path: str = "/",
+        limit=COOK_PERF_DEFAULT_LIMIT,
+        offset=0,
+        sort: str = "total",
+        family: Optional[str] = None,
+    ) -> Result:
+        """Ticket 40 (MCP API 1.13.0): what the operators under ``path`` cost to run.
+
+        Every operator below ``path`` (the whole tree; from the root, TouchDesigner's
+        own ``/ui`` and ``/sys`` are left out) with a cook time is ranked by its OWN
+        cook time (``sort``: ``total`` = CPU + GPU, ``cpu`` or ``gpu``); a component's
+        children are rows of their own, so nothing is counted twice. Each row gives
+        CPU and GPU ms, each as a share of the frame (1000 / cook rate ms), and how
+        long ago it last cooked (``cook_age``, ticket 13). The list is capped
+        (``limit``, at most ``COOK_PERF_MAX_LIMIT``) and paged (``offset``); the
+        answer counts what was left out. The totals for the frame count only the
+        operators that cooked this frame or the one before: an operator that stopped
+        cooking keeps its last numbers, which are not a cost now. ``branches`` gives
+        each component directly under ``path`` its whole cost (own plus children), to
+        read a large project one branch at a time.
+
+        Read-only: nothing is cooked (reading the cook times does not cook, measured
+        on 2025.33550), no undo step, the edit counter does not move. The scan stops
+        after ``COOK_PERF_SCAN_SECONDS``; ``complete`` then says it was cut.
+        """
+        sort = str(sort or "total").strip().lower()
+        if sort not in COOK_PERF_SORTS:
+            return {'success': False, 'error': (
+                f"sort must be one of {', '.join(COOK_PERF_SORTS)} (total = cpu + gpu), "
+                f"got {sort!r}.")}
+        fam = None
+        if family:
+            fam = str(family).strip().upper()
+            if fam not in _COOK_PERF_FAMILIES:
+                return {'success': False, 'error': (
+                    f"Unknown family {family!r}: use one of {', '.join(_COOK_PERF_FAMILIES)}.")}
+        try:
+            limit = int(COOK_PERF_DEFAULT_LIMIT if limit is None else limit)
+            offset = int(offset or 0)
+        except (TypeError, ValueError):
+            return {'success': False, 'error': "limit and offset must be whole numbers."}
+        if limit < 1 or offset < 0:
+            return {'success': False, 'error': "limit must be 1 or more and offset 0 or more."}
+        limit = min(limit, COOK_PERF_MAX_LIMIT)
+
+        scope = td.op(path or "/")
+        if scope is None or not getattr(scope, 'valid', True):
+            return {'success': False, 'error': f"Operator not found: {path}"}
+        scope_path = str(getattr(scope, 'path', path))
+
+        rate = None
+        try:
+            rate = float(getattr(getattr(td, 'project', None), 'cookRate', None) or 0) or None
+        except Exception:  # noqa: BLE001
+            rate = None
+        budget = 1000.0 / rate if rate else None
+
+        deadline = time.monotonic() + COOK_PERF_SCAN_SECONDS
+        complete = True
+        interface_left_out = False
+        rows = []
+        scanned = never = stale = 0
+        recent_cpu = recent_gpu = 0.0
+        try:
+            if scope_path == "/":
+                # Never walk /ui and /sys (about 32,000 operators): skip them whole.
+                candidates = []
+                for top in scope.findChildren(maxDepth=1):
+                    if _is_interface(str(getattr(top, 'path', ''))):
+                        interface_left_out = True
+                        continue
+                    candidates.append(top)
+                    candidates.extend(top.findChildren())
+            else:
+                candidates = [scope] + list(scope.findChildren())
+        except Exception as e:  # noqa: BLE001
+            return {'success': False, 'error': f"Could not list the operators under {scope_path}: {e}"}
+        for node in candidates:
+            if time.monotonic() >= deadline:
+                complete = False
+                break
+            node_path = str(getattr(node, 'path', ''))
+            node_family = str(getattr(node, 'family', '') or '')
+            if fam and node_family != fam:
+                continue
+            scanned += 1
+            cpu, gpu = _ms(node, 'cpuCookTime'), _ms(node, 'gpuCookTime')
+            if not cpu and not gpu:
+                cpu = _ms(node, 'cookTime')
+            age = cook_age(node)
+            if age['cook_abs_frame'] is not None and age['cook_abs_frame'] < 0:
+                never += 1
+                continue
+            if not cpu and not gpu:
+                continue
+            if age['cooked_recently']:
+                recent_cpu += cpu
+                recent_gpu += gpu
+            else:
+                stale += 1
+            rows.append({
+                'path': node_path,
+                'type': str(getattr(node, 'OPType', '') or ''),
+                'family': node_family,
+                'cpu_ms': round(cpu, 4),
+                'gpu_ms': round(gpu, 4),
+                'cpu_share': _share(cpu, budget),
+                'gpu_share': _share(gpu, budget),
+                'cook_abs_frame': age['cook_abs_frame'],
+                'frames_since_cook': age['frames_since_cook'],
+                'cooked_recently': age['cooked_recently'],
+            })
+
+        key = {'total': lambda r: r['cpu_ms'] + r['gpu_ms'],
+               'cpu': lambda r: r['cpu_ms'], 'gpu': lambda r: r['gpu_ms']}[sort]
+        rows.sort(key=lambda r: (-key(r), r['path']))
+        for i, r in enumerate(rows):
+            r['rank'] = i + 1
+        page = rows[offset:offset + limit]
+
+        branches = []
+        try:
+            for child in scope.findChildren(maxDepth=1):
+                if not getattr(child, 'isCOMP', False):
+                    continue
+                child_path = str(getattr(child, 'path', ''))
+                if scope_path == "/" and _is_interface(child_path):
+                    continue
+                b_cpu = _ms(child, 'cpuCookTime') + _ms(child, 'childrenCPUCookTime')
+                b_gpu = _ms(child, 'gpuCookTime') + _ms(child, 'childrenGPUCookTime')
+                branches.append({'path': child_path, 'cpu_ms': round(b_cpu, 4),
+                                 'gpu_ms': round(b_gpu, 4), 'cpu_share': _share(b_cpu, budget),
+                                 'gpu_share': _share(b_gpu, budget)})
+        except Exception:  # noqa: BLE001 - the branch table is extra; never fail for it
+            pass
+        branches.sort(key=lambda b: (-(b['cpu_ms'] + b['gpu_ms']), b['path']))
+
+        data = {
+            'path': scope_path,
+            'sort': sort,
+            'cook_rate': rate if rate is None or rate != int(rate) else int(rate),
+            'budget_ms': budget,
+            'frame': getattr(getattr(td, 'absTime', None), 'frame', None),
+            'scanned': scanned,
+            'measured': len(rows),
+            'never_cooked': never,
+            'stale': stale,
+            'recent_cpu_ms': round(recent_cpu, 4),
+            'recent_gpu_ms': round(recent_gpu, 4),
+            'recent_cpu_share': _share(recent_cpu, budget),
+            'recent_gpu_share': _share(recent_gpu, budget),
+            'rows': page,
+            'offset': offset,
+            'limit': limit,
+            'returned': len(page),
+            'left_out': max(len(rows) - offset - len(page), 0),
+            'branches': branches[:10],
+            'branches_left_out': max(len(branches) - 10, 0),
+            'complete': complete,
+            'interface_left_out': interface_left_out,
+        }
+        if offset + len(page) < len(rows):
+            data['next_offset'] = offset + len(page)
+        if fam:
+            data['filter'] = {'family': fam}
+        return {'success': True, 'data': data}
 
     def capture_network_layout(self, comp_path: str, depth: int = 1) -> Result:
         """

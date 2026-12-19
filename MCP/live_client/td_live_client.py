@@ -672,6 +672,108 @@ async def get_top_info(arguments: dict) -> Sequence[TextContent]:
         return _fail(await _failure_message(e, read_timeout=20.0))
 
 
+def _ago_text(row: dict, rate) -> str:
+    """How long ago an operator cooked, in the words get_top_info uses."""
+    ago = row.get("frames_since_cook")
+    if ago is None:
+        return "age unknown"
+    if ago == 0:
+        return "this frame"
+    if ago == 1:
+        return "the frame before"
+    text = f"{ago} frames ago"
+    if isinstance(rate, (int, float)) and rate > 0:
+        text += f" ({ago / rate:.1f} s)"
+    return text
+
+
+def _pct(value) -> str:
+    return f"{value:.1f} %" if isinstance(value, (int, float)) else "n/a"
+
+
+def _render_cook_performance(d: dict) -> str:
+    rate = d.get("cook_rate")
+    budget = d.get("budget_ms")
+    head = f"## Cook performance under {d.get('path')}"
+    if d.get("filter"):
+        head += f" ({d['filter'].get('family')} only)"
+    lines = [head, ""]
+    frame = (f"one frame = {budget:.2f} ms at {rate} fps" if isinstance(budget, (int, float))
+             else "frame length unknown (no cook rate)")
+    lines.append(
+        f"Cooked this frame or the one before: CPU {d.get('recent_cpu_ms', 0):.3f} ms "
+        f"({_pct(d.get('recent_cpu_share'))} of the frame), GPU {d.get('recent_gpu_ms', 0):.3f} ms "
+        f"({_pct(d.get('recent_gpu_share'))}); {frame}. Own cook times: a component's "
+        "children are rows of their own.")
+    counts = [f"{d.get('scanned', 0)} operators read", f"{d.get('measured', 0)} with a cook time"]
+    if d.get("stale"):
+        counts.append(f"{d['stale']} not cooked recently (their numbers are old, not a cost now)")
+    if d.get("never_cooked"):
+        counts.append(f"{d['never_cooked']} never cooked")
+    lines.append("; ".join(counts) + ".")
+    if d.get("interface_left_out"):
+        lines.append("TouchDesigner's own interface (/ui, /sys) is left out.")
+    if d.get("complete") is False:
+        lines.append("⚠️ The scan stopped at its time limit: the list is not complete. "
+                     "Read one branch at a time (path).")
+    rows = d.get("rows") or []
+    if rows:
+        lines += ["", "| # | Operator | Type | CPU ms | GPU ms | CPU % frame | GPU % frame | Last cooked |",
+                  "|---|----------|------|--------|--------|-------------|-------------|-------------|"]
+        for r in rows:
+            ago = _ago_text(r, rate)
+            if not r.get("cooked_recently"):
+                ago = f"⚠️ {ago}"
+            lines.append(
+                f"| {r.get('rank')} | {r.get('path')} | {r.get('type')} | {r.get('cpu_ms', 0):.3f} "
+                f"| {r.get('gpu_ms', 0):.3f} | {_pct(r.get('cpu_share'))} | {_pct(r.get('gpu_share'))} "
+                f"| {ago} |")
+    else:
+        lines += ["", "No operator here has a cook time."]
+    if d.get("left_out"):
+        lines.append(
+            f"\n{d['left_out']} more ranked below these: call again with "
+            f"offset={d.get('next_offset', d.get('offset', 0) + d.get('returned', 0))}.")
+    branches = d.get("branches") or []
+    if branches:
+        lines += ["", f"Components directly under {d.get('path')}, whole cost (own + children):",
+                  "| Component | CPU ms | GPU ms | CPU % frame | GPU % frame |",
+                  "|-----------|--------|--------|-------------|-------------|"]
+        for b in branches:
+            lines.append(f"| {b.get('path')} | {b.get('cpu_ms', 0):.3f} | {b.get('gpu_ms', 0):.3f} "
+                         f"| {_pct(b.get('cpu_share'))} | {_pct(b.get('gpu_share'))} |")
+        if d.get("branches_left_out"):
+            lines.append(f"({d['branches_left_out']} smaller components not shown.)")
+        lines.append("Pass one of them as path to rank what is inside it.")
+    return "\n".join(lines)
+
+
+async def get_cook_performance(arguments: dict) -> Sequence[TextContent]:
+    """Ticket 40: operators ranked by cook time, CPU and GPU, share of the frame, age."""
+    params = {"path": arguments.get("path") or "/"}
+    for key in ("limit", "offset", "sort", "family"):
+        if arguments.get(key) is not None:
+            params[key] = arguments[key]
+    try:
+        async with TDClient() as client:
+            response = await client.get("/api/feedback/cook/performance", params=params)
+            if response.status_code != 200:
+                return _fail(_status_message(response))
+            data = response.json()
+            if not data.get("success"):
+                if _route_missing(data.get("error")):
+                    return _fail(
+                        "get_cook_performance is not in this webserver component (MCP API "
+                        "older than 1.13.0). Swap in the current mcp_webserver_base.tox, or "
+                        "read the times with execute_python_script (`o.cpuCookTime`, "
+                        "`o.gpuCookTime`, `o.cookAbsFrame` for each `o` in "
+                        "`op(path).findChildren()`; reading them does not cook).")
+                return _fail(f"Cook performance not read: {_why(data)}")
+            return [TextContent(type="text", text=_render_cook_performance(data.get("data") or {}))]
+    except Exception as e:
+        return _fail(await _failure_message(e, read_timeout=20.0))
+
+
 _INTERFACE_ROOTS = ("/ui", "/sys")
 _COOK_CUT_ADVICE = "Pass a source_filter (an operator path) or a smaller limit."
 _SEVERITY_ICON = {"info": "ℹ️", "warning": "⚠️", "error": "❌", "fatal": "💀"}
@@ -2266,6 +2368,33 @@ TD_LIVE_TOOLS: List[Tool] = [
     ),
     Tool(
         annotations=READ_ONLY,
+        name="get_cook_performance",
+        description=(
+            "What a component costs to run: the operators under path ranked by their own "
+            "cook time (CPU + GPU, or sort by one), each with CPU and GPU ms, its share of "
+            "the frame and how many frames ago it last cooked (an operator that stopped "
+            "cooking keeps old numbers). Capped and paged (limit, offset) with the totals "
+            "and the count left out; the components directly under path are listed with "
+            "their whole cost, to read a large project one branch at a time. Read-only: "
+            "nothing cooks."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "default": "/",
+                         "description": "Branch to read (a component); \"/\" = the whole "
+                                        "project without TouchDesigner's /ui and /sys"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
+                "offset": {"type": "integer", "minimum": 0, "default": 0},
+                "sort": {"type": "string", "enum": ["total", "cpu", "gpu"], "default": "total"},
+                "family": {"type": "string",
+                           "enum": ["TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP"]}
+            },
+            "required": []
+        }
+    ),
+    Tool(
+        annotations=READ_ONLY,
         name="get_cook_errors",
         description="Get the current cook errors of the project (TouchDesigner's own /ui and /sys are left out and counted unless include_interface=true). Errors indicate operators that failed to cook. A failed Python callback (Script CHOP/DAT onCook, Execute DAT) is listed with its traceback, the DAT that holds it and the operator it is docked to; TouchDesigner shows it nowhere else.",
         inputSchema={
@@ -2902,6 +3031,7 @@ TD_LIVE_HANDLERS = {
     "exec_node_method": exec_node_method,
     "wire_td_node": wire_td_node,
     "get_td_node_errors": get_td_node_errors,
+    "get_cook_performance": get_cook_performance,
     "get_td_classes": get_td_classes,
     "get_td_class_details": get_td_class_details,
     "get_td_module_help": get_td_module_help,

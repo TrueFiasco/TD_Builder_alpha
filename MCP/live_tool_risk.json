@@ -17,6 +17,7 @@
     "wireNode": {"class": "DESTRUCTIVE", "client_tool": "wire_td_node"},
     "captureTopOutput": {"class": "READ_ONLY", "client_tool": "capture_top_output"},
     "getTopInfo": {"class": "READ_ONLY", "client_tool": "get_top_info"},
+    "getCookPerformance": {"class": "READ_ONLY", "client_tool": "get_cook_performance"},
     "getCookErrors": {"class": "READ_ONLY", "client_tool": "get_cook_errors"},
     "getErrorSummary": {"class": "READ_ONLY", "client_tool": "get_error_summary"},
     "captureNetworkLayout": {"class": "READ_ONLY", "client_tool": "capture_network_layout"},

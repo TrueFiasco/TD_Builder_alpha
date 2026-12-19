@@ -1404,6 +1404,9 @@ async def update_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
                 text += _undo_note(result)
                 # Partly done is a failed call: what was asked did not all happen.
                 return _fail(text) if failed else [TextContent(type="text", text=text)]
+            if data.get("protected"):
+                # Refused before anything was written (the webserver component).
+                return _fail(f"Failed: {_why(data)}")
             asked = arguments["properties"]
             asked = ", ".join(map(str, asked)) if isinstance(asked, dict) else repr(asked)
             return _fail(

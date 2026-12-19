@@ -156,3 +156,42 @@ def test_client_tool_descriptions_say_so():
     for name in ("delete_td_node", "update_td_node_parameters"):
         tool = next(t for t in live.TD_LIVE_TOOLS if t.name == name)
         assert "webserver component" in tool.description, name
+
+
+def test_client_update_refusal_has_no_check_the_names_hint(monkeypatch):
+    import asyncio
+    import httpx
+    spec = importlib.util.spec_from_file_location("td_live_client_protect2", _LIVE_PY)
+    live = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = live
+    spec.loader.exec_module(live)
+
+    class _C:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return None
+
+        async def patch(self, endpoint, json=None):
+            return httpx.Response(200, json={"success": False, "data": None, "protected": BRIDGE,
+                                             "error": "Refused: ... Nothing was changed."})
+
+    monkeypatch.setattr(live, "TDClient", lambda **kw: _C())
+    out = asyncio.run(live.update_td_node_parameters({"node_path": BRIDGE, "properties": {"Port": 1}}))
+    assert isinstance(out, live.LiveFailure)
+    assert "Refused" in out[0].text and "Check the names" not in out[0].text
+
+
+def test_the_controller_passes_refusal_details_to_the_client():
+    """A failed result is re-wrapped by the controller; ``existing`` (ticket 10) and
+    ``protected`` (ticket 11) must survive it, or the client cannot tell a refusal
+    from a failed write (seen live on port 9982)."""
+    import ast
+    path = os.path.join(_MODULES_DIR, "mcp", "controllers", "api_controller.py")
+    tree = ast.parse(open(path, encoding="utf-8").read())
+    keys = next(n.value for n in tree.body if isinstance(n, ast.Assign)
+                and getattr(n.targets[0], "id", "") == "_ERROR_DETAIL_KEYS")
+    assert {"existing", "protected"} <= set(ast.literal_eval(keys))
+    src = open(path, encoding="utf-8").read()
+    assert "for k in _ERROR_DETAIL_KEYS if k in result" in src

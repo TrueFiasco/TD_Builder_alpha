@@ -150,8 +150,9 @@ def _bridge_refusal(path, action: str, around: bool = False) -> Optional[Result]
 	else:
 		return None
 	return error_result(
-		f"Refused: {where}. {action} it would cut the live connection, and that looks "
-		"like TouchDesigner hanging. Nothing was changed. Reading it still works. A "
+		f"Refused: {where}. The node tools do not change it: {action} it can break the "
+		"live connection, and that looks like TouchDesigner hanging. Nothing was "
+		"changed. Reading it still works. A "
 		"script (execute_python_script) could still do it; do not: ask the user to "
 		"change the component by hand.",
 		{"protected": bridge},
@@ -1813,7 +1814,7 @@ class TouchDesignerApiService(IApiService):
 				f"Parent node not found at path: {parent_path}",
 			)
 
-		refused = _bridge_refusal(getattr(parent_node, "path", parent_path), "Creating nodes in")
+		refused = _bridge_refusal(getattr(parent_node, "path", parent_path), "creating nodes in")
 		if refused is not None:
 			return refused
 
@@ -1909,7 +1910,7 @@ class TouchDesignerApiService(IApiService):
 		node = td.op(node_path)
 		if node is None or not node.valid:
 			return error_result(f"Node not found at path: {node_path}")
-		refused = _bridge_refusal(getattr(node, "path", node_path), "Deleting", around=True)
+		refused = _bridge_refusal(getattr(node, "path", node_path), "deleting", around=True)
 		if refused is not None:
 			return refused
 
@@ -1944,7 +1945,7 @@ class TouchDesignerApiService(IApiService):
 			return error_result(f"Method {method} not found on node {node_path}")
 		if method in _BRIDGE_UNSAFE_METHODS:
 			refused = _bridge_refusal(
-				getattr(node, "path", node_path), f"Calling {method}() on", around=(method == "destroy"))
+				getattr(node, "path", node_path), f"calling {method}() on", around=(method == "destroy"))
 			if refused is not None:
 				return refused
 
@@ -2385,7 +2386,7 @@ class TouchDesignerApiService(IApiService):
 
 		if node is None or not node.valid:
 			return error_result(f"Node not found at path: {node_path}")
-		refused = _bridge_refusal(getattr(node, "path", node_path), "Changing parameters on")
+		refused = _bridge_refusal(getattr(node, "path", node_path), "changing parameters on")
 		if refused is not None:
 			return refused
 

@@ -14,6 +14,7 @@
     "delete_node": {"class": "DESTRUCTIVE", "client_tool": "delete_td_node"},
     "exec_node_method": {"class": "DESTRUCTIVE", "client_tool": "exec_node_method"},
     "exec_python_script": {"class": "DESTRUCTIVE", "client_tool": "execute_python_script"},
+    "wireNode": {"class": "DESTRUCTIVE", "client_tool": "wire_td_node"},
     "captureTopOutput": {"class": "READ_ONLY", "client_tool": "capture_top_output"},
     "getTopInfo": {"class": "READ_ONLY", "client_tool": "get_top_info"},
     "getCookErrors": {"class": "READ_ONLY", "client_tool": "get_cook_errors"},

@@ -102,6 +102,9 @@ class _Op:
     def parent(self):
         return self._parent
 
+    def op(self, name):
+        return next((c for c in self.children if c.name == name), None)
+
     @property
     def inputs(self):
         return [c.connections[0].owner if c.connections else None for c in self.inputConnectors]
@@ -270,3 +273,219 @@ def test_overlaps_are_counted_per_container(live):
     _, text, _ = live("capture_network_layout", {"comp_path": "/p", "depth": 2},
                       _layout_answer(nodes))
     assert "Overlapping" not in text   # same place, different containers: no overlap
+
+
+# =============================================================================
+# Ticket 39: wire and unwire one input (wire_td_node)
+# =============================================================================
+
+class _FakeUndo:
+    """Stand-in for ``ui.undo`` (as test_live_undo_steps measures it): newest entry
+    first; a block with a change in it becomes one entry."""
+
+    def __init__(self):
+        self.globalState, self.state = True, False
+        self.undoStack, self.events, self._open, self._changed = [], [], None, False
+
+    def startBlock(self, name):
+        self.events.append(("start", name))
+        self._open, self._changed = name, False
+
+    def endBlock(self):
+        self.events.append(("end", self._open))
+        if self._open is not None and self._changed:
+            self.undoStack.insert(0, self._open)
+        self._open = None
+
+
+def _wiring_net(undo):
+    """/project1 with a noise TOP, a two-output TOP, a level TOP, a CHOP, a base COMP
+    (one input, one output) and a TOP after it. Every connect/disconnect is a change
+    the fake undo sees."""
+    root = _Op("/", "rootCOMP", 0, 0)
+    p = _Op("/project1", "containerCOMP", 0, 0, parent=root)
+    ops = {o.name: o for o in (
+        _Op("/project1/noise1", "noiseTOP", 0, 1, parent=p),
+        _Op("/project1/split1", "rgbkeyTOP", 1, 2, parent=p),
+        _Op("/project1/level1", "levelTOP", 1, 1, parent=p),
+        _Op("/project1/lfo1", "lfoCHOP", 0, 1, parent=p),
+        _Op("/project1/base1", "baseCOMP", 1, 1, parent=p),
+        _Op("/project1/null1", "nullTOP", 1, 1, parent=p),
+    )}
+    ops["project1"], ops["/"] = p, root
+    for o in ops.values():
+        for c in o.inputConnectors:
+            real_connect, real_disconnect = c.connect, c.disconnect
+
+            def connect(other, _f=real_connect):
+                _f(other)
+                undo._changed = undo._changed or undo._open is not None
+
+            def disconnect(_f=real_disconnect):
+                _f()
+                undo._changed = undo._changed or undo._open is not None
+
+            c.connect, c.disconnect = connect, disconnect
+    return ops
+
+
+@pytest.fixture
+def wiring(monkeypatch):
+    undo = _FakeUndo()
+    api = _load(os.path.join(_SERVICES, "api_service.py"), "api_service_wiring")
+    ops = _wiring_net(undo)
+    by_path = {o.path: o for o in ops.values()}
+    monkeypatch.setattr(api.td, "op", lambda p: by_path.get(p), raising=False)
+    monkeypatch.setattr(api.td, "ui", types.SimpleNamespace(undo=undo), raising=False)
+    monkeypatch.setattr(api.td, "parent", lambda: None, raising=False)
+    monkeypatch.delenv("TD_BUILDER_LIVE_UNDO", raising=False)
+    svc = api.TouchDesignerApiService()
+    monkeypatch.setattr(svc, "_ensure_restore_point_tracked", lambda: None)
+    return types.SimpleNamespace(svc=svc, ops=ops, undo=undo)
+
+
+def test_connect_by_output_and_input_index_is_one_undo_step(wiring):
+    r = wiring.svc.wire_node("/project1/level1", 0, "/project1/split1", 1)
+    assert r["success"] is True, r.get("error")
+    d = r["data"]
+    assert d["inputs"] == [{"from": "/project1/split1", "input": 0, "output": 1}]
+    assert wiring.ops["level1"].inputConnectors[0].connections[0].owner is wiring.ops["split1"]
+    assert wiring.undo.undoStack == [d["undo"]["step"]]
+    assert d["undo"]["recorded"] is True
+    assert d["undo"]["step"].startswith("TD Builder: wire_td_node ")
+    assert "/project1/split1" in d["undo"]["step"] and "/project1/level1" in d["undo"]["step"]
+
+
+def test_a_source_beside_the_node_can_be_named_alone(wiring):
+    r = wiring.svc.wire_node("/project1/level1", 0, "noise1")
+    assert r["success"] is True, r.get("error")
+    assert r["data"]["inputs"] == [{"from": "/project1/noise1", "input": 0}]
+
+
+def test_connecting_over_a_wire_says_what_it_replaced(wiring):
+    wiring.svc.wire_node("/project1/level1", 0, "/project1/noise1")
+    r = wiring.svc.wire_node("/project1/level1", 0, "/project1/split1", 0)
+    assert r["data"]["replaced"] == [{"from": "/project1/noise1", "output": 0}]
+    assert len(wiring.undo.undoStack) == 2
+
+
+def test_a_component_as_the_source_works(wiring):
+    r = wiring.svc.wire_node("/project1/null1", 0, "/project1/base1")
+    assert r["success"] is True, r.get("error")
+    assert r["data"]["inputs"] == [{"from": "/project1/base1", "input": 0}]
+
+
+def test_wiring_into_a_components_input_works(wiring):
+    r = wiring.svc.wire_node("/project1/base1", 0, "/project1/noise1")
+    assert r["success"] is True, r.get("error")
+    assert r["data"]["inputs"] == [{"from": "/project1/noise1", "input": 0}]
+
+
+def test_disconnect_lists_the_connections_read_back(wiring):
+    wiring.svc.wire_node("/project1/level1", 0, "/project1/noise1")
+    r = wiring.svc.wire_node("/project1/level1", 0, action="disconnect")
+    assert r["success"] is True, r.get("error")
+    assert r["data"]["inputs"] == []
+    assert r["data"]["replaced"] == [{"from": "/project1/noise1", "output": 0}]
+    assert wiring.ops["level1"].inputConnectors[0].connections == []
+    assert len(wiring.undo.undoStack) == 2 and r["data"]["undo"]["recorded"] is True
+
+
+def test_disconnecting_an_empty_input_changes_nothing_and_makes_no_step(wiring):
+    r = wiring.svc.wire_node("/project1/level1", 0, action="disconnect")
+    assert r["success"] is True
+    assert r["data"]["changed"] is False and wiring.undo.undoStack == []
+
+
+@pytest.mark.parametrize("args, words", [
+    (("/project1/nope", 0, "/project1/noise1"), ["/project1/nope", "not found", "Nothing was wired"]),
+    (("/project1/level1", 0, "/project1/nope"), ["/project1/nope", "not found"]),
+    (("/project1/level1", 3, "/project1/noise1"), ["input 3", "1 input", "0"]),
+    (("/project1/level1", 0, "/project1/split1", 2), ["output 2", "2 outputs", "0 to 1"]),
+    (("/project1/noise1", 0, "/project1/level1"), ["no inputs"]),
+    (("/project1/level1", 0, "/project1/lfo1"), ["CHOP", "TOP", "cannot"]),
+    (("/project1/level1", 0, "/project1/level1"), ["itself"]),
+    (("/project1/level1", 0, None), ["source_path"]),
+])
+def test_refused_with_a_reason_and_nothing_changed(wiring, args, words):
+    r = wiring.svc.wire_node(*args)
+    assert r["success"] is False
+    for w in words:
+        assert w in r["error"], (w, r["error"])
+    assert wiring.undo.undoStack == []
+    assert all(c.connections == [] for o in wiring.ops.values() for c in o.inputConnectors)
+
+
+def test_an_unknown_action_is_refused(wiring):
+    r = wiring.svc.wire_node("/project1/level1", 0, "/project1/noise1", action="swap")
+    assert r["success"] is False and "connect" in r["error"] and "disconnect" in r["error"]
+
+
+def test_wiring_inside_the_bridge_component_is_refused(wiring, monkeypatch):
+    api = sys.modules["td"]
+    monkeypatch.setattr(api, "parent", lambda: wiring.ops["project1"], raising=False)
+    r = wiring.svc.wire_node("/project1/level1", 0, "/project1/noise1")
+    assert r["success"] is False and "Refused" in r["error"]
+
+
+def _wire_answer(**over):
+    data = {"action": "connect", "node": "/project1/level1", "input": 0,
+            "source": "/project1/split1", "output": 1, "changed": True, "replaced": [],
+            "inputs": [{"from": "/project1/split1", "input": 0, "output": 1}],
+            "inputConnectorCount": 1,
+            "undo": {"step": "TD Builder: wire_td_node /project1/split1[1] -> /project1/level1[0]",
+                     "recorded": True}}
+    data.update(over)
+    return {"success": True, "data": data}
+
+
+def test_tool_answer_names_the_wire_and_the_inputs_read_back(live):
+    is_error, text, sent = live("wire_td_node", {"node_path": "/project1/level1",
+                                                 "source_path": "/project1/split1",
+                                                 "output_index": 1}, _wire_answer())
+    assert not is_error
+    assert sent[0][0] == "/api/nodes/wire"
+    assert sent[0][1]["json"] == {"nodePath": "/project1/level1", "inputIndex": 0,
+                                  "sourcePath": "/project1/split1", "outputIndex": 1,
+                                  "action": "connect"}
+    assert "Connected /project1/split1 (output 1) → /project1/level1 (input 0)" in text
+    assert "0←split1(out 1)" in text
+    assert "Not undoable" not in text
+
+
+def test_tool_answer_for_a_disconnect(live):
+    is_error, text, _ = live("wire_td_node", {"node_path": "/project1/level1",
+                                              "action": "disconnect"},
+                             _wire_answer(action="disconnect", source=None, output=None,
+                                          inputs=[], replaced=[{"from": "/project1/noise1",
+                                                                "output": 0}]))
+    assert not is_error
+    assert "Disconnected input 0 of /project1/level1 (was /project1/noise1" in text
+    assert "no wired inputs" in text
+
+
+def test_tool_refusal_is_an_error(live):
+    is_error, text, _ = live("wire_td_node", {"node_path": "/project1/level1",
+                                              "source_path": "/project1/lfo1"},
+                             {"success": False, "error": "TouchDesigner cannot connect a CHOP output into a TOP input."})
+    assert is_error and "CHOP" in text
+
+
+def test_an_older_component_says_it_has_no_wiring_route(live, monkeypatch):
+    client = __import__("td_live_client")
+
+    class _Old(_FakeClient):
+        async def _go(self, endpoint, **kw):
+            self.sent.append((endpoint, kw))
+            # What a component before 1.12.0 answers (openapi_router.route_request).
+            return httpx.Response(200, json={
+                "success": False, "data": None, "errorCategory": "not_found",
+                "error": "[NOT_FOUND] No route matched for POST /api/nodes/wire"})
+
+    monkeypatch.setattr(client, "TDClient", lambda **kw: _Old({}, []))
+    out = asyncio.run(client.call_live_tool("wire_td_node", {
+        "node_path": "/project1/level1", "source_path": "/project1/noise1"}))
+    text = out[0].text
+    assert isinstance(out, client.LiveFailure)
+    assert "older than 1.12.0" in text and "execute_python_script" in text
+

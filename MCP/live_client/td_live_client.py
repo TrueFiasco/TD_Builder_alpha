@@ -1774,6 +1774,68 @@ async def delete_td_node(arguments: dict) -> Sequence[TextContent]:
         return _fail(await _failure_message(e, read_timeout=20.0))
 
 
+def _route_missing(route_error) -> bool:
+    """A component older than the route answers it with "No route
+    matched" (HTTP 200, success false)."""
+    return isinstance(route_error, str) and "No route matched" in route_error
+
+
+async def wire_td_node(arguments: dict) -> Sequence[TextContent]:
+    """Ticket 39: connect or disconnect one input of a node (one undo step)."""
+    action = str(arguments.get("action") or "connect").strip().lower()
+    if action not in ("connect", "disconnect"):
+        return _fail(f'wire_td_node: action must be "connect" or "disconnect", got '
+                     f"{arguments.get('action')!r}. Nothing was sent to TouchDesigner.")
+    body = {"nodePath": arguments["node_path"],
+            "inputIndex": arguments.get("input_index", 0),
+            "action": action}
+    if action == "connect":
+        if not arguments.get("source_path"):
+            return _fail("wire_td_node: source_path is needed to connect. Nothing was sent "
+                         "to TouchDesigner.")
+        body["sourcePath"] = arguments["source_path"]
+        body["outputIndex"] = arguments.get("output_index", 0)
+        body = {k: body[k] for k in ("nodePath", "inputIndex", "sourcePath", "outputIndex",
+                                     "action")}
+    try:
+        async with TDClient() as client:
+            response = await client.post("/api/nodes/wire", json=body)
+            if response.status_code != 200:
+                return _fail(_status_message(response))
+            data = response.json()
+            if not data.get("success"):
+                if _route_missing(data.get("error")):
+                    return _fail(
+                        "wire_td_node is not in this webserver component (MCP API older "
+                        "than 1.12.0): nothing was wired. Swap in the current "
+                        "mcp_webserver_base.tox, or make the wire with execute_python_script "
+                        "(`op(dst).inputConnectors[i].connect(op(src).outputConnectors[o])`).")
+                return _fail(f"Not wired: {_why(data)}")
+            d = data.get("data") or {}
+            node = d.get("node") or arguments["node_path"]
+            if d.get("action") == "disconnect":
+                was = ", ".join(
+                    f"{w.get('from')} (output {w.get('output')})" for w in d.get("replaced") or [])
+                head = (f"Disconnected input {d.get('input')} of {node} (was {was})."
+                        if d.get("changed") else
+                        f"Input {d.get('input')} of {node} had no wire; nothing changed.")
+            else:
+                head = (f"Connected {d.get('source')} (output {d.get('output')}) → {node} "
+                        f"(input {d.get('input')}).")
+                if d.get("replaced"):
+                    head += " Replaced: " + ", ".join(
+                        f"{w.get('from')} (output {w.get('output')})" for w in d["replaced"]) + "."
+            wired = _inputs_text({"path": node, "inputs": d.get("inputs") or []})
+            lines = [head, f"Inputs of {node} read back: {wired}" if wired
+                     else f"{node} now has no wired inputs."]
+            text = "\n".join(lines)
+            if d.get("changed"):
+                text += _undo_note(d) + _restore_point_note(d)
+            return [TextContent(type="text", text=text)]
+    except Exception as e:
+        return _fail(await _failure_message(e, read_timeout=20.0))
+
+
 async def execute_python_script(arguments: dict) -> Sequence[TextContent]:
     """Execute arbitrary Python script in TouchDesigner."""
     try:
@@ -2512,6 +2574,32 @@ TD_LIVE_TOOLS: List[Tool] = [
     ),
     Tool(
         annotations=DESTRUCTIVE,
+        name="wire_td_node",
+        description=(
+            "Connect or disconnect ONE input of a node in running TouchDesigner, as one "
+            "undo step. connect: output_index of source_path into input_index of "
+            "node_path (a wire already there is replaced); a component works at either "
+            "end. disconnect: removes the wire into input_index. The answer lists the "
+            "node's inputs read back. Several wires: one execute_python_script."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "node_path": {"type": "string",
+                              "description": "Path of the node whose input is wired"},
+                "input_index": {"type": "integer", "minimum": 0, "default": 0},
+                "source_path": {"type": "string",
+                                "description": "connect: path of the source, or the name "
+                                               "of a node beside node_path"},
+                "output_index": {"type": "integer", "minimum": 0, "default": 0},
+                "action": {"type": "string", "enum": ["connect", "disconnect"],
+                           "default": "connect"}
+            },
+            "required": ["node_path"]
+        }
+    ),
+    Tool(
+        annotations=DESTRUCTIVE,
         name="execute_python_script",
         description=(
             "Execute arbitrary Python script in TouchDesigner. Returns result, stdout, and stderr.\n"
@@ -2778,6 +2866,7 @@ TD_LIVE_HANDLERS = {
     "delete_td_node": delete_td_node,
     "execute_python_script": execute_python_script,
     "exec_node_method": exec_node_method,
+    "wire_td_node": wire_td_node,
     "get_td_node_errors": get_td_node_errors,
     "get_td_classes": get_td_classes,
     "get_td_class_details": get_td_class_details,

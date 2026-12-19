@@ -83,6 +83,16 @@ the webserver component inside TouchDesigner reads them:
   request; a value that is not a whole number above 0 is ignored. Since MCP API 1.11.0. See
   `MCP/td-webserver/README.md`, "Request size limit".
 
+One switch is a **parameter on the webserver component** itself, not an environment variable:
+- **Follow Agent** (`Followagent`, a toggle; default: off) — off, the live tools never touch the
+  network editor: no pane, view, selection or node colour. On, after each edit the network editor
+  already open moves to the node created or changed (after a script, the node it created last);
+  nothing is selected, no pane is opened, and it is not an undo step. To switch it: select the
+  webserver component (`mcp_webserver_base`), open its parameters (`p`), and click **Follow Agent**.
+  It is read on every edit, so no restart is needed; `get_td_info` shows whether it is on. A
+  component older than MCP API 1.13.0 has no such toggle: drag in the current
+  `mcp_webserver_base.tox`. See `MCP/td-webserver/README.md`, "Follow Agent".
+
 ## Feedback records (D4 — opt-in, local-only)
 A diagnostic aid for your own debugging and for filing issue reports. **Off by default**;
 set `TD_FEEDBACK_ENABLED=true` (env, `.env`, or `search_config.json → "feedback_enabled"`)

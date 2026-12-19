@@ -1,6 +1,6 @@
 # TD Builder — Tool Reference
 
-41 tools across two MCP servers. All **offline** tools are key-free. The **live** tools require a
+42 tools across two MCP servers. All **offline** tools are key-free. The **live** tools require a
 running TouchDesigner (WebServer DAT on `:9981`); with TD down they return a clear "not running"
 message rather than failing.
 
@@ -42,13 +42,13 @@ message rather than failing.
 
 ---
 
-## Live server `td-builder-live` — 23 tools (TouchDesigner must be open)
+## Live server `td-builder-live` — 24 tools (TouchDesigner must be open)
 
 ### Live tools — visual feedback
 | Tool | Purpose | Key inputs |
 |---|---|---|
 | `capture_top_output` | Capture a TOP's rendered image (base64 JPEG/PNG) | `operator_path`, `format`, `resolution` |
-| `get_top_info` | TOP metadata (resolution, format, GPU mem) | `operator_path` |
+| `get_top_info` | TOP metadata (resolution, format, GPU mem, cook age); on a POP its counts, bounds, attributes with types and a capped sample of values | `operator_path`, `sample_count`, `sample_start` |
 | `capture_op_viewer` | Capture an operator's viewer | `operator_path` |
 | `capture_network_layout` | Node positions and wires; lists nodes that overlap | `comp_path`, `depth` |
 
@@ -74,6 +74,7 @@ message rather than failing.
 | `get_error_summary` | Summarized error report | — |
 | `get_python_exceptions` | Python runtime exceptions | — |
 | `get_glsl_status` | GLSL compile status (Info-DAT log + warnings; force-cooks first) | `node_path` or `file_path` |
+| `get_cook_performance` | Operators ranked by own cook time (CPU, GPU, share of the frame, frames since the last cook); capped and paged, components listed per branch | `path`, `limit`, `offset`, `sort`, `family` |
 
 ### Live tools — session safety
 | Tool | Purpose | Key inputs |

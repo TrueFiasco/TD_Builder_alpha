@@ -100,6 +100,12 @@ gives the script line), sends no node sizes in the network layout (overlapping
 nodes are not checked; the client says so), and ignores the `op_type` and
 `family` filters of `get_td_nodes` (the client refuses to show its unfiltered
 list as a filtered one).
+A component older than 1.13.0 has no `get_cook_performance` route (the client
+says so and gives the script line), reads TOPs only in `get_top_info` (on a POP
+the client gives the script that reads it) and has no Follow Agent toggle
+(`get_td_info` says it cannot follow). One that runs 1.13.0 code from disk but
+was dragged in before has no toggle either (`get_td_info`: "no Follow Agent
+toggle"): drag the new `.tox` in to get it.
 
 ## Request size limit
 
@@ -215,6 +221,81 @@ container with `overlap_groups()` from `MCP/engine/core/node_layout.py`, the cod
 `td_validate` and the build use, and lists the groups under "Overlapping nodes";
 docked DATs are marked. Touching edges do not count. With no overlap nothing is
 added. The component holds no copy of that code or its numbers.
+
+## Cook performance
+
+Since MCP API 1.13.0 `get_cook_performance` (route
+`GET /api/feedback/cook/performance`, read-only) ranks the operators under `path`
+(the whole tree; from `/`, TouchDesigner's own `/ui` and `/sys` are skipped
+whole) by their own cook time: `cpuCookTime` + `gpuCookTime` (`sort`: `total`,
+`cpu` or `gpu`). A component's children are rows of their own; nothing counts
+twice. Each row gives CPU and GPU ms, each as a share of the frame (1000 / cook
+rate ms), and the cook age of "Cook time age" above. `limit` (20, at most 100)
+and `offset` page the list; the answer counts what was read, what has a cook
+time, what was left out, what never cooked and what has not cooked recently.
+`family` keeps one family. The scan stops after 1 s and says so.
+
+- The frame totals count only operators that cooked this frame or the one
+  before, or that TouchDesigner flags `cookedThisFrame`/`cookedPreviousFrame`:
+  after a slow frame `absTime.frame` jumps (an operator cooking every frame read
+  "2 frames ago"). An old number is shown, marked, and left out of the totals.
+- The components directly under `path` are listed with the sum of what cooked
+  recently inside each, to read a large project one branch at a time. Not
+  TouchDesigner's `childrenCPUCookTime`: measured on 2025.33550 it held a total
+  542 frames old while the children cooked every frame.
+- The webserver component serving the request is left out and counted: its
+  callbacks DAT cooks while it serves a request, this one included (115 ms
+  "this frame" once).
+- One frame's numbers: right after a change a recompile can show as one slow
+  cook (a Blur TOP read 619 ms once, then 0.05 ms CPU and 0.8 ms GPU).
+
+Reading the cook times does not cook anything; the route opens no undo step
+and does not move the edit counter.
+
+## POP values in `get_top_info`
+
+Since MCP API 1.13.0 `get_top_info` on a POP answers with what it holds: the
+point, primitive and vertex counts, `bounds()`, each attribute class (point,
+vertex, primitive) with each attribute's name, type (`FLOAT32`, `UINT32`, ...),
+components and whether it is an array, and a sample of values: `sample_count`
+per attribute (5, at most 20) from `sample_start`; a value over 16 numbers is
+cut and named; at most 24 attributes per class are sampled. A TOP answer is
+unchanged; another family is refused, naming it. No new tool: `get_top_info` is
+the read-only tool that says what an operator's output holds without an image.
+
+Measured on 2025.33550: `points(name, 5, 3)` with start and count given by
+position ignores them and returns every point, so the component passes only
+`startIndex=` and `count=`; `computeBounds()` answers zeros on a POP. Reading the
+POP cooks it when it needs to, so the values follow a change made just before:
+in one script that set a Grid POP's `sizex` from 1 to 3, the reader gave the new
+values while a POP to CHOP still gave the old. The cook age is taken before the
+read (`cooked_by_this_call`). A custom attribute a GLSL POP creates (`Heat` on
+its Create Attributes page) is listed and sampled like any other.
+
+## Follow Agent
+
+Since MCP API 1.13.0 the component has a **Follow Agent** toggle (`Followagent`),
+off when it is dragged in. It is read on every edit (`utils/follow.py`), so it
+changes without a restart; `get_td_info` says `on`, `off` or that the component
+has no toggle.
+
+- **Off:** nothing about the network editor is read or changed: no pane, view,
+  selection or node colour, and the edit's answer has no `follow`.
+- **On:** after `create_td_node`, `update_td_node_parameters`, `wire_td_node`,
+  `exec_node_method` and `execute_python_script`, the network editor already
+  open (the current pane when it is one, else the first) shows the node: its
+  owner is set to the node's network, and its `x`/`y` to the node's centre. The
+  zoom is not set; a network the editor enters shows at the zoom TouchDesigner
+  keeps for it. Not `home(zoom=False, op=node)`: measured, it halved the zoom on
+  every call. When the owner changes, TouchDesigner puts back that network's
+  stored view on the next frame, so the centre is set again one frame later
+  (`run(..., delayFrames=1)`).
+- After a script, once, at the end: the operator it created last (not a docked
+  helper), else the one `place()` moved last; a script that only reads moves
+  nothing. A delete is not followed.
+- No pane is ever opened, nothing is selected or made current, no colour is set.
+  It runs after the agent's undo step has closed: no undo entry, and the edit
+  counter counts only the edit. The answer names where the editor moved.
 
 ## Undo
 
@@ -368,3 +449,5 @@ print([c.path for c in root.findChildren(type=COMP) if c.op('mpc_webserver') and
 ```
 
 Last verified end-to-end against TD 099.2025.33070 with MCP API 1.5.0 (embedded copy).
+MCP API 1.13.0 (tickets 40, 41, 50) was checked on 2025.33550 as a second component
+on port 9982, loaded from a `.tox` built from this code.

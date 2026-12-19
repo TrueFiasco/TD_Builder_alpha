@@ -488,6 +488,40 @@ def _undo_note(data) -> str:
     return ""
 
 
+_FOLLOW_HOW = ("the Follow Agent toggle on the webserver component's parameters; "
+               "no restart needed")
+
+
+def _follow_row(info: dict) -> str:
+    """Ticket 50 (MCP API 1.13.0): whether the network editor follows the agent."""
+    state = info.get("followAgent")
+    if state == "on":
+        return f"| Follow agent | on: the network editor moves to each node edited ({_FOLLOW_HOW}) |\n"
+    if state == "off":
+        return f"| Follow agent | off (the editor is never touched; to switch on: {_FOLLOW_HOW}) |\n"
+    if state == "absent":
+        return ("| Follow agent | not available: this component has no Follow Agent toggle "
+                "(it runs 1.13.0 code from disk); drag in the current mcp_webserver_base.tox |\n")
+    return ("| Follow agent | not available: this webserver component is older than 1.13.0 "
+            "and cannot follow the agent |\n")
+
+
+def _follow_note(data) -> str:
+    """Ticket 50: where the network editor moved after an edit (Follow Agent on).
+    Nothing when the switch is off: the answer then has no ``follow``."""
+    if not isinstance(data, dict) or not isinstance(data.get("follow"), dict):
+        return ""
+    f = data["follow"]
+    if f.get("moved"):
+        return f"\nFollow agent: network editor {f.get('pane')} now shows {f.get('node')}."
+    why = f.get("why")
+    if why == "no_network_editor":
+        return "\nFollow agent is on, but no network editor is open; none was opened."
+    if why == "nothing_to_show":
+        return ""
+    return f"\nFollow agent is on, but the editor did not move: {f.get('error') or why}."
+
+
 def _glsl_sidecar_note(sc) -> str:
     """Create-reply note for a GLSL-family op: TD's create() ships docked shader
     DAT(s) and a `<name>_info` — name them so the agent writes shader code into
@@ -641,18 +675,98 @@ def _cook_time_lines(info: dict):
                  "uses it.\n")
 
 
+def _num(v) -> str:
+    return f"{v:g}" if isinstance(v, (int, float)) and not isinstance(v, bool) else str(v)
+
+
+def _vec(v) -> str:
+    return "(" + ", ".join(_num(x) for x in v) + ")" if isinstance(v, list) else _num(v)
+
+
+def _render_pop_info(info: dict) -> str:
+    """Ticket 41: a POP's counts, bounds, attributes and sample values."""
+    def count(key):
+        v = info.get(key)
+        return f"{v:,}" if isinstance(v, int) else "n/a"
+
+    lines = [f"## POP Info: {info.get('operator_path')} ({info.get('type') or 'POP'})", "",
+             f"Points: {count('num_points')} | Primitives: {count('num_prims')} | "
+             f"Vertices: {count('num_verts')}"]
+    b = info.get("bounds")
+    if isinstance(b, dict):
+        lines.append(f"Bounds: min {_vec(b.get('min'))}, max {_vec(b.get('max'))}, "
+                     f"size {_vec(b.get('size'))}, center {_vec(b.get('center'))}")
+    else:
+        lines.append("Bounds: not read")
+    cook_row, cook_note = _cook_time_lines(info)
+    lines.append(cook_row.strip().strip("|").replace(" | ", ": ", 1).strip())
+    if cook_note.strip():
+        lines.append(cook_note.strip().replace("Reading this TOP's size made it cook",
+                                               "Reading this POP made it cook"))
+    sample = info.get("sample") or {}
+    start, n = sample.get("start", 0), sample.get("count", 0)
+    for cls, reader, word in (("point", "points", "points"), ("vert", "verts", "vertices"),
+                              ("prim", "prims", "primitives")):
+        attrs = info.get(f"{cls}_attributes") or []
+        if not attrs:
+            continue
+        values = sample.get(reader) or {}
+        lines += ["", f"### {cls.capitalize()} attributes ({len(attrs)})"]
+        shown = [len(v) for v in values.values() if isinstance(v, list)]
+        if shown and max(shown):
+            last = start + max(shown) - 1
+            lines.append(f"Sample: {word} {start} to {last}.")
+        lines += ["| Name | Type | Components | Sample |", "|------|------|------------|--------|"]
+        for a in attrs:
+            name = a.get("name")
+            comps = f"{a.get('size')}" + (" (array)" if a.get("is_array") else "")
+            v = values.get(name)
+            if isinstance(v, list):
+                cell = ", ".join(json.dumps(x) for x in v) or "none in range"
+            elif v is None:
+                cell = "not sampled"
+            else:
+                cell = str(v)
+            lines.append(f"| {name} | {a.get('type')} | {comps} | {cell} |")
+    if sample.get("cut_values"):
+        lines.append(f"\nValues cut to their first numbers: {', '.join(sample['cut_values'])}.")
+    if sample.get("attributes_not_sampled"):
+        lines.append("Not sampled (too many attributes): "
+                     + ", ".join(sample["attributes_not_sampled"]) + ".")
+    if sample.get("capped"):
+        lines.append(f"\nThe sample is capped at {n} elements per attribute; pass "
+                     "sample_start to read further.")
+    return "\n".join(lines)
+
+
+_OLD_TOP_INFO_POP_NOTE = (
+    " If it is a POP: this webserver component (MCP API older than 1.13.0) reads TOPs "
+    "only. Swap in the current mcp_webserver_base.tox, or read the POP with "
+    "execute_python_script: `p = op(path); p.numPoints(), p.bounds(), "
+    "[(a.name, str(a.type), a.size) for a in p.pointAttributes], "
+    "list(p.points('P', startIndex=0, count=5))` (start and count only as keywords: "
+    "given by position they are ignored and every point comes back; bounds(), not "
+    "computeBounds(), which answers zeros on a POP)."
+)
+
+
 async def get_top_info(arguments: dict) -> Sequence[TextContent]:
-    """Get metadata about a TOP operator without capturing."""
+    """Get metadata about a TOP operator without capturing; on a POP (MCP API 1.13.0)
+    its counts, bounds, attributes and sample values (ticket 41)."""
+    params = {"operator_path": arguments["operator_path"]}
+    for key in ("sample_count", "sample_start"):
+        if arguments.get(key) is not None:
+            params[key] = arguments[key]
     try:
         async with TDClient() as client:
-            response = await client.get("/api/feedback/top/info", params={
-                "operator_path": arguments["operator_path"]
-            })
+            response = await client.get("/api/feedback/top/info", params=params)
 
             if response.status_code != 200:
                 return _fail(_status_message(response))
 
             data = response.json()
+            if data.get("success") and data.get("data") and data["data"].get("family") == "POP":
+                return [TextContent(type="text", text=_render_pop_info(data["data"]))]
             if data.get("success") and data.get("data"):
                 info = data["data"]
                 cook_row, cook_note = _cook_time_lines(info)
@@ -666,8 +780,119 @@ async def get_top_info(arguments: dict) -> Sequence[TextContent]:
 | GPU Memory | {info['gpu_memory'] / 1024:.1f} KB |
 {cook_row}{cook_note}"""
                 return [TextContent(type="text", text=text)]
-            return _fail(f"Failed to get TOP info: {_why(data)}")
+            why = _why(data)
+            if isinstance(data.get("error"), str) and data["error"].startswith(
+                    "Operator is not a TOP:"):
+                why += _OLD_TOP_INFO_POP_NOTE
+            return _fail(f"Failed to get TOP info: {why}")
 
+    except Exception as e:
+        return _fail(await _failure_message(e, read_timeout=20.0))
+
+
+def _ago_text(row: dict, rate) -> str:
+    """How long ago an operator cooked, in the words get_top_info uses."""
+    ago = row.get("frames_since_cook")
+    if ago is None:
+        return "age unknown"
+    if ago == 0:
+        return "this frame"
+    if ago == 1:
+        return "the frame before"
+    text = f"{ago} frames ago"
+    if isinstance(rate, (int, float)) and rate > 0:
+        text += f" ({ago / rate:.1f} s)"
+    return text
+
+
+def _pct(value) -> str:
+    return f"{value:.1f} %" if isinstance(value, (int, float)) else "n/a"
+
+
+def _render_cook_performance(d: dict) -> str:
+    rate = d.get("cook_rate")
+    budget = d.get("budget_ms")
+    head = f"## Cook performance under {d.get('path')}"
+    if d.get("filter"):
+        head += f" ({d['filter'].get('family')} only)"
+    lines = [head, ""]
+    frame = (f"one frame = {budget:.2f} ms at {rate} fps" if isinstance(budget, (int, float))
+             else "frame length unknown (no cook rate)")
+    lines.append(
+        f"Cooked this frame or the one before: CPU {d.get('recent_cpu_ms', 0):.3f} ms "
+        f"({_pct(d.get('recent_cpu_share'))} of the frame), GPU {d.get('recent_gpu_ms', 0):.3f} ms "
+        f"({_pct(d.get('recent_gpu_share'))}); {frame}. Own cook times: a component's "
+        "children are rows of their own.")
+    counts = [f"{d.get('scanned', 0)} operators read", f"{d.get('measured', 0)} with a cook time"]
+    if d.get("stale"):
+        counts.append(f"{d['stale']} not cooked recently (their numbers are old, not a cost now)")
+    if d.get("never_cooked"):
+        counts.append(f"{d['never_cooked']} never cooked")
+    lines.append("; ".join(counts) + ".")
+    if d.get("interface_left_out"):
+        lines.append("TouchDesigner's own interface (/ui, /sys) is left out.")
+    if d.get("bridge_left_out"):
+        lines.append(f"The webserver component {d.get('bridge')} is left out "
+                     f"({d['bridge_left_out']} operators): it cooks while it serves a request, "
+                     "this one included.")
+    if d.get("complete") is False:
+        lines.append("⚠️ The scan stopped at its time limit: the list is not complete. "
+                     "Read one branch at a time (path).")
+    rows = d.get("rows") or []
+    if rows:
+        lines += ["", "| # | Operator | Type | CPU ms | GPU ms | CPU % frame | GPU % frame | Last cooked |",
+                  "|---|----------|------|--------|--------|-------------|-------------|-------------|"]
+        for r in rows:
+            ago = _ago_text(r, rate)
+            if not r.get("cooked_recently"):
+                ago = f"⚠️ {ago}"
+            lines.append(
+                f"| {r.get('rank')} | {r.get('path')} | {r.get('type')} | {r.get('cpu_ms', 0):.3f} "
+                f"| {r.get('gpu_ms', 0):.3f} | {_pct(r.get('cpu_share'))} | {_pct(r.get('gpu_share'))} "
+                f"| {ago} |")
+    else:
+        lines += ["", "No operator here has a cook time."]
+    if d.get("left_out"):
+        lines.append(
+            f"\n{d['left_out']} more ranked below these: call again with "
+            f"offset={d.get('next_offset', d.get('offset', 0) + d.get('returned', 0))}.")
+    branches = d.get("branches") or []
+    if branches:
+        lines += ["", f"Components directly under {d.get('path')}: what cooked recently inside each "
+                      "(itself included):",
+                  "| Component | CPU ms | GPU ms | CPU % frame | GPU % frame |",
+                  "|-----------|--------|--------|-------------|-------------|"]
+        for b in branches:
+            lines.append(f"| {b.get('path')} | {b.get('cpu_ms', 0):.3f} | {b.get('gpu_ms', 0):.3f} "
+                         f"| {_pct(b.get('cpu_share'))} | {_pct(b.get('gpu_share'))} |")
+        if d.get("branches_left_out"):
+            lines.append(f"({d['branches_left_out']} smaller components not shown.)")
+        lines.append("Pass one of them as path to rank what is inside it.")
+    return "\n".join(lines)
+
+
+async def get_cook_performance(arguments: dict) -> Sequence[TextContent]:
+    """Ticket 40: operators ranked by cook time, CPU and GPU, share of the frame, age."""
+    params = {"path": arguments.get("path") or "/"}
+    for key in ("limit", "offset", "sort", "family"):
+        if arguments.get(key) is not None:
+            params[key] = arguments[key]
+    try:
+        async with TDClient() as client:
+            response = await client.get("/api/feedback/cook/performance", params=params)
+            if response.status_code != 200:
+                return _fail(_status_message(response))
+            data = response.json()
+            if not data.get("success"):
+                if _route_missing(data.get("error")):
+                    return _fail(
+                        "get_cook_performance is not in this webserver component (MCP API "
+                        "older than 1.13.0). Swap in the current mcp_webserver_base.tox, or "
+                        "read the times with execute_python_script (`o.cpuCookTime`, "
+                        "`o.gpuCookTime`, `o.cookAbsFrame` for each `o` in "
+                        "`op(path).findChildren()`; reading them does not cook).")
+                return _fail(f"Cook performance not read: {_why(data)}")
+            return [TextContent(type="text", text=_render_cook_performance(data.get("data") or {}))]
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))
 
@@ -1263,6 +1488,7 @@ async def get_td_info(arguments: dict) -> Sequence[TextContent]:
 """
                 text += _project_rows(info.get("project"))
                 text += _timeline_rows(info.get("timeline"))
+                text += _follow_row(info)
                 # Session restore point (pre-mutation safety copy). Surface it so the
                 # AI can tell the user where rollback lives AND — critically — notice
                 # when the best-effort copy did NOT happen (skipped/unavailable), i.e.
@@ -1647,7 +1873,7 @@ async def create_td_node(arguments: dict) -> Sequence[TextContent]:
                 text += _glsl_sidecar_note(node.get("glsl_sidecars"))
                 text += _glsl_status_note(node.get("glslStatus"))
                 text += _restore_point_note(node)
-                text += _undo_note(node)
+                text += _undo_note(node) + _follow_note(node)
                 report = node.get("parameters")
                 if isinstance(report, dict) and report.get("failed"):
                     # Created, but not every parameter asked for was set.
@@ -1759,7 +1985,7 @@ async def update_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
                 text += _read_back_note(result, arguments["properties"], partial=bool(failed))
                 text += _glsl_status_note(result.get("glslStatus"))
                 text += _restore_point_note(result)
-                text += _undo_note(result)
+                text += _undo_note(result) + _follow_note(result)
                 # Partly done is a failed call: what was asked did not all happen.
                 return _fail(text) if failed else [TextContent(type="text", text=text)]
             if data.get("protected"):
@@ -1791,7 +2017,7 @@ async def delete_td_node(arguments: dict) -> Sequence[TextContent]:
             if data.get("success"):
                 text = f"Deleted: {arguments['node_path']}"
                 text += _restore_point_note(data.get("data") or {})
-                text += _undo_note(data.get("data") or {})
+                text += _undo_note(data.get("data") or {}) + _follow_note(data.get("data") or {})
                 return [TextContent(type="text", text=text)]
             return _fail(f"Failed: {_why(data)}")
 
@@ -1855,7 +2081,7 @@ async def wire_td_node(arguments: dict) -> Sequence[TextContent]:
                      else f"{node} now has no wired inputs."]
             text = "\n".join(lines)
             if d.get("changed"):
-                text += _undo_note(d) + _restore_point_note(d)
+                text += _undo_note(d) + _follow_note(d) + _restore_point_note(d)
             return [TextContent(type="text", text=text)]
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))
@@ -1883,7 +2109,7 @@ async def execute_python_script(arguments: dict) -> Sequence[TextContent]:
                 if result.get("stderr"):
                     text += f"\n**Stderr**:\n```\n{result['stderr']}\n```\n"
                 text += _restore_point_note(result)
-                text += _undo_note(result)
+                text += _undo_note(result) + _follow_note(result)
                 return [TextContent(type="text", text=_cut_answer(text))]
             return _fail(_cut_answer(f"Failed: {_why(data)}"))
 
@@ -1919,7 +2145,7 @@ async def exec_node_method(arguments: dict) -> Sequence[TextContent]:
                 payload = {k: v for k, v in payload.items() if k != "undo"}
                 text = json.dumps(payload, indent=2)
                 text += note
-                text += _undo_note(data["data"])
+                text += _undo_note(data["data"]) + _follow_note(data["data"])
                 return [TextContent(type="text", text=_cut_answer(text))]
             return _fail(_cut_answer(f"Failed: {_why(data)}"))
 
@@ -2252,16 +2478,51 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_top_info",
-        description="Get metadata about a TOP operator (resolution, aspect, pixel format, GPU memory, cook time) without capturing. The cook time says how many frames ago the operator last cooked; an operator nothing views or uses stops cooking and keeps an old cook time.",
+        description="Get metadata about a TOP operator (resolution, aspect, pixel format, GPU memory, cook time) without capturing. On a POP: point, primitive and vertex counts, bounds, every attribute with its type and components, and a capped sample of values, read from the POP itself (fresh right after a change, unlike a POP to CHOP). The cook time says how many frames ago the operator last cooked; an operator nothing views or uses stops cooking and keeps an old cook time.",
         inputSchema={
             "type": "object",
             "properties": {
                 "operator_path": {
                     "type": "string",
-                    "description": "Path to TOP operator"
+                    "description": "Path to a TOP or POP operator"
+                },
+                "sample_count": {
+                    "type": "integer", "minimum": 0, "maximum": 20, "default": 5,
+                    "description": "POP only: values per attribute (at most 20)"
+                },
+                "sample_start": {
+                    "type": "integer", "minimum": 0, "default": 0,
+                    "description": "POP only: first point (vertex, primitive) sampled"
                 }
             },
             "required": ["operator_path"]
+        }
+    ),
+    Tool(
+        annotations=READ_ONLY,
+        name="get_cook_performance",
+        description=(
+            "What a component costs to run: the operators under path ranked by their own "
+            "cook time (CPU + GPU, or sort by one), each with CPU and GPU ms, its share of "
+            "the frame and how many frames ago it last cooked (an operator that stopped "
+            "cooking keeps old numbers). Capped and paged (limit, offset) with the totals "
+            "and the count left out; the components directly under path are listed with "
+            "what cooked inside each, to read a large project one branch at a time. Read-only: "
+            "nothing cooks."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "default": "/",
+                         "description": "Branch to read (a component); \"/\" = the whole "
+                                        "project without TouchDesigner's /ui and /sys"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
+                "offset": {"type": "integer", "minimum": 0, "default": 0},
+                "sort": {"type": "string", "enum": ["total", "cpu", "gpu"], "default": "total"},
+                "family": {"type": "string",
+                           "enum": ["TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP"]}
+            },
+            "required": []
         }
     ),
     Tool(
@@ -2902,6 +3163,7 @@ TD_LIVE_HANDLERS = {
     "exec_node_method": exec_node_method,
     "wire_td_node": wire_td_node,
     "get_td_node_errors": get_td_node_errors,
+    "get_cook_performance": get_cook_performance,
     "get_td_classes": get_td_classes,
     "get_td_class_details": get_td_class_details,
     "get_td_module_help": get_td_module_help,

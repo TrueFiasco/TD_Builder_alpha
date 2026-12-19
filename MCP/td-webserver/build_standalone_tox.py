@@ -68,7 +68,10 @@ _ROOT_CPARM = (
 	"?\npages 1 params\n"
 	'772804866 Port Port 1 1 0 0 1 1 9999 2 0 "" "" params 0\n'
 	'772804867 Active Active 1 1 0 0 1 1 1 2 1 "" "" params 2\n'
-	'772804869 Restart Restart 1 1 0 0 1 1 1 2 0 "" "" params 1\n?\n'
+	'772804869 Restart Restart 1 1 0 0 1 1 1 2 0 "" "" params 1\n'
+	# Ticket 50 (MCP API 1.13.0): the network editor follows the agent; a toggle,
+	# off (0) when the component is dragged in. Read on every edit (utils/follow.py).
+	'772804867 Followagent "Follow Agent" 1 1 0 0 1 1 1 2 0 "" "" params 3\n?\n'
 )
 _ROOT_PARM = "?\npageindex 0 2\nenableexternaltox 0 off\nPort 67108928 9981\n?\n"
 _PARAMETER_N = (

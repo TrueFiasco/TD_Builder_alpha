@@ -67,8 +67,8 @@ referencing:
       example: "root.par.fps"
 
     - name: "iop"
-      description: "Internal operator (in extensions)"
-      example: "iop.myInternalOp"
+      description: "Internal operator shortcut: set iop0shortcut and iop0op ('./kid', a path from the component's own network) on the component; works only inside it"
+      example: "iop.Kid.par.const1value"
 
   # Common mistakes
   common_errors:
@@ -306,7 +306,7 @@ extensions:
 
           @property
           def MyProperty(self):
-              return self.ownerComp.par.custom1.eval()
+              return self.ownerComp.par.Speed.eval()  # custom parameter names start with a capital
 
           def MyMethod(self, arg1):
               # Custom logic
@@ -324,7 +324,7 @@ extensions:
   # Common extension patterns
   patterns:
     - name: "State management"
-      description: "Store and manage component state"
+      description: "Store and manage component state. Everything on self is lost at every re-init (extension code edit, extension parameter change, copy); StorageManager from TDStoreTools keeps items"
       code: |
         def __init__(self, ownerComp):
             self.ownerComp = ownerComp
@@ -341,8 +341,10 @@ extensions:
       code: |
         def Broadcast(self, eventName, data):
             for listener in self.ownerComp.findChildren(tags=['listener']):
-                if hasattr(listener.ext, 'OnEvent'):
-                    listener.ext.OnEvent(eventName, data)
+                # listener.ext.OnEvent would look for an extension NAMED OnEvent
+                for e in listener.extensions:
+                    if hasattr(e, 'OnEvent'):
+                        e.OnEvent(eventName, data)
 
 # TouchDesigner Utilities (tdu module)
 tdu_utilities:

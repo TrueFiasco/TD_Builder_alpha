@@ -66,7 +66,7 @@ Set all three in the MCP client config's `"env"` block for `td-builder-live` (se
 The **live server reads only the process environment** — it does not load the root `.env` (that
 file feeds the offline server's search stack).
 
-Two settings belong to **TouchDesigner's own environment**, not to the MCP client config, because
+Three settings belong to **TouchDesigner's own environment**, not to the MCP client config, because
 the webserver component inside TouchDesigner reads them:
 - `TD_BUILDER_LIVE_LOCAL_ONLY` (default: unset) — unset, the component's port answers every
   machine on the network that presents the token. Set to `1`, the port is bound to `127.0.0.1`
@@ -77,6 +77,21 @@ the webserver component inside TouchDesigner reads them:
   `exec_node_method`, one `execute_python_script` call) is one undo step in TouchDesigner's
   Edit > Undo. Set to `0` (or `false`/`no`/`off`) to make no undo steps, as before MCP API 1.9.0.
   Read on every edit. See `MCP/td-webserver/README.md`, "Undo".
+- `TD_BUILDER_LIVE_MAX_REQUEST_BYTES` (default: 8388608, 8 MiB) — the largest request body the
+  component acts on; a larger one is refused with HTTP 413 before any script runs. The live server
+  reads the same variable from its own environment and does not send a larger body. Read on every
+  request; a value that is not a whole number above 0 is ignored. Since MCP API 1.11.0. See
+  `MCP/td-webserver/README.md`, "Request size limit".
+
+One switch is a **parameter on the webserver component** itself, not an environment variable:
+- **Follow Agent** (`Followagent`, a toggle; default: off) — off, the live tools never touch the
+  network editor: no pane, view, selection or node colour. On, after each edit the network editor
+  already open moves to the node created or changed (after a script, the node it created last);
+  nothing is selected, no pane is opened, and it is not an undo step. To switch it: select the
+  webserver component (`mcp_webserver_base`), open its parameters (`p`), and click **Follow Agent**.
+  It is read on every edit, so no restart is needed; `get_td_info` shows whether it is on. A
+  component older than MCP API 1.13.0 has no such toggle: drag in the current
+  `mcp_webserver_base.tox`. See `MCP/td-webserver/README.md`, "Follow Agent".
 
 ## Feedback records (D4 — opt-in, local-only)
 A diagnostic aid for your own debugging and for filing issue reports. **Off by default**;

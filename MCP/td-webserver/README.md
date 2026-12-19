@@ -85,6 +85,217 @@ it at start; drag the new `.tox` in.
 A component older than 1.9.0 makes no undo steps (see "Undo" below): Ctrl+Z in
 TouchDesigner does not take back what the agent did, and the client says so after
 each edit.
+A component older than 1.10.0 lets a numbered save write one number above the one
+asked (see "Saving to the next numbered file"), adds a
+number to a `create_td_node` name that is taken instead of refusing, and lets the
+node tools delete or change the component itself; the client says so where it can
+tell (after a save, after a renamed create).
+A component older than 1.11.0 acts on a request of any size (the client still
+refuses to send one over the limit; see "Request size limit"), does not say what
+drives a bound or exported parameter and sends every parameter of a node (the
+client filters and pages them itself and says so), gives no age for a cook time,
+and sends no compile receipt after `create_td_node` with parameters on a GLSL op.
+A component older than 1.12.0 has no `wire_td_node` route (the client says so and
+gives the script line), sends no node sizes in the network layout (overlapping
+nodes are not checked; the client says so), and ignores the `op_type` and
+`family` filters of `get_td_nodes` (the client refuses to show its unfiltered
+list as a filtered one).
+A component older than 1.13.0 has no `get_cook_performance` route (the client
+says so and gives the script line), reads TOPs only in `get_top_info` (on a POP
+the client gives the script that reads it) and has no Follow Agent toggle
+(`get_td_info` says it cannot follow). One that runs 1.13.0 code from disk but
+was dragged in before has no toggle either (`get_td_info`: "no Follow Agent
+toggle"): drag the new `.tox` in to get it.
+
+## Request size limit
+
+Since MCP API 1.11.0 the component refuses a request whose body is over 8 MiB
+(8,388,608 bytes) with HTTP 413 and an answer naming the size and the limit,
+before the body is parsed, the token is checked or anything is routed: no script
+runs. The largest request the tools sent in 22,675 recorded live calls was a
+7,663-byte `execute_python_script`. `TD_BUILDER_LIVE_MAX_REQUEST_BYTES` in
+TouchDesigner's environment changes the limit (read on every request). The live
+client reads the same variable and does not send a larger body, so it also
+protects a component older than 1.11.0. The code is `modules/utils/request_limit.py`.
+
+What the Web Server DAT does before the component sees a request (measured on
+2025.33550): its own threads read the whole request, then the callback runs on
+TouchDesigner's main thread, one request at a time, in arrival order, several in
+one frame when they are waiting. The two parameters 2025.33550 added set how many
+requests it holds at once: Max Threads (`maxthreads`, default 16) plus Max Queued
+Requests (`maxqueued`, default 100). With 1 and 2, three of 30 requests sent at
+once were answered and the other 27 connections were closed with no HTTP answer;
+with 16 and 2, 18 were. Neither makes the handlers run side by side. The
+component leaves both at their defaults. The limit cannot stop the DAT reading a
+huge body; it stops TouchDesigner's main thread from parsing and acting on it.
+
+The connection is plain HTTP. (The Web Server DAT's minimum TLS version is left at
+TouchDesigner's default, TLS 1.2, since MCP API 1.12.0; it was built at TLS 1.0.
+It matters only if the server is switched to HTTPS.) On a network you do not control, switch on the
+local-only lock (`TD_BUILDER_LIVE_LOCAL_ONLY=1`) and reach TouchDesigner from
+another machine through an SSH tunnel or a VPN. The token does not change by
+itself; `MCP/COMM_LAYER.md` says how to change it by hand.
+
+## Starting parameters on create
+
+Since MCP API 1.11.0 `create_td_node` takes `parameters` (name: value, the values
+`update_td_node_parameters` takes; `properties` is another spelling). They are
+written in the same call and undo step and read back the same way: the answer
+counts them, names a value TouchDesigner holds differently, and on a GLSL op
+carries the compile receipt. A name the node lacks is listed as not set with the
+reason; the node stays, and the call is marked failed. The create step took and
+reported parameters before (1.6.0 on); what is new is the tool argument, the
+count and the receipt.
+
+## Reading parameters
+
+Since MCP API 1.11.0 `get_td_node_parameters` (route `GET /api/nodes/detail`):
+
+- `_expressions` gives what drives a parameter not set by hand: `expr` for an
+  expression, `bindExpr` for a bind, `exportOP` and `exportSource` for an export
+  (`{"type": "Channel", "name": ...}` for a CHOP export, `{"type": "Cell", "row",
+  "col"}` for a DAT export). Measured on 2025.33550.
+- `pattern` keeps matching names: TouchDesigner's own match (`node.pars()`),
+  case-sensitive, several patterns separated by spaces or commas.
+- `offset` and `limit` page the list. The answer adds `parameterCount`,
+  `returnedCount`, `offset`, `truncated` and, while more follow, `nextOffset`.
+- The client cuts an answer over its budget (`TD_ANSWER_MAX_BYTES`, 24 KB)
+  between whole parameters, never inside one, shortens a single value over 2,000
+  characters with a label, and says the offset of the next ones in a second text
+  block; the first block stays plain JSON.
+
+## Cook time age
+
+A cook time is only the cost now if the operator cooked recently. Measured on
+2025.33550: an operator nothing views or uses stops cooking and keeps its last
+`cookTime` (a Noise TOP showed its 50 ms first cook 624 frames later); one that
+never cooked has `cookAbsFrame` -1 and `cookTime` 0. Reading `cookTime` or
+`gpuMemory` does not make it cook; reading a TOP's `width`, `height`, `aspect` or
+`pixelFormat` does, when it needs a cook, and `get_top_info` reads them. Since MCP
+API 1.11.0 `get_top_info` takes the age first: `cook_abs_frame`,
+`frames_since_cook` (None when it never cooked), `cooked_recently` (this frame or
+the one before) as they were before the call, `cooked_by_this_call` (its own read
+made the TOP cook: `cook_time` is then that one cook) and `cook_rate`. The client
+says "last cooked N frames ago" and warns when the number is not the operator's
+cost in the running project.
+
+## Wiring one input
+
+Since MCP API 1.12.0 `wire_td_node` (route `POST /api/nodes/wire`) connects or
+disconnects one input of a node, as one undo step named
+`TD Builder: wire_td_node <source>[<output>] -> <node>[<input>]`.
+
+- `connect` (the default): output `output_index` of `source_path` into input
+  `input_index` of `node_path`. Both ends go through connectors, so a component
+  as the source works (TouchDesigner refuses the component itself as the
+  argument of `connect()`), and so does a component's own input. A wire already
+  on that input is replaced; the answer names it. `source_path` may be the name
+  of a node beside `node_path`.
+- `disconnect`: removes the wire into `input_index`. An input with no wire
+  changes nothing and makes no step.
+- Refused, nothing changed: a node or source that does not exist, an index the
+  node lacks (the answer gives how many it has), a node into itself, anything in
+  this component, and a wire TouchDesigner will not make (the answer names both
+  families).
+- The answer lists the node's inputs as read back after the change.
+
+Several wires at once stay a job for one `execute_python_script`.
+
+## Listing nodes by type or family
+
+Since MCP API 1.12.0 `get_td_nodes` takes `op_type` (TouchDesigner's own type
+name, any case: `glslTOP`) and `family` (`TOP`, `CHOP`, `SOP`, `DAT`, `MAT`,
+`COMP`, `POP`), alone or with `pattern`. They filter the same nodes as before:
+the direct children, or with a pattern the whole tree below. They are checked
+against TouchDesigner's `families`: an unknown family is refused with the list,
+an unknown type with the nearest names and the types under the parent. A
+filtered answer adds `filter` and `leftOut` (matched but cut by `limit`); an
+answer without a filter is unchanged.
+
+## Overlapping nodes in the layout capture
+
+Since MCP API 1.12.0 `capture_network_layout` sends each node's tile
+(`w`, `h`: `nodeWidth`, `nodeHeight`), the operator it is docked to
+(`docked_to`) and its container (`parent`). The live client groups the tiles per
+container with `overlap_groups()` from `MCP/engine/core/node_layout.py`, the code
+`td_validate` and the build use, and lists the groups under "Overlapping nodes";
+docked DATs are marked. Touching edges do not count. With no overlap nothing is
+added. The component holds no copy of that code or its numbers.
+
+## Cook performance
+
+Since MCP API 1.13.0 `get_cook_performance` (route
+`GET /api/feedback/cook/performance`, read-only) ranks the operators under `path`
+(the whole tree; from `/`, TouchDesigner's own `/ui` and `/sys` are skipped
+whole) by their own cook time: `cpuCookTime` + `gpuCookTime` (`sort`: `total`,
+`cpu` or `gpu`). A component's children are rows of their own; nothing counts
+twice. Each row gives CPU and GPU ms, each as a share of the frame (1000 / cook
+rate ms), and the cook age of "Cook time age" above. `limit` (20, at most 100)
+and `offset` page the list; the answer counts what was read, what has a cook
+time, what was left out, what never cooked and what has not cooked recently.
+`family` keeps one family. The scan stops after 1 s and says so.
+
+- The frame totals count only operators that cooked this frame or the one
+  before, or that TouchDesigner flags `cookedThisFrame`/`cookedPreviousFrame`:
+  after a slow frame `absTime.frame` jumps (an operator cooking every frame read
+  "2 frames ago"). An old number is shown, marked, and left out of the totals.
+- The components directly under `path` are listed with the sum of what cooked
+  recently inside each, to read a large project one branch at a time. Not
+  TouchDesigner's `childrenCPUCookTime`: measured on 2025.33550 it held a total
+  542 frames old while the children cooked every frame.
+- The webserver component serving the request is left out and counted: its
+  callbacks DAT cooks while it serves a request, this one included (115 ms
+  "this frame" once).
+- One frame's numbers: right after a change a recompile can show as one slow
+  cook (a Blur TOP read 619 ms once, then 0.05 ms CPU and 0.8 ms GPU).
+
+Reading the cook times does not cook anything; the route opens no undo step
+and does not move the edit counter.
+
+## POP values in `get_top_info`
+
+Since MCP API 1.13.0 `get_top_info` on a POP answers with what it holds: the
+point, primitive and vertex counts, `bounds()`, each attribute class (point,
+vertex, primitive) with each attribute's name, type (`FLOAT32`, `UINT32`, ...),
+components and whether it is an array, and a sample of values: `sample_count`
+per attribute (5, at most 20) from `sample_start`; a value over 16 numbers is
+cut and named; at most 24 attributes per class are sampled. A TOP answer is
+unchanged; another family is refused, naming it. No new tool: `get_top_info` is
+the read-only tool that says what an operator's output holds without an image.
+
+Measured on 2025.33550: `points(name, 5, 3)` with start and count given by
+position ignores them and returns every point, so the component passes only
+`startIndex=` and `count=`; `computeBounds()` answers zeros on a POP. Reading the
+POP cooks it when it needs to, so the values follow a change made just before:
+in one script that set a Grid POP's `sizex` from 1 to 3, the reader gave the new
+values while a POP to CHOP still gave the old. The cook age is taken before the
+read (`cooked_by_this_call`). A custom attribute a GLSL POP creates (`Heat` on
+its Create Attributes page) is listed and sampled like any other.
+
+## Follow Agent
+
+Since MCP API 1.13.0 the component has a **Follow Agent** toggle (`Followagent`),
+off when it is dragged in. It is read on every edit (`utils/follow.py`), so it
+changes without a restart; `get_td_info` says `on`, `off` or that the component
+has no toggle.
+
+- **Off:** nothing about the network editor is read or changed: no pane, view,
+  selection or node colour, and the edit's answer has no `follow`.
+- **On:** after `create_td_node`, `update_td_node_parameters`, `wire_td_node`,
+  `exec_node_method` and `execute_python_script`, the network editor already
+  open (the current pane when it is one, else the first) shows the node: its
+  owner is set to the node's network, and its `x`/`y` to the node's centre. The
+  zoom is not set; a network the editor enters shows at the zoom TouchDesigner
+  keeps for it. Not `home(zoom=False, op=node)`: measured, it halved the zoom on
+  every call. When the owner changes, TouchDesigner puts back that network's
+  stored view on the next frame, so the centre is set again one frame later
+  (`run(..., delayFrames=1)`).
+- After a script, once, at the end: the operator it created last (not a docked
+  helper), else the one `place()` moved last; a script that only reads moves
+  nothing. A delete is not followed.
+- No pane is ever opened, nothing is selected or made current, no colour is set.
+  It runs after the agent's undo step has closed: no undo entry, and the edit
+  counter counts only the edit. The answer names where the editor moved.
 
 ## Undo
 
@@ -113,6 +324,61 @@ requests open no step. The code is `modules/utils/undo.py`.
 Measured on TouchDesigner 2025.33070: creating 100 nodes in one step costs no
 measurable time over creating them with no step, and one Ctrl+Z removes all of
 them.
+
+## Saving to the next numbered file
+
+`save_td_project(mode="increment")` saves the open project to `<name>.<N>.toe`,
+N above every number on disk, and the project moves there. Two things
+TouchDesigner does on such a save (measured on 2025.33550 and 2025.33070):
+
+- **Increment Filename preference** (`ui.preferences['general.inc']`; 2 by
+  default here): at 1 or 2 `project.save(path)` writes the asked number plus one.
+  Since MCP API 1.10.0 the component sets it to 0 for the save and puts the value it read back
+  afterwards, also when the save fails; no dialog is involved. If it cannot be
+  put back, the answer says so and gives the value to set by hand.
+- **`<name>.toe`**: TouchDesigner rewrites it with every numbered save (creates
+  it if it was not there), whatever the preference, so it then holds the new
+  save. The component does not undo this (owner's decision); the answer says
+  "also rewritten" (or "created") by TouchDesigner.
+
+The file really written is still read back from the project, and the answer
+names it if it is not the one asked. A component older than 1.10.0 leaves the
+preference on, so the number can be one higher than asked; the client says so
+after each save.
+
+## Creating a node with a name that is taken
+
+Since MCP API 1.10.0 `create_td_node` with a `node_name` that a child of the
+parent already has (any type, a docked helper included) creates nothing: the
+answer names the node there, its type, path and docked helpers, and says to use
+it or choose another name. A retry after a timeout is therefore told that the
+first attempt made the node, instead of making a second one. Scripts are not
+affected: `create()` in a script still adds a number. A component older than
+1.10.0 adds the number (`noise1` -> `noise2`); the client says so.
+
+## The node tools leave this component alone
+
+Since MCP API 1.10.0 the node tools refuse to change the component serving the
+request (`td.parent()` in a request) or anything inside it: `delete_td_node` on
+it, inside it, or on a component that contains it; `update_td_node_parameters`
+on it or inside it; `create_td_node` inside it; `exec_node_method` `destroy` or
+`changeType` on those. Deleting or editing it cut the live connection, which
+looked like TouchDesigner hanging. The answer says why and that nothing changed;
+reading it still works. A script can still do it, and the skill says not to:
+change the component by hand. A component older than 1.10.0 does what it is
+told.
+
+## GLSL POP output attributes
+
+A GLSL POP whose `outputattrs` names an attribute its output does not have (not
+in the input, not created by the op) compiles with no error and no warning
+(measured on 2025.33550 with `P Cd` on a Grid POP). Since MCP API 1.10.0 the
+compile-status receipt after an edit of a GLSL POP lists such names
+(`missing_output_attributes`: the names, the attribute class, what the output
+has), and the client turns it into a note. Wildcard names count as missing when
+they match nothing. The check is in the live receipt only, not in `td_validate`
+(owner's answer). This receipt is imported at request time, so an older
+component beside a newer one gets it too (see below).
 
 ## Two components in one TouchDesigner
 
@@ -183,3 +449,5 @@ print([c.path for c in root.findChildren(type=COMP) if c.op('mpc_webserver') and
 ```
 
 Last verified end-to-end against TD 099.2025.33070 with MCP API 1.5.0 (embedded copy).
+MCP API 1.13.0 (tickets 40, 41, 50) was checked on 2025.33550 as a second component
+on port 9982, loaded from a `.tox` built from this code.

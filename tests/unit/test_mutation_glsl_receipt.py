@@ -314,3 +314,22 @@ def test_update_client_renders_compile_failure(client_mod, monkeypatch):
     assert "Updated 1 parameters" in text
     assert "GLSL COMPILE FAILED" in text
     assert "ERROR: 0:3: syntax error" in text
+
+
+# ---- ticket 16: a GLSL POP output attribute its output does not have -----------
+
+def test_glsl_status_note_names_a_missing_output_attribute(client_mod):
+    note = client_mod._glsl_status_note({
+        "checked_node": "/project1/glsl1", "is_glsl": True, "ok": True, "compile_failed": False,
+        "missing_output_attributes": {"names": ["Cd"], "attrclass": "point",
+                                      "present": ["P", "N", "Tex"]},
+    })
+    assert "Cd" in note and "outputattrs" in note
+    assert "P, N, Tex" in note
+    assert "compile OK" in note
+
+
+def test_glsl_status_note_without_missing_attributes_says_nothing_of_them(client_mod):
+    note = client_mod._glsl_status_note({"checked_node": "/p/g", "is_glsl": True, "ok": True,
+                                         "compile_failed": False})
+    assert "outputattrs" not in note

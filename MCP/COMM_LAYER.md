@@ -1,7 +1,7 @@
 # MCP Communication Layer (alpha standard)
 
 TD Builder ships **two** MCP servers (Python, stdio): the offline `td-builder`
-(18 key-free tools) and the live `td-builder-live` (22 tools for a running
+(18 key-free tools) and the live `td-builder-live` (24 tools for a running
 TouchDesigner). This document is the contract every tool conforms to so the
 servers are portable across MCP clients (Claude Desktop, ChatGPT Desktop,
 Cursor, Cline, Continue, …) and LLM-agnostic (plain MCP + JSON-Schema; no
@@ -130,8 +130,11 @@ cross-origin responses or complete a preflight for the `Authorization` header.
   machine) or tunnel it (SSH/VPN). **TLS is out of scope this release** — token
   auth is the control, not confidentiality.
 - **The token does not expire.** Rotate it by hand (above).
-- **No request-size limit.** TouchDesigner has received the whole body before the
-  controller sees it; the token is checked before the body is parsed.
+- **Request size.** Since MCP API 1.11.0 a body over 8 MiB
+  (`TD_BUILDER_LIVE_MAX_REQUEST_BYTES`) is refused with HTTP 413 before it is
+  parsed or routed, and the client does not send one. TouchDesigner has still
+  received the whole body by then (see `td-webserver/README.md`, "Request size
+  limit").
 - **Screenshare leak.** Only the token *path* is printed on generation, never the
   value; still, treat `~/.td_builder/api_token` as a secret.
 - **File permissions.** `chmod 600` is applied on POSIX only; on Windows the file

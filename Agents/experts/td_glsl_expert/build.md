@@ -229,7 +229,7 @@ This will NOT work - GLSL TOP doesn't have a "code" parameter.
       "name": "shader_code",
       "type": "text",
       "family": "DAT",
-      "textContent": "// Pixel shader\nout vec4 fragColor;\nvoid main() {\n  fragColor = vec4(1,0,0,1);\n}"
+      "content": "// Pixel shader\nout vec4 fragColor;\nvoid main() {\n  fragColor = vec4(1,0,0,1);\n}"
     },
     {
       "name": "glsl1",
@@ -246,14 +246,14 @@ This will NOT work - GLSL TOP doesn't have a "code" parameter.
 ### Parameter Reference
 | Shader Type | Text DAT Field | GLSL TOP Parameter |
 |-------------|----------------|-------------------|
-| Pixel/Fragment | `textContent` | `pixeldat` |
-| Vertex | `textContent` | `vertexdat` |
+| Pixel/Fragment | `content` | `pixeldat` |
+| Vertex | `content` | `vertexdat` |
 
 ### Checklist (BUG-014, BUG-015, BUG-017 Prevention)
 - [ ] **BUG-015**: Shader has `out vec4 fragColor;` declaration (TD does NOT auto-declare this)
 - [ ] **BUG-014**: GLSL TOP uses `pixeldat` parameter (NOT `dat` - that param doesn't exist)
 - [ ] **BUG-017**: Text DAT has `language: "glsl"` parameter for syntax highlighting
-- [ ] Shader code in Text DAT with `textContent` field
+- [ ] Shader code in Text DAT with `content` field
 - [ ] GLSL TOP `pixeldat` param references Text DAT name
 - [ ] Vertex shader uses `vertexdat` param if needed
 - [ ] Text DAT created BEFORE GLSL TOP in operator list
@@ -268,7 +268,7 @@ When creating Text DAT for GLSL code, set the language parameter:
   "parameters": {
     "language": "glsl"
   },
-  "textContent": "out vec4 fragColor;\nvoid main() { fragColor = vec4(1.0); }"
+  "content": "out vec4 fragColor;\nvoid main() { fragColor = vec4(1.0); }"
 }
 ```
 

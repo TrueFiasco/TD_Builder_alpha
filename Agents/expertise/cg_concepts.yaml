@@ -28,7 +28,7 @@ algorithms:
       - color: "RGBA values"
     gpu_suitability: "high - parallel updates"
     td_mapping:
-      operators: ["particle SOP", "popnet", "geoCOMP with instancing", "glslTOP"]
+      operators: ["particle SOP", "particle POP", "geoCOMP with instancing", "glslTOP"]
       patterns: ["particle_system", "glsl_particle_swarm"]
     confidence: 0.95
 

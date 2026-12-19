@@ -38,7 +38,7 @@ Per the MCP spec, `destructiveHint` and `idempotentHint` are meaningful **only w
 | `DESTRUCTIVE` | `False` | `True` | `False` | May mutate/destroy live graph state or run arbitrary code. |
 
 Destructive tools all take `idempotentHint=False` conservatively: `create_td_node`
-auto-suffixes on name collision, `update_td_node_parameters` can pulse params or add
+refuses a taken name (a repeat call fails; an older component adds a number instead), `update_td_node_parameters` can pulse params or add
 sequence children, and the exec tools are arbitrary — none are safely idempotent.
 
 **D3 save/snapshot tool (`save_td_project`, live surface): `WRITE_CHECKPOINT`.** It
@@ -54,8 +54,8 @@ unattended.
 **`save_td_project(mode="increment")` (build-review ticket 08): class kept, with a known
 gap.** Annotations are per tool, not per mode. The increment mode writes a NEW file
 each call (so it is not idempotent: a second call writes the next number), and it
-moves the open project to that file; TouchDesigner has also been seen to rewrite the
-unnumbered `<name>.toe`. It never overwrites a file it chose (the target and the next
+moves the open project to that file; TouchDesigner also rewrites (or creates) the
+unnumbered `<name>.toe` on every numbered save, and the answer says so. It never overwrites a file it chose (the target and the next
 number up must not exist) and does not change the live graph. The honest hint triple
 for that mode would be `readOnlyHint=False, destructiveHint=False,
 idempotentHint=False` (the shape of the offline `WRITE_ADDITIVE`), which the live
@@ -88,32 +88,34 @@ there.
 | **td_build_project** | **WRITE_ADDITIVE** | writes a `.tox`/`.toe` to disk; never touches the live graph |
 | **register_component** | **WRITE_ADDITIVE_IDEMPOTENT** | writes the user registry + user Chroma store + manifest (+ optional palette `.tox` copy) — all OUTSIDE the shipped KB; every write is a name-keyed delete-then-upsert, so re-running is idempotent (honest `idempotentHint=True`, W7 owner decision 1) |
 
-## Live `td-builder-live` (22) — 16 read-only + 1 write-checkpoint + 5 destructive
+## Live `td-builder-live` (24) — 17 read-only + 1 write-checkpoint + 6 destructive
 
 | Tool | Class | Note |
 |---|---|---|
 | capture_top_output | READ_ONLY | forces a cook (not a persistent mutation) |
-| get_top_info | READ_ONLY | |
+| get_top_info | READ_ONLY | on a POP: counts, bounds, attributes and a capped sample; reading the POP may make it cook, as reading a TOP's size does (MCP API 1.13.0) |
 | get_cook_errors | READ_ONLY | |
 | get_error_summary | READ_ONLY | |
-| capture_network_layout | READ_ONLY | |
+| capture_network_layout | READ_ONLY | also lists nodes whose tiles overlap (MCP API 1.12.0) |
 | get_python_exceptions | READ_ONLY | |
 | capture_op_viewer | READ_ONLY | forces a cook; op-viewer families use a temp viewer created+destroyed within the call |
 | get_glsl_status | READ_ONLY | reads the shader Info DAT (may create+destroy a temp Info DAT) — no persistent mutation on this surface; the persistent docked `<name>_info` is created only by the update_td_node_parameters receipt (see that row) |
 | get_td_info | READ_ONLY | |
-| get_td_nodes | READ_ONLY | |
+| get_td_nodes | READ_ONLY | `op_type` / `family` filters (MCP API 1.12.0) |
 | get_td_node_parameters | READ_ONLY | |
 | get_td_node_errors | READ_ONLY | |
 | get_td_classes | READ_ONLY | |
 | get_td_class_details | READ_ONLY | |
 | get_td_module_help | READ_ONLY | |
 | get_mutation_status | READ_ONLY | reports what committed since server start (post-timeout recovery) |
+| get_cook_performance | READ_ONLY | reads cook times only (reading them does not cook); no undo step, the edit counter does not move (MCP API 1.13.0) |
 | **save_td_project** | **WRITE_CHECKPOINT** | default `checkpoint` mode: dialog-proof filesystem copy of the last-saved `.toe`; never mutates the graph; overwrites a stable target. `increment` mode saves to a new numbered file and moves the project there (not idempotent; see above) |
-| **create_td_node** | **DESTRUCTIVE** | adds a node (auto-suffixes → not idempotent) |
+| **create_td_node** | **DESTRUCTIVE** | adds a node (a taken name is refused → a repeat call fails, not idempotent) |
 | **update_td_node_parameters** | **DESTRUCTIVE** | mutates params (may pulse / add sequence children); its W-A3 GLSL receipt may create+dock a persistent `<name>_info` Info DAT on the checked GLSL op if it lacks one (owner decision 2026-07-14 — within this class); the receipt resolves the consuming GLSL op via dock/sibling/capped project scan (read-only scan, no extra mutation) |
 | **delete_td_node** | **DESTRUCTIVE** | destroys a node + descendants |
 | **execute_python_script** | **DESTRUCTIVE** | arbitrary Python in TD |
 | **exec_node_method** | **DESTRUCTIVE** | arbitrary method (`.destroy()`, `.save()`, …) |
+| **wire_td_node** | **DESTRUCTIVE** | connects or disconnects one input (MCP API 1.12.0); a connect replaces the wire already on that input; one undo step |
 
 ## Where the code lives
 
@@ -130,7 +132,7 @@ there.
   `tests/unit/test_live_tool_risk.py`.
 
 Annotations add fields to `Tool(...)`; they change no tool **name** or **count** by
-themselves. D3/#26 added live tools (19→22) without touching the offline inventory or
+themselves. D3/#26 added live tools (19→22), ticket 39 one more (22→23, `wire_td_node`) and ticket 40 another (23→24, `get_cook_performance`), without touching the offline inventory or
 the agent-eval `tool_inventory_hash` (sorted names of the offline server); **W7's
 `register_component` (17→18 offline) is the change that flips that hash** — its
 owner-machine baseline re-capture is sequenced immediately after the W7 merge.

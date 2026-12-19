@@ -114,11 +114,11 @@ def onOffToOn(channel, sampleIndex, val, prev):
 class MyExtension:
     def __init__(self, ownerComp):
         self.ownerComp = ownerComp
-        self._state = {}
+        self._state = {}  # emptied at every re-init; StorageManager keeps items
 
     @property
     def MyProperty(self):
-        return self.ownerComp.par.custom1.eval()
+        return self.ownerComp.par.Speed.eval()  # custom parameter names start with a capital
 
     def MyMethod(self, arg1):
         # Custom logic

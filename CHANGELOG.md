@@ -11,6 +11,7 @@
   `pattern` rows). The build refuses before writing anything when one of these files is
   missing, untracked or has uncommitted changes; a test fails if a `kb_build` module reads the
   corpus copy again. Nothing was rebuilt.
+- **Guidance statements proven wrong are corrected (ticket 57).** Checks on a running TouchDesigner 2025.33550 (tickets 04, 42-47) found wrong names, call forms and claims in the skill, five expertise files and two expert prompts: `instancechop` is `instanceop`; there is no `popnet` operator (Particle POP -> Force Radial POP -> Null POP, `targetpop`); a new Noise CHOP has one channel `chan1`; `points('P', 0, 5)` ignores start and count (keywords only); the lagging point reader is POP to CHOP (`downloadtype`), not a Delete POP; a Feedback POP loop advances only while something cooks its end; in a parameter a sibling is its bare name, not `../name`; an unassigned GLSL MAT uniform is undefined, not 0; `TDTexCoord` gives no UVs on POP geometry; `par.custom1`, the `iop` line, the `hasattr(listener.ext, ...)` broadcast and unwarned state on `self` in the Python expertise; the Lister's outputs are the DATs `out_table` and `out_selected`. `tests/unit/test_guidance_proven_wrong.py` fails on each old wording a test can catch.
 - **The KB follows TouchDesigner 2025.33550** (owner-approved edits 7b and 15-19, 19 Dec
   2026: "approve all 6"). The census was recaptured on 2025.33550
   (655 creatable operators, was 650; the census now records the count change and its
@@ -46,6 +47,14 @@
   (it stamped 2025.32820 whatever it read).
 
 ### Added
+- **One page with every ticket** (`scripts/ticket_board.py`). It reads every ticket map
+  named in a local sources file (ticket folders on disk or on a branch, and the defect
+  triage board), checks each status against the pull requests it names on GitHub, and
+  writes one self-contained HTML page: totals per map and status, the decisions waiting
+  for the owner, what can start now, ticket files whose status line is out of date, and
+  maps that could be lost (untracked, unpushed or outside git). `--check` exits 1 when
+  the page is older than a ticket file or would read differently; `--offline` skips
+  GitHub and says so on the page.
 - **Each live edit is one undo step in TouchDesigner.** The webserver component wraps
   every edit it serves (create, update and delete through the node tools,
   `exec_node_method`, one whole `execute_python_script` call) in an undo block, so the
@@ -183,6 +192,30 @@
   expert prompts match.
 
 ### Fixed
+- **A GLSL POP output attribute that does not exist is named** (ticket 16; owner: in the
+  live receipt, not in `td_validate`; MCP API 1.10.0). `outputattrs='P Cd'` compiled with
+  no error and no warning and `Cd` was simply not there. The receipt after a GLSL POP
+  edit now names each output attribute the output does not have, with what it has; an
+  attribute the op creates gets no note.
+- **The node tools cannot delete or change the webserver component** they talk through
+  (ticket 11; MCP API 1.10.0). Delete on it, inside it or on a component containing it,
+  parameter edits on it or inside it, creating inside it and `exec_node_method`
+  `destroy`/`changeType` there are refused with the reason; nothing changes and reads
+  still work. Doing it cut the connection and looked like TouchDesigner hanging. A
+  script can still do it; the skill says not to.
+- **`create_td_node` refuses a name that is taken** (ticket 10; owner: "refuse and tell";
+  MCP API 1.10.0). Nothing is created; the answer names the node there, its type, path
+  and docked helpers, and says to use it or choose another name. A retry after a timeout
+  made a second node (`noise2`); it is now told the first attempt made it. Scripts are
+  not affected. An older component still adds a number; the client says so.
+- **A numbered save writes exactly the number asked** (ticket 15; webserver component
+  MCP API 1.10.0). TouchDesigner's Increment Filename preference (2 here) made
+  `project.save(path)` write the asked number plus one; the save now sets it to 0 for the
+  call and puts the value back, also when the save fails. TouchDesigner also rewrites (or
+  creates) the unnumbered `<name>.toe` on every numbered save, whatever the preference;
+  that is not undone (owner's decision), and the answer says "also rewritten" or
+  "created". The read-back of the file really written stays. An older component leaves
+  the preference on; the client says so.
 - **Live tools after the TouchDesigner 2025.33070 upgrade** (webserver component
   MCP API 1.7.0; swap the component as for 1.6.0 below). A failed Python callback
   (a Script CHOP/DAT `onCook`, an Execute DAT) leaves `errors()` and `warnings()`

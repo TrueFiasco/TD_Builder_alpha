@@ -88,7 +88,8 @@ def _dyn_operation_ids(module_file: Path) -> set:
 
 def _registered_operation_ids() -> set:
     """Every operationId the runtime router (_routes_by_operation_id) will hold:
-    OpenAPI schema + feedback handlers + D3 session handlers."""
+    OpenAPI schema + feedback handlers + D3 session handlers + node handlers
+    (wire_td_node, MCP API 1.12.0)."""
     ops: set = set()
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
     for _path, item in schema["paths"].items():
@@ -97,6 +98,7 @@ def _registered_operation_ids() -> set:
                 ops.add(op["operationId"])
     ops |= _dyn_operation_ids("feedback_handlers.py")
     ops |= _dyn_operation_ids("session_handlers.py")
+    ops |= _dyn_operation_ids("node_handlers.py")
     return ops
 
 
@@ -134,7 +136,7 @@ def test_every_client_tool_is_mapped_one_to_one(live):
         f"client<->map mismatch: only-in-map={mapped - tool_names}, "
         f"only-in-tools={tool_names - mapped}"
     )
-    assert len(risk) == len(tool_names) == 22  # W-A2 added get_glsl_status
+    assert len(risk) == len(tool_names) == 24  # W-A2 added get_glsl_status; ticket 39 wire_td_node; ticket 40 get_cook_performance
 
 
 # --------------------------------------------------------------------------

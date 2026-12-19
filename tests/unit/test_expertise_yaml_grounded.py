@@ -10,7 +10,9 @@ layer. Editing them costs one diff and zero embedding compute, so the bar's
 rationale does not reach them.
 
 WHAT THE CENSUS EXPOSED HERE. `td_operators.yaml` carried 7 fabricated POP
-entries with the giveaway `python_class: ''`, and `td_network_patterns.yaml`
+entries with the giveaway `python_class: ''` (that file reached no expert and
+is quarantined since 2026-12-18, see quarantine/README.md), and
+`td_network_patterns.yaml`
 carried a `particle_system` design pattern whose FOUR operator types
 (addPOP / sourcePOP / forcePOP / renderPOP) and container (geoCOMP) are all
 non-existent -- a wholly fabricated network shipped with `confidence: 0.8`. A
@@ -50,16 +52,8 @@ PHANTOM_NAMES = [
     "Add_POP", "Velocity_POP",
 ]
 
-# td_file_formats.yaml deliberately RECORDS a failure
-# ("dragPOP: Bad node type POP:drag - no ground truth available"). Documenting
-# that something does not work is correct and useful; it is not an assertion
-# that the operator exists.
-DOCUMENTS_FAILURES = {"td_file_formats.yaml"}
-
-
 def _yaml_files():
-    return sorted(p for p in EXPERTISE.glob("*.yaml")
-                  if p.name not in DOCUMENTS_FAILURES)
+    return sorted(EXPERTISE.glob("*.yaml"))
 
 
 def _walk(node, path="$"):
@@ -146,23 +140,15 @@ def test_no_phantom_spelling_survives_anywhere_in_network_patterns():
     assert hits == [], "corrected spellings reappeared:\n  " + "\n  ".join(hits)
 
 
-def test_phantom_free_files_still_reference_real_operators():
-    """Guard against the removal being over-broad: the POP family must still be
-    described. A test that passes because the content is gone is not a pass."""
-    text = (EXPERTISE / "td_operators.yaml").read_text(encoding="utf-8")
-    for real in ["Noise_POP", "Transform_POP", "Null_POP"]:
-        assert real in text, f"{real} should still be documented"
-
-
 # ---------------------------------------------------------------------------
 # Every operator a teaching file LISTS must be creatable in the census.
 #
 # The checks above sweep for a fixed list of known-bad spellings, so a NEW
 # phantom sails through. The ones below derive "real" from the census itself:
-# td_operators_v2.yaml's operator_index (which says of itself "All operators in
-# operator_index are valid build targets") still listed force / glslcreate /
-# linethick POP, and the td_network_analysis skill taught a "Force" POP. None is
-# creatable in the census build. The census, not the knowledge base, is truth.
+# an operator index in an expertise file (quarantined since 2026-12-18) still
+# listed force / glslcreate / linethick POP, and the td_network_analysis skill
+# taught a "Force" POP. None is creatable in the census build. The census, not
+# the knowledge base, is truth.
 # ---------------------------------------------------------------------------
 import re  # noqa: E402
 
@@ -183,7 +169,6 @@ SPELLING_VARIANTS = {
 NOT_A_CLAIM = {
     "compTOP": "named as the WRONG alias for compositeTOP",
     "inputCHOP": "a Python member (me.inputCHOP), not an operator",
-    "dragPOP": "td_file_formats.yaml records the build FAILURE for it",
 }
 # Palette component names (cornerPinPOP, referenceCHOP, ...) are .tox files,
 # not operators.
@@ -210,56 +195,6 @@ def test_spelling_variant_targets_are_creatable():
     assert {t for t in SPELLING_VARIANTS.values() if t not in CENSUS_TYPES} == set()
     assert {t for t in NOT_A_CLAIM if t in CENSUS_TYPES} == set(), (
         "now creatable -- drop it from NOT_A_CLAIM")
-
-
-def test_operator_index_lists_only_creatable_operators():
-    doc = yaml.safe_load(
-        (EXPERTISE / "td_operators_v2.yaml").read_text(encoding="utf-8"))
-    bad = []
-    for section in ("operator_index", "sweet_16"):
-        for fam, names in (doc.get(section) or {}).items():
-            for name in names:
-                if not _is_creatable(str(name), fam):
-                    bad.append(f"{section}.{fam}: {name!r}")
-    assert bad == [], (
-        "td_operators_v2.yaml lists operators that are not creatable in the "
-        "census:\n  " + "\n  ".join(bad))
-
-
-def test_operator_index_lists_every_creatable_operator():
-    """The designer prompts say: a name that is not in the index does not create.
-    An operator the KB has no entry for yet (census_guard.KNOWN_HOLES: the five
-    TouchDesigner 2025.33550 added, until the next rebuild) cannot be built either,
-    so it joins the index in the change that rebuilds the KB with it."""
-    sys.path.insert(0, str(REPO / "scripts"))
-    import census_guard
-    doc = yaml.safe_load(
-        (EXPERTISE / "td_operators_v2.yaml").read_text(encoding="utf-8"))
-    census = json.loads((REPO / "eval" / "ground_truth" / "td_census.json")
-                        .read_text(encoding="utf-8"))["operators"]
-    missing = {fam: sorted({t[:-len(fam)] for t in types if t not in census_guard.KNOWN_HOLES}
-                           - {str(n) for n in doc["operator_index"][fam]})
-               for fam, types in census.items()}
-    assert {f: m for f, m in missing.items() if m} == {}
-    listed = {f"{n}{fam}" for fam, names in doc["operator_index"].items() for n in names}
-    assert not listed & census_guard.KNOWN_HOLES, "in the index before the KB has it"
-
-
-def test_operator_catalogue_names_only_creatable_operators():
-    doc = yaml.safe_load(
-        (EXPERTISE / "td_operators.yaml").read_text(encoding="utf-8"))
-    bad = []
-    blocks = dict(doc["operators"]["operators"])
-    blocks.update({f: v for f, v in doc["operators"].items() if f in FAMILIES})
-    for fam, entries in blocks.items():
-        for name in entries:
-            if name.startswith("_"):
-                continue  # _last_updated / _confidence bookkeeping keys
-            if not _is_creatable(name, fam):
-                bad.append(f"{fam}: {name}")
-    assert bad == [], (
-        "td_operators.yaml documents operators that are not creatable in the "
-        "census:\n  " + "\n  ".join(bad))
 
 
 def _teaching_files():
@@ -334,10 +269,10 @@ FIRST_WORDS = {fam: {e["name"].split("_")[0].lower() for e in entries}
                for fam, entries in OPERATOR_TYPES["operators"].items()}
 _SPACED_RX = re.compile(
     r"((?:\b[A-Z0-9][A-Za-z0-9]*(?:[ \-][A-Z0-9][A-Za-z0-9]*)*) )(%s)\b" % "|".join(FAMILIES))
-# Quoted from TouchDesigner's own text, not a claim that an operator exists.
-SPACED_NOT_A_CLAIM = {
-    ("td_operators.yaml", "Depth Only MAT"): "the Depth MAT's documented summary",
-}
+# Quoted from TouchDesigner's own text, not a claim that an operator exists:
+# {(file name, display name): why}. Empty since the operator catalogue that
+# quoted the Depth MAT's summary was quarantined (2026-12-18).
+SPACED_NOT_A_CLAIM: dict = {}
 
 
 def _spaced_phantoms(text: str):

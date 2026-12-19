@@ -46,8 +46,12 @@ Use `claude_desktop_config.json` (template below — replace `<RELEASE_ROOT>` wi
 - Setting **`TD_BUILDER_ROOT`** makes the install fully relocatable (the server resolves `KB/`,
   `Agents/`, etc. from there). Without it, paths are inferred from the file location.
 - The **live server** needs TouchDesigner running with `td-webserver/mcp_webserver_base.tox`
-  imported (its WebServer DAT listens on `http://127.0.0.1:9981`; override with `TD_API_URL`).
-- See `docs/SETUP/` for ChatGPT-desktop and Cursor variants.
+  imported. Its WebServer DAT listens on port 9981 on **every network interface** by default,
+  guarded by a token; the live server calls it at `http://127.0.0.1:9981` (override with
+  `TD_API_URL`) and reads the token from `~/.td_builder/api_token` itself. To let only this machine
+  reach the port, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own environment (not in
+  the client config) and restart TouchDesigner: see [COMM_LAYER.md](COMM_LAYER.md), "Local-only lock".
+- See `docs/SETUP/` for Claude Code (`claude mcp add`), ChatGPT-desktop and Cursor variants.
 
 ## What each server exposes
 

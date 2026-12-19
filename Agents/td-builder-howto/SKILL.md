@@ -57,7 +57,7 @@ calls; for big data print counts, shapes or a sample, never the whole thing (an 
 
 ### 2. GLSL compile errors are invisible via `.errors()`
 
-`get_td_node_errors` (which calls `node.errors()` server-side) **does not surface compute/GLSL shader compile failures**. A broken shader will run as a no-op, the node will look fine via the normal error API, and you will debug the wrong layer for hours.
+`node.errors()` **never carries the compiler's own messages**. Measured on 2025.33070: on a GLSL TOP a failed compile leaves `errors()` empty and shows only as a warning; on a GLSL MAT or GLSL POP `errors()` says the compile failed but not why. The reason is only in the Info DAT. A broken shader runs as a no-op, and without the Info DAT you will debug the wrong layer for hours.
 
 **The fast path (use this first):** call **`get_glsl_status(node_path)`** — it reads the
 shader's Info DAT AND folds in `op.warnings()` in one call, and answers with the
@@ -119,6 +119,7 @@ TD can crash, sometimes during heavy compute, sometimes for no obvious reason. W
 - **Why no dialogs:** the live connection runs on TD's **single main thread**. A dialog opened **by a script** (any `ui.*` dialog, an overwrite prompt) stops every later answer until someone clicks it, and nothing can dismiss it from code. A dialog the user opens from the menu does not stop answers. So in a script never call `ui.*` dialogs, and never `project.save()` with no path or onto a file that exists; the script tool refuses both forms (a deterrent: an aliased or computed call gets through). A save to a new path that does not exist yet is allowed.
 - **`save_td_project()` with no mode (`"checkpoint"`)** copies the last-saved `.toe` into the project's `Backup/` folder. It never touches the open project and never sees unsaved changes; `source_mtime` in the answer says how old the copy is.
 - **The server takes an automatic pre-mutation restore point** — a pure filesystem copy of the last-saved on-disk `.toe`, once per server process, before the first mutation. Its outcome is in `get_td_info`'s `restorePoint` field: `status: ok` means a rollback copy exists (at `path`); `skipped`/`unavailable` means there is **no rollback point**. Either way it captures **last-saved state only** — unsaved in-session edits are never in it.
+- **Each live edit is one undo step** (webserver component MCP API 1.9.0): a node tool, `exec_node_method` or one whole `execute_python_script` call shows in TouchDesigner's Edit > Undo as `TD Builder: <tool> <target>`, and Ctrl+Z there takes it back, a script that failed part way included. `get_mutation_status` does not see an undo the artist makes: after they undo, read the network again before building on it.
 
 Save at milestones and before anything heavy (large bakes, big point ops, `.tox` exports).
 
@@ -131,12 +132,13 @@ mutation since that save — surface that (`source_mtime` + the seq delta) befor
 
 Every op you create gets an explicit position the same call. If you create three ops without setting `nodeX`/`nodeY`, they all stack at (0,0) and the user has to manually drag them apart. This is the most common visual landmine in agent-built networks.
 
-**Default placement rules:**
+**Default placement rules.** A node is 130 wide and 90 tall, docked helpers included (measured on 2025.33070), so the steps below leave a gap of 20 across and 60 between rows:
 
 - **Downstream of an existing op** (you just wired its input from `upstream`): `new.nodeX = upstream.nodeX + 150`, `new.nodeY = upstream.nodeY`
 - **Sibling of an existing op** (parallel chain, no connection): `new.nodeX = sibling.nodeX`, `new.nodeY = sibling.nodeY + 150`
 - **First op in an empty container**: start at `(0, 0)`; the next one grows right or down from there
 - **Sidecar ops** (Info DATs, callback DATs, helper Text DATs documenting an op): place ~150 below the op they document — they're not part of the data flow
+- **Ops with docked helpers** (GLSL ops, Script ops): the helpers sit 120 below their op and 160 apart to the right, which is where a row 150 below would go. Put the next row 300 below such an op, and when the op to its right has helpers too, step right 160 for each helper of the left op (a GLSL TOP has three: 480)
 
 Read direction in TD networks is **left → right** (data) with **control/ancillary ops below**. Don't break that.
 
@@ -401,7 +403,7 @@ Symptom of hitting this: your fix obviously worked (you verified it in the scrip
 
 Feedback POPs iterate on timeline playback; `cook(force=True)` does not advance the sim. Two phases:
 
-**During the task — you drive the controls yourself.** Every feedback POP has two pulse params, `initializepulse` (snapshot the input and wait) and `startpulse` (begin the loop), and one toggle, `play` (on by default; off pauses the loop). Pulse via script (`op('fb').par.initializepulse.pulse()`, then `op('fb').par.startpulse.pulse()`), make sure `play` is on (`op('fb').par.play = True`), advance frames by nudging the timeline or letting it run wall-clock, then verify state with `poptoCHOP`. Do not tell the user to press anything mid-task.
+**During the task — you drive the controls yourself.** Every feedback POP has two pulse params, `initializepulse` (snapshot the input and wait) and `startpulse` (begin the loop), and one toggle, `play` (on by default; off pauses the loop). Pulse via script (`op('fb').par.initializepulse.pulse()`, then `op('fb').par.startpulse.pulse()`), make sure `play` is on (`op('fb').par.play = True`; do not pulse it, a pulse holds it on for one frame only), advance frames by nudging the timeline or letting it run wall-clock, then verify state with `poptoCHOP`. Do not tell the user to press anything mid-task.
 
 **At hand-off — point the user at the interactive control.** The convention is keys `1`/`2`/`3` → `initializepulse`/`startpulse`/`play` (key 3 flips the toggle). Before telling the user to press them, check whether a keyboard CHOP wired to these controls already exists in the project. If it does, use the convention. If it doesn't, **search the KB for a feedback POP + keyboard-wiring exemplar** (`find_operator_examples('keyboardinCHOP')`, `find_similar_networks` with the right keywords) — the exemplar is the source of truth for the create-and-wire tool calls. If the KB has no such exemplar, tell the user it's missing rather than improvising, and fall back to telling them how to drive the controls from a Text DAT (`op('fb').par.initializepulse.pulse()` etc.). Flag the missing exemplar — it's worth adding to the KB.
 

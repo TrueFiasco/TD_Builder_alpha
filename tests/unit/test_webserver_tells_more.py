@@ -610,7 +610,9 @@ def test_update_names_values_read_back_differently(live, api, service, monkeypat
 
 def test_update_all_as_asked_is_a_short_confirmation(live):
     data = {"success": True, "data": {"updated": ["amp"], "failed": [],
-                                      "readBackChecked": 1, "readBackDiffers": {}}}
+                                      "readBackChecked": 1, "readBackDiffers": {},
+                                      "undo": {"step": "TD Builder: update_td_node_parameters /p/n",
+                                               "recorded": True}}}
     _, text, _ = live("update_td_node_parameters",
                       {"node_path": "/p/n", "properties": {"amp": 1}}, data)
     assert text == "Updated 1 parameters, read back as asked."

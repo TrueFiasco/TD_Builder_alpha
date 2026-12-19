@@ -18,6 +18,14 @@ Set env `PYTHONIOENCODING=utf-8` (and `TD_BUILDER_ROOT=<RELEASE_ROOT>` for reloc
 [`../../MCP/README.md`](../../MCP/README.md) / `MCP/claude_desktop_config.json`. Confirm with
 `get_server_info` (version `0.2.1`).
 
+## Live-TD tools
+Import `<RELEASE_ROOT>/MCP/td-webserver/mcp_webserver_base.tox` into TouchDesigner 2025+. Its
+WebServer DAT listens on port 9981 on every network interface by default; the live server calls it
+at `TD_API_URL` (default `http://127.0.0.1:9981`). The token the component writes to
+`~/.td_builder/api_token` is read by the live server itself. To let only this machine reach the
+port, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own environment and restart it (see
+[`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.md), "Local-only lock").
+
 ## Get better results
 - Before a complex build, ask the model to call **`get_expert_prompt`** and follow it (experts:
   `td_designer`, `network_builder`, `td_glsl_expert`, `td_python_expert`, `ui_expert`, `critic`).

@@ -14,7 +14,7 @@ self-hosted** (pre-CLA public-PR RCE risk).
 
 | Job | Trigger | Runner | Deps | KB | Runs | Gate |
 |---|---|---|---|---|---|---|
-| `docs-lint` | PR + push | ubuntu | none (stdlib) | – | `python scripts/docs_lint.py` | exit code |
+| `docs-lint` | PR + push | ubuntu | none (stdlib) | – | `python scripts/docs_lint.py`, then `python scripts/skill_lint.py` (rules and known faults: `scripts/skill_lint_rules.json`) | exit code of each |
 | `hermetic` | PR + push | ubuntu **+** windows | `.github/requirements-light.txt` | **absent** (guard step enforces) | `pytest tests/engine tests/unit -m "not requires_kb" -q` | 0 failures + collection floor **555** |
 | `engine-kb` | PR + push | windows | same light list | cached release fetch | `pytest tests/engine tests/unit -q` | 0 failures + collection floor **724** |
 | `kb-full` | nightly + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | acceptance+measure, then `tests/retrieval_user`, then retrieval eval vs committed baseline, then agent-eval Lane R `--compare` | 0 failures + pass floors **22** (acceptance) / **12** (retrieval_user); `scripts/ci_compare_eval.py` exit code; Lane R exit code (see [Lane R](#agent-eval-lane-r-kb-full)) |

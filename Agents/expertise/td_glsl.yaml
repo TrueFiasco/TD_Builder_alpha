@@ -2,14 +2,14 @@
 # TouchDesigner-specific GLSL guidance for TOP/MAT/POP/SOP plus general GLSL best practices
 
 schema_version: "1.0"
-last_updated: "2025-12-21T00:00:00Z"
-update_count: 1
-validated_against: "td_universal_parsed.json; TD GLSL TOP/MAT docs; OPSnippets ground truth"
+last_updated: "2026-12-18"
+update_count: 2
+validated_against: "wiki Write a GLSL TOP/Material/POP; every template compiled live on 2025.33550"
 
 overview:
   scope: "GLSL in TouchDesigner (TOP, MAT, SOP/particle pipelines) and general GLSL correctness."
   td_builtins:
-    - vUV: "Fragment UV coords in GLSL TOP"
+    - vUV: "Fragment UV coords in GLSL TOP; a vec3, so sample with vUV.st"
     - texture: "GLSL TOP samples an input TOP with texture(sTD2DInputs[i], vUV.st) -- the standard GLSL call. NOTE: there is no TDTexture2D helper (common hallucination); always use texture()."
     - sTD2DInputs: "Array of sampler2D inputs for GLSL TOP"
     - uTD2DInfos: "Input sizing info; uTD2DInfos[i].res = vec4(1/w,1/h,w,h) -> resolution is .zw, inverse/texel is .xy"
@@ -25,15 +25,15 @@ builtin_uniforms:
 
   available:
     vUV:
-      type: "vec2"
-      description: "Fragment UV coordinates (0-1 range)"
+      type: "vec3"
+      description: "Fragment UV coordinates (0-1 range). texture(sTD2DInputs[0], vUV) fails: 'no matching overloaded function'"
       usage: "vec2 uv = vUV.st;"
       context: "GLSL TOP fragment shader"
 
     sTD2DInputs:
       type: "sampler2D[]"
       description: "Array of input texture samplers (one per connected input)"
-      usage: "texture(sTD2DInputs[0], vUV)"
+      usage: "texture(sTD2DInputs[0], vUV.st)"
       context: "GLSL TOP fragment shader"
       warning: "Index must be < number of connected inputs"
 
@@ -62,12 +62,11 @@ builtin_uniforms:
   # CRITICAL: Uniforms that DO NOT EXIST
   NOT_AVAILABLE:
     - name: "uTDGeneral"
-      reason: "DOES NOT EXIST - commonly hallucinated by AI models"
-      what_happens: "Shader compilation error: 'uTDGeneral' undeclared"
+      reason: "Not in a GLSL TOP ('undeclared identifier'). A GLSL MAT declares it, holding only ambientColor and viewport: no time"
       correct_alternative: "Define custom uniform with absTime.seconds expression"
 
     - name: "uTDGeneral.totalSeconds"
-      reason: "DOES NOT EXIST - there is no uTDGeneral struct"
+      reason: "No such field: a GLSL MAT says 'no such field in structure'; a GLSL TOP has no uTDGeneral"
       correct_alternative: "uniform float uTime; // bind to absTime.seconds"
 
     - name: "totalSeconds"
@@ -104,14 +103,14 @@ auto_provided_do_not_redeclare:
     - name: "sTD2DInputs[]"
       auto_declaration: "uniform sampler2D sTD2DInputs[N];"
       DO_NOT_WRITE: "uniform sampler2D sTD2DInputs[1];"
-      usage: "texture(sTD2DInputs[0], vUV)"
+      usage: "texture(sTD2DInputs[0], vUV.st)"
       note: "TD auto-sizes array based on connected inputs"
 
     - name: "vUV"
-      auto_declaration: "in vec2 vUV;"
-      DO_NOT_WRITE: "in vec2 vUV;"
+      auto_declaration: "in vec3 vUV;"
+      DO_NOT_WRITE: "in vec2 vUV; (or vec3)"
       usage: "vec2 uv = vUV.st;"
-      note: "Fragment UV coordinates (0-1 range)"
+      note: "Fragment UV coordinates (0-1 range), a vec3"
 
     - name: "uTD2DInfos[]"
       auto_declaration: "TD provides this struct array"
@@ -136,9 +135,10 @@ auto_provided_do_not_redeclare:
   correct_minimal_shader: |
     // CORRECT: Minimal GLSL TOP shader
     // TD auto-provides: #version, vUV, sTD2DInputs[], uTD2DInfos[], uTDOutputInfo
+    // Pass every colour written out through TDOutputSwizzle() (wiki guide).
     out vec4 fragColor;
     void main() {
-        fragColor = texture(sTD2DInputs[0], vUV);
+        fragColor = TDOutputSwizzle(texture(sTD2DInputs[0], vUV.st));
     }
 
   wrong_shader_example: |
@@ -173,6 +173,7 @@ custom_uniforms:
     common_expressions:
       - expr: "absTime.seconds"
         description: "Total seconds since TD started (float)"
+        long_runs: "A float uniform keeps 24 bits: steps grow to 1/128 s after a day, 1/16 s after a week. For installations running many hours, wrap it where the animation repeats: absTime.seconds % period"
       - expr: "absTime.frame"
         description: "Current frame number"
       - expr: "me.time.seconds"
@@ -186,8 +187,9 @@ custom_uniforms:
           value: [1.0, 0.5, 0.2, 1.0]
     shader_usage: |
       uniform vec4 uColor;
+      out vec4 fragColor;
       void main() {
-        fragColor = texture(sTD2DInputs[0], vUV) * uColor;
+        fragColor = TDOutputSwizzle(texture(sTD2DInputs[0], vUV.st) * uColor);
       }
 
   float_parameter:
@@ -209,7 +211,7 @@ anti_patterns:
     name: "Hallucinated time uniform"
     severity: "critical"
     bad_code: |
-      float t = uTDGeneral.totalSeconds;  // ERROR: uTDGeneral does not exist!
+      float t = uTDGeneral.totalSeconds;  // ERROR: no such field (a GLSL TOP has no uTDGeneral)
     good_code: |
       uniform float uTime;  // Declare custom uniform
       void main() {
@@ -254,7 +256,7 @@ anti_patterns:
     severity: "high"
     bad_code: |
       // In standalone shader with NO inputs connected:
-      vec2 res = uTD2DInfos[0].res.zw;  // ERROR: no inputs to read!
+      vec2 res = uTD2DInfos[0].res.zw;  // ERROR: 'uTD2DInfos' : undeclared identifier
     good_code: |
       vec2 res = uTDOutputInfo.res.zw;  // Works without inputs (.zw = resolution)
     explanation: "uTD2DInfos requires connected inputs; use uTDOutputInfo for standalone shaders"
@@ -288,7 +290,7 @@ anti_patterns:
       out vec4 fragColor;
       void main() {
           // sTD2DInputs and vUV are auto-provided by TD
-          fragColor = texture(sTD2DInputs[0], vUV);
+          fragColor = TDOutputSwizzle(texture(sTD2DInputs[0], vUV.st));
       }
     fix: |
       Remove declarations for: sTD2DInputs[], vUV, uTD2DInfos[], uTDOutputInfo, #version
@@ -402,7 +404,7 @@ standalone_shader_pattern:
 
   # CRITICAL: TouchDesigner auto-provides these - do NOT declare them in your shader!
   # - #version 450 core (TD prepends this automatically)
-  # - in vec2 vUV (TD provides fragment UV coordinates)
+  # - in vec3 vUV (TD provides fragment UV coordinates)
 
   available_uniforms:
     - "uTDOutputInfo.res.zw  // Output resolution (.zw = w,h; .xy = inverse 1/w,1/h)"
@@ -428,7 +430,7 @@ standalone_shader_pattern:
         - name: "uScale"
           value: 5.0
     shader_code: |
-      // IMPORTANT: Do NOT include #version or 'in vec2 vUV' - TD provides these!
+      // IMPORTANT: Do NOT include #version or 'in vec3 vUV' - TD provides these!
       uniform float uTime;
       uniform float uScale;
       out vec4 fragColor;
@@ -456,17 +458,17 @@ standalone_shader_pattern:
         uv.x *= aspect;
 
         float n = noise(uv * uScale + uTime * 0.5);
-        fragColor = vec4(vec3(n), 1.0);
+        fragColor = TDOutputSwizzle(vec4(vec3(n), 1.0));
       }
 
 glsl_top:
   # CRITICAL: TD auto-provides #version, vUV and sTD2DInputs[] - do NOT include them in shader code!
   template: |
-    // TD provides: #version 450 core, in vec2 vUV, uniform sampler2D sTD2DInputs[]
+    // TD declares the #version line, vUV (a vec3) and sTD2DInputs[]: do not write them
     out vec4 fragColor;
     void main() {
-        vec4 c = texture(sTD2DInputs[0], vUV);  // vUV is TD-provided
-        fragColor = c;
+        vec4 c = texture(sTD2DInputs[0], vUV.st);  // vUV is TD-provided
+        fragColor = TDOutputSwizzle(c);
     }
   guidelines:
     - Sample inputs with texture(sTD2DInputs[i], vUV.st) -- there is no TDTexture2D helper.
@@ -491,10 +493,10 @@ glsl_top:
       description: "Sample input0 and write to fragColor."
       # NOTE: TD auto-provides #version, vUV and sTD2DInputs[] - do NOT include them!
       code: |
-        // TD provides: #version 450 core, in vec2 vUV, uniform sampler2D sTD2DInputs[]
+        // TD declares the #version line, vUV (a vec3) and sTD2DInputs[]: do not write them
         out vec4 fragColor;
         void main() {
-            fragColor = texture(sTD2DInputs[0], vUV);
+            fragColor = TDOutputSwizzle(texture(sTD2DInputs[0], vUV.st));
         }
       td_version: "2023.1"
       evidence:
@@ -505,12 +507,12 @@ glsl_top:
       description: "Multiply color input by mask input (r channel)."
       # NOTE: TD auto-provides #version, vUV and sTD2DInputs[] - do NOT include them!
       code: |
-        // TD provides: #version 450 core, in vec2 vUV, uniform sampler2D sTD2DInputs[]
+        // TD declares the #version line, vUV (a vec3) and sTD2DInputs[]: do not write them
         out vec4 fragColor;
         void main() {
-            vec4 color = texture(sTD2DInputs[0], vUV);
-            float m = texture(sTD2DInputs[1], vUV).r;
-            fragColor = vec4(color.rgb * m, color.a);
+            vec4 color = texture(sTD2DInputs[0], vUV.st);
+            float m = texture(sTD2DInputs[1], vUV.st).r;
+            fragColor = TDOutputSwizzle(vec4(color.rgb * m, color.a));
         }
       td_version: "2023.1"
       evidence:
@@ -534,9 +536,14 @@ glsl_mat:
     in vec2 vTexCoord;
     out vec4 fragColor;
     void main() {
-        fragColor = texture(sColorMap, vTexCoord);
+        TDCheckDiscard();
+        vec4 color = texture(sColorMap, vTexCoord);
+        TDAlphaTest(color.a);
+        fragColor = TDOutputSwizzle(color);
     }
   guidelines:
+    - Pass the final colour through TDOutputSwizzle(). TD's own default pixel shader also calls TDCheckDiscard() first and TDAlphaTest(alpha) before output; both do nothing when the feature is off.
+    - uTDGeneral exists here (ambientColor, viewport only; no time). It does not exist in a GLSL TOP.
     - Position with gl_Position = TDWorldToProj(TDDeform(TDPos())); a hand-built matrix product skips instancing, deforms and multi-camera rendering.
     - Pass UVs through from VS; avoid recomputing in PS.
     - For instancing, TDDeform() already applies the instance transform; use TDInstanceID(), not gl_InstanceID, for the instance index.
@@ -558,7 +565,10 @@ glsl_mat:
         in vec2 vTexCoord;
         out vec4 fragColor;
         void main() {
-            fragColor = texture(sColorMap, vTexCoord);
+            TDCheckDiscard();
+            vec4 color = texture(sColorMap, vTexCoord);
+            TDAlphaTest(color.a);
+            fragColor = TDOutputSwizzle(color);
         }
       td_version: "2023.1"
       evidence:
@@ -567,7 +577,7 @@ glsl_mat:
           excerpt_hash: "sha256:mat"
 
 glsl_pop:
-  description: "Particle update via GLSL TOP (ping-pong) or GLSL MAT on instanced geo."
+  description: "Particle update via GLSL TOP (ping-pong) or GLSL MAT on instanced geo. Not GLSL POP code: a GLSL POP shader uses TDIndex() and TDIn_<attr>() (wiki: Write a GLSL POP)."
   patterns:
     ping_pong_top:
       steps:
@@ -589,18 +599,18 @@ glsl_pop:
       description: "GLSL TOP ping-pong update for pos/vel packed in RGBA."
       # NOTE: TD auto-provides #version, vUV and sTD2DInputs[] - do NOT include them!
       code: |
-        // TD provides: #version 450 core, in vec2 vUV, uniform sampler2D sTD2DInputs[]
+        // GLSL TOP code. TD declares the #version line, vUV (a vec3) and sTD2DInputs[]
         // input0: prev state (pos.xyz, vel.x)
         uniform float uDt;
         out vec4 fragColor;
         void main() {
-            vec4 state = texture(sTD2DInputs[0], vUV);
+            vec4 state = texture(sTD2DInputs[0], vUV.st);
             vec3 pos = state.rgb;
             float vx = state.a;
             vec3 vel = vec3(vx, 0.0, 0.0);
             vel += vec3(0.0, -9.8, 0.0) * uDt;
             pos += vel * uDt;
-            fragColor = vec4(pos, vel.x);
+            fragColor = TDOutputSwizzle(vec4(pos, vel.x));
         }
       td_version: "2023.1"
       evidence:
@@ -610,9 +620,7 @@ glsl_pop:
 
 glsl_sop:
   notes:
-    - "GLSL SOP uses point-based processing; out variables set P, N, Cd."
-    - "Access input points via tdGetPointAttrib, set outputs via tdSetPointAttrib."
-    - "Keep within attribute count; avoid heavy loops."
+    - "There is no GLSL SOP in TouchDesigner 2025, and no tdGetPointAttrib / tdSetPointAttrib. Geometry on the GPU is the GLSL POP family (GLSL POP, GLSL Advanced POP, GLSL Copy POP, GLSL Select POP)."
 
 general_glsl:
   practices:
@@ -632,16 +640,16 @@ recipes:
     description: "Ping-pong GLSL TOP particle updater"
     # NOTE: TD auto-provides #version, vUV and sTD2DInputs[] - do NOT include them!
     snippet: |
-      // TD provides: #version 450 core, in vec2 vUV, uniform sampler2D sTD2DInputs[]
+      // GLSL TOP code. TD declares the #version line, vUV (a vec3) and sTD2DInputs[]
       // input0: prev state RGBA
       uniform float uDt;
       out vec4 fragColor;
       void main() {
-          vec4 state = texture(sTD2DInputs[0], vUV);
+          vec4 state = texture(sTD2DInputs[0], vUV.st);
           vec3 pos = state.rgb;
           vec3 vel = vec3(0.0, -9.8, 0.0) * uDt + state.a; // simplistic
           pos += vel * uDt;
-          fragColor = vec4(pos, vel.x); // pack back; expand as needed
+          fragColor = TDOutputSwizzle(vec4(pos, vel.x)); // pack back; expand as needed
       }
     notes:
       - "Add bounds checks and respawn logic before production."
@@ -663,7 +671,7 @@ problems:
         Instead: visualize particle buffer directly (set output res = buffer res) OR use geometry instancing.
       status: "validated"
     - id: "GLSL-TOP-TIME-UNIFORM"
-      description: "uTDGeneral.totalSeconds may not be available in all contexts."
+      description: "uTDGeneral.totalSeconds does not exist: uTDGeneral is missing in a GLSL TOP, and in a GLSL MAT it has no time field."
       fix: "Create custom uniform (uTime) and bind to absTime.seconds expression."
       prevention: "Always use explicit uniforms for time, bound via parameter expressions."
       status: "validated"

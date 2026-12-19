@@ -202,15 +202,21 @@ AVAILABLE_EXPERTS = {
 # registered here historically but never invoked by V2-V6 strategies and not
 # reachable via the standard expert loader; they were removed from this roster.
 
+# The phases get_expert_prompt offers: one <phase>.md per expert folder. The
+# tool schema and load_expert_prompt both read this list, and
+# tests/unit/test_expert_guidance_reachable.py fails on a phase file that is
+# not in it (a file the tool can never return reaches no agent).
+EXPERT_PHASES = ("build", "plan", "self_improve")
+
 def _load_expert_expertise(expert_name: str, per_file_cap: int = 16000,
                            total_cap: int = 48000) -> str:
     """Load the curated expertise YAMLs an expert declares in its config.yaml
     `expertise_inputs:` and return them as an appendable prompt block (Round-4 #3 slice).
 
-    These ~18 YAMLs were dormant — declared in every expert config but never read by any
-    code. Size-capped so the big catalogs (e.g. td_operators.yaml, 234 KB) don't blow the
-    prompt; the live MCP tools (get_operator_info / find_operator_examples / hybrid_search)
-    remain the source for exhaustive operator/param facts."""
+    These YAMLs were dormant — declared in every expert config but never read by any
+    code. Size-capped so a big catalogue cannot blow the prompt; the MCP tools
+    (get_operator_info / find_operator_examples / hybrid_search) remain the source for
+    exhaustive operator/param facts."""
     config_path = EXPERTS_DIR / expert_name / "config.yaml"
     if not config_path.exists():
         return ""
@@ -257,6 +263,9 @@ def _load_expert_expertise(expert_name: str, per_file_cap: int = 16000,
 def load_expert_prompt(expert_name: str, phase: str = "build") -> str:
     """Load expert prompt from meta_agentic/experts/{expert}/{phase}.md, with the expert's
     declared expertise YAMLs appended (Round-4 #3 slice — previously dormant)."""
+    if phase not in EXPERT_PHASES:
+        return (f"ERROR: Phase '{phase}' is not offered; the phases are "
+                + ", ".join(EXPERT_PHASES) + ".")
     expert_dir = EXPERTS_DIR / expert_name
     if not expert_dir.exists():
         return f"ERROR: Expert '{expert_name}' not found"
@@ -2442,7 +2451,7 @@ async def list_tools() -> list[Tool]:
                     },
                     "phase": {
                         "type": "string",
-                        "enum": ["build", "plan", "self_improve"],
+                        "enum": list(EXPERT_PHASES),
                         "default": "build",
                         "description": "Which phase prompt to load (build is most common)"
                     },

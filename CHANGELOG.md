@@ -38,6 +38,17 @@
   (it stamped 2025.32820 whatever it read).
 
 ### Added
+- **Each live edit is one undo step in TouchDesigner.** The webserver component wraps
+  every edit it serves (create, update and delete through the node tools,
+  `exec_node_method`, one whole `execute_python_script` call) in an undo block, so the
+  artist can take back any single thing the agent did with Ctrl+Z. Edit > Undo names it
+  `TD Builder: <tool> <target>`. A script that fails part way leaves what ran as that
+  step, and the error answer says so; a script's own undo block folds into the step;
+  read-only requests make none. Each edit's answer carries `undo` (`step`, `recorded`).
+  `TD_BUILDER_LIVE_UNDO=0` in TouchDesigner's environment switches it off. Measured on
+  2025.33070: no measurable cost on a 100-node script. Needs the new component (MCP API
+  1.9.0); with an older one the live client says after each edit that Ctrl+Z will not
+  take it back.
 - **A lock that makes the live bridge answer this machine only.** Set
   `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own environment and restart it.
   The webserver component then binds its port to `127.0.0.1` (the Web Server DAT's
@@ -48,6 +59,22 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Changed
+- **Two KB notes about fixed builder faults are gone.** The Select CHOP `channames`
+  note said a space-separated name list keeps only its first channel in an offline
+  build, and the Table DAT `cellexpr` note said expressions with parentheses may not be
+  written correctly. Both came from the time the builder wrote values with spaces
+  unquoted; every value and expression is now quoted, which
+  `tests/engine/test_builder_parm_quoting.py` checks against TouchDesigner's own save.
+  The notes leave the KB's parameter descriptions at the next KB build.
+- **Guidance corrected from checks on a running TouchDesigner 2025.33070.** The Python
+  expertise set the Extension Object to `op.MyClass`, which raises AttributeError and
+  shows only in the component's `scriptErrors()`; it now gives
+  `op('./MyClass').module.MyClass(me)`. Node spacing was 150/150 in the skill and
+  150/100 in the designer prompt: both now say 150/150, give the measured node size
+  (130 by 90), and say to leave room for docked helper DATs, which sit 120 below
+  their op. The skill says where a GLSL compile failure shows (a warning on a GLSL
+  TOP, an error without the reason on a GLSL MAT or POP) and that the Feedback POP
+  `play` toggle is set, not pulsed.
 - **Menus TouchDesigner fills from the machine keep no values in the KB data.** The
   corrections for 2025.33070 were measured on one machine and recorded its network
   addresses (the Local Address menu of five operators) and its installed fonts (Text POP

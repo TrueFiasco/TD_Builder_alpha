@@ -384,7 +384,7 @@ Example: If plan matched `audio_reactive_visuals`, create:
 1. **Expand hierarchy FROM pattern typical_chain**
    - Each step in typical_chain becomes concrete operators
    - Assign unique names following TD conventions (op1, op2, etc.)
-   - Set positions for visual layout (150px horizontal spacing, 100px vertical)
+   - Set positions for visual layout: a node is 130 wide and 90 tall, so step 150 across and 150 between rows. An op with docked helper DATs (GLSL ops, Script ops) has them 120 below it and 160 apart: leave 300 below such an op, and step right 160 per helper when the next op has helpers too
    - **Every container MUST have at least one child operator**
 
 2. **Resolve connections**

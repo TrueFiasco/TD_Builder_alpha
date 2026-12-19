@@ -412,6 +412,38 @@ def _restore_point_note(data: dict) -> str:
     )
 
 
+def _undo_note(data) -> str:
+    """Whether Ctrl+Z in TouchDesigner takes this edit back. Since MCP API 1.9.0 the
+    webserver makes each edit one undo step and says so in ``undo``; this note is
+    written only when the edit is NOT one: a component older than this client
+    (it sends no ``undo``), the step switched off, or the block failed. An edit that
+    is a step, or that changed nothing undoable (a script that only reads), gets no
+    note."""
+    if not isinstance(data, dict):
+        return ""
+    if "undo" not in data:
+        return (
+            "\nNot undoable: this webserver component is older than this client (MCP API "
+            "before 1.9.0), so Ctrl+Z in TouchDesigner does not take this edit back. Swap "
+            "in the current mcp_webserver_base.tox to make each edit one undo step."
+        )
+    undo = data.get("undo")
+    if not isinstance(undo, dict) or undo.get("recorded") is not False:
+        return ""
+    why = undo.get("why")
+    if why == "off":
+        return ("\nNot an undo step: TD_BUILDER_LIVE_UNDO switches undo steps off in "
+                "TouchDesigner's environment.")
+    if why == "touchdesigner_off":
+        return ("\nNot an undo step: undo is switched off in TouchDesigner "
+                "(ui.undo.globalState is False).")
+    if why == "no_undo":
+        return "\nNot an undo step: this TouchDesigner gives scripts no undo."
+    if why == "error":
+        return f"\nNot an undo step: the undo block failed ({undo.get('error') or 'no detail'})."
+    return ""
+
+
 def _glsl_sidecar_note(sc) -> str:
     """Create-reply note for a GLSL-family op: TD's create() ships docked shader
     DAT(s) and a `<name>_info` — name them so the agent writes shader code into
@@ -1251,6 +1283,7 @@ async def create_td_node(arguments: dict) -> Sequence[TextContent]:
                 text += _create_position_note(node, position)
                 text += _glsl_sidecar_note(node.get("glsl_sidecars"))
                 text += _restore_point_note(node)
+                text += _undo_note(node)
                 return [TextContent(type="text", text=text)]
             return _fail(f"Failed: {_why(data)}")
 
@@ -1340,6 +1373,7 @@ async def update_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
                 text += _read_back_note(result, arguments["properties"], partial=bool(failed))
                 text += _glsl_status_note(result.get("glslStatus"))
                 text += _restore_point_note(result)
+                text += _undo_note(result)
                 # Partly done is a failed call: what was asked did not all happen.
                 return _fail(text) if failed else [TextContent(type="text", text=text)]
             asked = arguments["properties"]
@@ -1368,6 +1402,7 @@ async def delete_td_node(arguments: dict) -> Sequence[TextContent]:
             if data.get("success"):
                 text = f"Deleted: {arguments['node_path']}"
                 text += _restore_point_note(data.get("data") or {})
+                text += _undo_note(data.get("data") or {})
                 return [TextContent(type="text", text=text)]
             return _fail(f"Failed: {_why(data)}")
 
@@ -1397,6 +1432,7 @@ async def execute_python_script(arguments: dict) -> Sequence[TextContent]:
                 if result.get("stderr"):
                     text += f"\n**Stderr**:\n```\n{result['stderr']}\n```\n"
                 text += _restore_point_note(result)
+                text += _undo_note(result)
                 return [TextContent(type="text", text=_cut_answer(text))]
             return _fail(_cut_answer(f"Failed: {_why(data)}"))
 
@@ -1428,8 +1464,11 @@ async def exec_node_method(arguments: dict) -> Sequence[TextContent]:
                 note = _restore_point_note(payload)
                 if note:
                     payload = {k: v for k, v in payload.items() if k != "restorePoint"}
+                # `undo` is said in words only when the edit is not an undo step.
+                payload = {k: v for k, v in payload.items() if k != "undo"}
                 text = json.dumps(payload, indent=2)
                 text += note
+                text += _undo_note(data["data"])
                 return [TextContent(type="text", text=_cut_answer(text))]
             return _fail(_cut_answer(f"Failed: {_why(data)}"))
 

@@ -107,6 +107,37 @@ def test_deadweight_2026_07_absent_from_live_tree():
         )
 
 
+# Guidance no agent could receive, quarantined 2026-12-18 (TDMCP comparison
+# tickets 24 and 25): eight expertise files no expert listed, and four phase
+# files get_expert_prompt cannot return. Copies under quarantine/guidance_2026_12/.
+_GUIDANCE_QUARANTINED_2026_12 = (
+    "Agents/expertise/collaborative_workflow.yaml",
+    "Agents/expertise/orchestrator_patterns.yaml",
+    "Agents/expertise/palette_expertise.yaml",
+    "Agents/expertise/prebuilt_solution_expert.yaml",
+    "Agents/expertise/td_file_formats.yaml",
+    "Agents/expertise/td_operators.yaml",
+    "Agents/expertise/td_operators_trimmed.yaml",
+    "Agents/expertise/td_operators_v2.yaml",
+    "Agents/experts/network_builder/question.md",
+    "Agents/experts/network_builder/three_step.md",
+    "Agents/experts/td_glsl_expert/question.md",
+    "Agents/experts/td_glsl_expert/three_step.md",
+)
+
+
+def test_guidance_2026_12_absent_from_live_tree():
+    for rel in _GUIDANCE_QUARANTINED_2026_12:
+        leftover = _REPO_ROOT.joinpath(*rel.split("/"))
+        assert not leftover.exists(), (
+            f"{leftover} exists again -- it reached no agent and was quarantined "
+            f"on 2026-12-18; see quarantine/README.md (guidance_2026_12) before "
+            f"reintroducing (revival = owner decision)"
+        )
+        kept = _REPO_ROOT / "quarantine" / "guidance_2026_12" / rel.split("/", 1)[1]
+        assert kept.exists(), f"the quarantined copy {kept} is missing"
+
+
 def test_orchestration_trio_absent_from_import_path():
     """The trio must be gone both as files in the execution package and as
     importable modules on the server's import path (bootstrap view)."""

@@ -7,8 +7,8 @@ reads `experts/` and `expertise/` directly from here (via `TD_BUILDER_ROOT`/this
 |---|---|---|
 | `experts/` | 6 expert prompt sets (`td_designer`, `network_builder`, `td_glsl_expert`, `td_python_expert`, `ui_expert`, `critic`). Each has `build.md` / `plan.md` / `self_improve.md`. | the `get_expert_prompt` tool — an LLM loads an expert's prompt to apply its TD knowledge |
 | `expertise/` | Hand-curated YAML "working memory" (known problems, network patterns, GLSL/Python templates, build rules). | `get_expert_prompt` adds the files an expert's `config.yaml` lists under `expertise_inputs` to its prompt: 10 of the 11. `td_build_project` also reads `td_network_building.yaml`, and the KB build reads `palette_semantic_catalog.yaml`. Eight files nothing used were quarantined on 2026-12-18 (`quarantine/README.md`); `tests/unit/test_expert_guidance_reachable.py` fails on a new one. |
-| `td-builder-howto/` | The `SKILL.md` how-to skill. | Claude Code / skill-aware clients |
-| `td_network_analysis/` | A skill for analyzing existing TD networks. | Claude Code / skill-aware clients |
+| `td-builder-howto/` | The `SKILL.md` how-to skill, and `reference.md` beside it: worked scripts the skill links to (installed with it). | Claude Code / skill-aware clients |
+| `td-network-analysis/` | A short `SKILL.md` for one job: reading a `.toe`/`.tox` the agent did not build and explaining it, with the offline tools (`expand_toe_file` and the KB lookups). | Claude Code / skill-aware clients |
 | `Strategies/` | Notes on rules/enforcement for using the experts well (with and without orchestration). | humans + prompt authors |
 
 ## How to use the experts
@@ -32,9 +32,10 @@ py -3.11 scripts\install_skills.py install
 py -3.11 scripts\install_skills.py check
 ```
 
-- **What it installs.** Every `Agents/<folder>/SKILL.md` and the files beside it, into a folder
-  named after the skill's `name:` (so `td_network_analysis/` installs as `td-network-analysis`).
-  `--skill NAME` installs one skill only. New sessions load the new copy.
+- **What it installs.** Both skills, `td-builder-howto` and `td-network-analysis`: every
+  `Agents/<folder>/SKILL.md` and the files beside it, into a folder named after the skill's
+  `name:` (the skill lint, `scripts/skill_lint.py`, makes that name match the folder). Install
+  both: `--skill NAME` installs one skill only, for a test. New sessions load the new copy.
 - **What it changes in the copy.** A comment after the frontmatter naming the source file, the
   commit and the date; and links that leave the skill folder (such as the one to
   `docs/NON_NEGOTIABLES.md`) become plain text naming the repo path, since the copy has no repo

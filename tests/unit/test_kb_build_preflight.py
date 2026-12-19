@@ -243,6 +243,7 @@ def test_main_refuses_a_menu_list_that_is_not_touchdesigners(tmp_path, monkeypat
     monkeypatch.setattr(C, "GT_CENSUS", REAL_CENSUS)
     monkeypatch.setattr(build_kb, "preflight", lambda *a: [])
     monkeypatch.setattr(build_kb, "preflight_corrections", lambda *a: [])
+    monkeypatch.setattr(build_kb, "preflight_expertise", lambda *a: [])
 
     def _menu_differs(*a, **k):
         raise corrections.CorrectionError(

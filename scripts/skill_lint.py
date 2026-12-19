@@ -14,6 +14,10 @@ rules file's exclude list are skipped). The checks:
   * link-inside-skill   -- no link in the skill's Markdown leaves its folder:
                            an installed copy carries only that folder
   * link-resolves       -- every link inside the folder finds its file
+  * file-reached        -- every Markdown file in the folder is reached by
+                           links from SKILL.md (directly or through another
+                           reached file): detail moved out of SKILL.md must
+                           stay where an agent following its links finds it
   * size-budget         -- SKILL.md stays within the budget the rules state
 
 Every limit, and where it comes from, lives in scripts/skill_lint_rules.json.
@@ -317,6 +321,8 @@ def _check_size(text: str, md: str, skill: str, rules: dict, findings: list[Find
 def _check_links(root: Path, skill_dir: Path, skill: str, rules: dict,
                  findings: list[Finding]) -> None:
     lr = rules["links"]
+    skill_file = rules["scan"]["skill_file"]
+    links_from: dict[str, set[str]] = {}   # skill-relative .md -> .md files it links to
     for dirpath, dirnames, filenames in os.walk(skill_dir):
         dirnames.sort()
         for fname in sorted(filenames):
@@ -325,8 +331,11 @@ def _check_links(root: Path, skill_dir: Path, skill: str, rules: dict,
             path = Path(dirpath) / fname
             md = _rel(root, path)
             md_in_skill = _rel(skill_dir, path)
+            links_from[md_in_skill] = set()
             for lineno, target in iter_links(_read(path)):
                 kind, inner = resolve_link(target, md_in_skill)
+                if kind == "inside" and inner.lower().endswith(".md"):
+                    links_from[md_in_skill].add(inner)
                 if kind == "outside" and lr["must_stay_inside_skill"]:
                     findings.append(Finding(
                         "link-inside-skill", md, lineno, skill, target.strip(),
@@ -337,6 +346,20 @@ def _check_links(root: Path, skill_dir: Path, skill: str, rules: dict,
                     findings.append(Finding(
                         "link-resolves", md, lineno, skill, target.strip(),
                         f"links to {target.strip()!r}, but {skill}/{inner} does not exist"))
+
+    if lr["every_markdown_file_reached"] and skill_file in links_from:
+        reached, todo = {skill_file}, [skill_file]
+        while todo:
+            for nxt in links_from.get(todo.pop(), ()):
+                if nxt in links_from and nxt not in reached:
+                    reached.add(nxt)
+                    todo.append(nxt)
+        for md_in_skill in sorted(set(links_from) - reached):
+            findings.append(Finding(
+                "file-reached", f"{skill}/{md_in_skill}", 0, skill, md_in_skill,
+                f"no link from {skill_file} reaches {md_in_skill} (directly or through "
+                f"another file it links to), so an agent reading the skill never finds "
+                f"it: link it from {skill_file} or a file {skill_file} links to"))
 
 
 def lint(root: Path, rules: dict) -> tuple[list[Finding], list[tuple[Finding, dict]], int]:
@@ -401,6 +424,7 @@ def _validate_rules(rules: dict) -> None:
         rules["description"]["max_chars"], rules["description"]["listing_max_chars"]
         rules["description"]["listing_fields"]
         rules["links"]["must_stay_inside_skill"], rules["links"]["must_resolve"]
+        rules["links"]["every_markdown_file_reached"]
         budgets = [rules["size_budget"]["default"], *rules["size_budget"]["per_skill"].values()]
         for b in budgets:
             int(b["max_lines"]), int(b["max_chars"])

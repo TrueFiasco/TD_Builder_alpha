@@ -39,7 +39,7 @@ problems:
   PROB-013:
     problem: "A Table DAT comes out empty because its rows were given as parameters"
     cause: "Typed cell values are the DAT's content, not parameters"
-    fix: "Give the design's operator a `text` field: tabs between columns, a line break between rows. For rows worked out from a formula use fill='setsizeandcontents' with rows, cols and cellexpr"
+    fix: "Give the design's operator a `content` field: tabs between columns, a line break between rows. For rows worked out from a formula use fill='setsizeandcontents' with rows, cols and cellexpr"
 
   PROB-014:
     problem: "A GLSL POP fails to compile with \"'P' : undeclared identifier\" (or another attribute's name)"

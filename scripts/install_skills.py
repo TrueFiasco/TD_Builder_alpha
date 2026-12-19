@@ -8,7 +8,7 @@ records what it did, and can tell afterwards whether the copy still matches.
 
 What it installs: every folder ``Agents/<folder>/`` that holds a ``SKILL.md``.
 The installed folder is named after the skill's ``name:`` in its frontmatter
-(``Agents/td_network_analysis/`` installs as ``td-network-analysis/``). A later
+(``scripts/skill_lint.py`` makes that the source folder's name as well). A later
 split into several skills therefore needs no change here.
 
 What it changes in the copy (the two changes a hand sync used to make):

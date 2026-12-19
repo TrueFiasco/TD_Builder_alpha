@@ -39,6 +39,7 @@ from utils.td_errors import (
 	script_errors,
 	split_messages,
 )
+from utils import follow as follow_editor
 from utils import undo as undo_steps
 from utils.td_wires import wires_into
 from utils.types import LogLevel, Result
@@ -114,6 +115,88 @@ def place(host, x, y):
 	return host
 
 
+def _safe_parent():
+	"""``td.parent()`` (the webserver component, in a request), or None."""
+	try:
+		return td.parent()
+	except Exception:  # noqa: BLE001
+		return None
+
+
+def _project_roots() -> list:
+	"""The top-level operators a script's new nodes can be under: the root's
+	children without TouchDesigner's own /ui and /sys and without the webserver
+	component (ticket 50, read only with Follow Agent on)."""
+	bridge = _bridge_component_path()
+	roots = []
+	try:
+		for o in td.op("/").children:
+			path = str(getattr(o, "path", ""))
+			if path in ("/ui", "/sys") or (bridge and path == bridge):
+				continue
+			roots.append(o)
+	except Exception:  # noqa: BLE001
+		return []
+	return roots
+
+
+def _bridge_component_path() -> Optional[str]:
+	"""Path of the webserver component serving this request (``td.parent()`` in a
+	request is the component holding the webserver DAT), or None if it cannot be
+	told. The root is never treated as the component."""
+	try:
+		host = td.parent()
+	except Exception:  # noqa: BLE001
+		return None
+	path = getattr(host, "path", None)
+	if not isinstance(path, str) or not path.startswith("/") or path == "/":
+		return None
+	return path.rstrip("/")
+
+
+# exec_node_method methods that delete or replace the operator they are called on.
+_BRIDGE_UNSAFE_METHODS = frozenset({"destroy", "changeType"})
+
+
+def _bridge_refusal(path, action: str, around: bool = False) -> Optional[Result]:
+	"""Ticket 11: the node tools never delete or change the webserver component they
+	talk through, nor anything inside it (``around``: nor a component containing it,
+	for a delete). Returns the refusal, or None when ``path`` is not protected."""
+	bridge = _bridge_component_path()
+	if bridge is None or not isinstance(path, str) or not path:
+		return None
+	target = path.rstrip("/") or "/"
+	if target == bridge:
+		where = f"{target} is the TD Builder webserver component this tool talks through"
+	elif target.startswith(bridge + "/"):
+		where = f"{target} is inside the TD Builder webserver component {bridge}, which this tool talks through"
+	elif around and (target == "/" or bridge.startswith(target + "/")):
+		where = f"{target} contains the TD Builder webserver component {bridge}, which this tool talks through"
+	else:
+		return None
+	return error_result(
+		f"Refused: {where}. The node tools do not change it: {action} it can break the "
+		"live connection, and that looks like TouchDesigner hanging. Nothing was "
+		"changed. Reading it still works. A "
+		"script (execute_python_script) could still do it; do not: ask the user to "
+		"change the component by hand.",
+		{"protected": bridge},
+	)
+
+
+def _child_named(parent, name: str):
+	"""The child of ``parent`` named exactly ``name``, or None. Compares names, so
+	wildcard characters in ``name`` match nothing but themselves (``parent.op()``
+	would treat them as a pattern)."""
+	try:
+		for child in getattr(parent, "children", None) or []:
+			if getattr(child, "name", None) == name:
+				return child
+	except Exception:  # noqa: BLE001 — a parent that cannot list: leave it to create()
+		return None
+	return None
+
+
 def _whole_number(value) -> Optional[int]:
 	"""A network-editor coordinate: an int, or a float with no fraction. Else None."""
 	if isinstance(value, bool):
@@ -167,6 +250,119 @@ def _wired_inputs(node) -> list:
 			out.append(entry)
 	except Exception:  # noqa: BLE001 - a listing must not fail on one node
 		return []
+	return out
+
+
+def _count(n: int, word: str) -> str:
+	return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def _wires_on(connector) -> list:
+	"""The wires on one input connector: ``[{"from", "output"}]``. Never raises."""
+	out = []
+	with contextlib.suppress(Exception):
+		for c in getattr(connector, "connections", None) or []:
+			out.append({"from": str(getattr(getattr(c, "owner", None), "path", "?")),
+						"output": getattr(c, "index", None)})
+	return out
+
+
+def _connector_family(connector, node):
+	"""The family a connector carries: its In/Out operator's for a component, else
+	the node's own. None when it cannot be read."""
+	with contextlib.suppress(Exception):
+		inner = getattr(connector, "inOP", None) or getattr(connector, "outOP", None)
+		if inner is not None and getattr(inner, "family", None):
+			return str(inner.family)
+	with contextlib.suppress(Exception):
+		return str(node.family)
+	return None
+
+
+# --- get_td_nodes filters (ticket 48) --------------------------------------------
+
+_FAMILY_NAMES = ("CHOP", "COMP", "DAT", "MAT", "POP", "SOP", "TOP")
+
+
+def _known_types() -> dict:
+	"""{family: [operator type names]} from TouchDesigner's ``families`` (it holds
+	the operator classes). Empty when it cannot be read."""
+	out = {}
+	with contextlib.suppress(Exception):
+		fams = getattr(td, "families", None)
+		for fam in fams:
+			names = []
+			for cls in fams[fam] or []:
+				name = getattr(cls, "__name__", None)
+				if isinstance(name, str):
+					names.append(name)
+			out[str(fam)] = names
+	return out
+
+
+def _node_filter(op_type, family, nodes) -> dict:
+	"""The filter as TouchDesigner spells it, or ``{"error": ...}`` naming the
+	valid families, or the nearest types and the types present here."""
+	import difflib
+	known = _known_types()
+	fam = None
+	if family:
+		names = sorted(set(known) | set(_FAMILY_NAMES)) if known else list(_FAMILY_NAMES)
+		fam = next((f for f in names if f.lower() == str(family).strip().lower()), None)
+		if fam is None:
+			return {"error": f"Unknown family {family!r}. The families are: {', '.join(names)}. "
+							 "Nothing was listed."}
+	typ = None
+	if op_type:
+		asked = str(op_type).strip()
+		all_types = sorted({t for ts in known.values() for t in ts})
+		here = sorted({str(getattr(n, "OPType", "")) for n in nodes} - {""})
+		pool = all_types or here
+		typ = next((t for t in pool if t.lower() == asked.lower()), None)
+		if typ is None:
+			near = difflib.get_close_matches(asked, pool, n=8, cutoff=0.5)
+			near += [t for t in pool if asked.lower() in t.lower() and t not in near][:8]
+			return {"error": (
+				f"Unknown operator type {op_type!r}. Types are TouchDesigner's own names "
+				f"(glslTOP, noiseCHOP). Nearest: {', '.join(near[:8]) or 'none'}. Under this "
+				f"parent: {', '.join(here[:30]) or 'none'}. Nothing was listed.")}
+	return {"type": typ, "family": fam}
+
+
+def _passes(node, wanted: dict) -> bool:
+	if wanted.get("type") and str(getattr(node, "OPType", "")) != wanted["type"]:
+		return False
+	if wanted.get("family") and str(getattr(node, "family", "")) != wanted["family"]:
+		return False
+	return True
+
+
+def _driven_by(par, mode_name) -> dict:
+	"""What drives a bound or exported parameter (ticket 12). Measured on
+	2025.33550: a bind has ``bindExpr`` (``bindMaster`` is the Par it resolves to);
+	an export has ``exportOP`` and ``exportSource``, a Channel (``name``) for a CHOP
+	export, a Cell (``row``, ``col``) for a DAT export. Never raises."""
+	out = {}
+	try:
+		if mode_name == "BIND":
+			text = getattr(par, "bindExpr", None)
+			if text:
+				out["bindExpr"] = str(text)
+		elif mode_name == "EXPORT":
+			src_op = getattr(par, "exportOP", None)
+			if src_op is not None:
+				out["exportOP"] = str(getattr(src_op, "path", src_op))
+			src = getattr(par, "exportSource", None)
+			if src is not None:
+				kind = type(src).__name__
+				desc = {"type": kind}
+				if hasattr(src, "row") and hasattr(src, "col"):
+					desc.update(row=src.row, col=src.col)
+				elif hasattr(src, "name"):
+					desc["name"] = str(src.name)
+				out["exportSource"] = desc
+	except Exception:  # noqa: BLE001 - the sidecar must never break a read
+		pass
 	return out
 
 
@@ -343,13 +539,57 @@ def _pre_save_warnings(seconds: float):
 	return warnings, complete
 
 
-def _save_to_new_file(target: str):
+# TouchDesigner's Increment Filename preference (ticket 15, measured on 2025.33550
+# and 2025.33070): at 1 or 2 ``project.save(path)`` writes the asked number PLUS ONE;
+# at 0 it writes exactly the path. Read and set from a script with no dialog; a new
+# value applies to the next save at once.
+_INCREMENT_PREF = "general.inc"
+
+
+@contextlib.contextmanager
+def _increment_preference_off(report: dict):
+	"""Switch the Increment Filename preference to 0 for the save, and put back the
+	value read, also when the save raises. Fills ``report``: ``before``,
+	``switched_off``, ``restored`` (None when nothing was switched), and
+	``read_error`` / ``switch_error`` / ``restore_error`` when one of those failed.
+	Never raises on its own account: a preference that cannot be read or set leaves
+	the save as it was, and the read-back after the save still catches a bumped number.
+	"""
+	report.update({"before": None, "switched_off": False, "restored": None})
+	prefs = None
+	try:
+		prefs = td.ui.preferences
+		report["before"] = prefs[_INCREMENT_PREF]
+	except Exception as e:  # noqa: BLE001
+		report["read_error"] = str(e) or type(e).__name__
+		prefs = None
+	if prefs is not None and report["before"] != 0:
+		try:
+			prefs[_INCREMENT_PREF] = 0
+			report["switched_off"] = True
+		except Exception as e:  # noqa: BLE001
+			report["switch_error"] = str(e) or type(e).__name__
+	try:
+		yield report
+	finally:
+		if report["switched_off"]:
+			try:
+				prefs[_INCREMENT_PREF] = report["before"]
+				report["restored"] = prefs[_INCREMENT_PREF] == report["before"]
+			except Exception as e:  # noqa: BLE001
+				report["restored"] = False
+				report["restore_error"] = str(e) or type(e).__name__
+
+
+def _save_to_new_file(target: str, pref_report: Optional[dict] = None):
 	"""The ONE ``project.save`` call in the webserver (CI-pinned by
 	tests/unit/test_no_save_dialog_guard.py). Always an explicit path, and the caller
 	has made sure the path, and the next number up, do not exist: a save with no path
-	or onto an existing file is what raises TouchDesigner's dialogs.
+	or onto an existing file is what raises TouchDesigner's dialogs. The Increment
+	Filename preference is off for the call, so the file written is the path asked.
 	"""
-	return td.project.save(target)
+	with _increment_preference_off(pref_report if pref_report is not None else {}):
+		return td.project.save(target)
 
 
 class IApiService(Protocol):
@@ -359,7 +599,8 @@ class IApiService(Protocol):
 	def get_td_python_classes(self, mode: str = "full") -> Result: ...
 	def get_td_python_class_details(self, class_name: str, mode: str = "own") -> Result: ...
 	def get_module_help(self, module_name: str, mode: str = "summary") -> Result: ...
-	def get_node_detail(self, node_path: str) -> Result: ...
+	def get_node_detail(self, node_path: str, pattern: Optional[str] = None,
+						limit: Optional[int] = None, offset: int = 0) -> Result: ...
 	def get_node_errors(self, node_path: str, recurse: bool = True) -> Result: ...
 	def update_node(self, node_path: str, properties: dict[str, Any]) -> Result: ...
 	def exec_node_method(
@@ -620,6 +861,9 @@ class TouchDesignerApiService(IApiService):
 			"restorePoint": restore_point,
 			"project": self._project_state(),
 			"timeline": self._timeline_state(),
+			# Ticket 50 (MCP API 1.13.0): "on", "off", or "absent" (a component
+			# without the Follow Agent toggle).
+			"followAgent": follow_editor.switch_state(_safe_parent()),
 		}
 
 		return success_result(server_info)
@@ -789,6 +1033,23 @@ class TouchDesignerApiService(IApiService):
 		self._record_mutation(tool, target, outcome)
 		data["mutation_seq"] = self._mutation_seq
 		data["restorePoint"] = self._restore_point_triple()
+		return data
+
+	@staticmethod
+	def _follow(data: dict, target) -> dict:
+		"""Ticket 50 (MCP API 1.13.0): with the component's Follow Agent toggle on,
+		move the open network editor to ``target`` (a node, or a function finding it)
+		and say so in ``follow``. Called after the edit's undo step closed and after
+		the edit was counted. With the toggle off nothing about the editor is read or
+		changed and the answer has no ``follow`` (utils/follow.py)."""
+		try:
+			host = td.parent()
+		except Exception:  # noqa: BLE001
+			host = None
+		report = follow_editor.follow(host, getattr(td, "ui", None), target,
+									  getattr(td, "run", None))
+		if report is not None:
+			data["follow"] = report
 		return data
 
 	@staticmethod
@@ -971,18 +1232,22 @@ class TouchDesignerApiService(IApiService):
 
 		warnings, complete = _pre_save_warnings(_SAVE_CHECK_SECONDS)
 
+		def same(a, b):
+			return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
 		unnumbered = os.path.join(folder, f"{base}.toe")
 		before = _file_state(unnumbered)
+		pref = {}
 		try:
-			returned = _save_to_new_file(target)
+			returned = _save_to_new_file(target, pref)
 		except Exception as e:  # noqa: BLE001
-			return error_result(f"The save to {target} failed: {e}")
+			return error_result(f"The save to {target} failed: {e}" + self._save_aftermath(pref))
 		try:
 			now_folder, now_name = td.project.folder, td.project.name
 		except Exception as e:  # noqa: BLE001
 			return error_result(
 				f"Asked TouchDesigner to save to {target}, but the project path cannot be "
-				f"read back to confirm it: {e}"
+				f"read back to confirm it: {e}" + self._save_aftermath(pref)
 			)
 		written = os.path.join(now_folder, now_name)
 		moved = os.path.normcase(os.path.abspath(written)) != os.path.normcase(os.path.abspath(src))
@@ -992,12 +1257,13 @@ class TouchDesignerApiService(IApiService):
 				f"project as {written}, which is "
 				+ ("still the old file" if not moved else "not on disk")
 				+ f" (save returned {returned!r}). Nothing new was written."
+				+ self._save_aftermath(pref)
 			)
-		def same(a, b):
-			return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
+		# Measured on 2025.33550 and 2025.33070: every numbered save also writes
+		# <base>.toe (creates it if absent), whatever the preference. Reported, not undone
+		# (owner's decision on ticket 15).
 		after = _file_state(unnumbered)
-		# Seen in a long real-world build: TouchDesigner also rewrote <base>.toe.
 		unnumbered_rewritten = bool(after[0] and after != before and not same(unnumbered, written))
 		landed = same(written, target)
 
@@ -1014,8 +1280,10 @@ class TouchDesignerApiService(IApiService):
 		if not landed:
 			message += f" Asked for {target}; TouchDesigner wrote {written} instead."
 		if unnumbered_rewritten:
-			message += f" TouchDesigner also rewrote {unnumbered}."
-		return success_result({
+			message += (f" TouchDesigner also {'rewrote' if before[0] else 'made'} {unnumbered}"
+						" with this save.")
+		message += self._save_aftermath(pref)
+		data = {
 			"saved": True,
 			"mode": "increment",
 			"captured": "in_memory",
@@ -1025,12 +1293,26 @@ class TouchDesignerApiService(IApiService):
 			"previous_path": src,
 			"rebound": True,
 			"unnumbered_path": unnumbered,
+			"unnumbered_existed": before[0],
 			"unnumbered_rewritten": unnumbered_rewritten,
+			"increment_preference": pref,
 			"warnings": warnings,
 			"checks_complete": complete,
 			"mutation_seq": self._mutation_seq,
 			"message": message,
-		})
+		}
+		return success_result(data)
+
+	@staticmethod
+	def _save_aftermath(pref: dict) -> str:
+		"""The Increment Filename preference, in words, when it could not be put back
+		(success or failure answer); "" otherwise."""
+		out = ""
+		if pref.get("switched_off") and pref.get("restored") is False:
+			out += (f" TouchDesigner's Increment Filename preference could not be set back to "
+					f"{pref.get('before')!r} ({pref.get('restore_error') or 'it reads differently'}): "
+					"it is 0 now. Set it back in Edit > Preferences > General.")
+		return out
 
 	def get_mutation_status(self) -> Result:
 		"""Post-timeout reconciliation surface (D3). AUTHENTICATED — deliberately NOT
@@ -1314,15 +1596,24 @@ class TouchDesignerApiService(IApiService):
 		"""Alias for get_node_detail for backwards compatibility"""
 		return self.get_node_detail(node_path)
 
-	def get_node_detail(self, node_path: str) -> Result:
-		"""Get node at the specified path"""
+	def get_node_detail(
+		self,
+		node_path: str,
+		pattern: Optional[str] = None,
+		limit: Optional[int] = None,
+		offset: int = 0,
+	) -> Result:
+		"""A node and its parameters (ticket 12, MCP API 1.11.0: ``pattern`` keeps
+		matching names, ``offset``/``limit`` page them in whole entries; the answer
+		counts them and gives ``nextOffset`` while more follow)."""
 
 		node = td.op(node_path)
 
 		if node is None or not node.valid:
 			return error_result(f"Node not found at path: {node_path}")
 
-		node_info = self._get_node_summary(node)
+		patterns = [p for p in re.split(r"[\s,]+", pattern or "") if p]
+		node_info = self._get_node_summary(node, patterns, limit, offset)
 		return success_result(node_info)
 
 	def get_node_errors(self, node_path: str, recurse: bool = True) -> Result:
@@ -1506,6 +1797,8 @@ class TouchDesignerApiService(IApiService):
 		pattern: Optional[str] = None,
 		include_properties: bool = False,
 		limit: Optional[int] = None,
+		op_type: Optional[str] = None,
+		family: Optional[str] = None,
 	) -> Result:
 		"""Get nodes under the specified parent path, optionally filtered by pattern
 
@@ -1537,6 +1830,15 @@ class TouchDesignerApiService(IApiService):
 			log_message("Calling parent_node.findChildren(depth=1)", LogLevel.DEBUG)
 			nodes = parent_node.findChildren(depth=1)
 
+		# Ticket 48 (MCP API 1.12.0): keep one operator type and/or one family, from
+		# the same nodes as before (direct children; with a pattern, the tree below).
+		wanted = None
+		if op_type or family:
+			wanted = _node_filter(op_type, family, nodes)
+			if "error" in wanted:
+				return error_result(wanted["error"], {"filter": {"type": op_type, "family": family}})
+			nodes = [n for n in nodes if _passes(n, wanted)]
+
 		if include_properties:
 			node_summaries = [self._get_node_summary(node) for node in nodes]
 		else:
@@ -1548,14 +1850,17 @@ class TouchDesignerApiService(IApiService):
 		effective_limit = limit if limit is not None and limit > 0 else 200
 		total = len(node_summaries)
 		shown = node_summaries[:effective_limit]
-		return success_result(
-			{
-				"nodes": shown,
-				"totalCount": total,
-				"returnedCount": len(shown),
-				"truncated": total > len(shown),
-			}
-		)
+		data = {
+			"nodes": shown,
+			"totalCount": total,
+			"returnedCount": len(shown),
+			"truncated": total > len(shown),
+		}
+		if wanted is not None:
+			# Only with a filter: an answer without one stays as it was.
+			data["filter"] = {"type": wanted["type"], "family": wanted["family"]}
+			data["leftOut"] = total - len(shown)
+		return success_result(data)
 
 	def create_node(
 		self,
@@ -1593,6 +1898,18 @@ class TouchDesignerApiService(IApiService):
 				f"Parent node not found at path: {parent_path}",
 			)
 
+		refused = _bridge_refusal(getattr(parent_node, "path", parent_path), "creating nodes in")
+		if refused is not None:
+			return refused
+
+		# Ticket 10 ("refuse and tell"): a name that is taken creates nothing, whatever
+		# the type there. TouchDesigner's create() would add a number (noise1 ->
+		# noise2), so a retry after a timeout made a second node.
+		if node_name is not None:
+			taken = _child_named(parent_node, node_name)
+			if taken is not None:
+				return self._name_taken(taken, node_name)
+
 		# One undo step: the node, its parameters and its position (utils/undo.py).
 		parent_shown = str(getattr(parent_node, "path", parent_path)).rstrip("/")
 		undo_target = (
@@ -1613,10 +1930,17 @@ class TouchDesignerApiService(IApiService):
 				)
 
 			param_report = None
+			glsl_receipt = None
 			if parameters is not None:
 				# Every name not set is reported with its reason, never only logged.
 				set_names, failed, differs = self._write_properties(new_node, parameters)
-				param_report = {"set": set_names, "failed": failed, "readBackDiffers": differs}
+				param_report = {"set": set_names, "failed": failed, "readBackDiffers": differs,
+								# Ticket 09 (MCP API 1.11.0): the same read-back count
+								# as update_td_node_parameters.
+								"readBackChecked": len(set_names)}
+				# The same GLSL compile receipt as update_td_node_parameters.
+				if set_names and isinstance(parameters, dict):
+					glsl_receipt = _run_glsl_receipt(new_node, parameters)
 
 			if coords:
 				place(
@@ -1639,14 +1963,39 @@ class TouchDesignerApiService(IApiService):
 			"nodeX": new_node.nodeX,
 			"nodeY": new_node.nodeY,
 			"placed": bool(coords),
+			# Since MCP API 1.10.0 a taken name is refused before create(), so a name
+			# that differs from the one asked was changed for its characters only.
+			"nameChecked": node_name is not None,
 		}
 		if param_report is not None:
 			result["parameters"] = param_report
+		if glsl_receipt is not None:
+			result["glslStatus"] = glsl_receipt
 		sidecars = _glsl_sidecar_summary(new_node)
 		if sidecars is not None:
 			result["glsl_sidecars"] = sidecars
 		result["undo"] = undo_report
-		return success_result(self._stamp_mutation(result, "create_node", new_node.path))
+		return success_result(self._follow(
+			self._stamp_mutation(result, "create_node", new_node.path), new_node))
+
+	@staticmethod
+	def _name_taken(taken, node_name: str) -> Result:
+		"""The refusal for a taken name: the node there, its type, path and docked
+		helpers, and what to do (use it, or another name)."""
+		path = str(getattr(taken, "path", ""))
+		op_type = str(getattr(taken, "OPType", "") or type(taken).__name__)
+		docked = []
+		with contextlib.suppress(Exception):
+			docked = [str(getattr(d, "name", "")) for d in (getattr(taken, "docked", None) or [])]
+		helpers = f", with docked {', '.join(docked)}" if docked else ""
+		return error_result(
+			f"A node named `{node_name}` already exists at {path} ({op_type}{helpers}). "
+			"Nothing was created. Use it (get_td_node_parameters / "
+			f"update_td_node_parameters on {path}), or choose another name. If an earlier "
+			"create_td_node call timed out, this may be the node it made.",
+			{"existing": {"name": str(getattr(taken, "name", node_name)), "type": op_type,
+						  "path": path, "docked": docked}},
+		)
 
 	def delete_node(self, node_path: str) -> Result:
 		"""Delete the node at the specified path"""
@@ -1655,6 +2004,9 @@ class TouchDesignerApiService(IApiService):
 		node = td.op(node_path)
 		if node is None or not node.valid:
 			return error_result(f"Node not found at path: {node_path}")
+		refused = _bridge_refusal(getattr(node, "path", node_path), "deleting", around=True)
+		if refused is not None:
+			return refused
 
 		node_info = self._get_node_summary(node)
 		with undo_steps.step(
@@ -1673,6 +2025,167 @@ class TouchDesignerApiService(IApiService):
 			)
 			return error_result(f"Failed to delete node: {node_path}")
 
+	def wire_node(
+		self,
+		node_path: str,
+		input_index=0,
+		source_path: Optional[str] = None,
+		output_index=0,
+		action: str = "connect",
+	) -> Result:
+		"""Ticket 39 (MCP API 1.12.0): connect or disconnect ONE input of a node.
+
+		``connect``: output ``output_index`` of ``source_path`` into input
+		``input_index`` of ``node_path`` (a wire already there is replaced and named).
+		Connectors are used on both ends, so a component as the source works (passing
+		the component itself to ``connect()`` fails in TouchDesigner) and so does a
+		component's own input. ``disconnect``: removes the wires into that input.
+		``source_path`` may be a path or the name of a node beside ``node_path``.
+		One undo step; the answer lists the node's inputs as read back afterwards.
+		"""
+		action = str(action or "connect").strip().lower()
+		if action not in ("connect", "disconnect"):
+			return error_result(
+				f"action must be \"connect\" or \"disconnect\", got {action!r}. Nothing was wired.")
+		indexes = {}
+		for label, value in (("input_index", input_index), ("output_index", output_index)):
+			whole = _whole_number(0 if value is None else value)
+			if whole is None or whole < 0:
+				return error_result(
+					f"{label} must be a whole number, 0 or more, got {value!r}. Nothing was wired.")
+			indexes[label] = whole
+		i_in, i_out = indexes["input_index"], indexes["output_index"]
+
+		self._ensure_restore_point_tracked()
+		target = td.op(node_path)
+		if target is None or not getattr(target, "valid", True):
+			return error_result(f"Node not found at path: {node_path}. Nothing was wired.")
+		target_path = str(getattr(target, "path", node_path))
+		refused = _bridge_refusal(target_path, "wiring")
+		if refused is not None:
+			return refused
+		ins = list(getattr(target, "inputConnectors", None) or [])
+		if not ins:
+			return error_result(f"{target_path} has no inputs. Nothing was wired.")
+		if i_in >= len(ins):
+			return error_result(
+				f"{target_path} has no input {i_in}: it has {_count(len(ins), 'input')} "
+				f"(0 to {len(ins) - 1}). Nothing was wired.")
+		conn_in = ins[i_in]
+		before = _wires_on(conn_in)
+
+		if action == "disconnect":
+			if not before:
+				return success_result(self._wire_answer(
+					target, action, i_in, None, None, False, [], None))
+			with undo_steps.step(td.ui, "wire_td_node", f"disconnect {target_path}[{i_in}]") as undo_report:
+				conn_in.disconnect()
+			return success_result(self._follow(self._stamp_mutation(self._wire_answer(
+				target, action, i_in, None, None, True, before, undo_report),
+				"wire_node", target_path), target))
+
+		if not source_path:
+			return error_result(
+				"source_path is needed to connect (the node whose output feeds the input). "
+				"Nothing was wired.")
+		source = self._resolve_source(target, str(source_path))
+		if source is None:
+			return error_result(
+				f"Source node not found: {source_path} (a path, or the name of a node beside "
+				f"{target_path}). Nothing was wired.")
+		source_shown = str(getattr(source, "path", source_path))
+		if source is target or source_shown == target_path:
+			return error_result(f"{target_path} cannot be wired into itself. Nothing was wired.")
+		outs = list(getattr(source, "outputConnectors", None) or [])
+		if not outs:
+			return error_result(f"{source_shown} has no outputs. Nothing was wired.")
+		if i_out >= len(outs):
+			return error_result(
+				f"{source_shown} has no output {i_out}: it has {_count(len(outs), 'output')} "
+				f"(0 to {len(outs) - 1}). Nothing was wired.")
+		conn_out = outs[i_out]
+		src_family, dst_family = _connector_family(conn_out, source), _connector_family(conn_in, target)
+		# Families are compared before TouchDesigner is asked: measured on 2025.33550,
+		# a CHOP into a component whose In operator is a TOP raised there but still
+		# left an (empty) undo entry. A component with no In/Out operator to read
+		# reports "COMP" and is left to TouchDesigner.
+		if src_family and dst_family and src_family != dst_family and "COMP" not in (
+				src_family, dst_family):
+			return error_result(
+				f"Cannot wire output {i_out} of {source_shown} ({src_family}) into input "
+				f"{i_in} of {target_path} ({dst_family}): a wire joins operators of the "
+				"same family (a component's connector carries the family of its In/Out "
+				"operator). Nothing was wired.",
+				{"sourceFamily": src_family, "targetFamily": dst_family})
+		step_target = f"{source_shown}[{i_out}] -> {target_path}[{i_in}]"
+		raised = None
+		with undo_steps.step(td.ui, "wire_td_node", step_target) as undo_report:
+			try:
+				conn_in.connect(conn_out)
+			except Exception as e:  # noqa: BLE001 - TouchDesigner's own refusal
+				raised = e
+		if raised is not None:
+			said = str(raised).split(" See help")[0].strip().rstrip(".")
+			now = _wires_on(conn_in)
+			held = ", ".join(f"{w['from']} (output {w['output']})" for w in now) or "nothing"
+			kept = "Nothing was wired" if now == before else "The input CHANGED"
+			step = ""
+			if undo_report.get("recorded"):
+				step = (f" TouchDesigner still recorded an undo step "
+						f"({undo_report.get('step')}); Ctrl+Z on it changes nothing here.")
+			return error_result(
+				f"TouchDesigner refused to connect output {i_out} of {source_shown} "
+				f"({src_family or '?'}) into input {i_in} of {target_path} "
+				f"({dst_family or '?'}): {said}. {kept}: input {i_in} holds {held}."
+				f"{step}",
+				{"sourceFamily": src_family, "targetFamily": dst_family,
+				 "inputs": _wired_inputs(target), "undo": undo_report})
+		made = any(
+			str(getattr(getattr(c, "owner", None), "path", "")) == source_shown
+			and getattr(c, "index", None) == i_out
+			for c in getattr(conn_in, "connections", None) or [])
+		if not made:
+			return error_result(
+				f"TouchDesigner did not make the wire from output {i_out} of {source_shown} "
+				f"({src_family or '?'}) into input {i_in} of {target_path} ({dst_family or '?'}); "
+				"it raised no error. The families may not connect.",
+				{"inputs": _wired_inputs(target), "undo": undo_report})
+		return success_result(self._follow(self._stamp_mutation(self._wire_answer(
+			target, action, i_in, source_shown, i_out, True, before, undo_report),
+			"wire_node", target_path), target))
+
+	@staticmethod
+	def _resolve_source(target, source_path: str):
+		"""A path, or a name beside the target (``parent().op(name)``)."""
+		found = td.op(source_path) if source_path.startswith("/") else None
+		if found is None and not source_path.startswith("/"):
+			with contextlib.suppress(Exception):
+				found = target.parent().op(source_path)
+		if found is None:
+			with contextlib.suppress(Exception):
+				found = td.op(source_path)
+		if found is None or not getattr(found, "valid", True):
+			return None
+		return found
+
+	@staticmethod
+	def _wire_answer(target, action, i_in, source, i_out, changed, before, undo_report) -> dict:
+		answer = {
+			"action": action,
+			"node": str(getattr(target, "path", "")),
+			"input": i_in,
+			"source": source,
+			"output": i_out,
+			"changed": changed,
+			"replaced": before,
+			# Read back from the node after the change, never echoed from the request.
+			"inputs": _wired_inputs(target),
+			"inputConnectorCount": len(getattr(target, "inputConnectors", None) or []),
+		}
+		if undo_report is not None:
+			answer["undo"] = undo_report
+		return answer
+
 	def exec_node_method(
 		self, node_path: str, method: str, args: list, kwargs: dict
 	) -> Result:
@@ -1685,6 +2198,11 @@ class TouchDesignerApiService(IApiService):
 
 		if not hasattr(node, method):
 			return error_result(f"Method {method} not found on node {node_path}")
+		if method in _BRIDGE_UNSAFE_METHODS:
+			refused = _bridge_refusal(
+				getattr(node, "path", node_path), f"calling {method}() on", around=(method == "destroy"))
+			if refused is not None:
+				return refused
 
 		method_name = method
 		method = getattr(node, method)
@@ -1715,8 +2233,9 @@ class TouchDesignerApiService(IApiService):
 
 		processed_result = self._process_method_result(result)
 
-		return success_result(self._stamp_mutation(
-			{"result": processed_result, "undo": undo_report}, "exec_node_method", node_path))
+		return success_result(self._follow(self._stamp_mutation(
+			{"result": processed_result, "undo": undo_report}, "exec_node_method", node_path),
+			lambda: td.op(node_path)))
 
 	def exec_python_script(self, script: str) -> Result:
 		"""Execute a Python script directly in TouchDesigner
@@ -1787,6 +2306,20 @@ class TouchDesignerApiService(IApiService):
 			# docked children as a group.
 			"place":     place,
 		})
+
+		# Ticket 50: only with the Follow Agent toggle on, note which operators exist
+		# (the highest id) and which one place() moved last, to show the newest one
+		# after the script. With it off nothing extra is read or wrapped.
+		follow_on = follow_editor.switch_state(_safe_parent()) == "on"
+		follow_seen = {"placed": None, "before": 0}
+		if follow_on:
+			follow_seen["before"] = follow_editor.max_id(_project_roots())
+
+			def _placed(host, x, y):
+				follow_seen["placed"] = host
+				return place(host, x, y)
+
+			local_vars["place"] = _placed
 
 		stdout_capture = io.StringIO()
 		stderr_capture = io.StringIO()
@@ -1886,7 +2419,7 @@ class TouchDesignerApiService(IApiService):
 			stdout_val = stdout_capture.getvalue()
 			stderr_val = stderr_capture.getvalue()
 
-			return success_result(self._stamp_mutation(
+			answer = self._stamp_mutation(
 				{
 					"result": processed_result,
 					"stdout": stdout_val,
@@ -1895,7 +2428,14 @@ class TouchDesignerApiService(IApiService):
 				},
 				"exec_python_script",
 				"<script>",
-			))
+			)
+			if follow_on:
+				# Once, at the end: the operator the script created last, else the one
+				# place() moved last; a script that only read moves nothing.
+				answer = self._follow(answer, lambda: (
+					follow_editor.newest_created(_project_roots(), follow_seen["before"])
+					or follow_seen["placed"]))
+			return success_result(answer)
 
 	@staticmethod
 	def _script_calls_time_sleep(tree: ast.Module) -> bool:
@@ -2123,6 +2663,9 @@ class TouchDesignerApiService(IApiService):
 
 		if node is None or not node.valid:
 			return error_result(f"Node not found at path: {node_path}")
+		refused = _bridge_refusal(getattr(node, "path", node_path), "changing parameters on")
+		if refused is not None:
+			return refused
 
 		# One undo step: every parameter written, and the GLSL receipt's docked
 		# `<name>_info` DAT when it makes one (utils/undo.py).
@@ -2159,7 +2702,8 @@ class TouchDesignerApiService(IApiService):
 			)
 			if glsl_receipt is not None:
 				result["glslStatus"] = glsl_receipt
-			return success_result(self._stamp_mutation(result, "update_node", node_path))
+			return success_result(self._follow(
+				self._stamp_mutation(result, "update_node", node_path), node))
 		else:
 			log_message(
 				f"No properties were updated. Failed: {failed_properties}",
@@ -2176,7 +2720,7 @@ class TouchDesignerApiService(IApiService):
 			else:
 				return error_result("No matching properties to update")
 
-	def _get_node_properties(self, node):
+	def _get_node_properties(self, node, pars=None):
 		"""Return (params_dict, expressions_dict).
 
 		params_dict holds scalar evaluated values (backwards-compatible with the
@@ -2191,7 +2735,7 @@ class TouchDesignerApiService(IApiService):
 		"""
 		params_dict = {}
 		expressions_dict = {}
-		for par in node.pars("*"):
+		for par in (node.pars("*") if pars is None else pars):
 			eval_error = None
 			try:
 				value = par.eval()
@@ -2218,6 +2762,8 @@ class TouchDesignerApiService(IApiService):
 						entry["mode"] = mode_name.lower()
 					if expr:
 						entry["expr"] = expr
+					# Ticket 12: what drives a bound or exported parameter.
+					entry.update(_driven_by(par, mode_name))
 					if eval_error:
 						entry["eval_error"] = eval_error
 					if entry:
@@ -2252,17 +2798,32 @@ class TouchDesignerApiService(IApiService):
 			)
 			return {"name": node.name if hasattr(node, "name") else "unknown"}
 
-	def _get_node_summary(self, node) -> dict:
+	def _get_node_summary(self, node, patterns=None, limit=None, offset=0) -> dict:
 		"""Get detailed information about a node"""
 		try:
-			params, expressions = self._get_node_properties(node)
+			pars = list(node.pars(*patterns) if patterns else node.pars("*"))
+			total = len(pars)
+			offset = max(int(offset or 0), 0)
+			end = total if limit is None else min(offset + int(limit), total)
+			shown = pars[offset:end]
+			params, expressions = self._get_node_properties(node, shown)
 			node_info = {
 				"id": node.id,
 				"name": node.name,
 				"path": node.path,
 				"opType": node.OPType,
 				"properties": params,
+				# Ticket 12 (MCP API 1.11.0): how many parameters match, how many are
+				# here, and where the next page starts.
+				"parameterCount": total,
+				"returnedCount": len(shown),
+				"offset": offset,
+				"truncated": end < total,
 			}
+			if end < total:
+				node_info["nextOffset"] = end
+			if patterns:
+				node_info["pattern"] = " ".join(patterns)
 			inputs = _wired_inputs(node)
 			if inputs:
 				node_info["inputs"] = inputs

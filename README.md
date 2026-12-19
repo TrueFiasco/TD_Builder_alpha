@@ -10,7 +10,7 @@ TouchDesigner editing/feedback tools. Everything runs locally — **no API key r
 |---|---|
 | **`MCP/`** | The two MCP servers + all the code they run. `server.py` (offline) and `live_server.py` (live-TD) are the entry points; `server_core/` is the server brain, `engine/` is the TD-file engine, `live_client/` holds the live-TD client, `td-webserver/` is the TouchDesigner-side `.tox` asset. |
 | **`KB/`** | The knowledge base (operator specs, graph, vector store, wiki guides). Fetched/placed on install — see `KB/README.md`. |
-| **`Agents/`** | Expert prompts (`experts/`), learned expertise (`expertise/`), skills (`td-builder-howto/`, `td_network_analysis/`), and strategy notes (`Strategies/`). The server reads experts/expertise from here. |
+| **`Agents/`** | Expert prompts (`experts/`), learned expertise (`expertise/`), skills (`td-builder-howto/`, `td-network-analysis/`), and strategy notes (`Strategies/`). The server reads experts/expertise from here. |
 | **`Tools/`** | LLM-facing documentation of every tool (`TOOLS.md` + the `KB tools/`, `Live tools/`, `offline Builder tools/`, `Other/` categories) and the offline CLI launchers. |
 | **`Config/`** | User configuration: `.env.template`, `search_config.json`, and `SETTINGS.md`. |
 | **`LLM/Pre-Prompts/`** | Reusable pre-prompts and when to use them. |
@@ -22,9 +22,9 @@ TouchDesigner editing/feedback tools. Everything runs locally — **no API key r
 | Server | Register as | Tools | When |
 |---|---|---|---|
 | `MCP/server.py` | `td-builder` | **18** key-free tools — KB search, `td_validate`/`td_convert`/`td_build_project`/`td_build_status`, `expand_toe_file`, `register_component`, `get_expert_prompt`, `get_server_info` | always |
-| `MCP/live_server.py` | `td-builder-live` | **22** live tools — capture / node CRUD / introspection of a running TouchDesigner | only when TouchDesigner is open |
+| `MCP/live_server.py` | `td-builder-live` | **24** live tools — capture / node CRUD / introspection of a running TouchDesigner | only when TouchDesigner is open |
 
-Keeping the live tools in a separate server means offline sessions don't carry their ~22 tool
+Keeping the live tools in a separate server means offline sessions don't carry their ~24 tool
 schemas in the model's context. See [MCP/README.md](MCP/README.md) for the client config.
 
 ## Quick start (Windows + PowerShell)
@@ -53,7 +53,7 @@ python scripts\check_deps.py        # expect all green
 #    (<ROOT>\.venv\Scripts\python.exe; macOS/Linux: <ROOT>/.venv/bin/python) —
 #    a bare "python" is the system interpreter and dies with ImportError.
 #    Offline:  .venv\Scripts\python.exe MCP\server.py       (td-builder, 18 tools)
-#    Live:     .venv\Scripts\python.exe MCP\live_server.py  (td-builder-live, 22 tools — only with TD open)
+#    Live:     .venv\Scripts\python.exe MCP\live_server.py  (td-builder-live, 24 tools — only with TD open)
 ```
 
 Step 5 for your client: [Claude Code](docs/SETUP/claude-code.md) ·

@@ -30,7 +30,7 @@ absolute path. **No API key is needed.**
   `<RELEASE_ROOT>/.venv/bin/python` (macOS/Linux). A bare `"python"` is the system interpreter,
   which doesn't have the deps — the server dies with `ImportError` before it ever registers.
   Verify with `.venv\Scripts\python.exe scripts\check_deps.py` (all green) before restarting.
-- Add **`td-builder-live`** only when TouchDesigner is open (it carries 22 extra tool schemas).
+- Add **`td-builder-live`** only when TouchDesigner is open (it carries 24 extra tool schemas).
 
 ## 3. Restart Claude Desktop
 Fully quit and reopen. Confirm with **`get_server_info`** — `version` should be `0.2.1`.
@@ -46,6 +46,8 @@ To let only this machine reach the port, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in t
 **TouchDesigner** starts with (not in this config file) and restart TouchDesigner. It needs the
 component from MCP API 1.8.0 on. See [`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.md), "Local-only lock".
 
+**On a network you do not control** (a venue, a shared office, public Wi-Fi), switch the lock on: the connection is plain HTTP, so the token crosses the network readable. A client on another machine then reaches TouchDesigner through an SSH tunnel or a VPN.
+
 ## 5. Get better results
 - **Expert prompts** — before a complex build, ask Claude to call **`get_expert_prompt`** and follow
   it (experts: `td_designer`, `network_builder`, `td_glsl_expert`, `td_python_expert`, `ui_expert`,
@@ -54,5 +56,5 @@ component from MCP API 1.8.0 on. See [`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.
   at the start of a session (builder / GLSL / live-session variants).
 - **Agent skills** — clients that support skills (e.g. Claude Code: see [claude-code.md](claude-code.md)) can load
   [`Agents/td-builder-howto/SKILL.md`](../../Agents/td-builder-howto/SKILL.md) (live-TD gotchas and
-  tool preferences) and [`Agents/td_network_analysis/SKILL.md`](../../Agents/td_network_analysis/SKILL.md)
+  tool preferences) and [`Agents/td-network-analysis/SKILL.md`](../../Agents/td-network-analysis/SKILL.md)
   (analyzing existing `.toe`/`.tox` files).

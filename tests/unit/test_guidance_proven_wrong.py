@@ -1,0 +1,225 @@
+"""Statements in our guidance that checks on a running TouchDesigner proved wrong
+(ticket 57, 2026-12-19; the checks are tickets 04 and 42 to 47, all on
+TouchDesigner 2025.33550).
+
+Each check below is a function of the text, so it is tested twice: once on the
+wording that was wrong (it must find it) and once on the files as they are now
+(they must be clean). Only what a test can catch is here: a parameter or
+operator name that does not exist, a call form that is ignored, a pattern that
+never does what it says. Prose corrections (when a Feedback POP loop advances,
+what an unassigned GLSL MAT uniform reads) are not tested.
+
+What each name is, and the proof:
+- `instancechop`: no such Geometry COMP parameter; it is `instanceop`.
+- `popnet`: no such operator; a POP particle system is Particle POP -> forces
+  -> Null POP, the Particle POP's `targetpop` naming that Null.
+- `forcex`: no Force Radial POP parameter; global force is `globforcex/y/z`
+  with `globforcemult` (default 0).
+- A new Noise CHOP has one channel `chan1`; `channelname='tx ty tz'` gives
+  the three a `tx/ty/tz` instancing pattern needs (run live for this ticket).
+- `points('P', 0, 5)`: start and count only work as keywords
+  (`startIndex=`, `count=`); by position they are ignored and every point
+  comes back.
+- `par.custom1`: a custom parameter's name starts with a capital letter.
+- `hasattr(listener.ext, 'OnEvent')`: `ext.<name>` looks up extensions by
+  name and searches upward, so it never finds a method; it was False for a
+  listener whose extension had `OnEvent` (run live for this ticket).
+- `iop` is not "in extensions": it needs `iop0shortcut`/`iop0op` (`./child`)
+  on the component and works only inside it.
+- The Lister has no CHOP output: its outputs are the DATs `out_table` and
+  `out_selected`; the selection is its `Selectedrows` parameter.
+- `TDTexCoord()` gives no texture coordinates on POP geometry, with no error.
+- In a parameter, `../name` climbs out of the operator's network; a sibling is
+  its bare name.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+yaml = pytest.importorskip("yaml", reason="pyyaml is in requirements-light")
+
+REPO = Path(__file__).resolve().parents[2]
+AGENTS = REPO / "Agents"
+EXPERTISE = AGENTS / "expertise"
+SKILL = AGENTS / "td-builder-howto" / "SKILL.md"
+
+
+def _guidance_files():
+    """Every file an agent can be given: expertise YAML, expert prompts, skills."""
+    return sorted(list(EXPERTISE.glob("*.yaml")) + list(AGENTS.rglob("*.md")))
+
+
+def _read(p: Path) -> str:
+    return p.read_text(encoding="utf-8")
+
+
+# --- names that do not exist, and call forms that are ignored -----------------
+
+WRONG = {
+    "instancechop": (re.compile(r"\binstancechop\b"),
+                     "no such Geometry COMP parameter; it is instanceop"),
+    "popnet": (re.compile(r"\bpopnet\b", re.I),
+               "no such operator; Particle POP -> forces -> Null POP (targetpop)"),
+    "forcex": (re.compile(r"\bforce\s*:\s*forcex\b|\bforcex,y,z\b"),
+               "no such parameter; Force Radial POP globforcex/y/z + globforcemult"),
+    "positional points()": (re.compile(r"\.points\(\s*['\"][^'\"]*['\"]\s*,\s*\d"),
+                            "start/count by position are ignored; use startIndex=, count="),
+    "custom1": (re.compile(r"\bpar\.custom\d+\b"),
+                "a custom parameter's name starts with a capital: par.Speed"),
+    "hasattr ext": (re.compile(r"hasattr\(\s*\w+\.ext\s*,"),
+                    "ext.<name> looks up extensions by name, never a method"),
+    "iop in extensions": (re.compile(r"Internal operator \(in extensions\)"),
+                          "iop needs iop0shortcut/iop0op and works only inside the component"),
+    "../sibling parameter string": (re.compile(r"parameter strings? \(`\.\./"),
+                                    "in a parameter ../name climbs out; a sibling is its bare name"),
+    "stale through Delete POP": (re.compile(r"through (a )?Delete POP", re.I),
+                                 "the lagging reader is POP to CHOP (downloadtype)"),
+}
+
+
+def wrong_hits(text: str) -> list[str]:
+    return [f"line {i}: {label} ({why})"
+            for i, line in enumerate(text.splitlines(), 1)
+            for label, (rx, why) in WRONG.items() if rx.search(line)]
+
+
+OLD_WORDINGS = [
+    "      param: instancechop\n",
+    '      operators: ["particle SOP", "popnet", "geoCOMP with instancing"]\n',
+    "| particle_system | popnet → source → force → limit → render | source: birthrate; force: forcex,y,z |\n",
+    "For a fresh value read the POP itself: `op('pop1').points('P', 0, 5)`\n",
+    "              return self.ownerComp.par.custom1.eval()\n",
+    "                if hasattr(listener.ext, 'OnEvent'):\n",
+    '      description: "Internal operator (in extensions)"\n',
+    "- Prefer relative parameter strings (`../cloudSurf`) over absolute (`/test/p02/cloudSurf`).\n",
+    "Reading point data **through a Delete POP** returns stale data by one cook.\n",
+]
+
+
+@pytest.mark.parametrize("old", OLD_WORDINGS)
+def test_the_check_catches_each_old_wording(old):
+    assert wrong_hits(old) != []
+
+
+def test_the_check_passes_the_corrected_forms():
+    good = ("op('pop1').points('P', startIndex=0, count=5)\n"
+            "return self.ownerComp.par.Speed.eval()\n"
+            "for e in listener.extensions:\n    if hasattr(e, 'OnEvent'):\n"
+            "Prefer relative parameter strings (bare `cloudSurf` for a sibling)\n"
+            "param: instanceop\nParticle POP -> Force Radial POP -> Null POP\n")
+    assert wrong_hits(good) == []
+
+
+@pytest.mark.parametrize("path", _guidance_files(), ids=lambda p: p.relative_to(REPO).as_posix())
+def test_no_wording_proven_wrong_in_guidance(path):
+    hits = wrong_hits(_read(path))
+    assert hits == [], "proven wrong on 2025.33550:\n  " + "\n  ".join(hits)
+
+
+# --- Noise CHOP channels in an instancing pattern ------------------------------
+
+def noise_instancing_faults(doc: dict) -> list[str]:
+    """A pattern that instances tx/ty/tz from a Noise CHOP must name the
+    channels: a new Noise CHOP has one channel, chan1."""
+    bad = []
+    for name, pat in ((doc or {}).get("design_patterns") or {}).items():
+        if not isinstance(pat, dict):
+            continue
+        noise = [n.get("name") for n in pat.get("hierarchy") or []
+                 if isinstance(n, dict) and n.get("type") == "noiseCHOP"]
+        if not noise:
+            continue
+        pars = [p for p in pat.get("parameters") or [] if isinstance(p, dict)]
+        wants_t = any(p.get("param") == "instancetx" and p.get("value") == "tx" for p in pars)
+        names = " ".join(str(p.get("value")) for p in pars
+                         if p.get("operator") == "noiseCHOP" and p.get("param") == "channelname")
+        if wants_t and not {"tx", "ty", "tz"} <= set(names.split()):
+            bad.append(f"{name}: Noise CHOP gives chan1; set channelname 'tx ty tz'")
+        for n in pat.get("hierarchy") or []:
+            if isinstance(n, dict) and n.get("type") == "noiseCHOP" and \
+                    re.search(r"\bproduces tx", str(n.get("notes", "")), re.I):
+                bad.append(f"{name}: note says a Noise CHOP produces tx, ty, tz")
+    return bad
+
+
+def test_noise_check_catches_the_old_pattern():
+    old = yaml.safe_load("""
+design_patterns:
+  chop_instancing:
+    hierarchy:
+      - {name: chop_source, type: noiseCHOP, notes: "Produces tx, ty, tz channels"}
+    parameters:
+      - {operator: geometryCOMP, param: instancetx, value: tx}
+""")
+    assert len(noise_instancing_faults(old)) == 2
+
+
+def test_noise_instancing_names_its_channels():
+    doc = yaml.safe_load(_read(EXPERTISE / "td_network_patterns.yaml"))
+    assert noise_instancing_faults(doc) == []
+
+
+# --- Lister outputs -------------------------------------------------------------
+
+def lister_faults(entry: dict) -> list[str]:
+    outs = entry.get("outputs") or []
+    bad = [f"channel {o['channel']!r}: the Lister has no CHOP output"
+           for o in outs if isinstance(o, dict) and "channel" in o]
+    dats = {o.get("dat") for o in outs if isinstance(o, dict)}
+    if not {"out_table", "out_selected"} <= dats:
+        bad.append("its outputs are the DATs out_table and out_selected")
+    if entry.get("default_size") != [400, 300]:
+        bad.append("the shipped Lister is 400 x 300")
+    return bad
+
+
+def test_lister_check_catches_the_old_entry():
+    old = {"outputs": [{"channel": "selectedRow"}], "default_size": [300, 400]}
+    assert len(lister_faults(old)) == 3
+
+
+def test_lister_outputs_are_its_dats():
+    doc = yaml.safe_load(_read(EXPERTISE / "ui_design_patterns.yaml"))
+    lister = next(v["lister"] for v in doc.values() if isinstance(v, dict) and "lister" in v)
+    assert lister_faults(lister) == []
+
+
+# --- TDTexCoord on POP geometry -------------------------------------------------
+
+def texcoord_faults(text: str) -> list[str]:
+    """Every shader or hint that offers TDTexCoord must say it gives nothing on
+    a POP (in the hint, or in a comment of the same shader). Bare name lists
+    (`builtins_used: [TDTexCoord]`) are not advice and are skipped."""
+    bad = []
+    for path, code in _strings(yaml.safe_load(text)):
+        if "TDTexCoord" in code and re.search(r"\s", code.strip()) and "POP" not in code:
+            bad.append(path)
+    return bad
+
+
+def _strings(node, path="$"):
+    if isinstance(node, dict):
+        for k, v in node.items():
+            yield from _strings(v, f"{path}.{k}")
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            yield from _strings(v, f"{path}[{i}]")
+    elif isinstance(node, str):
+        yield path, node
+
+
+def test_texcoord_check_catches_the_old_template():
+    old = ("t:\n  vertex: |\n    out vec2 vTexCoord;\n    void main() {\n"
+           "        vTexCoord = TDTexCoord(0u).st;\n    }\n"
+           "h:\n  - TDPos: \"GLSL MAT VS attributes: TDPos(), TDTexCoord(layer)\"\n")
+    assert len(texcoord_faults(old)) == 2
+
+
+@pytest.mark.parametrize("name", ["td_glsl.yaml", "td_network_patterns.yaml"])
+def test_texcoord_carries_the_pop_caveat(name):
+    bad = texcoord_faults(_read(EXPERTISE / name))
+    assert bad == [], ("TDTexCoord gives no UVs on POP geometry; say so:\n  "
+                       + "\n  ".join(bad))

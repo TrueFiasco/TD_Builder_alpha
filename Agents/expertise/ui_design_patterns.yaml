@@ -168,9 +168,11 @@ widget_catalog:
     palette_name: "lister"
     category: "complex"
     outputs:
-      - channel: "selectedRow"
-        description: "Currently selected row index"
-    default_size: [300, 400]
+      - dat: "out_table"
+        description: "The table it shows (no CHOP output)"
+      - dat: "out_selected"
+        description: "Header plus the selected rows; the row numbers are its Selectedrows parameter"
+    default_size: [400, 300]
     use_case: "Cue lists, file browsers, data display"
 
 # =============================================================================

@@ -90,9 +90,9 @@ workflows:
     - operator: geometry
       param: instancing
       typical_values:
-      - 'On'
+      - 'on'
     - operator: geometry
-      param: instancechop
+      param: instanceop
       typical_values:
       - reference to CHOP
   feedback_effect:
@@ -129,15 +129,19 @@ workflows:
     typical_chain:
     - step: 1
       operators:
-      - particle SOP
-      - add SOP
-      role: Emission points
+      - any POP
+      role: Emission points, wired into the Particle POP
     - step: 2
       operators:
-      - popnet
-      - geometry COMP
-      role: Particle simulation or instancing
+      - particle POP
+      - force radial POP
+      - null POP
+      role: Particle POP -> forces -> Null POP; the Particle POP's targetpop names that Null
     - step: 3
+      operators:
+      - geometry COMP
+      role: Renders the particles (a POP inside it needs its render flag on)
+    - step: 4
       operators:
       - render TOP
       role: Visualization
@@ -279,6 +283,7 @@ workflows:
     glsl_mat_vertex:
       code: |
         // TD provides: #version, TDPos(), TDTexCoord(), TDDeform(), TDWorldToProj()
+        // TDTexCoord gives no UVs on POP geometry (no error): declare Tex on the Attributes page, read TDTexAttrib_Tex(0).st
         out vec2 vTexCoord;
         void main() {
             vTexCoord = TDTexCoord(0u).st;
@@ -847,7 +852,7 @@ design_patterns:
     hierarchy:
       - name: "chop_source"
         type: "noiseCHOP"
-        notes: "Produces tx, ty, tz channels"
+        notes: "A new Noise CHOP has one channel, chan1; channelname below makes tx, ty, tz"
       - name: "geo1"
         type: "geometryCOMP"
         children:
@@ -856,6 +861,9 @@ design_patterns:
             flags: {display: on, render: on}
     connections: []  # instanceop below holds the reference; a "reference" connection is refused
     parameters:
+      - operator: "noiseCHOP"
+        param: "channelname"
+        value: "tx ty tz"
       - operator: "geometryCOMP"
         param: "instancing"
         value: "on"

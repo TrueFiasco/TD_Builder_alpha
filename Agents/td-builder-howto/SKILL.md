@@ -107,7 +107,7 @@ if node_warnings:
     print('node.warnings():', node_warnings)
 ```
 
-The info DAT carries GLSL compile output; `op.warnings()` carries TD's runtime parameter/binding warnings on the op itself. The two surfaces report different problem classes. The killer pattern: **"Compiled Successfully" in the info DAT + non-empty `op.warnings()` is a silent failure.** Typical cause: a uniform assigned on the wrong UI page (e.g. Constants instead of Vectors on a GLSL TOP), an unbound sampler, a deprecated feature still allowed but flagged. The shader runs; the uniform you assigned silently reads as 0.
+The info DAT carries GLSL compile output; `op.warnings()` carries TD's runtime parameter/binding warnings on the op itself. The two surfaces report different problem classes. The killer pattern: **"Compiled Successfully" in the info DAT + non-empty `op.warnings()` is a silent failure.** Typical cause: a uniform assigned on the wrong UI page (e.g. Constants instead of Vectors on a GLSL TOP), an unbound sampler, a deprecated feature still allowed but flagged. The shader runs; the uniform you assigned silently reads as 0 (GLSL TOP; on a GLSL MAT its value is undefined, seen on 2025.33550 only).
 
 Surface `op.warnings()` content to the user whenever it's populated — even on a "clean" compile.
 
@@ -218,7 +218,7 @@ Two related rules — break either one and the project becomes non-portable.
 
 **A. Use relative paths for every op reference.** Whenever you set a parameter that points at another op (sampler `top` params, GLSL `top` inputs, POP `pop` params, compute DAT refs, `Geo.instanceop`, expressions like `op('foo')`):
 - Prefer `op('siblingName')` or `op('../parent/foo')` over `op('/test/p02/foo')`.
-- Prefer relative parameter strings (`../cloudSurf`) over absolute (`/test/p02/cloudSurf`).
+- In a parameter a sibling is its bare name (`cloudSurf`), never `/test/p02/cloudSurf`; `../cloudSurf` climbs out of the op's network and finds nothing (seen on 2025.33550 only).
 - When in doubt, use `op('node').relativePath(target)` to derive the right relative string.
 - A container's Background TOP (`par.top`) set to `'bg'` resolves beside the container, in its parent. For a TOP inside the container write `'./bg'`.
 
@@ -255,7 +255,8 @@ A new Panel Execute DAT has Off to On switched on, and Value Change, On to Off, 
 and While Off switched off. Switch on the one your callback needs.
 
 Pulse/callback effects are not visible until the **next frame** — verify with a separate
-call/read, not inline in the same script that fired the pulse.
+call/read, not inline in the same script that fired the pulse. Exception: a
+`reinitextensions` pulse acts at once (seen on 2025.33550 only).
 
 ## How to build: choose by the job
 
@@ -385,25 +386,23 @@ Exact lookups (`get_operator_info`, `get_parameter_detail`, `query_graph`, `find
 
 Tell the user explicitly. That's a real KB gap worth filling, not a license to guess. A live read of the op is allowed now. Configure minimally, verify each param read-back, and surface any unexpected behavior immediately. Flag the missing exemplar in your final report so it can be added.
 
-## Reading point data: double-cook flush
+## Reading point data: POP to CHOP lags one cook
 
 `poptoCHOP`:
 - Reads its POP via the `pop` parameter (NOT a wired input).
 - Needs `attribscope='*'` and `scope='*'` to actually see attributes.
 
-Reading point data **through a Delete POP** returns stale data by one cook. Either:
-- Cook twice and read on the second (call `op.cook(force=True)` twice in your script before reading), OR
-- Read the upstream POP directly, before the Delete.
+A POP to CHOP on its default `downloadtype='nextframe'` shows the old values until it cooks again (a Delete POP before it is not the cause; seen on 2025.33550 only). Either `cook(force=True)` the POP to CHOP once before reading, set `downloadtype='immediate'`, or read the POP itself.
 
-For a fresh value read the POP itself: `op('pop1').points('P', 0, 5)` and `op('pop1').bounds()` answer with the new value in the same call as the change; a POP to CHOP probe is one cook behind. `computeBounds()` returns zeros on a POP.
+The POP is never behind: `op('pop1').points('P', startIndex=0, count=5)` and `op('pop1').bounds()` answer with the new value in the same call as the change. Start and count work only as keywords; by position they are ignored and every point comes back. `computeBounds()` returns zeros on a POP.
 
-Symptom of hitting this: your fix obviously worked (you verified it in the script that set it) but the downstream reader still shows the old value. You're reading stale-by-one-cook data.
+Symptom of hitting this: your fix obviously worked (you verified it in the script that set it) but the POP to CHOP still shows the old value.
 
 ## Feedback POPs — drive them yourself, then hand off
 
-Feedback POPs iterate on timeline playback; `cook(force=True)` does not advance the sim. Two phases:
+A Feedback POP loop steps once per frame in which something cooks its end (a viewed render, a reader). Nothing pulling it: it does not advance; several `cook(force=True)` in one frame add no step (seen on 2025.33550 only). Two phases:
 
-**During the task — you drive the controls yourself.** Every feedback POP has two pulse params, `initializepulse` (snapshot the input and wait) and `startpulse` (begin the loop), and one toggle, `play` (on by default; off pauses the loop). Pulse via script (`op('fb').par.initializepulse.pulse()`, then `op('fb').par.startpulse.pulse()`), make sure `play` is on (`op('fb').par.play = True`; do not pulse it, a pulse holds it on for one frame only), advance frames by nudging the timeline or letting it run wall-clock, then verify state with `poptoCHOP`. Do not tell the user to press anything mid-task.
+**During the task — you drive the controls yourself.** Every feedback POP has two pulse params, `initializepulse` (snapshot the input and wait) and `startpulse` (begin the loop), and one toggle, `play` (on by default; off pauses the loop). Pulse via script (`op('fb').par.initializepulse.pulse()`, then `op('fb').par.startpulse.pulse()`), make sure `play` is on (`op('fb').par.play = True`; do not pulse it, a pulse holds it on for one frame only), keep something pulling the loop's end every frame (a viewed render, or a frame-start Execute DAT cooking the end Null), then verify state with `poptoCHOP`. Do not tell the user to press anything mid-task.
 
 **At hand-off — point the user at the interactive control.** The convention is keys `1`/`2`/`3` → `initializepulse`/`startpulse`/`play` (key 3 flips the toggle). Before telling the user to press them, check whether a keyboard CHOP wired to these controls already exists in the project. If it does, use the convention. If it doesn't, **search the KB for a feedback POP + keyboard-wiring exemplar** (`find_operator_examples('keyboardinCHOP')`, `find_similar_networks` with the right keywords) — the exemplar is the source of truth for the create-and-wire tool calls. If the KB has no such exemplar, tell the user it's missing rather than improvising, and fall back to telling them how to drive the controls from a Text DAT (`op('fb').par.initializepulse.pulse()` etc.). Flag the missing exemplar — it's worth adding to the KB.
 
@@ -417,10 +416,10 @@ You cannot read keyboard input via the MCP. Keys 1/2/3 are for the user after ha
 | `time.sleep() is not allowed in execute_python_script` | Static guard rejects `time.sleep()` (freezes TD's main thread) — split the delay across multiple tool calls |
 | `'operator_path' Required` | You passed `node_path` to `capture_top_output` — it wants `operator_path` |
 | Shader runs but outputs zeros / uniform reads as 0 / custom attr missing downstream | Op-specific setup gotcha — search KB for the exemplar (don't guess at params) |
-| Fix verified in-script but downstream sees old value | Reading through Delete POP — needs double-cook flush |
-| Feedback sim won't iterate from `cook(force=True)` | Pulse `initializepulse` then `startpulse` via script and check the `play` toggle is on; nudge frames or wait wall-clock; verify with poptoCHOP |
+| Fix verified in-script but a POP to CHOP shows the old value | Its `downloadtype` `nextframe` lags one cook: cook it once, or set `immediate` |
+| Feedback sim won't iterate from `cook(force=True)` | Pulse `initializepulse` then `startpulse` via script and check the `play` toggle is on; something must cook the loop's end every frame; verify with poptoCHOP |
 | `node.errors()` clean but shader is broken | Read `<node>_info.text` — that's where GLSL errors actually live |
-| `"Compiled Successfully"` in info DAT + `op.warnings()` populated | Silent failure — typically a uniform assigned on the WRONG UI page (e.g. Constants instead of Vectors on a GLSL TOP). The shader runs; the uniform reads as 0. Check `op.warnings()` separately from the info DAT. |
+| `"Compiled Successfully"` in info DAT + `op.warnings()` populated | Silent failure — typically a uniform assigned on the WRONG UI page (e.g. Constants instead of Vectors on a GLSL TOP). The shader runs; the uniform reads as 0 (GLSL TOP; undefined on a GLSL MAT). Check `op.warnings()` separately from the info DAT. |
 | GLSL TOP shader compiles but `uPhase` (or any scalar uniform) reads as 0 | TOP does NOT auto-declare Vectors-page uniforms — your shader must include `uniform float uPhase;` explicitly. |
 | GLSL POP shader fails: `uPhase already defined` or `uPhase is not defined` | POP auto-declares Arrays-page uniforms as a `float[]`. Use `uLfo[0]`, do NOT redeclare. (TOP and POP differ — symptom flips by op family.) |
 | Imported `.tox` from `td_build_project`, file-sync isn't pulling on-disk edits | By design: a `.tox` build is standalone, its shader text embedded and no file linked. A `.toe` build, or a `.tox` with design-level `"standalone": false`, links each shader by relative path (`shaders/<op>.glsl`) with sync on; one DAT can ask for its own file with `"file": "shaders/x.glsl", "sync": true`. |

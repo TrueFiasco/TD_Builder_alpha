@@ -13,7 +13,7 @@ overview:
     - texture: "GLSL TOP samples an input TOP with texture(sTD2DInputs[i], vUV.st) -- the standard GLSL call. NOTE: there is no TDTexture2D helper (common hallucination); always use texture()."
     - sTD2DInputs: "Array of sampler2D inputs for GLSL TOP"
     - uTD2DInfos: "Input sizing info; uTD2DInfos[i].res = vec4(1/w,1/h,w,h) -> resolution is .zw, inverse/texel is .xy"
-    - TDPos: "GLSL MAT VS attributes: TDPos(), TDNormal(), TDTexCoord(layer), TDPointColor()"
+    - TDPos: "GLSL MAT VS attributes: TDPos(), TDNormal(), TDTexCoord(layer), TDPointColor(). On POP geometry TDTexCoord gives no UVs, silently: declare Tex (float3) on the Attributes page, read TDTexAttrib_Tex(0).st"
     - TDWorldToProj: "GLSL MAT VS: gl_Position = TDWorldToProj(TDDeform(TDPos()))"
     - uTDMats: "GLSL MAT matrices: uTDMats[TDCameraIndex()].world/.worldCam/.proj (no TDWorld/TDProjection uniforms)"
 
@@ -524,6 +524,7 @@ glsl_mat:
   # Source: KB/wiki_supplemental/Write_a_GLSL_Material.md. TD adds #version and declares
   # TDPos(), TDTexCoord(), TDDeform(), TDWorldToProj(); do not write them yourself.
   vertex_template: |
+    // SOP geometry. On a POP, TDTexCoord gives no UVs: declare Tex on the Attributes page, read TDTexAttrib_Tex(0).st
     out vec2 vTexCoord;
     void main() {
         vTexCoord = TDTexCoord(0u).st;
@@ -554,6 +555,7 @@ glsl_mat:
     textured_mat:
       description: "Basic textured GLSL MAT (VS+PS)."
       vertex: |
+        // SOP geometry. On a POP, TDTexCoord gives no UVs: declare Tex on the Attributes page, read TDTexAttrib_Tex(0).st
         out vec2 vTexCoord;
         void main() {
             vTexCoord = TDTexCoord(0u).st;

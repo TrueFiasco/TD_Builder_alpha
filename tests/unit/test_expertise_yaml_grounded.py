@@ -102,7 +102,7 @@ def test_every_operator_reference_in_network_patterns_is_creatable():
     SCOPED TO `design_patterns`, which holds concrete buildable specs. The
     sibling `workflows` section is prose guidance and names operators
     conversationally -- `operator: "analyze"`, `"beat"`, `"geometry"`, and
-    chains like "particle SOP" / "popnet" -- so holding it to OPType spelling
+    chains like "particle POP" / "null POP" -- so holding it to OPType spelling
     would be a category error. It is the same split that governed deleting
     `design_patterns.particle_system` (fabricated, concrete, unbuildable) while
     leaving `workflows.particle_system` (prose, self-labelled
@@ -133,7 +133,9 @@ def test_no_phantom_spelling_survives_anywhere_in_network_patterns():
     named `geoCOMP` too, and that teaches the wrong token just as effectively)."""
     text = (EXPERTISE / "td_network_patterns.yaml").read_text(encoding="utf-8")
     wrong = ["sliderCHOP", "buttonCHOP", "choptosopSOP", "geoCOMP",
-             "addPOP", "sourcePOP", "forcePOP", "renderPOP"]
+             "addPOP", "sourcePOP", "forcePOP", "renderPOP",
+             # ticket 57: no such parameter / operator (seen on 2025.33550)
+             "instancechop", "popnet"]
     hits = [f"{w} (line {i})"
             for i, line in enumerate(text.splitlines(), 1)
             for w in wrong if w in line]

@@ -90,7 +90,7 @@ When you encounter something you're not sure about:
    uncertainties:
      - type: "operator_choice"
        context: "Need particle system but unclear if SOP or POP"
-       options: ["particleSOP in geo", "popnet with POPs"]
+       options: ["particleSOP in geo", "particlePOP with force POPs"]
        needs_resolution: true
        resolution: null  # To be filled by user/critic
    ```
@@ -174,7 +174,7 @@ Common patterns and their chain structures:
 |---------|-------|------------|
 | audio_reactive | audiodevicein → audiofilter → analyze → math → null | filter: cutoff, type; analyze: function |
 | feedback_effect | source → composite → feedback → level → composite | level: opacity; composite: operand |
-| particle_system | popnet → source → force → limit → render | source: birthrate; force: forcex,y,z |
+| particle_system | emitter POP → particlePOP → forceradialPOP → nullPOP (particlePOP targetpop) → geo + render | particle: birthrate, life; forceradial: globforcex,y,z with globforcemult |
 | render_pipeline | geo + camera + light → render | render: lights, camera |
 | glsl_integration | input → glsl → output | glsl: dat (shader source) |
 | instancing | geoCOMP with internal SOP → render with instanceop | geo: instancing, instanceop |
@@ -416,11 +416,11 @@ When an uncertainty is resolved, update the entry:
 uncertainties:
   - type: "operator_choice"
     context: "Need particle system but unclear if SOP or POP"
-    options: ["particleSOP in geo", "popnet with POPs"]
+    options: ["particleSOP in geo", "particlePOP with force POPs"]
     needs_resolution: true
     resolution:
       resolved_by: "critic"        # or "user" or "td_designer"
-      action: "use_popnet"
+      action: "use_particlePOP"
       rationale: "POPs provide proper particle lifecycle control"
       confidence: 0.85
 ```

@@ -1324,6 +1324,13 @@ async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
                 params["includeProperties"] = arguments["include_properties"]
             if arguments.get("limit"):
                 params["limit"] = arguments["limit"]
+            # Ticket 48 (MCP API 1.12.0): sent only when asked, so a call without
+            # them is the same request as before.
+            if arguments.get("op_type"):
+                params["opType"] = arguments["op_type"]
+            if arguments.get("family"):
+                params["family"] = arguments["family"]
+            filtered = "opType" in params or "family" in params
 
             response = await client.get("/api/nodes", params=params)
 
@@ -1333,6 +1340,15 @@ async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
             data = response.json()
             if data.get("success") and data.get("data"):
                 payload = data["data"]
+                if filtered and not isinstance(payload.get("filter"), dict):
+                    # An older component ignores the filter and lists everything:
+                    # showing that list as the filtered one would mislead.
+                    return _fail(
+                        "This webserver component cannot filter by type or family (MCP API "
+                        "older than 1.12.0): it listed every node instead, so nothing is "
+                        "shown. Swap in the current mcp_webserver_base.tox, or filter with "
+                        "pattern or a script (`[o.path for o in op(parent).findChildren("
+                        "type=glslTOP)]`).")
                 nodes = payload.get("nodes", [])
                 shown = payload.get("returnedCount", len(nodes))
                 total = payload.get("totalCount", len(nodes))
@@ -1351,7 +1367,16 @@ async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
                     wired = _inputs_text(node)
                     if wired:
                         lines.append(f"  in: {wired}")
-                lines.append(f"\n_{shown} of {total} node(s) shown._")
+                flt = payload.get("filter")
+                if isinstance(flt, dict):
+                    said = " and ".join(
+                        f"{k} {flt[k]}" for k in ("type", "family") if flt.get(k))
+                    left = payload.get("leftOut", total - shown)
+                    lines.append(
+                        f"\n_{total} matched {said}; {shown} shown"
+                        + (f", {left} left out by the limit" if left else "") + "._")
+                else:
+                    lines.append(f"\n_{shown} of {total} node(s) shown._")
                 return [TextContent(type="text", text="\n".join(lines))]
             return _fail(f"Failed: {_why(data)}")
 
@@ -2409,7 +2434,7 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_td_nodes",
-        description="List nodes under a parent path in TouchDesigner, each with its wired inputs (in: 0←ramp1, 1←noise1(out 1); a source in another COMP by its path).",
+        description="List nodes under a parent path in TouchDesigner, each with its wired inputs (in: 0←ramp1, 1←noise1(out 1); a source in another COMP by its path). Direct children; with pattern, the whole tree below. op_type and family keep one type or family.",
         inputSchema={
             "type": "object",
             "properties": {
@@ -2420,6 +2445,15 @@ TD_LIVE_TOOLS: List[Tool] = [
                 "pattern": {
                     "type": "string",
                     "description": "Optional filter pattern"
+                },
+                "op_type": {
+                    "type": "string",
+                    "description": "Keep one operator type, TouchDesigner's name (glslTOP, noiseCHOP)"
+                },
+                "family": {
+                    "type": "string",
+                    "enum": ["TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP"],
+                    "description": "Keep one family"
                 },
                 "include_properties": {
                     "type": "boolean",

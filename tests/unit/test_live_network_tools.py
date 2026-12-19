@@ -489,3 +489,133 @@ def test_an_older_component_says_it_has_no_wiring_route(live, monkeypatch):
     assert isinstance(out, client.LiveFailure)
     assert "older than 1.12.0" in text and "execute_python_script" in text
 
+
+
+# =============================================================================
+# Ticket 48: list nodes by type or family (get_td_nodes op_type / family)
+# =============================================================================
+
+def _families():
+    """Stand-in for TouchDesigner's ``families``: family -> operator classes."""
+    def cls(name):
+        return type(name, (), {})
+    return {
+        "TOP": [cls("glslTOP"), cls("noiseTOP"), cls("nullTOP"), cls("levelTOP")],
+        "CHOP": [cls("lfoCHOP"), cls("nullCHOP")],
+        "COMP": [cls("baseCOMP"), cls("containerCOMP")],
+        "DAT": [cls("textDAT"), cls("infoDAT")],
+        "SOP": [], "MAT": [], "POP": [],
+    }
+
+
+@pytest.fixture
+def listing(monkeypatch):
+    api = _load(os.path.join(_SERVICES, "api_service.py"), "api_service_listing")
+    root = _Op("/", "rootCOMP", 0, 0)
+    p = _Op("/project1", "containerCOMP", 0, 0, parent=root)
+    for i in range(1, 6):
+        _Op(f"/project1/glsl{i}", "glslTOP", 1, 1, parent=p)
+    _Op("/project1/noise1", "noiseTOP", 0, 1, parent=p)
+    _Op("/project1/lfo1", "lfoCHOP", 0, 1, parent=p)
+    _Op("/project1/lfo2", "lfoCHOP", 0, 1, parent=p)
+    inner = _Op("/project1/base1", "baseCOMP", 1, 1, parent=p)
+    _Op("/project1/base1/glsl9", "glslTOP", 1, 1, parent=inner)
+    by_path = {}
+
+    def walk(o):
+        by_path[o.path] = o
+        for c in o.children:
+            walk(c)
+
+    walk(root)
+    monkeypatch.setattr(api.td, "op", lambda path: by_path.get(path), raising=False)
+    monkeypatch.setattr(api.td, "families", _families(), raising=False)
+    svc = api.TouchDesignerApiService()
+    monkeypatch.setattr(svc, "_get_node_summary_light",
+                        lambda n: {"name": n.name, "path": n.path, "opType": n.OPType})
+    return svc
+
+
+def test_type_filter_alone(listing):
+    r = listing.get_nodes("/project1", op_type="glslTOP")
+    d = r["data"]
+    assert [n["name"] for n in d["nodes"]] == [f"glsl{i}" for i in range(1, 6)]
+    assert d["totalCount"] == 5 and d["filter"] == {"type": "glslTOP", "family": None}
+
+
+def test_type_filter_ignores_case(listing):
+    d = listing.get_nodes("/project1", op_type="GLSLtop")["data"]
+    assert d["totalCount"] == 5 and d["filter"]["type"] == "glslTOP"
+
+
+def test_family_filter_alone(listing):
+    d = listing.get_nodes("/project1", family="chop")["data"]
+    assert [n["name"] for n in d["nodes"]] == ["lfo1", "lfo2"]
+    assert d["filter"] == {"type": None, "family": "CHOP"}
+
+
+def test_filter_with_the_name_pattern_searches_below_like_the_pattern(listing):
+    d = listing.get_nodes("/project1", pattern="glsl*", op_type="glslTOP")["data"]
+    assert sorted(n["name"] for n in d["nodes"]) == sorted(
+        [f"glsl{i}" for i in range(1, 6)] + ["glsl9"])
+
+
+def test_limit_says_how_many_matched_and_how_many_were_left_out(listing):
+    d = listing.get_nodes("/project1", op_type="glslTOP", limit=2)["data"]
+    assert d["returnedCount"] == 2 and d["totalCount"] == 5 and d["truncated"] is True
+    assert d["leftOut"] == 3
+
+
+def test_unknown_family_is_refused_with_the_valid_ones(listing):
+    r = listing.get_nodes("/project1", family="TOPS")
+    assert r["success"] is False
+    for fam in ("CHOP", "COMP", "DAT", "MAT", "POP", "SOP", "TOP"):
+        assert fam in r["error"]
+
+
+def test_unknown_type_is_refused_with_near_and_present_types(listing):
+    r = listing.get_nodes("/project1", op_type="glsl")
+    assert r["success"] is False
+    assert "glslTOP" in r["error"]                    # near
+    assert "lfoCHOP" in r["error"]                    # present under /project1
+
+
+def test_no_filter_answers_exactly_as_before(listing):
+    d = listing.get_nodes("/project1")["data"]
+    assert set(d) == {"nodes", "totalCount", "returnedCount", "truncated"}
+
+
+def _nodes_answer(names, total=None, **extra):
+    nodes = [{"name": n, "path": f"/project1/{n}", "opType": "glslTOP"} for n in names]
+    data = {"nodes": nodes, "totalCount": total or len(nodes), "returnedCount": len(nodes),
+            "truncated": (total or len(nodes)) > len(nodes)}
+    data.update(extra)
+    return {"success": True, "data": data}
+
+
+def test_tool_sends_the_filters_and_says_what_matched(live):
+    is_error, text, sent = live(
+        "get_td_nodes", {"parent_path": "/project1", "op_type": "glslTOP", "limit": 2},
+        _nodes_answer(["glsl1", "glsl2"], total=5, leftOut=3,
+                      filter={"type": "glslTOP", "family": None}))
+    assert not is_error
+    assert sent[0][1]["params"] == {"parentPath": "/project1", "limit": 2, "opType": "glslTOP"}
+    assert "5 matched type glslTOP" in text and "3 left out by the limit" in text
+
+
+def test_tool_without_a_filter_sends_and_says_what_it_did_before(live):
+    answer = _nodes_answer(["a", "b"])
+    _, text, sent = live("get_td_nodes", {"parent_path": "/project1"}, answer)
+    assert sent[0][1]["params"] == {"parentPath": "/project1"}
+    assert text == ("## Nodes under /project1\n\n"
+                    "- `a` (glslTOP) - /project1/a\n- `b` (glslTOP) - /project1/b\n\n"
+                    "_2 of 2 node(s) shown._")
+
+
+def test_an_older_component_is_reported_as_unable_to_filter(live):
+    # An older component ignores opType/family and lists everything.
+    is_error, text, _ = live("get_td_nodes", {"parent_path": "/project1", "family": "TOP"},
+                             _nodes_answer(["glsl1", "lfo1"]))
+    assert is_error
+    assert "cannot filter" in text and "1.12.0" in text
+    assert "lfo1" not in text

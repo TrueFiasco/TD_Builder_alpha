@@ -58,6 +58,24 @@
               "type": "integer",
               "description": "Max children to return"
             }
+          },
+          {
+            "name": "opType",
+            "description": "Keep one operator type, TouchDesigner's name (e.g. glslTOP); MCP API 1.12.0",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "family",
+            "description": "Keep one family (TOP, CHOP, SOP, DAT, MAT, COMP, POP); MCP API 1.12.0",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {

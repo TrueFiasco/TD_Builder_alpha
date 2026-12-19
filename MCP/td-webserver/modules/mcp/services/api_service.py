@@ -253,6 +253,64 @@ def _connector_family(connector, node):
 	return None
 
 
+# --- get_td_nodes filters (ticket 48) --------------------------------------------
+
+_FAMILY_NAMES = ("CHOP", "COMP", "DAT", "MAT", "POP", "SOP", "TOP")
+
+
+def _known_types() -> dict:
+	"""{family: [operator type names]} from TouchDesigner's ``families`` (it holds
+	the operator classes). Empty when it cannot be read."""
+	out = {}
+	with contextlib.suppress(Exception):
+		fams = getattr(td, "families", None)
+		for fam in fams:
+			names = []
+			for cls in fams[fam] or []:
+				name = getattr(cls, "__name__", None)
+				if isinstance(name, str):
+					names.append(name)
+			out[str(fam)] = names
+	return out
+
+
+def _node_filter(op_type, family, nodes) -> dict:
+	"""The filter as TouchDesigner spells it, or ``{"error": ...}`` naming the
+	valid families, or the nearest types and the types present here."""
+	import difflib
+	known = _known_types()
+	fam = None
+	if family:
+		names = sorted(set(known) | set(_FAMILY_NAMES)) if known else list(_FAMILY_NAMES)
+		fam = next((f for f in names if f.lower() == str(family).strip().lower()), None)
+		if fam is None:
+			return {"error": f"Unknown family {family!r}. The families are: {', '.join(names)}. "
+							 "Nothing was listed."}
+	typ = None
+	if op_type:
+		asked = str(op_type).strip()
+		all_types = sorted({t for ts in known.values() for t in ts})
+		here = sorted({str(getattr(n, "OPType", "")) for n in nodes} - {""})
+		pool = all_types or here
+		typ = next((t for t in pool if t.lower() == asked.lower()), None)
+		if typ is None:
+			near = difflib.get_close_matches(asked, pool, n=8, cutoff=0.5)
+			near += [t for t in pool if asked.lower() in t.lower() and t not in near][:8]
+			return {"error": (
+				f"Unknown operator type {op_type!r}. Types are TouchDesigner's own names "
+				f"(glslTOP, noiseCHOP). Nearest: {', '.join(near[:8]) or 'none'}. Under this "
+				f"parent: {', '.join(here[:30]) or 'none'}. Nothing was listed.")}
+	return {"type": typ, "family": fam}
+
+
+def _passes(node, wanted: dict) -> bool:
+	if wanted.get("type") and str(getattr(node, "OPType", "")) != wanted["type"]:
+		return False
+	if wanted.get("family") and str(getattr(node, "family", "")) != wanted["family"]:
+		return False
+	return True
+
+
 def _driven_by(par, mode_name) -> dict:
 	"""What drives a bound or exported parameter (ticket 12). Measured on
 	2025.33550: a bind has ``bindExpr`` (``bindMaster`` is the Par it resolves to);
@@ -1693,6 +1751,8 @@ class TouchDesignerApiService(IApiService):
 		pattern: Optional[str] = None,
 		include_properties: bool = False,
 		limit: Optional[int] = None,
+		op_type: Optional[str] = None,
+		family: Optional[str] = None,
 	) -> Result:
 		"""Get nodes under the specified parent path, optionally filtered by pattern
 
@@ -1724,6 +1784,15 @@ class TouchDesignerApiService(IApiService):
 			log_message("Calling parent_node.findChildren(depth=1)", LogLevel.DEBUG)
 			nodes = parent_node.findChildren(depth=1)
 
+		# Ticket 48 (MCP API 1.12.0): keep one operator type and/or one family, from
+		# the same nodes as before (direct children; with a pattern, the tree below).
+		wanted = None
+		if op_type or family:
+			wanted = _node_filter(op_type, family, nodes)
+			if "error" in wanted:
+				return error_result(wanted["error"], {"filter": {"type": op_type, "family": family}})
+			nodes = [n for n in nodes if _passes(n, wanted)]
+
 		if include_properties:
 			node_summaries = [self._get_node_summary(node) for node in nodes]
 		else:
@@ -1735,14 +1804,17 @@ class TouchDesignerApiService(IApiService):
 		effective_limit = limit if limit is not None and limit > 0 else 200
 		total = len(node_summaries)
 		shown = node_summaries[:effective_limit]
-		return success_result(
-			{
-				"nodes": shown,
-				"totalCount": total,
-				"returnedCount": len(shown),
-				"truncated": total > len(shown),
-			}
-		)
+		data = {
+			"nodes": shown,
+			"totalCount": total,
+			"returnedCount": len(shown),
+			"truncated": total > len(shown),
+		}
+		if wanted is not None:
+			# Only with a filter: an answer without one stays as it was.
+			data["filter"] = {"type": wanted["type"], "family": wanted["family"]}
+			data["leftOut"] = total - len(shown)
+		return success_result(data)
 
 	def create_node(
 		self,

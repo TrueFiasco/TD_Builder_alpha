@@ -66,6 +66,8 @@ def get_nodes(**kwargs) -> Result:
         - pattern: Optional. Pattern to filter nodes.
         - includeProperties: Optional. Whether to include full properties.
         - limit: Optional. Max children to return (response is truncated+flagged if exceeded).
+        - opType: Optional. Keep one operator type (TouchDesigner's name, e.g. glslTOP).
+        - family: Optional. Keep one family (TOP, CHOP, SOP, DAT, MAT, COMP, POP).
     """
     log_message(f"get_nodes called with kwargs: {kwargs}", LogLevel.DEBUG)
 
@@ -97,11 +99,19 @@ def get_nodes(**kwargs) -> Result:
     if limit is not None and limit < 1:
         limit = None
 
+    # Ticket 48 (MCP API 1.12.0): one operator type and/or one family.
+    filters = {}
+    if kwargs.get("opType"):
+        filters["op_type"] = kwargs.get("opType")
+    if kwargs.get("family"):
+        filters["family"] = kwargs.get("family")
+
     return api_service.get_nodes(
         parent_path=parent_path,
         pattern=pattern,
         include_properties=include_properties,
         limit=limit,
+        **filters,
     )
 
 

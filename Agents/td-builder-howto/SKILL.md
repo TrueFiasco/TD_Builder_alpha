@@ -241,7 +241,7 @@ call/read, not inline in the same script that fired the pulse. Exception: a
 |---|---|
 | A new project, or a self-contained component | **Offline**: `td_validate`, then `td_build_project` |
 | Adding to or changing several nodes in an open project | **Live, with a script** (`execute_python_script`) |
-| One or two nodes, or a few settings | **Live, with the node tools** (`create_td_node`, `update_td_node_parameters`) |
+| One or two nodes, or a few settings | **Live, with the node tools** (`create_td_node`, `update_td_node_parameters`, `wire_td_node`) |
 | Adjusting look, timing or performance | **Live**: it can only be judged while it runs |
 
 When a job fits more than one row:
@@ -276,6 +276,8 @@ Always prefer `td-builder` / `td-builder-live` namespace tools over generic ones
 | Before you say a piece is done | `get_td_node_errors` on the component; after a rename or delete `get_cook_errors()` for the whole project (see *How to build* above) | Calling `errors()` by hand on each op |
 | Set one or a few params | `update_td_node_parameters` | A script |
 | Set many params at once | `execute_python_script` (one script, one call) | N separate `update_td_node_parameters` calls |
+| Wire or unwire one input | `wire_td_node` (one undo step) | A script |
+| Find every op of a type | `get_td_nodes` with `op_type` or `family` | A script |
 | Read one param | `get_td_node_parameters` (`pattern` narrows it; it shows what drives a bound or exported one) | A script |
 | Change the webserver component (`mcp_webserver_base`) or its contents | Ask the user (it cuts the connection; node tools refuse) | A script |
 | Run anything complex / loops / data | `execute_python_script` | — |
@@ -428,7 +430,7 @@ This caught real bugs that visual inspection missed in the prior session: bake c
 
 ## Key-free — no API key, no modes
 
-This release has no API key and a single mode. Every tool (18 offline + 22 live)
+This release has no API key and a single mode. Every tool (18 offline + 23 live)
 works with no credentials; KB search uses a local embedding model. There are no
 agent-spawning tools.
 

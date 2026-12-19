@@ -95,6 +95,11 @@ refuses to send one over the limit; see "Request size limit"), does not say what
 drives a bound or exported parameter and sends every parameter of a node (the
 client filters and pages them itself and says so), gives no age for a cook time,
 and sends no compile receipt after `create_td_node` with parameters on a GLSL op.
+A component older than 1.12.0 has no `wire_td_node` route (the client says so and
+gives the script line), sends no node sizes in the network layout (overlapping
+nodes are not checked; the client says so), and ignores the `op_type` and
+`family` filters of `get_td_nodes` (the client refuses to show its unfiltered
+list as a filtered one).
 
 ## Request size limit
 
@@ -118,7 +123,9 @@ with 16 and 2, 18 were. Neither makes the handlers run side by side. The
 component leaves both at their defaults. The limit cannot stop the DAT reading a
 huge body; it stops TouchDesigner's main thread from parsing and acting on it.
 
-The connection is plain HTTP. On a network you do not control, switch on the
+The connection is plain HTTP. (The Web Server DAT's minimum TLS version is left at
+TouchDesigner's default, TLS 1.2, since MCP API 1.12.0; it was built at TLS 1.0.
+It matters only if the server is switched to HTTPS.) On a network you do not control, switch on the
 local-only lock (`TD_BUILDER_LIVE_LOCAL_ONLY=1`) and reach TouchDesigner from
 another machine through an SSH tunnel or a VPN. The token does not change by
 itself; `MCP/COMM_LAYER.md` says how to change it by hand.
@@ -165,6 +172,49 @@ the one before) as they were before the call, `cooked_by_this_call` (its own rea
 made the TOP cook: `cook_time` is then that one cook) and `cook_rate`. The client
 says "last cooked N frames ago" and warns when the number is not the operator's
 cost in the running project.
+
+## Wiring one input
+
+Since MCP API 1.12.0 `wire_td_node` (route `POST /api/nodes/wire`) connects or
+disconnects one input of a node, as one undo step named
+`TD Builder: wire_td_node <source>[<output>] -> <node>[<input>]`.
+
+- `connect` (the default): output `output_index` of `source_path` into input
+  `input_index` of `node_path`. Both ends go through connectors, so a component
+  as the source works (TouchDesigner refuses the component itself as the
+  argument of `connect()`), and so does a component's own input. A wire already
+  on that input is replaced; the answer names it. `source_path` may be the name
+  of a node beside `node_path`.
+- `disconnect`: removes the wire into `input_index`. An input with no wire
+  changes nothing and makes no step.
+- Refused, nothing changed: a node or source that does not exist, an index the
+  node lacks (the answer gives how many it has), a node into itself, anything in
+  this component, and a wire TouchDesigner will not make (the answer names both
+  families).
+- The answer lists the node's inputs as read back after the change.
+
+Several wires at once stay a job for one `execute_python_script`.
+
+## Listing nodes by type or family
+
+Since MCP API 1.12.0 `get_td_nodes` takes `op_type` (TouchDesigner's own type
+name, any case: `glslTOP`) and `family` (`TOP`, `CHOP`, `SOP`, `DAT`, `MAT`,
+`COMP`, `POP`), alone or with `pattern`. They filter the same nodes as before:
+the direct children, or with a pattern the whole tree below. They are checked
+against TouchDesigner's `families`: an unknown family is refused with the list,
+an unknown type with the nearest names and the types under the parent. A
+filtered answer adds `filter` and `leftOut` (matched but cut by `limit`); an
+answer without a filter is unchanged.
+
+## Overlapping nodes in the layout capture
+
+Since MCP API 1.12.0 `capture_network_layout` sends each node's tile
+(`w`, `h`: `nodeWidth`, `nodeHeight`), the operator it is docked to
+(`docked_to`) and its container (`parent`). The live client groups the tiles per
+container with `overlap_groups()` from `MCP/engine/core/node_layout.py`, the code
+`td_validate` and the build use, and lists the groups under "Overlapping nodes";
+docked DATs are marked. Touching edges do not count. With no overlap nothing is
+added. The component holds no copy of that code or its numbers.
 
 ## Undo
 

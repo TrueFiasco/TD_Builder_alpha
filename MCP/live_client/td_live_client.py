@@ -817,6 +817,91 @@ def _connection_line(conn: dict) -> str:
     return line
 
 
+_NODE_LAYOUT = None
+
+
+def _node_layout():
+    """The engine's ``node_layout`` (overlap groups and placement numbers), loaded
+    by path once: this client is itself often loaded by path, and the module needs
+    nothing beyond the standard library at import. None when it cannot be read."""
+    global _NODE_LAYOUT
+    if _NODE_LAYOUT is None:
+        path = Path(__file__).resolve().parents[1] / "engine" / "core" / "node_layout.py"
+        try:
+            spec = importlib.util.spec_from_file_location("td_builder_node_layout", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _NODE_LAYOUT = module
+        except Exception:  # noqa: BLE001 - the overlap check is advice, never a failure
+            _NODE_LAYOUT = False
+    return _NODE_LAYOUT or None
+
+
+def _overlap_groups_by_scope(nodes: list) -> dict:
+    """Ticket 17: {container path: [[name, ...], ...]} for the nodes whose tiles
+    share area, with the engine's own ``overlap_groups`` (the one td_validate and
+    the build use). Only containers with an overlap are keys."""
+    nl = _node_layout()
+    if nl is None:
+        return {}
+    scopes = {}
+    for n in nodes:
+        try:
+            tile = (float(n["x"]), float(n["y"]), float(n["w"]), float(n["h"]),
+                    n.get("docked_to"))
+        except (KeyError, TypeError, ValueError):
+            continue
+        scope = n.get("parent") or str(n.get("path") or "").rsplit("/", 1)[0] or "/"
+        scopes.setdefault(scope, {})[str(n.get("name"))] = tile
+    found = {}
+    for scope, tiles in scopes.items():
+        groups = nl.overlap_groups(tiles)
+        if groups:
+            found[scope] = groups
+    return found
+
+
+def _overlap_lines(nodes: list) -> list:
+    """capture_network_layout: the nodes that sit on top of each other, docked
+    helpers included. Nothing when nothing overlaps; one line when the component
+    sends no node sizes (MCP API before 1.12.0)."""
+    if len(nodes) < 2:
+        return []
+    if not any("w" in n for n in nodes):
+        return ["\n(This webserver component does not send node sizes, so overlapping "
+                "nodes are not checked; swap it for the current mcp_webserver_base.tox.)"]
+    nl = _node_layout()
+    if nl is None:
+        return ["\n(Overlapping nodes are not checked: MCP/engine/core/node_layout.py "
+                "could not be read beside this client.)"]
+    found = _overlap_groups_by_scope(nodes)
+    if not found:
+        return []
+    docked = {str(n.get("name")): n.get("docked_to") for n in nodes}
+
+    def named(name):
+        host = docked.get(name)
+        return f"'{name}' (docked to {host})" if host else f"'{name}'"
+
+    lines = ["\n### Overlapping nodes"]
+    any_docked = False
+    for scope, groups in found.items():
+        parts = []
+        for g in groups:
+            any_docked = any_docked or any(docked.get(n) for n in g)
+            parts.append(" and ".join(named(n) for n in g) if len(g) == 2
+                         else f"{len(g)} nodes: " + ", ".join(named(n) for n in g))
+        lines.append(f"- in `{scope}` ({len(groups)}): " + "; ".join(parts))
+    if any_docked:
+        lines.append(f"Docked DATs sit {nl.DOCK_DROP} below their operator, {nl.DOCK_STEP} "
+                     f"apart: leave {nl.DOCK_STEP} across per docked DAT before the next "
+                     "operator, or use another row; move a host and its docked DATs together.")
+    else:
+        lines.append("Give each node its own place (a tile is about "
+                     f"{nl.TILE_W} x {nl.TILE_H}).")
+    return lines
+
+
 async def capture_network_layout(arguments: dict) -> Sequence[TextContent]:
     """Get network layout showing operators and connections within a COMP."""
     try:
@@ -851,6 +936,7 @@ async def capture_network_layout(arguments: dict) -> Sequence[TextContent]:
                             "\n(This webserver component does not report output "
                             "indexes or wires that cross a COMP; swap it for the "
                             "current mcp_webserver_base.tox to see them.)")
+                lines.extend(_overlap_lines(nodes))
 
                 return [TextContent(type="text", text="\n".join(lines))]
             return _fail(f"Failed to get layout: {_why(data)}")
@@ -1238,6 +1324,13 @@ async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
                 params["includeProperties"] = arguments["include_properties"]
             if arguments.get("limit"):
                 params["limit"] = arguments["limit"]
+            # Ticket 48 (MCP API 1.12.0): sent only when asked, so a call without
+            # them is the same request as before.
+            if arguments.get("op_type"):
+                params["opType"] = arguments["op_type"]
+            if arguments.get("family"):
+                params["family"] = arguments["family"]
+            filtered = "opType" in params or "family" in params
 
             response = await client.get("/api/nodes", params=params)
 
@@ -1247,6 +1340,15 @@ async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
             data = response.json()
             if data.get("success") and data.get("data"):
                 payload = data["data"]
+                if filtered and not isinstance(payload.get("filter"), dict):
+                    # An older component ignores the filter and lists everything:
+                    # showing that list as the filtered one would mislead.
+                    return _fail(
+                        "This webserver component cannot filter by type or family (MCP API "
+                        "older than 1.12.0): it listed every node instead, so nothing is "
+                        "shown. Swap in the current mcp_webserver_base.tox, or filter with "
+                        "pattern or a script (`[o.path for o in op(parent).findChildren("
+                        "type=glslTOP)]`).")
                 nodes = payload.get("nodes", [])
                 shown = payload.get("returnedCount", len(nodes))
                 total = payload.get("totalCount", len(nodes))
@@ -1265,7 +1367,16 @@ async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
                     wired = _inputs_text(node)
                     if wired:
                         lines.append(f"  in: {wired}")
-                lines.append(f"\n_{shown} of {total} node(s) shown._")
+                flt = payload.get("filter")
+                if isinstance(flt, dict):
+                    said = " and ".join(
+                        f"{k} {flt[k]}" for k in ("type", "family") if flt.get(k))
+                    left = payload.get("leftOut", total - shown)
+                    lines.append(
+                        f"\n_{total} matched {said}; {shown} shown"
+                        + (f", {left} left out by the limit" if left else "") + "._")
+                else:
+                    lines.append(f"\n_{shown} of {total} node(s) shown._")
                 return [TextContent(type="text", text="\n".join(lines))]
             return _fail(f"Failed: {_why(data)}")
 
@@ -1684,6 +1795,68 @@ async def delete_td_node(arguments: dict) -> Sequence[TextContent]:
                 return [TextContent(type="text", text=text)]
             return _fail(f"Failed: {_why(data)}")
 
+    except Exception as e:
+        return _fail(await _failure_message(e, read_timeout=20.0))
+
+
+def _route_missing(route_error) -> bool:
+    """A component older than the route answers it with "No route
+    matched" (HTTP 200, success false)."""
+    return isinstance(route_error, str) and "No route matched" in route_error
+
+
+async def wire_td_node(arguments: dict) -> Sequence[TextContent]:
+    """Ticket 39: connect or disconnect one input of a node (one undo step)."""
+    action = str(arguments.get("action") or "connect").strip().lower()
+    if action not in ("connect", "disconnect"):
+        return _fail(f'wire_td_node: action must be "connect" or "disconnect", got '
+                     f"{arguments.get('action')!r}. Nothing was sent to TouchDesigner.")
+    body = {"nodePath": arguments["node_path"],
+            "inputIndex": arguments.get("input_index", 0),
+            "action": action}
+    if action == "connect":
+        if not arguments.get("source_path"):
+            return _fail("wire_td_node: source_path is needed to connect. Nothing was sent "
+                         "to TouchDesigner.")
+        body["sourcePath"] = arguments["source_path"]
+        body["outputIndex"] = arguments.get("output_index", 0)
+        body = {k: body[k] for k in ("nodePath", "inputIndex", "sourcePath", "outputIndex",
+                                     "action")}
+    try:
+        async with TDClient() as client:
+            response = await client.post("/api/nodes/wire", json=body)
+            if response.status_code != 200:
+                return _fail(_status_message(response))
+            data = response.json()
+            if not data.get("success"):
+                if _route_missing(data.get("error")):
+                    return _fail(
+                        "wire_td_node is not in this webserver component (MCP API older "
+                        "than 1.12.0): nothing was wired. Swap in the current "
+                        "mcp_webserver_base.tox, or make the wire with execute_python_script "
+                        "(`op(dst).inputConnectors[i].connect(op(src).outputConnectors[o])`).")
+                return _fail(f"Not wired: {_why(data)}")
+            d = data.get("data") or {}
+            node = d.get("node") or arguments["node_path"]
+            if d.get("action") == "disconnect":
+                was = ", ".join(
+                    f"{w.get('from')} (output {w.get('output')})" for w in d.get("replaced") or [])
+                head = (f"Disconnected input {d.get('input')} of {node} (was {was})."
+                        if d.get("changed") else
+                        f"Input {d.get('input')} of {node} had no wire; nothing changed.")
+            else:
+                head = (f"Connected {d.get('source')} (output {d.get('output')}) → {node} "
+                        f"(input {d.get('input')}).")
+                if d.get("replaced"):
+                    head += " Replaced: " + ", ".join(
+                        f"{w.get('from')} (output {w.get('output')})" for w in d["replaced"]) + "."
+            wired = _inputs_text({"path": node, "inputs": d.get("inputs") or []})
+            lines = [head, f"Inputs of {node} read back: {wired}" if wired
+                     else f"{node} now has no wired inputs."]
+            text = "\n".join(lines)
+            if d.get("changed"):
+                text += _undo_note(d) + _restore_point_note(d)
+            return [TextContent(type="text", text=text)]
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))
 
@@ -2140,7 +2313,7 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="capture_network_layout",
-        description="Get network layout data showing operators and connections within a COMP. Returns node positions and connection graph: each wire with its output and input index; wires into or out of the COMP are flagged, not left out.",
+        description="Get network layout data showing operators and connections within a COMP. Returns node positions and connection graph: each wire with its output and input index; wires into or out of the COMP are flagged, not left out. Lists nodes that sit on top of each other, docked DATs included.",
         inputSchema={
             "type": "object",
             "properties": {
@@ -2261,7 +2434,7 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_td_nodes",
-        description="List nodes under a parent path in TouchDesigner, each with its wired inputs (in: 0←ramp1, 1←noise1(out 1); a source in another COMP by its path).",
+        description="List nodes under a parent path in TouchDesigner, each with its wired inputs (in: 0←ramp1, 1←noise1(out 1); a source in another COMP by its path). Direct children; with pattern, the whole tree below. op_type and family keep one type or family.",
         inputSchema={
             "type": "object",
             "properties": {
@@ -2272,6 +2445,15 @@ TD_LIVE_TOOLS: List[Tool] = [
                 "pattern": {
                     "type": "string",
                     "description": "Optional filter pattern"
+                },
+                "op_type": {
+                    "type": "string",
+                    "description": "Keep one operator type, TouchDesigner's name (glslTOP, noiseCHOP)"
+                },
+                "family": {
+                    "type": "string",
+                    "enum": ["TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP"],
+                    "description": "Keep one family"
                 },
                 "include_properties": {
                     "type": "boolean",
@@ -2420,6 +2602,32 @@ TD_LIVE_TOOLS: List[Tool] = [
                     "type": "string",
                     "description": "Full path to node to delete"
                 }
+            },
+            "required": ["node_path"]
+        }
+    ),
+    Tool(
+        annotations=DESTRUCTIVE,
+        name="wire_td_node",
+        description=(
+            "Connect or disconnect ONE input of a node in running TouchDesigner, as one "
+            "undo step. connect: output_index of source_path into input_index of "
+            "node_path (a wire already there is replaced); a component works at either "
+            "end. disconnect: removes the wire into input_index. The answer lists the "
+            "node's inputs read back. Several wires: one execute_python_script."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "node_path": {"type": "string",
+                              "description": "Path of the node whose input is wired"},
+                "input_index": {"type": "integer", "minimum": 0, "default": 0},
+                "source_path": {"type": "string",
+                                "description": "connect: path of the source, or the name "
+                                               "of a node beside node_path"},
+                "output_index": {"type": "integer", "minimum": 0, "default": 0},
+                "action": {"type": "string", "enum": ["connect", "disconnect"],
+                           "default": "connect"}
             },
             "required": ["node_path"]
         }
@@ -2692,6 +2900,7 @@ TD_LIVE_HANDLERS = {
     "delete_td_node": delete_td_node,
     "execute_python_script": execute_python_script,
     "exec_node_method": exec_node_method,
+    "wire_td_node": wire_td_node,
     "get_td_node_errors": get_td_node_errors,
     "get_td_classes": get_td_classes,
     "get_td_class_details": get_td_class_details,

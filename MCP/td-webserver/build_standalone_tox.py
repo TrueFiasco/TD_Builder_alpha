@@ -79,12 +79,14 @@ _WEBSERVER_N = (
 	"DAT:webserver\ntile 850 775 369 152\nflags =  viewer 1 parlanguage 0\n"
 	"color 0.55 0.55 0.55 \nview -1 8 0 1 1 1 0 0 0 0 1 1 0\nend\n"
 )
+# minprotocol is not written: left at TouchDesigner's default (TLS 1.2 on 2025.33070
+# and 2025.33550). It was "tls10"; no effect while the server is plain HTTP (ticket 35).
 _WEBSERVER_PARM = (
 	"?\nactive 48 on op('parameter1')['Active',1]\n"
 	"restart 49 0 op('parameter1')['Restart',1]\n"
 	"port 49 1 op('parameter1')['Port',1]\n"
 	"callbacks 32 mcp_webserver_script\n"
-	'password 1024 ""\nminprotocol 0 tls10\nlanguage 0 json\n?\n'
+	'password 1024 ""\nlanguage 0 json\n?\n'
 )
 _PYTHON_PARM = "?\nlanguage 0 python\n?\n"
 

@@ -88,7 +88,7 @@ there.
 | **td_build_project** | **WRITE_ADDITIVE** | writes a `.tox`/`.toe` to disk; never touches the live graph |
 | **register_component** | **WRITE_ADDITIVE_IDEMPOTENT** | writes the user registry + user Chroma store + manifest (+ optional palette `.tox` copy) — all OUTSIDE the shipped KB; every write is a name-keyed delete-then-upsert, so re-running is idempotent (honest `idempotentHint=True`, W7 owner decision 1) |
 
-## Live `td-builder-live` (22) — 16 read-only + 1 write-checkpoint + 5 destructive
+## Live `td-builder-live` (23) — 16 read-only + 1 write-checkpoint + 6 destructive
 
 | Tool | Class | Note |
 |---|---|---|
@@ -96,12 +96,12 @@ there.
 | get_top_info | READ_ONLY | |
 | get_cook_errors | READ_ONLY | |
 | get_error_summary | READ_ONLY | |
-| capture_network_layout | READ_ONLY | |
+| capture_network_layout | READ_ONLY | also lists nodes whose tiles overlap (MCP API 1.12.0) |
 | get_python_exceptions | READ_ONLY | |
 | capture_op_viewer | READ_ONLY | forces a cook; op-viewer families use a temp viewer created+destroyed within the call |
 | get_glsl_status | READ_ONLY | reads the shader Info DAT (may create+destroy a temp Info DAT) — no persistent mutation on this surface; the persistent docked `<name>_info` is created only by the update_td_node_parameters receipt (see that row) |
 | get_td_info | READ_ONLY | |
-| get_td_nodes | READ_ONLY | |
+| get_td_nodes | READ_ONLY | `op_type` / `family` filters (MCP API 1.12.0) |
 | get_td_node_parameters | READ_ONLY | |
 | get_td_node_errors | READ_ONLY | |
 | get_td_classes | READ_ONLY | |
@@ -114,6 +114,7 @@ there.
 | **delete_td_node** | **DESTRUCTIVE** | destroys a node + descendants |
 | **execute_python_script** | **DESTRUCTIVE** | arbitrary Python in TD |
 | **exec_node_method** | **DESTRUCTIVE** | arbitrary method (`.destroy()`, `.save()`, …) |
+| **wire_td_node** | **DESTRUCTIVE** | connects or disconnects one input (MCP API 1.12.0); a connect replaces the wire already on that input; one undo step |
 
 ## Where the code lives
 
@@ -130,7 +131,7 @@ there.
   `tests/unit/test_live_tool_risk.py`.
 
 Annotations add fields to `Tool(...)`; they change no tool **name** or **count** by
-themselves. D3/#26 added live tools (19→22) without touching the offline inventory or
+themselves. D3/#26 added live tools (19→22), and ticket 39 one more (22→23, `wire_td_node`), without touching the offline inventory or
 the agent-eval `tool_inventory_hash` (sorted names of the offline server); **W7's
 `register_component` (17→18 offline) is the change that flips that hash** — its
 owner-machine baseline re-capture is sequenced immediately after the W7 merge.

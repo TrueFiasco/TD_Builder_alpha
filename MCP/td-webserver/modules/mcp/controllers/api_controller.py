@@ -625,6 +625,9 @@ class APIControllerOpenAPI(IController):
 		# Register D3 session handlers (save + mutation_status)
 		self._register_session_handlers()
 
+		# Node routes added after the schema (wire_td_node, MCP API 1.12.0)
+		self._register_node_handlers()
+
 	def _register_feedback_handlers(self) -> None:
 		"""Register visual feedback handlers for Network Editor MCP"""
 		try:
@@ -667,6 +670,22 @@ class APIControllerOpenAPI(IController):
 			log_message(f"Registered {len(session_routes)} session routes", LogLevel.INFO)
 		except ImportError as e:
 			log_message(f"Session handlers not available: {e}", LogLevel.WARNING)
+
+
+	def _register_node_handlers(self) -> None:
+		"""Register the node routes added after the OpenAPI schema (ticket 39)."""
+		try:
+			from mcp.controllers.node_handlers import get_node_routes
+
+			node_routes = get_node_routes()
+			for (method, path), handler in node_routes.items():
+				operation_id = handler.__name__
+				has_body = method.upper() in ["POST", "PUT", "PATCH"]
+				self.router.register_route(method, path, operation_id, handler, has_body)
+
+			log_message(f"Registered {len(node_routes)} node routes", LogLevel.INFO)
+		except ImportError as e:
+			log_message(f"Node handlers not available: {e}", LogLevel.WARNING)
 
 
 api_controller_openapi = APIControllerOpenAPI()

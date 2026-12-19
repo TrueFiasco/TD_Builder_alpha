@@ -227,6 +227,90 @@ def _wired_inputs(node) -> list:
 	return out
 
 
+def _count(n: int, word: str) -> str:
+	return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def _wires_on(connector) -> list:
+	"""The wires on one input connector: ``[{"from", "output"}]``. Never raises."""
+	out = []
+	with contextlib.suppress(Exception):
+		for c in getattr(connector, "connections", None) or []:
+			out.append({"from": str(getattr(getattr(c, "owner", None), "path", "?")),
+						"output": getattr(c, "index", None)})
+	return out
+
+
+def _connector_family(connector, node):
+	"""The family a connector carries: its In/Out operator's for a component, else
+	the node's own. None when it cannot be read."""
+	with contextlib.suppress(Exception):
+		inner = getattr(connector, "inOP", None) or getattr(connector, "outOP", None)
+		if inner is not None and getattr(inner, "family", None):
+			return str(inner.family)
+	with contextlib.suppress(Exception):
+		return str(node.family)
+	return None
+
+
+# --- get_td_nodes filters (ticket 48) --------------------------------------------
+
+_FAMILY_NAMES = ("CHOP", "COMP", "DAT", "MAT", "POP", "SOP", "TOP")
+
+
+def _known_types() -> dict:
+	"""{family: [operator type names]} from TouchDesigner's ``families`` (it holds
+	the operator classes). Empty when it cannot be read."""
+	out = {}
+	with contextlib.suppress(Exception):
+		fams = getattr(td, "families", None)
+		for fam in fams:
+			names = []
+			for cls in fams[fam] or []:
+				name = getattr(cls, "__name__", None)
+				if isinstance(name, str):
+					names.append(name)
+			out[str(fam)] = names
+	return out
+
+
+def _node_filter(op_type, family, nodes) -> dict:
+	"""The filter as TouchDesigner spells it, or ``{"error": ...}`` naming the
+	valid families, or the nearest types and the types present here."""
+	import difflib
+	known = _known_types()
+	fam = None
+	if family:
+		names = sorted(set(known) | set(_FAMILY_NAMES)) if known else list(_FAMILY_NAMES)
+		fam = next((f for f in names if f.lower() == str(family).strip().lower()), None)
+		if fam is None:
+			return {"error": f"Unknown family {family!r}. The families are: {', '.join(names)}. "
+							 "Nothing was listed."}
+	typ = None
+	if op_type:
+		asked = str(op_type).strip()
+		all_types = sorted({t for ts in known.values() for t in ts})
+		here = sorted({str(getattr(n, "OPType", "")) for n in nodes} - {""})
+		pool = all_types or here
+		typ = next((t for t in pool if t.lower() == asked.lower()), None)
+		if typ is None:
+			near = difflib.get_close_matches(asked, pool, n=8, cutoff=0.5)
+			near += [t for t in pool if asked.lower() in t.lower() and t not in near][:8]
+			return {"error": (
+				f"Unknown operator type {op_type!r}. Types are TouchDesigner's own names "
+				f"(glslTOP, noiseCHOP). Nearest: {', '.join(near[:8]) or 'none'}. Under this "
+				f"parent: {', '.join(here[:30]) or 'none'}. Nothing was listed.")}
+	return {"type": typ, "family": fam}
+
+
+def _passes(node, wanted: dict) -> bool:
+	if wanted.get("type") and str(getattr(node, "OPType", "")) != wanted["type"]:
+		return False
+	if wanted.get("family") and str(getattr(node, "family", "")) != wanted["family"]:
+		return False
+	return True
+
+
 def _driven_by(par, mode_name) -> dict:
 	"""What drives a bound or exported parameter (ticket 12). Measured on
 	2025.33550: a bind has ``bindExpr`` (``bindMaster`` is the Par it resolves to);
@@ -1667,6 +1751,8 @@ class TouchDesignerApiService(IApiService):
 		pattern: Optional[str] = None,
 		include_properties: bool = False,
 		limit: Optional[int] = None,
+		op_type: Optional[str] = None,
+		family: Optional[str] = None,
 	) -> Result:
 		"""Get nodes under the specified parent path, optionally filtered by pattern
 
@@ -1698,6 +1784,15 @@ class TouchDesignerApiService(IApiService):
 			log_message("Calling parent_node.findChildren(depth=1)", LogLevel.DEBUG)
 			nodes = parent_node.findChildren(depth=1)
 
+		# Ticket 48 (MCP API 1.12.0): keep one operator type and/or one family, from
+		# the same nodes as before (direct children; with a pattern, the tree below).
+		wanted = None
+		if op_type or family:
+			wanted = _node_filter(op_type, family, nodes)
+			if "error" in wanted:
+				return error_result(wanted["error"], {"filter": {"type": op_type, "family": family}})
+			nodes = [n for n in nodes if _passes(n, wanted)]
+
 		if include_properties:
 			node_summaries = [self._get_node_summary(node) for node in nodes]
 		else:
@@ -1709,14 +1804,17 @@ class TouchDesignerApiService(IApiService):
 		effective_limit = limit if limit is not None and limit > 0 else 200
 		total = len(node_summaries)
 		shown = node_summaries[:effective_limit]
-		return success_result(
-			{
-				"nodes": shown,
-				"totalCount": total,
-				"returnedCount": len(shown),
-				"truncated": total > len(shown),
-			}
-		)
+		data = {
+			"nodes": shown,
+			"totalCount": total,
+			"returnedCount": len(shown),
+			"truncated": total > len(shown),
+		}
+		if wanted is not None:
+			# Only with a filter: an answer without one stays as it was.
+			data["filter"] = {"type": wanted["type"], "family": wanted["family"]}
+			data["leftOut"] = total - len(shown)
+		return success_result(data)
 
 	def create_node(
 		self,
@@ -1879,6 +1977,167 @@ class TouchDesignerApiService(IApiService):
 				f"Failed to verify node deletion: {node_path}", LogLevel.WARNING
 			)
 			return error_result(f"Failed to delete node: {node_path}")
+
+	def wire_node(
+		self,
+		node_path: str,
+		input_index=0,
+		source_path: Optional[str] = None,
+		output_index=0,
+		action: str = "connect",
+	) -> Result:
+		"""Ticket 39 (MCP API 1.12.0): connect or disconnect ONE input of a node.
+
+		``connect``: output ``output_index`` of ``source_path`` into input
+		``input_index`` of ``node_path`` (a wire already there is replaced and named).
+		Connectors are used on both ends, so a component as the source works (passing
+		the component itself to ``connect()`` fails in TouchDesigner) and so does a
+		component's own input. ``disconnect``: removes the wires into that input.
+		``source_path`` may be a path or the name of a node beside ``node_path``.
+		One undo step; the answer lists the node's inputs as read back afterwards.
+		"""
+		action = str(action or "connect").strip().lower()
+		if action not in ("connect", "disconnect"):
+			return error_result(
+				f"action must be \"connect\" or \"disconnect\", got {action!r}. Nothing was wired.")
+		indexes = {}
+		for label, value in (("input_index", input_index), ("output_index", output_index)):
+			whole = _whole_number(0 if value is None else value)
+			if whole is None or whole < 0:
+				return error_result(
+					f"{label} must be a whole number, 0 or more, got {value!r}. Nothing was wired.")
+			indexes[label] = whole
+		i_in, i_out = indexes["input_index"], indexes["output_index"]
+
+		self._ensure_restore_point_tracked()
+		target = td.op(node_path)
+		if target is None or not getattr(target, "valid", True):
+			return error_result(f"Node not found at path: {node_path}. Nothing was wired.")
+		target_path = str(getattr(target, "path", node_path))
+		refused = _bridge_refusal(target_path, "wiring")
+		if refused is not None:
+			return refused
+		ins = list(getattr(target, "inputConnectors", None) or [])
+		if not ins:
+			return error_result(f"{target_path} has no inputs. Nothing was wired.")
+		if i_in >= len(ins):
+			return error_result(
+				f"{target_path} has no input {i_in}: it has {_count(len(ins), 'input')} "
+				f"(0 to {len(ins) - 1}). Nothing was wired.")
+		conn_in = ins[i_in]
+		before = _wires_on(conn_in)
+
+		if action == "disconnect":
+			if not before:
+				return success_result(self._wire_answer(
+					target, action, i_in, None, None, False, [], None))
+			with undo_steps.step(td.ui, "wire_td_node", f"disconnect {target_path}[{i_in}]") as undo_report:
+				conn_in.disconnect()
+			return success_result(self._stamp_mutation(self._wire_answer(
+				target, action, i_in, None, None, True, before, undo_report),
+				"wire_node", target_path))
+
+		if not source_path:
+			return error_result(
+				"source_path is needed to connect (the node whose output feeds the input). "
+				"Nothing was wired.")
+		source = self._resolve_source(target, str(source_path))
+		if source is None:
+			return error_result(
+				f"Source node not found: {source_path} (a path, or the name of a node beside "
+				f"{target_path}). Nothing was wired.")
+		source_shown = str(getattr(source, "path", source_path))
+		if source is target or source_shown == target_path:
+			return error_result(f"{target_path} cannot be wired into itself. Nothing was wired.")
+		outs = list(getattr(source, "outputConnectors", None) or [])
+		if not outs:
+			return error_result(f"{source_shown} has no outputs. Nothing was wired.")
+		if i_out >= len(outs):
+			return error_result(
+				f"{source_shown} has no output {i_out}: it has {_count(len(outs), 'output')} "
+				f"(0 to {len(outs) - 1}). Nothing was wired.")
+		conn_out = outs[i_out]
+		src_family, dst_family = _connector_family(conn_out, source), _connector_family(conn_in, target)
+		# Families are compared before TouchDesigner is asked: measured on 2025.33550,
+		# a CHOP into a component whose In operator is a TOP raised there but still
+		# left an (empty) undo entry. A component with no In/Out operator to read
+		# reports "COMP" and is left to TouchDesigner.
+		if src_family and dst_family and src_family != dst_family and "COMP" not in (
+				src_family, dst_family):
+			return error_result(
+				f"Cannot wire output {i_out} of {source_shown} ({src_family}) into input "
+				f"{i_in} of {target_path} ({dst_family}): a wire joins operators of the "
+				"same family (a component's connector carries the family of its In/Out "
+				"operator). Nothing was wired.",
+				{"sourceFamily": src_family, "targetFamily": dst_family})
+		step_target = f"{source_shown}[{i_out}] -> {target_path}[{i_in}]"
+		raised = None
+		with undo_steps.step(td.ui, "wire_td_node", step_target) as undo_report:
+			try:
+				conn_in.connect(conn_out)
+			except Exception as e:  # noqa: BLE001 - TouchDesigner's own refusal
+				raised = e
+		if raised is not None:
+			said = str(raised).split(" See help")[0].strip().rstrip(".")
+			now = _wires_on(conn_in)
+			held = ", ".join(f"{w['from']} (output {w['output']})" for w in now) or "nothing"
+			kept = "Nothing was wired" if now == before else "The input CHANGED"
+			step = ""
+			if undo_report.get("recorded"):
+				step = (f" TouchDesigner still recorded an undo step "
+						f"({undo_report.get('step')}); Ctrl+Z on it changes nothing here.")
+			return error_result(
+				f"TouchDesigner refused to connect output {i_out} of {source_shown} "
+				f"({src_family or '?'}) into input {i_in} of {target_path} "
+				f"({dst_family or '?'}): {said}. {kept}: input {i_in} holds {held}."
+				f"{step}",
+				{"sourceFamily": src_family, "targetFamily": dst_family,
+				 "inputs": _wired_inputs(target), "undo": undo_report})
+		made = any(
+			str(getattr(getattr(c, "owner", None), "path", "")) == source_shown
+			and getattr(c, "index", None) == i_out
+			for c in getattr(conn_in, "connections", None) or [])
+		if not made:
+			return error_result(
+				f"TouchDesigner did not make the wire from output {i_out} of {source_shown} "
+				f"({src_family or '?'}) into input {i_in} of {target_path} ({dst_family or '?'}); "
+				"it raised no error. The families may not connect.",
+				{"inputs": _wired_inputs(target), "undo": undo_report})
+		return success_result(self._stamp_mutation(self._wire_answer(
+			target, action, i_in, source_shown, i_out, True, before, undo_report),
+			"wire_node", target_path))
+
+	@staticmethod
+	def _resolve_source(target, source_path: str):
+		"""A path, or a name beside the target (``parent().op(name)``)."""
+		found = td.op(source_path) if source_path.startswith("/") else None
+		if found is None and not source_path.startswith("/"):
+			with contextlib.suppress(Exception):
+				found = target.parent().op(source_path)
+		if found is None:
+			with contextlib.suppress(Exception):
+				found = td.op(source_path)
+		if found is None or not getattr(found, "valid", True):
+			return None
+		return found
+
+	@staticmethod
+	def _wire_answer(target, action, i_in, source, i_out, changed, before, undo_report) -> dict:
+		answer = {
+			"action": action,
+			"node": str(getattr(target, "path", "")),
+			"input": i_in,
+			"source": source,
+			"output": i_out,
+			"changed": changed,
+			"replaced": before,
+			# Read back from the node after the change, never echoed from the request.
+			"inputs": _wired_inputs(target),
+			"inputConnectorCount": len(getattr(target, "inputConnectors", None) or []),
+		}
+		if undo_report is not None:
+			answer["undo"] = undo_report
+		return answer
 
 	def exec_node_method(
 		self, node_path: str, method: str, args: list, kwargs: dict

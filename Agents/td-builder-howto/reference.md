@@ -58,3 +58,29 @@ result = hits[:200]
 ```
 
 It cannot find a name that a script or a wildcard pattern builds.
+
+## Wiring one input, listing by type, overlaps (MCP API 1.12.0)
+
+**`wire_td_node`** connects output `output_index` of `source_path` into input
+`input_index` of `node_path`, or with `action="disconnect"` removes the wire on
+that input. One undo step each; an input with no wire is left alone and makes
+no step. A wire already on the input is replaced, and the answer names it.
+`source_path` may be the name of a node beside `node_path`. A component works as
+the source and as the target (the tool passes connectors, so the "Invalid number
+or type of arguments" trap of a script does not apply). Refused with nothing
+changed: an index the node lacks (the answer says how many it has), a node into
+itself, and two families that differ (a component's connector carries its
+In/Out operator's family). The answer lists the node's inputs read back.
+Several wires at once: one `execute_python_script`.
+
+**`get_td_nodes`** with `op_type` (`glslTOP`, any case) or `family` (`TOP`,
+`CHOP`, ...) keeps those nodes, from the direct children, or with `pattern`
+(`"*"` for everything) from the whole tree below. The answer says how many
+matched and how many the limit left out. An unknown name is refused with the
+nearest names.
+
+**`capture_network_layout`** ends with "Overlapping nodes" when tiles share
+area, docked DATs marked, using the same check as `td_validate`. Nothing is added
+when the layout is tidy.
+
+An older webserver component says it cannot do these; swap the `.tox`.

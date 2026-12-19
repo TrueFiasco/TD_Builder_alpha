@@ -11,7 +11,7 @@ from typing import Any, Optional
 
 import td
 from utils.logging import log_message
-from utils.td_wires import parent_path as _parent_path  # noqa: F401 - kept for callers
+from utils.td_wires import parent_path as _parent_path
 from utils.td_wires import wire as _wire
 from utils.td_wires import wires_into as _wires_into
 from utils.types import LogLevel, Result
@@ -88,6 +88,15 @@ def _scaled_size(width: int, height: int, longest: int) -> tuple:
     if width >= height:
         return longest, max(1, round(height * longest / width))
     return max(1, round(width * longest / height)), longest
+
+
+def _dock_name(node):
+    """The name of the operator ``node`` is docked to, or None."""
+    try:
+        host = getattr(node, 'dock', None)
+        return str(host.name) if host is not None else None
+    except Exception:  # noqa: BLE001 -- a layout read never fails on one node
+        return None
 
 
 def _boundary_wires(comp) -> list:
@@ -443,6 +452,13 @@ class CaptureService:
                     'family': child.family if hasattr(child, 'family') else '',
                     'x': child.nodeX if hasattr(child, 'nodeX') else 0,
                     'y': child.nodeY if hasattr(child, 'nodeY') else 0,
+                    # Ticket 17 (MCP API 1.12.0): the tile and what it is docked to,
+                    # so the client can name nodes that sit on top of each other
+                    # (it uses the engine's node_layout.overlap_groups).
+                    'w': getattr(child, 'nodeWidth', None),
+                    'h': getattr(child, 'nodeHeight', None),
+                    'docked_to': _dock_name(child),
+                    'parent': _parent_path(child),
                 }
                 nodes.append(node_info)
 

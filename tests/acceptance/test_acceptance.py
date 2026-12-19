@@ -1,7 +1,7 @@
 """Conventional pass/fail acceptance tests for the td-builder MCP server.
 
 Exercises the key-free tool surface — 18 offline (`td-builder`) +
-22 live (`td-builder-live`) tools — across prompts P1-P21. Run it and every
+23 live (`td-builder-live`) tools — across prompts P1-P21. Run it and every
 tool/feature shows PASSED or FAILED:
 
     & $PY -m pytest tests/acceptance -v

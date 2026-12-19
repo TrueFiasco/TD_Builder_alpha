@@ -33,12 +33,17 @@
   },
 
   "size_budget": {
-    "_comment": "Budget for each SKILL.md, counted with one newline convention so Windows and Linux checkouts measure the same. default.max_lines = 500: Claude Code's skills page, section 'Add supporting files', advises keeping SKILL.md under 500 lines and moving detail to separate files. default.max_chars = 20000: roughly the Agent Skills specification's 'under 5000 tokens recommended' for the body (section 'Progressive disclosure') at about 4 characters a token; that ratio is an estimate, not a measurement. Sizes on 2026-12-18: td_network_analysis 474 lines, 15628 characters (inside the default); td-builder-howto 470 lines, 40116 characters (outside it, so it has its own budget below). A skill listed in per_skill uses that budget instead of the default; every entry needs a reason.",
+    "_comment": "Budget for each SKILL.md, counted with one newline convention so Windows and Linux checkouts measure the same. default.max_lines = 500: Claude Code's skills page, section 'Add supporting files', advises keeping SKILL.md under 500 lines and moving detail to separate files. default.max_chars = 20000: roughly the Agent Skills specification's 'under 5000 tokens recommended' for the body (section 'Progressive disclosure') at about 4 characters a token; that ratio is an estimate, not a measurement. Sizes on 2026-12-18: td_network_analysis 474 lines, 15628 characters (inside the default; cut to a short skill on 2026-12-19, see its own budget below); td-builder-howto 470 lines, 40116 characters (outside it, so it has its own budget below). A skill listed in per_skill uses that budget instead of the default; every entry needs a reason.",
     "default": {
       "max_lines": 500,
       "max_chars": 20000
     },
     "per_skill": {
+      "Agents/td-network-analysis": {
+        "max_lines": 120,
+        "max_chars": 6000,
+        "reason": "Ticket 22 (2026-12-19): the skill was cut from 16285 characters to one job, reading a project file it did not build with the offline tools, and the owner asked for a small skill. The budget is the ticket's target (4000 to 6000 characters), not its size: on 2026-12-19 it is 5167 characters and 85 lines. Raising it means the skill is growing back into a tutorial; move detail into a linked file in its folder first."
+      },
       "Agents/td-builder-howto": {
         "max_lines": 500,
         "max_chars": 42000,
@@ -47,14 +52,6 @@
     }
   },
 
-  "known_faults": [
-    {
-      "_comment": "Each entry excuses one exact fault: the rule, the skill folder and the wrong value (the 'detail' the lint prints). Any other fault fails, including a new one of the same kind. When the fault is fixed the entry must go: the lint reports a leftover entry as rules-stale.",
-      "rule": "name-matches-folder",
-      "skill": "Agents/td_network_analysis",
-      "detail": "td-network-analysis",
-      "reason": "The folder uses underscores and the skill's name uses hyphens. Fixing it means renaming the folder (the name is the valid form), and the skill is being rewritten as a short skill.",
-      "removed_by": "ticket 22 (finish the network-analysis skill as a short skill), whose acceptance list includes 'its name matches its folder' and updating this list"
-    }
-  ]
+  "_known_faults_comment": "Each entry excuses one exact fault: {rule, skill, detail, reason, removed_by}, where skill is the skill folder and detail the wrong value the lint prints. Any other fault fails, including a new one of the same kind. When the fault is fixed the entry must go: the lint reports a leftover entry as rules-stale. Empty since 2026-12-19: the last entry (the network-analysis skill's name not matching its folder td_network_analysis) went when ticket 22 renamed the folder to td-network-analysis.",
+  "known_faults": []
 }

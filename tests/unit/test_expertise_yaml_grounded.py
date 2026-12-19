@@ -148,9 +148,10 @@ def test_no_phantom_spelling_survives_anywhere_in_network_patterns():
 # The checks above sweep for a fixed list of known-bad spellings, so a NEW
 # phantom sails through. The ones below derive "real" from the census itself:
 # an operator index in an expertise file (quarantined since 2026-12-18) still
-# listed force / glslcreate / linethick POP, and the td_network_analysis skill
-# taught a "Force" POP. None is creatable in the census build. The census, not
-# the knowledge base, is truth.
+# listed force / glslcreate / linethick POP, and the network-analysis skill
+# taught a "Force" POP (its family lists were cut on 2026-12-19, ticket 22).
+# None is creatable in the census build. The census, not the knowledge base,
+# is truth.
 # ---------------------------------------------------------------------------
 import re  # noqa: E402
 
@@ -219,39 +220,6 @@ def test_no_optype_shaped_phantom_in_teaching_files():
                 hits.append(f"{rel}:{i}: {tok}")
     assert hits == [], (
         "operator types not creatable in the census:\n  " + "\n  ".join(hits))
-
-
-def test_network_analysis_skill_family_lists_are_creatable():
-    """The skill's 'TouchDesigner Operator Families' section lists display
-    names per family ('- Forces: Force Radial, Field'). Each must exist."""
-    text = (AGENTS / "td_network_analysis" / "SKILL.md").read_text(encoding="utf-8")
-    section = text.split("### TouchDesigner Operator Families", 1)[1]
-    section = section.split("\n### ", 1)[0]
-    # Category words, not operator names.
-    not_ops = {("CHOP", "Audio")}
-    aliases = {("CHOP", "MIDI"): "midiin"}
-    fam = None
-    bad, seen = [], 0
-    for line in section.splitlines():
-        m = re.match(r"\*\*(%s) \(" % "|".join(FAMILIES), line.strip())
-        if m:
-            fam = m.group(1)
-            continue
-        m = re.match(r"-\s*(Common|Containers|Special|Physics|Generators|Forces|Modifiers):\s*(.+)", line.strip())
-        if not (fam and m):
-            continue
-        for name in (n.strip() for n in m.group(2).split(",")):
-            seen += 1
-            if (fam, name) in not_ops:
-                continue
-            if (fam, name) in aliases:
-                ok = aliases[(fam, name)] in CENSUS_KEYS[fam]
-            else:
-                ok = _is_creatable(name, fam)
-            if not ok:
-                bad.append(f"{fam}: {name}")
-    assert seen > 30, f"parser found only {seen} names -- section layout changed?"
-    assert bad == [], "the skill names operators that do not exist:\n  " + "\n  ".join(bad)
 
 
 # ---------------------------------------------------------------------------

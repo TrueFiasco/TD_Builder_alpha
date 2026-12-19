@@ -1,6 +1,6 @@
 # Setup — Claude Code
 
-Register the two TD Builder MCP servers with Claude Code, install the skill, and check that both
+Register the two TD Builder MCP servers with Claude Code, install the skills, and check that both
 answer. **No API key is needed.** Do steps 1–4 of the quick start in the [README](../../README.md)
 first (venv, install, knowledge base, `check_deps.py`). The commands below are for Windows
 PowerShell; see "How this page was checked" at the end for what was and was not run.
@@ -58,17 +58,22 @@ How to set it and what it does: [`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.md), 
 
 **On a network you do not control** (a venue, a shared office, public Wi-Fi), switch the lock on: the connection is plain HTTP, so the token crosses the network readable. A client on another machine then reaches TouchDesigner through an SSH tunnel or a VPN.
 
-## 4. Install the skill
+## 4. Install the skills
 The skill [`Agents/td-builder-howto/SKILL.md`](../../Agents/td-builder-howto/SKILL.md) teaches
-Claude the TouchDesigner and TD Builder gotchas. Claude Code reads skills from the `skills` folder of
-its configuration folder: `~\.claude\skills`, or `$env:CLAUDE_CONFIG_DIR\skills` when that variable
-is set. Copy the skill there:
+Claude the TouchDesigner and TD Builder gotchas. The second,
+[`Agents/td-network-analysis/SKILL.md`](../../Agents/td-network-analysis/SKILL.md), reads a `.toe`
+or `.tox` you did not build and explains it, without TouchDesigner. Claude Code reads skills from the
+`skills` folder of its configuration folder: `~\.claude\skills`, or `$env:CLAUDE_CONFIG_DIR\skills`
+when that variable is set. Copy both there:
 ```powershell
 $skills = if ($env:CLAUDE_CONFIG_DIR) { "$env:CLAUDE_CONFIG_DIR\skills" } else { "$HOME\.claude\skills" }
 New-Item -ItemType Directory -Force $skills | Out-Null
 Copy-Item -Recurse -Force "$ROOT\Agents\td-builder-howto" $skills
+Copy-Item -Recurse -Force "$ROOT\Agents\td-network-analysis" $skills
 ```
-- The copy does not follow later changes: run these three lines again after you update TD Builder.
+- The copy does not follow later changes: run these four lines again after you update TD Builder,
+  or use `scripts/install_skills.py`, which also tells you when a copy no longer matches the repo
+  ([`Agents/README.md`](../../Agents/README.md), "Installing the skills").
 - One link in the skill points into the TD Builder folder (`docs/NON_NEGOTIABLES.md`) and does not
   open from the copy. The same rules reach Claude from the servers themselves, and `get_server_info`
   returns them.
@@ -94,6 +99,9 @@ claude mcp remove td-builder-live --scope user
 ```powershell
 Remove-Item -Recurse -Force "$skills\td-builder-howto"
 ```
+```powershell
+Remove-Item -Recurse -Force "$skills\td-network-analysis"
+```
 (`$skills` is set by the first line of step 4.)
 
 ## Get better results
@@ -114,5 +122,6 @@ Claude Code ran with a scripted stand-in in place of the model, which called `ge
 folder).
 
 Not run for this page: a session with a real model; `get_td_info` against a running TouchDesigner;
-setting the lock; macOS or Linux (there, use `$ROOT/.venv/bin/python` and `/` in the paths); the
-second skill in the repository, `Agents/td_network_analysis`.
+setting the lock; macOS or Linux (there, use `$ROOT/.venv/bin/python` and `/` in the paths); loading
+the second skill, `Agents/td-network-analysis`, in a session. Its copy line and its removal line were
+added on 2026-12-19 and run as written in a throwaway configuration folder.

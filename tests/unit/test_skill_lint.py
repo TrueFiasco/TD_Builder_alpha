@@ -425,15 +425,13 @@ def test_repo_skills_pass_today():
     assert len(known) == len(REAL_RULES["known_faults"])
 
 
-def test_repo_known_faults_are_real_faults():
-    """Without its known-faults list the repo fails, on exactly that one."""
-    rules = copy.deepcopy(REAL_RULES)
-    rules["known_faults"] = []
-    faults, _, _ = skill_lint.lint(REPO, rules)
-    got = sorted((f.rule, f.skill, f.detail) for f in faults)
-    assert got == [
-        ("name-matches-folder", "Agents/td_network_analysis", "td-network-analysis"),
-    ]
+def test_repo_has_no_known_faults_left():
+    """Ticket 22 (2026-12-19) renamed Agents/td_network_analysis to
+    td-network-analysis and removed the last known fault: the list is empty and
+    the repo passes without it."""
+    assert REAL_RULES["known_faults"] == []
+    faults, known, _ = skill_lint.lint(REPO, REAL_RULES)
+    assert faults == [] and known == []
 
 
 def test_the_howto_skill_links_nothing_outside_its_folder():

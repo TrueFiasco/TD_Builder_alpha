@@ -30,5 +30,5 @@ at `TD_API_URL` (default `http://127.0.0.1:9981`) and reads the token from
 - Paste a primer from [`LLM/Pre-Prompts/README.md`](../../LLM/Pre-Prompts/README.md) into your chat
   (or add it to your Cursor rules) — builder / GLSL / live-session variants.
 - The agent skills in [`Agents/td-builder-howto/SKILL.md`](../../Agents/td-builder-howto/SKILL.md)
-  (live-TD gotchas) and [`Agents/td_network_analysis/SKILL.md`](../../Agents/td_network_analysis/SKILL.md)
+  (live-TD gotchas) and [`Agents/td-network-analysis/SKILL.md`](../../Agents/td-network-analysis/SKILL.md)
   (`.toe` analysis) also work well as rules/context files.

@@ -4,8 +4,8 @@ Two committed files, one generated from the other:
 
 | file | what it is |
 |---|---|
-| `td_census.json` (~52 KB) | a versioned dump of **TouchDesigner's own `families[]` class registry** at build `099.2025.33070` — the creatable-operator authority, 650 entries, plus each operator's inheritance chain. Captured by `scripts/capture_td_census.py`. This is CI's stand-in for a live TouchDesigner. |
-| `operator_types.json` (~48 KB) | `{family -> [{name, td_create}]}`, **650 entries, generated from the census** by `kb_build/gen_operator_types.py`. It is a subset of reality **by construction**. |
+| `td_census.json` (~52 KB) | a versioned dump of **TouchDesigner's own `families[]` class registry** at build `099.2025.33550` — the creatable-operator authority, 655 entries, plus each operator's inheritance chain. Captured by `scripts/capture_td_census.py`. This is CI's stand-in for a live TouchDesigner. |
+| `operator_types.json` (~48 KB) | `{family -> [{name, td_create}]}`, **655 entries, generated from the census** by `kb_build/gen_operator_types.py`. It is a subset of reality **by construction**. |
 
 `eval/predicates.py` `GroundTruth.__init__` reads `operator_types.json`
 unconditionally, so without it the retrieval eval cannot run on a fresh clone
@@ -35,14 +35,17 @@ invisible. A miss degrades gracefully; a confident wrong answer does not.
 
 ## The three counts — which is which
 
-Live-verified against `families[]` at **099.2025.32820**, twice, and re-captured
-at **099.2025.33070** on 2026-12-16 (new: glTF In COMP, glTF Out COMP, Script POP).
+Live-verified against `families[]` at **099.2025.32820**, twice, re-captured
+at **099.2025.33070** on 2026-12-16 (new: glTF In COMP, glTF Out COMP, Script POP),
+and at **099.2025.33550** on 2026-12-18 (new: Color Mix POP, Delaunay POP, Time
+Filter POP, Nuitrack CHOP, Nuitrack TOP; none removed). The census records that
+change and its reason under `count_change`.
 
 | number | what it actually is |
 |---|---|
-| **650** | **TouchDesigner's creatable operator count** — CHOP 165 · TOP 146 · SOP 112 · DAT 71 · COMP 42 · MAT 13 · POP 101. Quote this for "how many operators does TD have". Also the size of `operator_types.json`. |
-| **669** | entries in `KB/operators.json` — *not* a TD count. 19 fossils, none missing, so `669 − 19 + 0 = 650`. |
-| **650** | **KB coverage** of the census (669 − 19). Quote this for "how much does the KB cover". Equal to the first number since the rebuild of 2026-12-17; it stops being equal as soon as TouchDesigner adds an operator. |
+| **655** | **TouchDesigner's creatable operator count** — CHOP 166 · TOP 147 · SOP 112 · DAT 71 · COMP 42 · MAT 13 · POP 104. Quote this for "how many operators does TD have". Also the size of `operator_types.json`. |
+| **669** | entries in `KB/operators.json` — *not* a TD count. 19 fossils and 5 missing, so `669 − 19 + 5 = 655`. |
+| **650** | **KB coverage** of the census (669 − 19). Quote this for "how much does the KB cover". The five operators 2025.33550 added are missing until the next KB rebuild, which makes it 674 entries covering 655. |
 
 `scripts/census_guard.py` asserts all three mechanically, and
 `scripts/docs_lint.py` checks that the docs quoting them still agree.
@@ -52,7 +55,7 @@ at **099.2025.33070** on 2026-12-16 (new: glTF In COMP, glTF Out COMP, Script PO
 ```powershell
 # 1. capture the registry (needs TouchDesigner RUNNING and NOT minimized --
 #    a minimized TD accepts the socket but never answers)
-py -3.11 scripts/capture_td_census.py --dry-run   # verify 650 first
+py -3.11 scripts/capture_td_census.py --dry-run   # verify 655 first
 py -3.11 scripts/capture_td_census.py
 
 # 2. regenerate the operator list from it (needs a local TD install for names)
@@ -64,16 +67,19 @@ py -3.11 scripts/census_guard.py
 py -3.11 scripts/census_guard.py --self-test
 ```
 
-The capture **refuses to write** if the total moves off 650 unless you pass
-`--allow-count-change --reason "..."`. A count change is either a TD upgrade or a
-broken capture, and the second is far more likely.
+The capture **refuses to write** if the total moves off the pinned 655 unless you
+pass `--expect-total N --allow-count-change --reason "..."` (and `--expect-build`
+for a new build); the census then records both counts, both builds and the reason
+under `count_change`. A count change is either a TD upgrade or a broken capture,
+and the second is far more likely. After a real one, pin the new count and build
+in `scripts/capture_td_census.py` and `scripts/census_guard.py`.
 
 ### The two sources, and what each is authoritative for
 
 | source | authoritative for | caveat |
 |---|---|---|
-| live `families[]` registry | **what is creatable** (650) | needs TD running |
-| offline help **operator** pages | **how names are spelled** (650/650; glTF In/Out COMP ship only as `Experimental-` pages, and the prefix is not part of the name) | a documentation superset — it retains pages for retired ops (`Font_SOP.htm`, `CUDA_TOP.htm`), so it is not a creatable list |
+| live `families[]` registry | **what is creatable** (655) | needs TD running |
+| offline help **operator** pages | **how names are spelled** (655/655; in 2025.33550 Delaunay POP ships only as an `Experimental-` page, as glTF In/Out COMP did in 2025.33070, and the prefix is not part of the name) | a documentation superset — it retains pages for retired ops (`Font_SOP.htm`, `CUDA_TOP.htm`), so it is not a creatable list |
 | offline help **class** pages | *nothing* | **under half complete**: 1,442 `*_Class` names are referenced, only 656 ship. `Bind_CHOP.htm` links `bindCHOP_Class`, which is not in the tree at all. Do not use it to arbitrate class names — use live TD. |
 | wiki scrape | *nothing* | invents and omits |
 
@@ -131,7 +137,11 @@ deprecated or points to its successor, so a search for the old name explains its
 `UDT Out DAT`, `Web DAT`, `Force POP`, `GLSL Create POP`, `Font SOP`, `CUDA TOP`,
 `Layer TOP`, `SVG TOP`, `Simple Render TOP`.
 
-**No real operator is missing.**
+**Five real operators are missing** until the next KB rebuild: `colormixPOP`,
+`delaunayPOP`, `timefilterPOP`, `nuitrackCHOP`, `nuitrackTOP`, new in 2025.33550
+and listed as `KNOWN_HOLES` in `scripts/census_guard.py`. The corrections for
+2025.33550 add them with their parameters and the create tokens TouchDesigner
+itself writes (`POP:colormix` and so on).
 
 The data behind it is tracked and applied by every KB build:
 `kb_build/corrections_data/` (see `kb_build/corrections.py`).
@@ -142,9 +152,9 @@ the lists cannot silently accumulate dead names.
 
 ## Provenance and licensing
 
-- **TD build pin:** `099.2025.33070`, recorded **inside** `td_census.json` (not
-  only in this prose) so tests can assert it. `KB/manifest.json`
-  names the same build since the rebuild of 2026-12-17.
+- **TD build pin:** `099.2025.33550`, recorded **inside** `td_census.json` (not
+  only in this prose) so tests can assert it. `KB/manifest.json` still names
+  2025.33070, the build of the published KB, until the next rebuild.
 - **Licensing note:** committed with owner sign-off (2026-07-04, extended to the
   census 2026-07-18). The content (operator display names, class names, and the
   inheritance chain) is a strict subset of the information already published in

@@ -57,10 +57,10 @@ def _entries():
 
 
 def test_totals_match_the_census():
-    assert GT["total_operators"] == 650
+    assert GT["total_operators"] == 655
     assert GT["by_family"] == {
-        "CHOP": 165, "TOP": 146, "SOP": 112, "DAT": 71,
-        "COMP": 42, "MAT": 13, "POP": 101,
+        "CHOP": 166, "TOP": 147, "SOP": 112, "DAT": 71,
+        "COMP": 42, "MAT": 13, "POP": 104,
     }
 
 
@@ -136,7 +136,7 @@ def test_names_survive_normalisation_collisions():
 def test_provenance_block_is_populated():
     p = GT["provenance"]
     assert p["generator"] == "kb_build/gen_operator_types.py"
-    assert p["td_build"] == "099.2025.33070"
+    assert p["td_build"] == "099.2025.33550"
     assert len(p["census_sha256"]) == 64
     assert "semantics" in GT and "td_create" in GT["semantics"]
 

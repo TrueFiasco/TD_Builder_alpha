@@ -17,6 +17,9 @@ finding, never something to skip.
 Last, apply() drops the values of every menu TouchDesigner fills from the
 machine (network addresses, fonts, devices; kb_build/machine_menus.py) across
 the whole registry, whichever source listed them, and marks the parameter.
+Then it checks every menu list of an operator the measurement covers against
+the measurement (check_menus) and raises on any difference, so a build whose
+menu words did not all come from TouchDesigner fails.
 """
 from __future__ import annotations
 
@@ -215,7 +218,8 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
                              "unreal", "renamed_in_build", "buttons", "renames", "added",
                              "groups", "group_members", "group_members_refreshed", "stale_members",
                              "types", "limits", "former_names", "menu_blocks", "new_operators",
-                             "descriptions", "machine_menus")}
+                             "descriptions", "machine_menus", "updated", "menu_words",
+                             "menu_words_filled", "typed_menu", "former_words")}
     by_key = {(o.get("family"), o.get("name")): o for o in operators}
 
     def find(fam: str, name: str, why: str) -> dict:
@@ -370,6 +374,46 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
                         changed = True
                 counts["limits"] += changed
 
+        # Edit 17: what a later build changed on a parameter the KB lists.
+        for code, fields in c.get("update", {}).items():
+            hits = [p for p in params if p.get("code") == code]
+            if not hits:
+                raise CorrectionError(f"{name}: update of {code}: not in the registry")
+            for p in hits:
+                if any(p.get(k) != v for k, v in fields.items()):
+                    p.update(fields)
+                    counts["updated"] += 1
+
+        # Edit 18: the words of every menu the KB lists, as TouchDesigner offers
+        # them; a fixed menu is a menu.
+        for key in ("menus", "text_menus"):
+            for code, (words, labels) in c.get(key, {}).items():
+                hits = [p for p in params if p.get("code") == code]
+                if not hits:
+                    raise CorrectionError(f"{name}: menu words for {code}: not in the registry")
+                for p in hits:
+                    if key == "menus" and p.get("type") != "menu":
+                        p["type"] = "menu"
+                        counts["typed_menu"] += 1
+                    if p.get("menuNames") != words or (p.get("menuLabels") or []) != labels:
+                        counts["menu_words" if p.get("menuNames") else "menu_words_filled"] += 1
+                        p["menuNames"], p["menuLabels"] = list(words), list(labels)
+
+        # Edit 19: old menu words TouchDesigner still accepts, and what each becomes.
+        for code, pairs in c.get("former_words", {}).items():
+            hits = [p for p in params if p.get("code") == code]
+            if not hits:
+                raise CorrectionError(f"{name}: old menu words for {code}: not in the registry")
+            for p in hits:
+                words = set(p.get("menuNames") or [])
+                bad = sorted(o for o, n in pairs.items() if o in words or n not in words)
+                if bad:
+                    raise CorrectionError(f"{name}.{code}: old menu words {bad} are listed, or "
+                                          f"lead to a word the menu does not list")
+                if p.get("former_words") != pairs:
+                    p["former_words"] = dict(pairs)
+                    counts["former_words"] += len(pairs)
+
         # Edit 9: the old names TouchDesigner still accepts, on the current parameter.
         former: dict[str, list[str]] = {}
         for old, new in c.get("former_names", {}).items():
@@ -430,7 +474,58 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
         succ = lc.get("successor")
         if succ and not any(nm == succ for _, nm in by_key):
             raise CorrectionError(f"{name}: successor {succ} is not in the registry")
+
+    findings = check_menus(operators, data, measured)
+    if findings:
+        more = f" (and {len(findings) - 20} more)" if len(findings) > 20 else ""
+        raise CorrectionError(f"{len(findings)} menu lists differ from what TouchDesigner "
+                              f"{_tail(td_build)} offers: " + "; ".join(findings[:20]) + more)
     return counts, retired
+
+
+def measured_menus(data: dict, measured: dict[str, set[str]]) -> dict[str, dict]:
+    """{operator name: {code: (words, labels)}} for every operator the
+    measurement covers: the words TouchDesigner offered for each menu the KB
+    lists (edit 18; a new operator's own records, edit 7). An operator measured
+    with no such menu maps to {}."""
+    out: dict[str, dict] = {name: {} for name in measured}
+    for name, c in data.get("operators", {}).items():
+        for key in ("menus", "text_menus"):
+            for code, (words, labels) in c.get(key, {}).items():
+                out.setdefault(name, {})[code] = (list(words), list(labels))
+    for name, n in data.get("new_operators", {}).items():
+        out[name] = {p["code"]: (list(p["menuNames"]), list(p.get("menuLabels") or []))
+                     for p in n["parameters"] if p.get("menuNames")}
+    return out
+
+
+def check_menus(operators: list[dict], data: dict, measured: dict[str, set[str]]) -> list[str]:
+    """Every menu list on an operator the measurement covers must be the one
+    TouchDesigner offered, word for word and in its order, labels too; and a menu
+    TouchDesigner gave words for must not be left without them. A menu it fills
+    from the machine keeps no words (machine_menus) and is not compared. Returns
+    one finding per parameter; [] means every listed menu came from the
+    measurement. Operators the measurement does not cover (kept old ones) are
+    not checked."""
+    want_by_op = measured_menus(data, measured)
+    findings: list[str] = []
+    for o in operators:
+        want = want_by_op.get(o.get("name"))
+        if want is None:
+            continue
+        for p in o.get("parameters") or []:
+            code, have = p.get("code"), p.get("menuNames")
+            if p.get(machine_menus.MARK):
+                continue
+            w = want.get(code)
+            if have and w is None:
+                findings.append(f"{o['name']}.{code} lists words TouchDesigner did not offer")
+            elif w and not have:
+                findings.append(f"{o['name']}.{code} lacks the words TouchDesigner offers")
+            elif w and (have != w[0] or (p.get("menuLabels") or []) != w[1]):
+                findings.append(f"{o['name']}.{code} lists other words or labels than "
+                                f"TouchDesigner offers")
+    return findings
 
 
 def summary_line(counts: dict[str, int]) -> str:
@@ -453,5 +548,9 @@ def summary_line(counts: dict[str, int]) -> str:
         f"  edit 11 types filled: {c['types']}, exact duplicates dropped: {c['duplicates']}",
         f"  edit 13 hard limits: {c['limits']}",
         f"  edit 14 menu blocks dropped: {c['menu_blocks']}",
+        f"  edit 17 values a later build changed: {c['updated']}",
+        f"  edit 18 menu lists taken from the measurement: {c['menu_words']} replaced, "
+        f"{c['menu_words_filled']} filled, {c['typed_menu']} typed menu",
+        f"  edit 19 old menu words still accepted: {c['former_words']}",
         f"  menus TouchDesigner fills from the machine, values dropped: {c['machine_menus']}",
     ])

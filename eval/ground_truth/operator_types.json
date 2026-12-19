@@ -1,24 +1,24 @@
 {
-  "total_operators": 650,
+  "total_operators": 655,
   "by_family": {
-    "CHOP": 165,
-    "TOP": 146,
+    "CHOP": 166,
+    "TOP": 147,
     "SOP": 112,
     "DAT": 71,
     "COMP": 42,
     "MAT": 13,
-    "POP": 101
+    "POP": 104
   },
   "provenance": {
     "generator": "kb_build/gen_operator_types.py",
     "operator_set_source": "eval/ground_truth/td_census.json (live families[] registry -- creatable authority)",
     "name_source": "TouchDesigner shipped OfflineHelp operator page names, joined on lowercase-alphanumeric normalisation",
-    "td_build": "099.2025.33070",
-    "td_install_root": "C:/Program Files/Derivative/TouchDesigner",
-    "help_tree": "C:/Program Files/Derivative/TouchDesigner/Samples/Learn/OfflineHelp/https.docs.derivative.ca",
+    "td_build": "099.2025.33550",
+    "td_install_root": "C:/Program Files/Derivative/TouchDesigner.2025.33550",
+    "help_tree": "C:/Program Files/Derivative/TouchDesigner.2025.33550/Samples/Learn/OfflineHelp/https.docs.derivative.ca",
     "help_tree_resolved_from": "census (app.samplesFolder at capture time)",
-    "census_captured_utc": "2026-12-16T23:35:49Z",
-    "census_sha256": "b2834cbcf46a76264bd726dea4095886adc47b84182792fa52e1851ff7ad28c9",
+    "census_captured_utc": "2026-12-18T14:49:09Z",
+    "census_sha256": "c150a0df8bea51dfb37d35561cbc47a00cab4095cfd0e0f2cdc4376706121950",
     "subset_of_reality": "by construction -- the operator set is the live registry; no step can introduce a name TD does not have"
   },
   "semantics": {
@@ -411,6 +411,10 @@
       {
         "name": "Noise_CHOP",
         "td_create": "noiseCHOP"
+      },
+      {
+        "name": "Nuitrack_CHOP",
+        "td_create": "nuitrackCHOP"
       },
       {
         "name": "Null_CHOP",
@@ -939,10 +943,6 @@
         "td_create": "ndioutTOP"
       },
       {
-        "name": "NVIDIA_Background_TOP",
-        "td_create": "nvidiabackgroundTOP"
-      },
-      {
         "name": "NVIDIA_Flex_TOP",
         "td_create": "nvidiaflexTOP"
       },
@@ -975,8 +975,16 @@
         "td_create": "notchTOP"
       },
       {
+        "name": "Nuitrack_TOP",
+        "td_create": "nuitrackTOP"
+      },
+      {
         "name": "Null_TOP",
         "td_create": "nullTOP"
+      },
+      {
+        "name": "Nvidia_Background_TOP",
+        "td_create": "nvidiabackgroundTOP"
       },
       {
         "name": "Nvidia_Denoise_TOP",
@@ -2117,12 +2125,12 @@
         "td_create": "listCOMP"
       },
       {
-        "name": "NVIDIA_Flex_Solver_COMP",
-        "td_create": "nvidiaflexsolverCOMP"
-      },
-      {
         "name": "Null_COMP",
         "td_create": "nullCOMP"
+      },
+      {
+        "name": "Nvidia_Flex_Solver_COMP",
+        "td_create": "nvidiaflexsolverCOMP"
       },
       {
         "name": "Nvidia_Flow_Emitter_COMP",
@@ -2297,6 +2305,10 @@
         "td_create": "circlePOP"
       },
       {
+        "name": "Color_Mix_POP",
+        "td_create": "colormixPOP"
+      },
+      {
         "name": "Connectivity_POP",
         "td_create": "connectivityPOP"
       },
@@ -2323,6 +2335,10 @@
       {
         "name": "DMX_Out_POP",
         "td_create": "dmxoutPOP"
+      },
+      {
+        "name": "Delaunay_POP",
+        "td_create": "delaunayPOP"
       },
       {
         "name": "Delete_POP",
@@ -2599,6 +2615,10 @@
       {
         "name": "Texture_Map_POP",
         "td_create": "texturemapPOP"
+      },
+      {
+        "name": "Time_Filter_POP",
+        "td_create": "timefilterPOP"
       },
       {
         "name": "Topology_POP",

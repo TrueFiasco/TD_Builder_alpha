@@ -170,6 +170,10 @@ def _fake_install(root: Path) -> Path:
     return root
 
 
+# '2025.33550': the build the tracked census (and so the corrections) are for.
+_CENSUS_TAIL = json.loads(REAL_CENSUS.read_text(encoding="utf-8"))["td_build"].split(".", 1)[1]
+
+
 def _census_of(tmp_path, root: Path) -> Path:
     real = json.loads(REAL_CENSUS.read_text(encoding="utf-8"))
     cp, _ = _write(tmp_path, dict(real, td_install_root=str(root),
@@ -181,11 +185,11 @@ def test_another_installed_version_refuses(tmp_path, monkeypatch):
     """TouchDesigner updates in place: the census names the folder, not what is
     in it now. Mixing two versions' texts would be silent."""
     cp = _census_of(tmp_path, _fake_install(tmp_path / "TD"))
-    monkeypatch.setattr(corrections, "installed_build", lambda root: "0.99.2025.33070")
+    monkeypatch.setattr(corrections, "installed_build", lambda root: "0.99." + _CENSUS_TAIL)
     assert build_kb.preflight_corrections(cp) == []
     monkeypatch.setattr(corrections, "installed_build", lambda root: "0.99.2025.40000")
     problems = build_kb.preflight_corrections(cp)
-    assert len(problems) == 1 and "2025.40000" in problems[0] and "2025.33070" in problems[0]
+    assert len(problems) == 1 and "2025.40000" in problems[0] and _CENSUS_TAIL in problems[0]
     monkeypatch.setattr(corrections, "installed_build", lambda root: None)
     assert "cannot tell which version" in build_kb.preflight_corrections(cp)[0]
 
@@ -193,7 +197,7 @@ def test_another_installed_version_refuses(tmp_path, monkeypatch):
 def test_every_file_read_from_touchdesigner_is_checked_first(tmp_path, monkeypatch):
     import opsnippets
     import td_stubs
-    monkeypatch.setattr(corrections, "installed_build", lambda root: "0.99.2025.33070")
+    monkeypatch.setattr(corrections, "installed_build", lambda root: "0.99." + _CENSUS_TAIL)
     root = _fake_install(tmp_path / "TD")
     cp = _census_of(tmp_path, root)
     gone = [td_stubs.input_paths(root)[0], opsnippets.snippet_tox("glslPOP", root),
@@ -227,6 +231,32 @@ def test_main_refuses_before_deleting_anything(tmp_path, monkeypatch):
         build_kb.main()
     assert ei.value.code not in (0, None)
     assert sentinel.read_text(encoding="utf-8") == "previous build"
+
+
+def test_main_refuses_a_menu_list_that_is_not_touchdesigners(tmp_path, monkeypatch, capsys):
+    """Ticket 52: a listed menu that differs from the measurement fails the KB
+    build. corrections.apply() raises inside Identity; main stops there, before
+    any stage writes under --out."""
+    out = tmp_path / "out"
+    # The tracked census, not common.GT_CENSUS (a path in the main tree, absent on
+    # CI), and no installed TouchDesigner: both preflights are stubbed.
+    monkeypatch.setattr(C, "GT_CENSUS", REAL_CENSUS)
+    monkeypatch.setattr(build_kb, "preflight", lambda *a: [])
+    monkeypatch.setattr(build_kb, "preflight_corrections", lambda *a: [])
+
+    def _menu_differs(*a, **k):
+        raise corrections.CorrectionError(
+            "1 menu lists differ from what TouchDesigner 2025.33550 offers: "
+            "Count CHOP.output lists other words or labels than TouchDesigner offers")
+    monkeypatch.setattr(C, "Identity", _menu_differs)
+    monkeypatch.setattr(C, "build_vector_db", lambda *a, **k: pytest.fail("stage ran"))
+    monkeypatch.setattr(sys, "argv", ["build_kb.py", "--out", str(out)])
+    with pytest.raises(SystemExit) as ei:
+        build_kb.main()
+    assert ei.value.code == 2
+    said = capsys.readouterr().out
+    assert "[corrections] REFUSED" in said and "Count CHOP.output" in said
+    assert not any(p.is_file() for p in out.rglob("*")), "nothing written under --out"
 
 
 def test_main_checks_the_file_identity_reads(tmp_path, monkeypatch):

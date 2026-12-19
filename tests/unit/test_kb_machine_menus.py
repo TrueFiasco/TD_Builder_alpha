@@ -33,7 +33,10 @@ import corrections as K  # noqa: E402
 import gen_corrections as G  # noqa: E402
 import machine_menus as M  # noqa: E402
 
-BUILD = "099.2025.33070"
+BUILD = "099.2025.33070"          # the hand-made data
+# The tracked corrections are for the build the census names.
+TRACKED = json.loads((REPO / "eval" / "ground_truth" / "td_census.json")
+                     .read_text(encoding="utf-8"))["td_build"]
 
 
 # --- the value shapes -------------------------------------------------------------
@@ -222,7 +225,7 @@ def test_the_guard_finds_a_machine_value(tmp_path):
 
 
 def test_the_tracked_corrections_mark_the_six_machine_menus():
-    data, _ = K.load(BUILD)
+    data, _ = K.load(TRACKED)
     marked = sorted(
         (name, r["code"])
         for section in ("operators", "new_operators")

@@ -21,6 +21,13 @@ Three phases (run all, or one at a time — intermediates persist in --workdir):
             KB/palette_components.json. Live-failing items land in a "skipped"
             section with reasons, not in "components".
 
+Which TouchDesigner: the one the census names (eval/ground_truth/td_census.json,
+td_install_root), the build the rest of the KB follows: its Samples/Palette and
+its own bin/toeexpand.exe, as kb_build/opsnippets.py reads the OPSnippets. A
+running TouchDesigner of another build is refused, so the live phase never
+verifies one build's palette against another's (2025.33550 changed the palette's
+quadReproject). Every entry is stamped with that build.
+
 Usage (py -3.11, repo root):
     python kb_build/harvest_palette_components.py --phase all
     python kb_build/harvest_palette_components.py --phase live --batch-size 12
@@ -44,9 +51,10 @@ import bootstrap  # noqa: E402
 
 bootstrap.setup()
 
-from paths import resolve_td_tool, KB_PALETTE_COMPONENTS  # noqa: E402
+from paths import KB_PALETTE_COMPONENTS  # noqa: E402
 
 TD_API_URL = "http://127.0.0.1:9981"
+CENSUS = REPO / "eval" / "ground_truth" / "td_census.json"
 TOKEN_FILE = Path.home() / ".td_builder" / "api_token"
 CATALOG = REPO / "Agents" / "expertise" / "palette_semantic_catalog.yaml"
 SEED_FIELDS = ("purpose", "use_cases", "has_ui", "wiki_url")
@@ -71,27 +79,54 @@ def _load_manifest_fn():
     return mod._component_manifest
 
 
-def _samples_palette_dir() -> Path:
-    """The RUNNING TD's palette dir (what the emitted app.samplesFolder expression
-    will actually resolve to). Asks the live server first — machines routinely have
-    several installs and resolve_td_tool's glob can pick a different one (an
-    unversioned 'TouchDesigner\\' dir sorts AFTER versioned ones). Falls back to
-    toeexpand's install folder when TD isn't running."""
+def _census() -> dict:
+    return json.loads(CENSUS.read_text(encoding="utf-8"))
+
+
+def census_install() -> tuple[Path, str]:
+    """(install folder, build) of the TouchDesigner the census names. Machines
+    routinely have several installs, and resolve_td_tool picks the folder without
+    a version number by design (owner ruling): that can be another build than the
+    one the KB follows, so the harvest does not go through it."""
+    c = _census()
+    root = c.get("td_install_root")
+    if not root:
+        raise SystemExit(f"the census names no td_install_root: {CENSUS}; recapture it "
+                         f"with scripts/capture_td_census.py")
+    return Path(root), str(c["td_build"])
+
+
+def check_running_build(timeout: float = 15.0) -> None:
+    """Refuse when a running TouchDesigner is another build than the census's.
+    Not running is fine for the offline phase."""
+    _, build = census_install()
     try:
-        r = _td_exec("print(app.samplesFolder)", timeout=15.0)
-        if r.get("success"):
-            pal = Path(r["data"]["stdout"].strip()) / "Palette"
-            if pal.exists():
-                return pal
-    except Exception as e:  # noqa: BLE001
-        print(f"[warn] live samplesFolder unavailable ({e}); falling back to toeexpand")
-    exe = resolve_td_tool("toeexpand")
-    if exe is None:
-        raise SystemExit("toeexpand not found — install TouchDesigner or set TD_BIN_DIR")
-    pal = exe.parent.parent / "Samples" / "Palette"
+        r = _td_exec("print(app.version + '.' + app.build)", timeout=timeout)
+    except Exception:  # noqa: BLE001 -- not running: nothing to compare
+        return
+    running = (r.get("data") or {}).get("stdout", "").strip() if r.get("success") else ""
+    if running and running != build:
+        raise SystemExit(f"TouchDesigner {running} is running, but the census (and the KB) "
+                         f"follow {build}: start that build to harvest its palette")
+
+
+def _samples_palette_dir() -> Path:
+    """The palette of the TouchDesigner the census names."""
+    root, _ = census_install()
+    check_running_build()
+    pal = root / "Samples" / "Palette"
     if not pal.exists():
-        raise SystemExit(f"palette dir not found next to toeexpand: {pal}")
+        raise SystemExit(f"palette dir not found in the census's TouchDesigner: {pal}")
     return pal
+
+
+def _toeexpand() -> Path:
+    """toeexpand of the census's TouchDesigner (as kb_build/opsnippets.py uses)."""
+    root, _ = census_install()
+    exe = root / "bin" / "toeexpand.exe"
+    if not exe.is_file():
+        raise SystemExit(f"toeexpand not found in the census's TouchDesigner: {exe}")
+    return exe
 
 
 def _catalog_seeds() -> dict:
@@ -126,7 +161,7 @@ def phase_offline(workdir: Path) -> None:
     from parsers.lossless_parser import parse_toe_lossless
 
     pal = _samples_palette_dir()
-    exe = resolve_td_tool("toeexpand")
+    exe = _toeexpand()
     seeds = _catalog_seeds()
 
     items, errors, dupes = {}, {}, []
@@ -262,6 +297,7 @@ def _live_batch(batch: dict, settle_s: float, timeout: float = 60.0) -> dict:
 
 
 def phase_live(workdir: Path, batch_size: int) -> None:
+    check_running_build()
     off = json.loads((workdir / "offline.json").read_text(encoding="utf-8"))
     pal = Path(off["palette_dir"])
     items = off["items"]
@@ -385,8 +421,8 @@ def phase_assemble(workdir: Path) -> None:
             entry["live_optype"] = optype
         if got.get("custom_pages"):
             entry["custom_pages"] = got["custom_pages"]
-        entry["harvest"] = {"method": "offline_manifest+live", "td_build": "2025.32820",
-                            "date": today}
+        entry["harvest"] = {"method": "offline_manifest+live",
+                            "td_build": census_install()[1].split(".", 1)[-1], "date": today}
         components[key] = entry
 
     spec = json.loads(KB_PALETTE_COMPONENTS.read_text(encoding="utf-8"))

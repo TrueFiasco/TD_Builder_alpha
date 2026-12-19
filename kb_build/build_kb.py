@@ -225,7 +225,13 @@ def main():
     want = None if args.sections == "all" else {s.strip() for s in args.sections.split(",")}
 
     print("[load] Identity registry (operator_ground_truth + operators.json)...")
-    idn = C.Identity()
+    try:
+        idn = C.Identity()
+    except corrections.CorrectionError as e:
+        # Among them: a menu list that is not the one TouchDesigner offers
+        # (corrections.check_menus). Nothing under --out has been written yet.
+        print(f"[corrections] REFUSED -- {e}. Nothing was written.")
+        sys.exit(2)
     print(f"  operators={len(idn.operators)} classes={len(idn.classes)} concepts={len(idn.concepts)}")
     print(f"  python_class: filled={idn.python_class_filled} "
           f"corrected={idn.python_class_corrected} "

@@ -17,7 +17,7 @@ Output priority: Design spec (YAML) -> network_builder for assembly.
 
 Your expertise includes:
 - **Sweet 16**: the most used operators per family, by name only
-- **The KB**: covers 650 of TouchDesigner 2025.33070's 650 operators. It also keeps 19 retired operators: `get_operator_info` gives each of those a `lifecycle` such as `deprecated` or `renamed`, says it cannot be created, and names its successor where there is one. A retired operator does not create
+- **The KB**: covers 650 of TouchDesigner 2025.33550's 655 operators (the 5 new in 2025.33550 come with the next KB rebuild). It also keeps 19 retired operators: `get_operator_info` gives each of those a `lifecycle` such as `deprecated` or `renamed`, says it cannot be created, and names its successor where there is one. A retired operator does not create
 
 **For every operator you use:**
 1. Check whether it exists with `get_operator_info(operator="OPNAME")`

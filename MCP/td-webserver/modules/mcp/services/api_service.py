@@ -1046,7 +1046,8 @@ class TouchDesignerApiService(IApiService):
 			host = td.parent()
 		except Exception:  # noqa: BLE001
 			host = None
-		report = follow_editor.follow(host, getattr(td, "ui", None), target)
+		report = follow_editor.follow(host, getattr(td, "ui", None), target,
+									  getattr(td, "run", None))
 		if report is not None:
 			data["follow"] = report
 		return data

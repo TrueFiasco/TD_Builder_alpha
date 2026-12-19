@@ -205,8 +205,26 @@ def _ms(node, attr) -> float:
     return value if value > 0 else 0.0
 
 
+def _flag(node, attr) -> bool:
+    try:
+        return getattr(node, attr, False) is True
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _share(ms: float, budget: Optional[float]) -> Optional[float]:
     return round(ms / budget * 100.0, 3) if budget else None
+
+
+def _serving_component_path() -> Optional[str]:
+    """The webserver component serving this request (``td.parent()``), or None."""
+    try:
+        path = getattr(td.parent(), 'path', None)
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(path, str) or not path.startswith('/') or path == '/':
+        return None
+    return path.rstrip('/')
 
 
 def _is_interface(path: str) -> bool:
@@ -553,8 +571,8 @@ class CaptureService:
         answer counts what was left out. The totals for the frame count only the
         operators that cooked this frame or the one before: an operator that stopped
         cooking keeps its last numbers, which are not a cost now. ``branches`` gives
-        each component directly under ``path`` its whole cost (own plus children), to
-        read a large project one branch at a time.
+        each component directly under ``path`` the sum of what cooked recently inside
+        it (itself included), to read a large project one branch at a time.
 
         Read-only: nothing is cooked (reading the cook times does not cook, measured
         on 2025.33550), no undo step, the edit counter does not move. The scan stops
@@ -612,11 +630,19 @@ class CaptureService:
                 candidates = [scope] + list(scope.findChildren())
         except Exception as e:  # noqa: BLE001
             return {'success': False, 'error': f"Could not list the operators under {scope_path}: {e}"}
+        # The webserver component serving this request is left out: its callbacks
+        # DAT cooks while it serves a request (this one included), measured on
+        # 2025.33550 at 115 ms "this frame", which is not the project's cost.
+        bridge = _serving_component_path()
+        bridge_left_out = 0
         for node in candidates:
             if time.monotonic() >= deadline:
                 complete = False
                 break
             node_path = str(getattr(node, 'path', ''))
+            if bridge and (node_path == bridge or node_path.startswith(bridge + "/")):
+                bridge_left_out += 1
+                continue
             node_family = str(getattr(node, 'family', '') or '')
             if fam and node_family != fam:
                 continue
@@ -630,7 +656,13 @@ class CaptureService:
                 continue
             if not cpu and not gpu:
                 continue
-            if age['cooked_recently']:
+            # TouchDesigner's own flags too: after a slow frame absTime.frame jumps
+            # (measured: an operator cooking every frame read "2 frames ago" right
+            # after the component was loaded), while cookedPreviousFrame stays true.
+            recent = bool(age['cooked_recently'] or _flag(node, 'cookedThisFrame')
+                          or _flag(node, 'cookedPreviousFrame'))
+            age['cooked_recently'] = recent
+            if recent:
                 recent_cpu += cpu
                 recent_gpu += gpu
             else:
@@ -655,6 +687,11 @@ class CaptureService:
             r['rank'] = i + 1
         page = rows[offset:offset + limit]
 
+        # The components directly under the scope, each with the sum of the own
+        # times of what was read inside it (itself included) that cooked recently.
+        # Not childrenCPUCookTime: measured on 2025.33550 it keeps an old total
+        # (its childrenCPUCookAbsFrame was 542 frames old while the children cooked
+        # every frame).
         branches = []
         try:
             for child in scope.findChildren(maxDepth=1):
@@ -663,11 +700,17 @@ class CaptureService:
                 child_path = str(getattr(child, 'path', ''))
                 if scope_path == "/" and _is_interface(child_path):
                     continue
-                b_cpu = _ms(child, 'cpuCookTime') + _ms(child, 'childrenCPUCookTime')
-                b_gpu = _ms(child, 'gpuCookTime') + _ms(child, 'childrenGPUCookTime')
+                if bridge and child_path == bridge:
+                    continue
+                inside = [r for r in rows
+                          if r['path'] == child_path or r['path'].startswith(child_path + "/")]
+                b_cpu = sum(r['cpu_ms'] for r in inside if r['cooked_recently'])
+                b_gpu = sum(r['gpu_ms'] for r in inside if r['cooked_recently'])
                 branches.append({'path': child_path, 'cpu_ms': round(b_cpu, 4),
                                  'gpu_ms': round(b_gpu, 4), 'cpu_share': _share(b_cpu, budget),
-                                 'gpu_share': _share(b_gpu, budget)})
+                                 'gpu_share': _share(b_gpu, budget),
+                                 'operators': len(inside),
+                                 'stale': sum(1 for r in inside if not r['cooked_recently'])})
         except Exception:  # noqa: BLE001 - the branch table is extra; never fail for it
             pass
         branches.sort(key=lambda b: (-(b['cpu_ms'] + b['gpu_ms']), b['path']))
@@ -695,6 +738,8 @@ class CaptureService:
             'branches_left_out': max(len(branches) - 10, 0),
             'complete': complete,
             'interface_left_out': interface_left_out,
+            'bridge_left_out': bridge_left_out,
+            'bridge': bridge if bridge_left_out else None,
         }
         if offset + len(page) < len(rows):
             data['next_offset'] = offset + len(page)

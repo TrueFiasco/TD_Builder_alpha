@@ -831,6 +831,10 @@ def _render_cook_performance(d: dict) -> str:
     lines.append("; ".join(counts) + ".")
     if d.get("interface_left_out"):
         lines.append("TouchDesigner's own interface (/ui, /sys) is left out.")
+    if d.get("bridge_left_out"):
+        lines.append(f"The webserver component {d.get('bridge')} is left out "
+                     f"({d['bridge_left_out']} operators): it cooks while it serves a request, "
+                     "this one included.")
     if d.get("complete") is False:
         lines.append("⚠️ The scan stopped at its time limit: the list is not complete. "
                      "Read one branch at a time (path).")
@@ -854,7 +858,8 @@ def _render_cook_performance(d: dict) -> str:
             f"offset={d.get('next_offset', d.get('offset', 0) + d.get('returned', 0))}.")
     branches = d.get("branches") or []
     if branches:
-        lines += ["", f"Components directly under {d.get('path')}, whole cost (own + children):",
+        lines += ["", f"Components directly under {d.get('path')}: what cooked recently inside each "
+                      "(itself included):",
                   "| Component | CPU ms | GPU ms | CPU % frame | GPU % frame |",
                   "|-----------|--------|--------|-------------|-------------|"]
         for b in branches:
@@ -2502,7 +2507,7 @@ TD_LIVE_TOOLS: List[Tool] = [
             "the frame and how many frames ago it last cooked (an operator that stopped "
             "cooking keeps old numbers). Capped and paged (limit, offset) with the totals "
             "and the count left out; the components directly under path are listed with "
-            "their whole cost, to read a large project one branch at a time. Read-only: "
+            "what cooked inside each, to read a large project one branch at a time. Read-only: "
             "nothing cooks."
         ),
         inputSchema={

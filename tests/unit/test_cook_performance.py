@@ -149,6 +149,17 @@ def test_capped_with_totals_and_the_count_left_out(perf):
     assert d["recent_cpu_share"] == pytest.approx(d["recent_cpu_ms"] / (1000 / 60) * 100)
 
 
+def test_touchdesigners_own_flag_counts_as_recent_after_a_slow_frame(perf):
+    tree = _tree()
+    blur = next(o for o in tree.findChildren() if o.path == "/project1/blur1")
+    blur.cookAbsFrame = NOW - 2          # absTime.frame jumped after a slow frame
+    blur.cookedPreviousFrame = True
+    d = _ok(perf(tree=tree, path="/project1"))
+    row = next(r for r in d["rows"] if r["path"] == "/project1/blur1")
+    assert row["cooked_recently"] is True and row["frames_since_cook"] == 2
+    assert d["recent_gpu_ms"] == pytest.approx(8.0 + 0.5 + 0.25)
+
+
 def test_pages(perf):
     d = _ok(perf(path="/project1", limit=2, offset=2))
     assert [r["rank"] for r in d["rows"]] == [3, 4]
@@ -168,17 +179,38 @@ def test_family_filter(perf):
     assert d["filter"] == {"family": "CHOP"}
 
 
-def test_branches_give_each_component_under_the_path_its_whole_cost(perf):
+def test_branches_sum_what_cooked_recently_inside_each_component(perf):
     d = _ok(perf(path="/project1"))
     b = {x["path"]: x for x in d["branches"]}
     assert b["/project1/fx"]["cpu_ms"] == pytest.approx(0.01 + 1.5)
     assert b["/project1/fx"]["gpu_ms"] == pytest.approx(0.25)
+    assert b["/project1/fx"]["operators"] == 2 and b["/project1/fx"]["stale"] == 0
+
+
+def test_branches_do_not_trust_touchdesigners_children_totals(perf):
+    tree = _tree()
+    fx = next(o for o in tree.findChildren() if o.path == "/project1/fx")
+    fx.childrenCPUCookTime = 99.0  # measured: it can keep an old total
+    d = _ok(perf(tree=tree, path="/project1"))
+    assert {x["path"]: x for x in d["branches"]}["/project1/fx"]["cpu_ms"] == pytest.approx(1.51)
 
 
 def test_the_root_leaves_out_touchdesigners_interface(perf):
     d = _ok(perf(path="/"))
     assert all(not r["path"].startswith(("/ui", "/sys")) for r in d["rows"])
     assert d["interface_left_out"] is True
+
+
+def test_the_serving_webserver_component_is_left_out(perf, monkeypatch):
+    tree = _tree()
+    proj = next(o for o in tree.children if o.path == "/project1")
+    ws = _Op("/project1/mcp_webserver_base", "baseCOMP", parent=proj)
+    _Op("/project1/mcp_webserver_base/mcp_webserver_script", "textDAT", cpu=115.0, parent=ws)
+    monkeypatch.setattr(cap.td, "parent", lambda *a: ws, raising=False)
+    d = _ok(perf(tree=tree, path="/project1"))
+    assert all("mcp_webserver_base" not in r["path"] for r in d["rows"])
+    assert all("mcp_webserver_base" not in b["path"] for b in d["branches"])
+    assert d["bridge_left_out"] == 2 and d["bridge"] == "/project1/mcp_webserver_base"
 
 
 def test_read_only_no_undo_no_cook_no_edit_count(perf):

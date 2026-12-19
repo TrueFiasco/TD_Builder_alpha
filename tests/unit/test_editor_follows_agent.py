@@ -78,9 +78,23 @@ class _Pane:
         self.owner, self.x, self.y, self.zoom = owner, x, y, zoom
         self.homed = []
 
-    def home(self, zoom=True, op=None):
-        self.homed.append((zoom, getattr(op, "path", None)))
-        self.x, self.y = float(getattr(op, "nodeX", 0)), float(getattr(op, "nodeY", 0))
+    def home(self, zoom=True, op=None):  # measured: halves the zoom; must not be used
+        raise AssertionError("home() changes the zoom")
+
+    def __setattr__(self, name, value):
+        if name in ("x", "y") and hasattr(self, "homed") and value is not None:
+            self.homed.append((name, value))
+        object.__setattr__(self, name, value)
+
+    @property
+    def moved_to(self):
+        xs = [v for k, v in self.homed if k == "x"]
+        ys = [v for k, v in self.homed if k == "y"]
+        return (xs[-1], ys[-1]) if xs else None
+
+    @property
+    def moves(self):
+        return sum(1 for k, _ in self.homed if k == "x")
 
 
 class _Panes(list):
@@ -112,6 +126,7 @@ class _Node:
     def __init__(self, path, parent=None, node_id=1, x=0, y=0, dock=None):
         self.path, self.name = path, path.rsplit("/", 1)[-1]
         self._parent, self.id, self.nodeX, self.nodeY = parent, node_id, x, y
+        self.nodeWidth, self.nodeHeight = 130, 90
         self.dock = dock
         self.color = (0.55, 0.55, 0.55)
         self.selected = self.current = False
@@ -178,11 +193,17 @@ def test_on_moves_the_open_editor_to_the_node_and_keeps_the_zoom():
     node = _Node("/project1/noise1", proj, x=300, y=-150)
     pane = _Pane("pane1", owner=other, zoom=0.22)
     ui = _UI([pane], current=pane)
-    report = follow.follow(_host("on"), ui, node)
+    runs = []
+    report = follow.follow(_host("on"), ui, node, lambda script, delayFrames=0: runs.append(
+        (script, delayFrames)))
     assert report == {"moved": True, "node": "/project1/noise1", "pane": "pane1",
-                      "network": "/project1"}
-    assert pane.owner is proj and pane.homed == [(False, "/project1/noise1")]
-    assert pane.zoom == 0.22
+                      "network": "/project1", "centred_next_frame": True}
+    # Measured: entering a network, TouchDesigner puts back that network's stored view
+    # on the next frame, so the centre is set again then.
+    assert len(runs) == 1 and runs[0][1] == 1
+    assert "ui.panes['pane1']" in runs[0][0] and "365.0, -105.0" in runs[0][0]
+    assert pane.owner is proj and pane.moved_to == (365.0, -105.0)  # the tile's centre
+    assert pane.zoom == 0.22 and pane.moves == 1
     assert (node.color, node.selected, node.current) == ((0.55, 0.55, 0.55), False, False)
     assert ui.undo.events == []  # outside any undo block; no block of its own
 
@@ -193,7 +214,7 @@ def test_on_uses_the_current_pane_when_it_is_a_network_editor():
     first, second = _Pane("pane1", owner=proj), _Pane("pane2", owner=proj)
     ui = _UI([first, second], current=second)
     assert follow.follow(_host("on"), ui, node)["pane"] == "pane2"
-    assert first.homed == []
+    assert first.moves == 0
 
 
 def test_on_falls_back_to_the_first_network_editor():
@@ -202,7 +223,7 @@ def test_on_falls_back_to_the_first_network_editor():
     viewer, editor = _Pane("pane1", kind="TOPVIEWER"), _Pane("pane2", owner=proj)
     ui = _UI([viewer, editor], current=viewer)
     assert follow.follow(_host("on"), ui, node)["pane"] == "pane2"
-    assert viewer.homed == [] and viewer.owner is None
+    assert viewer.moves == 0 and viewer.owner is None
 
 
 def test_on_never_opens_a_pane():
@@ -221,12 +242,14 @@ def test_on_with_nothing_to_show():
 def test_a_failure_is_reported_never_raised():
     proj = _Node("/project1")
     node = _Node("/project1/noise1", proj)
-    pane = _Pane("pane1", owner=proj)
 
-    def broken(**kw):
-        raise RuntimeError("pane gone")
+    class _Broken(_Pane):
+        def __setattr__(self, name, value):
+            if name == "x" and hasattr(self, "homed"):
+                raise RuntimeError("pane gone")
+            object.__setattr__(self, name, value)
 
-    pane.home = broken
+    pane = _Broken("pane1", owner=proj)
     report = follow.follow(_host("on"), _UI([pane], current=pane), node)
     assert report["moved"] is False and report["why"] == "error" and "pane gone" in report["error"]
 
@@ -326,7 +349,7 @@ def test_service_on_after_create(world):
     svc, ui = world("on", ui=_UI([pane], current=pane))
     r = svc.create_node("/project1", "noiseTOP", "noise2", node_x=300, node_y=0)
     assert r["data"]["follow"]["node"] == "/project1/noise2"
-    assert pane.homed == [(False, "/project1/noise2")] and pane.owner is _OPS["/project1"]
+    assert pane.moves == 1 and pane.owner is _OPS["/project1"]
 
 
 def test_service_on_after_a_script_moves_once_to_the_last_new_node(world):
@@ -338,7 +361,7 @@ def test_service_on_after_a_script_moves_once_to_the_last_new_node(world):
               "    _ = place(n, i * 150, 0)\n")
     r = svc.exec_python_script(script)
     assert r["success"] is True, r.get("error")
-    assert pane.homed == [(False, "/project1/n4")]
+    assert pane.moves == 1 and r["data"]["follow"]["node"] == "/project1/n4"
     assert r["data"]["follow"]["moved"] is True
 
 
@@ -347,14 +370,14 @@ def test_service_on_after_a_script_that_only_moves_a_node_follows_place(world):
     svc, ui = world("on", ui=_UI([pane], current=pane))
     r = svc.exec_python_script("_ = place(op('/project1/noise1'), 450, 0)")
     assert r["success"] is True, r.get("error")
-    assert pane.homed == [(False, "/project1/noise1")]
+    assert r["data"]["follow"]["node"] == "/project1/noise1" and pane.moves == 1
 
 
 def test_service_on_after_a_read_only_script_does_not_move(world):
     pane = _Pane("pane1")
     svc, ui = world("on", ui=_UI([pane], current=pane))
     r = svc.exec_python_script("x = len(op('/project1').children)")
-    assert pane.homed == []
+    assert pane.moves == 0
     assert r["data"]["follow"] == {"moved": False, "why": "nothing_to_show"}
 
 
@@ -459,3 +482,14 @@ def test_the_built_component_has_the_toggle_off():
     # the value slot: "2 <number> ..." with 0 = off
     assert ' 2 0 "" "" params 3' in lines[0]
     assert "Followagent" not in build._ROOT_PARM  # no value written: the default, off
+
+
+def test_same_network_needs_no_second_setting():
+    proj = _Node("/project1")
+    node = _Node("/project1/noise1", proj, x=0, y=0)
+    pane = _Pane("pane1", owner=proj)
+    runs = []
+    report = follow.follow(_host("on"), _UI([pane], current=pane), node,
+                           lambda *a, **k: runs.append(a))
+    assert report["moved"] is True and "centred_next_frame" not in report and runs == []
+    assert pane.moved_to == (65.0, 45.0)

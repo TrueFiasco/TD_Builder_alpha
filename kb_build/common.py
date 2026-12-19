@@ -1,8 +1,10 @@
 """
 TD Builder v0.2 KB rebuild — shared scaffold (Phase 1, anatomy rebuild).
 
-Reads ONLY from the LOCAL build corpus at ``New KB build/Resources`` and stages
-all outputs under ``New KB build/Output/KB`` (never committed as a KB).
+Reads from the LOCAL build corpus at ``New KB build/Resources`` -- except the
+expertise text, which comes from the tracked ``Agents/expertise`` files (see
+EXPERTISE below) -- and stages all outputs under ``New KB build/Output/KB``
+(never committed as a KB).
 
 The chunk contract is driven by the Phase-0 eval harness (eval/predicates.py):
 every chunk's ``meta`` must carry the identity/type fields the relevance and
@@ -29,7 +31,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 # ---------------------------------------------------------------------------
-# Paths — the pipeline reads only from Resources, writes only to Output/KB.
+# Paths — the pipeline reads from Resources (expertise: the tracked files),
+# writes only to Output/KB.
 # ---------------------------------------------------------------------------
 # MAIN deliberately anchors to the MAIN tree: KB-build Resources/Output live
 # there even when this code runs from a worktree. Do NOT adopt paths.REPO_ROOT
@@ -48,7 +51,31 @@ SHIPPED_KB = MAIN / "KB"
 REGROUNDED = MAIN / "New KB build" / "Output" / "build_gate" / "operators.regrounded.json"
 
 HAIKU = RES / "haiku_output"
-EXPERT = RES / "expertise"
+# Expertise text is NOT read from the corpus: ``RES / "expertise"`` is an
+# untracked June-2026 copy that misses every later fix to the tracked files
+# (ticket 53). The build reads the TRACKED files of the checkout this code sits
+# in, and build_kb.preflight_expertise() refuses a file that is missing,
+# untracked or has uncommitted changes. Run the build from the main tree on
+# `main` (as for every other input) and this is the main tree's `main`.
+REPO = Path(__file__).resolve().parents[1]
+EXPERTISE = REPO / "Agents" / "expertise"
+# Every expertise file the build reads, by the module that reads it. The 8
+# files quarantined in December 2026 (quarantine/guidance_2026_12/expertise)
+# are not build inputs and are deliberately not read.
+EXPERTISE_INPUTS = {
+    "td_network_patterns.yaml": "ingest_recipes",     # PATTERN rows (workflows with a typical_chain)
+    "palette_semantic_catalog.yaml": "ingest_palette",  # palette component list + categories
+}
+
+
+def expertise_path(name: str) -> Path:
+    """The tracked expertise file the build reads. Only names listed in
+    EXPERTISE_INPUTS: a new input must be added there so the preflight checks it."""
+    if name not in EXPERTISE_INPUTS:
+        raise KeyError(f"{name} is not a listed KB-build expertise input (common.EXPERTISE_INPUTS)")
+    return EXPERTISE / name
+
+
 PAL_LOSSLESS = RES / "palette_lossless"
 SNIPPETS = RES / "snippets"
 GT = RES / "operator_ground_truth"

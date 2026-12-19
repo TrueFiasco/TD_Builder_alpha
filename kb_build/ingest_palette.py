@@ -22,7 +22,7 @@ import common as C
 
 
 def _load():
-    cat = yaml.safe_load((C.EXPERT / "palette_semantic_catalog.yaml").read_text(encoding="utf-8"))
+    cat = yaml.safe_load(C.expertise_path("palette_semantic_catalog.yaml").read_text(encoding="utf-8"))
     cat = {k: v for k, v in cat.items() if k != "_metadata" and isinstance(v, dict)}
     enriched = json.loads((C.PAL_LOSSLESS / "enriched_index.json").read_text(encoding="utf-8")).get("palettes", {})
     descs_by_cat = yaml.safe_load((C.HAIKU / "palette_descriptions.yaml").read_text(encoding="utf-8"))
@@ -103,7 +103,7 @@ def build(idn: C.Identity) -> list[dict]:
 
 # inputs this ingester pins in sources.lock.json
 INPUTS = [
-    C.EXPERT / "palette_semantic_catalog.yaml",
+    C.expertise_path("palette_semantic_catalog.yaml"),
     C.PAL_LOSSLESS / "enriched_index.json",
     C.HAIKU / "palette_descriptions.yaml",
 ]

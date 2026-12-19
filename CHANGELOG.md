@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Changed
+- **The KB build reads its expertise text from the tracked files** (ticket 53).
+  `td_network_patterns.yaml` and `palette_semantic_catalog.yaml` now come from
+  `Agents/expertise/` of the checkout the build runs from, not from the untracked June 2026
+  copy in `New KB build/Resources/expertise/`, so the next rebuild carries the later fixes
+  (the Analyze CHOP menu tokens and the Noise TOP settings of pull request 101 change two
+  `pattern` rows). The build refuses before writing anything when one of these files is
+  missing, untracked or has uncommitted changes; a test fails if a `kb_build` module reads the
+  corpus copy again. Nothing was rebuilt.
 - **The KB follows TouchDesigner 2025.33550** (owner-approved edits 7b and 15-19, 19 Dec
   2026: "approve all 6"). The census was recaptured on 2025.33550
   (655 creatable operators, was 650; the census now records the count change and its

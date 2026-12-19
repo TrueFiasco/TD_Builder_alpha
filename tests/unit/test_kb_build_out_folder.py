@@ -134,6 +134,7 @@ def test_build_kb_out_gets_graph_and_receipt_default_untouched(kb_dirs, monkeypa
 
     monkeypatch.setattr(build_kb, "preflight", lambda *a: [])
     monkeypatch.setattr(build_kb, "preflight_corrections", lambda *a: [])
+    monkeypatch.setattr(build_kb, "preflight_expertise", lambda *a: [])
     monkeypatch.setattr(C, "Identity", lambda: _FakeIdentity(kb_dirs.tmp))
     monkeypatch.setattr(C, "GT", kb_dirs.tmp / "no_gt")
     fake_ingest = types.SimpleNamespace(

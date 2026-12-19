@@ -4,8 +4,8 @@ Rebuilds the shipped KB as **condensed pointer chunks** that hydrate from a big
 KB (operators.json + Resources) via the existing MCP tools. Implements the
 approved plan (`plan-mode-task-redesign-serialized-kite.md`) §5/§6/§8/§9 Phase 1.
 
-The pipeline reads **only** from the local build corpus
-`New KB build/Resources/` and stages all output under
+The pipeline reads from the local build corpus `New KB build/Resources/`,
+except its expertise text (below), and stages all output under
 `New KB build/Output/KB/` — **never commit a built KB** (it ships as a
 sha256-pinned release asset).
 
@@ -53,6 +53,22 @@ when a menu list of a measured operator is not the one TouchDesigner offered
 written outside the repository: it holds machine values) and a new corrections file. Parameter
 descriptions and operator summaries are Derivative's: they are read from the installed
 TouchDesigner and never go into the tracked file.
+
+**Expertise text comes from the tracked files.** The two expertise files the build
+reads, `td_network_patterns.yaml` (`ingest_recipes`: the `pattern` rows) and
+`palette_semantic_catalog.yaml` (`ingest_palette`), are read from `Agents/expertise/`
+of the checkout `kb_build/` sits in (`common.EXPERTISE_INPUTS`), never from
+`New KB build/Resources/expertise/`: that folder is an untracked June 2026 copy that
+misses every later fix (ticket 53). It is left in place and no longer read. The files
+quarantined in December 2026 (`quarantine/guidance_2026_12/expertise/`) are not build
+inputs. The build refuses, before touching `--out`, when one of the two files is
+missing, is not tracked by git, or has uncommitted changes, so the KB holds committed
+text. Run the build from the main tree on `main`, as for every other input. A new
+expertise input must be added to `common.EXPERTISE_INPUTS` (the preflight checks
+that list); `tests/unit/test_kb_build_expertise_source.py` fails if a module reads
+the corpus copy again. Only `workflows` entries with a `typical_chain` become KB
+text: the shaders under `glsl_templates` reach agents through the expert prompts,
+not the KB.
 
 Not yet implemented: §6.8 curriculum `lesson_pattern` (needs `expand_toe_file`
 on the curriculum `.tox`; the howto metric is already met by §6.6 recipes).

@@ -161,9 +161,13 @@ RECIPES = [
 ]
 
 
-def _patterns_from_yaml() -> list[dict]:
+def _patterns_from_yaml(path=None) -> list[dict]:
+    """PATTERN rows from the tracked td_network_patterns.yaml (``path`` only to
+    compare another copy, as ticket 53's dry comparison does). Only ``workflows``
+    entries with a ``typical_chain`` become rows: the shader text under
+    ``glsl_templates`` and the other top-level sections are not KB text."""
     rows = []
-    data = yaml.safe_load((C.EXPERT / "td_network_patterns.yaml").read_text(encoding="utf-8")) or {}
+    data = yaml.safe_load((path or C.expertise_path("td_network_patterns.yaml")).read_text(encoding="utf-8")) or {}
     wf = data.get("workflows", data)
     for name, body in wf.items():
         if not isinstance(body, dict) or "typical_chain" not in body:
@@ -201,4 +205,4 @@ def build(idn: C.Identity) -> list[dict]:
 
 
 # td_glsl.yaml was pinned here but never read (dead pin polluting sources.lock)
-INPUTS = [C.EXPERT / "td_network_patterns.yaml"]
+INPUTS = [C.expertise_path("td_network_patterns.yaml")]

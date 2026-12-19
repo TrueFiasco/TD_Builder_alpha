@@ -1329,6 +1329,14 @@ async def create_td_node(arguments: dict) -> Sequence[TextContent]:
     position, error = _node_position(arguments)
     if error:
         return _fail(error)
+    parameters = arguments.get("parameters")
+    if parameters is not None and not isinstance(parameters, dict):
+        return _fail(
+            f"parameters must be an object of name: value, got {type(parameters).__name__}. "
+            "Nothing was created."
+        )
+    if parameters is not None:
+        position = {**position, "parameters": parameters}
     try:
         async with TDClient(read_timeout=60.0) as client:
             response = await client.post("/api/nodes", json={
@@ -1349,11 +1357,16 @@ async def create_td_node(arguments: dict) -> Sequence[TextContent]:
                 path = node.get("path", "unknown")
                 text = f"Created node: {name} ({op_type}) at {path}"
                 text += _create_name_note(arguments.get("node_name"), node)
-                text += _create_parameters_note(node.get("parameters"))
+                text += _create_parameters_note(node.get("parameters"), parameters, path)
                 text += _create_position_note(node, position)
                 text += _glsl_sidecar_note(node.get("glsl_sidecars"))
+                text += _glsl_status_note(node.get("glslStatus"))
                 text += _restore_point_note(node)
                 text += _undo_note(node)
+                report = node.get("parameters")
+                if isinstance(report, dict) and report.get("failed"):
+                    # Created, but not every parameter asked for was set.
+                    return _fail(text)
                 return [TextContent(type="text", text=text)]
             return _fail(f"Failed: {_why(data)}")
 
@@ -1385,20 +1398,38 @@ def _read_back_note(result: dict, asked, partial: bool = False) -> str:
     return "\n".join(lines)
 
 
-def _create_parameters_note(report) -> str:
-    """create node with parameters (sent by a direct caller of the route): name
-    each parameter not set, and values read back differently."""
+def _create_parameters_note(report, asked=None, path: str = "the node") -> str:
+    """create_td_node with ``parameters`` (ticket 09): the same read-back as
+    update_td_node_parameters. Names each parameter not set (the node stays), and
+    values read back differently. An older component that sends no report is said
+    to be older."""
     if not isinstance(report, dict):
+        if asked:
+            return (
+                "\n⚠️ The webserver component did not report on the parameters: it is "
+                "older than this client (MCP API before 1.6.0). They may or may not be "
+                f"set; read them with get_td_node_parameters on {path}."
+            )
         return ""
     out = ""
+    set_names = report.get("set") or []
     failed = report.get("failed") or []
     if failed:
-        out += "\n⚠️ Parameters NOT set: " + "; ".join(
-            f"{f.get('name')}: {f.get('reason')}" for f in failed if isinstance(f, dict))
-    differs = report.get("readBackDiffers") or {}
-    if differs:
-        out += "\n⚠️ Read back differently: " + ", ".join(
-            f"{k} = {v!r}" for k, v in differs.items())
+        out += (f"\n⚠️ The node was created, but {len(failed)} parameter"
+                f"{'s were' if len(failed) > 1 else ' was'} NOT set:")
+        for f in failed:
+            if isinstance(f, dict):
+                out += f"\n  - {f.get('name')}: {f.get('reason')}"
+        out += (f"\nThe node stays. Fix the names (get_td_node_parameters lists them) and "
+                f"set them with update_td_node_parameters on {path}; do not create it again.")
+    if set_names:
+        out += f"\n{len(set_names)} parameter{'s' if len(set_names) > 1 else ''} set"
+        if report.get("readBackDiffers"):
+            out += "." + _read_back_note(report, asked, partial=True)
+        elif "readBackChecked" in report:
+            out += ", read back as asked."
+        else:  # a component from 1.6.0 to 1.10.0 reads back without the count
+            out += "."
     return out
 
 
@@ -2106,7 +2137,10 @@ TD_LIVE_TOOLS: List[Tool] = [
             "write code into, the <name>_info DAT where compile errors land, and "
             "the pre-wired shader-source pars; use those, do not create your own. "
             "Pass nodeX/nodeY to place the node at creation (docked helpers move with "
-            "it); the reply states the position the node really has. A node_name that "
+            "it); the reply states the position the node really has. Pass parameters "
+            "to set starting values in the same call; they are read back like "
+            "update_td_node_parameters, and a name the node lacks is listed as not set "
+            "(the node stays). A node_name that "
             "already exists in the parent (any type) is refused: nothing is created and "
             "the reply names the node there, its type and path; use it or choose another "
             "name (a retry after a timeout is told the first attempt made it)."
@@ -2133,6 +2167,14 @@ TD_LIVE_TOOLS: List[Tool] = [
                 "nodeY": {
                     "type": "integer",
                     "description": "Optional network-editor Y position, set at creation"
+                },
+                "parameters": {
+                    "type": "object",
+                    "description": (
+                        "Optional starting parameters, name: value, set in the same call "
+                        "and the same undo step (the same values update_td_node_parameters "
+                        "takes, menu tokens included)"
+                    )
                 }
             },
             "required": ["parent_path", "node_type"]
@@ -2472,15 +2514,13 @@ TD_LIVE_HANDLERS = {
 # Other spellings taken for an argument, per tool: {tool: {other: real}}. Only where
 # a wrong spelling is really likely: the offline network design names a node "name".
 ARGUMENT_ALIASES = {
-    "create_td_node": {"name": "node_name"},
+    "create_td_node": {"name": "node_name", "properties": "parameters"},
 }
 
 # What to say for a wrong name that no near spelling explains.
 _ARGUMENT_HINTS = {
     "create_td_node": {
         "position": "use nodeX and nodeY",
-        "parameters": "create the node first, then set them with update_td_node_parameters",
-        "properties": "create the node first, then set them with update_td_node_parameters",
     },
     "update_td_node_parameters": {
         "parameters": "the argument is `properties` (a JSON object of name: value)",

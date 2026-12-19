@@ -1747,10 +1747,17 @@ class TouchDesignerApiService(IApiService):
 				)
 
 			param_report = None
+			glsl_receipt = None
 			if parameters is not None:
 				# Every name not set is reported with its reason, never only logged.
 				set_names, failed, differs = self._write_properties(new_node, parameters)
-				param_report = {"set": set_names, "failed": failed, "readBackDiffers": differs}
+				param_report = {"set": set_names, "failed": failed, "readBackDiffers": differs,
+								# Ticket 09 (MCP API 1.11.0): the same read-back count
+								# as update_td_node_parameters.
+								"readBackChecked": len(set_names)}
+				# The same GLSL compile receipt as update_td_node_parameters.
+				if set_names and isinstance(parameters, dict):
+					glsl_receipt = _run_glsl_receipt(new_node, parameters)
 
 			if coords:
 				place(
@@ -1779,6 +1786,8 @@ class TouchDesignerApiService(IApiService):
 		}
 		if param_report is not None:
 			result["parameters"] = param_report
+		if glsl_receipt is not None:
+			result["glslStatus"] = glsl_receipt
 		sidecars = _glsl_sidecar_summary(new_node)
 		if sidecars is not None:
 			result["glsl_sidecars"] = sidecars

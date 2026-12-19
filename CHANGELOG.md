@@ -38,6 +38,14 @@
   (it stamped 2025.32820 whatever it read).
 
 ### Added
+- **One page with every ticket** (`scripts/ticket_board.py`). It reads every ticket map
+  named in a local sources file (ticket folders on disk or on a branch, and the defect
+  triage board), checks each status against the pull requests it names on GitHub, and
+  writes one self-contained HTML page: totals per map and status, the decisions waiting
+  for the owner, what can start now, ticket files whose status line is out of date, and
+  maps that could be lost (untracked, unpushed or outside git). `--check` exits 1 when
+  the page is older than a ticket file or would read differently; `--offline` skips
+  GitHub and says so on the page.
 - **Each live edit is one undo step in TouchDesigner.** The webserver component wraps
   every edit it serves (create, update and delete through the node tools,
   `exec_node_method`, one whole `execute_python_script` call) in an undo block, so the

@@ -90,6 +90,81 @@ asked (see "Saving to the next numbered file"), adds a
 number to a `create_td_node` name that is taken instead of refusing, and lets the
 node tools delete or change the component itself; the client says so where it can
 tell (after a save, after a renamed create).
+A component older than 1.11.0 acts on a request of any size (the client still
+refuses to send one over the limit; see "Request size limit"), does not say what
+drives a bound or exported parameter and sends every parameter of a node (the
+client filters and pages them itself and says so), gives no age for a cook time,
+and sends no compile receipt after `create_td_node` with parameters on a GLSL op.
+
+## Request size limit
+
+Since MCP API 1.11.0 the component refuses a request whose body is over 8 MiB
+(8,388,608 bytes) with HTTP 413 and an answer naming the size and the limit,
+before the body is parsed, the token is checked or anything is routed: no script
+runs. The largest request the tools sent in 22,675 recorded live calls was a
+7,663-byte `execute_python_script`. `TD_BUILDER_LIVE_MAX_REQUEST_BYTES` in
+TouchDesigner's environment changes the limit (read on every request). The live
+client reads the same variable and does not send a larger body, so it also
+protects a component older than 1.11.0. The code is `modules/utils/request_limit.py`.
+
+What the Web Server DAT does before the component sees a request (measured on
+2025.33550): its own threads read the whole request, then the callback runs on
+TouchDesigner's main thread, one request at a time, in arrival order, several in
+one frame when they are waiting. The two parameters 2025.33550 added set how many
+requests it holds at once: Max Threads (`maxthreads`, default 16) plus Max Queued
+Requests (`maxqueued`, default 100). With 1 and 2, three of 30 requests sent at
+once were answered and the other 27 connections were closed with no HTTP answer;
+with 16 and 2, 18 were. Neither makes the handlers run side by side. The
+component leaves both at their defaults. The limit cannot stop the DAT reading a
+huge body; it stops TouchDesigner's main thread from parsing and acting on it.
+
+The connection is plain HTTP. On a network you do not control, switch on the
+local-only lock (`TD_BUILDER_LIVE_LOCAL_ONLY=1`) and reach TouchDesigner from
+another machine through an SSH tunnel or a VPN. The token does not change by
+itself; `MCP/COMM_LAYER.md` says how to change it by hand.
+
+## Starting parameters on create
+
+Since MCP API 1.11.0 `create_td_node` takes `parameters` (name: value, the values
+`update_td_node_parameters` takes; `properties` is another spelling). They are
+written in the same call and undo step and read back the same way: the answer
+counts them, names a value TouchDesigner holds differently, and on a GLSL op
+carries the compile receipt. A name the node lacks is listed as not set with the
+reason; the node stays, and the call is marked failed. The create step took and
+reported parameters before (1.6.0 on); what is new is the tool argument, the
+count and the receipt.
+
+## Reading parameters
+
+Since MCP API 1.11.0 `get_td_node_parameters` (route `GET /api/nodes/detail`):
+
+- `_expressions` gives what drives a parameter not set by hand: `expr` for an
+  expression, `bindExpr` for a bind, `exportOP` and `exportSource` for an export
+  (`{"type": "Channel", "name": ...}` for a CHOP export, `{"type": "Cell", "row",
+  "col"}` for a DAT export). Measured on 2025.33550.
+- `pattern` keeps matching names: TouchDesigner's own match (`node.pars()`),
+  case-sensitive, several patterns separated by spaces or commas.
+- `offset` and `limit` page the list. The answer adds `parameterCount`,
+  `returnedCount`, `offset`, `truncated` and, while more follow, `nextOffset`.
+- The client cuts an answer over its budget (`TD_ANSWER_MAX_BYTES`, 24 KB)
+  between whole parameters, never inside one, shortens a single value over 2,000
+  characters with a label, and says the offset of the next ones in a second text
+  block; the first block stays plain JSON.
+
+## Cook time age
+
+A cook time is only the cost now if the operator cooked recently. Measured on
+2025.33550: an operator nothing views or uses stops cooking and keeps its last
+`cookTime` (a Noise TOP showed its 50 ms first cook 624 frames later); one that
+never cooked has `cookAbsFrame` -1 and `cookTime` 0. Reading `cookTime` or
+`gpuMemory` does not make it cook; reading a TOP's `width`, `height`, `aspect` or
+`pixelFormat` does, when it needs a cook, and `get_top_info` reads them. Since MCP
+API 1.11.0 `get_top_info` takes the age first: `cook_abs_frame`,
+`frames_since_cook` (None when it never cooked), `cooked_recently` (this frame or
+the one before) as they were before the call, `cooked_by_this_call` (its own read
+made the TOP cook: `cook_time` is then that one cook) and `cook_rate`. The client
+says "last cooked N frames ago" and warns when the number is not the operator's
+cost in the running project.
 
 ## Undo
 

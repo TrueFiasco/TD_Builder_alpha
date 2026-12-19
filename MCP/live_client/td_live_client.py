@@ -9,8 +9,10 @@ Date: 2024-12-27
 """
 
 import os
+import re
 import sys
 import json
+import fnmatch
 import difflib
 import asyncio
 import importlib.util
@@ -1234,20 +1236,155 @@ async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
         return _fail(await _failure_message(e, read_timeout=20.0))
 
 
+# A parameter value longer than this is shortened in the answer (ticket 12).
+_PAR_VALUE_MAX_CHARS = 2000
+# Room kept for the note that follows the JSON of a cut answer.
+_PAR_NOTE_RESERVE = 1024
+
+
+def _whole_argument(arguments: dict, key: str, minimum: int):
+    """A whole-number argument >= minimum: (value or None, error or None)."""
+    value = arguments.get(key)
+    if value is None:
+        return None, None
+    if isinstance(value, bool) or not (
+            isinstance(value, int) or (isinstance(value, float) and value.is_integer())):
+        return None, f"{key} must be a whole number, got {value!r}."
+    if int(value) < minimum:
+        return None, f"{key} must be {minimum} or more, got {value!r}."
+    return int(value), None
+
+
+def _keep_parameters(node: dict, names: list) -> None:
+    """Narrow ``properties`` and ``_expressions`` to ``names``, in place, keeping
+    each entry whole."""
+    props = node.get("properties") or {}
+    node["properties"] = {k: props[k] for k in names if k in props}
+    exprs = node.get("_expressions")
+    if isinstance(exprs, dict):
+        kept = {k: v for k, v in exprs.items() if k in node["properties"]}
+        if kept:
+            node["_expressions"] = kept
+        else:
+            node.pop("_expressions", None)
+
+
+def _page_here(node: dict, pattern, limit, offset) -> None:
+    """An older component sent every parameter: filter and page here, with the
+    fields a 1.11.0 component sends."""
+    props = node.get("properties") or {}
+    names = list(props)
+    patterns = [p for p in re.split(r"[\s,]+", pattern or "") if p]
+    if patterns:
+        names = [n for n in names if any(fnmatch.fnmatchcase(n, p) for p in patterns)]
+    total = len(names)
+    off = offset or 0
+    end = total if limit is None else min(off + limit, total)
+    _keep_parameters(node, names[off:end])
+    node.update(parameterCount=total, returnedCount=len(node["properties"]), offset=off,
+                truncated=end < total)
+    if end < total:
+        node["nextOffset"] = end
+    if patterns:
+        node["pattern"] = " ".join(patterns)
+
+
+def _shorten_values(node: dict) -> None:
+    props = node.get("properties") or {}
+    for k, v in props.items():
+        if isinstance(v, str) and len(v) > _PAR_VALUE_MAX_CHARS:
+            props[k] = (v[:_PAR_VALUE_MAX_CHARS] + f"... [{len(v)} characters; shortened here, "
+                        "read the whole value with a script]")
+
+
+def _cap_parameters(node: dict, budget: int) -> bool:
+    """Cut ``properties`` from the end, whole entries only, until the JSON fits
+    ``budget`` bytes. Returns whether anything was cut."""
+    def size(n):
+        trial = dict(node)
+        _keep_parameters(trial, names[:n])
+        return len(json.dumps(trial, indent=2).encode("utf-8")), trial
+
+    names = list(node.get("properties") or {})
+    if size(len(names))[0] <= budget:
+        return False
+    lo, hi = 0, len(names)  # the most entries that fit lies in [lo, hi)
+    while lo < hi - 1:
+        mid = (lo + hi) // 2
+        if size(mid)[0] <= budget:
+            lo = mid
+        else:
+            hi = mid
+    _keep_parameters(node, names[:lo])
+    off = node.get("offset") or 0
+    node["returnedCount"] = lo
+    node["truncated"] = True
+    node["nextOffset"] = off + lo
+    return True
+
+
+def _parameters_note(node: dict, cut_by_size: bool, older: bool) -> str:
+    lines = []
+    if older:
+        lines.append(
+            "This webserver component is older than this client (MCP API before 1.11.0): it "
+            "sent every parameter, so the filter and paging were applied here, and it does "
+            "not say what drives a bound or exported parameter (bindExpr, exportOP, "
+            "exportSource). Swap the component to see them.")
+    if node.get("truncated"):
+        total = node.get("parameterCount")
+        shown = node.get("returnedCount", len(node.get("properties") or {}))
+        matching = f" matching `{node['pattern']}`" if node.get("pattern") else ""
+        start = node.get("offset") or 0
+        text = (f"Showing {shown} of {total} parameters{matching}"
+                + (f", from offset {start}" if start else "") + ".")
+        if cut_by_size:
+            text += (f" The rest did not fit the {ANSWER_MAX_BYTES}-byte answer limit "
+                     "(TD_ANSWER_MAX_BYTES); the list was cut between whole entries.")
+        text += (f" For the next ones call again with offset={node.get('nextOffset')}, or "
+                 "narrow the answer with a pattern (e.g. pattern=\"t* rot*\").")
+        lines.append(text)
+    return "\n".join(lines)
+
+
 async def get_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
-    """Get detailed parameters of a node."""
+    """A node's parameters (ticket 12: bind and export sources, a name pattern,
+    paging, and an answer cut between whole entries when it is too large)."""
+    limit, error = _whole_argument(arguments, "limit", 1)
+    if not error:
+        offset, error = _whole_argument(arguments, "offset", 0)
+    if error:
+        return _fail(error + " Nothing was read.")
+    pattern = arguments.get("pattern")
+    params = {"nodePath": arguments["node_path"]}
+    if pattern:
+        params["pattern"] = pattern
+    if limit is not None:
+        params["limit"] = limit
+    if offset:
+        params["offset"] = offset
     try:
         async with TDClient() as client:
-            response = await client.get("/api/nodes/detail", params={
-                "nodePath": arguments["node_path"]
-            })
+            response = await client.get("/api/nodes/detail", params=params)
 
             if response.status_code != 200:
                 return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
-                return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
+                node = data["data"]
+                older = isinstance(node, dict) and "parameterCount" not in node
+                cut = False
+                if isinstance(node, dict) and isinstance(node.get("properties"), dict):
+                    if older:
+                        _page_here(node, pattern, limit, offset)
+                    _shorten_values(node)
+                    cut = _cap_parameters(node, ANSWER_MAX_BYTES - _PAR_NOTE_RESERVE)
+                out = [TextContent(type="text", text=json.dumps(node, indent=2))]
+                note = _parameters_note(node, cut, older) if isinstance(node, dict) else ""
+                if note:
+                    out.append(TextContent(type="text", text=note))
+                return out
             return _fail(f"Failed: {_why(data)}")
 
     except Exception as e:
@@ -2115,13 +2252,34 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_td_node_parameters",
-        description="Get detailed parameters of a specific node.",
+        description=(
+            "Get the parameters of a node: each value, and in _expressions what drives "
+            "a parameter not set by hand (an expression's expr, a bind's bindExpr, an "
+            "export's exportOP and exportSource channel or cell). pattern keeps matching "
+            "names (TouchDesigner wildcards, case-sensitive, several separated by spaces "
+            "or commas); limit and offset page the list. An answer over the answer limit "
+            "is cut between whole parameters and says the offset of the next ones."
+        ),
         inputSchema={
             "type": "object",
             "properties": {
                 "node_path": {
                     "type": "string",
                     "description": "Full path to node"
+                },
+                "pattern": {
+                    "type": "string",
+                    "description": "Optional: parameter names to keep, e.g. \"t* rot*\" or \"amp,period\""
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Optional: most parameters to return"
+                },
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Optional: first parameter to return, counted from 0 (the nextOffset of a cut answer)"
                 }
             },
             "required": ["node_path"]

@@ -78,7 +78,7 @@ def world(monkeypatch):
     monkeypatch.setattr(api.td, "parent", lambda *a: ops[BRIDGE])
     svc = api.TouchDesignerApiService()
     monkeypatch.setattr(svc, "_ensure_restore_point_tracked", lambda: None)
-    monkeypatch.setattr(svc, "_get_node_summary", lambda n: {"path": n.path})
+    monkeypatch.setattr(svc, "_get_node_summary", lambda n, *paging: {"path": n.path})
     monkeypatch.setattr(svc, "_write_properties", lambda node, props: (list(props), [], {}))
     return svc, ops
 

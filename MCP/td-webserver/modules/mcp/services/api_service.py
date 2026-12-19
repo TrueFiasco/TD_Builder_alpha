@@ -115,6 +115,49 @@ def place(host, x, y):
 	return host
 
 
+def _bridge_component_path() -> Optional[str]:
+	"""Path of the webserver component serving this request (``td.parent()`` in a
+	request is the component holding the webserver DAT), or None if it cannot be
+	told. The root is never treated as the component."""
+	try:
+		host = td.parent()
+	except Exception:  # noqa: BLE001
+		return None
+	path = getattr(host, "path", None)
+	if not isinstance(path, str) or not path.startswith("/") or path == "/":
+		return None
+	return path.rstrip("/")
+
+
+# exec_node_method methods that delete or replace the operator they are called on.
+_BRIDGE_UNSAFE_METHODS = frozenset({"destroy", "changeType"})
+
+
+def _bridge_refusal(path, action: str, around: bool = False) -> Optional[Result]:
+	"""Ticket 11: the node tools never delete or change the webserver component they
+	talk through, nor anything inside it (``around``: nor a component containing it,
+	for a delete). Returns the refusal, or None when ``path`` is not protected."""
+	bridge = _bridge_component_path()
+	if bridge is None or not isinstance(path, str) or not path:
+		return None
+	target = path.rstrip("/") or "/"
+	if target == bridge:
+		where = f"{target} is the TD Builder webserver component this tool talks through"
+	elif target.startswith(bridge + "/"):
+		where = f"{target} is inside the TD Builder webserver component {bridge}, which this tool talks through"
+	elif around and (target == "/" or bridge.startswith(target + "/")):
+		where = f"{target} contains the TD Builder webserver component {bridge}, which this tool talks through"
+	else:
+		return None
+	return error_result(
+		f"Refused: {where}. {action} it would cut the live connection, and that looks "
+		"like TouchDesigner hanging. Nothing was changed. Reading it still works. A "
+		"script (execute_python_script) could still do it; do not: ask the user to "
+		"change the component by hand.",
+		{"protected": bridge},
+	)
+
+
 def _child_named(parent, name: str):
 	"""The child of ``parent`` named exactly ``name``, or None. Compares names, so
 	wildcard characters in ``name`` match nothing but themselves (``parent.op()``
@@ -1770,6 +1813,10 @@ class TouchDesignerApiService(IApiService):
 				f"Parent node not found at path: {parent_path}",
 			)
 
+		refused = _bridge_refusal(getattr(parent_node, "path", parent_path), "Creating nodes in")
+		if refused is not None:
+			return refused
+
 		# Ticket 10 ("refuse and tell"): a name that is taken creates nothing, whatever
 		# the type there. TouchDesigner's create() would add a number (noise1 ->
 		# noise2), so a retry after a timeout made a second node.
@@ -1862,6 +1909,9 @@ class TouchDesignerApiService(IApiService):
 		node = td.op(node_path)
 		if node is None or not node.valid:
 			return error_result(f"Node not found at path: {node_path}")
+		refused = _bridge_refusal(getattr(node, "path", node_path), "Deleting", around=True)
+		if refused is not None:
+			return refused
 
 		node_info = self._get_node_summary(node)
 		with undo_steps.step(
@@ -1892,6 +1942,11 @@ class TouchDesignerApiService(IApiService):
 
 		if not hasattr(node, method):
 			return error_result(f"Method {method} not found on node {node_path}")
+		if method in _BRIDGE_UNSAFE_METHODS:
+			refused = _bridge_refusal(
+				getattr(node, "path", node_path), f"Calling {method}() on", around=(method == "destroy"))
+			if refused is not None:
+				return refused
 
 		method_name = method
 		method = getattr(node, method)
@@ -2330,6 +2385,9 @@ class TouchDesignerApiService(IApiService):
 
 		if node is None or not node.valid:
 			return error_result(f"Node not found at path: {node_path}")
+		refused = _bridge_refusal(getattr(node, "path", node_path), "Changing parameters on")
+		if refused is not None:
+			return refused
 
 		# One undo step: every parameter written, and the GLSL receipt's docked
 		# `<name>_info` DAT when it makes one (utils/undo.py).

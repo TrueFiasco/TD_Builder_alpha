@@ -2101,7 +2101,9 @@ TD_LIVE_TOOLS: List[Tool] = [
             "fires nothing). To fire a pulse par's onPulse, run op('/path').par.<x>.pulse() "
             "via execute_python_script (exec_node_method cannot resolve dotted par paths). "
             "GLSL-affecting writes get a compile-status receipt; if the checked GLSL op "
-            "has no Info DAT, a persistent <name>_info is created and docked to it."
+            "has no Info DAT, a persistent <name>_info is created and docked to it. "
+            "Refused on the TD Builder webserver component this tool talks through and "
+            "anything inside it (nothing is changed; reading them works)."
         ),
         inputSchema={
             "type": "object",
@@ -2121,7 +2123,11 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=DESTRUCTIVE,
         name="delete_td_node",
-        description="Delete an operator from running TouchDesigner.",
+        description=(
+            "Delete an operator from running TouchDesigner. Refused for the TD Builder "
+            "webserver component this tool talks through, anything inside it, and a "
+            "component that contains it: deleting it cuts the live connection."
+        ),
         inputSchema={
             "type": "object",
             "properties": {

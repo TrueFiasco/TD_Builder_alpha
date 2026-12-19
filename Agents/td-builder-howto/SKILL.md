@@ -319,6 +319,7 @@ Always prefer `td-builder` / `td-builder-live` namespace tools over generic ones
 | Set one or a few params | `update_td_node_parameters` | A script |
 | Set many params at once | `execute_python_script` (one script, one call) | N separate `update_td_node_parameters` calls |
 | Read one param | `get_td_node_parameters` | A script |
+| Anything that would delete or change the webserver component (`mcp_webserver_base`) or what is inside it | Ask the user to do it by hand: it cuts the live connection (the node tools refuse it) | A script |
 | Run anything complex / loops / data | `execute_python_script` | — |
 | Change a value for a test | Read it first, then put back the value you read | Restoring the default |
 | Render capture | `capture_top_output` (param is `operator_path`, NOT `node_path`) | — |

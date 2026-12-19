@@ -175,6 +175,12 @@
   expert prompts match.
 
 ### Fixed
+- **The node tools cannot delete or change the webserver component** they talk through
+  (ticket 11; MCP API 1.10.0). Delete on it, inside it or on a component containing it,
+  parameter edits on it or inside it, creating inside it and `exec_node_method`
+  `destroy`/`changeType` there are refused with the reason; nothing changes and reads
+  still work. Doing it cut the connection and looked like TouchDesigner hanging. A
+  script can still do it; the skill says not to.
 - **`create_td_node` refuses a name that is taken** (ticket 10; owner: "refuse and tell";
   MCP API 1.10.0). Nothing is created; the answer names the node there, its type, path
   and docked helpers, and says to use it or choose another name. A retry after a timeout

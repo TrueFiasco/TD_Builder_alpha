@@ -148,6 +148,18 @@ first attempt made the node, instead of making a second one. Scripts are not
 affected: `create()` in a script still adds a number. A component older than
 1.10.0 adds the number (`noise1` -> `noise2`); the client says so.
 
+## The node tools leave this component alone
+
+Since MCP API 1.10.0 the node tools refuse to change the component serving the
+request (`td.parent()` in a request) or anything inside it: `delete_td_node` on
+it, inside it, or on a component that contains it; `update_td_node_parameters`
+on it or inside it; `create_td_node` inside it; `exec_node_method` `destroy` or
+`changeType` on those. Deleting or editing it cut the live connection, which
+looked like TouchDesigner hanging. The answer says why and that nothing changed;
+reading it still works. A script can still do it, and the skill says not to:
+change the component by hand. A component older than 1.10.0 does what it is
+told.
+
 ## Two components in one TouchDesigner
 
 Loading never depends on what is already in memory: the component reads its

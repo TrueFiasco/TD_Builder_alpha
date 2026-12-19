@@ -33,7 +33,7 @@ delivery.
 <!-- INSTRUCTIONS:BEGIN -->
 [always] td-builder - non-negotiables. Detail: "td-builder-howto" skill.
 [always] CAPABILITY: build openable .toe/.tox offline via td_build_project - TouchDesigner need NOT be open.
-[live-only] GLSL COMPILE ERRORS ARE INVISIBLE to node.errors(). After ANY GLSL TOP/POP edit read op('<n>_info').text for 'ERROR:'/'Compile Failed' AND op('<n>').warnings(); "Compiled Successfully"+warnings = silent no-op (uniform on wrong page reads 0).
+[live-only] GLSL ERRORS: THE REASON IS INVISIBLE to node.errors(). After ANY GLSL edit read op('<n>_info').text for 'ERROR:'/'Compile Failed' AND op('<n>').warnings(); "Compiled Successfully"+warnings = silent no-op (uniform on wrong page reads 0).
 [live-only] execute_python_script: effects LAND NEXT FRAME (pulses/callbacks/params) - verify in a SEPARATE call, same-script readbacks are stale. No me: use op('/path'). time.sleep() is rejected.
 [always] KB-FIRST, MANDATORY. Query the KB (find_operator_examples/get_operator_info) before creating ops, setting params, or GLSL. Never guess params. Read the live op only if the KB is loading or has no answer.
 [always] MENU/ENUM PARAMS = STRING TOKENS, never int indices: operand="over" not 0, dataformat="rgb" not 1. #1 build failure; looks-numeric is still a token. Unsure -> get_parameter_detail.

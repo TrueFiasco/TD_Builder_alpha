@@ -2,6 +2,8 @@
 
 For the current `main` (after v0.2.1; what changed since is in the [changelog](../CHANGELOG.md)).
 Documented limitations, not blockers. The acceptance + smoke gate passes; KB search is local / key-free.
+What has never been tested (operating systems, TouchDesigner builds, clients, kinds of project) is a
+separate list: [WHAT_IS_TESTED.md](WHAT_IS_TESTED.md).
 
 | Area | Issue | Status / workaround |
 |---|---|---|

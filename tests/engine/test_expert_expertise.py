@@ -62,7 +62,7 @@ def test_formerly_starved_expert_gets_yaml_content(server, expert, first_yaml, c
 # Does the listed knowledge ARRIVE? The tests above only look for each expert's
 # first file, so they stayed green while the size limits in
 # _load_expert_expertise dropped td_problems.yaml from all four experts that
-# list it, and cut td_operators.yaml to its first 7 %.
+# list it, and cut a 230 KB operator catalogue (since quarantined) to its first 7 %.
 # ---------------------------------------------------------------------------
 
 # (expert, file) pairs whose file is longer than the per-file limit, so its end

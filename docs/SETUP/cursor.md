@@ -16,6 +16,14 @@ Env: `PYTHONIOENCODING=utf-8`, `TD_BUILDER_ROOT=<RELEASE_ROOT>` (+ `TD_API_URL` 
 No API key. Run `.venv/Scripts/python.exe scripts/check_deps.py` to verify your install, then confirm
 with `get_server_info` (version `0.2.1`).
 
+## Live-TD tools
+Import `<RELEASE_ROOT>/MCP/td-webserver/mcp_webserver_base.tox` into TouchDesigner 2025+. Its
+WebServer DAT listens on port 9981 on every network interface by default; the live server calls it
+at `TD_API_URL` (default `http://127.0.0.1:9981`) and reads the token from
+`~/.td_builder/api_token` by itself. To let only this machine reach the port, set
+`TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own environment and restart it (see
+[`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.md), "Local-only lock").
+
 ## Get better results
 - Before a complex build, have the model call **`get_expert_prompt`** and follow it (experts:
   `td_designer`, `network_builder`, `td_glsl_expert`, `td_python_expert`, `ui_expert`, `critic`).

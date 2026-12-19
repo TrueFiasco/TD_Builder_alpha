@@ -314,11 +314,12 @@ extensions:
 
   # Promoted extension
   promotion:
-    description: "Access extension via parent.Ext.method()"
+    description: "Call a promoted member on the component itself: op('comp').MyMethod()"
     setup:
-      - "Set Extension Object to 'op.MyClass'"
-      - "Set Promote Extension to On"
-      - "Access via parent.Ext.MyMethod()"
+      - "Set Extension Object (ext0object) to op('./MyClass').module.MyClass(me), where MyClass is the Text DAT in the component that holds the class. 'op.MyClass' does not work: it raises AttributeError."
+      - "Set Promote Extension (ext0promote) to On, then pulse Re-Init Extensions (reinitextensions)"
+      - "Promoted: op('comp').MyMethod(). Not promoted: op('comp').ext.MyClass.MyMethod()"
+      - "A wrong Extension Object fails quietly: errors() stays empty, the traceback is only in the component's scriptErrors()"
 
   # Common extension patterns
   patterns:

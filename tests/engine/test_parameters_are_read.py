@@ -161,7 +161,12 @@ def test_a_wrong_path_never_lands_on_another_operator_of_the_same_name(tmp_path)
                                                      "expression": "me.digits"}])],
                  "expressions": [{"operator": "c9/n1", "param": "period",
                                   "expression": "me.digits"}]}, "p")
-    assert len(b.build_warnings) == 2 and all("no operator" in w for w in b.build_warnings)
+    said = [w for w in b.build_warnings if not w.startswith("Advisory")]
+    assert len(said) == 2 and all("no operator" in w for w in said)
+    # c1 has no position, so its container tile sits on n1 and n2 (ticket 17's advisory).
+    advice = [w for w in b.build_warnings if w.startswith("Advisory")]
+    assert len(advice) == 1 and "3 nodes around (0, 0)" in advice[0]
+    assert all(f"'{n}'" in advice[0] for n in ("c1", "n1", "n2"))
     assert "period" not in _parm(tmp_path, "n1") and "period" not in _parm(tmp_path, "n2")
 
 

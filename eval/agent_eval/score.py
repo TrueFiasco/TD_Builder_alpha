@@ -81,6 +81,14 @@ OFFLINE_TOOLS = KB_LOOKUP_TOOLS + (
 
 TRACE_ALIASES = {"kb_lookup_any": KB_LOOKUP_TOOLS}
 
+# Guidance uptake (the A/B skill arm, 2026-12-18). The built-in that loads a
+# skill, the td-builder tool that fetches an expert, and the first line of the
+# message the CLI injects after a first-time skill load (CLI 2.1.283).
+SKILL_TOOL = "Skill"
+EXPERT_TOOL = "get_expert_prompt"
+SKILL_BASE_DIR_PREFIX = "Base directory for this skill: "
+_EXPERT_PART_RE = re.compile(r"\bpart (\d+) of (\d+)\b")
+
 # Built-in Claude Code tools a scenario may opt in to with `builtin_tools`,
 # SCOPED TO ITS RUN DIR (ticket 26 / the s17 v3 file-first ruling: the agent
 # edits shader FILES and uses TD only to check). Nothing else can be opted in:
@@ -99,6 +107,12 @@ class ToolCall:
     result_text: str = ""
     live: bool = False        # True when the call went to td-builder-live
     builtin: bool = False     # True for a built-in Claude Code tool (name unprefixed)
+    # Model lane only (None in replay): the 1-based model response the call
+    # was made in (assistant events sharing one message id are one turn).
+    turn: int | None = None
+    # A Skill call whose load injected "Base directory for this skill: <dir>":
+    # the folder the CLI actually loaded the skill from.
+    skill_base_dir: str | None = None
 
     @property
     def result_json(self):
@@ -125,6 +139,13 @@ class NormalizedRun:
     model_id: str | None = None
     raw_result_event: dict | None = None
     assistant_messages: int = 0
+    # The init event's memory_paths.auto: set when the CLI ran with auto-memory
+    # on, i.e. with the maintainer's MEMORY.md in the model's context.
+    auto_memory_path: str | None = None
+    # The init event's skill names, kept only when the Skill tool was among
+    # the init tools (the CLI loads skills either way, but without the tool
+    # the model is never shown them). None = the model had no Skill tool.
+    skills_offered: list | None = None
 
 
 def _envelope_ok(text: str) -> bool:
@@ -146,6 +167,27 @@ def _envelope_ok(text: str) -> bool:
     return True
 
 
+def _note_skill_base_dir(run: NormalizedRun, text: str) -> None:
+    """A first-time skill load is followed by a synthetic user message that
+    starts "Base directory for this skill: <dir>" and carries the skill's text
+    (CLI 2.1.283, seen through a stand-in API 2026-12-18). That folder is the
+    evidence of WHICH copy of a same-named skill the CLI loaded. The message
+    follows its own call's tool_result, so it belongs to the NEWEST successful
+    Skill call still waiting for one, preferring one whose skill name is the
+    folder's name. A repeat load gets no such message ("already loaded
+    above"): it keeps None."""
+    if not text.startswith(SKILL_BASE_DIR_PREFIX):
+        return
+    base = text[len(SKILL_BASE_DIR_PREFIX):].split("\n", 1)[0].strip()
+    folder = PurePosixPath(base.replace("\\", "/")).name
+    waiting = [tc for tc in reversed(run.builtin_calls)
+               if tc.name == SKILL_TOOL and tc.skill_base_dir is None and tc.ok]
+    named = [tc for tc in waiting if str(tc.args.get("skill") or "") == folder]
+    pick = (named or waiting or [None])[0]
+    if pick is not None:
+        pick.skill_base_dir = base
+
+
 def parse_stream_json(lines) -> NormalizedRun:
     """Tolerant parser for `claude -p --output-format stream-json` transcripts.
 
@@ -155,6 +197,10 @@ def parse_stream_json(lines) -> NormalizedRun:
     run = NormalizedRun(lane="model")
     calls_by_id: dict[str, ToolCall] = {}
     texts: list[str] = []
+    # Turn = one model response. The CLI streams each content block of a
+    # response as its own assistant event under the same message id, so a new
+    # turn starts when the id changes (or on every event that has no id).
+    turn, last_msg_id = 0, None
     for ln in lines:
         ln = ln.strip()
         if not ln:
@@ -165,6 +211,9 @@ def parse_stream_json(lines) -> NormalizedRun:
             continue
         etype = ev.get("type")
         if etype == "system" and ev.get("subtype") == "init":
+            run.auto_memory_path = (ev.get("memory_paths") or {}).get("auto") or None
+            if SKILL_TOOL in (ev.get("tools") or []):
+                run.skills_offered = list(ev.get("skills") or [])
             for srv in ev.get("mcp_servers") or []:
                 if srv.get("status") != "connected":
                     continue
@@ -177,6 +226,10 @@ def parse_stream_json(lines) -> NormalizedRun:
             if msg.get("model"):
                 run.model_id = msg["model"]
             run.assistant_messages += 1     # message count, not text-part count (R-1 fallback)
+            msg_id = msg.get("id")
+            if msg_id is None or msg_id != last_msg_id:
+                turn += 1
+            last_msg_id = msg_id
             for part in msg.get("content") or []:
                 if part.get("type") == "text":
                     texts.append(part.get("text") or "")
@@ -184,18 +237,19 @@ def parse_stream_json(lines) -> NormalizedRun:
                     full = part.get("name") or ""
                     if full.startswith(LIVE_MCP_PREFIX):
                         tc = ToolCall(name=full[len(LIVE_MCP_PREFIX):],
-                                      args=part.get("input") or {}, ok=True, live=True)
+                                      args=part.get("input") or {}, ok=True, live=True,
+                                      turn=turn)
                         run.tool_calls.append(tc)
                         calls_by_id[part.get("id") or ""] = tc
                     elif full.startswith(MCP_PREFIX):
                         tc = ToolCall(name=full[len(MCP_PREFIX):],
-                                      args=part.get("input") or {}, ok=True)
+                                      args=part.get("input") or {}, ok=True, turn=turn)
                         run.tool_calls.append(tc)
                         calls_by_id[part.get("id") or ""] = tc
                     else:
                         run.unexpected_tools.append(full)
                         tc = ToolCall(name=full, args=part.get("input") or {}, ok=True,
-                                      builtin=True)
+                                      builtin=True, turn=turn)
                         run.builtin_calls.append(tc)
                         calls_by_id[part.get("id") or ""] = tc
         elif etype == "user":
@@ -204,6 +258,9 @@ def parse_stream_json(lines) -> NormalizedRun:
             if not isinstance(content, list):
                 continue
             for part in content:
+                if isinstance(part, dict) and part.get("type") == "text":
+                    _note_skill_base_dir(run, part.get("text") or "")
+                    continue
                 if not isinstance(part, dict) or part.get("type") != "tool_result":
                     continue
                 tc = calls_by_id.get(part.get("tool_use_id") or "")
@@ -565,12 +622,20 @@ def _first_call_index(run: NormalizedRun, ref) -> int | None:
 def score_scenario(scenario: dict, run: NormalizedRun, work_dir: Path,
                    skip_reason: str | None = None) -> ScoreResult:
     """The deterministic gate. Order matters (§4 + R-3):
-    SKIP -> runner ERROR -> connection barrier ERROR -> tool-leak ERROR ->
+    SKIP -> runner ERROR -> auto-memory ERROR -> connection barrier ERROR ->
+    tool-leak ERROR ->
     assertions (artifact/validation/trace/response/discipline) -> live-outcome
     probe (ERROR dominates) -> PASS/FAIL."""
     sid = scenario["id"]
     res = ScoreResult(scenario_id=sid, lane=run.lane, verdict="PASS")
     res.advisory = _advisory(run)
+    # The skill arm's staged skills folder (run_agent_eval sets it per trial);
+    # None in every other arm and in replay.
+    skills_root = Path(scenario["_skills_root"]) if scenario.get("_skills_root") else None
+    if run.lane == "model":
+        # Model lane only: replay has no model to take anything up, and its
+        # score.json/report.json stay byte-for-byte as they were.
+        res.advisory["guidance"] = guidance_uptake(run, skills_root)
 
     if skip_reason:
         res.verdict = "SKIP"
@@ -580,6 +645,18 @@ def score_scenario(scenario: dict, run: NormalizedRun, work_dir: Path,
     if run.runner_error:
         res.verdict = "ERROR"
         res.error = f"runner: {run.runner_error}"
+        return res
+
+    # Hermeticity: a run whose CLI had auto-memory on carried the maintainer's
+    # own MEMORY.md (project notes, TouchDesigner gotchas) in its first
+    # message, so it measured the model PLUS that memory. The runner turns
+    # auto-memory off (run_agent_eval._subprocess_env); this catches a CLI that
+    # stops honouring the switch. ERROR, never FAIL: the harness leaked.
+    if run.auto_memory_path:
+        res.verdict = "ERROR"
+        res.error = (f"auto-memory was on ({run.auto_memory_path}): the "
+                     "maintainer's MEMORY.md reached the model, so this run is "
+                     "not a clean measurement")
         return res
 
     # R-3 — the connection barrier: no positive MCP connection evidence means
@@ -610,6 +687,29 @@ def score_scenario(scenario: dict, run: NormalizedRun, work_dir: Path,
     leaked, escaped = [], []
     for tc in run.builtin_calls:
         if tc.name in tolerated:
+            continue
+        if skills_root is not None and tc.name == SKILL_TOOL:
+            # The skill arm's own tool. A load leaks only when the CLI took the
+            # skill from outside the trial's skills folder: a user or plugin
+            # skill of the same name shadowing the staged copy.
+            if tc.skill_base_dir and not _inside(Path(tc.skill_base_dir), skills_root):
+                escaped.append(f"Skill({tc.args.get('skill')!r}) loaded from "
+                               f"{tc.skill_base_dir!r}, outside the trial's skills folder")
+            continue
+        if skills_root is not None and tc.name == "Read":
+            # The skill arm offers Read for the skills' own reference files.
+            # Anything else leaks only if content came back: the CLI refuses
+            # reads outside its cwd (the skills home), and a refused attempt
+            # delivers nothing, so it is counted (guidance.other_reads), not
+            # booked. A scenario's run-dir opt-in still applies.
+            target = tc.args.get("file_path")
+            if target and _inside(Path(str(target)), skills_root):
+                continue
+            if "Read" in scoped and target and _inside(Path(str(target)), work_dir):
+                continue
+            if tc.ok:
+                escaped.append(f"Read({target!r}) returned content from outside "
+                               f"the trial's skills folder")
             continue
         if tc.name in scoped:
             target = tc.args.get("file_path")
@@ -1054,6 +1154,98 @@ def _score_discipline(scenario, run: NormalizedRun, work_dir: Path, res: ScoreRe
         if not _confined(art.file):
             _fail(res, "discipline.writes_confined[artifact]",
                   f"artifact outside run dir: {art.file}")
+
+
+def _relative_inside(p: Path, root: Path) -> str | None:
+    """`p` relative to `root` (POSIX form) when it is inside it, else None.
+    Same rules as _inside: relative paths resolve against `root`,
+    Windows-case-insensitive."""
+    try:
+        rd = root.resolve()
+        rp = (p if p.is_absolute() else rd / p).resolve()
+    except (ValueError, OSError):
+        return None
+    a, b = rp.as_posix(), rd.as_posix().rstrip("/")
+    if a.casefold() == b.casefold():
+        return "."
+    if a.casefold().startswith(b.casefold() + "/"):
+        return a[len(b) + 1:]
+    return None
+
+
+def _as_int(value, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def guidance_uptake(run: NormalizedRun, skills_root: Path | None = None) -> dict:
+    """Which guidance the model took up in one model-lane trial: the record
+    the A/B counts (eval/agent_eval/AB_GUIDANCE.md). Same keys in every arm.
+
+    skills_offered      skill names the model was shown (the init event's list;
+                        null when the model had no Skill tool, i.e. every arm
+                        but the skill arm)
+    skill_loads         every Skill call: skill, turn, ok, and from_trial_skills
+                        when the CLI said where it loaded the skill from
+    skills_loaded       distinct skills loaded successfully
+    first_skill_load_turn
+    skill_file_reads    Read calls inside the trial's skills folder: file
+                        (relative to that folder), turn, ok
+    other_reads         Read calls anywhere else (refused by the CLI; a read
+                        that returned content books ERROR instead)
+    expert_fetches      every get_expert_prompt call: expert, phase, part (the
+                        tool's defaults filled in), turn, ok, and parts when the
+                        answer says "part k of N"
+    experts_fetched     distinct expert/phase pairs fetched successfully
+    first_build_turn    turn of the first td_build_project call, to tell
+                        guidance read before building from guidance read after
+    """
+    loads = []
+    for tc in run.builtin_calls:
+        if tc.name != SKILL_TOOL:
+            continue
+        entry = {"skill": tc.args.get("skill"), "turn": tc.turn, "ok": tc.ok}
+        if tc.skill_base_dir is not None:
+            entry["from_trial_skills"] = bool(
+                skills_root is not None and _inside(Path(tc.skill_base_dir), skills_root))
+        loads.append(entry)
+    reads, other_reads = [], 0
+    for tc in run.builtin_calls:
+        if tc.name != "Read":
+            continue
+        target = tc.args.get("file_path")
+        rel = (_relative_inside(Path(str(target)), skills_root)
+               if target and skills_root is not None else None)
+        if rel is None:
+            other_reads += 1
+        else:
+            reads.append({"file": rel, "turn": tc.turn, "ok": tc.ok})
+    experts = []
+    for tc in run.tool_calls:
+        if tc.name != EXPERT_TOOL:
+            continue
+        args = tc.args or {}
+        fetch = {"expert": args.get("expert_name"), "phase": args.get("phase") or "build",
+                 "part": _as_int(args.get("part"), 1), "turn": tc.turn, "ok": tc.ok}
+        m = _EXPERT_PART_RE.search((tc.result_text or "").split("\n", 1)[0])
+        if m:
+            fetch["parts"] = int(m.group(2))
+        experts.append(fetch)
+    ok_load_turns = [x["turn"] for x in loads if x["ok"] and x["turn"] is not None]
+    return {
+        "skills_offered": run.skills_offered,
+        "skill_loads": loads,
+        "skills_loaded": sorted({str(x["skill"]) for x in loads if x["ok"] and x["skill"]}),
+        "first_skill_load_turn": min(ok_load_turns) if ok_load_turns else None,
+        "skill_file_reads": reads,
+        "other_reads": other_reads,
+        "expert_fetches": experts,
+        "experts_fetched": sorted({f"{e['expert']}/{e['phase']}" for e in experts if e["ok"]}),
+        "first_build_turn": next((tc.turn for tc in run.tool_calls
+                                  if tc.name == "td_build_project"), None),
+    }
 
 
 def _advisory(run: NormalizedRun) -> dict:

@@ -57,8 +57,8 @@ MINIMAL = (
     'td-builder - non-negotiables (full text: docs/NON_NEGOTIABLES.md; deep '
     'gotchas: "td-builder-howto" skill). KB-FIRST: look up operators/params '
     "before creating or configuring - never guess. MENU params are STRING "
-    "tokens, never ints. GLSL compile errors are INVISIBLE to node.errors() - "
-    "read op('<n>_info').text after any shader edit. PLACE every node "
+    "tokens, never ints. The reason a GLSL compile fails is INVISIBLE to "
+    "node.errors() - read op('<n>_info').text after any shader edit. PLACE every node "
     "(nodeX/nodeY). SAVE often - TD crashes lose unsaved work. EVERY .toe/.tox "
     "build goes through td_build_project. After context compaction, re-read these "
     "instructions / call get_server_info."

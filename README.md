@@ -56,10 +56,20 @@ python scripts\check_deps.py        # expect all green
 #    Live:     .venv\Scripts\python.exe MCP\live_server.py  (td-builder-live, 22 tools — only with TD open)
 ```
 
+Step 5 for your client: [Claude Code](docs/SETUP/claude-code.md) ·
+[Claude Desktop](docs/SETUP/claude-desktop.md) · [Cursor](docs/SETUP/cursor.md) ·
+[ChatGPT Desktop](docs/SETUP/chatgpt-desktop.md).
+
 > **After each start** the server loads the knowledge base in the background: exact lookups answer
 > within seconds, searches after about half a minute (14–26 s measured on a 6-core PC). Until then a
 > search answers "still loading" and says when to retry. The very first run also downloads the small
 > embedding model once.
+
+> **Live tools** need TouchDesigner open with `MCP/td-webserver/mcp_webserver_base.tox` in the
+> project. Its port, 9981, is open to the network by default; every request except the health check
+> needs the token the component writes to `~/.td_builder/api_token`, which the live server reads by
+> itself. To let only this machine in, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own
+> environment and restart TouchDesigner: see [MCP/COMM_LAYER.md](MCP/COMM_LAYER.md), "Local-only lock".
 
 ## Modes
 
@@ -80,6 +90,9 @@ The KB and builder are gated by a published eval harness ([eval/](eval/)) — ev
   every family** (all 669 KB entries enumerated). Hybrid retrieval (dense + BM25 + reranker) took
   the aggregate score from 0.86 → 0.93 over dense-only.
 - **Name integrity**: zero retokenized operator names in returned chunks (was 294 pre-redesign).
+
+What has and has not been tested — operating systems, TouchDesigner builds, clients and kinds of
+project — is listed in [docs/WHAT_IS_TESTED.md](docs/WHAT_IS_TESTED.md).
 
 ## Run the gate
 
@@ -110,3 +123,5 @@ TD Builder is licensed under the **GNU Affero General Public License v3.0 or lat
 (AGPL-3.0-or-later)** — see [LICENSE](LICENSE). Note AGPL **§13 (Remote Network Interaction)**: if you
 run a modified version of these MCP servers for others to interact with over a network, you must offer
 those users the Corresponding Source of your modified version.
+
+Built by TRUE FIASCO. I take TouchDesigner development work: https://truefiasco.org/services/consulting/

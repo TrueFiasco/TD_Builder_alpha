@@ -31,6 +31,10 @@ Usage:
   py -3.11 eval/agent_eval/run_agent_eval.py --lane replay --compare eval/agent_eval/baseline.json
   py -3.11 eval/agent_eval/run_agent_eval.py --lane model --scenario s05_palette_audio
   py -3.11 eval/agent_eval/run_agent_eval.py --bless <run-id>
+
+  A/B arms of guidance delivery (model lane only; AB_GUIDANCE.md):
+  py -3.11 eval/agent_eval/run_agent_eval.py --lane model --config skills \
+      --skill-dir Agents/td-builder-howto [--no-experts] --scenario s01_chop_chain
 """
 
 from __future__ import annotations
@@ -46,6 +50,7 @@ import statistics
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 AGENT_EVAL_DIR = Path(__file__).resolve().parent
@@ -55,8 +60,9 @@ REPO_ROOT = EVAL_DIR.parent
 sys.path.insert(0, str(AGENT_EVAL_DIR))
 import identity as identity_mod          # noqa: E402
 import score as score_mod                # noqa: E402
-from score import (LIVE_MCP_PREFIX, MCP_PREFIX, OFFLINE_TOOLS, NormalizedRun,  # noqa: E402
-                   ToolCall, load_scenario, parse_stream_json, score_scenario)
+from score import (EXPERT_TOOL, LIVE_MCP_PREFIX, MCP_PREFIX, OFFLINE_TOOLS,  # noqa: E402
+                   SKILL_TOOL, NormalizedRun, ToolCall, load_scenario,
+                   parse_stream_json, score_scenario)
 
 CONFIG_PATH = AGENT_EVAL_DIR / "config.json"
 GUIDANCE_PATH = AGENT_EVAL_DIR / "guidance.md"
@@ -83,6 +89,134 @@ DISALLOWED_BUILTINS = [
 # CLI release could add one it does not know (Artifact and Monitor did, 2.1.283),
 # and a run that used it was booked as ERROR. The denylist stays as a second line.
 AVAILABLE_BUILTINS = ("ToolSearch",)
+
+# The Claude Code environment variable that turns auto-memory off (see
+# _subprocess_env). Checked against CLI 2.1.283 on 2026-12-18.
+AUTO_MEMORY_OFF_ENV = "CLAUDE_CODE_DISABLE_AUTO_MEMORY"
+
+# ---------------------------------------------------------------------------
+# The skill arm (A/B of guidance delivery, AB_GUIDANCE.md). Off unless
+# --config skills. Everything below was checked on CLI 2.1.283 (2026-12-18)
+# against a local stand-in API with a scripted stand-in model, no real model:
+#   * Claude Code loads project skills from .claude/skills in the cwd and every
+#     parent up to the repository root, and a USER skill (~/.claude/skills)
+#     beats a project skill of the same name (docs, "skills" page).
+#     td-builder-howto is normally installed at user level, so without the
+#     setting below the trial would load THAT copy, not the one under test.
+#   * --setting-sources project drops user skills, user-enabled plugins,
+#     claude.ai-synced skills and local settings; Claude Code's own bundled
+#     skills stay. Loading a user skill then fails "Unknown skill".
+#   * Read needs no permission inside the cwd and is refused outside it. So
+#     the trial's cwd is a SKILLS HOME holding only .claude/skills: the model
+#     can read the skills' files and nothing else, and the scored run dir
+#     (work/) stays exactly where, and as empty, as in every other arm.
+SKILLS_HOME = "skills_home"
+SKILL_ARM_BUILTINS = (SKILL_TOOL, "Read")
+SKILL_ARM_SETTING_SOURCES = "project"
+# Files that would put text in front of the model, or settings, from ABOVE the
+# trial: CLAUDE.md is read from every parent directory, project skills,
+# commands and settings from every parent up to the repository root. None
+# exists above the runs dir today; the skill arm refuses to run if one appears
+# (a CLAUDE.local.md is skipped by the CLI under --setting-sources project).
+CONTEXT_FILES = ("CLAUDE.md", "AGENTS.md", ".claude/CLAUDE.md", ".claude/rules",
+                 ".claude/skills", ".claude/commands", ".claude/settings.json")
+
+
+@dataclass(frozen=True)
+class Arm:
+    """Which guidance a model-lane trial gets. The default (guided, experts
+    on) is today's lane exactly; bare is today's --config bare."""
+    config: str = "guided"            # guided | bare | skills
+    skill_dirs: tuple = ()            # --skill-dir folders (skills arm only)
+    experts: bool = True              # False: get_expert_prompt removed
+
+    @property
+    def guided(self) -> bool:
+        return self.config == "guided"
+
+    @property
+    def skills(self) -> bool:
+        return self.config == "skills"
+
+    def run_kwargs(self) -> dict:
+        return {"skills": tuple(self.skill_dirs) if self.skills else (),
+                "experts": self.experts}
+
+    def describe(self) -> dict:
+        out = {"config": self.config, "experts": self.experts}
+        if self.skills:
+            out["skills"] = sorted(Path(d).name for d in self.skill_dirs)
+        return out
+
+    def identity(self) -> dict:
+        """Additive identity fields: empty for today's arms."""
+        out = {}
+        if self.skills:
+            out.update(identity_mod.skills_identity(self.skill_dirs))
+        if not self.experts:
+            out["experts"] = "off"
+        return out
+
+
+def arm_from_args(args) -> Arm:
+    return Arm(config=getattr(args, "config", "guided") or "guided",
+               skill_dirs=tuple(Path(p).resolve()
+                                for p in (getattr(args, "skill_dir", None) or ())),
+               experts=not getattr(args, "no_experts", False))
+
+
+def arm_args_error(args) -> str | None:
+    """Why these arm flags cannot run, or None."""
+    skill_dirs = getattr(args, "skill_dir", None) or []
+    is_skills = getattr(args, "config", None) == "skills"
+    no_experts = getattr(args, "no_experts", False)
+    if skill_dirs and not is_skills:
+        return "--skill-dir needs --config skills"
+    if not (is_skills or no_experts):
+        return None
+    if args.lane != "model":
+        return "--config skills and --no-experts are model-lane arms (replay has no model)"
+    if args.capture_baseline:
+        return ("--capture-baseline records the guided arm's yardstick; A/B arms "
+                "report under runs/ only (AB_GUIDANCE.md)")
+    if is_skills and not skill_dirs:
+        return "--config skills needs at least one --skill-dir"
+    names = [Path(d).name for d in skill_dirs]
+    if len(set(n.casefold() for n in names)) != len(names):
+        return f"--skill-dir folder names must differ (they become .claude/skills/<name>): {names}"
+    for d in skill_dirs:
+        if not (Path(d) / "SKILL.md").is_file():
+            return f"--skill-dir {d}: no SKILL.md in that folder"
+    return None
+
+
+def skills_root_for(trial_dir: Path) -> Path:
+    """Where a skill-arm trial's skills are staged."""
+    return trial_dir / SKILLS_HOME / ".claude" / "skills"
+
+
+def stage_skills(skill_dirs, trial_dir: Path) -> Path:
+    """Copy each skill folder to <trial>/skills_home/.claude/skills/<name>, the
+    way a user installs project skills. Returns the CLI cwd (the skills home)."""
+    root = skills_root_for(trial_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    for d in skill_dirs:
+        shutil.copytree(Path(d), root / Path(d).name, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns(*identity_mod.SKILL_COPY_IGNORE))
+    return trial_dir / SKILLS_HOME
+
+
+def context_leaks(start: Path, stop: Path | None = None) -> list[str]:
+    """CONTEXT_FILES found in `start` or any parent of it, up to the filesystem
+    root (or up to and including `stop`, for tests). A runs dir under the home
+    folder therefore refuses: ~/.claude/skills is an ancestor's .claude/skills."""
+    start = Path(start).resolve()
+    chain = [start, *start.parents]
+    if stop is not None:
+        stop = Path(stop).resolve()
+        chain = chain[:chain.index(stop) + 1] if stop in chain else chain
+    return [(d / rel).as_posix() for d in chain
+            for rel in CONTEXT_FILES if (d / rel).exists()]
 
 
 # ---------------------------------------------------------------------------
@@ -354,6 +488,17 @@ def _subprocess_env() -> dict:
     for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL",
                 "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_BASE_URL"):
         env.pop(var, None)
+    # Auto-memory OFF, in every arm (found 2026-12-18 by sending a trial's
+    # real request to a local stand-in API). Claude Code keys auto-memory to
+    # the git repository, and a trial's cwd sits inside this repo (runs/ under
+    # eval/agent_eval), so on a CLI with auto-memory (2.1.283 has it; the
+    # 2.1.81 that captured baseline.json did not) every trial got the
+    # maintainer's own ~/.claude/projects/<repo>/memory/MEMORY.md in its first
+    # message, as instructions that "OVERRIDE any default behavior". The scorer
+    # books ERROR when a transcript still reports an auto-memory path
+    # (score.py, the auto-memory check), so a CLI that stops honouring this
+    # variable cannot contaminate a run quietly.
+    env[AUTO_MEMORY_OFF_ENV] = "1"
     return env
 
 
@@ -388,6 +533,19 @@ def rule_path(path: Path) -> str:
     return out
 
 
+def claude_config_read_deny() -> str:
+    """The skill arm's Read deny rule for Claude Code's own folder
+    (CLAUDE_CONFIG_DIR, else ~/.claude). Claude Code saves a too-big tool
+    answer under <that folder>/projects/<project>/<session>/tool-results/ and
+    lets the session Read it without any permission rule (CLI 2.1.283,
+    reproduced 2026-12-18: a 2-line Read of the saved get_operator_info answer
+    came back and the trial booked ERROR). Without the rule a skill-arm model
+    could read in full what every other arm sees only as a 2 KB preview. The
+    folder also holds the maintainer's settings, skills and memory."""
+    moved = os.environ.get("CLAUDE_CONFIG_DIR")
+    return f"Read({rule_path(Path(moved))}/**)" if moved else "Read(~/.claude/**)"
+
+
 def kb_deny_roots() -> list[Path]:
     """KB directories an opted-in Read must never reach: this checkout's and,
     from a worktree, the main tree's."""
@@ -398,7 +556,8 @@ def kb_deny_roots() -> list[Path]:
     return roots
 
 
-def builtin_tool_flags(scenario: dict, deny_roots) -> tuple[list, list]:
+def builtin_tool_flags(scenario: dict, deny_roots,
+                       run_dir: Path | None = None) -> tuple[list, list]:
     """(extra --allowedTools rules, --disallowedTools list) for the built-ins.
 
     Default: nothing allowed, the whole Lane-M denylist. A scenario listing
@@ -406,11 +565,23 @@ def builtin_tool_flags(scenario: dict, deny_roots) -> tuple[list, list]:
     those tools released from the denylist and allowed ONLY as `Tool(./**)`,
     i.e. under the CLI's cwd, which is the run dir; Read of each KB root is
     denied explicitly on top. score.py re-checks every such call's path
-    against the run dir, so this is the first line, not the only one."""
+    against the run dir, so this is the first line, not the only one.
+
+    `run_dir` (skill arm only): the CLI's cwd is the skills home, not the run
+    dir, so the rules name the run dir by absolute path instead. Outside its
+    cwd Claude Code matches Write against Edit rules (2.1.283, 2026-12-18:
+    `Write(<dir>/**)` alone was refused, `Edit(<dir>/**)` let the write
+    through), so an opted-in Write brings its Edit rule along."""
     opted = [t for t in (scenario.get("builtin_tools") or ())]
     if not opted:
         return [], list(DISALLOWED_BUILTINS)
-    allowed = [f"{t}(./**)" for t in opted]
+    if run_dir is None:
+        allowed = [f"{t}(./**)" for t in opted]
+    else:
+        base = rule_path(run_dir)
+        allowed = [f"{t}({base}/**)" for t in opted]
+        if "Write" in opted and "Edit" not in opted:
+            allowed.append(f"Edit({base}/**)")
     disallowed = [t for t in DISALLOWED_BUILTINS if t not in opted]
     if "Read" in opted:
         disallowed += [f"Read({rule_path(r)}/**)" for r in deny_roots]
@@ -422,13 +593,70 @@ def available_builtins(scenario: dict) -> str:
     return ",".join([*AVAILABLE_BUILTINS, *(scenario.get("builtin_tools") or ())])
 
 
+def model_cli_command(exe: str, model_id: str, cfg_path: Path, scenario: dict,
+                      live: bool, guided: bool, *, skills: bool = False,
+                      experts: bool = True, run_dir: Path | None = None) -> list:
+    """The `claude -p` argv for one Lane-M trial. With skills=False and
+    experts=True this is today's command, unchanged (tests pin it).
+
+    experts=False: get_expert_prompt leaves --allowedTools and joins
+    --disallowedTools, which removes it from the model's context.
+    skills=True (cwd = the skills home): the Skill tool and Read join the
+    available built-ins, Skill is allowed, Read is allowed under the cwd's
+    .claude/skills (already the CLI's default inside its cwd; the rule makes
+    it explicit), the KB roots are denied to Read, only project settings load
+    (--setting-sources project: no user skills, plugins or synced skills), and
+    nothing is pasted (guided must be False). A scenario's opted-in run-dir
+    tools then name `run_dir` absolutely (builtin_tool_flags)."""
+    extra_allowed, denied = builtin_tool_flags(scenario, kb_deny_roots(),
+                                               run_dir=run_dir if skills else None)
+    allowed = allowed_tools(live) + extra_allowed
+    tools = available_builtins(scenario)
+    if not experts:
+        expert = MCP_PREFIX + EXPERT_TOOL
+        allowed = [t for t in allowed if t != expert]
+        denied = denied + [expert]
+    if skills:
+        if guided:
+            raise ValueError("the skill arm pastes no guidance (guided must be False)")
+        opted = tuple(scenario.get("builtin_tools") or ())
+        tools = ",".join([tools, *(t for t in SKILL_ARM_BUILTINS if t not in opted)])
+        allowed = allowed + [SKILL_TOOL, "Read(./.claude/skills/**)"]
+        denied = [d for d in denied if d not in SKILL_ARM_BUILTINS]
+        if "Read" not in opted:
+            denied = denied + [f"Read({rule_path(r)}/**)" for r in kb_deny_roots()]
+        denied = denied + [claude_config_read_deny()]
+    cmd = [exe, "-p", "--model", model_id,
+           "--output-format", "stream-json", "--verbose",
+           "--mcp-config", str(cfg_path), "--strict-mcp-config",
+           "--tools", tools,
+           "--allowedTools", ",".join(allowed), "--disallowedTools", ",".join(denied)]
+    if skills:
+        cmd += ["--setting-sources", SKILL_ARM_SETTING_SOURCES]
+    if guided:
+        cmd += ["--append-system-prompt", GUIDANCE_PATH.read_text(encoding="utf-8")]
+    return cmd
+
+
 def run_model_once(scenario: dict, trial_dir: Path, cfg: dict, model_id: str,
-                   guided: bool, tvars: dict) -> tuple[NormalizedRun, Path]:
+                   guided: bool, tvars: dict, *, skills=(),
+                   experts: bool = True) -> tuple[NormalizedRun, Path]:
+    """One Lane-M trial. `skills` (folders) turns on the skill arm for it;
+    experts=False removes get_expert_prompt. The defaults are today's lane."""
     work = trial_dir / "work"
     work.mkdir(parents=True, exist_ok=True)
     stage_fixtures(scenario, work)
     prompt = template_prompt(scenario, work, tvars)
     (trial_dir / "prompt.txt").write_text(prompt, encoding="utf-8")
+    # Skill arm: the CLI runs from the skills home (see SKILLS_HOME), and
+    # refuses to run at all if anything above the trial would add context.
+    cwd = stage_skills(skills, trial_dir) if skills else work
+    refused = None
+    if skills:
+        leaks = context_leaks(trial_dir)
+        if leaks:
+            refused = ("skill arm refused: these files above the trial would reach "
+                       f"the model: {', '.join(leaks)}")
 
     # Live-surface scenarios also register td-builder-live and allow its tools;
     # offline scenarios keep the fixed 18-tool surface (hermeticity unchanged).
@@ -469,36 +697,33 @@ def run_model_once(scenario: dict, trial_dir: Path, cfg: dict, model_id: str,
     cfg_path = trial_dir / "mcp.eval.json"
     cfg_path.write_text(mcp_cfg, encoding="utf-8")
 
-    extra_allowed, denied = builtin_tool_flags(scenario, kb_deny_roots())
-    allowed = ",".join(allowed_tools(live) + extra_allowed)
-    disallowed = ",".join(denied)
-    cmd = [_cli_exe(cfg), "-p", "--model", model_id,
-           "--output-format", "stream-json", "--verbose",
-           "--mcp-config", str(cfg_path), "--strict-mcp-config",
-           "--tools", available_builtins(scenario),
-           "--allowedTools", allowed, "--disallowedTools", disallowed]
-    if guided:
-        cmd += ["--append-system-prompt", GUIDANCE_PATH.read_text(encoding="utf-8")]
+    try:
+        cmd = model_cli_command(_cli_exe(cfg), model_id, cfg_path, scenario, live,
+                                guided, skills=bool(skills), experts=experts,
+                                run_dir=work)
+    except ValueError as e:      # a run dir no permission rule can express
+        cmd, refused = None, refused or f"cannot build the CLI command: {e}"
 
     timeout_s = (scenario.get("budgets") or {}).get("timeout_s",
                                                     cfg["default_timeout_s"])
     t0 = time.time()
-    runner_error = None
+    runner_error = refused
     stdout, stderr, rc = "", "", None
-    try:
-        proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace",
-                              cwd=str(work), env=_subprocess_env(),
-                              timeout=timeout_s)
-        stdout, stderr, rc = proc.stdout, proc.stderr, proc.returncode
-    except subprocess.TimeoutExpired as e:
-        stdout = (e.stdout or b"").decode("utf-8", "replace") \
-            if isinstance(e.stdout, bytes) else (e.stdout or "")
-        stderr = (e.stderr or b"").decode("utf-8", "replace") \
-            if isinstance(e.stderr, bytes) else (e.stderr or "")
-        runner_error = f"timeout after {timeout_s}s (wall-clock budget)"
-    except OSError as e:
-        runner_error = f"spawn failed: {e}"
+    if not refused:
+        try:
+            proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace",
+                                  cwd=str(cwd), env=_subprocess_env(),
+                                  timeout=timeout_s)
+            stdout, stderr, rc = proc.stdout, proc.stderr, proc.returncode
+        except subprocess.TimeoutExpired as e:
+            stdout = (e.stdout or b"").decode("utf-8", "replace") \
+                if isinstance(e.stdout, bytes) else (e.stdout or "")
+            stderr = (e.stderr or b"").decode("utf-8", "replace") \
+                if isinstance(e.stderr, bytes) else (e.stderr or "")
+            runner_error = f"timeout after {timeout_s}s (wall-clock budget)"
+        except OSError as e:
+            runner_error = f"spawn failed: {e}"
 
     transcript = trial_dir / "transcript.jsonl"
     transcript.write_text(stdout or "", encoding="utf-8")
@@ -513,12 +738,19 @@ def run_model_once(scenario: dict, trial_dir: Path, cfg: dict, model_id: str,
     elif rc not in (0, None) and run.raw_result_event is None:
         run.runner_error = f"cli exited {rc} with no result event; stderr tail: " \
                            f"{(stderr or '')[-300:]}"
-    (trial_dir / "meta.json").write_text(json.dumps({
+    meta = {
         "scenario": scenario["id"], "returncode": rc,
         "timeout_s": timeout_s, "work_dir": work.resolve().as_posix(),
         "guided": guided, "model_requested": model_id,
         "model_observed": run.model_id,
-    }, indent=2), encoding="utf-8")
+    }
+    # Arm facts only when an arm is on: today's trials write today's meta.json.
+    if skills:
+        meta["skills"] = sorted(Path(d).name for d in skills)
+        meta["cwd"] = Path(cwd).resolve().as_posix()
+    if not experts:
+        meta["experts"] = False
+    (trial_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     return run, work
 
 
@@ -610,9 +842,11 @@ def select_scenarios(args) -> list:
     return scenarios
 
 
-def _score_one(scenario, run, work, cfg):
+def _score_one(scenario, run, work, cfg, skills_root: Path | None = None):
     scenario = dict(scenario)
     scenario["_tolerated_builtin_tools"] = cfg.get("tolerated_builtin_tools") or []
+    if skills_root is not None:
+        scenario["_skills_root"] = str(skills_root)
     return score_scenario(scenario, run, work)
 
 
@@ -628,6 +862,13 @@ def run_sweep(args, cfg, scenarios, lane, model_id, identity) -> dict:
 
     n_trials = args.n if args.capture_baseline else args.k
     results: dict[str, list] = {}
+    arm = arm_from_args(args)
+
+    def model_trial(sc, trial_dir, tvars):
+        run, work = run_model_once(sc, trial_dir, cfg, model_id, arm.guided, tvars,
+                                   **arm.run_kwargs())
+        root = skills_root_for(trial_dir) if arm.skills else None
+        return run, _score_one(sc, run, work, cfg, skills_root=root)
 
     for sc in scenarios:
         sid = sc["id"]
@@ -652,12 +893,11 @@ def run_sweep(args, cfg, scenarios, lane, model_id, identity) -> dict:
                     error=f"sweep aborted: {aborted}")
             else:
                 if lane == "model":
-                    run, work = run_model_once(sc, trial_dir, cfg, model_id,
-                                               args.config != "bare", tvars)
+                    run, res = model_trial(sc, trial_dir, tvars)
                     spent += float(run.cost_usd or 0.0)
                 else:
                     run, work = run_replay_once(sc, trial_dir, tvars)
-                res = _score_one(sc, run, work, cfg)
+                    res = _score_one(sc, run, work, cfg)
                 if spend_cap and spent > spend_cap:
                     # R-1: the spend cap is a sweep-level HARD budget. The run
                     # that crossed it stays scored; everything after is ERROR.
@@ -678,10 +918,8 @@ def run_sweep(args, cfg, scenarios, lane, model_id, identity) -> dict:
             for r in range(cfg["escalation_reruns"]):
                 trial_dir = sweep_dir / f"{sid}.esc{r + 1}"
                 trial_dir.mkdir(parents=True, exist_ok=True)
-                run, work = run_model_once(sc, trial_dir, cfg, model_id,
-                                           args.config != "bare", tvars)
+                run, res = model_trial(sc, trial_dir, tvars)
                 spent += float(run.cost_usd or 0.0)
-                res = _score_one(sc, run, work, cfg)
                 (trial_dir / "score.json").write_text(
                     json.dumps(res.to_json(), indent=2, sort_keys=True),
                     encoding="utf-8")
@@ -692,7 +930,7 @@ def run_sweep(args, cfg, scenarios, lane, model_id, identity) -> dict:
 
     return {"run_id": run_id, "sweep_dir": sweep_dir, "results": results,
             "spent_usd": round(spent, 4), "aborted": aborted,
-            "identity": identity, "lane": lane}
+            "identity": identity, "lane": lane, "arm": arm.describe()}
 
 
 def combine_verdict(trials: list) -> str:
@@ -746,6 +984,10 @@ def write_outputs(args, cfg, sweep: dict, scenarios: list) -> int:
             "trials": [t.to_json() for t in results[sid]],
         } for sid in sorted(results)},
     }
+    if sweep["lane"] == "model":
+        # Which arm produced the numbers (AB_GUIDANCE.md); the per-trial
+        # uptake record is each trial's advisory.guidance. Replay: absent.
+        report["arm"] = sweep.get("arm")
     (sweep_dir / "report.json").write_text(json.dumps(report, indent=2),
                                            encoding="utf-8")
 
@@ -761,6 +1003,9 @@ def write_outputs(args, cfg, sweep: dict, scenarios: list) -> int:
         print(f"  {combined[sid]:5s} {sid:22s} ({gate}){fps}")
     print(f"  spend: ${sweep['spent_usd']:.2f}"
           + (f"  ABORTED: {sweep['aborted']}" if sweep["aborted"] else ""))
+    uptake = uptake_summary(results)
+    if sweep["lane"] == "model" and uptake:
+        print(f"  guidance uptake ({_arm_label(sweep.get('arm'))}): {uptake}")
     skipped = {sid: next((t.error for t in results[sid] if t.error), "")
                for sid, v in combined.items() if v == "SKIP"}
     if skipped:
@@ -777,6 +1022,29 @@ def write_outputs(args, cfg, sweep: dict, scenarios: list) -> int:
     if sweep["aborted"] or n_err:
         return 2
     return 1 if gate_reds else 0
+
+
+def _arm_label(arm: dict | None) -> str:
+    """none | pasted | skill, '+experts' or '-experts' (ab_report's labels)."""
+    import ab_report
+    return ab_report.arm_label(arm)
+
+
+def uptake_summary(results: dict) -> str | None:
+    """One line over every trial that ran: how many loaded a skill (and how
+    many of those before their first build) and how many fetched an expert."""
+    gs = [t.advisory["guidance"] for trials in results.values() for t in trials
+          if (t.advisory or {}).get("guidance") is not None]
+    if not gs:
+        return None
+    loaded = [g for g in gs if g["skills_loaded"]]
+    early = sum(1 for g in loaded if g["first_build_turn"] is None
+                or (g["first_skill_load_turn"] or 0) <= g["first_build_turn"])
+    fetched = sum(1 for g in gs if g["experts_fetched"])
+    calls = sum(len(g["expert_fetches"]) for g in gs)
+    return (f"skill loaded in {len(loaded)}/{len(gs)} trials ({early} before the "
+            f"first build); experts fetched in {fetched}/{len(gs)} trials "
+            f"({calls} get_expert_prompt calls)")
 
 
 def _stage_markdown(sweep, combined, fingerprints, by_id):
@@ -992,6 +1260,10 @@ def compare_against(args, sweep: dict) -> int:
               file=sys.stderr)
     mism, unknown = identity_mod.identity_mismatches(
         sweep["identity"], prior.get("identity"), fields)
+    # A/B arm fields: compared only when either side carries one, so two runs
+    # without an arm compare exactly as before.
+    mism += identity_mod.arm_identity_mismatches(sweep["identity"],
+                                                 prior.get("identity"))
     if unknown:
         print(f"[compare] WARNING: prior baseline has no identity for "
               f"{unknown} — treating as unknown, proceeding.", file=sys.stderr)
@@ -1118,9 +1390,18 @@ def main():
     ap.add_argument("--allow-identity-drift", action="store_true")
     ap.add_argument("--bless", default=None, metavar="RUN_ID",
                     help="promote a passing model run's tool sequences to traces/")
-    ap.add_argument("--config", choices=["guided", "bare"], default="guided",
+    ap.add_argument("--config", choices=["guided", "bare", "skills"], default="guided",
                     help="guided = canonical guidance injected (the documented "
-                         "product, gates); bare = weakest-client floor (advisory)")
+                         "product, gates); bare = weakest-client floor (advisory); "
+                         "skills = the A/B skill arm: the --skill-dir folders "
+                         "installed as the trial's project skills, Skill tool on, "
+                         "nothing pasted (AB_GUIDANCE.md)")
+    ap.add_argument("--skill-dir", action="append", default=None, metavar="DIR",
+                    help="(--config skills) a skill folder holding SKILL.md, "
+                         "copied into each trial's .claude/skills/ (repeatable)")
+    ap.add_argument("--no-experts", action="store_true",
+                    help="(model lane) remove get_expert_prompt from the model's "
+                         "tools, for the A/B arms without the expert channel")
     ap.add_argument("--model", default=None,
                     help="model override (pilot/pin-resolution only; the "
                          "committed pin lives in config.json)")
@@ -1139,6 +1420,9 @@ def main():
         return 0
     if not args.lane:
         ap.error("--lane model|replay is required (or --bless RUN_ID)")
+    arm_error = arm_args_error(args)
+    if arm_error:
+        ap.error(arm_error)
 
     args.k = args.k or cfg["gate_k"]
     args.n = args.n or cfg["baseline_n"]
@@ -1160,6 +1444,8 @@ def main():
                 "resolution run, then commit the observed id to config.json).")
 
     identity = build_identity(cfg, args.lane, model_id)
+    # A/B arm fields, additive: nothing is added for today's arms.
+    identity.update(arm_from_args(args).identity())
     sweep = run_sweep(args, cfg, scenarios, args.lane, model_id, identity)
     rc = write_outputs(args, cfg, sweep, scenarios)
 

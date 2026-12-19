@@ -1,0 +1,480 @@
+"""scripts/install_skills.py: install, update, drift and "not ours, left alone" (ticket 23).
+
+Every test works in pytest's temporary folders: a small fake repo with two
+skills, and a fake skills folder. The autouse fixture also points
+CLAUDE_CONFIG_DIR at a temporary folder, so even a call that forgot --target
+could never reach the real skills folder.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+if str(REPO / "scripts") not in sys.path:
+    sys.path.insert(0, str(REPO / "scripts"))
+
+import install_skills as I  # noqa: E402
+
+HAS_GIT = shutil.which("git") is not None
+
+ALPHA_SKILL = """---
+name: alpha-skill
+description: test skill one
+---
+
+# Alpha
+
+The rules live in [`docs/RULES.md`](../../docs/RULES.md) (canonical).
+See [the reference](reference.md), [a section](#top) and [the web](https://example.com/x).
+
+```python
+y = arr[0](../../not/a/link)
+```
+"""
+
+ALPHA_REFERENCE = "Back to [rules](../../docs/RULES.md#one).\n"
+
+BETA_SKILL = """---
+name: beta-skill
+description: test skill two, in a folder whose name differs
+---
+
+# Beta
+"""
+
+
+@pytest.fixture(autouse=True)
+def _no_real_skills_folder(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "default-config"))
+    # The fake repo is a git repo only in the test that needs one; stop git from
+    # finding a repo above the temporary folder for the others.
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=test",
+                    "-c", "user.email=test@example.invalid", "-c", "core.autocrlf=false",
+                    *args], check=True, capture_output=True)
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode("utf-8"))
+
+
+@pytest.fixture
+def repo(tmp_path) -> Path:
+    r = tmp_path / "repo"
+    _write(r / "Agents" / "alpha-skill" / "SKILL.md", ALPHA_SKILL)
+    _write(r / "Agents" / "alpha-skill" / "reference.md", ALPHA_REFERENCE)
+    _write(r / "Agents" / "beta_folder" / "SKILL.md", BETA_SKILL)
+    _write(r / "Agents" / "beta_folder" / "sub" / "notes.md", "notes\n")
+    _write(r / "Agents" / "README.md", "not a skill\n")
+    _write(r / "docs" / "RULES.md", "rules\n")
+    return r
+
+
+@pytest.fixture
+def target(tmp_path) -> Path:
+    t = tmp_path / "skills"
+    t.mkdir()
+    return t
+
+
+def run(capsys, repo: Path, target: Path, *args: str) -> tuple[int, str]:
+    cmd, rest = args[0], list(args[1:])
+    rc = I.main([cmd, "--repo", str(repo), "--target", str(target), *rest])
+    return rc, capsys.readouterr().out
+
+
+def manifest(target: Path) -> dict:
+    return json.loads((target / I.MANIFEST_NAME).read_text(encoding="utf-8"))
+
+
+def commit_repo(repo: Path, msg: str) -> None:
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", msg)
+
+
+# --------------------------------------------------------------------------- install
+
+def test_install_writes_every_skill_the_manifest_and_both_changes(capsys, repo, target):
+    rc, out = run(capsys, repo, target, "install")
+    assert rc == 0, out
+
+    # More than one skill; the folder is named after the frontmatter name.
+    assert sorted(p.name for p in target.iterdir() if not p.name.startswith(".")) == [
+        "alpha-skill", "beta-skill"]
+    assert (target / "beta-skill" / "sub" / "notes.md").read_text(encoding="utf-8") == "notes\n"
+
+    skill = (target / "alpha-skill" / "SKILL.md").read_text(encoding="utf-8")
+    lines = skill.split("\n")
+    # Change 1: the marker sits right after the frontmatter and its blank line.
+    assert lines[:5] == ["---", "name: alpha-skill", "description: test skill one", "---", ""]
+    assert lines[5].startswith("<!-- Installed copy, written by scripts/install_skills.py")
+    assert "Agents/alpha-skill/SKILL.md in the TD Builder repo" in skill
+    assert "--" not in skill[skill.index("<!--") + 4: skill.index("-->")]
+    # Change 2: a link out of the skill folder is plain text; others stay links.
+    assert "The rules live in `docs/RULES.md` in the TD Builder repo (canonical)." in skill
+    assert "](../../docs/RULES.md)" not in skill
+    assert "[the reference](reference.md)" in skill
+    assert "[a section](#top)" in skill and "[the web](https://example.com/x)" in skill
+    assert "y = arr[0](../../not/a/link)" in skill  # fenced code untouched
+    ref = (target / "alpha-skill" / "reference.md").read_text(encoding="utf-8")
+    assert ref == "Back to rules (`docs/RULES.md` in the TD Builder repo).\n"
+    assert "<!--" not in ref  # the marker goes in SKILL.md only
+
+    m = manifest(target)
+    assert m["written_by"] == "scripts/install_skills.py"
+    assert set(m["skills"]) == {"alpha-skill", "beta-skill"}
+    alpha = m["skills"]["alpha-skill"]
+    assert alpha["source"] == "Agents/alpha-skill"
+    assert m["skills"]["beta-skill"]["source"] == "Agents/beta_folder"
+    assert set(alpha["files"]) == {"SKILL.md", "reference.md"}
+    for rel, info in alpha["files"].items():
+        on_disk = (target / "alpha-skill" / rel).read_bytes()
+        assert info["sha256"] == I.sha256(on_disk)
+        assert info["source_sha256"] == I.source_sha256(
+            (repo / "Agents" / "alpha-skill" / rel).read_bytes())
+    # Not a git repo: the copy and the manifest say so instead of guessing.
+    assert alpha["commit"] is None and alpha["dirty"] is None
+    assert "an unknown commit (no git) on " in skill
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="git is not installed")
+def test_manifest_and_marker_name_the_commit(capsys, repo, target):
+    _git(repo, "init", "-q")
+    commit_repo(repo, "fake repo")
+    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                          capture_output=True, text=True, check=True).stdout.strip()
+    rc, out = run(capsys, repo, target, "install")
+    assert rc == 0, out
+    alpha = manifest(target)["skills"]["alpha-skill"]
+    assert alpha["commit"] == head and alpha["commit_short"] == head[:7]
+    assert alpha["dirty"] is False
+    text = (target / "alpha-skill" / "SKILL.md").read_text(encoding="utf-8")
+    assert f"commit {head[:7]} on " in text and "uncommitted" not in text
+
+    # An uncommitted edit to the skill is installed, and the copy says so.
+    _write(repo / "Agents" / "alpha-skill" / "SKILL.md", ALPHA_SKILL + "\nDraft.\n")
+    rc, out = run(capsys, repo, target, "install")
+    assert rc == 0 and "plus uncommitted changes" in out
+    assert manifest(target)["skills"]["alpha-skill"]["dirty"] is True
+    assert manifest(target)["skills"]["beta-skill"]["dirty"] is False
+    text = (target / "alpha-skill" / "SKILL.md").read_text(encoding="utf-8")
+    assert f"commit {head[:7]} plus uncommitted changes on " in text
+
+
+def test_dry_run_writes_nothing(capsys, repo, target):
+    rc, out = run(capsys, repo, target, "install", "--dry-run")
+    assert rc == 0
+    assert "would be installed" in out and "nothing was written" in out
+    assert list(target.iterdir()) == []
+
+
+def test_install_again_changes_nothing(capsys, repo, target):
+    run(capsys, repo, target, "install")
+    before = (target / I.MANIFEST_NAME).read_bytes()
+    rc, out = run(capsys, repo, target, "install")
+    assert rc == 0
+    assert out.count("up to date") == 2
+    assert (target / I.MANIFEST_NAME).read_bytes() == before
+
+
+def test_only_the_named_skill(capsys, repo, target):
+    rc, out = run(capsys, repo, target, "install", "--skill", "beta-skill")
+    assert rc == 0
+    assert set(manifest(target)["skills"]) == {"beta-skill"}
+    assert not (target / "alpha-skill").exists()
+    rc, out = run(capsys, repo, target, "check")
+    assert rc == 0 and "alpha-skill: not installed" in out
+
+
+# --------------------------------------------------------------------------- update
+
+def test_repo_change_is_drift_and_update_applies_it(capsys, repo, target):
+    run(capsys, repo, target, "install")
+    _write(repo / "Agents" / "alpha-skill" / "SKILL.md", ALPHA_SKILL + "\nA new rule.\n")
+
+    rc, out = run(capsys, repo, target, "check")
+    assert rc == 1
+    assert "alpha-skill: DRIFT - REPO CHANGED since the install: SKILL.md" in out
+    assert "beta-skill: matches the repo" in out
+
+    rc, out = run(capsys, repo, target, "update")
+    assert rc == 0 and "alpha-skill: updated" in out and "beta-skill: up to date" in out
+    assert "A new rule." in (target / "alpha-skill" / "SKILL.md").read_text(encoding="utf-8")
+    rc, out = run(capsys, repo, target, "check")
+    assert rc == 0 and "No drift." in out
+
+
+def test_update_adds_new_files_and_removes_only_its_own_old_ones(capsys, repo, target):
+    run(capsys, repo, target, "install")
+    stranger = target / "alpha-skill" / "my-notes.md"
+    _write(stranger, "mine\n")
+    (repo / "Agents" / "alpha-skill" / "reference.md").unlink()
+    _write(repo / "Agents" / "alpha-skill" / "more" / "extra.md", "extra\n")
+
+    rc, out = run(capsys, repo, target, "check")
+    assert rc == 1
+    assert "new in the repo: more/extra.md" in out
+    assert "gone from the repo: reference.md" in out
+    assert "files this script did not write (left alone): my-notes.md" in out
+
+    rc, out = run(capsys, repo, target, "install")
+    assert rc == 0, out
+    assert not (target / "alpha-skill" / "reference.md").exists()
+    assert (target / "alpha-skill" / "more" / "extra.md").is_file()
+    assert stranger.read_text(encoding="utf-8") == "mine\n"
+    assert set(manifest(target)["skills"]["alpha-skill"]["files"]) == {"SKILL.md", "more/extra.md"}
+
+
+def test_line_endings_alone_are_not_a_repo_change():
+    assert I.source_sha256(b"a\r\nb\r\n") == I.source_sha256(b"a\nb\n")
+    assert I.source_sha256(b"\0\r\n") != I.source_sha256(b"\0\n")  # binary: bytes as they are
+
+
+def test_crlf_source_stays_crlf(capsys, repo, target):
+    _write(repo / "Agents" / "beta_folder" / "SKILL.md", BETA_SKILL.replace("\n", "\r\n"))
+    run(capsys, repo, target, "install")
+    data = (target / "beta-skill" / "SKILL.md").read_bytes()
+    assert b"\r\n" in data and b"\n" not in data.replace(b"\r\n", b"")
+    assert b"<!-- Installed copy" in data
+
+
+# --------------------------------------------------------------------------- drift
+
+def test_edited_copy_is_drift_and_is_not_overwritten_without_force(capsys, repo, target):
+    run(capsys, repo, target, "install")
+    installed = target / "alpha-skill" / "SKILL.md"
+    edited = installed.read_text(encoding="utf-8") + "my local edit\n"
+    installed.write_text(edited, encoding="utf-8", newline="")
+
+    rc, out = run(capsys, repo, target, "check")
+    assert rc == 1 and "alpha-skill: DRIFT - EDITED after the install: SKILL.md" in out
+
+    rc, out = run(capsys, repo, target, "install")
+    assert rc == 1 and "edited after the install (SKILL.md); left alone" in out
+    assert installed.read_text(encoding="utf-8") == edited
+
+    rc, out = run(capsys, repo, target, "install", "--force")
+    assert rc == 0 and "backed up in .td-builder-skills-backups/alpha-skill-" in out
+    assert "my local edit" not in installed.read_text(encoding="utf-8")
+    zips = list((target / I.BACKUP_DIR_NAME).glob("alpha-skill-*.zip"))
+    assert len(zips) == 1
+    with zipfile.ZipFile(zips[0]) as z:
+        assert z.read("alpha-skill/SKILL.md").decode("utf-8") == edited
+    rc, out = run(capsys, repo, target, "check")
+    assert rc == 0
+
+
+def test_missing_file_or_folder_is_drift_and_install_restores_it(capsys, repo, target):
+    run(capsys, repo, target, "install")
+    (target / "alpha-skill" / "reference.md").unlink()
+    for rel in manifest(target)["skills"]["beta-skill"]["files"]:
+        (target / "beta-skill" / rel).unlink()
+    (target / "beta-skill" / "sub").rmdir()
+    (target / "beta-skill").rmdir()
+
+    rc, out = run(capsys, repo, target, "check")
+    assert rc == 1
+    assert "files gone from the installed copy: reference.md" in out
+    assert "beta-skill: MISSING" in out
+
+    rc, out = run(capsys, repo, target, "install")
+    assert rc == 0
+    rc, out = run(capsys, repo, target, "check")
+    assert rc == 0, out
+
+
+def test_older_render_version_needs_an_update(capsys, repo, target):
+    run(capsys, repo, target, "install")
+    m = manifest(target)
+    m["skills"]["beta-skill"]["render_version"] = 0
+    (target / I.MANIFEST_NAME).write_text(json.dumps(m), encoding="utf-8")
+    rc, out = run(capsys, repo, target, "check")
+    assert rc == 1 and "written by an older version of this script" in out
+
+
+# --------------------------------------------------------------------------- not ours
+
+def test_folders_it_did_not_install_are_left_alone_and_reported(capsys, repo, target):
+    other = target / "someone-elses-skill" / "SKILL.md"
+    _write(other, "---\nname: someone-elses-skill\n---\n")
+    hand = target / "alpha-skill" / "SKILL.md"  # a hand copy under a repo skill's name
+    _write(hand, "hand made\n")
+    before = {p: p.read_bytes() for p in (other, hand)}
+
+    rc, out = run(capsys, repo, target, "install")
+    assert rc == 1
+    assert "alpha-skill: a folder of that name exists but this script did not install it; " \
+           "left alone" in out
+    assert "someone-elses-skill: not installed by this script; left alone" in out
+    assert "beta-skill: installed" in out
+    assert {p: p.read_bytes() for p in (other, hand)} == before
+    assert set(manifest(target)["skills"]) == {"beta-skill"}
+    assert sorted(p.name for p in (target / "alpha-skill").iterdir()) == ["SKILL.md"]
+
+    rc, out = run(capsys, repo, target, "check")
+    assert rc == 1
+    assert "alpha-skill: NOT OURS" in out and "differs from the repo" in out
+    assert "someone-elses-skill: not installed by this script; left alone" in out
+
+    rc, out = run(capsys, repo, target, "uninstall", "--skill", "someone-elses-skill")
+    assert rc == 1 and "not installed by this script; left alone" in out
+    assert other.read_bytes() == before[other]
+
+
+def test_a_hand_synced_copy_is_recognised_and_can_be_adopted(capsys, repo, target):
+    # What a hand sync produced before this script: its own marker, the link as text.
+    rendered = I.render_file(I.discover_skills(repo)[0][0], "SKILL.md",
+                             ALPHA_SKILL.encode("utf-8"), None, None)[0].decode("utf-8")
+    hand = rendered.replace(
+        "---\n\n# Alpha",
+        "---\n\n<!-- Installed copy. Source of truth: Agents/alpha-skill/SKILL.md\n"
+        "     synced by hand. -->\n\n# Alpha")
+    _write(target / "alpha-skill" / "SKILL.md", hand)
+
+    rc, out = run(capsys, repo, target, "check", "--skill", "alpha-skill")
+    assert rc == 1
+    assert "matches the repo apart from the marker comment" in out
+    assert "install --adopt alpha-skill" in out
+
+    rc, out = run(capsys, repo, target, "install", "--adopt", "alpha-skill")
+    assert rc == 0 and "alpha-skill: adopted and updated" in out
+    zips = list((target / I.BACKUP_DIR_NAME).glob("alpha-skill-*.zip"))
+    with zipfile.ZipFile(zips[0]) as z:
+        assert z.read("alpha-skill/SKILL.md").decode("utf-8") == hand
+    assert "alpha-skill" in manifest(target)["skills"]
+    rc, out = run(capsys, repo, target, "check")
+    assert rc == 0, out
+
+
+def test_uninstall_removes_only_what_it_wrote(capsys, repo, target):
+    _write(target / "someone-elses-skill" / "SKILL.md", "theirs\n")
+    run(capsys, repo, target, "install")
+    _write(target / "beta-skill" / "my-file.txt", "mine\n")
+
+    rc, out = run(capsys, repo, target, "uninstall")
+    assert rc == 0, out
+    assert not (target / "alpha-skill").exists()
+    assert sorted(p.as_posix() for p in (target / "beta-skill").rglob("*")) == [
+        (target / "beta-skill" / "my-file.txt").as_posix()]
+    assert "left behind (not written by this script): my-file.txt" in out
+    assert (target / "someone-elses-skill" / "SKILL.md").read_text(encoding="utf-8") == "theirs\n"
+    assert not (target / I.MANIFEST_NAME).exists()
+
+
+def test_skill_gone_from_repo_is_kept_until_prune(capsys, repo, target):
+    run(capsys, repo, target, "install")
+    shutil.rmtree(repo / "Agents" / "beta_folder")
+
+    rc, out = run(capsys, repo, target, "check")
+    assert rc == 1 and "beta-skill: installed by this script but no longer in the repo" in out
+    rc, out = run(capsys, repo, target, "install")
+    assert rc == 0 and "Add --prune to remove it" in out
+    assert (target / "beta-skill" / "SKILL.md").is_file()
+
+    rc, out = run(capsys, repo, target, "install", "--prune")
+    assert rc == 0 and "beta-skill: removed" in out
+    assert not (target / "beta-skill").exists()
+    assert set(manifest(target)["skills"]) == {"alpha-skill"}
+
+
+def test_a_linked_skill_folder_is_never_written_through(capsys, repo, target, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    try:
+        os.symlink(elsewhere, target / "alpha-skill", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("this machine does not allow symlinks")
+    rc, out = run(capsys, repo, target, "install")
+    assert rc == 1 and "alpha-skill: the folder is a link or junction; left alone" in out
+    assert list(elsewhere.iterdir()) == []
+
+
+# --------------------------------------------------------------------------- guards
+
+def test_a_failed_write_is_reported_and_the_other_skills_are_still_recorded(
+        capsys, repo, target, monkeypatch):
+    real = I._atomic_write
+
+    def failing(path, data):
+        if path.name == "notes.md":
+            raise PermissionError("locked")
+        real(path, data)
+
+    monkeypatch.setattr(I, "_atomic_write", failing)
+    rc, out = run(capsys, repo, target, "install")
+    assert rc == 1
+    assert "beta-skill: writing failed" in out and "--adopt beta-skill" in out
+    assert set(manifest(target)["skills"]) == {"alpha-skill"}
+
+
+def test_target_inside_the_repo_is_refused(capsys, repo):
+    rc = I.main(["install", "--repo", str(repo), "--target", str(repo / "Agents")])
+    assert rc == 2
+    assert not (repo / "Agents" / I.MANIFEST_NAME).exists()
+
+
+def test_unreadable_manifest_stops_without_changes(capsys, repo, target):
+    (target / I.MANIFEST_NAME).write_text("{not json", encoding="utf-8")
+    rc, out = run(capsys, repo, target, "install")
+    assert rc == 2 and "Stopped: cannot read the manifest" in out
+    assert (target / I.MANIFEST_NAME).read_text(encoding="utf-8") == "{not json"
+    assert sorted(p.name for p in target.iterdir()) == [I.MANIFEST_NAME]
+
+
+def test_default_target_follows_claude_config_dir(monkeypatch, tmp_path):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cfg"))
+    assert I.default_target() == tmp_path / "cfg" / "skills"
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    monkeypatch.setattr(I.Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    assert I.default_target() == tmp_path / "home" / ".claude" / "skills"
+
+
+def test_unsafe_or_duplicate_skill_names_are_skipped(tmp_path):
+    r = tmp_path / "r"
+    _write(r / "Agents" / "a" / "SKILL.md", "---\nname: ../escape\n---\n")
+    _write(r / "Agents" / "b" / "SKILL.md", "---\nname: same\n---\n")
+    _write(r / "Agents" / "c" / "SKILL.md", "---\nname: same\n---\n")
+    _write(r / "Agents" / "d" / "SKILL.md", "no frontmatter\n")
+    skills, problems = I.discover_skills(r)
+    assert [s.name for s in skills] == ["same"]
+    assert len(problems) == 3
+
+
+# --------------------------------------------------------------------------- the real skills
+
+def test_the_repo_skills_install_with_no_link_left_pointing_out_of_their_folder():
+    """Render the repo's own skills: nothing may still link outside the skill
+    folder, and the always-on rules link comes out as a hand sync wrote it."""
+    skills, problems = I.discover_skills(REPO)
+    assert not problems
+    names = {s.name for s in skills}
+    assert "td-builder-howto" in names
+    commit = I.Commit("0" * 40, "0000000", False)
+    for skill in skills:
+        for rel in skill.files:
+            out, _ = I.render_file(skill, rel, (skill.src_dir / rel).read_bytes(), commit,
+                                   "2026-12-18")
+            if not rel.endswith(".md"):
+                continue
+            text = out.decode("utf-8")
+            again, n = I.rewrite_outside_links(
+                text, I.PurePosixPath(skill.rel) / I.PurePosixPath(rel).parent,
+                I.PurePosixPath(skill.rel))
+            assert n == 0, f"{skill.rel}/{rel} still links out of its folder"
+    howto = next(s for s in skills if s.name == "td-builder-howto")
+    text = I.render_file(howto, "SKILL.md", (howto.src_dir / "SKILL.md").read_bytes(),
+                         commit, "2026-12-18")[0].decode("utf-8")
+    assert "`docs/NON_NEGOTIABLES.md` in the TD Builder repo" in text
+    assert text.replace("\r\n", "\n").split("\n")[5].startswith("<!-- Installed copy, written by")

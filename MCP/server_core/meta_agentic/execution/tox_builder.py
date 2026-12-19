@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 from paths import resolve_td_tool, td_tool_missing_error
 
-from .toe_builder_bridge import ToeBuilderBridge, _truthy
+from .toe_builder_bridge import ToeBuilderBridge, _truthy, _LAYOUT, COMP_TILE_W, COMP_TILE_H
 
 # Hang-guard for the toecollapse subprocess. Generous (toecollapse is normally fast);
 # this only catches a genuinely stuck process so the build can't block forever. NOTE:
@@ -45,6 +45,7 @@ class ToxBuilder(ToeBuilderBridge):
             shutil.rmtree(self.project_dir)
         self.project_dir.mkdir(parents=True)
         self.toc_entries = []
+        self._placed = {}
 
         self._build_connection_map(network.get("connections", []))
         # BUG-3: prime component interfaces before ANY op writes (design order is
@@ -114,12 +115,12 @@ end
                     # type:"geometry" -> COMP:geo (not COMP:geometry).
                     op_type = parent_op.get("type", "base")
                     family = parent_op.get("family", "COMP")
-                    position = self._position(parent_op, [0, 0])
+                    position = self._position(parent_op, _LAYOUT.CONTAINER_HOME)
                     td_type = self._map_op_type(op_type, component_name, family)
 
                     # Write container .n file (honor the parent COMP's render/display flags — BUG-2)
                     n_content = f"""{td_type}
-tile {position[0]} {position[1]} 200 150
+tile {position[0]} {position[1]} {COMP_TILE_W} {COMP_TILE_H}
 flags =  {self._flags_tokens(parent_op.get("flags", {}) or {})}parlanguage 0
 end
 """
@@ -144,7 +145,7 @@ end
                     # Parent not in operators list - create implicit container
                     container_path = f"{component_name}/{parent_name}"
                     n_content = f"""COMP:base
-tile 0 0 200 150
+tile {_LAYOUT.CONTAINER_HOME[0]} {_LAYOUT.CONTAINER_HOME[1]} {COMP_TILE_W} {COMP_TILE_H}
 flags =  parlanguage 0
 end
 """
@@ -168,6 +169,9 @@ end
 
         for container in network.get("containers", []):
             self._write_container(container, component_name)
+
+        # Ticket 17: nodes this build put on top of each other -- advice, never a failure.
+        self._advise_overlaps()
 
         if not self.standalone and self._linked_files:
             folders = sorted({p.split("/")[0] + "/" if "/" in p else p

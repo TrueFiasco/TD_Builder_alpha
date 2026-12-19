@@ -37,7 +37,14 @@ Fully quit and reopen. Confirm with **`get_server_info`** — `version` should b
 
 ## 4. Live-TD tools
 Open TouchDesigner 2025+ and import `<RELEASE_ROOT>/MCP/td-webserver/mcp_webserver_base.tox`. Its
-WebServer DAT listens on `http://127.0.0.1:9981` (override with the `TD_API_URL` env var).
+WebServer DAT listens on port 9981 on **every network interface** by default; the live server calls
+it at `http://127.0.0.1:9981` (change that with the `TD_API_URL` env var). Every request except the
+health check needs a token. The component writes it to `~/.td_builder/api_token` the first time it
+starts, and the live server reads that file itself, so on one machine there is nothing to set.
+
+To let only this machine reach the port, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in the environment
+**TouchDesigner** starts with (not in this config file) and restart TouchDesigner. It needs the
+component from MCP API 1.8.0 on. See [`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.md), "Local-only lock".
 
 ## 5. Get better results
 - **Expert prompts** — before a complex build, ask Claude to call **`get_expert_prompt`** and follow
@@ -45,7 +52,7 @@ WebServer DAT listens on `http://127.0.0.1:9981` (override with the `TD_API_URL`
   `critic`). This loads deep TD-specific rules the model won't otherwise apply.
 - **Pre-prompts** — paste a primer from [`LLM/Pre-Prompts/README.md`](../../LLM/Pre-Prompts/README.md)
   at the start of a session (builder / GLSL / live-session variants).
-- **Agent skills** — clients that support skills (e.g. Claude Code) can load
+- **Agent skills** — clients that support skills (e.g. Claude Code: see [claude-code.md](claude-code.md)) can load
   [`Agents/td-builder-howto/SKILL.md`](../../Agents/td-builder-howto/SKILL.md) (live-TD gotchas and
   tool preferences) and [`Agents/td_network_analysis/SKILL.md`](../../Agents/td_network_analysis/SKILL.md)
   (analyzing existing `.toe`/`.tox` files).

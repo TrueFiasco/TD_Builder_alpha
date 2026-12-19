@@ -258,10 +258,10 @@ workflows:
   glsl_templates:
     glsl_top_basic:
       code: |
-        // TD provides: #version, in vec2 vUV, uniform sampler2D sTD2DInputs[] - do not declare them
+        // TD declares the #version line, vUV (a vec3: sample with vUV.st) and sTD2DInputs[] - do not declare them
         out vec4 fragColor;
         void main() {
-            vec4 c = texture(sTD2DInputs[0], vUV);
+            vec4 c = texture(sTD2DInputs[0], vUV.st);
             fragColor = c;
         }
       type: fragment_shader
@@ -321,7 +321,7 @@ workflows:
       _confidence: 0.95
     glsl_blur:
       code: |
-        // TD provides: #version, in vec2 vUV, uniform sampler2D sTD2DInputs[] - do not declare them
+        // TD declares the #version line, vUV (a vec3: sample with vUV.st) and sTD2DInputs[] - do not declare them
         uniform vec2 uResolution;
         uniform float uBlurSize;
         out vec4 fragColor;
@@ -331,7 +331,7 @@ workflows:
             for(int x = -2; x <= 2; x++) {
                 for(int y = -2; y <= 2; y++) {
                     vec2 offset = vec2(float(x), float(y)) * texelSize * uBlurSize;
-                    sum += texture(sTD2DInputs[0], vUV + offset);
+                    sum += texture(sTD2DInputs[0], vUV.st + offset);
                 }
             }
             fragColor = sum / 25.0;
@@ -348,7 +348,7 @@ workflows:
       _confidence: 0.9
     glsl_noise:
       code: |
-        // TD provides: #version, in vec2 vUV - do not declare them
+        // TD declares the #version line and vUV (a vec3: use vUV.st) - do not declare them
         out vec4 fragColor;
         uniform float uTime;
         uniform float uScale;
@@ -366,7 +366,7 @@ workflows:
         }
 
         void main() {
-            float n = noise(vUV * uScale + uTime);
+            float n = noise(vUV.st * uScale + uTime);
             fragColor = vec4(vec3(n), 1.0);
         }
       type: fragment_shader
@@ -381,13 +381,13 @@ workflows:
       _confidence: 0.9
     glsl_feedback:
       code: |
-        // TD provides: #version, in vec2 vUV, uniform sampler2D sTD2DInputs[] - do not declare them
+        // TD declares the #version line, vUV (a vec3: sample with vUV.st) and sTD2DInputs[] - do not declare them
         // sTD2DInputs[0]: live input, sTD2DInputs[1]: feedback
         uniform float uDecay;
         out vec4 fragColor;
         void main() {
-            vec4 live = texture(sTD2DInputs[0], vUV);
-            vec4 feedback = texture(sTD2DInputs[1], vUV) * uDecay;
+            vec4 live = texture(sTD2DInputs[0], vUV.st);
+            vec4 feedback = texture(sTD2DInputs[1], vUV.st) * uDecay;
             fragColor = max(live, feedback);
         }
       type: fragment_shader

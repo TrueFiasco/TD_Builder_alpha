@@ -85,6 +85,11 @@ it at start; drag the new `.tox` in.
 A component older than 1.9.0 makes no undo steps (see "Undo" below): Ctrl+Z in
 TouchDesigner does not take back what the agent did, and the client says so after
 each edit.
+A component older than 1.10.0 lets a numbered save write one number above the one
+asked and overwrite `<name>.toe` (see "Saving to the next numbered file"), adds a
+number to a `create_td_node` name that is taken instead of refusing, and lets the
+node tools delete or change the component itself; the client says so where it can
+tell (after a save, after a renamed create).
 
 ## Undo
 

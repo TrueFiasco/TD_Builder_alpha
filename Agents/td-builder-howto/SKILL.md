@@ -115,7 +115,7 @@ Surface `op.warnings()` content to the user whenever it's populated — even on 
 
 TD can crash, sometimes during heavy compute, sometimes for no obvious reason. When it does, you lose every change since the last save. Saving from a script is allowed; a save that can open a dialog is not.
 
-- **To save work, call `save_td_project(mode="increment")`.** It saves the open project, unsaved changes included, to the next free numbered file beside it (`<name>.<N>.toe`), and the open project moves to that file. It refuses an untitled project, a missing folder and a target that exists. TouchDesigner rewrites the unnumbered `<name>.toe` on every numbered save; the tool puts it back as it was. The answer reads the file written back from the project: use the name it gives, never one you worked out. It also warns, without blocking, about components with cooking off, large operator storage (saved with its component) and the webserver component being saved in the project; remove that component before saving a file that ships (`MCP/td-webserver/README.md` says how). An older webserver component lacks this mode; the answer then says the project was not saved.
+- **To save work, call `save_td_project(mode="increment")`.** It saves the open project, unsaved changes included, to the next free numbered file beside it (`<name>.<N>.toe`), and the open project moves to that file. It refuses an untitled project, a missing folder and a target that exists. Use the file name the answer gives (read back from the project), not one you worked out. It also warns, without blocking, about components with cooking off, large operator storage (saved with its component) and the webserver component being saved in the project; remove that component before saving a file that ships (`MCP/td-webserver/README.md` says how). An older webserver component lacks this mode; the answer then says the project was not saved.
 - **Why no dialogs:** the live connection runs on TD's **single main thread**. A dialog opened **by a script** (any `ui.*` dialog, an overwrite prompt) stops every later answer until someone clicks it, and nothing can dismiss it from code. A dialog the user opens from the menu does not stop answers. So in a script never call `ui.*` dialogs, and never `project.save()` with no path or onto a file that exists; the script tool refuses both forms (a deterrent: an aliased or computed call gets through). A save to a new path that does not exist yet is allowed.
 - **`save_td_project()` with no mode (`"checkpoint"`)** copies the last-saved `.toe` into the project's `Backup/` folder. It never touches the open project and never sees unsaved changes; `source_mtime` in the answer says how old the copy is.
 - **The server takes an automatic pre-mutation restore point** — a pure filesystem copy of the last-saved on-disk `.toe`, once per server process, before the first mutation. Its outcome is in `get_td_info`'s `restorePoint` field: `status: ok` means a rollback copy exists (at `path`); `skipped`/`unavailable` means there is **no rollback point**. Either way it captures **last-saved state only** — unsaved in-session edits are never in it.
@@ -320,7 +320,7 @@ Always prefer `td-builder` / `td-builder-live` namespace tools over generic ones
 | Set one or a few params | `update_td_node_parameters` | A script |
 | Set many params at once | `execute_python_script` (one script, one call) | N separate `update_td_node_parameters` calls |
 | Read one param | `get_td_node_parameters` | A script |
-| Anything that would delete or change the webserver component (`mcp_webserver_base`) or what is inside it | Ask the user to do it by hand: it cuts the live connection (the node tools refuse it) | A script |
+| Change the webserver component (`mcp_webserver_base`) or its contents | Ask the user (it cuts the connection; node tools refuse) | A script |
 | Run anything complex / loops / data | `execute_python_script` | — |
 | Change a value for a test | Read it first, then put back the value you read | Restoring the default |
 | Render capture | `capture_top_output` (param is `operator_path`, NOT `node_path`) | — |
@@ -330,7 +330,7 @@ Always prefer `td-builder` / `td-builder-live` namespace tools over generic ones
 
 `capture_top_output` uses parameter name `operator_path` (not `node_path`). Getting this wrong returns "Input validation error".
 
-`create_td_node` refuses a name that is taken: if `cloudSurf_compute` exists, nothing is created and the answer names that node, its type and path. Use it, or choose another name. (An older webserver component adds a number instead, `cloudSurf_compute1`, and the answer says so.)
+`create_td_node` refuses a taken name: nothing is created and the answer names the node there (a timed-out earlier call may have made it). Use it or pick another name. An older webserver component adds a number and says so.
 
 ### Offline tools — do not forget these
 
@@ -434,7 +434,7 @@ You cannot read keyboard input via the MCP. Keys 1/2/3 are for the user after ha
 | A GLSL TOP needs a 4th input | GLSL TOP has 3 inputs. GLSL Multi TOP starts with one connector that takes many. |
 | Constant TOP colour reads lower than set when alpha is below 1 | Its `premultrgbbyalpha` toggle is on by default, so colour is multiplied by alpha (1, 0.5, 0.25 at alpha 0.5 reads 0.5, 0.25, 0.125). |
 | A live tool says TD "accepted the connection but did not answer" | The message names the reason Windows sees: busy, frozen, a dialog a script opened, minimized, cooking switched off, or closed. Call `get_td_info` once (it says why within a few seconds), then tell the user; do not retry in a loop. After a script, `get_mutation_status` says whether it finished. |
-| `create_td_node` says the name already exists | A node of that name is there (a timed-out earlier call may have made it): use it, or choose another name |
+| `create_td_node`: name already exists | Use that node or pick another name |
 | Re-imported `.tox` has all-broken references | Export wrote absolute paths — should have built with relative refs from the start (see rule 5) |
 | Project breaks when moved/zipped/opened elsewhere | Asset referenced by absolute path — copy assets into project folder, reference relatively |
 | Phase / uniform value won't change | Check `.expr` not just `.val` — an expression binding will override fixed values; clear the expr |

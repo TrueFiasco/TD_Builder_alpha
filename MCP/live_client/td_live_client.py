@@ -599,6 +599,48 @@ async def capture_top_output(arguments: dict) -> Sequence[Union[TextContent, Ima
         return _fail(await _failure_message(e, read_timeout=60.0))
 
 
+def _cook_time_lines(info: dict):
+    """The Cook Time row and, when the number is not the operator's cost now, a
+    note (ticket 13). An operator nothing views or uses stops cooking and keeps its
+    last cook time; reading a TOP's size (as get_top_info does) makes it cook."""
+    cook_time = info.get("cook_time")
+    shown = f"{cook_time:.3f} ms" if isinstance(cook_time, (int, float)) else "n/a"
+    if "frames_since_cook" not in info and "cook_abs_frame" not in info:
+        return (f"| Cook Time | {shown} (age not reported) |\n",
+                "\nThis webserver component is older than this client (MCP API before "
+                "1.11.0) and does not say when the operator last cooked: the cook time may "
+                "be old.\n")
+    ago = info.get("frames_since_cook")
+    rate = info.get("cook_rate")
+    by_call = bool(info.get("cooked_by_this_call"))
+    if ago is None:
+        before = "never cooked before"
+    else:
+        before = ("this frame" if ago == 0 else
+                  "the frame before" if ago == 1 else f"{ago} frames ago")
+        if ago > 1 and isinstance(rate, (int, float)) and rate > 0:
+            before += f", {ago / rate:.1f} s"
+    if by_call:
+        row = f"| Cook Time | {shown} (a cook this call made; before it: {before}) |\n"
+        if info.get("cooked_recently"):
+            return row, ""
+        earlier = "had never cooked" if ago is None else f"had last cooked {before}"
+        return row, ("\n⚠️ Reading this TOP's size made it cook, so the cook time is that "
+                     f"one cook. Before this call it {earlier}: nothing views or uses it, "
+                     "so in the running project it is not cooking and this is not its "
+                     "cost now.\n")
+    if ago is None:
+        return (f"| Cook Time | {shown} (never cooked) |\n",
+                "\n⚠️ The operator has never cooked, so there is no cook time; something "
+                "must view or use it for it to cook.\n")
+    row = f"| Cook Time | {shown} (last cooked {before}) |\n"
+    if info.get("cooked_recently"):
+        return row, ""
+    return row, (f"\n⚠️ The operator has not cooked recently (last {before}): the cook time "
+                 "is from then, not its cost now. It cooks again when something views or "
+                 "uses it.\n")
+
+
 async def get_top_info(arguments: dict) -> Sequence[TextContent]:
     """Get metadata about a TOP operator without capturing."""
     try:
@@ -613,12 +655,7 @@ async def get_top_info(arguments: dict) -> Sequence[TextContent]:
             data = response.json()
             if data.get("success") and data.get("data"):
                 info = data["data"]
-                cook_time = info.get('cook_time')
-                cook_row = (
-                    f"| Cook Time | {cook_time:.3f} ms |\n"
-                    if isinstance(cook_time, (int, float))
-                    else "| Cook Time | n/a |\n"
-                )
+                cook_row, cook_note = _cook_time_lines(info)
                 text = f"""## TOP Info: {info['operator_path']}
 
 | Property | Value |
@@ -627,7 +664,7 @@ async def get_top_info(arguments: dict) -> Sequence[TextContent]:
 | Aspect Ratio | {info['aspect']:.3f} |
 | Pixel Format | {info['pixel_format']} |
 | GPU Memory | {info['gpu_memory'] / 1024:.1f} KB |
-{cook_row}"""
+{cook_row}{cook_note}"""
                 return [TextContent(type="text", text=text)]
             return _fail(f"Failed to get TOP info: {_why(data)}")
 
@@ -2042,7 +2079,7 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_top_info",
-        description="Get metadata about a TOP operator (resolution, aspect, pixel format, GPU memory) without capturing.",
+        description="Get metadata about a TOP operator (resolution, aspect, pixel format, GPU memory, cook time) without capturing. The cook time says how many frames ago the operator last cooked; an operator nothing views or uses stops cooking and keeps an old cook time.",
         inputSchema={
             "type": "object",
             "properties": {

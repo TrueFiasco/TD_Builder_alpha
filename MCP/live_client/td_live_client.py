@@ -488,6 +488,40 @@ def _undo_note(data) -> str:
     return ""
 
 
+_FOLLOW_HOW = ("the Follow Agent toggle on the webserver component's parameters; "
+               "no restart needed")
+
+
+def _follow_row(info: dict) -> str:
+    """Ticket 50 (MCP API 1.13.0): whether the network editor follows the agent."""
+    state = info.get("followAgent")
+    if state == "on":
+        return f"| Follow agent | on: the network editor moves to each node edited ({_FOLLOW_HOW}) |\n"
+    if state == "off":
+        return f"| Follow agent | off (the editor is never touched; to switch on: {_FOLLOW_HOW}) |\n"
+    if state == "absent":
+        return ("| Follow agent | not available: this component has no Follow Agent toggle "
+                "(it runs 1.13.0 code from disk); drag in the current mcp_webserver_base.tox |\n")
+    return ("| Follow agent | not available: this webserver component is older than 1.13.0 "
+            "and cannot follow the agent |\n")
+
+
+def _follow_note(data) -> str:
+    """Ticket 50: where the network editor moved after an edit (Follow Agent on).
+    Nothing when the switch is off: the answer then has no ``follow``."""
+    if not isinstance(data, dict) or not isinstance(data.get("follow"), dict):
+        return ""
+    f = data["follow"]
+    if f.get("moved"):
+        return f"\nFollow agent: network editor {f.get('pane')} now shows {f.get('node')}."
+    why = f.get("why")
+    if why == "no_network_editor":
+        return "\nFollow agent is on, but no network editor is open; none was opened."
+    if why == "nothing_to_show":
+        return ""
+    return f"\nFollow agent is on, but the editor did not move: {f.get('error') or why}."
+
+
 def _glsl_sidecar_note(sc) -> str:
     """Create-reply note for a GLSL-family op: TD's create() ships docked shader
     DAT(s) and a `<name>_info` — name them so the agent writes shader code into
@@ -1449,6 +1483,7 @@ async def get_td_info(arguments: dict) -> Sequence[TextContent]:
 """
                 text += _project_rows(info.get("project"))
                 text += _timeline_rows(info.get("timeline"))
+                text += _follow_row(info)
                 # Session restore point (pre-mutation safety copy). Surface it so the
                 # AI can tell the user where rollback lives AND — critically — notice
                 # when the best-effort copy did NOT happen (skipped/unavailable), i.e.
@@ -1833,7 +1868,7 @@ async def create_td_node(arguments: dict) -> Sequence[TextContent]:
                 text += _glsl_sidecar_note(node.get("glsl_sidecars"))
                 text += _glsl_status_note(node.get("glslStatus"))
                 text += _restore_point_note(node)
-                text += _undo_note(node)
+                text += _undo_note(node) + _follow_note(node)
                 report = node.get("parameters")
                 if isinstance(report, dict) and report.get("failed"):
                     # Created, but not every parameter asked for was set.
@@ -1945,7 +1980,7 @@ async def update_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
                 text += _read_back_note(result, arguments["properties"], partial=bool(failed))
                 text += _glsl_status_note(result.get("glslStatus"))
                 text += _restore_point_note(result)
-                text += _undo_note(result)
+                text += _undo_note(result) + _follow_note(result)
                 # Partly done is a failed call: what was asked did not all happen.
                 return _fail(text) if failed else [TextContent(type="text", text=text)]
             if data.get("protected"):
@@ -1977,7 +2012,7 @@ async def delete_td_node(arguments: dict) -> Sequence[TextContent]:
             if data.get("success"):
                 text = f"Deleted: {arguments['node_path']}"
                 text += _restore_point_note(data.get("data") or {})
-                text += _undo_note(data.get("data") or {})
+                text += _undo_note(data.get("data") or {}) + _follow_note(data.get("data") or {})
                 return [TextContent(type="text", text=text)]
             return _fail(f"Failed: {_why(data)}")
 
@@ -2041,7 +2076,7 @@ async def wire_td_node(arguments: dict) -> Sequence[TextContent]:
                      else f"{node} now has no wired inputs."]
             text = "\n".join(lines)
             if d.get("changed"):
-                text += _undo_note(d) + _restore_point_note(d)
+                text += _undo_note(d) + _follow_note(d) + _restore_point_note(d)
             return [TextContent(type="text", text=text)]
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))
@@ -2069,7 +2104,7 @@ async def execute_python_script(arguments: dict) -> Sequence[TextContent]:
                 if result.get("stderr"):
                     text += f"\n**Stderr**:\n```\n{result['stderr']}\n```\n"
                 text += _restore_point_note(result)
-                text += _undo_note(result)
+                text += _undo_note(result) + _follow_note(result)
                 return [TextContent(type="text", text=_cut_answer(text))]
             return _fail(_cut_answer(f"Failed: {_why(data)}"))
 
@@ -2105,7 +2140,7 @@ async def exec_node_method(arguments: dict) -> Sequence[TextContent]:
                 payload = {k: v for k, v in payload.items() if k != "undo"}
                 text = json.dumps(payload, indent=2)
                 text += note
-                text += _undo_note(data["data"])
+                text += _undo_note(data["data"]) + _follow_note(data["data"])
                 return [TextContent(type="text", text=_cut_answer(text))]
             return _fail(_cut_answer(f"Failed: {_why(data)}"))
 

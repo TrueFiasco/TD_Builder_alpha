@@ -39,6 +39,7 @@ from utils.td_errors import (
 	script_errors,
 	split_messages,
 )
+from utils import follow as follow_editor
 from utils import undo as undo_steps
 from utils.td_wires import wires_into
 from utils.types import LogLevel, Result
@@ -112,6 +113,31 @@ def place(host, x, y):
 	for i, child in enumerate(host.docked):
 		child.nodeX, child.nodeY = x + i * 160, y - 120
 	return host
+
+
+def _safe_parent():
+	"""``td.parent()`` (the webserver component, in a request), or None."""
+	try:
+		return td.parent()
+	except Exception:  # noqa: BLE001
+		return None
+
+
+def _project_roots() -> list:
+	"""The top-level operators a script's new nodes can be under: the root's
+	children without TouchDesigner's own /ui and /sys and without the webserver
+	component (ticket 50, read only with Follow Agent on)."""
+	bridge = _bridge_component_path()
+	roots = []
+	try:
+		for o in td.op("/").children:
+			path = str(getattr(o, "path", ""))
+			if path in ("/ui", "/sys") or (bridge and path == bridge):
+				continue
+			roots.append(o)
+	except Exception:  # noqa: BLE001
+		return []
+	return roots
 
 
 def _bridge_component_path() -> Optional[str]:
@@ -835,6 +861,9 @@ class TouchDesignerApiService(IApiService):
 			"restorePoint": restore_point,
 			"project": self._project_state(),
 			"timeline": self._timeline_state(),
+			# Ticket 50 (MCP API 1.13.0): "on", "off", or "absent" (a component
+			# without the Follow Agent toggle).
+			"followAgent": follow_editor.switch_state(_safe_parent()),
 		}
 
 		return success_result(server_info)
@@ -1004,6 +1033,22 @@ class TouchDesignerApiService(IApiService):
 		self._record_mutation(tool, target, outcome)
 		data["mutation_seq"] = self._mutation_seq
 		data["restorePoint"] = self._restore_point_triple()
+		return data
+
+	@staticmethod
+	def _follow(data: dict, target) -> dict:
+		"""Ticket 50 (MCP API 1.13.0): with the component's Follow Agent toggle on,
+		move the open network editor to ``target`` (a node, or a function finding it)
+		and say so in ``follow``. Called after the edit's undo step closed and after
+		the edit was counted. With the toggle off nothing about the editor is read or
+		changed and the answer has no ``follow`` (utils/follow.py)."""
+		try:
+			host = td.parent()
+		except Exception:  # noqa: BLE001
+			host = None
+		report = follow_editor.follow(host, getattr(td, "ui", None), target)
+		if report is not None:
+			data["follow"] = report
 		return data
 
 	@staticmethod
@@ -1929,7 +1974,8 @@ class TouchDesignerApiService(IApiService):
 		if sidecars is not None:
 			result["glsl_sidecars"] = sidecars
 		result["undo"] = undo_report
-		return success_result(self._stamp_mutation(result, "create_node", new_node.path))
+		return success_result(self._follow(
+			self._stamp_mutation(result, "create_node", new_node.path), new_node))
 
 	@staticmethod
 	def _name_taken(taken, node_name: str) -> Result:
@@ -2033,9 +2079,9 @@ class TouchDesignerApiService(IApiService):
 					target, action, i_in, None, None, False, [], None))
 			with undo_steps.step(td.ui, "wire_td_node", f"disconnect {target_path}[{i_in}]") as undo_report:
 				conn_in.disconnect()
-			return success_result(self._stamp_mutation(self._wire_answer(
+			return success_result(self._follow(self._stamp_mutation(self._wire_answer(
 				target, action, i_in, None, None, True, before, undo_report),
-				"wire_node", target_path))
+				"wire_node", target_path), target))
 
 		if not source_path:
 			return error_result(
@@ -2103,9 +2149,9 @@ class TouchDesignerApiService(IApiService):
 				f"({src_family or '?'}) into input {i_in} of {target_path} ({dst_family or '?'}); "
 				"it raised no error. The families may not connect.",
 				{"inputs": _wired_inputs(target), "undo": undo_report})
-		return success_result(self._stamp_mutation(self._wire_answer(
+		return success_result(self._follow(self._stamp_mutation(self._wire_answer(
 			target, action, i_in, source_shown, i_out, True, before, undo_report),
-			"wire_node", target_path))
+			"wire_node", target_path), target))
 
 	@staticmethod
 	def _resolve_source(target, source_path: str):
@@ -2186,8 +2232,9 @@ class TouchDesignerApiService(IApiService):
 
 		processed_result = self._process_method_result(result)
 
-		return success_result(self._stamp_mutation(
-			{"result": processed_result, "undo": undo_report}, "exec_node_method", node_path))
+		return success_result(self._follow(self._stamp_mutation(
+			{"result": processed_result, "undo": undo_report}, "exec_node_method", node_path),
+			lambda: td.op(node_path)))
 
 	def exec_python_script(self, script: str) -> Result:
 		"""Execute a Python script directly in TouchDesigner
@@ -2258,6 +2305,20 @@ class TouchDesignerApiService(IApiService):
 			# docked children as a group.
 			"place":     place,
 		})
+
+		# Ticket 50: only with the Follow Agent toggle on, note which operators exist
+		# (the highest id) and which one place() moved last, to show the newest one
+		# after the script. With it off nothing extra is read or wrapped.
+		follow_on = follow_editor.switch_state(_safe_parent()) == "on"
+		follow_seen = {"placed": None, "before": 0}
+		if follow_on:
+			follow_seen["before"] = follow_editor.max_id(_project_roots())
+
+			def _placed(host, x, y):
+				follow_seen["placed"] = host
+				return place(host, x, y)
+
+			local_vars["place"] = _placed
 
 		stdout_capture = io.StringIO()
 		stderr_capture = io.StringIO()
@@ -2357,7 +2418,7 @@ class TouchDesignerApiService(IApiService):
 			stdout_val = stdout_capture.getvalue()
 			stderr_val = stderr_capture.getvalue()
 
-			return success_result(self._stamp_mutation(
+			answer = self._stamp_mutation(
 				{
 					"result": processed_result,
 					"stdout": stdout_val,
@@ -2366,7 +2427,14 @@ class TouchDesignerApiService(IApiService):
 				},
 				"exec_python_script",
 				"<script>",
-			))
+			)
+			if follow_on:
+				# Once, at the end: the operator the script created last, else the one
+				# place() moved last; a script that only read moves nothing.
+				answer = self._follow(answer, lambda: (
+					follow_editor.newest_created(_project_roots(), follow_seen["before"])
+					or follow_seen["placed"]))
+			return success_result(answer)
 
 	@staticmethod
 	def _script_calls_time_sleep(tree: ast.Module) -> bool:
@@ -2633,7 +2701,8 @@ class TouchDesignerApiService(IApiService):
 			)
 			if glsl_receipt is not None:
 				result["glslStatus"] = glsl_receipt
-			return success_result(self._stamp_mutation(result, "update_node", node_path))
+			return success_result(self._follow(
+				self._stamp_mutation(result, "update_node", node_path), node))
 		else:
 			log_message(
 				f"No properties were updated. Failed: {failed_properties}",

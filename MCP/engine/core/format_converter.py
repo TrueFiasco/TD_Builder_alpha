@@ -19,6 +19,7 @@ from .custom_pars import design_custom_par_findings
 from .item_lists import design_item_list_findings
 from . import input_limits as _input_limits
 from . import wires as _wires
+from . import node_layout as _node_layout
 from .component_registry import (
     connectors as _registry_connectors,
     load_registry as _load_component_registry,
@@ -256,6 +257,11 @@ class FormatConverter:
             builder_json, lambda node: ":".join(self._split_family(node)))
         # Operators wired below the inputs they need: a hint, never an error.
         network.input_findings = input_notes
+        # Nodes the builder would put on top of each other, docked helper DATs included,
+        # placed by the builder's own numbers (core/node_layout.py): advice, never an error.
+        network.layout_findings = _node_layout.design_layout_findings(
+            builder_json, lambda node: ":".join(self._split_family(node)),
+            _node_layout.load_docked_specs())
 
         return network
 

@@ -276,7 +276,7 @@ def test_tracked_data_matches_the_owner_ruling():
         "Layer TOP": "Layer Mix TOP"}
     assert len(by["deprecated"]) == 12
     new = DATA["new_operators"]
-    assert len(new) == 15          # 10 approved on 16 Dec, 5 new in 2025.33550
+    assert len(new) == 15          # 10 approved on 16 Dec, 5 new in 2025.33550 (7b, 19 Dec)
     assert {new["FreeD In CHOP"]["formerly"], new["Stype In CHOP"]["formerly"]} == \
         {"FreeD CHOP", "Stype CHOP"}
     # The create token TouchDesigner 2025.33550 itself writes (saved, expanded).

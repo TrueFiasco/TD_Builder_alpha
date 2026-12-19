@@ -3,7 +3,8 @@
 ## Unreleased
 
 ### Changed
-- **The KB follows TouchDesigner 2025.33550.** The census was recaptured on 2025.33550
+- **The KB follows TouchDesigner 2025.33550** (owner-approved edits 7b and 15-19, 19 Dec
+  2026: "approve all 6"). The census was recaptured on 2025.33550
   (655 creatable operators, was 650; the census now records the count change and its
   reason), `operator_types.json` regenerated from it, and the corrections the next KB
   build applies are now those for 2025.33550 (`kb_build/corrections_data/kb_2025_33550.json`,

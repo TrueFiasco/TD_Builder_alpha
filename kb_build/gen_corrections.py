@@ -8,6 +8,12 @@ script turns those into ``kb_build/corrections_data/kb_<build>.json``, which
 ``kb_build/corrections.py`` applies during every KB build. Re-run it to repeat
 the step; ``--check`` verifies the tracked file without writing.
 
+The corrections are for the build the measurement was made on (its td_build).
+For a later build, measure it (scripts/measure_td_parameters.py) and pass the
+measurement of the build the list was approved on as --previous-measured: what
+TouchDesigner changed between the two goes in as edits 15 to 17 below, and the
+edits approved on the earlier build are checked against the new measurement.
+
 Only what was approved goes in, and no prose from Derivative: parameter
 descriptions and operator summaries are read from the installed TouchDesigner at
 build time. Names, types, defaults, menu words and limits are kept, except the
@@ -22,6 +28,7 @@ The approved edits, by number:
   4  add real parameters that are missing                    -> add
   6  operators that no longer exist                          -> lifecycle
   7  operators the KB does not have                          -> new_operators
+ 7b  the five 2025.33550 added (approved 19 Dec 2026)        -> new_operators
   9  pathsop became pathop, and 39 more names this build
      renamed or dropped (approved 17 Dec 2026)               -> remove_renamed
      the current name of each old one TouchDesigner still
@@ -31,13 +38,32 @@ The approved edits, by number:
  13  hard limits (clampMin / clampMax)                       -> limits
  14  the unused menu block of build_instructions             -> drop_menu_block
 
-Usage (the inputs are not tracked; pass their paths):
+What a later build changed (--previous-measured), and the menus; for
+2025.33550 all approved 19 Dec 2026 ("approve all 6", with 7b above):
+ 15  parameters the build added (not hidden), with the
+     records of their groups                                  -> add
+ 16  parameters the build renamed or removed; the old name
+     TouchDesigner still accepts                              -> remove_renamed,
+                                                                 former_names
+ 17  defaults, types, labels and pages the build changed      -> update
+ 18  every fixed menu (style Menu) lists the words and labels
+     TouchDesigner offers and is a menu; a text menu (StrMenu)
+     the KB lists words for takes them from the measurement   -> menus, text_menus
+ 19  old menu words TouchDesigner still accepts, and the word
+     each becomes (--menu-words, tried live)                  -> former_words
+
+Usage (the inputs are not tracked; pass their paths). 2025.33550:
   py -3.11 kb_build/gen_corrections.py --edits edits.json \\
-      --measured measured-parameters-33070.json \\
-      --measured-new measured-new-operators-33070.json \\
-      --measured-groups measured-groups-button-slider-33070.json \\
-      --old-names measured-old-names-33070.json \\
-      --tokens new-operator-tokens-33070.txt --kb KB/operators.json [--check]
+      --measured measured-parameters-2025.33550.json \\
+      --measured-new measured-new-operators-2025.33550.json \\
+      --previous-measured measured-parameters-33070.json \\
+      --previous-measured-new measured-new-operators-33070.json \\
+      --old-names measured-old-names-2025.33550.json \\
+      --menu-words tried-menu-words-2025.33550.json \\
+      --tokens new-operator-tokens-2025.33550.txt \\
+      --kb "New KB build/Output/build_gate/operators.regrounded.json" [--check]
+The 2025.33070 file (17 Dec 2026, in git history) took --measured-groups
+measured-groups-button-slider-33070.json and no --previous-measured.
 """
 from __future__ import annotations
 

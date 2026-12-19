@@ -3,6 +3,17 @@
 ## Unreleased
 
 ### Added
+- **Each live edit is one undo step in TouchDesigner.** The webserver component wraps
+  every edit it serves (create, update and delete through the node tools,
+  `exec_node_method`, one whole `execute_python_script` call) in an undo block, so the
+  artist can take back any single thing the agent did with Ctrl+Z. Edit > Undo names it
+  `TD Builder: <tool> <target>`. A script that fails part way leaves what ran as that
+  step, and the error answer says so; a script's own undo block folds into the step;
+  read-only requests make none. Each edit's answer carries `undo` (`step`, `recorded`).
+  `TD_BUILDER_LIVE_UNDO=0` in TouchDesigner's environment switches it off. Measured on
+  2025.33070: no measurable cost on a 100-node script. Needs the new component (MCP API
+  1.9.0); with an older one the live client says after each edit that Ctrl+Z will not
+  take it back.
 - **A lock that makes the live bridge answer this machine only.** Set
   `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own environment and restart it.
   The webserver component then binds its port to `127.0.0.1` (the Web Server DAT's

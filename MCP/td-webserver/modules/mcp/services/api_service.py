@@ -39,6 +39,7 @@ from utils.td_errors import (
 	script_errors,
 	split_messages,
 )
+from utils import undo as undo_steps
 from utils.td_wires import wires_into
 from utils.types import LogLevel, Result
 from utils.version import get_mcp_api_version
@@ -464,8 +465,9 @@ class TouchDesignerApiService(IApiService):
 	"""Implementation of the TouchDesigner API service"""
 
 	def __init__(self):
-		# Session-start safety net: TD's auto-backup only fires on save, and API
-		# mutations skip the undo stack. Before the FIRST mutating call per server
+		# Session-start safety net: TD's auto-backup only fires on save. Since MCP
+		# API 1.9.0 each API mutation is one undo step (utils/undo.py), but undo
+		# does not outlive TouchDesigner. Before the FIRST mutating call per server
 		# process we COPY the last-saved .toe to a restore point — a pure filesystem
 		# copy via _snapshot_toe(), never project.save(), so no modal dialog can hang
 		# the WebServer thread. Guarded by _session_saved → at most one copy per process.
@@ -488,8 +490,9 @@ class TouchDesignerApiService(IApiService):
 	def _ensure_session_restore_point(self) -> None:
 		"""Copy the last-saved .toe to a restore point once, before the first mutation.
 
-		API mutations skip TD's undo stack and auto-backup only fires on save, so we
-		capture a whole-project restore point. This is a PURE FILESYSTEM COPY
+		TD's auto-backup only fires on save, and the undo steps API mutations make
+		(MCP API 1.9.0) are gone when TouchDesigner closes, so we capture a
+		whole-project restore point. This is a PURE FILESYSTEM COPY
 		(_snapshot_toe) of the on-disk .toe — it never calls project.save(), so no TD
 		modal dialog can be raised in ANY project state, and it never rebinds the
 		project identity or increments the filename. It does NOT touch the .tox the
@@ -1590,31 +1593,37 @@ class TouchDesignerApiService(IApiService):
 				f"Parent node not found at path: {parent_path}",
 			)
 
-		# B15 — when no name is supplied, use 1-arg create() so TD auto-names
-		# (math1, math2, ...). Passing node_name=None to the 2-arg form produces
-		# a node literally named "None".
-		if node_name is None:
-			new_node = parent_node.create(node_type)
-		else:
-			new_node = parent_node.create(node_type, node_name)
+		# One undo step: the node, its parameters and its position (utils/undo.py).
+		parent_shown = str(getattr(parent_node, "path", parent_path)).rstrip("/")
+		undo_target = (
+			f"{parent_shown}/{node_name}" if node_name else f"{node_type} in {parent_shown or '/'}"
+		)
+		with undo_steps.step(td.ui, "create_td_node", undo_target) as undo_report:
+			# B15 — when no name is supplied, use 1-arg create() so TD auto-names
+			# (math1, math2, ...). Passing node_name=None to the 2-arg form produces
+			# a node literally named "None".
+			if node_name is None:
+				new_node = parent_node.create(node_type)
+			else:
+				new_node = parent_node.create(node_type, node_name)
 
-		if new_node is None or not new_node.valid:
-			return error_result(
-				f"Failed to create node of type {node_type} under {parent_path}"
-			)
+			if new_node is None or not new_node.valid:
+				return error_result(
+					f"Failed to create node of type {node_type} under {parent_path}"
+				)
 
-		param_report = None
-		if parameters is not None:
-			# Every name not set is reported with its reason, never only logged.
-			set_names, failed, differs = self._write_properties(new_node, parameters)
-			param_report = {"set": set_names, "failed": failed, "readBackDiffers": differs}
+			param_report = None
+			if parameters is not None:
+				# Every name not set is reported with its reason, never only logged.
+				set_names, failed, differs = self._write_properties(new_node, parameters)
+				param_report = {"set": set_names, "failed": failed, "readBackDiffers": differs}
 
-		if coords:
-			place(
-				new_node,
-				coords.get("nodeX", new_node.nodeX),
-				coords.get("nodeY", new_node.nodeY),
-			)
+			if coords:
+				place(
+					new_node,
+					coords.get("nodeX", new_node.nodeX),
+					coords.get("nodeY", new_node.nodeY),
+				)
 
 		node_info = self._get_node_summary(new_node)
 		# W6.3 (B36) — surface path/name/type at top-level data so existing
@@ -1636,6 +1645,7 @@ class TouchDesignerApiService(IApiService):
 		sidecars = _glsl_sidecar_summary(new_node)
 		if sidecars is not None:
 			result["glsl_sidecars"] = sidecars
+		result["undo"] = undo_report
 		return success_result(self._stamp_mutation(result, "create_node", new_node.path))
 
 	def delete_node(self, node_path: str) -> Result:
@@ -1647,12 +1657,16 @@ class TouchDesignerApiService(IApiService):
 			return error_result(f"Node not found at path: {node_path}")
 
 		node_info = self._get_node_summary(node)
-		node.destroy()
+		with undo_steps.step(
+			td.ui, "delete_td_node", getattr(node, "path", node_path)
+		) as undo_report:
+			node.destroy()
 
 		if td.op(node_path) is None:
 			log_message(f"Node deleted successfully: {node_path}", LogLevel.DEBUG)
 			return success_result(self._stamp_mutation(
-				{"deleted": True, "node": node_info}, "delete_node", node_path))
+				{"deleted": True, "node": node_info, "undo": undo_report},
+				"delete_node", node_path))
 		else:
 			log_message(
 				f"Failed to verify node deletion: {node_path}", LogLevel.WARNING
@@ -1672,18 +1686,23 @@ class TouchDesignerApiService(IApiService):
 		if not hasattr(node, method):
 			return error_result(f"Method {method} not found on node {node_path}")
 
+		method_name = method
 		method = getattr(node, method)
 		if not callable(method):
 			return error_result(f"{method} is not a callable method")
 
-		try:
-			result = method(*args, **kwargs)
-		except Exception:
-			# R1: the method may have mutated the graph before raising — flag the
-			# session dirty (NO seq bump) so recovery state stays honest, then let
-			# the exception propagate to the controller's error path unchanged.
-			self._record_failed_mutation("exec_node_method", node_path)
-			raise
+		with undo_steps.step(
+			td.ui, "exec_node_method", f"{getattr(node, 'path', node_path)}.{method_name}()"
+		) as undo_report:
+			try:
+				result = method(*args, **kwargs)
+			except Exception:
+				# R1: the method may have mutated the graph before raising — flag the
+				# session dirty (NO seq bump) so recovery state stays honest, then let
+				# the exception propagate to the controller's error path unchanged.
+				# The undo block closes on the way out (utils/undo.py).
+				self._record_failed_mutation("exec_node_method", node_path)
+				raise
 
 		log_message(
 			f"Method: {method}, args: {args}, kwargs: {kwargs}, result: {result}",
@@ -1697,7 +1716,7 @@ class TouchDesignerApiService(IApiService):
 		processed_result = self._process_method_result(result)
 
 		return success_result(self._stamp_mutation(
-			{"result": processed_result}, "exec_node_method", node_path))
+			{"result": processed_result, "undo": undo_report}, "exec_node_method", node_path))
 
 	def exec_python_script(self, script: str) -> Result:
 		"""Execute a Python script directly in TouchDesigner
@@ -1824,14 +1843,22 @@ class TouchDesignerApiService(IApiService):
 			contextlib.redirect_stdout(stdout_capture),
 			contextlib.redirect_stderr(stderr_capture),
 		):
-			try:
-				# Single namespace (globals IS locals) so the script behaves like real
-				# module-level code: comprehensions, generator expressions, and nested
-				# defs resolve free names (imports, loop vars, helpers) via the same dict
-				# top-level statements write into. Side effect: scripts lose implicit
-				# access to this module's own globals; td/tdu are injected into local_vars.
-				exec(code, local_vars)
-			except Exception as exec_error:
+			exec_error = None
+			# The whole script is one undo step; one that fails part way leaves what
+			# it did before the error as that step (utils/undo.py).
+			with undo_steps.step(
+				td.ui, "execute_python_script", undo_steps.script_excerpt(script)
+			) as undo_report:
+				try:
+					# Single namespace (globals IS locals) so the script behaves like real
+					# module-level code: comprehensions, generator expressions, and nested
+					# defs resolve free names (imports, loop vars, helpers) via the same dict
+					# top-level statements write into. Side effect: scripts lose implicit
+					# access to this module's own globals; td/tdu are injected into local_vars.
+					exec(code, local_vars)
+				except Exception as caught:
+					exec_error = caught
+			if exec_error is not None:
 				# R1: the script may have mutated the graph before raising — flag
 				# the session dirty (NO seq bump) before returning the error. The
 				# earlier returns (parse/compile SyntaxError, time.sleep guard) fire
@@ -1842,6 +1869,7 @@ class TouchDesignerApiService(IApiService):
 				partial_stdout = stdout_capture.getvalue()
 				partial_stderr = stderr_capture.getvalue()
 				message = f"Script execution failed: {str(exec_error)}"
+				message += undo_steps.failure_note(undo_report)
 				if partial_stdout:
 					message += (
 						"\n--- stdout captured before failure ---\n" + partial_stdout
@@ -1863,6 +1891,7 @@ class TouchDesignerApiService(IApiService):
 					"result": processed_result,
 					"stdout": stdout_val,
 					"stderr": stderr_val,
+					"undo": undo_report,
 				},
 				"exec_python_script",
 				"<script>",
@@ -2095,9 +2124,21 @@ class TouchDesignerApiService(IApiService):
 		if node is None or not node.valid:
 			return error_result(f"Node not found at path: {node_path}")
 
-		updated_properties, failed_properties, differs = self._write_properties(
-			node, properties
-		)
+		# One undo step: every parameter written, and the GLSL receipt's docked
+		# `<name>_info` DAT when it makes one (utils/undo.py).
+		with undo_steps.step(
+			td.ui, "update_td_node_parameters", getattr(node, "path", node_path)
+		) as undo_report:
+			updated_properties, failed_properties, differs = self._write_properties(
+				node, properties
+			)
+			# W-A3 — if this write could have affected a shader (GLSL op, or a
+			# .text / shader-source-par write on a DAT a GLSL op reads), staple the
+			# compile status onto the receipt so the failure is flagged WITHOUT the
+			# caller having to remember to check. Best-effort; never blocks the write.
+			glsl_receipt = (
+				_run_glsl_receipt(node, properties) if updated_properties else None
+			)
 
 		result = {
 			"path": node_path,
@@ -2108,6 +2149,7 @@ class TouchDesignerApiService(IApiService):
 			# TouchDesigner holds for each one that is not what was asked.
 			"readBackChecked": len(updated_properties),
 			"readBackDiffers": differs,
+			"undo": undo_report,
 		}
 
 		if updated_properties:
@@ -2115,11 +2157,6 @@ class TouchDesignerApiService(IApiService):
 				f"Successfully updated properties: {updated_properties}",
 				LogLevel.DEBUG,
 			)
-			# W-A3 — if this write could have affected a shader (GLSL op, or a
-			# .text / shader-source-par write on a DAT a GLSL op reads), staple the
-			# compile status onto the receipt so the failure is flagged WITHOUT the
-			# caller having to remember to check. Best-effort; never blocks the write.
-			glsl_receipt = _run_glsl_receipt(node, properties)
 			if glsl_receipt is not None:
 				result["glslStatus"] = glsl_receipt
 			return success_result(self._stamp_mutation(result, "update_node", node_path))

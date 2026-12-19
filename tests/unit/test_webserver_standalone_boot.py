@@ -96,15 +96,41 @@ _PRELUDE = textwrap.dedent(
 )
 
 
+# Settings of this machine a child boot must not see (ticket 35: the read-only one
+# was cleared under a wrong name, so with read-only mode set the boots failed).
+_CLEARED_FOR_CHILD = (
+	"TD_BUILDER_LIVE_READONLY",
+	"TD_BUILDER_LIVE_LOCAL_ONLY",  # the lock tests switch it on themselves
+	"TD_BUILDER_LIVE_UNDO",
+	"TD_BUILDER_LIVE_MAX_REQUEST_BYTES",
+)
+
+
+def _child_env() -> dict:
+	env = dict(os.environ)
+	env["TD_API_TOKEN"] = "test-token"  # never write ~/.td_builder/api_token
+	env.pop(boot_mod.MODULES_ENV, None)
+	for name in _CLEARED_FOR_CHILD:
+		env.pop(name, None)
+	return env
+
+
+def test_child_boots_never_see_this_machines_live_settings(monkeypatch):
+	"""Ticket 35: the names cleared are the ones the component reads."""
+	tier_policy = _load("td_webserver_tier_policy_undertest",
+	                    MODULES / "mcp" / "controllers" / "tier_policy.py")
+	assert tier_policy.READONLY_ENV in _CLEARED_FOR_CHILD
+	for name in _CLEARED_FOR_CHILD:
+		monkeypatch.setenv(name, "1")
+	env = _child_env()
+	assert not set(_CLEARED_FOR_CHILD) & set(env)
+
+
 def _run(body: str, tmp_path: Path) -> dict:
 	"""Run ``body`` after the prelude; it must print one JSON line last."""
 	script = tmp_path / "child.py"
 	script.write_text(_PRELUDE + textwrap.dedent(body), encoding="utf-8")
-	env = dict(os.environ)
-	env["TD_API_TOKEN"] = "test-token"  # never write ~/.td_builder/api_token
-	env.pop(boot_mod.MODULES_ENV, None)
-	env.pop("TD_LIVE_READONLY", None)
-	env.pop("TD_BUILDER_LIVE_LOCAL_ONLY", None)  # the lock tests switch it on themselves
+	env = _child_env()
 	# -S: no site-packages, like TouchDesigner's Python (which has no MCP SDK). The
 	# SDK case is covered by a pip-style `mcp` package in the user-modules test.
 	proc = subprocess.run(
@@ -777,6 +803,16 @@ def test_toc_lists_each_file_once_parents_first(composed):
 		if "/" in rel:
 			parent_n = rel.rsplit("/", 1)[0] + ".n"
 			assert parent_n in toc[:i], f"{rel} listed before {parent_n}"
+
+
+def test_webserver_dat_keeps_touchdesigners_default_tls_minimum(composed):
+	"""Ticket 35: the component was built with a TLS 1.0 minimum; 2025.33070 and
+	2025.33550 default to TLS 1.2. A parameter left at its default is not written,
+	so the component follows TouchDesigner's own default."""
+	_, tox_files, _ = composed
+	parm = tox_files[f"{gen.COMP}/mpc_webserver.parm"].decode()
+	assert "minprotocol" not in parm
+	assert "tls10" not in parm
 
 
 def test_dat_names_are_legal():

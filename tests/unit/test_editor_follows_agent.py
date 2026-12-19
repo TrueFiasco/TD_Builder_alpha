@@ -170,6 +170,14 @@ def test_no_host_counts_as_absent():
     assert follow.switch_state(None) == "absent"
 
 
+def test_only_a_real_on_is_on():
+    """A stand-in (a MagicMock component in other tests) or an odd value is off."""
+    host = mock.MagicMock(name="host")
+    assert follow.switch_state(host) == "off"
+    par = types.SimpleNamespace(eval=lambda: "yes")
+    assert follow.switch_state(types.SimpleNamespace(par=types.SimpleNamespace(Followagent=par))) == "off"
+
+
 @pytest.mark.parametrize("state", ["off", "absent"])
 def test_off_touches_nothing_about_the_editor(state):
     ui = _UntouchableUI()

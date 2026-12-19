@@ -54,7 +54,10 @@ def switch_state(host: Any) -> str:
 	if par is None:
 		return "absent"
 	try:
-		return "on" if bool(par.eval()) else "off"
+		value = par.eval()
+		# Only a real on (a toggle evaluates to True): anything else, a stand-in
+		# or an unexpected value included, is off.
+		return "on" if isinstance(value, (bool, int)) and value else "off"
 	except Exception:  # noqa: BLE001 - an unreadable switch is off
 		return "off"
 

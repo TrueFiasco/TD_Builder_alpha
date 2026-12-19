@@ -23,6 +23,7 @@ short TTL — see ``_find_glsl_consumer_projectwide``) — always via the ops' o
 stage, and the on-disk .glsl/.vert/.frag its ``file`` par syncs to).
 """
 
+import fnmatch
 import time
 from typing import Any, Optional
 
@@ -155,7 +156,7 @@ class GlslStatusService:
             if not result.get("success"):
                 return None
             data = result["data"]
-            return {
+            receipt = {
                 "checked_node": data["node_path"],
                 "op_type": data["op_type"],
                 # is_glsl gates the client's success-confirmation note
@@ -173,6 +174,12 @@ class GlslStatusService:
                 # without a follow-up call.
                 "shader_sources": data.get("shader_sources", []),
             }
+            # Ticket 16: an output attribute the GLSL POP's output does not have is
+            # ignored by TouchDesigner with no error and no warning.
+            missing = missing_output_attributes(target)
+            if missing is not None:
+                receipt["missing_output_attributes"] = missing
+            return receipt
         except Exception as e:  # noqa: BLE001 — best-effort; never break the mutation
             log_message(f"GLSL receipt check skipped: {e}", LogLevel.WARNING)
             return None
@@ -592,6 +599,57 @@ class GlslStatusService:
         if not text:
             return []
         return [ln.strip() for ln in str(text).splitlines() if ln.strip()]
+
+
+_ATTR_LISTS = {"point": "pointAttributes", "vert": "vertAttributes", "prim": "primAttributes"}
+
+
+def missing_output_attributes(node: Any) -> Optional[dict]:
+    """Ticket 16: the names in a GLSL POP's ``outputattrs`` that its output does not
+    have, after the cook the receipt already forced. Measured on 2025.33550:
+    ``outputattrs='P Cd'`` on a GLSL POP fed by a Grid POP compiles with no error and
+    no warning, and its ``pointAttributes`` are P, N, Tex; an attribute the op itself
+    creates (its "Create Attributes" list) is in the output. Names are compared in
+    the class ``attrclass`` selects (all classes if it cannot be read); a name with
+    wildcard characters is a pattern and counts as missing when it matches nothing.
+
+    Returns ``{"names", "attrclass", "present"}`` or None: not a POP with
+    ``outputattrs``, nothing missing, or anything that cannot be read (never raises).
+    """
+    try:
+        if not str(getattr(node, "OPType", "")).endswith("POP"):
+            return None
+        par = getattr(getattr(node, "par", None), "outputattrs", None)
+        if par is None:
+            return None
+        asked = str(par.eval() if callable(getattr(par, "eval", None)) else par.val).split()
+        if not asked:
+            return None
+        cls_par = getattr(node.par, "attrclass", None)
+        attrclass = None
+        if cls_par is not None:
+            attrclass = str(cls_par.eval() if callable(getattr(cls_par, "eval", None)) else cls_par.val)
+        lists = [_ATTR_LISTS[attrclass]] if attrclass in _ATTR_LISTS else list(_ATTR_LISTS.values())
+        present = []
+        for attr_list in lists:
+            for attr in getattr(node, attr_list):
+                name = str(getattr(attr, "name", attr))
+                if name not in present:
+                    present.append(name)
+        missing = []
+        for name in asked:
+            if any(ch in name for ch in "*?["):
+                found = any(fnmatch.fnmatchcase(p, name) for p in present)
+            else:
+                found = name in present
+            if not found:
+                missing.append(name)
+        if not missing:
+            return None
+        return {"names": missing, "attrclass": attrclass if attrclass in _ATTR_LISTS else None,
+                "present": present}
+    except Exception:  # noqa: BLE001 — a note we cannot be sure of is no note
+        return None
 
 
 # Singleton for use by controllers + api_service (W-A3).

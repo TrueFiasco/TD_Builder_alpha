@@ -160,6 +160,18 @@ reading it still works. A script can still do it, and the skill says not to:
 change the component by hand. A component older than 1.10.0 does what it is
 told.
 
+## GLSL POP output attributes
+
+A GLSL POP whose `outputattrs` names an attribute its output does not have (not
+in the input, not created by the op) compiles with no error and no warning
+(measured on 2025.33550 with `P Cd` on a Grid POP). Since MCP API 1.10.0 the
+compile-status receipt after an edit of a GLSL POP lists such names
+(`missing_output_attributes`: the names, the attribute class, what the output
+has), and the client turns it into a note. Wildcard names count as missing when
+they match nothing. The check is in the live receipt only, not in `td_validate`
+(owner's answer). This receipt is imported at request time, so an older
+component beside a newer one gets it too (see below).
+
 ## Two components in one TouchDesigner
 
 Loading never depends on what is already in memory: the component reads its

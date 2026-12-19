@@ -175,6 +175,11 @@
   expert prompts match.
 
 ### Fixed
+- **A GLSL POP output attribute that does not exist is named** (ticket 16; owner: in the
+  live receipt, not in `td_validate`; MCP API 1.10.0). `outputattrs='P Cd'` compiled with
+  no error and no warning and `Cd` was simply not there. The receipt after a GLSL POP
+  edit now names each output attribute the output does not have, with what it has; an
+  attribute the op creates gets no note.
 - **The node tools cannot delete or change the webserver component** they talk through
   (ticket 11; MCP API 1.10.0). Delete on it, inside it or on a component containing it,
   parameter edits on it or inside it, creating inside it and `exec_node_method`

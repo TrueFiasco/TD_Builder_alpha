@@ -484,10 +484,28 @@ def _glsl_status_note(gs) -> str:
         # on-disk file feeding it when the DAT is file-synced.
         lines.extend(_shader_source_lines(gs.get("shader_sources")))
         lines.append("Fix the shader before continuing — the op is running as a no-op.")
-        return "\n".join(lines)
+        return "\n".join(lines) + _missing_output_attrs_note(gs)
     if gs.get("is_glsl"):
-        return f"\n\n✅ GLSL compile OK on `{node}`."
+        return f"\n\n✅ GLSL compile OK on `{node}`." + _missing_output_attrs_note(gs)
     return ""
+
+
+def _missing_output_attrs_note(gs: dict) -> str:
+    """Ticket 16 (MCP API 1.10.0): names in a GLSL POP's outputattrs that its output
+    does not have. TouchDesigner ignores them with no error and no warning."""
+    m = gs.get("missing_output_attributes")
+    if not isinstance(m, dict) or not m.get("names"):
+        return ""
+    names = ", ".join(f"`{n}`" for n in m["names"])
+    cls = m.get("attrclass")
+    present = ", ".join(m.get("present") or []) or "none"
+    return (
+        f"\n⚠️ outputattrs names {names}, which the output of `{gs.get('checked_node', '?')}` "
+        f"does not have{f' as a {cls} attribute' if cls else ''} (it has: {present}). "
+        "TouchDesigner ignores it silently: a shader that writes it fails to compile, one "
+        "that does not leaves it missing. Fix the name, or create the attribute (Create "
+        "Attributes on the GLSL POP)."
+    )
 
 
 # =============================================================================
@@ -2101,7 +2119,8 @@ TD_LIVE_TOOLS: List[Tool] = [
             "fires nothing). To fire a pulse par's onPulse, run op('/path').par.<x>.pulse() "
             "via execute_python_script (exec_node_method cannot resolve dotted par paths). "
             "GLSL-affecting writes get a compile-status receipt; if the checked GLSL op "
-            "has no Info DAT, a persistent <name>_info is created and docked to it. "
+            "has no Info DAT, a persistent <name>_info is created and docked to it; on a "
+            "GLSL POP it also names any outputattrs entry its output does not have. "
             "Refused on the TD Builder webserver component this tool talks through and "
             "anything inside it (nothing is changed; reading them works)."
         ),

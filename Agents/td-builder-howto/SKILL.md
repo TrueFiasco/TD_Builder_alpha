@@ -328,7 +328,7 @@ Always prefer `td-builder` / `td-builder-live` namespace tools over generic ones
 
 `capture_top_output` uses parameter name `operator_path` (not `node_path`). Getting this wrong returns "Input validation error".
 
-`create_td_node` auto-suffixes on name collision — if you ask for `cloudSurf_compute` and one exists, you'll get `cloudSurf_compute1`; the answer warns and names it. Use the returned name.
+`create_td_node` refuses a name that is taken: if `cloudSurf_compute` exists, nothing is created and the answer names that node, its type and path. Use it, or choose another name. (An older webserver component adds a number instead, `cloudSurf_compute1`, and the answer says so.)
 
 ### Offline tools — do not forget these
 
@@ -434,7 +434,7 @@ You cannot read keyboard input via the MCP. Keys 1/2/3 are for the user after ha
 | A GLSL TOP needs a 4th input | GLSL TOP has 3 inputs. GLSL Multi TOP starts with one connector that takes many. |
 | Constant TOP colour reads lower than set when alpha is below 1 | Its `premultrgbbyalpha` toggle is on by default, so colour is multiplied by alpha (1, 0.5, 0.25 at alpha 0.5 reads 0.5, 0.25, 0.125). |
 | A live tool says TD "accepted the connection but did not answer" | The message names the reason Windows sees: busy, frozen, a dialog a script opened, minimized, cooking switched off, or closed. Call `get_td_info` once (it says why within a few seconds), then tell the user; do not retry in a loop. After a script, `get_mutation_status` says whether it finished. |
-| Created op with name X but tool returned X1 | Name collision auto-suffix — use the returned name |
+| `create_td_node` says the name already exists | A node of that name is there (a timed-out earlier call may have made it): use it, or choose another name |
 | Re-imported `.tox` has all-broken references | Export wrote absolute paths — should have built with relative refs from the start (see rule 5) |
 | Project breaks when moved/zipped/opened elsewhere | Asset referenced by absolute path — copy assets into project folder, reference relatively |
 | Phase / uniform value won't change | Check `.expr` not just `.val` — an expression binding will override fixed values; clear the expr |

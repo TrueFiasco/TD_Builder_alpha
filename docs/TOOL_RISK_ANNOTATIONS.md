@@ -38,7 +38,7 @@ Per the MCP spec, `destructiveHint` and `idempotentHint` are meaningful **only w
 | `DESTRUCTIVE` | `False` | `True` | `False` | May mutate/destroy live graph state or run arbitrary code. |
 
 Destructive tools all take `idempotentHint=False` conservatively: `create_td_node`
-auto-suffixes on name collision, `update_td_node_parameters` can pulse params or add
+refuses a taken name (a repeat call fails; an older component adds a number instead), `update_td_node_parameters` can pulse params or add
 sequence children, and the exec tools are arbitrary — none are safely idempotent.
 
 **D3 save/snapshot tool (`save_td_project`, live surface): `WRITE_CHECKPOINT`.** It
@@ -109,7 +109,7 @@ there.
 | get_td_module_help | READ_ONLY | |
 | get_mutation_status | READ_ONLY | reports what committed since server start (post-timeout recovery) |
 | **save_td_project** | **WRITE_CHECKPOINT** | default `checkpoint` mode: dialog-proof filesystem copy of the last-saved `.toe`; never mutates the graph; overwrites a stable target. `increment` mode saves to a new numbered file and moves the project there (not idempotent; see above) |
-| **create_td_node** | **DESTRUCTIVE** | adds a node (auto-suffixes → not idempotent) |
+| **create_td_node** | **DESTRUCTIVE** | adds a node (a taken name is refused → a repeat call fails, not idempotent) |
 | **update_td_node_parameters** | **DESTRUCTIVE** | mutates params (may pulse / add sequence children); its W-A3 GLSL receipt may create+dock a persistent `<name>_info` Info DAT on the checked GLSL op if it lacks one (owner decision 2026-07-14 — within this class); the receipt resolves the consuming GLSL op via dock/sibling/capped project scan (read-only scan, no extra mutation) |
 | **delete_td_node** | **DESTRUCTIVE** | destroys a node + descendants |
 | **execute_python_script** | **DESTRUCTIVE** | arbitrary Python in TD |

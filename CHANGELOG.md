@@ -175,6 +175,11 @@
   expert prompts match.
 
 ### Fixed
+- **`create_td_node` refuses a name that is taken** (ticket 10; owner: "refuse and tell";
+  MCP API 1.10.0). Nothing is created; the answer names the node there, its type, path
+  and docked helpers, and says to use it or choose another name. A retry after a timeout
+  made a second node (`noise2`); it is now told the first attempt made it. Scripts are
+  not affected. An older component still adds a number; the client says so.
 - **A numbered save writes exactly the number asked and leaves `<name>.toe` alone**
   (ticket 15; webserver component MCP API 1.10.0). TouchDesigner's Increment Filename
   preference (2 here) made `project.save(path)` write the asked number plus one; the save

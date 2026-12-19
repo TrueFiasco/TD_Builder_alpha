@@ -138,6 +138,16 @@ names it if it is not the one asked. A component older than 1.10.0 does
 neither: the number can be one higher than asked and `<name>.toe` is
 overwritten with the new save; the client says so after each save.
 
+## Creating a node with a name that is taken
+
+Since MCP API 1.10.0 `create_td_node` with a `node_name` that a child of the
+parent already has (any type, a docked helper included) creates nothing: the
+answer names the node there, its type, path and docked helpers, and says to use
+it or choose another name. A retry after a timeout is therefore told that the
+first attempt made the node, instead of making a second one. Scripts are not
+affected: `create()` in a script still adds a number. A component older than
+1.10.0 adds the number (`noise1` -> `noise2`); the client says so.
+
 ## Two components in one TouchDesigner
 
 Loading never depends on what is already in memory: the component reads its

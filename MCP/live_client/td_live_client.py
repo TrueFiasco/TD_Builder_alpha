@@ -1244,13 +1244,23 @@ def _create_position_note(node: dict, asked: dict) -> str:
 
 
 def _create_name_note(asked, node: dict) -> str:
-    """A name asked for and not given: say so, so later calls use the real one."""
+    """A name asked for and not given: say so, so later calls use the real one.
+    Since MCP API 1.10.0 the webserver refuses a taken name (``nameChecked``), so a
+    different name means characters a node name cannot hold; an older component
+    added a number to a taken name."""
     got = node.get("name")
     if not asked or not got or got == asked:
         return ""
+    if node.get("nameChecked"):
+        return (
+            f"\n⚠️ Asked for the name `{asked}`; TouchDesigner named it `{got}` (it has "
+            f"characters a node name cannot hold). Use `{got}` from now on."
+        )
     return (
-        f"\n⚠️ Asked for the name `{asked}`; TouchDesigner named it `{got}` (the name "
-        f"was taken, or has characters a node name cannot hold). Use `{got}` from now on."
+        f"\n⚠️ Asked for the name `{asked}`; TouchDesigner named it `{got}`. This webserver "
+        "component is older than this client (MCP API before 1.10.0): it adds a number "
+        "to a taken name instead of refusing, so a node with that name may already have "
+        f"been there (or a timed-out earlier call made it). Use `{got}` from now on."
     )
 
 
@@ -2049,7 +2059,10 @@ TD_LIVE_TOOLS: List[Tool] = [
             "write code into, the <name>_info DAT where compile errors land, and "
             "the pre-wired shader-source pars; use those, do not create your own. "
             "Pass nodeX/nodeY to place the node at creation (docked helpers move with "
-            "it); the reply states the position the node really has."
+            "it); the reply states the position the node really has. A node_name that "
+            "already exists in the parent (any type) is refused: nothing is created and "
+            "the reply names the node there, its type and path; use it or choose another "
+            "name (a retry after a timeout is told the first attempt made it)."
         ),
         inputSchema={
             "type": "object",

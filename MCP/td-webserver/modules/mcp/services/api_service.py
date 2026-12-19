@@ -115,6 +115,19 @@ def place(host, x, y):
 	return host
 
 
+def _child_named(parent, name: str):
+	"""The child of ``parent`` named exactly ``name``, or None. Compares names, so
+	wildcard characters in ``name`` match nothing but themselves (``parent.op()``
+	would treat them as a pattern)."""
+	try:
+		for child in getattr(parent, "children", None) or []:
+			if getattr(child, "name", None) == name:
+				return child
+	except Exception:  # noqa: BLE001 — a parent that cannot list: leave it to create()
+		return None
+	return None
+
+
 def _whole_number(value) -> Optional[int]:
 	"""A network-editor coordinate: an int, or a float with no fraction. Else None."""
 	if isinstance(value, bool):
@@ -1757,6 +1770,14 @@ class TouchDesignerApiService(IApiService):
 				f"Parent node not found at path: {parent_path}",
 			)
 
+		# Ticket 10 ("refuse and tell"): a name that is taken creates nothing, whatever
+		# the type there. TouchDesigner's create() would add a number (noise1 ->
+		# noise2), so a retry after a timeout made a second node.
+		if node_name is not None:
+			taken = _child_named(parent_node, node_name)
+			if taken is not None:
+				return self._name_taken(taken, node_name)
+
 		# One undo step: the node, its parameters and its position (utils/undo.py).
 		parent_shown = str(getattr(parent_node, "path", parent_path)).rstrip("/")
 		undo_target = (
@@ -1803,6 +1824,9 @@ class TouchDesignerApiService(IApiService):
 			"nodeX": new_node.nodeX,
 			"nodeY": new_node.nodeY,
 			"placed": bool(coords),
+			# Since MCP API 1.10.0 a taken name is refused before create(), so a name
+			# that differs from the one asked was changed for its characters only.
+			"nameChecked": node_name is not None,
 		}
 		if param_report is not None:
 			result["parameters"] = param_report
@@ -1811,6 +1835,25 @@ class TouchDesignerApiService(IApiService):
 			result["glsl_sidecars"] = sidecars
 		result["undo"] = undo_report
 		return success_result(self._stamp_mutation(result, "create_node", new_node.path))
+
+	@staticmethod
+	def _name_taken(taken, node_name: str) -> Result:
+		"""The refusal for a taken name: the node there, its type, path and docked
+		helpers, and what to do (use it, or another name)."""
+		path = str(getattr(taken, "path", ""))
+		op_type = str(getattr(taken, "OPType", "") or type(taken).__name__)
+		docked = []
+		with contextlib.suppress(Exception):
+			docked = [str(getattr(d, "name", "")) for d in (getattr(taken, "docked", None) or [])]
+		helpers = f", with docked {', '.join(docked)}" if docked else ""
+		return error_result(
+			f"A node named `{node_name}` already exists at {path} ({op_type}{helpers}). "
+			"Nothing was created. Use it (get_td_node_parameters / "
+			f"update_td_node_parameters on {path}), or choose another name. If an earlier "
+			"create_td_node call timed out, this may be the node it made.",
+			{"existing": {"name": str(getattr(taken, "name", node_name)), "type": op_type,
+						  "path": path, "docked": docked}},
+		)
 
 	def delete_node(self, node_path: str) -> Result:
 		"""Delete the node at the specified path"""

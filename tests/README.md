@@ -11,7 +11,7 @@ py -3.11 -m pytest tests\acceptance tests\measure -q     # ~34 checks
 - **Offline checks** (server identity, tool inventory, KB search, `td_validate`/`td_convert`/
   `td_build_project`, `get_expert_prompt`, `expand_toe_file`) run against the **`td-builder`** server (18 tools).
 - **Live checks** (identity / topology / capture / diagnostics / CRUD) run against the
-  **`td-builder-live`** server (22 tools) and need TouchDesigner open (WebServer DAT on `:9981`).
+  **`td-builder-live`** server (23 tools) and need TouchDesigner open (WebServer DAT on `:9981`).
   With TD down they still pass via the graceful "not running" path. The CRUD round-trip
   (P19) and the checkpoint (P20) additionally require `TD_ACCEPT_LIVE=1` — P19 mutates the
   open project (inside a throwaway sandbox container) and P20 writes a file beside it, so a

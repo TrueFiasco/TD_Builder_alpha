@@ -204,6 +204,22 @@ def _capture_for(monkeypatch, root):
     return mod.CaptureService()
 
 
+def test_the_bridges_place_puts_docked_dats_where_the_engine_says():
+    """The bridge's place() (create_td_node's nodeX/nodeY and the script helper)
+    holds its own numbers, since it cannot import the engine: they must stay the
+    engine's DOCK_DROP / DOCK_STEP (node_layout.docked_position). Measured on
+    2025.33550: a GLSL TOP's three docked DATs at (0, -120), (160, -120),
+    (320, -120) from it, every tile 130 x 90 (TILE_W x TILE_H)."""
+    nl = node_layout()
+    api = _load(os.path.join(_SERVICES, "api_service.py"), "api_service_place")
+    host = types.SimpleNamespace(nodeX=0, nodeY=0, docked=[
+        types.SimpleNamespace(nodeX=0, nodeY=0) for _ in range(3)])
+    api.place(host, 70, 40)
+    got = [[d.nodeX, d.nodeY] for d in host.docked]
+    assert got == [nl.docked_position([70, 40], slot) for slot in range(3)]
+    assert (nl.TILE_W, nl.TILE_H, nl.DOCK_DROP, nl.DOCK_STEP) == (130, 90, 120, 160)
+
+
 def test_layout_sends_each_nodes_size_parent_and_dock(monkeypatch):
     root, _, _ = _glsl_pair(150)
     data = _capture_for(monkeypatch, root).capture_network_layout("/project1")["data"]
@@ -403,7 +419,7 @@ def test_disconnecting_an_empty_input_changes_nothing_and_makes_no_step(wiring):
     (("/project1/level1", 3, "/project1/noise1"), ["input 3", "1 input", "0"]),
     (("/project1/level1", 0, "/project1/split1", 2), ["output 2", "2 outputs", "0 to 1"]),
     (("/project1/noise1", 0, "/project1/level1"), ["no inputs"]),
-    (("/project1/level1", 0, "/project1/lfo1"), ["CHOP", "TOP", "cannot"]),
+    (("/project1/level1", 0, "/project1/lfo1"), ["CHOP", "TOP", "Cannot"]),
     (("/project1/level1", 0, "/project1/level1"), ["itself"]),
     (("/project1/level1", 0, None), ["source_path"]),
 ])
@@ -414,6 +430,43 @@ def test_refused_with_a_reason_and_nothing_changed(wiring, args, words):
         assert w in r["error"], (w, r["error"])
     assert wiring.undo.undoStack == []
     assert all(c.connections == [] for o in wiring.ops.values() for c in o.inputConnectors)
+
+
+def test_a_family_mismatch_is_refused_before_touchdesigner_is_asked(wiring, monkeypatch):
+    """Measured on 2025.33550: a CHOP into a component whose In operator is a TOP
+    raised in TouchDesigner but still left an (empty) undo entry. The families are
+    compared first, so TouchDesigner is never asked."""
+    asked = []
+    target = wiring.ops["level1"].inputConnectors[0]
+    monkeypatch.setattr(target, "connect", lambda other: asked.append(other))
+    r = wiring.svc.wire_node("/project1/level1", 0, "/project1/lfo1")
+    assert r["success"] is False and asked == []
+    assert "CHOP" in r["error"] and "TOP" in r["error"]
+    assert r["sourceFamily"] == "CHOP" and r["targetFamily"] == "TOP"
+
+
+def test_a_component_input_carries_its_in_operators_family(wiring, monkeypatch):
+    base = wiring.ops["base1"]
+    base.inputConnectors[0].inOP = types.SimpleNamespace(family="TOP")
+    asked = []
+    monkeypatch.setattr(base.inputConnectors[0], "connect", lambda other: asked.append(other))
+    r = wiring.svc.wire_node("/project1/base1", 0, "/project1/lfo1")
+    assert r["success"] is False and asked == [] and "CHOP" in r["error"]
+
+
+def test_touchdesigner_refusing_reads_the_input_back(wiring, monkeypatch):
+    """Families that look fine but TouchDesigner still raises: the answer says what
+    the input holds afterwards and carries the undo report."""
+    def boom(other):
+        wiring.undo._changed = True          # TouchDesigner recorded something
+        raise RuntimeError("Invalid number or type of arguments. See help for details.")
+    monkeypatch.setattr(wiring.ops["level1"].inputConnectors[0], "connect", boom)
+    r = wiring.svc.wire_node("/project1/level1", 0, "/project1/noise1")
+    assert r["success"] is False
+    assert "Invalid number or type of arguments" in r["error"]
+    assert "See help" not in r["error"]
+    assert "Nothing was wired: input 0 holds nothing" in r["error"]
+    assert "undo" in r["error"].lower()
 
 
 def test_an_unknown_action_is_refused(wiring):

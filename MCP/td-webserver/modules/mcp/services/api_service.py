@@ -2058,17 +2058,41 @@ class TouchDesignerApiService(IApiService):
 				f"(0 to {len(outs) - 1}). Nothing was wired.")
 		conn_out = outs[i_out]
 		src_family, dst_family = _connector_family(conn_out, source), _connector_family(conn_in, target)
-		step_target = f"{source_shown}[{i_out}] -> {target_path}[{i_in}]"
-		try:
-			with undo_steps.step(td.ui, "wire_td_node", step_target) as undo_report:
-				conn_in.connect(conn_out)
-		except Exception as e:  # noqa: BLE001 - TouchDesigner's own refusal, with the families
+		# Families are compared before TouchDesigner is asked: measured on 2025.33550,
+		# a CHOP into a component whose In operator is a TOP raised there but still
+		# left an (empty) undo entry. A component with no In/Out operator to read
+		# reports "COMP" and is left to TouchDesigner.
+		if src_family and dst_family and src_family != dst_family and "COMP" not in (
+				src_family, dst_family):
 			return error_result(
-				f"TouchDesigner cannot connect output {i_out} of {source_shown} "
-				f"({src_family or '?'}) into input {i_in} of {target_path} "
-				f"({dst_family or '?'}): {e}. Wires join operators of the same family "
-				"(a component passes on the family of its In/Out operator). Nothing was wired.",
+				f"Cannot wire output {i_out} of {source_shown} ({src_family}) into input "
+				f"{i_in} of {target_path} ({dst_family}): a wire joins operators of the "
+				"same family (a component's connector carries the family of its In/Out "
+				"operator). Nothing was wired.",
 				{"sourceFamily": src_family, "targetFamily": dst_family})
+		step_target = f"{source_shown}[{i_out}] -> {target_path}[{i_in}]"
+		raised = None
+		with undo_steps.step(td.ui, "wire_td_node", step_target) as undo_report:
+			try:
+				conn_in.connect(conn_out)
+			except Exception as e:  # noqa: BLE001 - TouchDesigner's own refusal
+				raised = e
+		if raised is not None:
+			said = str(raised).split(" See help")[0].strip().rstrip(".")
+			now = _wires_on(conn_in)
+			held = ", ".join(f"{w['from']} (output {w['output']})" for w in now) or "nothing"
+			kept = "Nothing was wired" if now == before else "The input CHANGED"
+			step = ""
+			if undo_report.get("recorded"):
+				step = (f" TouchDesigner still recorded an undo step "
+						f"({undo_report.get('step')}); Ctrl+Z on it changes nothing here.")
+			return error_result(
+				f"TouchDesigner refused to connect output {i_out} of {source_shown} "
+				f"({src_family or '?'}) into input {i_in} of {target_path} "
+				f"({dst_family or '?'}): {said}. {kept}: input {i_in} holds {held}."
+				f"{step}",
+				{"sourceFamily": src_family, "targetFamily": dst_family,
+				 "inputs": _wired_inputs(target), "undo": undo_report})
 		made = any(
 			str(getattr(getattr(c, "owner", None), "path", "")) == source_shown
 			and getattr(c, "index", None) == i_out

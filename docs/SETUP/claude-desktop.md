@@ -56,5 +56,5 @@ component from MCP API 1.8.0 on. See [`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.
   at the start of a session (builder / GLSL / live-session variants).
 - **Agent skills** — clients that support skills (e.g. Claude Code: see [claude-code.md](claude-code.md)) can load
   [`Agents/td-builder-howto/SKILL.md`](../../Agents/td-builder-howto/SKILL.md) (live-TD gotchas and
-  tool preferences) and [`Agents/td_network_analysis/SKILL.md`](../../Agents/td_network_analysis/SKILL.md)
+  tool preferences) and [`Agents/td-network-analysis/SKILL.md`](../../Agents/td-network-analysis/SKILL.md)
   (analyzing existing `.toe`/`.tox` files).

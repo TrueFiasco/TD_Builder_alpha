@@ -34,5 +34,5 @@ port, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own environment and 
 - Paste a primer from [`LLM/Pre-Prompts/README.md`](../../LLM/Pre-Prompts/README.md) at the start of
   a session (builder / GLSL / live-session variants) — it teaches the verify-then-build workflow.
 - For richer context, the guidance in [`Agents/td-builder-howto/SKILL.md`](../../Agents/td-builder-howto/SKILL.md)
-  and [`Agents/td_network_analysis/SKILL.md`](../../Agents/td_network_analysis/SKILL.md) can be pasted
+  and [`Agents/td-network-analysis/SKILL.md`](../../Agents/td-network-analysis/SKILL.md) can be pasted
   into the conversation too.

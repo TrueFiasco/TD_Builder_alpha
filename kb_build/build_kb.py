@@ -22,10 +22,12 @@ import hashlib
 import importlib
 import json
 import shutil
+import subprocess
 import sys
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as C
@@ -139,6 +141,52 @@ def preflight_corrections(census_path: Path) -> list[str]:
             for f in files if not f.is_file()]
 
 
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+
+
+def preflight_expertise(paths: Optional[dict] = None, repo: Optional[Path] = None) -> list[str]:
+    """The expertise files the build reads (ticket 53): each must exist, be the
+    TRACKED file of ``repo`` (never the untracked June copy under
+    ``New KB build/Resources/expertise``) and carry no uncommitted change, so
+    the KB holds exactly the committed text. [] means go; otherwise one sentence
+    per problem, naming the file. ``paths`` = {name: path}, default the
+    build's own (common.EXPERTISE_INPUTS)."""
+    repo = Path(repo) if repo is not None else C.REPO
+    if paths is None:
+        paths = {n: C.expertise_path(n) for n in C.EXPERTISE_INPUTS}
+    corpus = C.RES / "expertise"
+    problems: list[str] = []
+    for name, p in paths.items():
+        p = Path(p)
+        if p == corpus / name or corpus in p.parents:
+            problems.append(f"expertise {name} is read from the untracked corpus copy "
+                            f"(New KB build/Resources/expertise), not the tracked "
+                            f"Agents/expertise/{name}")
+            continue
+        if not p.is_file():
+            problems.append(f"expertise {name} is missing: {_lock_path(p)}")
+            continue
+        try:
+            rel = p.resolve().relative_to(Path(repo).resolve()).as_posix()
+        except ValueError:
+            problems.append(f"expertise {name} lies outside the repository the build "
+                            f"runs from: {p.name}")
+            continue
+        try:
+            tracked = _git(repo, "ls-files", "--error-unmatch", "--", rel)
+        except OSError as e:
+            problems.append(f"expertise {name}: cannot run git to check it ({e})")
+            continue
+        if tracked.returncode != 0:
+            problems.append(f"expertise {name} is not tracked by git: {rel}")
+            continue
+        if _git(repo, "diff", "--quiet", "HEAD", "--", rel).returncode != 0:
+            problems.append(f"expertise {name} has uncommitted changes: {rel} "
+                            f"(commit or discard them; the KB must hold committed text)")
+    return problems
+
+
 def stage_graph(idn, out_dir: Path) -> dict:
     """Rebuild the graph (canonical identity + OPType normalization + readMe
     filter, §6.11) into ``out_dir`` -- the build's own --out, never the default
@@ -207,9 +255,10 @@ def main():
     problems = preflight(C.GT_CENSUS, C.operator_types_path())
     if not problems:
         problems = preflight_corrections(C.GT_CENSUS)
+    problems += preflight_expertise()
     if problems:
-        print("[preflight] REFUSED -- ground truth is missing or stale "
-              "(is the main tree on `main`?). Nothing was changed.")
+        print("[preflight] REFUSED -- ground truth or expertise text is missing or stale "
+              "(is the main tree on `main`, with no uncommitted changes?). Nothing was changed.")
         for prob in problems:
             print(f"  - {prob}")
         sys.exit(2)

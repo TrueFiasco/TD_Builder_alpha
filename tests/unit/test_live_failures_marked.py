@@ -256,11 +256,13 @@ def test_unknown_argument_on_a_changing_tool_is_refused_with_the_near_name(live)
 
 
 def test_offline_design_keys_get_a_hint(live):
-    _, text, _ = live("create_td_node", {
+    is_error, text, sent = live("create_td_node", {
         "parent_path": "/p", "node_type": "noiseTOP", "position": [0, 0],
         "parameters": {"amp": 1}}, _ok(_CREATED))
+    assert is_error is True and sent == []
     assert "`position` (use nodeX and nodeY)" in text
-    assert "then set them with update_td_node_parameters" in text
+    # Since ticket 09 create_td_node takes parameters: only `position` is unknown.
+    assert "`parameters`" not in text.split("It takes:")[0]
 
 
 def test_unknown_argument_on_a_read_only_tool_runs_and_says_so(live):

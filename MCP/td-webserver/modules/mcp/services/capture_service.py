@@ -116,6 +116,47 @@ def _boundary_wires(comp) -> list:
             })
     return out
 
+def cook_age(node) -> dict:
+    """How old an operator's cook time is (ticket 13, MCP API 1.11.0).
+
+    Measured on TouchDesigner 2025.33550: an operator nothing views or uses stops
+    cooking and keeps its last ``cookTime``; one that never cooked has
+    ``cookAbsFrame`` -1 and ``cookTime`` 0.0. Reading ``cookTime`` or
+    ``gpuMemory`` does not cook it; reading a TOP's ``width``, ``height``,
+    ``aspect`` or ``pixelFormat`` does when it needs a cook, so call this first.
+    ``frames_since_cook`` counts from ``absTime.frame`` (None when it never
+    cooked or the build cannot say); ``cooked_recently`` is true when it cooked
+    this frame or the one before. Never raises."""
+    out = {'cook_abs_frame': None, 'frames_since_cook': None,
+           'cooked_recently': False, 'cook_rate': None}
+    try:
+        out['cook_rate'] = getattr(getattr(td, 'project', None), 'cookRate', None)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        last = getattr(node, 'cookAbsFrame', None)
+        if last is None:
+            return out
+        last = int(last)
+        out['cook_abs_frame'] = last
+        if last >= 0:
+            ago = max(int(td.absTime.frame) - last, 0)
+            out['frames_since_cook'] = ago
+            out['cooked_recently'] = ago <= 1
+    except Exception:  # noqa: BLE001 - an age must never break the answer
+        pass
+    return out
+
+
+def _cooked_since(node, before) -> bool:
+    """Whether the operator cooked after ``cook_age`` read ``before``."""
+    try:
+        now = int(getattr(node, 'cookAbsFrame'))
+        return before is not None and now != before
+    except Exception:  # noqa: BLE001
+        return False
+
+
 class CaptureService:
     """
     Service for capturing visual output from TouchDesigner operators.
@@ -320,24 +361,28 @@ class CaptureService:
                     'error': f"Operator not found: {operator_path}"
                 }
 
+            # Ticket 13: the age BEFORE anything below can cook the TOP (reading its
+            # size does, measured on 2025.33550; hasattr reads it too).
+            age = cook_age(top_op)
+
             if not hasattr(top_op, 'width'):
                 return {
                     'success': False,
                     'error': f"Operator is not a TOP: {operator_path}"
                 }
 
-            return {
-                'success': True,
-                'data': {
-                    'operator_path': operator_path,
-                    'width': top_op.width,
-                    'height': top_op.height,
-                    'aspect': top_op.aspect if hasattr(top_op, 'aspect') else None,
-                    'pixel_format': str(top_op.pixelFormat) if hasattr(top_op, 'pixelFormat') else None,
-                    'gpu_memory': top_op.gpuMemory if hasattr(top_op, 'gpuMemory') else None,
-                    'cook_time': top_op.cookTime if hasattr(top_op, 'cookTime') else None,
-                }
+            data = {
+                'operator_path': operator_path,
+                'width': top_op.width,
+                'height': top_op.height,
+                'aspect': top_op.aspect if hasattr(top_op, 'aspect') else None,
+                'pixel_format': str(top_op.pixelFormat) if hasattr(top_op, 'pixelFormat') else None,
+                'gpu_memory': top_op.gpuMemory if hasattr(top_op, 'gpuMemory') else None,
+                'cook_time': top_op.cookTime if hasattr(top_op, 'cookTime') else None,
             }
+            age['cooked_by_this_call'] = _cooked_since(top_op, age['cook_abs_frame'])
+            data.update(age)
+            return {'success': True, 'data': data}
 
         except Exception as e:
             log_message(f"Error getting TOP info: {str(e)}", LogLevel.ERROR)

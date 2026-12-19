@@ -17,7 +17,7 @@ from mcp.controllers.tier_policy import (
 	read_only_denial,
 	read_only_enabled,
 )
-from utils import auth, net_policy
+from utils import auth, net_policy, request_limit
 from utils.error_handling import ErrorCategory
 from utils.logging import log_message
 from utils.serialization import safe_serialize
@@ -327,6 +327,28 @@ class APIControllerOpenAPI(IController):
 					}
 				)
 				return response
+
+		# Size limit (ticket 36, utils/request_limit.py): a body over the limit is
+		# refused before it is decoded, parsed, authenticated or routed, so no script
+		# runs. TouchDesigner has already read it; its main thread does nothing more.
+		too_big = request_limit.refusal(request)
+		if too_big is not None:
+			log_message(
+				f"413 refused a {request_limit.request_bytes(request)}-byte request",
+				LogLevel.WARNING,
+			)
+			response["statusCode"] = 413
+			response["statusReason"] = "Payload Too Large"
+			response["data"] = json.dumps(
+				{
+					"success": False,
+					"data": None,
+					"error": too_big,
+					"limitBytes": request_limit.max_request_bytes(),
+					"errorCategory": str(ErrorCategory.VALIDATION),
+				}
+			)
+			return response
 
 		try:
 			method, path, query_params, body = self._normalize_request(request)

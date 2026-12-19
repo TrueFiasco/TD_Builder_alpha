@@ -270,13 +270,13 @@ Always prefer `td-builder` / `td-builder-live` namespace tools over generic ones
 | Job | Use | Don't use |
 |---|---|---|
 | Health check | `get_server_info` (offline server); `get_td_info` on the live server (also: the open project file, its save number, unsaved changes) | Anything else |
-| Create one or two ops | `create_td_node` with `nodeX`/`nodeY` | `execute_python_script` for a single `op('/path').create(...)` |
+| Create one or two ops | `create_td_node` with `nodeX`/`nodeY` and starting `parameters` | `execute_python_script` for a single `op('/path').create(...)` |
 | Add or change several nodes live | `execute_python_script`, sent directly (see *How to build* above) | One node-tool call per node; a script file left in the project |
 | Save work | `save_td_project(mode="increment")` | `project.save()` in a script |
 | Before you say a piece is done | `get_td_node_errors` on the component; after a rename or delete `get_cook_errors()` for the whole project (see *How to build* above) | Calling `errors()` by hand on each op |
 | Set one or a few params | `update_td_node_parameters` | A script |
 | Set many params at once | `execute_python_script` (one script, one call) | N separate `update_td_node_parameters` calls |
-| Read one param | `get_td_node_parameters` | A script |
+| Read one param | `get_td_node_parameters` (`pattern` narrows it; it shows what drives a bound or exported one) | A script |
 | Change the webserver component (`mcp_webserver_base`) or its contents | Ask the user (it cuts the connection; node tools refuse) | A script |
 | Run anything complex / loops / data | `execute_python_script` | — |
 | Change a value for a test | Read it first, then put back the value you read | Restoring the default |

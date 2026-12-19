@@ -9,8 +9,10 @@ Date: 2024-12-27
 """
 
 import os
+import re
 import sys
 import json
+import fnmatch
 import difflib
 import asyncio
 import importlib.util
@@ -74,6 +76,38 @@ def _resolve_token() -> Optional[str]:
     return None
 
 
+# Largest request body sent (ticket 36). Mirrors the webserver component's limit
+# (MCP/td-webserver/modules/utils/request_limit.py): same variable, same default,
+# so a body the component would refuse is not sent, and an older component (which
+# has no limit) is protected too.
+MAX_REQUEST_ENV = "TD_BUILDER_LIVE_MAX_REQUEST_BYTES"
+DEFAULT_MAX_REQUEST_BYTES = 8 * 1024 * 1024
+
+
+def _max_request_bytes() -> int:
+    raw = os.environ.get(MAX_REQUEST_ENV, "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    return DEFAULT_MAX_REQUEST_BYTES
+
+
+class RequestTooLarge(Exception):
+    """A request body over the limit; raised before anything is sent."""
+
+
+def _check_request_size(body) -> None:
+    size = len(json.dumps(body).encode("utf-8"))
+    limit = _max_request_bytes()
+    if size > limit:
+        raise RequestTooLarge(
+            f"This request is {size:,} bytes, over the {limit:,}-byte limit, so it was "
+            "not sent to TouchDesigner and nothing ran. Send less (a script that reads "
+            "a file from disk instead of carrying the data), or raise the limit with "
+            f"{MAX_REQUEST_ENV} (set it for this server and in TouchDesigner's "
+            "environment)."
+        )
+
+
 class TDClient:
     """Async HTTP client for TouchDesigner WebServer DAT"""
 
@@ -102,9 +136,11 @@ class TDClient:
         return await self._client.get(endpoint, params=params)
 
     async def post(self, endpoint: str, json: dict = None) -> httpx.Response:
+        _check_request_size(json)
         return await self._client.post(endpoint, json=json)
 
     async def patch(self, endpoint: str, json: dict = None) -> httpx.Response:
+        _check_request_size(json)
         return await self._client.patch(endpoint, json=json)
 
     async def delete(self, endpoint: str, params: dict = None) -> httpx.Response:
@@ -226,6 +262,8 @@ def _exception_message(exc: BaseException, read_timeout: float = 20.0, script: b
     the stall check's answer (td_stall_probe.Diagnosis) when one was run; without
     it the text is the one from before the check existed.
     """
+    if isinstance(exc, RequestTooLarge):
+        return f"Error (RequestTooLarge): {exc}"
     name = type(exc).__name__
     verdict = getattr(diagnosis, "verdict", None)
     said = getattr(diagnosis, "sentence", "") or ""
@@ -291,6 +329,12 @@ def _status_message(response: httpx.Response) -> str:
             "presents as a failed login."
             + (f" Body: {body}" if body else "")
         )
+    if code == 413:
+        try:
+            said = (json.loads(body) or {}).get("error")
+        except ValueError:
+            said = None
+        return f"TD Error (413): {said or body or 'the request was too large.'}"
     if code == 404:
         has_json_error = False
         if body:
@@ -555,6 +599,48 @@ async def capture_top_output(arguments: dict) -> Sequence[Union[TextContent, Ima
         return _fail(await _failure_message(e, read_timeout=60.0))
 
 
+def _cook_time_lines(info: dict):
+    """The Cook Time row and, when the number is not the operator's cost now, a
+    note (ticket 13). An operator nothing views or uses stops cooking and keeps its
+    last cook time; reading a TOP's size (as get_top_info does) makes it cook."""
+    cook_time = info.get("cook_time")
+    shown = f"{cook_time:.3f} ms" if isinstance(cook_time, (int, float)) else "n/a"
+    if "frames_since_cook" not in info and "cook_abs_frame" not in info:
+        return (f"| Cook Time | {shown} (age not reported) |\n",
+                "\nThis webserver component is older than this client (MCP API before "
+                "1.11.0) and does not say when the operator last cooked: the cook time may "
+                "be old.\n")
+    ago = info.get("frames_since_cook")
+    rate = info.get("cook_rate")
+    by_call = bool(info.get("cooked_by_this_call"))
+    if ago is None:
+        before = "never cooked before"
+    else:
+        before = ("this frame" if ago == 0 else
+                  "the frame before" if ago == 1 else f"{ago} frames ago")
+        if ago > 1 and isinstance(rate, (int, float)) and rate > 0:
+            before += f", {ago / rate:.1f} s"
+    if by_call:
+        row = f"| Cook Time | {shown} (a cook this call made; before it: {before}) |\n"
+        if info.get("cooked_recently"):
+            return row, ""
+        earlier = "had never cooked" if ago is None else f"had last cooked {before}"
+        return row, ("\n⚠️ Reading this TOP's size made it cook, so the cook time is that "
+                     f"one cook. Before this call it {earlier}: nothing views or uses it, "
+                     "so in the running project it is not cooking and this is not its "
+                     "cost now.\n")
+    if ago is None:
+        return (f"| Cook Time | {shown} (never cooked) |\n",
+                "\n⚠️ The operator has never cooked, so there is no cook time; something "
+                "must view or use it for it to cook.\n")
+    row = f"| Cook Time | {shown} (last cooked {before}) |\n"
+    if info.get("cooked_recently"):
+        return row, ""
+    return row, (f"\n⚠️ The operator has not cooked recently (last {before}): the cook time "
+                 "is from then, not its cost now. It cooks again when something views or "
+                 "uses it.\n")
+
+
 async def get_top_info(arguments: dict) -> Sequence[TextContent]:
     """Get metadata about a TOP operator without capturing."""
     try:
@@ -569,12 +655,7 @@ async def get_top_info(arguments: dict) -> Sequence[TextContent]:
             data = response.json()
             if data.get("success") and data.get("data"):
                 info = data["data"]
-                cook_time = info.get('cook_time')
-                cook_row = (
-                    f"| Cook Time | {cook_time:.3f} ms |\n"
-                    if isinstance(cook_time, (int, float))
-                    else "| Cook Time | n/a |\n"
-                )
+                cook_row, cook_note = _cook_time_lines(info)
                 text = f"""## TOP Info: {info['operator_path']}
 
 | Property | Value |
@@ -583,7 +664,7 @@ async def get_top_info(arguments: dict) -> Sequence[TextContent]:
 | Aspect Ratio | {info['aspect']:.3f} |
 | Pixel Format | {info['pixel_format']} |
 | GPU Memory | {info['gpu_memory'] / 1024:.1f} KB |
-{cook_row}"""
+{cook_row}{cook_note}"""
                 return [TextContent(type="text", text=text)]
             return _fail(f"Failed to get TOP info: {_why(data)}")
 
@@ -1192,20 +1273,155 @@ async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
         return _fail(await _failure_message(e, read_timeout=20.0))
 
 
+# A parameter value longer than this is shortened in the answer (ticket 12).
+_PAR_VALUE_MAX_CHARS = 2000
+# Room kept for the note that follows the JSON of a cut answer.
+_PAR_NOTE_RESERVE = 1024
+
+
+def _whole_argument(arguments: dict, key: str, minimum: int):
+    """A whole-number argument >= minimum: (value or None, error or None)."""
+    value = arguments.get(key)
+    if value is None:
+        return None, None
+    if isinstance(value, bool) or not (
+            isinstance(value, int) or (isinstance(value, float) and value.is_integer())):
+        return None, f"{key} must be a whole number, got {value!r}."
+    if int(value) < minimum:
+        return None, f"{key} must be {minimum} or more, got {value!r}."
+    return int(value), None
+
+
+def _keep_parameters(node: dict, names: list) -> None:
+    """Narrow ``properties`` and ``_expressions`` to ``names``, in place, keeping
+    each entry whole."""
+    props = node.get("properties") or {}
+    node["properties"] = {k: props[k] for k in names if k in props}
+    exprs = node.get("_expressions")
+    if isinstance(exprs, dict):
+        kept = {k: v for k, v in exprs.items() if k in node["properties"]}
+        if kept:
+            node["_expressions"] = kept
+        else:
+            node.pop("_expressions", None)
+
+
+def _page_here(node: dict, pattern, limit, offset) -> None:
+    """An older component sent every parameter: filter and page here, with the
+    fields a 1.11.0 component sends."""
+    props = node.get("properties") or {}
+    names = list(props)
+    patterns = [p for p in re.split(r"[\s,]+", pattern or "") if p]
+    if patterns:
+        names = [n for n in names if any(fnmatch.fnmatchcase(n, p) for p in patterns)]
+    total = len(names)
+    off = offset or 0
+    end = total if limit is None else min(off + limit, total)
+    _keep_parameters(node, names[off:end])
+    node.update(parameterCount=total, returnedCount=len(node["properties"]), offset=off,
+                truncated=end < total)
+    if end < total:
+        node["nextOffset"] = end
+    if patterns:
+        node["pattern"] = " ".join(patterns)
+
+
+def _shorten_values(node: dict) -> None:
+    props = node.get("properties") or {}
+    for k, v in props.items():
+        if isinstance(v, str) and len(v) > _PAR_VALUE_MAX_CHARS:
+            props[k] = (v[:_PAR_VALUE_MAX_CHARS] + f"... [{len(v)} characters; shortened here, "
+                        "read the whole value with a script]")
+
+
+def _cap_parameters(node: dict, budget: int) -> bool:
+    """Cut ``properties`` from the end, whole entries only, until the JSON fits
+    ``budget`` bytes. Returns whether anything was cut."""
+    def size(n):
+        trial = dict(node)
+        _keep_parameters(trial, names[:n])
+        return len(json.dumps(trial, indent=2).encode("utf-8")), trial
+
+    names = list(node.get("properties") or {})
+    if size(len(names))[0] <= budget:
+        return False
+    lo, hi = 0, len(names)  # the most entries that fit lies in [lo, hi)
+    while lo < hi - 1:
+        mid = (lo + hi) // 2
+        if size(mid)[0] <= budget:
+            lo = mid
+        else:
+            hi = mid
+    _keep_parameters(node, names[:lo])
+    off = node.get("offset") or 0
+    node["returnedCount"] = lo
+    node["truncated"] = True
+    node["nextOffset"] = off + lo
+    return True
+
+
+def _parameters_note(node: dict, cut_by_size: bool, older: bool) -> str:
+    lines = []
+    if older:
+        lines.append(
+            "This webserver component is older than this client (MCP API before 1.11.0): it "
+            "sent every parameter, so the filter and paging were applied here, and it does "
+            "not say what drives a bound or exported parameter (bindExpr, exportOP, "
+            "exportSource). Swap the component to see them.")
+    if node.get("truncated"):
+        total = node.get("parameterCount")
+        shown = node.get("returnedCount", len(node.get("properties") or {}))
+        matching = f" matching `{node['pattern']}`" if node.get("pattern") else ""
+        start = node.get("offset") or 0
+        text = (f"Showing {shown} of {total} parameters{matching}"
+                + (f", from offset {start}" if start else "") + ".")
+        if cut_by_size:
+            text += (f" The rest did not fit the {ANSWER_MAX_BYTES}-byte answer limit "
+                     "(TD_ANSWER_MAX_BYTES); the list was cut between whole entries.")
+        text += (f" For the next ones call again with offset={node.get('nextOffset')}, or "
+                 "narrow the answer with a pattern (e.g. pattern=\"t* rot*\").")
+        lines.append(text)
+    return "\n".join(lines)
+
+
 async def get_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
-    """Get detailed parameters of a node."""
+    """A node's parameters (ticket 12: bind and export sources, a name pattern,
+    paging, and an answer cut between whole entries when it is too large)."""
+    limit, error = _whole_argument(arguments, "limit", 1)
+    if not error:
+        offset, error = _whole_argument(arguments, "offset", 0)
+    if error:
+        return _fail(error + " Nothing was read.")
+    pattern = arguments.get("pattern")
+    params = {"nodePath": arguments["node_path"]}
+    if pattern:
+        params["pattern"] = pattern
+    if limit is not None:
+        params["limit"] = limit
+    if offset:
+        params["offset"] = offset
     try:
         async with TDClient() as client:
-            response = await client.get("/api/nodes/detail", params={
-                "nodePath": arguments["node_path"]
-            })
+            response = await client.get("/api/nodes/detail", params=params)
 
             if response.status_code != 200:
                 return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
-                return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
+                node = data["data"]
+                older = isinstance(node, dict) and "parameterCount" not in node
+                cut = False
+                if isinstance(node, dict) and isinstance(node.get("properties"), dict):
+                    if older:
+                        _page_here(node, pattern, limit, offset)
+                    _shorten_values(node)
+                    cut = _cap_parameters(node, ANSWER_MAX_BYTES - _PAR_NOTE_RESERVE)
+                out = [TextContent(type="text", text=json.dumps(node, indent=2))]
+                note = _parameters_note(node, cut, older) if isinstance(node, dict) else ""
+                if note:
+                    out.append(TextContent(type="text", text=note))
+                return out
             return _fail(f"Failed: {_why(data)}")
 
     except Exception as e:
@@ -1287,6 +1503,14 @@ async def create_td_node(arguments: dict) -> Sequence[TextContent]:
     position, error = _node_position(arguments)
     if error:
         return _fail(error)
+    parameters = arguments.get("parameters")
+    if parameters is not None and not isinstance(parameters, dict):
+        return _fail(
+            f"parameters must be an object of name: value, got {type(parameters).__name__}. "
+            "Nothing was created."
+        )
+    if parameters is not None:
+        position = {**position, "parameters": parameters}
     try:
         async with TDClient(read_timeout=60.0) as client:
             response = await client.post("/api/nodes", json={
@@ -1307,11 +1531,16 @@ async def create_td_node(arguments: dict) -> Sequence[TextContent]:
                 path = node.get("path", "unknown")
                 text = f"Created node: {name} ({op_type}) at {path}"
                 text += _create_name_note(arguments.get("node_name"), node)
-                text += _create_parameters_note(node.get("parameters"))
+                text += _create_parameters_note(node.get("parameters"), parameters, path)
                 text += _create_position_note(node, position)
                 text += _glsl_sidecar_note(node.get("glsl_sidecars"))
+                text += _glsl_status_note(node.get("glslStatus"))
                 text += _restore_point_note(node)
                 text += _undo_note(node)
+                report = node.get("parameters")
+                if isinstance(report, dict) and report.get("failed"):
+                    # Created, but not every parameter asked for was set.
+                    return _fail(text)
                 return [TextContent(type="text", text=text)]
             return _fail(f"Failed: {_why(data)}")
 
@@ -1343,20 +1572,38 @@ def _read_back_note(result: dict, asked, partial: bool = False) -> str:
     return "\n".join(lines)
 
 
-def _create_parameters_note(report) -> str:
-    """create node with parameters (sent by a direct caller of the route): name
-    each parameter not set, and values read back differently."""
+def _create_parameters_note(report, asked=None, path: str = "the node") -> str:
+    """create_td_node with ``parameters`` (ticket 09): the same read-back as
+    update_td_node_parameters. Names each parameter not set (the node stays), and
+    values read back differently. An older component that sends no report is said
+    to be older."""
     if not isinstance(report, dict):
+        if asked:
+            return (
+                "\n⚠️ The webserver component did not report on the parameters: it is "
+                "older than this client (MCP API before 1.6.0). They may or may not be "
+                f"set; read them with get_td_node_parameters on {path}."
+            )
         return ""
     out = ""
+    set_names = report.get("set") or []
     failed = report.get("failed") or []
     if failed:
-        out += "\n⚠️ Parameters NOT set: " + "; ".join(
-            f"{f.get('name')}: {f.get('reason')}" for f in failed if isinstance(f, dict))
-    differs = report.get("readBackDiffers") or {}
-    if differs:
-        out += "\n⚠️ Read back differently: " + ", ".join(
-            f"{k} = {v!r}" for k, v in differs.items())
+        out += (f"\n⚠️ The node was created, but {len(failed)} parameter"
+                f"{'s were' if len(failed) > 1 else ' was'} NOT set:")
+        for f in failed:
+            if isinstance(f, dict):
+                out += f"\n  - {f.get('name')}: {f.get('reason')}"
+        out += (f"\nThe node stays. Fix the names (get_td_node_parameters lists them) and "
+                f"set them with update_td_node_parameters on {path}; do not create it again.")
+    if set_names:
+        out += f"\n{len(set_names)} parameter{'s' if len(set_names) > 1 else ''} set"
+        if report.get("readBackDiffers"):
+            out += "." + _read_back_note(report, asked, partial=True)
+        elif "readBackChecked" in report:
+            out += ", read back as asked."
+        else:  # a component from 1.6.0 to 1.10.0 reads back without the count
+            out += "."
     return out
 
 
@@ -1832,7 +2079,7 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_top_info",
-        description="Get metadata about a TOP operator (resolution, aspect, pixel format, GPU memory) without capturing.",
+        description="Get metadata about a TOP operator (resolution, aspect, pixel format, GPU memory, cook time) without capturing. The cook time says how many frames ago the operator last cooked; an operator nothing views or uses stops cooking and keeps an old cook time.",
         inputSchema={
             "type": "object",
             "properties": {
@@ -2042,13 +2289,34 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_td_node_parameters",
-        description="Get detailed parameters of a specific node.",
+        description=(
+            "Get the parameters of a node: each value, and in _expressions what drives "
+            "a parameter not set by hand (an expression's expr, a bind's bindExpr, an "
+            "export's exportOP and exportSource channel or cell). pattern keeps matching "
+            "names (TouchDesigner wildcards, case-sensitive, several separated by spaces "
+            "or commas); limit and offset page the list. An answer over the answer limit "
+            "is cut between whole parameters and says the offset of the next ones."
+        ),
         inputSchema={
             "type": "object",
             "properties": {
                 "node_path": {
                     "type": "string",
                     "description": "Full path to node"
+                },
+                "pattern": {
+                    "type": "string",
+                    "description": "Optional: parameter names to keep, e.g. \"t* rot*\" or \"amp,period\""
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Optional: most parameters to return"
+                },
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Optional: first parameter to return, counted from 0 (the nextOffset of a cut answer)"
                 }
             },
             "required": ["node_path"]
@@ -2064,7 +2332,10 @@ TD_LIVE_TOOLS: List[Tool] = [
             "write code into, the <name>_info DAT where compile errors land, and "
             "the pre-wired shader-source pars; use those, do not create your own. "
             "Pass nodeX/nodeY to place the node at creation (docked helpers move with "
-            "it); the reply states the position the node really has. A node_name that "
+            "it); the reply states the position the node really has. Pass parameters "
+            "to set starting values in the same call; they are read back like "
+            "update_td_node_parameters, and a name the node lacks is listed as not set "
+            "(the node stays). A node_name that "
             "already exists in the parent (any type) is refused: nothing is created and "
             "the reply names the node there, its type and path; use it or choose another "
             "name (a retry after a timeout is told the first attempt made it)."
@@ -2091,6 +2362,14 @@ TD_LIVE_TOOLS: List[Tool] = [
                 "nodeY": {
                     "type": "integer",
                     "description": "Optional network-editor Y position, set at creation"
+                },
+                "parameters": {
+                    "type": "object",
+                    "description": (
+                        "Optional starting parameters, name: value, set in the same call "
+                        "and the same undo step (the same values update_td_node_parameters "
+                        "takes, menu tokens included)"
+                    )
                 }
             },
             "required": ["parent_path", "node_type"]
@@ -2430,15 +2709,13 @@ TD_LIVE_HANDLERS = {
 # Other spellings taken for an argument, per tool: {tool: {other: real}}. Only where
 # a wrong spelling is really likely: the offline network design names a node "name".
 ARGUMENT_ALIASES = {
-    "create_td_node": {"name": "node_name"},
+    "create_td_node": {"name": "node_name", "properties": "parameters"},
 }
 
 # What to say for a wrong name that no near spelling explains.
 _ARGUMENT_HINTS = {
     "create_td_node": {
         "position": "use nodeX and nodeY",
-        "parameters": "create the node first, then set them with update_td_node_parameters",
-        "properties": "create the node first, then set them with update_td_node_parameters",
     },
     "update_td_node_parameters": {
         "parameters": "the argument is `properties` (a JSON object of name: value)",

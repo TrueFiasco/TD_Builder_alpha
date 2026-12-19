@@ -45,6 +45,13 @@ def _load_api_service():
 api = _load_api_service()
 
 
+@pytest.fixture(autouse=True)
+def _restore_points_in_tmp(monkeypatch, tmp_path):
+    """The service writes restore-point copies under TD_RESTORE_DIR, else into the
+    user's real ~/.td_builder/restore_points: keep them in this test's folder."""
+    monkeypatch.setenv("TD_RESTORE_DIR", str(tmp_path / "restore_points"))
+
+
 # ---- fakes ---------------------------------------------------------------------
 
 class _Project:

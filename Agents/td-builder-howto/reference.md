@@ -84,3 +84,25 @@ area, docked DATs marked, using the same check as `td_validate`. Nothing is adde
 when the layout is tidy.
 
 An older webserver component says it cannot do these; swap the `.tox`.
+
+## Cook cost, POP values, following the agent (MCP API 1.13.0)
+
+**`get_cook_performance`** ranks the operators under `path` by their own cook
+time (CPU + GPU; `sort="cpu"` or `"gpu"`), each with its share of the frame and
+how many frames ago it last cooked. An operator that stopped cooking keeps its
+old numbers: the answer marks it, and the frame totals count only what cooked
+this frame or the one before. `limit`/`offset` page the list; the components
+directly under `path` are listed with what cooked inside each, so a big project
+is read one branch at a time. The webserver component is left out (it cooks
+while it serves the request). One frame's numbers: right after a change a
+recompile can show as a single slow cook; read again.
+
+**`get_top_info` on a POP** gives the point, primitive and vertex counts,
+`bounds()`, every attribute with its type and components, and a sample of values
+(`sample_count`, at most 20; `sample_start`). It reads the POP itself, so the
+values follow a change made just before, unlike a POP to CHOP.
+
+**Follow Agent** is a toggle on the webserver component, off unless the user
+switches it on. On, the open network editor moves to each node an edit creates
+or changes (after a script, to the node it created last); nothing is selected.
+`get_td_info` says whether it is on. Do not switch it yourself.

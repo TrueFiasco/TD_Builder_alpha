@@ -10,7 +10,7 @@
 
 **Concern (audit):** `mcp_server.py` ends `list_tools` with
 `if TD_LIVE_ENABLED and TD_LIVE_TOOLS: tools.extend(TD_LIVE_TOOLS)`, supposedly undercutting the clean
-offline / live split (18 offline as of W7's `register_component`; 23 live since `wire_td_node`).
+offline / live split (18 offline as of W7's `register_component`; 24 live since `get_cook_performance`).
 
 **What's actually true.** The offline entry point `MCP/server.py` calls `bootstrap.setup()`, which puts
 only the repo root, `MCP/engine`, and `MCP/server_core` on `sys.path` — **not** `MCP/live_client`. So the

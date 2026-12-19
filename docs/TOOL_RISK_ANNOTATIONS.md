@@ -88,12 +88,12 @@ there.
 | **td_build_project** | **WRITE_ADDITIVE** | writes a `.tox`/`.toe` to disk; never touches the live graph |
 | **register_component** | **WRITE_ADDITIVE_IDEMPOTENT** | writes the user registry + user Chroma store + manifest (+ optional palette `.tox` copy) — all OUTSIDE the shipped KB; every write is a name-keyed delete-then-upsert, so re-running is idempotent (honest `idempotentHint=True`, W7 owner decision 1) |
 
-## Live `td-builder-live` (23) — 16 read-only + 1 write-checkpoint + 6 destructive
+## Live `td-builder-live` (24) — 17 read-only + 1 write-checkpoint + 6 destructive
 
 | Tool | Class | Note |
 |---|---|---|
 | capture_top_output | READ_ONLY | forces a cook (not a persistent mutation) |
-| get_top_info | READ_ONLY | |
+| get_top_info | READ_ONLY | on a POP: counts, bounds, attributes and a capped sample; reading the POP may make it cook, as reading a TOP's size does (MCP API 1.13.0) |
 | get_cook_errors | READ_ONLY | |
 | get_error_summary | READ_ONLY | |
 | capture_network_layout | READ_ONLY | also lists nodes whose tiles overlap (MCP API 1.12.0) |
@@ -108,6 +108,7 @@ there.
 | get_td_class_details | READ_ONLY | |
 | get_td_module_help | READ_ONLY | |
 | get_mutation_status | READ_ONLY | reports what committed since server start (post-timeout recovery) |
+| get_cook_performance | READ_ONLY | reads cook times only (reading them does not cook); no undo step, the edit counter does not move (MCP API 1.13.0) |
 | **save_td_project** | **WRITE_CHECKPOINT** | default `checkpoint` mode: dialog-proof filesystem copy of the last-saved `.toe`; never mutates the graph; overwrites a stable target. `increment` mode saves to a new numbered file and moves the project there (not idempotent; see above) |
 | **create_td_node** | **DESTRUCTIVE** | adds a node (a taken name is refused → a repeat call fails, not idempotent) |
 | **update_td_node_parameters** | **DESTRUCTIVE** | mutates params (may pulse / add sequence children); its W-A3 GLSL receipt may create+dock a persistent `<name>_info` Info DAT on the checked GLSL op if it lacks one (owner decision 2026-07-14 — within this class); the receipt resolves the consuming GLSL op via dock/sibling/capped project scan (read-only scan, no extra mutation) |
@@ -131,7 +132,7 @@ there.
   `tests/unit/test_live_tool_risk.py`.
 
 Annotations add fields to `Tool(...)`; they change no tool **name** or **count** by
-themselves. D3/#26 added live tools (19→22), and ticket 39 one more (22→23, `wire_td_node`), without touching the offline inventory or
+themselves. D3/#26 added live tools (19→22), ticket 39 one more (22→23, `wire_td_node`) and ticket 40 another (23→24, `get_cook_performance`), without touching the offline inventory or
 the agent-eval `tool_inventory_hash` (sorted names of the offline server); **W7's
 `register_component` (17→18 offline) is the change that flips that hash** — its
 owner-machine baseline re-capture is sequenced immediately after the W7 merge.

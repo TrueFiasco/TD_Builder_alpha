@@ -817,6 +817,91 @@ def _connection_line(conn: dict) -> str:
     return line
 
 
+_NODE_LAYOUT = None
+
+
+def _node_layout():
+    """The engine's ``node_layout`` (overlap groups and placement numbers), loaded
+    by path once: this client is itself often loaded by path, and the module needs
+    nothing beyond the standard library at import. None when it cannot be read."""
+    global _NODE_LAYOUT
+    if _NODE_LAYOUT is None:
+        path = Path(__file__).resolve().parents[1] / "engine" / "core" / "node_layout.py"
+        try:
+            spec = importlib.util.spec_from_file_location("td_builder_node_layout", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _NODE_LAYOUT = module
+        except Exception:  # noqa: BLE001 - the overlap check is advice, never a failure
+            _NODE_LAYOUT = False
+    return _NODE_LAYOUT or None
+
+
+def _overlap_groups_by_scope(nodes: list) -> dict:
+    """Ticket 17: {container path: [[name, ...], ...]} for the nodes whose tiles
+    share area, with the engine's own ``overlap_groups`` (the one td_validate and
+    the build use). Only containers with an overlap are keys."""
+    nl = _node_layout()
+    if nl is None:
+        return {}
+    scopes = {}
+    for n in nodes:
+        try:
+            tile = (float(n["x"]), float(n["y"]), float(n["w"]), float(n["h"]),
+                    n.get("docked_to"))
+        except (KeyError, TypeError, ValueError):
+            continue
+        scope = n.get("parent") or str(n.get("path") or "").rsplit("/", 1)[0] or "/"
+        scopes.setdefault(scope, {})[str(n.get("name"))] = tile
+    found = {}
+    for scope, tiles in scopes.items():
+        groups = nl.overlap_groups(tiles)
+        if groups:
+            found[scope] = groups
+    return found
+
+
+def _overlap_lines(nodes: list) -> list:
+    """capture_network_layout: the nodes that sit on top of each other, docked
+    helpers included. Nothing when nothing overlaps; one line when the component
+    sends no node sizes (MCP API before 1.12.0)."""
+    if len(nodes) < 2:
+        return []
+    if not any("w" in n for n in nodes):
+        return ["\n(This webserver component does not send node sizes, so overlapping "
+                "nodes are not checked; swap it for the current mcp_webserver_base.tox.)"]
+    nl = _node_layout()
+    if nl is None:
+        return ["\n(Overlapping nodes are not checked: MCP/engine/core/node_layout.py "
+                "could not be read beside this client.)"]
+    found = _overlap_groups_by_scope(nodes)
+    if not found:
+        return []
+    docked = {str(n.get("name")): n.get("docked_to") for n in nodes}
+
+    def named(name):
+        host = docked.get(name)
+        return f"'{name}' (docked to {host})" if host else f"'{name}'"
+
+    lines = ["\n### Overlapping nodes"]
+    any_docked = False
+    for scope, groups in found.items():
+        parts = []
+        for g in groups:
+            any_docked = any_docked or any(docked.get(n) for n in g)
+            parts.append(" and ".join(named(n) for n in g) if len(g) == 2
+                         else f"{len(g)} nodes: " + ", ".join(named(n) for n in g))
+        lines.append(f"- in `{scope}` ({len(groups)}): " + "; ".join(parts))
+    if any_docked:
+        lines.append(f"Docked DATs sit {nl.DOCK_DROP} below their operator, {nl.DOCK_STEP} "
+                     f"apart: leave {nl.DOCK_STEP} across per docked DAT before the next "
+                     "operator, or use another row; move a host and its docked DATs together.")
+    else:
+        lines.append("Give each node its own place (a tile is about "
+                     f"{nl.TILE_W} x {nl.TILE_H}).")
+    return lines
+
+
 async def capture_network_layout(arguments: dict) -> Sequence[TextContent]:
     """Get network layout showing operators and connections within a COMP."""
     try:
@@ -851,6 +936,7 @@ async def capture_network_layout(arguments: dict) -> Sequence[TextContent]:
                             "\n(This webserver component does not report output "
                             "indexes or wires that cross a COMP; swap it for the "
                             "current mcp_webserver_base.tox to see them.)")
+                lines.extend(_overlap_lines(nodes))
 
                 return [TextContent(type="text", text="\n".join(lines))]
             return _fail(f"Failed to get layout: {_why(data)}")
@@ -2140,7 +2226,7 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="capture_network_layout",
-        description="Get network layout data showing operators and connections within a COMP. Returns node positions and connection graph: each wire with its output and input index; wires into or out of the COMP are flagged, not left out.",
+        description="Get network layout data showing operators and connections within a COMP. Returns node positions and connection graph: each wire with its output and input index; wires into or out of the COMP are flagged, not left out. Lists nodes that sit on top of each other, docked DATs included.",
         inputSchema={
             "type": "object",
             "properties": {

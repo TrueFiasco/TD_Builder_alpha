@@ -105,10 +105,14 @@ def getTopInfo(**kwargs) -> Result:
     """
     Handler for GET /api/feedback/top/info
 
-    Gets metadata about a TOP operator without capturing its output.
+    Gets metadata about a TOP operator without capturing its output. On a POP
+    (MCP API 1.13.0, ticket 41): counts, bounds, attributes with their types and a
+    capped sample of values.
 
     Query parameters:
-        - operator_path: Path to the TOP operator
+        - operator_path: Path to the TOP or POP operator
+        - sample_count: POP only, values per attribute (default 5, at most 20)
+        - sample_start: POP only, the first element sampled (default 0)
 
     Response:
         {
@@ -133,7 +137,13 @@ def getTopInfo(**kwargs) -> Result:
             error="Missing required parameter: operator_path"
         )
 
-    result = capture_service.get_top_info(operator_path)
+    # Ticket 41 (MCP API 1.13.0): on a POP, sample_count / sample_start choose the
+    # values sampled (at most 20 per attribute).
+    result = capture_service.get_top_info(
+        operator_path,
+        sample_count=kwargs.get("sample_count"),
+        sample_start=kwargs.get("sample_start") or 0,
+    )
 
     return result
 

@@ -177,6 +177,26 @@ _COOK_PERF_FAMILIES = ("TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP")
 _INTERFACE_ROOTS = ("/ui", "/sys")
 
 
+# Ticket 41 (MCP API 1.13.0): POP values through get_top_info.
+POP_SAMPLE_DEFAULT = 5
+POP_SAMPLE_MAX = 20
+POP_SAMPLE_MAX_ATTRIBUTES = 24
+POP_VALUE_MAX_COMPONENTS = 16
+
+
+def _plain_value(v):
+    """One attribute value as JSON: a number, or a list of numbers (vectors, arrays)."""
+    if isinstance(v, (int, float, str, bool)) or v is None:
+        return round(v, 6) if isinstance(v, float) else v
+    try:
+        return [round(x, 6) if isinstance(x, float) else x for x in list(v)]
+    except TypeError:
+        try:
+            return round(float(v), 6)
+        except Exception:  # noqa: BLE001
+            return str(v)
+
+
 def _ms(node, attr) -> float:
     try:
         value = float(getattr(node, attr, 0.0) or 0.0)
@@ -376,7 +396,7 @@ class CaptureService:
             raise
         return scaler
 
-    def get_top_info(self, operator_path: str) -> Result:
+    def get_top_info(self, operator_path: str, sample_count=None, sample_start=0) -> Result:
         """
         Get information about a TOP operator without capturing its output.
 
@@ -401,10 +421,15 @@ class CaptureService:
             # size does, measured on 2025.33550; hasattr reads it too).
             age = cook_age(top_op)
 
+            # Ticket 41 (MCP API 1.13.0): a POP answers with what it holds.
+            if str(getattr(top_op, 'family', '')) == 'POP':
+                return self._pop_values(top_op, operator_path, age, sample_count, sample_start)
+
             if not hasattr(top_op, 'width'):
                 return {
                     'success': False,
-                    'error': f"Operator is not a TOP: {operator_path}"
+                    'error': (f"Operator is neither a TOP nor a POP: {operator_path} "
+                              f"(family {getattr(top_op, 'family', '?')})")
                 }
 
             data = {
@@ -426,6 +451,87 @@ class CaptureService:
                 'success': False,
                 'error': f"Exception getting TOP info: {str(e)}"
             }
+
+    def _pop_values(self, pop, operator_path, age, sample_count, sample_start) -> Result:
+        """Ticket 41 (MCP API 1.13.0): what a POP holds, read from the POP itself.
+
+        Counts (points, primitives, vertices), ``bounds()`` (never
+        ``computeBounds()``: zeros on a POP), each attribute class with name, type,
+        components and whether it is an array, and a sample of values: at most
+        ``POP_SAMPLE_MAX`` elements from ``sample_start``, each value at most
+        ``POP_VALUE_MAX_COMPONENTS`` numbers. Start and count are passed as keywords
+        only: given by position TouchDesigner ignores them and downloads every point
+        (measured on 2025.33550). Reading the POP makes it cook when it needs to, so
+        the values follow a change made just before (a POP to CHOP is one cook
+        behind); ``age`` was taken before any read, and ``cooked_by_this_call`` says
+        whether this read made it cook.
+        """
+        try:
+            count = POP_SAMPLE_DEFAULT if sample_count is None else int(sample_count)
+            start = int(sample_start or 0)
+        except (TypeError, ValueError):
+            return {'success': False, 'error': "sample_count and sample_start must be whole numbers."}
+        if count < 0 or start < 0:
+            return {'success': False, 'error': "sample_count and sample_start must be 0 or more."}
+        capped = count > POP_SAMPLE_MAX
+        count = min(count, POP_SAMPLE_MAX)
+
+        data = {'operator_path': operator_path, 'family': 'POP',
+                'type': str(getattr(pop, 'OPType', '') or '')}
+        totals = {}
+        for key, method in (('num_points', 'numPoints'), ('num_prims', 'numPrims'),
+                            ('num_verts', 'numVerts')):
+            try:
+                totals[key] = int(getattr(pop, method)())
+            except Exception:  # noqa: BLE001
+                totals[key] = None
+        data.update(totals)
+        data['bounds'] = self._read_bounds(pop)
+        sample = {'start': start, 'count': count, 'capped': capped,
+                  'points': {}, 'verts': {}, 'prims': {}, 'cut_values': []}
+        for cls, attrs_name, reader, total in (
+                ('point', 'pointAttributes', 'points', totals['num_points']),
+                ('vert', 'vertAttributes', 'verts', totals['num_verts']),
+                ('prim', 'primAttributes', 'prims', totals['num_prims'])):
+            listed = []
+            try:
+                attrs = list(getattr(pop, attrs_name, None) or [])
+            except Exception:  # noqa: BLE001
+                attrs = []
+            for a in attrs:
+                if a is None:
+                    continue
+                listed.append({'name': str(getattr(a, 'name', '?')),
+                               'type': str(getattr(a, 'type', '?')).rsplit('.', 1)[-1],
+                               'size': getattr(a, 'size', None),
+                               'is_array': bool(getattr(a, 'isArray', False))})
+            data[f'{cls}_attributes'] = listed
+            n = count if total is None else max(min(count, total - start), 0)
+            if n <= 0:
+                continue
+            for a in listed[:POP_SAMPLE_MAX_ATTRIBUTES]:
+                try:
+                    raw = getattr(pop, reader)(a['name'], startIndex=start, count=n)
+                    values = [_plain_value(v) for v in list(raw)[:n]]
+                except Exception as e:  # noqa: BLE001 - one attribute must not fail the answer
+                    sample[reader][a['name']] = f"not read: {e}"
+                    continue
+                cut = False
+                for i, v in enumerate(values):
+                    if isinstance(v, list) and len(v) > POP_VALUE_MAX_COMPONENTS:
+                        values[i] = v[:POP_VALUE_MAX_COMPONENTS]
+                        cut = True
+                if cut:
+                    sample['cut_values'].append(a['name'])
+                sample[reader][a['name']] = values
+            if len(listed) > POP_SAMPLE_MAX_ATTRIBUTES:
+                sample.setdefault('attributes_not_sampled', []).extend(
+                    a['name'] for a in listed[POP_SAMPLE_MAX_ATTRIBUTES:])
+        data['sample'] = sample
+        data['cook_time'] = getattr(pop, 'cookTime', None)
+        age['cooked_by_this_call'] = _cooked_since(pop, age['cook_abs_frame'])
+        data.update(age)
+        return {'success': True, 'data': data}
 
     def get_cook_performance(
         self,

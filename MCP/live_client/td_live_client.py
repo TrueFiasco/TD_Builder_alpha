@@ -641,18 +641,98 @@ def _cook_time_lines(info: dict):
                  "uses it.\n")
 
 
+def _num(v) -> str:
+    return f"{v:g}" if isinstance(v, (int, float)) and not isinstance(v, bool) else str(v)
+
+
+def _vec(v) -> str:
+    return "(" + ", ".join(_num(x) for x in v) + ")" if isinstance(v, list) else _num(v)
+
+
+def _render_pop_info(info: dict) -> str:
+    """Ticket 41: a POP's counts, bounds, attributes and sample values."""
+    def count(key):
+        v = info.get(key)
+        return f"{v:,}" if isinstance(v, int) else "n/a"
+
+    lines = [f"## POP Info: {info.get('operator_path')} ({info.get('type') or 'POP'})", "",
+             f"Points: {count('num_points')} | Primitives: {count('num_prims')} | "
+             f"Vertices: {count('num_verts')}"]
+    b = info.get("bounds")
+    if isinstance(b, dict):
+        lines.append(f"Bounds: min {_vec(b.get('min'))}, max {_vec(b.get('max'))}, "
+                     f"size {_vec(b.get('size'))}, center {_vec(b.get('center'))}")
+    else:
+        lines.append("Bounds: not read")
+    cook_row, cook_note = _cook_time_lines(info)
+    lines.append(cook_row.strip().strip("|").replace(" | ", ": ", 1).strip())
+    if cook_note.strip():
+        lines.append(cook_note.strip().replace("Reading this TOP's size made it cook",
+                                               "Reading this POP made it cook"))
+    sample = info.get("sample") or {}
+    start, n = sample.get("start", 0), sample.get("count", 0)
+    for cls, reader, word in (("point", "points", "points"), ("vert", "verts", "vertices"),
+                              ("prim", "prims", "primitives")):
+        attrs = info.get(f"{cls}_attributes") or []
+        if not attrs:
+            continue
+        values = sample.get(reader) or {}
+        lines += ["", f"### {cls.capitalize()} attributes ({len(attrs)})"]
+        shown = [len(v) for v in values.values() if isinstance(v, list)]
+        if shown and max(shown):
+            last = start + max(shown) - 1
+            lines.append(f"Sample: {word} {start} to {last}.")
+        lines += ["| Name | Type | Components | Sample |", "|------|------|------------|--------|"]
+        for a in attrs:
+            name = a.get("name")
+            comps = f"{a.get('size')}" + (" (array)" if a.get("is_array") else "")
+            v = values.get(name)
+            if isinstance(v, list):
+                cell = ", ".join(json.dumps(x) for x in v) or "none in range"
+            elif v is None:
+                cell = "not sampled"
+            else:
+                cell = str(v)
+            lines.append(f"| {name} | {a.get('type')} | {comps} | {cell} |")
+    if sample.get("cut_values"):
+        lines.append(f"\nValues cut to their first numbers: {', '.join(sample['cut_values'])}.")
+    if sample.get("attributes_not_sampled"):
+        lines.append("Not sampled (too many attributes): "
+                     + ", ".join(sample["attributes_not_sampled"]) + ".")
+    if sample.get("capped"):
+        lines.append(f"\nThe sample is capped at {n} elements per attribute; pass "
+                     "sample_start to read further.")
+    return "\n".join(lines)
+
+
+_OLD_TOP_INFO_POP_NOTE = (
+    " If it is a POP: this webserver component (MCP API older than 1.13.0) reads TOPs "
+    "only. Swap in the current mcp_webserver_base.tox, or read the POP with "
+    "execute_python_script: `p = op(path); p.numPoints(), p.bounds(), "
+    "[(a.name, str(a.type), a.size) for a in p.pointAttributes], "
+    "list(p.points('P', startIndex=0, count=5))` (start and count only as keywords: "
+    "given by position they are ignored and every point comes back; bounds(), not "
+    "computeBounds(), which answers zeros on a POP)."
+)
+
+
 async def get_top_info(arguments: dict) -> Sequence[TextContent]:
-    """Get metadata about a TOP operator without capturing."""
+    """Get metadata about a TOP operator without capturing; on a POP (MCP API 1.13.0)
+    its counts, bounds, attributes and sample values (ticket 41)."""
+    params = {"operator_path": arguments["operator_path"]}
+    for key in ("sample_count", "sample_start"):
+        if arguments.get(key) is not None:
+            params[key] = arguments[key]
     try:
         async with TDClient() as client:
-            response = await client.get("/api/feedback/top/info", params={
-                "operator_path": arguments["operator_path"]
-            })
+            response = await client.get("/api/feedback/top/info", params=params)
 
             if response.status_code != 200:
                 return _fail(_status_message(response))
 
             data = response.json()
+            if data.get("success") and data.get("data") and data["data"].get("family") == "POP":
+                return [TextContent(type="text", text=_render_pop_info(data["data"]))]
             if data.get("success") and data.get("data"):
                 info = data["data"]
                 cook_row, cook_note = _cook_time_lines(info)
@@ -666,7 +746,11 @@ async def get_top_info(arguments: dict) -> Sequence[TextContent]:
 | GPU Memory | {info['gpu_memory'] / 1024:.1f} KB |
 {cook_row}{cook_note}"""
                 return [TextContent(type="text", text=text)]
-            return _fail(f"Failed to get TOP info: {_why(data)}")
+            why = _why(data)
+            if isinstance(data.get("error"), str) and data["error"].startswith(
+                    "Operator is not a TOP:"):
+                why += _OLD_TOP_INFO_POP_NOTE
+            return _fail(f"Failed to get TOP info: {why}")
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))
@@ -2354,13 +2438,21 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_top_info",
-        description="Get metadata about a TOP operator (resolution, aspect, pixel format, GPU memory, cook time) without capturing. The cook time says how many frames ago the operator last cooked; an operator nothing views or uses stops cooking and keeps an old cook time.",
+        description="Get metadata about a TOP operator (resolution, aspect, pixel format, GPU memory, cook time) without capturing. On a POP: point, primitive and vertex counts, bounds, every attribute with its type and components, and a capped sample of values, read from the POP itself (fresh right after a change, unlike a POP to CHOP). The cook time says how many frames ago the operator last cooked; an operator nothing views or uses stops cooking and keeps an old cook time.",
         inputSchema={
             "type": "object",
             "properties": {
                 "operator_path": {
                     "type": "string",
-                    "description": "Path to TOP operator"
+                    "description": "Path to a TOP or POP operator"
+                },
+                "sample_count": {
+                    "type": "integer", "minimum": 0, "maximum": 20, "default": 5,
+                    "description": "POP only: values per attribute (at most 20)"
+                },
+                "sample_start": {
+                    "type": "integer", "minimum": 0, "default": 0,
+                    "description": "POP only: first point (vertex, primitive) sampled"
                 }
             },
             "required": ["operator_path"]

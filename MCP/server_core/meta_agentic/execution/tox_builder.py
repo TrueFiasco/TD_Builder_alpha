@@ -46,6 +46,7 @@ class ToxBuilder(ToeBuilderBridge):
         self.project_dir.mkdir(parents=True)
         self.toc_entries = []
         self._placed = {}
+        self._plan_layout(_LAYOUT.with_parent_groups(network), component_name)
 
         self._build_connection_map(network.get("connections", []))
         # BUG-3: prime component interfaces before ANY op writes (design order is
@@ -115,7 +116,8 @@ end
                     # type:"geometry" -> COMP:geo (not COMP:geometry).
                     op_type = parent_op.get("type", "base")
                     family = parent_op.get("family", "COMP")
-                    position = self._position(parent_op, _LAYOUT.CONTAINER_HOME)
+                    position = self._position(parent_op, self._auto_default(
+                        parent_op, component_name, parent_name, _LAYOUT.CONTAINER_HOME))
                     td_type = self._map_op_type(op_type, component_name, family)
 
                     # Write container .n file (honor the parent COMP's render/display flags — BUG-2)
@@ -144,8 +146,10 @@ end
                 else:
                     # Parent not in operators list - create implicit container
                     container_path = f"{component_name}/{parent_name}"
+                    home = self._auto_default({}, component_name, parent_name,
+                                              _LAYOUT.CONTAINER_HOME)
                     n_content = f"""COMP:base
-tile {_LAYOUT.CONTAINER_HOME[0]} {_LAYOUT.CONTAINER_HOME[1]} {COMP_TILE_W} {COMP_TILE_H}
+tile {home[0]} {home[1]} {COMP_TILE_W} {COMP_TILE_H}
 flags =  parlanguage 0
 end
 """

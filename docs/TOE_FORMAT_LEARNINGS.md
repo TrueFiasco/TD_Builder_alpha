@@ -68,6 +68,14 @@ inputs
 end
 ```
 
+The offline builder takes every `tile` number from `MCP/engine/core/node_layout.py`: a
+node is 130 x 90 and a container 200 x 150; docked helper DATs go 120 below their operator,
+160 apart. A design's `"position"` is written as given. A node without one is placed for
+you: columns by signal flow (the longest wiring path from a source), a row for each branch,
+160 per docked helper before the next column, unwired nodes in one row below, the same
+rules inside each container, and everything placed for you below the nodes the design
+placed. `td_validate` predicts the same tiles and names any that overlap.
+
 ## Anti-Hallucination Rules
 
 1. **Only generate operators that exist in operator_types.json**

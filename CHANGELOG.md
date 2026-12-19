@@ -12,6 +12,17 @@
   missing, untracked or has uncommitted changes; a test fails if a `kb_build` module reads the
   corpus copy again. Nothing was rebuilt.
 - **Guidance statements proven wrong are corrected (ticket 57).** Checks on a running TouchDesigner 2025.33550 (tickets 04, 42-47) found wrong names, call forms and claims in the skill, five expertise files and two expert prompts: `instancechop` is `instanceop`; there is no `popnet` operator (Particle POP -> Force Radial POP -> Null POP, `targetpop`); a new Noise CHOP has one channel `chan1`; `points('P', 0, 5)` ignores start and count (keywords only); the lagging point reader is POP to CHOP (`downloadtype`), not a Delete POP; a Feedback POP loop advances only while something cooks its end; in a parameter a sibling is its bare name, not `../name`; an unassigned GLSL MAT uniform is undefined, not 0; `TDTexCoord` gives no UVs on POP geometry; `par.custom1`, the `iop` line, the `hasattr(listener.ext, ...)` broadcast and unwarned state on `self` in the Python expertise; the Lister's outputs are the DATs `out_table` and `out_selected`. `tests/unit/test_guidance_proven_wrong.py` fails on each old wording a test can catch.
+- **A design without positions comes out readable** (ticket 19). The offline builder used
+  to put every operator with no `"position"` in one row in list order, and every container
+  with none at `[0, 0]`, so two GLSL TOPs side by side had overlapping helper DATs and
+  containers stacked. Now such nodes are laid out by signal flow: columns by the longest
+  wiring path from the sources, a row per branch, 160 per docked helper DAT before the next
+  column, unwired nodes in one row below, the same rules inside each container; feedback
+  loops are handled. Positions the design gives are never changed (nodes placed for you go
+  below them), and a design that gives every position builds byte for byte as before: all
+  14 replay-trace builds checked against `main`. The rules live in
+  `MCP/engine/core/node_layout.py` (`auto_positions`), which both the builder and
+  `td_validate`'s overlap advisory read, so the prediction and the built file agree.
 - **The KB follows TouchDesigner 2025.33550** (owner-approved edits 7b and 15-19, 19 Dec
   2026: "approve all 6"). The census was recaptured on 2025.33550
   (655 creatable operators, was 650; the census now records the count change and its

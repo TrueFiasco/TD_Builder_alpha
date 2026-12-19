@@ -272,11 +272,12 @@ _ITEM_LISTS = _import_item_lists()
 
 def _import_node_layout():
     """engine core.node_layout -- every placement number the builder writes (tile sizes,
-    the default row, where docked DATs go), shared with td_validate's overlap advisory
-    (ticket 17) -- with the same by-file fallback as _import_wires."""
+    where a node with no position goes (ticket 19), where docked DATs go), shared with
+    td_validate's overlap advisory (ticket 17) -- with the same by-file fallback as
+    _import_wires."""
     try:
         from core import node_layout as nl
-        if hasattr(nl, "docked_position"):
+        if hasattr(nl, "auto_positions"):
             return nl
     except Exception:
         pass
@@ -1147,6 +1148,23 @@ class ToeBuilderBridge:
             ops, _, nested = _WIRES.scope_parts(node)
             self._warn_unread_keys(list(ops) + list(nested))
 
+    def _plan_layout(self, network: dict, root: str):
+        """Where every node with no position goes (core/node_layout.py, ticket 19): the
+        same places td_validate predicts. ``root`` is the path the top level is written in."""
+        self._auto = _LAYOUT.auto_positions(network, _LAYOUT.load_docked_specs())
+        self._auto_root = root
+
+    def _auto_default(self, node: dict, parent_path: str, name, fallback) -> list:
+        """The planned place of a node with no position, or ``fallback`` when the plan did
+        not see it (a direct call that skipped ``_plan_layout``)."""
+        root = getattr(self, "_auto_root", None)
+        if root is None:
+            return list(fallback)
+        scope = parent_path[len(root) + 1:] if parent_path.startswith(root + "/") else (
+            "" if parent_path == root else None)
+        got = (getattr(self, "_auto", None) or {}).get(scope, {}).get(str(name))
+        return list(got) if got is not None else list(fallback)
+
     def _position(self, op: dict, default) -> list:
         """[x, y] of an operator. A design may write [x, y], {"x", "y"}, or the
         {"tile": [x, y, ...]} that td_convert gives. Where a node sits never fails a
@@ -1225,6 +1243,7 @@ class ToeBuilderBridge:
         self._write_perform_window()
 
         self._placed = {}
+        self._plan_layout(network, "project1")
 
         # 3. Write containers and operators
         containers = network.get("containers", [])
@@ -1455,7 +1474,8 @@ end
     def _write_container(self, container: dict, parent_path: str):
         """Write a container and its operators."""
         name = container.get("name", "container")
-        position = self._position(container, _LAYOUT.CONTAINER_HOME)
+        position = self._position(container, self._auto_default(
+            container, parent_path, name, _LAYOUT.CONTAINER_HOME))
 
         # Support flat, nested, and children formats:
         # Flat: {"operators": [...], "connections": [...]}
@@ -1718,7 +1738,8 @@ end
         name = op.get("name", f"op{idx}")
         op_type = op.get("type", "null")
         op_family = op.get("family")  # Extract explicit family field
-        position = self._position(op, _LAYOUT.row_position(idx))
+        position = self._position(op, self._auto_default(
+            op, container_path, name, _LAYOUT.row_position(idx)))
 
         # =================================================================
         # BUG-002 FIX PART 2: Detect COMP operators with children

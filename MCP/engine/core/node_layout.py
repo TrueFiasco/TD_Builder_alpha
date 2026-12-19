@@ -1,10 +1,17 @@
 """Where the offline builder puts each node, and which nodes would sit on top of each other.
 
 The builder (``toe_builder_bridge.py``, ``tox_builder.py``) takes every placement number
-from this module: the tile sizes it writes, the row an operator with no position goes in,
-the place a container with no position goes, and where the helper DATs it docks under an
-operator go. td_validate reads the same numbers to say, before a build, which nodes would
-overlap (ticket 17). The build reports the same thing from the tiles it really wrote.
+from this module: the tile sizes it writes, where a node with no position goes, and where
+the helper DATs it docks under an operator go. td_validate reads the same numbers to say,
+before a build, which nodes would overlap (ticket 17). The build reports the same thing from
+the tiles it really wrote.
+
+A node with no position is placed for you (ticket 19, ``auto_positions``): data flows left
+to right in columns by signal flow (longest wiring path from the sources), each branch gets
+its own row, an operator with docked helper DATs gets room for them, nodes with no wires
+share one row below, and everything in a container is laid out by the same rules. A
+position the design gives is never changed; nodes placed for you go below the ones it gives.
+The builder and td_validate both read the result from ``auto_positions``, so they agree.
 
 Measured on TouchDesigner 2025.33070 (ticket 18): a node tile is 130 wide and 90 high; the
 docked helper DATs sit 120 below their operator, 160 apart, so two GLSL TOPs 150 apart get
@@ -13,6 +20,7 @@ helper DATs that overlap by 120 x 90.
 Overlaps are ADVICE: they never fail validation and never stop a build. With no overlap
 nothing is said, so an answer for a tidy design is the same as it was before this check.
 """
+import heapq
 import math
 import re
 from typing import Callable, Dict, List, Optional, Tuple
@@ -21,10 +29,14 @@ from typing import Callable, Dict, List, Optional, Tuple
 TILE_W, TILE_H = 130, 90
 # The tile the builder writes for a container (a design container, or a COMP with children).
 COMP_TILE_W, COMP_TILE_H = 200, 150
-# An operator with no position goes in one row: its place in its list times this.
+# Columns of nodes placed for you start this far apart (a plain 130-wide tile plus 20).
 ROW_STEP = 150
-# A container with no position goes here (so several of them stack).
+# Fallback place of a container the layout did not see (a direct builder call).
 CONTAINER_HOME = (0, 0)
+# The space between two columns, and between the bottom of one row and the top of the
+# next (so plain rows are ROW_STEP apart, the same step as plain columns).
+COL_GAP = ROW_STEP - TILE_W
+ROW_GAP = ROW_STEP - TILE_H
 # Docked helper DATs: this far below their operator, this far apart, in the order the
 # docked_dats KB lists them (slot 0 straight under the operator).
 DOCK_DROP = 120
@@ -38,7 +50,8 @@ _MOST_NAMES = 3
 
 
 def row_position(idx: int) -> list:
-    """Where an operator with no position goes: its place in its list, in one row."""
+    """Fallback place of an operator the layout did not see (a direct builder call): its
+    place in its list, in one row. ``auto_positions`` places every node of a design."""
     return [idx * ROW_STEP, 0]
 
 
@@ -111,10 +124,346 @@ def _sets_param(op: dict, param: str) -> bool:
     return False
 
 
+# --------------------------------------------------------------------------------------
+# Automatic layout (ticket 19): where a node with no position goes
+# --------------------------------------------------------------------------------------
+
+_FAMILIES = ("TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP")
+_SOURCE_KEYS = ("from", "source")
+_TARGET_KEYS = ("to", "target")
+
+
+def given_position(node) -> Optional[list]:
+    """[x, y] the design gives a node, or None when it gives none it can be read as (such a
+    node is placed for you)."""
+    if not isinstance(node, dict) or node.get("position") is None:
+        return None
+    got, readable = read_position(node, (None, None))
+    if not readable or got[0] is None:
+        return None
+    return got
+
+
+def type_key(node: dict) -> str:
+    """"FAMILY:type" of a design node, read the way td_validate and the builder read it:
+    an explicit family (any case), the "TOP:glsl" colon form, or the "glslTOP" form."""
+    family = str(node.get("family") or "").strip()
+    kind = str(node.get("type") or "").strip()
+    if ":" in kind:
+        pre, post = kind.split(":", 1)
+        if not family or pre.strip().upper() == family.upper():
+            family, kind = pre.strip(), post.strip()
+    for fam in _FAMILIES:
+        if kind.endswith(fam) and len(kind) > len(fam) and family.upper() in ("", fam):
+            family, kind = fam, kind[:-len(fam)].strip()
+            break
+    return f"{family.upper()}:{kind}"
+
+
+def docked_slots(op: dict, op_type: str, docked_specs: dict) -> List[int]:
+    """The slots the builder docks helper DATs in for ``op`` (a design that points the
+    operator at its own DAT gets no helper for that role)."""
+    specs = _specs_for(op_type, docked_specs)
+    if specs:
+        return [slot for slot, spec in enumerate(specs)
+                if not (spec.get("host_param") and _sets_param(op, spec.get("host_param")))]
+    if "glsl" in op_type.lower():
+        return [INFO_FALLBACK_SLOT]
+    return []
+
+
+def _footprint(node: dict, as_container: bool, docked_specs: dict):
+    """(tile width, tile height, the last docked slot or -1) of a node."""
+    if node.get("palette"):
+        return TILE_W, TILE_H, -1
+    if as_container:
+        return COMP_TILE_W, COMP_TILE_H, -1
+    if (node.get("external_tox") or node.get("externaltox")) and \
+            str(node.get("family") or "").upper() != "COMP":
+        return TILE_W, TILE_H, -1
+    slots = docked_slots(node, type_key(node), docked_specs)
+    return TILE_W, TILE_H, (max(slots) if slots else -1)
+
+
+def _advance(w, last_slot) -> float:
+    """How far the next column starts after a node: its tile and a gap, and when it has
+    docked helpers, DOCK_STEP per helper slot (the helpers' row is that wide)."""
+    step = max(ROW_STEP, w + COL_GAP)
+    if last_slot >= 0:
+        step = max(step, DOCK_STEP * (last_slot + 1))
+    return step
+
+
+def _endpoint(value, scope: tuple, local: set) -> Optional[tuple]:
+    """A wire end as a path from the top: a bare name is a node of this scope; a path whose
+    first part names a node here goes into that node; any other path is from the top."""
+    if not isinstance(value, str):
+        return None
+    parts = [p for p in value.strip().strip("/").split("/") if p and p != "."]
+    if not parts or ".." in parts:
+        return None
+    if parts[0] in local:
+        return scope + tuple(parts)
+    if parts[0] == "project1" and len(parts) > 1:
+        parts = parts[1:]
+    return tuple(parts)
+
+
+def _first(d: dict, keys):
+    for k in keys:
+        if d.get(k) is not None:
+            return d.get(k)
+    return None
+
+
+def _ordered_nodes(ops, nested):
+    """(name, node, is_container) of a scope in builder order: operators, then containers."""
+    from . import wires as _wires
+    out = []
+    for idx, op in enumerate(ops):
+        if isinstance(op, dict):
+            out.append((str(op.get("name", f"op{idx}")), op, _wires.is_comp_with_children(op)))
+    for c in nested:
+        if isinstance(c, dict):
+            out.append((str(c.get("name", "container")), c, not c.get("palette")))
+    return out
+
+
+def auto_positions(design: dict, docked_specs: Optional[dict] = None
+                   ) -> Dict[str, Dict[str, list]]:
+    """{scope: {name: [x, y]}} for every node of ``design`` that has no position. Scopes are
+    as in ``design_layout`` ("" = the top level, "outer/inner" below it). Deterministic: the
+    same design always gives the same places, by wiring and list order only."""
+    from . import wires as _wires
+    docked_specs = docked_specs or {}
+    if not isinstance(design, dict):
+        return {}
+    if isinstance(design.get("network_design"), dict):
+        design = design["network_design"]
+    scopes: Dict[tuple, list] = {}          # scope -> [(name, node, is_container)]
+    edges: Dict[tuple, list] = {}           # scope -> [(from name, to name)]
+    raw: List[Tuple[tuple, tuple]] = []
+
+    def wire(a, b):
+        if a and b:
+            raw.append((a, b))
+
+    def walk(ops, conns, nested, scope):
+        nodes = _ordered_nodes(ops if isinstance(ops, list) else [],
+                               nested if isinstance(nested, list) else [])
+        scopes[scope] = nodes
+        local = {n for n, _, _ in nodes}
+        for conn in conns if isinstance(conns, list) else []:
+            if isinstance(conn, dict):
+                wire(_endpoint(_first(conn, _SOURCE_KEYS), scope, local),
+                     _endpoint(_first(conn, _TARGET_KEYS), scope, local))
+        for name, node, is_container in nodes:
+            items = node.get("inputs")
+            for item in items if isinstance(items, list) else []:
+                src = item if isinstance(item, str) else (
+                    _first(item, ("src",) + _SOURCE_KEYS) if isinstance(item, dict) else None)
+                wire(_endpoint(src, scope, local), scope + (name,))
+            if is_container:
+                inner_ops, inner_conns, inner_nested = _wires.scope_parts(node)
+                walk(inner_ops, inner_conns, inner_nested, scope + (name,))
+
+    walk(design.get("operators") or [], design.get("connections") or [],
+         design.get("containers") or [], ())
+    for a, b in raw:
+        k = 0
+        while k < len(a) and k < len(b) and a[k] == b[k]:
+            k += 1
+        if k < len(a) and k < len(b) and a[:k] in scopes:
+            edges.setdefault(a[:k], []).append((a[k], b[k]))
+
+    out: Dict[str, Dict[str, list]] = {}
+    for scope, nodes in scopes.items():
+        placed = _place_scope(nodes, edges.get(scope, []), docked_specs)
+        if placed:
+            out["/".join(scope)] = placed
+    return out
+
+
+def _place_scope(nodes, edges, docked_specs) -> Dict[str, list]:
+    """Places for the nodes of one scope that have no position."""
+    fixed, autos, size = [], [], {}
+    for name, node, is_container in nodes:
+        if name in size:
+            continue                              # a second node of the same name
+        size[name] = _footprint(node, is_container, docked_specs)
+        pos = given_position(node)
+        if pos is None:
+            autos.append(name)
+        else:
+            fixed.append((name, pos))
+    if not autos:
+        return {}
+    order = {n: i for i, n in enumerate(autos)}
+    succ: Dict[str, list] = {n: [] for n in autos}
+    indeg = {n: 0 for n in autos}
+    for a, b in edges:
+        if a in order and b in order and a != b and b not in succ[a]:
+            succ[a].append(b)
+            indeg[b] += 1
+    for n in autos:
+        succ[n].sort(key=order.get)
+
+    # Feedback loops: walk from the sources first, and drop each wire that closes a loop.
+    dag: Dict[str, list] = {n: [] for n in autos}
+    state: Dict[str, int] = {}
+    for root in [n for n in autos if indeg[n] == 0] + autos:
+        if root in state:
+            continue
+        state[root] = 1
+        stack = [(root, iter(succ[root]))]
+        while stack:
+            u, it = stack[-1]
+            for v in it:
+                seen = state.get(v, 0)
+                if seen == 1:
+                    continue                      # closes a loop
+                dag[u].append(v)
+                if seen == 0:
+                    state[v] = 1
+                    stack.append((v, iter(succ[v])))
+                    break
+            else:
+                state[u] = 2
+                stack.pop()
+
+    # Columns: the longest wiring path from a source.
+    into = {n: 0 for n in autos}
+    for u in autos:
+        for v in dag[u]:
+            into[v] += 1
+    has_input = {n for n in autos if into[n]}
+    rank = {n: 0 for n in autos}
+    ready = [(order[n], n) for n in autos if into[n] == 0]
+    heapq.heapify(ready)
+    while ready:
+        _, u = heapq.heappop(ready)
+        for v in dag[u]:
+            rank[v] = max(rank[v], rank[u] + 1)
+            into[v] -= 1
+            if into[v] == 0:
+                heapq.heappush(ready, (order[v], v))
+
+    # Rows: a node continues the row of its first input; each further branch gets a new
+    # row, next to the row it branches from. Nodes with no wires share one row below.
+    wired = {n for n in autos if dag[n]} | {v for n in autos for v in dag[n]}
+    lane: Dict[str, int] = {}
+    passed = set()
+    lanes = 0
+    for root in autos:
+        if root in lane or root not in wired or root in has_input:
+            continue
+        lane[root] = lanes
+        lanes += 1
+        stack = [(root, iter(dag[root]))]
+        while stack:
+            u, it = stack[-1]
+            for v in it:
+                if v in lane:
+                    continue
+                if u in passed:
+                    lane[v] = lanes
+                    lanes += 1
+                else:
+                    lane[v] = lane[u]
+                    passed.add(u)
+                stack.append((v, iter(dag[v])))
+                break
+            else:
+                stack.pop()
+
+    def adv(n):
+        w, _, last = size[n]
+        return _advance(w, last)
+
+    col_x: Dict[int, float] = {}
+    x = 0
+    for c in range(max((rank[n] for n in lane), default=-1) + 1):
+        col_x[c] = x
+        x += max((adv(n) for n in lane if rank[n] == c), default=ROW_STEP)
+    rows: List[List[str]] = [[] for _ in range(lanes)]
+    for n in autos:
+        if n in lane:
+            rows[lane[n]].append(n)
+    loose = [n for n in autos if n not in lane]
+    if loose:
+        rows.append(loose)
+
+    placed: Dict[str, list] = {}
+    y = None
+    below = 0
+    for i, row in enumerate(rows):
+        top = max(size[n][1] for n in row)
+        y = 0 if y is None else y - below - ROW_GAP - top
+        below = DOCK_DROP if any(size[n][2] >= 0 for n in row) else 0
+        if i < lanes:
+            for n in row:
+                placed[n] = [col_x[rank[n]], y]
+        else:
+            x = 0
+            for n in row:
+                placed[n] = [x, y]
+                x += adv(n)
+
+    if fixed:                                     # below every node the design placed
+        left = min(p[0] for _, p in fixed)
+        low = min(p[1] - (DOCK_DROP if size[n][2] >= 0 else 0) for n, p in fixed)
+        high = max(p[1] + size[n][1] for n, p in placed.items())
+        dx, dy = left, low - ROW_GAP - high
+        placed = {n: [_tidy(p[0] + dx), _tidy(p[1] + dy)] for n, p in placed.items()}
+    return placed
+
+
+def _tidy(v):
+    return int(v) if isinstance(v, float) and v.is_integer() else v
+
+
+def with_parent_groups(network: dict) -> dict:
+    """The .tox builder's ``"parent": "geo1"`` form as containers: each named parent holds
+    the operators that name it (and the wires between them), so ``auto_positions`` lays
+    them out inside it. A network without the form comes back as it is."""
+    ops = network.get("operators") or []
+    groups: Dict[str, list] = {}
+    root = []
+    for op in ops if isinstance(ops, list) else []:
+        parent = op.get("parent") if isinstance(op, dict) else None
+        if parent:
+            groups.setdefault(str(parent).lstrip("/").split("/")[-1], []).append(op)
+        else:
+            root.append(op)
+    if not groups:
+        return network
+    conns = [c for c in network.get("connections") or [] if isinstance(c, dict)]
+
+    def inside(members):
+        names = {str(m.get("name")) for m in members}
+        return [c for c in conns if str(_first(c, _SOURCE_KEYS)) in names
+                and str(_first(c, _TARGET_KEYS)) in names]
+
+    out_ops, seen = [], set()
+    for op in root:
+        name = str(op.get("name")) if isinstance(op, dict) else None
+        if name in groups:
+            seen.add(name)
+            op = dict(op, family="COMP", type=op.get("type") or "base",
+                      operators=groups[name], connections=inside(groups[name]))
+            op.pop("network", None)
+            op.pop("children", None)
+        out_ops.append(op)
+    extra = [{"name": p, "operators": m, "connections": inside(m)}
+             for p, m in groups.items() if p not in seen]
+    return dict(network, operators=out_ops,
+                containers=list(network.get("containers") or []) + extra)
+
+
 def design_layout(design: dict, type_of: Callable[[dict], str],
                   docked_specs: Optional[dict] = None) -> Dict[str, Dict[str, Tile]]:
     """Every tile the .toe builder will write for ``design``, by scope, docked helpers
-    included. ``type_of(node)`` gives a node's "FAMILY:type"; ``docked_specs`` is the
+    included, nodes with no position where ``auto_positions`` puts them. ``type_of(node)`` gives a node's "FAMILY:type"; ``docked_specs`` is the
     docked_dats KB (KB/docked_dats.json), keyed by "FAMILY:type"."""
     from . import wires as _wires
     docked_specs = docked_specs or {}
@@ -128,7 +477,7 @@ def design_layout(design: dict, type_of: Callable[[dict], str],
 
     def container(node, scope):
         name = node.get("name", "container")
-        pos, _ = read_position(node, CONTAINER_HOME)
+        pos, _ = read_position(node, auto.get(scope, {}).get(str(name), CONTAINER_HOME))
         if node.get("palette"):
             put(scope, name, pos, (TILE_W, TILE_H))
             return
@@ -144,7 +493,7 @@ def design_layout(design: dict, type_of: Callable[[dict], str],
 
     def operator(op, scope, idx):
         name = op.get("name", f"op{idx}")
-        pos, _ = read_position(op, row_position(idx))
+        pos, _ = read_position(op, auto.get(scope, {}).get(str(name), row_position(idx)))
         if _wires.is_comp_with_children(op):
             container(op, scope)
             return
@@ -181,6 +530,7 @@ def design_layout(design: dict, type_of: Callable[[dict], str],
         return placed
     design = design.get("network_design", design) if isinstance(
         design.get("network_design"), dict) else design
+    auto = auto_positions(design, docked_specs)
     for c in design.get("containers") or []:
         if isinstance(c, dict):
             container(c, "")
@@ -277,9 +627,9 @@ def overlap_advisories(placed: Dict[str, Dict[str, Tile]]) -> List[str]:
         hint = (f"Docked DATs sit {DOCK_DROP} below their operator, {DOCK_STEP} apart: leave "
                 f"{DOCK_STEP} across per docked DAT before the next operator, or use another row."
                 if docked else
-                f"A tile is {TILE_W} x {TILE_H}; nodes with no position go in one row "
-                f"{ROW_STEP} apart and containers at [{CONTAINER_HOME[0]}, {CONTAINER_HOME[1]}]: "
-                f"give each its own \"position\".")
+                f"A tile is {TILE_W} x {TILE_H} ({COMP_TILE_W} x {COMP_TILE_H} for a container): "
+                f"give each its own \"position\", or leave \"position\" out and the builder "
+                f"places the node for you.")
         count = f"{len(groups)} overlap{'s' if len(groups) != 1 else ''}"
         lines.append(f"Advisory, the build goes ahead: nodes would sit on top of each other "
                      f"{where} ({count}): {'; '.join(parts)}. {hint}")

@@ -54,8 +54,8 @@ unattended.
 **`save_td_project(mode="increment")` (build-review ticket 08): class kept, with a known
 gap.** Annotations are per tool, not per mode. The increment mode writes a NEW file
 each call (so it is not idempotent: a second call writes the next number), and it
-moves the open project to that file; TouchDesigner has also been seen to rewrite the
-unnumbered `<name>.toe`. It never overwrites a file it chose (the target and the next
+moves the open project to that file; TouchDesigner also rewrites (or creates) the
+unnumbered `<name>.toe` on every numbered save, and the answer says so. It never overwrites a file it chose (the target and the next
 number up must not exist) and does not change the live graph. The honest hint triple
 for that mode would be `readOnlyHint=False, destructiveHint=False,
 idempotentHint=False` (the shape of the offline `WRITE_ADDITIVE`), which the live

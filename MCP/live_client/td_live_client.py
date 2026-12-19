@@ -1651,38 +1651,22 @@ async def get_td_module_help(arguments: dict) -> Sequence[TextContent]:
 
 
 def _unnumbered_lines(d: dict) -> str:
-    """What the numbered save did to ``<base>.toe`` and to TouchDesigner's Increment
-    Filename preference. Since MCP API 1.10.0 the webserver puts ``<base>.toe`` back
-    (TouchDesigner rewrites it on every numbered save) and switches the preference off
-    for the save; an older component sends no ``unnumbered_restored`` and does neither."""
+    """What TouchDesigner did to ``<base>.toe`` (it writes it on every numbered save,
+    creating it if absent; reported, not undone), and the Increment Filename
+    preference. Since MCP API 1.10.0 the webserver switches that preference off for
+    the save (``increment_preference``); an older component does not."""
     unnumbered = d.get("unnumbered_path")
-    if "unnumbered_restored" not in d:
-        text = (
-            "- ⚠️ **Older webserver component** (MCP API before 1.10.0): it does not switch "
-            "off TouchDesigner's Increment Filename preference for the save (the number "
-            "written may be one above the one asked) and does not put the unnumbered file "
-            "back"
-        )
-        if d.get("unnumbered_rewritten") and unnumbered:
-            text += f": TouchDesigner overwrote `{unnumbered}` with this save"
-        elif unnumbered:
-            text += f" (`{unnumbered}` may now hold this save: TouchDesigner overwrites it)"
-        return text + ". Swap in the current mcp_webserver_base.tox.\n"
     text = ""
-    if d.get("unnumbered_restored"):
-        if d.get("unnumbered_rewritten"):
-            if d.get("unnumbered_existed", True):
-                text += (f"- **`{unnumbered}`**: TouchDesigner rewrote it during the save; "
-                         "put back as it was\n")
-            else:
-                text += (f"- **`{unnumbered}`**: TouchDesigner made it during the save; "
-                         "removed again\n")
-    else:
-        kept = d.get("unnumbered_kept_at")
-        text += (f"- ⚠️ **`{unnumbered}` was NOT put back** ({d.get('unnumbered_error') or 'no detail'}): "
-                 "TouchDesigner's copy of this save is there now. ")
-        text += (f"The earlier file is kept at `{kept}`; tell the user.\n" if kept
-                 else "Tell the user.\n")
+    if d.get("unnumbered_rewritten") and unnumbered:
+        what = "rewritten" if d.get("unnumbered_existed", True) else "created"
+        text += f"- **Also {what} by TouchDesigner**: `{unnumbered}` (it now holds this save)\n"
+    if "increment_preference" not in d:
+        return text + (
+            "- ⚠️ **Older webserver component** (MCP API before 1.10.0): it does not switch "
+            "off TouchDesigner's Increment Filename preference for the save, so the number "
+            "written may be one above the one asked. Swap in the current "
+            "mcp_webserver_base.tox.\n"
+        )
     pref = d.get("increment_preference") or {}
     if pref.get("switched_off") and pref.get("restored") is False:
         text += (
@@ -2351,11 +2335,10 @@ TD_LIVE_TOOLS: List[Tool] = [
             "numbered file beside it (<name>.<N>.toe, N above every number on disk), and "
             "the open project MOVES to that file. Refused for an untitled project, a "
             "missing folder, or a target that exists. TouchDesigner's Increment Filename "
-            "preference is off for the save (else it writes N+1) and put back after; "
-            "TouchDesigner also rewrites the unnumbered <name>.toe on every numbered save, "
-            "so that file is put back as it was (or removed, if the save made it). Reports "
-            "the file really written (read back from the project) and warns, without "
-            "blocking, about "
+            "preference is off for the save (else it writes N+1) and put back after. "
+            "TouchDesigner also writes the unnumbered <name>.toe on every numbered save "
+            "(it then holds this save); the reply says so. Reports the file really "
+            "written (read back from the project) and warns, without blocking, about "
             "components with cooking off, large operator storage and the webserver "
             "component being saved in the project. Use this, not project.save() in a "
             "script, to save work.\n"

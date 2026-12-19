@@ -16,7 +16,6 @@ import pickle
 import pydoc
 import re
 import shutil
-import tempfile
 import time
 from typing import Any, Optional, Protocol
 
@@ -452,63 +451,6 @@ def _save_to_new_file(target: str, pref_report: Optional[dict] = None):
 	"""
 	with _increment_preference_off(pref_report if pref_report is not None else {}):
 		return td.project.save(target)
-
-
-def _put_back(aside: str, dest: str) -> None:
-	"""Move the copy made before the save back over ``dest``. ``os.replace`` keeps the
-	copy's bytes and times; a file TouchDesigner still holds falls back to a copy."""
-	try:
-		os.replace(aside, dest)
-	except OSError:
-		shutil.copyfile(aside, dest)
-		shutil.copystat(aside, dest)
-		os.remove(aside)
-
-
-class _UnnumberedKeeper:
-	"""Keeps ``<base>.toe`` as it was across a numbered save (ticket 15, fix 2).
-
-	TouchDesigner writes ``<base>.toe`` on every save to ``<base>.<N>.toe``, whatever
-	the preference, and creates it if it did not exist (measured on 2025.33550 and
-	2025.33070). Before the save the file is copied aside (beside it, same volume);
-	after the save the copy goes back, or the file TouchDesigner made is deleted.
-	File operations only: no dialog is possible. A restore that fails is reported,
-	with the place the earlier file is kept.
-	"""
-
-	def __init__(self, path: str):
-		self.path = path
-		self.existed = os.path.isfile(path)
-		self.aside = None
-
-	def keep(self) -> None:
-		"""Copy the file aside. Raises OSError when it cannot: then do not save."""
-		if not self.existed:
-			return
-		folder, name = os.path.split(self.path)
-		fd, aside = tempfile.mkstemp(prefix=f"{name}.", suffix=".tdbuilder-keep", dir=folder)
-		os.close(fd)
-		try:
-			shutil.copy2(self.path, aside)
-		except Exception:
-			with contextlib.suppress(OSError):
-				os.remove(aside)
-			raise
-		self.aside = aside
-
-	def put_back(self) -> dict:
-		"""Restore. Returns ``{"restored": bool, "error"?: str, "kept_at"?: str}``."""
-		try:
-			if self.existed:
-				_put_back(self.aside, self.path)
-			elif os.path.exists(self.path):
-				os.remove(self.path)
-			return {"restored": True}
-		except Exception as e:  # noqa: BLE001
-			out = {"restored": False, "error": str(e) or type(e).__name__}
-			if self.aside and os.path.isfile(self.aside):
-				out["kept_at"] = self.aside
-			return out
 
 
 class IApiService(Protocol):
@@ -1135,42 +1077,17 @@ class TouchDesignerApiService(IApiService):
 
 		unnumbered = os.path.join(folder, f"{base}.toe")
 		before = _file_state(unnumbered)
-		# TouchDesigner writes <base>.toe on every numbered save: copy it aside first
-		# and put it back after (ticket 15). No copy, no save: the user's own file
-		# would be overwritten with no way back.
-		keeper = _UnnumberedKeeper(unnumbered)
-		try:
-			keeper.keep()
-		except Exception as e:  # noqa: BLE001
-			return error_result(
-				f"Could not copy {unnumbered} aside before the save ({e}). TouchDesigner "
-				"rewrites that file on every numbered save, and it could not be put back "
-				"afterwards. Nothing was saved."
-			)
 		pref = {}
-		restore = None
 		try:
-			try:
-				returned = _save_to_new_file(target, pref)
-			finally:
-				after = _file_state(unnumbered)
-				read_written = None
-				with contextlib.suppress(Exception):
-					read_written = os.path.join(td.project.folder, td.project.name)
-				# Never put the old file over the one just saved, should the save
-				# ever land on <base>.toe itself.
-				if read_written is None or not same(read_written, unnumbered):
-					restore = keeper.put_back()
+			returned = _save_to_new_file(target, pref)
 		except Exception as e:  # noqa: BLE001
-			return error_result(
-				f"The save to {target} failed: {e}" + self._save_aftermath(pref, keeper, restore)
-			)
+			return error_result(f"The save to {target} failed: {e}" + self._save_aftermath(pref))
 		try:
 			now_folder, now_name = td.project.folder, td.project.name
 		except Exception as e:  # noqa: BLE001
 			return error_result(
 				f"Asked TouchDesigner to save to {target}, but the project path cannot be "
-				f"read back to confirm it: {e}" + self._save_aftermath(pref, keeper, restore)
+				f"read back to confirm it: {e}" + self._save_aftermath(pref)
 			)
 		written = os.path.join(now_folder, now_name)
 		moved = os.path.normcase(os.path.abspath(written)) != os.path.normcase(os.path.abspath(src))
@@ -1180,11 +1097,13 @@ class TouchDesignerApiService(IApiService):
 				f"project as {written}, which is "
 				+ ("still the old file" if not moved else "not on disk")
 				+ f" (save returned {returned!r}). Nothing new was written."
-				+ self._save_aftermath(pref, keeper, restore)
+				+ self._save_aftermath(pref)
 			)
 
-		# Seen in every numbered save: TouchDesigner also wrote <base>.toe (measured
-		# before it is put back).
+		# Measured on 2025.33550 and 2025.33070: every numbered save also writes
+		# <base>.toe (creates it if absent), whatever the preference. Reported, not undone
+		# (owner's decision on ticket 15).
+		after = _file_state(unnumbered)
 		unnumbered_rewritten = bool(after[0] and after != before and not same(unnumbered, written))
 		landed = same(written, target)
 
@@ -1200,7 +1119,10 @@ class TouchDesignerApiService(IApiService):
 		message = f"Saved to {written}; the open project is now that file."
 		if not landed:
 			message += f" Asked for {target}; TouchDesigner wrote {written} instead."
-		message += self._save_aftermath(pref, keeper, restore, unnumbered_rewritten)
+		if unnumbered_rewritten:
+			message += (f" TouchDesigner also {'rewrote' if before[0] else 'made'} {unnumbered}"
+						" with this save.")
+		message += self._save_aftermath(pref)
 		data = {
 			"saved": True,
 			"mode": "increment",
@@ -1211,42 +1133,21 @@ class TouchDesignerApiService(IApiService):
 			"previous_path": src,
 			"rebound": True,
 			"unnumbered_path": unnumbered,
-			"unnumbered_existed": keeper.existed,
+			"unnumbered_existed": before[0],
 			"unnumbered_rewritten": unnumbered_rewritten,
-			"unnumbered_restored": bool(restore and restore.get("restored")),
 			"increment_preference": pref,
 			"warnings": warnings,
 			"checks_complete": complete,
 			"mutation_seq": self._mutation_seq,
 			"message": message,
 		}
-		if restore and not restore.get("restored"):
-			data["unnumbered_error"] = restore.get("error")
-		kept = (restore or {}).get("kept_at") or (keeper.aside if restore is None else None)
-		if kept:
-			data["unnumbered_kept_at"] = kept
 		return success_result(data)
 
 	@staticmethod
-	def _save_aftermath(pref: dict, keeper, restore, rewritten: Optional[bool] = None) -> str:
-		"""What the numbered save did to ``<base>.toe`` and the Increment Filename
-		preference, in words, for the answer (success or failure)."""
+	def _save_aftermath(pref: dict) -> str:
+		"""The Increment Filename preference, in words, when it could not be put back
+		(success or failure answer); "" otherwise."""
 		out = ""
-		path = keeper.path
-		if restore is None:
-			if keeper.aside:
-				out += (f" {path} was NOT put back (the save landed on it); its earlier "
-						f"content is kept at {keeper.aside}.")
-		elif restore.get("restored"):
-			if keeper.existed and rewritten is not False:
-				out += f" TouchDesigner rewrote {path} during the save; it was put back as it was."
-			elif not keeper.existed and rewritten:
-				out += f" TouchDesigner made {path} during the save; it was removed again."
-		else:
-			out += f" {path} was NOT put back ({restore.get('error')})"
-			out += (f"; its earlier content is kept at {restore['kept_at']}."
-					if restore.get("kept_at") else
-					"; TouchDesigner's copy of this save is there now.")
 		if pref.get("switched_off") and pref.get("restored") is False:
 			out += (f" TouchDesigner's Increment Filename preference could not be set back to "
 					f"{pref.get('before')!r} ({pref.get('restore_error') or 'it reads differently'}): "

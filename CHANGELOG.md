@@ -192,14 +192,14 @@
   and docked helpers, and says to use it or choose another name. A retry after a timeout
   made a second node (`noise2`); it is now told the first attempt made it. Scripts are
   not affected. An older component still adds a number; the client says so.
-- **A numbered save writes exactly the number asked and leaves `<name>.toe` alone**
-  (ticket 15; webserver component MCP API 1.10.0). TouchDesigner's Increment Filename
-  preference (2 here) made `project.save(path)` write the asked number plus one; the save
-  now sets it to 0 for the call and puts the value back, also when the save fails.
-  TouchDesigner also rewrites (or creates) the unnumbered `<name>.toe` on every numbered
-  save, whatever the preference; the save now copies it aside first and puts it back (or
-  deletes the one TouchDesigner made), and says so if that fails. The read-back of the
-  file really written stays. An older component does neither; the client says so.
+- **A numbered save writes exactly the number asked** (ticket 15; webserver component
+  MCP API 1.10.0). TouchDesigner's Increment Filename preference (2 here) made
+  `project.save(path)` write the asked number plus one; the save now sets it to 0 for the
+  call and puts the value back, also when the save fails. TouchDesigner also rewrites (or
+  creates) the unnumbered `<name>.toe` on every numbered save, whatever the preference;
+  that is not undone (owner's decision), and the answer says "also rewritten" or
+  "created". The read-back of the file really written stays. An older component leaves
+  the preference on; the client says so.
 - **Live tools after the TouchDesigner 2025.33070 upgrade** (webserver component
   MCP API 1.7.0; swap the component as for 1.6.0 below). A failed Python callback
   (a Script CHOP/DAT `onCook`, an Execute DAT) leaves `errors()` and `warnings()`

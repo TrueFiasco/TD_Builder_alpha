@@ -513,71 +513,23 @@ def test_a_preference_that_cannot_be_read_does_not_stop_the_save(td_like, tmp_pa
     assert d["path"] == str(tmp_path / "x.5.toe") and d["landed_as_asked"] is False
 
 
-def test_unnumbered_file_is_put_back_byte_for_byte(td_like, tmp_path):
+def test_rewritten_unnumbered_file_is_reported_not_undone(td_like, tmp_path):
     svc, _ = td_like()
-    before = (tmp_path / "x.toe").stat().st_mtime_ns
     d = svc.save_project(mode="increment")["data"]
-    assert (tmp_path / "x.toe").read_bytes() == b"the user's own x.toe"
-    assert (tmp_path / "x.toe").stat().st_mtime_ns == before
-    assert d["unnumbered_rewritten"] is True
-    assert d["unnumbered_restored"] is True
-    assert d["unnumbered_existed"] is True
-    assert "put back" in d["message"]
-    # Nothing left over beside the project.
+    assert (tmp_path / "x.toe").read_bytes() == b"rewritten by TouchDesigner"
+    assert d["unnumbered_rewritten"] is True and d["unnumbered_existed"] is True
+    assert "unnumbered_restored" not in d
+    assert "also rewrote" in d["message"] and str(tmp_path / "x.toe") in d["message"]
+    # No helper files left beside the project.
     assert sorted(p.name for p in tmp_path.iterdir()) == ["x.3.toe", "x.4.toe", "x.toe"]
 
 
-def test_unnumbered_file_made_by_the_save_is_removed(td_like, tmp_path):
+def test_created_unnumbered_file_is_reported(td_like, tmp_path):
     svc, _ = td_like(files={"x.3.toe": b"three"})
     d = svc.save_project(mode="increment")["data"]
-    assert not (tmp_path / "x.toe").exists()
-    assert d["unnumbered_existed"] is False and d["unnumbered_restored"] is True
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["x.3.toe", "x.4.toe"]
-
-
-def test_open_unnumbered_project_keeps_its_own_file(td_like, tmp_path):
-    svc, _ = td_like(name="x.toe", files={"x.toe": b"the user's own x.toe"})
-    d = svc.save_project(mode="increment")["data"]
-    assert d["path"] == str(tmp_path / "x.1.toe")
-    assert (tmp_path / "x.toe").read_bytes() == b"the user's own x.toe"
-
-
-def test_unnumbered_file_is_put_back_after_a_failed_save_too(td_like, tmp_path):
-    svc, proj = td_like(raises=True)
-    r = svc.save_project(mode="increment")
-    assert r["success"] is False
-    assert (tmp_path / "x.toe").read_bytes() == b"the user's own x.toe"
-    assert proj.prefs["general.inc"] == 2
-
-
-def test_a_failed_restore_is_said_and_the_original_kept(td_like, tmp_path, monkeypatch):
-    svc, _ = td_like()
-
-    def refuse(*a, **k):
-        raise PermissionError("locked")
-
-    monkeypatch.setattr(api, "_put_back", refuse)
-    r = svc.save_project(mode="increment")
-    assert r["success"] is True  # the save itself worked
-    d = r["data"]
-    assert d["unnumbered_restored"] is False
-    kept = d["unnumbered_kept_at"]
-    assert os.path.isfile(kept) and open(kept, "rb").read() == b"the user's own x.toe"
-    assert "NOT put back" in d["message"] and kept in d["message"]
-
-
-def test_no_copy_aside_means_no_save(td_like, tmp_path, monkeypatch):
-    svc, proj = td_like()
-
-    def refuse(*a, **k):
-        raise PermissionError("no room")
-
-    monkeypatch.setattr(api.shutil, "copy2", refuse)
-    r = svc.save_project(mode="increment")
-    assert r["success"] is False
-    assert "Nothing was saved" in r["error"] and "x.toe" in r["error"]
-    assert proj.calls == []
-    assert proj.prefs["general.inc"] == 2
+    assert (tmp_path / "x.toe").exists()
+    assert d["unnumbered_existed"] is False and d["unnumbered_rewritten"] is True
+    assert "also made" in d["message"]
 
 
 def test_a_preference_left_off_is_said_loudly(td_like, tmp_path, monkeypatch):
@@ -599,27 +551,19 @@ def test_a_preference_left_off_is_said_loudly(td_like, tmp_path, monkeypatch):
 # ---- ticket 15: client ------------------------------------------------------------
 
 _INC_NEW = dict(_INC, path="C:/p/show.8.toe", landed_as_asked=True, unnumbered_path="C:/p/show.toe",
-                unnumbered_existed=True, unnumbered_rewritten=True, unnumbered_restored=True,
+                unnumbered_existed=True, unnumbered_rewritten=True,
                 increment_preference={"before": 2, "switched_off": True, "restored": True})
 
 
-def test_client_says_the_unnumbered_file_was_put_back(monkeypatch):
+def test_client_says_touchdesigner_rewrote_the_unnumbered_file(monkeypatch):
     text, _ = _save(monkeypatch, {"mode": "increment"}, _INC_NEW)
-    assert "show.toe" in text and "put back" in text
-    assert "older" not in text.lower()
+    assert "Also rewritten by TouchDesigner" in text and "show.toe" in text
+    assert "older" not in text.lower() and "put back" not in text
 
 
-def test_client_says_a_made_unnumbered_file_was_removed(monkeypatch):
-    text, _ = _save(monkeypatch, {"mode": "increment"},
-                    dict(_INC_NEW, unnumbered_existed=False))
-    assert "show.toe" in text and "removed" in text
-
-
-def test_client_is_loud_when_the_restore_failed(monkeypatch):
-    text, _ = _save(monkeypatch, {"mode": "increment"},
-                    dict(_INC_NEW, unnumbered_restored=False, unnumbered_kept_at="C:/p/keep.toe",
-                         unnumbered_error="locked"))
-    assert "NOT put back" in text and "C:/p/keep.toe" in text and "locked" in text
+def test_client_says_touchdesigner_created_the_unnumbered_file(monkeypatch):
+    text, _ = _save(monkeypatch, {"mode": "increment"}, dict(_INC_NEW, unnumbered_existed=False))
+    assert "Also created by TouchDesigner" in text and "show.toe" in text
 
 
 def test_client_is_loud_when_the_preference_was_not_put_back(monkeypatch):
@@ -629,7 +573,7 @@ def test_client_is_loud_when_the_preference_was_not_put_back(monkeypatch):
     assert "Increment Filename" in text and "2" in text
 
 
-def test_client_says_an_older_component_overwrites_the_unnumbered_file(monkeypatch):
+def test_client_says_an_older_component_leaves_the_preference_on(monkeypatch):
     text, _ = _save(monkeypatch, {"mode": "increment"}, dict(_INC, unnumbered_path="C:/p/show.toe"))
-    assert "older" in text.lower() and "1.10.0" in text
-    assert "show.toe" in text and "overw" in text.lower()
+    assert "older" in text.lower() and "1.10.0" in text and "Increment Filename" in text
+    assert "Also rewritten by TouchDesigner" in text and "show.toe" in text

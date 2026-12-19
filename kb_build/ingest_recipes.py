@@ -55,7 +55,9 @@ RECIPES = [
         "text": "RECIPE — Build a GPU particle system (swarm) with POPs. Use a ping-pong Feedback POP "
                 "(or GLSL POP) that updates per-particle position+velocity on the GPU each frame, seeded "
                 "from a Point Generator / SOP-to-POP, then render the points with a Geometry COMP "
-                "(instancing) or a POP-to-TOP. Pulse init/start/play to drive the sim. Keywords: gpu "
+                "(instancing) or a POP-to-TOP. Drive the sim with the Feedback POP's two pulses: "
+                "initializepulse (Initialize), then startpulse (Start). play is a toggle (on runs the "
+                "loop, off pauses it): set it, do not pulse it. Keywords: gpu "
                 "particle, particle system, particle swarm, swarm, boids, flocking, gpu particles.",
         "ops": ["Feedback POP", "GLSL POP", "Geometry COMP"],
         "hydrate": "find_operator_examples('feedbackPOP_Class')",

@@ -16,6 +16,7 @@ import pickle
 import pydoc
 import re
 import shutil
+import tempfile
 import time
 from typing import Any, Optional, Protocol
 
@@ -343,13 +344,114 @@ def _pre_save_warnings(seconds: float):
 	return warnings, complete
 
 
-def _save_to_new_file(target: str):
+# TouchDesigner's Increment Filename preference (ticket 15, measured on 2025.33550
+# and 2025.33070): at 1 or 2 ``project.save(path)`` writes the asked number PLUS ONE;
+# at 0 it writes exactly the path. Read and set from a script with no dialog; a new
+# value applies to the next save at once.
+_INCREMENT_PREF = "general.inc"
+
+
+@contextlib.contextmanager
+def _increment_preference_off(report: dict):
+	"""Switch the Increment Filename preference to 0 for the save, and put back the
+	value read, also when the save raises. Fills ``report``: ``before``,
+	``switched_off``, ``restored`` (None when nothing was switched), and
+	``read_error`` / ``switch_error`` / ``restore_error`` when one of those failed.
+	Never raises on its own account: a preference that cannot be read or set leaves
+	the save as it was, and the read-back after the save still catches a bumped number.
+	"""
+	report.update({"before": None, "switched_off": False, "restored": None})
+	prefs = None
+	try:
+		prefs = td.ui.preferences
+		report["before"] = prefs[_INCREMENT_PREF]
+	except Exception as e:  # noqa: BLE001
+		report["read_error"] = str(e) or type(e).__name__
+		prefs = None
+	if prefs is not None and report["before"] != 0:
+		try:
+			prefs[_INCREMENT_PREF] = 0
+			report["switched_off"] = True
+		except Exception as e:  # noqa: BLE001
+			report["switch_error"] = str(e) or type(e).__name__
+	try:
+		yield report
+	finally:
+		if report["switched_off"]:
+			try:
+				prefs[_INCREMENT_PREF] = report["before"]
+				report["restored"] = prefs[_INCREMENT_PREF] == report["before"]
+			except Exception as e:  # noqa: BLE001
+				report["restored"] = False
+				report["restore_error"] = str(e) or type(e).__name__
+
+
+def _save_to_new_file(target: str, pref_report: Optional[dict] = None):
 	"""The ONE ``project.save`` call in the webserver (CI-pinned by
 	tests/unit/test_no_save_dialog_guard.py). Always an explicit path, and the caller
 	has made sure the path, and the next number up, do not exist: a save with no path
-	or onto an existing file is what raises TouchDesigner's dialogs.
+	or onto an existing file is what raises TouchDesigner's dialogs. The Increment
+	Filename preference is off for the call, so the file written is the path asked.
 	"""
-	return td.project.save(target)
+	with _increment_preference_off(pref_report if pref_report is not None else {}):
+		return td.project.save(target)
+
+
+def _put_back(aside: str, dest: str) -> None:
+	"""Move the copy made before the save back over ``dest``. ``os.replace`` keeps the
+	copy's bytes and times; a file TouchDesigner still holds falls back to a copy."""
+	try:
+		os.replace(aside, dest)
+	except OSError:
+		shutil.copyfile(aside, dest)
+		shutil.copystat(aside, dest)
+		os.remove(aside)
+
+
+class _UnnumberedKeeper:
+	"""Keeps ``<base>.toe`` as it was across a numbered save (ticket 15, fix 2).
+
+	TouchDesigner writes ``<base>.toe`` on every save to ``<base>.<N>.toe``, whatever
+	the preference, and creates it if it did not exist (measured on 2025.33550 and
+	2025.33070). Before the save the file is copied aside (beside it, same volume);
+	after the save the copy goes back, or the file TouchDesigner made is deleted.
+	File operations only: no dialog is possible. A restore that fails is reported,
+	with the place the earlier file is kept.
+	"""
+
+	def __init__(self, path: str):
+		self.path = path
+		self.existed = os.path.isfile(path)
+		self.aside = None
+
+	def keep(self) -> None:
+		"""Copy the file aside. Raises OSError when it cannot: then do not save."""
+		if not self.existed:
+			return
+		folder, name = os.path.split(self.path)
+		fd, aside = tempfile.mkstemp(prefix=f"{name}.", suffix=".tdbuilder-keep", dir=folder)
+		os.close(fd)
+		try:
+			shutil.copy2(self.path, aside)
+		except Exception:
+			with contextlib.suppress(OSError):
+				os.remove(aside)
+			raise
+		self.aside = aside
+
+	def put_back(self) -> dict:
+		"""Restore. Returns ``{"restored": bool, "error"?: str, "kept_at"?: str}``."""
+		try:
+			if self.existed:
+				_put_back(self.aside, self.path)
+			elif os.path.exists(self.path):
+				os.remove(self.path)
+			return {"restored": True}
+		except Exception as e:  # noqa: BLE001
+			out = {"restored": False, "error": str(e) or type(e).__name__}
+			if self.aside and os.path.isfile(self.aside):
+				out["kept_at"] = self.aside
+			return out
 
 
 class IApiService(Protocol):
@@ -971,18 +1073,47 @@ class TouchDesignerApiService(IApiService):
 
 		warnings, complete = _pre_save_warnings(_SAVE_CHECK_SECONDS)
 
+		def same(a, b):
+			return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
 		unnumbered = os.path.join(folder, f"{base}.toe")
 		before = _file_state(unnumbered)
+		# TouchDesigner writes <base>.toe on every numbered save: copy it aside first
+		# and put it back after (ticket 15). No copy, no save: the user's own file
+		# would be overwritten with no way back.
+		keeper = _UnnumberedKeeper(unnumbered)
 		try:
-			returned = _save_to_new_file(target)
+			keeper.keep()
 		except Exception as e:  # noqa: BLE001
-			return error_result(f"The save to {target} failed: {e}")
+			return error_result(
+				f"Could not copy {unnumbered} aside before the save ({e}). TouchDesigner "
+				"rewrites that file on every numbered save, and it could not be put back "
+				"afterwards. Nothing was saved."
+			)
+		pref = {}
+		restore = None
+		try:
+			try:
+				returned = _save_to_new_file(target, pref)
+			finally:
+				after = _file_state(unnumbered)
+				read_written = None
+				with contextlib.suppress(Exception):
+					read_written = os.path.join(td.project.folder, td.project.name)
+				# Never put the old file over the one just saved, should the save
+				# ever land on <base>.toe itself.
+				if read_written is None or not same(read_written, unnumbered):
+					restore = keeper.put_back()
+		except Exception as e:  # noqa: BLE001
+			return error_result(
+				f"The save to {target} failed: {e}" + self._save_aftermath(pref, keeper, restore)
+			)
 		try:
 			now_folder, now_name = td.project.folder, td.project.name
 		except Exception as e:  # noqa: BLE001
 			return error_result(
 				f"Asked TouchDesigner to save to {target}, but the project path cannot be "
-				f"read back to confirm it: {e}"
+				f"read back to confirm it: {e}" + self._save_aftermath(pref, keeper, restore)
 			)
 		written = os.path.join(now_folder, now_name)
 		moved = os.path.normcase(os.path.abspath(written)) != os.path.normcase(os.path.abspath(src))
@@ -992,12 +1123,11 @@ class TouchDesignerApiService(IApiService):
 				f"project as {written}, which is "
 				+ ("still the old file" if not moved else "not on disk")
 				+ f" (save returned {returned!r}). Nothing new was written."
+				+ self._save_aftermath(pref, keeper, restore)
 			)
-		def same(a, b):
-			return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
-		after = _file_state(unnumbered)
-		# Seen in a long real-world build: TouchDesigner also rewrote <base>.toe.
+		# Seen in every numbered save: TouchDesigner also wrote <base>.toe (measured
+		# before it is put back).
 		unnumbered_rewritten = bool(after[0] and after != before and not same(unnumbered, written))
 		landed = same(written, target)
 
@@ -1013,9 +1143,8 @@ class TouchDesignerApiService(IApiService):
 		message = f"Saved to {written}; the open project is now that file."
 		if not landed:
 			message += f" Asked for {target}; TouchDesigner wrote {written} instead."
-		if unnumbered_rewritten:
-			message += f" TouchDesigner also rewrote {unnumbered}."
-		return success_result({
+		message += self._save_aftermath(pref, keeper, restore, unnumbered_rewritten)
+		data = {
 			"saved": True,
 			"mode": "increment",
 			"captured": "in_memory",
@@ -1025,12 +1154,47 @@ class TouchDesignerApiService(IApiService):
 			"previous_path": src,
 			"rebound": True,
 			"unnumbered_path": unnumbered,
+			"unnumbered_existed": keeper.existed,
 			"unnumbered_rewritten": unnumbered_rewritten,
+			"unnumbered_restored": bool(restore and restore.get("restored")),
+			"increment_preference": pref,
 			"warnings": warnings,
 			"checks_complete": complete,
 			"mutation_seq": self._mutation_seq,
 			"message": message,
-		})
+		}
+		if restore and not restore.get("restored"):
+			data["unnumbered_error"] = restore.get("error")
+		kept = (restore or {}).get("kept_at") or (keeper.aside if restore is None else None)
+		if kept:
+			data["unnumbered_kept_at"] = kept
+		return success_result(data)
+
+	@staticmethod
+	def _save_aftermath(pref: dict, keeper, restore, rewritten: Optional[bool] = None) -> str:
+		"""What the numbered save did to ``<base>.toe`` and the Increment Filename
+		preference, in words, for the answer (success or failure)."""
+		out = ""
+		path = keeper.path
+		if restore is None:
+			if keeper.aside:
+				out += (f" {path} was NOT put back (the save landed on it); its earlier "
+						f"content is kept at {keeper.aside}.")
+		elif restore.get("restored"):
+			if keeper.existed and rewritten is not False:
+				out += f" TouchDesigner rewrote {path} during the save; it was put back as it was."
+			elif not keeper.existed and rewritten:
+				out += f" TouchDesigner made {path} during the save; it was removed again."
+		else:
+			out += f" {path} was NOT put back ({restore.get('error')})"
+			out += (f"; its earlier content is kept at {restore['kept_at']}."
+					if restore.get("kept_at") else
+					"; TouchDesigner's copy of this save is there now.")
+		if pref.get("switched_off") and pref.get("restored") is False:
+			out += (f" TouchDesigner's Increment Filename preference could not be set back to "
+					f"{pref.get('before')!r} ({pref.get('restore_error') or 'it reads differently'}): "
+					"it is 0 now. Set it back in Edit > Preferences > General.")
+		return out
 
 	def get_mutation_status(self) -> Result:
 		"""Post-timeout reconciliation surface (D3). AUTHENTICATED — deliberately NOT

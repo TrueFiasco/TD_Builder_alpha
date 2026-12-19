@@ -114,6 +114,30 @@ Measured on TouchDesigner 2025.33070: creating 100 nodes in one step costs no
 measurable time over creating them with no step, and one Ctrl+Z removes all of
 them.
 
+## Saving to the next numbered file
+
+`save_td_project(mode="increment")` saves the open project to `<name>.<N>.toe`,
+N above every number on disk, and the project moves there. Two things
+TouchDesigner does on such a save (measured on 2025.33550 and 2025.33070) are
+handled since MCP API 1.10.0:
+
+- **Increment Filename preference** (`ui.preferences['general.inc']`; 2 by
+  default here): at 1 or 2 `project.save(path)` writes the asked number plus one.
+  The component sets it to 0 for the save and puts the value it read back
+  afterwards, also when the save fails; no dialog is involved. If it cannot be
+  put back, the answer says so and gives the value to set by hand.
+- **`<name>.toe`**: TouchDesigner rewrites it with every numbered save (creates
+  it if it was not there), whatever the preference. The component copies it
+  aside first (a `*.tdbuilder-keep` file beside it) and moves the copy back after,
+  or deletes the one TouchDesigner made. If the copy aside fails, nothing is
+  saved; if putting it back fails, the answer says so and where the earlier file
+  is kept.
+
+The file really written is still read back from the project, and the answer
+names it if it is not the one asked. A component older than 1.10.0 does
+neither: the number can be one higher than asked and `<name>.toe` is
+overwritten with the new save; the client says so after each save.
+
 ## Two components in one TouchDesigner
 
 Loading never depends on what is already in memory: the component reads its

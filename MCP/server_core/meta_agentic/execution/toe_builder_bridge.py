@@ -270,6 +270,29 @@ def _import_item_lists():
 _ITEM_LISTS = _import_item_lists()
 
 
+def _import_node_layout():
+    """engine core.node_layout -- every placement number the builder writes (tile sizes,
+    the default row, where docked DATs go), shared with td_validate's overlap advisory
+    (ticket 17) -- with the same by-file fallback as _import_wires."""
+    try:
+        from core import node_layout as nl
+        if hasattr(nl, "docked_position"):
+            return nl
+    except Exception:
+        pass
+    import importlib.util
+    p = Path(__file__).resolve().parents[3] / "engine" / "core" / "node_layout.py"
+    spec = importlib.util.spec_from_file_location("td_builder_node_layout", str(p))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_LAYOUT = _import_node_layout()
+TILE_W, TILE_H = _LAYOUT.TILE_W, _LAYOUT.TILE_H
+COMP_TILE_W, COMP_TILE_H = _LAYOUT.COMP_TILE_W, _LAYOUT.COMP_TILE_H
+
+
 def _import_input_limits():
     """engine core.input_limits -- how many inputs each operator type takes, shared with
     td_validate -- with the same by-file fallback as _import_wires."""
@@ -1004,6 +1027,9 @@ class ToeBuilderBridge:
         self.container_io_map = {}  # BUG-C FIX: Maps container_name -> {"outputs": [...]} for regular containers
         self.external_components = []  # Round-4 #1: external-tox refs, for the build-log summary
         self.build_warnings = []  # A5: loud non-fatal drops, surfaced in the tool envelope
+        # Ticket 17: every tile this build wrote, {scope: {name: (x, y, w, h, docked_to)}},
+        # read back from the .n text in _write_file; overlaps become an advisory warning.
+        self._placed = {}
         # "comp1: operand 'multiply' written as 'mult'" -- parameters stored under another
         # name or value than the design gave; a dict as an ordered set. See adjusted().
         self._adjusted = {}
@@ -1125,25 +1151,10 @@ class ToeBuilderBridge:
         """[x, y] of an operator. A design may write [x, y], {"x", "y"}, or the
         {"tile": [x, y, ...]} that td_convert gives. Where a node sits never fails a
         build: anything else takes the default place, with a warning."""
+        got, readable = _LAYOUT.read_position(op, default)
+        if readable:
+            return got
         pos = op.get("position")
-        if pos is None:
-            return list(default)
-        if isinstance(pos, dict):
-            got = pos.get("tile") if "tile" in pos else [pos.get("x"), pos.get("y")]
-            if got is None:         # td_convert's {"tile": null, "viewport": ...}
-                return list(default)
-        else:
-            got = pos
-        if isinstance(got, (list, tuple)):
-            try:                       # "100" is a number somebody quoted
-                got = [float(v) if isinstance(v, str) else v for v in got]
-                got = [int(v) if isinstance(v, float) and v.is_integer() else v for v in got]
-            except ValueError:
-                pass
-        if isinstance(got, (list, tuple)) and len(got) >= 2 and all(
-                isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
-                for v in got[:2]):
-            return list(got[:2])
         self._warn(f"'{op.get('name')}': position {str(pos)[:60]!r} is not [x, y], so the node "
                    f"was placed at {list(default)}. Write \"position\": [0, 0].")
         return list(default)
@@ -1213,6 +1224,8 @@ class ToeBuilderBridge:
         # 2b. Write the /perform Window COMP every TD project ships
         self._write_perform_window()
 
+        self._placed = {}
+
         # 3. Write containers and operators
         containers = network.get("containers", [])
         for container in containers:
@@ -1224,6 +1237,9 @@ class ToeBuilderBridge:
             self.log(f"[3b/5] Writing {len(flat_operators)} flat operators...")
             for idx, op in enumerate(flat_operators):
                 self._write_operator(op, "project1", idx)
+
+        # 3c. Nodes that would sit on top of each other: advice, never a failure.
+        self._advise_overlaps()
 
         # 4. Write TOC
         toc_path = self._write_toc(project_name)
@@ -1439,7 +1455,7 @@ end
     def _write_container(self, container: dict, parent_path: str):
         """Write a container and its operators."""
         name = container.get("name", "container")
-        position = self._position(container, [0, 0])
+        position = self._position(container, _LAYOUT.CONTAINER_HOME)
 
         # Support flat, nested, and children formats:
         # Flat: {"operators": [...], "connections": [...]}
@@ -1478,7 +1494,7 @@ end
 
         # Write container .n file (honor the container's render/display/... flags — BUG-2)
         self._write_file(f"{container_path}.n", f"""{td_type}
-tile {position[0]} {position[1]} 200 150
+tile {position[0]} {position[1]} {COMP_TILE_W} {COMP_TILE_H}
 flags =  {self._flags_tokens(container.get("flags", {}) or {})}parlanguage 0
 end
 """)
@@ -1702,7 +1718,7 @@ end
         name = op.get("name", f"op{idx}")
         op_type = op.get("type", "null")
         op_family = op.get("family")  # Extract explicit family field
-        position = self._position(op, [idx * 150, 0])
+        position = self._position(op, _LAYOUT.row_position(idx))
 
         # =================================================================
         # BUG-002 FIX PART 2: Detect COMP operators with children
@@ -1943,7 +1959,7 @@ end
 
         # Build .n file content (honor the operator's render/display/... flags — BUG-2)
         n_content = f"""{td_type}
-tile {position[0]} {position[1]} 130 90
+tile {position[0]} {position[1]} {TILE_W} {TILE_H}
 flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
 """
 
@@ -2163,7 +2179,6 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         has_pixel = any(s.get("role") == "pixel" for s in specs)
         family = td_type.split(":")[0] if ":" in td_type else "DAT"
         pos = position or [0, 0]
-        offsets = [(0, -120), (160, -120), (320, -120), (480, -120)]
         for i, spec in enumerate(specs):
             child = host_name + spec["suffix"]
             child_rel = f"{container_path}/{child}"
@@ -2179,18 +2194,17 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 self.log(f"    [docking] {host_name}: design sets {hp}={self._parameters(op)[hp]}; "
                          f"skipping auto-dock of {spec['suffix']}")
                 continue
-            ox, oy = offsets[i] if i < len(offsets) else (160 * i, -120)
-            ix, iy = pos[0] + ox, pos[1] + oy
+            ix, iy = _LAYOUT.docked_position(pos, i)
             flags = spec.get("flags", "viewer 1")
             dat = spec["dat"]
             if dat == "info":
-                n = (f"DAT:info\ntile {ix} {iy} 130 90\nflags =  {flags} parlanguage 0\n"
+                n = (f"DAT:info\ntile {ix} {iy} {TILE_W} {TILE_H}\nflags =  {flags} parlanguage 0\n"
                      f"color 0.67 0.67 0.67 \ndock {host_name}\nend\n")
                 parm = ("?\n" + _parm_line("op", 0, host_name) + "\n"
                         + _parm_line("language", 0, "text") + "\n?\n")
             elif dat in ("text", "table"):
                 authored = self._authored_for_role(op, spec.get("role", ""), allow_generic=not has_pixel)
-                n = (f"DAT:{dat}\ntile {ix} {iy} 130 90\nflags =  {flags} parlanguage 0\n"
+                n = (f"DAT:{dat}\ntile {ix} {iy} {TILE_W} {TILE_H}\nflags =  {flags} parlanguage 0\n"
                      f"color 0.67 0.67 0.67 \ndock {host_name}\nend\n")
                 if self.standalone:
                     # Ticket 17: a standalone component carries its text inside the DAT,
@@ -2249,7 +2263,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 parm += "?\n"
             else:
                 # special docked op (e.g. dmxmap): fileless, child points back at host
-                n = (f"{family}:{dat}\ntile {ix} {iy} 130 90\nflags =  {flags} parlanguage 0\n"
+                n = (f"{family}:{dat}\ntile {ix} {iy} {TILE_W} {TILE_H}\nflags =  {flags} parlanguage 0\n"
                      f"color 0.67 0.67 0.67 \ndock {host_name}\nend\n")
                 parm = "?\n"
                 if spec.get("child_param"):
@@ -2305,10 +2319,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             return
         self._auto_info_hosts.add(key)
         pos = host_position or [0, 0]
-        ix, iy = pos[0] + 160, pos[1] - 120
+        ix, iy = _LAYOUT.docked_position(pos, _LAYOUT.INFO_FALLBACK_SLOT)
         n_content = (
             "DAT:info\n"
-            f"tile {ix} {iy} 130 90\n"
+            f"tile {ix} {iy} {TILE_W} {TILE_H}\n"
             "flags =  viewer 1 parlanguage 0\n"
             "color 0.67 0.67 0.67 \n"
             f"dock {host_name}\n"
@@ -3038,7 +3052,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
 
         # Placeholder .n: inner-type token, NO inputs block (see docstring).
         self._write_file(f"{full_path}.n",
-                         f"{inner_type}\ntile {position[0]} {position[1]} 130 90\n"
+                         f"{inner_type}\ntile {position[0]} {position[1]} {TILE_W} {TILE_H}\n"
                          f"flags =  parlanguage 0\nend\n")
 
         # Placeholder .parm: raw = bypasses _param_lines auto-detection; serialization
@@ -3625,6 +3639,28 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_text(content, encoding='utf-8', newline='\n')
         self.toc_entries.append(rel_path)
+        if rel_path.endswith(".n"):
+            self._note_tile(rel_path, content)
+
+    def _note_tile(self, rel_path: str, content: str):
+        """Remember the tile a node file puts its node on (ticket 17). The root's own
+        nodes (project1, perform, a .tox's root COMP) are not inside any network."""
+        parts = rel_path[:-2].split("/")
+        if len(parts) < 2:
+            return
+        tile = _LAYOUT.tile_from_node_file(content)
+        if tile is not None:
+            placed = getattr(self, "_placed", None)
+            if placed is None:
+                placed = self._placed = {}
+            placed.setdefault("/".join(parts[1:-1]), {})[parts[-1]] = tile
+
+    def _advise_overlaps(self):
+        """Ticket 17: name the nodes this build put on top of each other, docked DATs
+        included. A warning in the build answer only; it never stops the build."""
+        for w in _LAYOUT.overlap_advisories(getattr(self, "_placed", None) or {}):
+            self.build_warnings.append(w)
+            self.log(f"    WARNING: {w}")
 
     def _write_binary_table(self, rel_path: str, rows: list):
         """Write a binary .table file for Table DAT in TD's native format.

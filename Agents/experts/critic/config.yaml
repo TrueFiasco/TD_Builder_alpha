@@ -55,7 +55,8 @@ review_types:
       - name: "innovation_appropriateness"
         weight: 0.2
         threshold: 0.5
-    overall_threshold: 0.65
+    overall_threshold: 0.75      # pass (build.md, UPDATED SCORING)
+    conditional_threshold: 0.65  # pass with warnings only
     blocking_issues:
       - "vague_mood"
       - "color_mood_conflict"
@@ -73,7 +74,8 @@ review_types:
       - name: "innovation_appropriateness"
         weight: 0.2
         threshold: 0.5
-    overall_threshold: 0.65
+    overall_threshold: 0.75      # pass (build.md, UPDATED SCORING)
+    conditional_threshold: 0.65  # pass with warnings only
     blocking_issues:
       - "algorithm_mismatch"
       - "performance_unrealistic"
@@ -94,7 +96,8 @@ review_types:
       - name: "creative_alignment"
         weight: 0.25
         threshold: 0.6
-    overall_threshold: 0.65
+    overall_threshold: 0.75      # pass (build.md, UPDATED SCORING)
+    conditional_threshold: 0.65  # pass with warnings only
     blocking_issues:
       - "algorithm_mismatch"
       - "performance_unrealistic"

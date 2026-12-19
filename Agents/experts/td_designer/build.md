@@ -133,10 +133,10 @@ Sweet 16 includes: noise, math, null, constant, analyze, filter, select, merge (
 
 **These are HARD RULES, not suggestions. You MUST call the specified expert BEFORE designing these patterns.**
 
-### sopToCHOP Usage (BUG-016 - MANDATORY KB LOOKUP)
+### soptoCHOP Usage (BUG-016 - MANDATORY KB LOOKUP)
 
-**BEFORE using sopToCHOP**, you MUST consult the KB documentation:
-- **KB Source**: `td_network_building.yaml` → `conversion_operator_params.soptoChop`
+**BEFORE using soptoCHOP**, you MUST consult the KB documentation:
+- **KB Source**: `td_network_building.yaml` → `conversion_operator_params.soptoCHOP`
 - **Ground Truth**: `attribscope: "P"` (Position only) is the DEFAULT
 
 **The agent was sampling UV/normals when it shouldn't - this is WRONG behavior.**
@@ -440,7 +440,7 @@ design:
 
     - name: "grid1"
       type: "gridSOP"
-      position: [-200, 0]
+      position: [-150, 0]
       parameters:
         sizex: 10
         sizey: 10
@@ -841,10 +841,10 @@ Use these shorthand names (NOT the full names):
 
 | Full Name | Use This Instead |
 |-----------|------------------|
-| soptoChop | `sopto` |
-| dattoChop | `datto` |
+| soptoCHOP | `sopto` |
+| dattoCHOP | `datto` |
 | choptoTOP | `chopto` |
-| toptoChop | `topto` |
+| toptoCHOP | `topto` |
 
 ### 3. Conversion Operators Auto-Populate from Wires
 
@@ -856,9 +856,9 @@ TouchDesigner):
 - So a wire OR the `sop`/`chop`/`dat`/`top` parameter is enough; a parameter you set wins.
   The other settings (attribscope, chanscope, firstrow, ...) still need setting.
 
-### 4. sopToCHOP DEFAULT SAMPLING (CRITICAL - BUG FIX)
+### 4. soptoCHOP DEFAULT SAMPLING (CRITICAL - BUG FIX)
 
-The rule and the attribscope table live in **"sopToCHOP Usage (BUG-016)"** above:
+The rule and the attribscope table live in **"soptoCHOP Usage (BUG-016)"** above:
 default to `attribscope: "P"` unless the user explicitly asks for normals/UVs/colors.
 Builder-level additions:
 
@@ -866,7 +866,7 @@ Builder-level additions:
 the CHOP output and confuse downstream processing):
 - `normal: 1` / `textureuv: on` / `color: 1` — scope attributes via `attribscope` instead
 
-**CORRECT sopToCHOP configuration:**
+**CORRECT soptoCHOP configuration:**
 ```yaml
 - name: "sopto1"
   type: "sopto"

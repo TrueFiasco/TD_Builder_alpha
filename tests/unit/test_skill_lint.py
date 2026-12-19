@@ -4,7 +4,7 @@ Each test builds a small repo in a temporary folder, writes one skill into it
 and runs the lint with the real rules file, so the limits under test are the
 limits CI applies. One good skill passes; one bad skill per rule fails with
 that rule's id. The last tests run the lint on this repo: it passes today,
-and only because of the two faults listed as known.
+and only because of the one fault listed as known.
 """
 from __future__ import annotations
 
@@ -82,7 +82,9 @@ def make_skill(root: Path, folder: str = "good-skill", *, name: str | None = Non
     front.append("---")
     text = "\n".join(front) + "\n" + body
     (skill_dir / "SKILL.md").write_bytes(text.replace("\n", newline).encode("utf-8"))
-    default_files = {"references/detail.md": "# Detail\n", "images/diagram.png": "png"}
+    # The good body links both default files; another body gets none unless asked.
+    default_files = ({"references/detail.md": "# Detail\n", "images/diagram.png": "png"}
+                     if body is GOOD_BODY else {})
     for rel, content in (default_files if files is None else files).items():
         p = skill_dir / rel
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -181,14 +183,14 @@ def test_folded_description_is_measured_as_parsed(tmp_path, rules):
 # Front matter
 # ---------------------------------------------------------------------------
 def test_no_front_matter(tmp_path, rules):
-    skill_dir = make_skill(tmp_path)
+    skill_dir = make_skill(tmp_path, files={})
     (skill_dir / "SKILL.md").write_text("# No header\n", encoding="utf-8")
     faults, _, _ = run(tmp_path, rules)
     assert rule_ids(faults) == ["front-matter"]
 
 
 def test_unclosed_front_matter(tmp_path, rules):
-    skill_dir = make_skill(tmp_path)
+    skill_dir = make_skill(tmp_path, files={})
     (skill_dir / "SKILL.md").write_text("---\nname: good-skill\n# body\n", encoding="utf-8")
     faults, _, _ = run(tmp_path, rules)
     assert rule_ids(faults) == ["front-matter"]
@@ -250,6 +252,48 @@ def test_link_inside_the_folder_to_a_missing_file(tmp_path, rules):
     faults, _, _ = run(tmp_path, rules)
     assert rule_ids(faults) == ["link-resolves"]
     assert faults[0].line == 8
+
+
+def test_a_markdown_file_no_link_reaches(tmp_path, rules):
+    # Detail moved out of SKILL.md must stay reachable from it, or no agent reads it.
+    make_skill(tmp_path, files={"references/detail.md": "# Detail\n",
+                                "images/diagram.png": "png",
+                                "orphan.md": "# Nobody links me\n"})
+    faults, _, _ = run(tmp_path, rules)
+    assert rule_ids(faults) == ["file-reached"]
+    assert faults[0].detail == "orphan.md"
+    assert faults[0].path == "Agents/good-skill/orphan.md"
+
+
+def test_a_file_reached_through_another_file_counts(tmp_path, rules):
+    make_skill(tmp_path, files={"references/detail.md": "See [more](more.md).\n",
+                                "references/more.md": "# More\n",
+                                "images/diagram.png": "png"})
+    faults, _, _ = run(tmp_path, rules)
+    assert faults == []
+
+
+def test_a_link_only_from_an_unreached_file_does_not_count(tmp_path, rules):
+    make_skill(tmp_path, files={"references/detail.md": "# Detail\n",
+                                "images/diagram.png": "png",
+                                "a.md": "[b](b.md)\n", "b.md": "[a](a.md)\n"})
+    faults, _, _ = run(tmp_path, rules)
+    assert sorted(f.detail for f in faults if f.rule == "file-reached") == ["a.md", "b.md"]
+
+
+def test_a_link_in_code_does_not_reach(tmp_path, rules):
+    body = "\n# Skill\n\n`[detail](detail.md)`\n"
+    make_skill(tmp_path, body=body, files={"detail.md": "# Detail\n"})
+    faults, _, _ = run(tmp_path, rules)
+    assert rule_ids(faults) == ["file-reached"]
+
+
+def test_reach_can_be_switched_off(tmp_path, rules):
+    rules["links"]["every_markdown_file_reached"] = False
+    make_skill(tmp_path, files={"references/detail.md": "# Detail\n",
+                                "images/diagram.png": "png", "orphan.md": "x\n"})
+    faults, _, _ = run(tmp_path, rules)
+    assert faults == []
 
 
 # ---------------------------------------------------------------------------
@@ -382,12 +426,43 @@ def test_repo_skills_pass_today():
 
 
 def test_repo_known_faults_are_real_faults():
-    """Without its known-faults list the repo fails, on exactly those two."""
+    """Without its known-faults list the repo fails, on exactly that one."""
     rules = copy.deepcopy(REAL_RULES)
     rules["known_faults"] = []
     faults, _, _ = skill_lint.lint(REPO, rules)
     got = sorted((f.rule, f.skill, f.detail) for f in faults)
     assert got == [
-        ("link-inside-skill", "Agents/td-builder-howto", "../../docs/NON_NEGOTIABLES.md"),
         ("name-matches-folder", "Agents/td_network_analysis", "td-network-analysis"),
     ]
+
+
+def test_the_howto_skill_links_nothing_outside_its_folder():
+    """Fixed 2026-12-19 (the always-on rules path is plain text now): the fault
+    is gone and is no longer excused, so it cannot come back unnoticed."""
+    rules = copy.deepcopy(REAL_RULES)
+    rules["known_faults"] = []
+    faults, _, _ = skill_lint.lint(REPO, rules)
+    assert [f for f in faults if f.rule == "link-inside-skill"] == []
+    assert not [k for k in REAL_RULES["known_faults"] if k["rule"] == "link-inside-skill"]
+
+
+def test_the_howto_skill_reaches_every_file_it_holds():
+    skill = REPO / "Agents" / "td-builder-howto"
+    files = sorted(p.relative_to(skill).as_posix() for p in skill.rglob("*.md"))
+    assert len(files) >= 2, "the worked detail moved out of SKILL.md is gone"
+    faults, _, _ = skill_lint.lint(REPO, REAL_RULES)
+    assert [f for f in faults if f.skill == "Agents/td-builder-howto"] == []
+
+
+def test_the_howto_skill_links_land_on_a_heading():
+    """The lint checks a link's file; this checks its #section too, for the
+    links into the files beside SKILL.md (GitHub's heading slugs)."""
+    import re
+    skill = REPO / "Agents" / "td-builder-howto"
+    text = (skill / "SKILL.md").read_text(encoding="utf-8")
+    links = re.findall(r"\]\(([a-z0-9_-]+\.md)#([^)]+)\)", text)
+    assert links, "SKILL.md links no section of a file beside it"
+    for rel, frag in links:
+        heads = re.findall(r"^#{1,6} (.+?)\s*$", (skill / rel).read_text(encoding="utf-8"), re.M)
+        slugs = {re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-") for h in heads}
+        assert frag in slugs, f"{rel}#{frag}: no such heading (have {sorted(slugs)})"

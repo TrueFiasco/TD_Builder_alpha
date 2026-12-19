@@ -66,7 +66,7 @@ Set all three in the MCP client config's `"env"` block for `td-builder-live` (se
 The **live server reads only the process environment** — it does not load the root `.env` (that
 file feeds the offline server's search stack).
 
-Two settings belong to **TouchDesigner's own environment**, not to the MCP client config, because
+Three settings belong to **TouchDesigner's own environment**, not to the MCP client config, because
 the webserver component inside TouchDesigner reads them:
 - `TD_BUILDER_LIVE_LOCAL_ONLY` (default: unset) — unset, the component's port answers every
   machine on the network that presents the token. Set to `1`, the port is bound to `127.0.0.1`
@@ -77,6 +77,11 @@ the webserver component inside TouchDesigner reads them:
   `exec_node_method`, one `execute_python_script` call) is one undo step in TouchDesigner's
   Edit > Undo. Set to `0` (or `false`/`no`/`off`) to make no undo steps, as before MCP API 1.9.0.
   Read on every edit. See `MCP/td-webserver/README.md`, "Undo".
+- `TD_BUILDER_LIVE_MAX_REQUEST_BYTES` (default: 8388608, 8 MiB) — the largest request body the
+  component acts on; a larger one is refused with HTTP 413 before any script runs. The live server
+  reads the same variable from its own environment and does not send a larger body. Read on every
+  request; a value that is not a whole number above 0 is ignored. Since MCP API 1.11.0. See
+  `MCP/td-webserver/README.md`, "Request size limit".
 
 ## Feedback records (D4 — opt-in, local-only)
 A diagnostic aid for your own debugging and for filing issue reports. **Off by default**;

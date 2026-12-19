@@ -74,6 +74,38 @@ def _resolve_token() -> Optional[str]:
     return None
 
 
+# Largest request body sent (ticket 36). Mirrors the webserver component's limit
+# (MCP/td-webserver/modules/utils/request_limit.py): same variable, same default,
+# so a body the component would refuse is not sent, and an older component (which
+# has no limit) is protected too.
+MAX_REQUEST_ENV = "TD_BUILDER_LIVE_MAX_REQUEST_BYTES"
+DEFAULT_MAX_REQUEST_BYTES = 8 * 1024 * 1024
+
+
+def _max_request_bytes() -> int:
+    raw = os.environ.get(MAX_REQUEST_ENV, "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    return DEFAULT_MAX_REQUEST_BYTES
+
+
+class RequestTooLarge(Exception):
+    """A request body over the limit; raised before anything is sent."""
+
+
+def _check_request_size(body) -> None:
+    size = len(json.dumps(body).encode("utf-8"))
+    limit = _max_request_bytes()
+    if size > limit:
+        raise RequestTooLarge(
+            f"This request is {size:,} bytes, over the {limit:,}-byte limit, so it was "
+            "not sent to TouchDesigner and nothing ran. Send less (a script that reads "
+            "a file from disk instead of carrying the data), or raise the limit with "
+            f"{MAX_REQUEST_ENV} (set it for this server and in TouchDesigner's "
+            "environment)."
+        )
+
+
 class TDClient:
     """Async HTTP client for TouchDesigner WebServer DAT"""
 
@@ -102,9 +134,11 @@ class TDClient:
         return await self._client.get(endpoint, params=params)
 
     async def post(self, endpoint: str, json: dict = None) -> httpx.Response:
+        _check_request_size(json)
         return await self._client.post(endpoint, json=json)
 
     async def patch(self, endpoint: str, json: dict = None) -> httpx.Response:
+        _check_request_size(json)
         return await self._client.patch(endpoint, json=json)
 
     async def delete(self, endpoint: str, params: dict = None) -> httpx.Response:
@@ -226,6 +260,8 @@ def _exception_message(exc: BaseException, read_timeout: float = 20.0, script: b
     the stall check's answer (td_stall_probe.Diagnosis) when one was run; without
     it the text is the one from before the check existed.
     """
+    if isinstance(exc, RequestTooLarge):
+        return f"Error (RequestTooLarge): {exc}"
     name = type(exc).__name__
     verdict = getattr(diagnosis, "verdict", None)
     said = getattr(diagnosis, "sentence", "") or ""
@@ -291,6 +327,12 @@ def _status_message(response: httpx.Response) -> str:
             "presents as a failed login."
             + (f" Body: {body}" if body else "")
         )
+    if code == 413:
+        try:
+            said = (json.loads(body) or {}).get("error")
+        except ValueError:
+            said = None
+        return f"TD Error (413): {said or body or 'the request was too large.'}"
     if code == 404:
         has_json_error = False
         if body:

@@ -363,6 +363,43 @@ def test_the_lock_refuses_a_network_caller_whatever_token_it_sends(tmp_path):
 	assert out["local_no_token"][0] == 401  # on this machine the token is still needed
 
 
+def test_a_request_over_the_size_limit_is_refused_before_any_script_runs(tmp_path):
+	"""Ticket 36: 413 naming the limit, from the real controller; the exec route
+	is never reached. A body within the limit goes through as before."""
+	out = _run_lock(
+		"""
+		c = boot_embedded()["controller"]
+		svc = sys.modules["mcp.services.api_service"]
+		ran = []
+		svc.api_service.exec_python_script = lambda script: ran.append(script) or {
+			"success": True, "data": {"result": "ran"}}
+		os.environ["TD_BUILDER_LIVE_MAX_REQUEST_BYTES"] = "300"
+
+		def post(body, headers=TOKEN):
+			req = {"method": "POST", "uri": "/api/td/server/exec", "pars": {},
+			       "data": json.dumps({"script": body}).encode(), "clientAddress": LOCAL}
+			req.update(headers)
+			resp = c.onHTTPRequest(None, req, {})
+			return [resp.get("statusCode"), json.loads(resp.get("data") or "null")]
+
+		big = post("x = 1\\n" * 100)
+		big_no_token = post("x = 1\\n" * 100, headers={})
+		small = post("result = 1")
+		print(json.dumps({"big": big, "big_no_token": big_no_token, "small": small,
+		                  "ran": ran}))
+		""",
+		tmp_path,
+	)
+	status, body = out["big"]
+	assert status == 413, out
+	assert body["success"] is False
+	assert "300-byte limit" in body["error"] and "Nothing was run" in body["error"]
+	assert body["limitBytes"] == 300
+	assert out["big_no_token"][0] == 413  # refused before the token is even read
+	assert out["small"][0] == 200 and out["small"][1]["success"] is True
+	assert out["ran"] == ["result = 1"]  # only the small one reached the service
+
+
 def test_the_lock_moves_the_listen_address_at_server_start_and_on_the_first_request(tmp_path):
 	"""A new callbacks DAT calls the controller's onServerStart. A component that
 	still has the old callbacks DAT, running new code from disk, is covered by the

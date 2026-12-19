@@ -46,6 +46,8 @@ To let only this machine reach the port, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in t
 **TouchDesigner** starts with (not in this config file) and restart TouchDesigner. It needs the
 component from MCP API 1.8.0 on. See [`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.md), "Local-only lock".
 
+**On a network you do not control** (a venue, a shared office, public Wi-Fi), switch the lock on: the connection is plain HTTP, so the token crosses the network readable. A client on another machine then reaches TouchDesigner through an SSH tunnel or a VPN.
+
 ## 5. Get better results
 - **Expert prompts** — before a complex build, ask Claude to call **`get_expert_prompt`** and follow
   it (experts: `td_designer`, `network_builder`, `td_glsl_expert`, `td_python_expert`, `ui_expert`,

@@ -56,6 +56,8 @@ interface, guarded by the token. To let only the machine TouchDesigner runs on r
 client on another machine is then refused, so the remote setup above works only with the lock off.
 How to set it and what it does: [`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.md), "Local-only lock".
 
+**On a network you do not control** (a venue, a shared office, public Wi-Fi), switch the lock on: the connection is plain HTTP, so the token crosses the network readable. A client on another machine then reaches TouchDesigner through an SSH tunnel or a VPN.
+
 ## 4. Install the skill
 The skill [`Agents/td-builder-howto/SKILL.md`](../../Agents/td-builder-howto/SKILL.md) teaches
 Claude the TouchDesigner and TD Builder gotchas. Claude Code reads skills from the `skills` folder of

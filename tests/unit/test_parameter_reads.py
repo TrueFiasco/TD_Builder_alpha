@@ -194,6 +194,23 @@ def test_the_last_page_is_not_truncated(svc):
     assert d["truncated"] is False and "nextOffset" not in d
 
 
+def test_a_parameter_matched_by_two_patterns_is_listed_once(svc, monkeypatch):
+    """Ticket 58: if ``pars()`` ever returns a parameter once per pattern it
+    matches, the answer still lists it once and counts it once. (Checked live on
+    2025.33550, 2026-12-20: ``pars('res*', 'resolution*')`` returns no
+    duplicates; this guards the count either way.)"""
+    node = api.td.op("/project1/tgt")
+    real = node.pars
+
+    def twice(*patterns):
+        found = real(*patterns)
+        return found + found if patterns else found
+    monkeypatch.setattr(node, "pars", twice)
+    d = svc.get_node_detail("/project1/tgt", pattern="r* rx")["data"]
+    assert list(d["properties"]) == ["rough", "rx", "ry"]
+    assert d["parameterCount"] == 3 and d["returnedCount"] == 3
+
+
 def _load_handlers(monkeypatch, seen):
     if _MODULES_DIR not in sys.path:
         sys.path.append(_MODULES_DIR)

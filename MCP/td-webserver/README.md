@@ -82,6 +82,9 @@ open to the network and nothing says so. One that runs 1.8.0 code from disk but
 still has its older callbacks DAT refuses other machines' callers, but moves the
 port to `127.0.0.1` only when its first request arrives and prints no line about
 it at start; drag the new `.tox` in.
+A component older than 1.10.0 keeps no script results: a script that outlived the
+client's wait cannot be collected with `get_mutation_status(script_id=…)`, and the
+client says so in one line.
 
 ## Two components in one TouchDesigner
 

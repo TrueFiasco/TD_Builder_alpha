@@ -1,23 +1,23 @@
 {
  "about": "Written by build_standalone_tox.py beside the .tox it built: sha256 of the .tox and of each file it embeds (CRLF folded to LF). Checked by tests/unit/test_webserver_standalone_boot.py.",
- "built_from": "MCP API 1.8.0 @ c3c2a6c",
- "tox_sha256": "d8c82a81e80af1ccdb39e3c27b37da51ab901a5fb919697958dfe03de5b0d119",
+ "built_from": "MCP API 1.10.0 @ 693bf41 + local changes",
+ "tox_sha256": "2241c99f77b0d80dc57bfb0a0a10df1872c790809b7aba226b4d21d56086a0df",
  "files": {
   "import_modules.py": "1dc4b48352f7e8899d891b3870597aed50545f5ece35a2c36c1ea7cfff2ddac8",
   "modules/bootstrap_mcp.py": "ef6dda4b08a17a5f6e41ffa570b0971dd2d771215ec56f1c4aaaa91b4e47f6cd",
   "modules/mcp/controllers/__init__.py": "7d592b9c1a7c72368d4ca9e972fc65509a89cfb6068d08760912625c6ed71ef6",
   "modules/mcp/controllers/api_controller.py": "f3f25688a3d957e3c323f92ef6af445d4761101e8666c2c52426bb186ef11f66",
   "modules/mcp/controllers/feedback_handlers.py": "4cacecaff52e706f92d2b3d426f529952a64be31df876b36d0580c92127f5d62",
-  "modules/mcp/controllers/generated_handlers.py": "07390e5db9510b2595d3db97626b088f325d36905748f78918b6f28ed221aa2a",
+  "modules/mcp/controllers/generated_handlers.py": "192e8abbe11cd4a5ea88feab1fabf7a427db822ef009934de6186bed8634a05c",
   "modules/mcp/controllers/openapi_router.py": "b7c0234a70fca5ed53d15a03cf708c46ac603029739ff2dc48117dcca0385942",
-  "modules/mcp/controllers/session_handlers.py": "2cd9a348bcdc68481c2fa4b0828c25688169a697faa740a2492d53d145a9ed72",
+  "modules/mcp/controllers/session_handlers.py": "4c0c2ab750d11035cdd32f6bcad8d1a3a15de442944e87a8e2682d9b79a2b5e0",
   "modules/mcp/controllers/tier_policy.py": "3daa17a2a2ca70b3833d0885a0ccd8def0b3ad4508eabc9ab3808d738ebce945",
   "modules/mcp/services/__init__.py": "aaf6189009c7e6043230c7d692af9e30ee07f44dcea307a189d19ffe2d7b4c5c",
-  "modules/mcp/services/api_service.py": "76fe10e59c805def6a6ab4c049d5d517487035a0625613ad927f8c29ec543bd4",
+  "modules/mcp/services/api_service.py": "47db71272e7b2d1e6c07d32f9aca17292746937eb95502f27f8e72c13f21b7ce",
   "modules/mcp/services/capture_service.py": "28d925ec6861f251c3b6120886688488d64d50e79883072ef686a0eadb3425b3",
   "modules/mcp/services/error_monitor.py": "994097c09cd343d45b8b90107a2f74ffaf30d87872aa67d0084169f714dd792e",
   "modules/mcp/services/glsl_status.py": "b4dcd7997741d3530092dc5de13b3455f2447806f7d6e5f7f148ca9dbb1d9e62",
-  "modules/td_server/openapi_server/openapi/openapi.yaml": "5dec6edf05b307efd42ef2d0a54ce48958870615e986d1ff6433913b0d794156",
+  "modules/td_server/openapi_server/openapi/openapi.yaml": "9491a424cf88d60db1fd8a023870ba4b8cab3613bb14decad1c0dacab7205aeb",
   "modules/utils/auth.py": "77f9654e59fe04f9285643a439770fcca3c0c2137593a119a4882894cf0cb1b6",
   "modules/utils/config.py": "eaa6c5b1a3a218b91e6a1397b0701c9ad0aab1849122b483ff9466a84494b1d3",
   "modules/utils/error_handling.py": "7c6797a1a598e21323afd01e7097baa798a687e3b8dfe7cc90adbb8b06315ee1",
@@ -30,7 +30,7 @@
   "modules/utils/td_wires.py": "fdea45de94997949c02f63e140ed5be2399bcc454fe50ecbc49cc9a587ab4121",
   "modules/utils/types.py": "d5da07f582bf83b89a3325f4c202e07002f83a810114986fe09f88c82519a8c2",
   "modules/utils/utils_logging.py": "efba2dc3394071a8f0002bde76d9461f94895701cad67112f02ddc13b6c57a49",
-  "modules/utils/version.py": "7578ee82160da08bf2ef1cf3172f7369e58875069d52a783dcd0519eae92c351",
+  "modules/utils/version.py": "bea94c330a98cd8a6f3ea623dd42add2c780ad93c6813b2505f54e0b4212121d",
   "webserver_callbacks.py": "af9820ef89a4d40684974bff322c5dc1c10acc9968b512fcb6fceaadf1c24ed8"
  }
 }

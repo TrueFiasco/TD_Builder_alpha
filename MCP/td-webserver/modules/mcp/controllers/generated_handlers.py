@@ -283,6 +283,8 @@ def exec_python_script(**kwargs) -> Result:
 
     Request body:
         - script: Required. Python script to execute.
+        - script_id: Optional. The client's id for this script; its result is kept
+          under it for get_mutation_status.
     """
     log_message(f"exec_python_script called with kwargs: {kwargs}", LogLevel.DEBUG)
 
@@ -296,7 +298,9 @@ def exec_python_script(**kwargs) -> Result:
             "error": "Missing required parameter: script"
         }
 
-    return api_service.exec_python_script(script)
+    script_id = body.get("script_id") or kwargs.get("script_id")
+
+    return api_service.exec_python_script(script, script_id=script_id)
 
 
 def get_td_python_classes(**kwargs) -> Result:

@@ -37,7 +37,7 @@ WEBSERVER = REPO / "MCP" / "td-webserver"
 MODULES = WEBSERVER / "modules"
 README = WEBSERVER / "README.md"
 # The webserver's MCP API version (modules/utils/version.py); bump both together.
-MCP_API_VERSION = "1.8.0"
+MCP_API_VERSION = "1.10.0"
 
 
 def _load(name: str, path: Path):
@@ -771,6 +771,45 @@ def test_generated_tox_collapses(tmp_path):
 # --------------------------------------------------------------------------------
 
 REBUILD = "py -3.11 MCP/td-webserver/build_standalone_tox.py"
+
+
+def test_booted_component_keeps_a_script_result_and_hands_it_over_by_id(tmp_path):
+	"""The whole server side on the files the .tox embeds: the id arrives in the
+	request body, the result is kept, and the status route returns it for the id
+	in the query string, without the script running a second time."""
+	out = _run(
+		"""
+		import builtins
+		builtins._runs = 0
+		c = boot_embedded()["controller"]
+		auth = {"Authorization": "Bearer test-token"}
+		def call(method, path, pars=None, body=None):
+			req = {"method": method, "uri": path, "pars": pars or {},
+			       "data": json.dumps(body) if body is not None else "", **auth}
+			resp = c.onHTTPRequest(None, req, {})
+			return json.loads(resp.get("data"))
+		script = "import builtins\\nbuiltins._runs += 1\\nprint('printed')\\nresult = {'rows': 3}"
+		ran = call("POST", "/api/td/server/exec", body={"script": script, "script_id": "abc12345"})
+		by_id = call("GET", "/api/td/server/mutation_status", pars={"script_id": "abc12345"})
+		last = call("GET", "/api/td/server/mutation_status", pars={"script_id": "last"})
+		plain = call("GET", "/api/td/server/mutation_status")
+		other = call("GET", "/api/td/server/mutation_status", pars={"script_id": "nope0000"})
+		print(json.dumps({"ran": ran, "by_id": by_id, "last": last, "plain": plain,
+		                  "other": other, "runs": builtins._runs}))
+		""",
+		tmp_path,
+	)
+	assert out["ran"]["success"] is True and out["ran"]["data"]["result"] == {"rows": 3}
+	kept = out["by_id"]["data"]["script"]
+	assert kept["id"] == "abc12345" and kept["outcome"] == "ok"
+	assert kept["result"] == {"rows": 3} and kept["stdout"] == "printed\n"
+	assert out["last"]["data"]["script"] == kept
+	assert "script" not in out["plain"]["data"]
+	assert out["plain"]["data"]["last_script"]["id"] == "abc12345"
+	assert out["plain"]["data"]["kept_script_ids"] == ["abc12345"]
+	assert out["other"]["data"]["script"] is None
+	assert "abc12345" in out["other"]["data"]["script_note"]
+	assert out["runs"] == 1
 
 
 def test_content_hashes_count_crlf_and_lf_as_equal():

@@ -107,7 +107,7 @@ there.
 | get_td_classes | READ_ONLY | |
 | get_td_class_details | READ_ONLY | |
 | get_td_module_help | READ_ONLY | |
-| get_mutation_status | READ_ONLY | reports what committed since server start (post-timeout recovery) |
+| get_mutation_status | READ_ONLY | reports what committed since server start (post-timeout recovery); with `script_id`, returns a script's kept result |
 | **save_td_project** | **WRITE_CHECKPOINT** | default `checkpoint` mode: dialog-proof filesystem copy of the last-saved `.toe`; never mutates the graph; overwrites a stable target. `increment` mode saves to a new numbered file and moves the project there (not idempotent; see above) |
 | **create_td_node** | **DESTRUCTIVE** | adds a node (auto-suffixes → not idempotent) |
 | **update_td_node_parameters** | **DESTRUCTIVE** | mutates params (may pulse / add sequence children); its W-A3 GLSL receipt may create+dock a persistent `<name>_info` Info DAT on the checked GLSL op if it lacks one (owner decision 2026-07-14 — within this class); the receipt resolves the consuming GLSL op via dock/sibling/capped project scan (read-only scan, no extra mutation) |

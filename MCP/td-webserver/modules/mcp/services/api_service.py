@@ -4,6 +4,7 @@ Provides API functionality related to TouchDesigner
 """
 
 import ast
+import collections
 import contextlib
 import datetime
 import enum
@@ -11,6 +12,7 @@ import hashlib
 import importlib
 import inspect
 import io
+import json
 import os
 import pickle
 import pydoc
@@ -366,6 +368,30 @@ class IApiService(Protocol):
 	) -> Result: ...
 
 
+# --- Kept script results ------------------------------------------------------
+# A script can outlive the client's wait (120 s, and the host may give up sooner);
+# TouchDesigner finishes it anyway. The last few scripts keep their result and
+# printed output so the client collects them instead of running the script again.
+# Sizes are in characters; a field over its cap keeps its start and its end.
+SCRIPT_RESULTS_KEPT = 8
+SCRIPT_FIELD_CAPS = {"result": 32000, "stdout": 32000, "stderr": 8000, "error": 8000}
+_SCRIPT_PAYLOAD_FIELDS = ("result", "stdout", "stderr", "error")
+_SCRIPT_HEAD_CHARS = 120
+_SCRIPT_ID_RE = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
+
+
+def _cut_middle(text: str, cap: int) -> tuple:
+	"""``(text, None)`` when it fits; else its start and end with a note between
+	them, and the original length."""
+	total = len(text)
+	if total <= cap:
+		return text, None
+	tail = cap // 8
+	head = cap - tail
+	note = f"\n[... {total - cap} of {total} characters left out here ...]\n"
+	return text[:head] + note + text[total - tail:], total
+
+
 class _NoContextSentinel:
 	"""B16 — placeholder for `me` and `parent` in exec_python_script.
 
@@ -484,6 +510,11 @@ class TouchDesignerApiService(IApiService):
 		self._dirty_since_snapshot = False  # >=1 API mutation since last EXPLICIT snapshot
 		self._last_snapshot = None         # {path, source_mtime, at_seq} — save_td_project
 		self._restore_point_meta = None    # {source_mtime, at_seq} — implicit restore point
+
+		# Kept script results: the last SCRIPT_RESULTS_KEPT scripts that ran, oldest
+		# first, by id (the client's, or one made here). Per-process, like the above.
+		self._script_results = collections.OrderedDict()
+		self._script_counter = 0
 
 	def _ensure_session_restore_point(self) -> None:
 		"""Copy the last-saved .toe to a restore point once, before the first mutation.
@@ -1029,18 +1060,112 @@ class TouchDesignerApiService(IApiService):
 			"message": message,
 		})
 
-	def get_mutation_status(self) -> Result:
+	def get_mutation_status(self, script_id=None) -> Result:
 		"""Post-timeout reconciliation surface (D3). AUTHENTICATED — deliberately NOT
 		folded into the tokenless get_td_info. last_snapshot backs the explicit
 		checkpoint; restore_point exposes the implicit PR #21 target + its staleness
-		fields (M1). A client polls this after a timeout to learn what committed."""
-		return success_result({
+		fields (M1). A client polls this after a timeout to learn what committed.
+
+		``last_script`` names the newest script that ran, without its output, and
+		``kept_script_ids`` lists the kept ones, newest first. With ``script_id``
+		(an id, or "last") the answer also has ``script``: that script's kept result
+		and printed output, or None with a ``script_note`` saying what is kept."""
+		data = {
 			"last_committed_seq": self._mutation_seq,
 			"last_mutation": self._last_mutation,
 			"api_dirty_since_snapshot": self._dirty_since_snapshot,
 			"last_snapshot": self._last_snapshot,
 			"restore_point": self._restore_point_extended(),
-		})
+		}
+		newest = next(reversed(self._script_results.values()), None)
+		data["last_script"] = self._script_summary(newest) if newest else None
+		data["kept_script_ids"] = list(reversed(self._script_results))
+		if isinstance(script_id, (list, tuple)):
+			script_id = script_id[0] if script_id else None
+		if script_id not in (None, ""):
+			script_id = str(script_id)
+			record = newest if script_id == "last" else self._script_results.get(script_id)
+			data["script"] = dict(record) if record else None
+			if record is None:
+				data["script_note"] = self._no_script_note(script_id)
+		return success_result(data)
+
+	def _script_key(self, script_id) -> str:
+		"""The id a script is kept under: the client's when it is a short plain
+		token, else one made here. "last" means the newest, so it is never an id."""
+		if (
+			isinstance(script_id, str)
+			and script_id != "last"
+			and _SCRIPT_ID_RE.fullmatch(script_id)
+		):
+			return script_id
+		self._script_counter += 1
+		return f"td{self._script_counter}"
+
+	def _keep_script_result(
+		self, script_id, script: str, started: str, seconds: float, outcome: str,
+		result=None, stdout: str = "", stderr: str = "", error: Optional[str] = None,
+	) -> None:
+		"""Keep what a script that RAN gave back, so a client whose wait ended
+		first collects it instead of running the script again. Each field has a cap
+		(SCRIPT_FIELD_CAPS); over it, the start and the end are kept and ``cut`` says
+		how much there was. Never raises: the script's own answer comes first."""
+		try:
+			record = {
+				"id": self._script_key(script_id),
+				"script_head": " ".join(script.split())[:_SCRIPT_HEAD_CHARS],
+				"started": started,
+				"finished": self._now_iso(),
+				"seconds": round(seconds, 3),
+				"outcome": outcome,
+				"mutation_seq": self._mutation_seq,
+			}
+			cut = {}
+			as_text = None
+			if result is not None:
+				try:
+					as_text = json.dumps(result, default=str)
+				except Exception:
+					as_text = repr(result)
+			texts = {"result": as_text, "stdout": stdout or "", "stderr": stderr or "", "error": error}
+			for name, text in texts.items():
+				record[name + "_chars"] = len(text) if text else 0
+			kept = {"result": result, "stdout": stdout or "", "stderr": stderr or "", "error": error}
+			for name, text in texts.items():
+				if not text:
+					continue
+				shown, total = _cut_middle(text, SCRIPT_FIELD_CAPS[name])
+				if total is not None:
+					cut[name] = {"kept": SCRIPT_FIELD_CAPS[name], "of": total}
+					kept[name] = shown
+			if cut:
+				record["cut"] = cut
+			record.update(kept)
+			self._script_results.pop(record["id"], None)
+			self._script_results[record["id"]] = record
+			while len(self._script_results) > SCRIPT_RESULTS_KEPT:
+				self._script_results.popitem(last=False)
+		except Exception as keep_error:
+			log_message(f"Could not keep the script result: {keep_error}", LogLevel.WARNING)
+
+	@staticmethod
+	def _script_summary(record: dict) -> dict:
+		"""A kept script without its output: enough to recognise it."""
+		return {k: v for k, v in record.items() if k not in _SCRIPT_PAYLOAD_FIELDS}
+
+	def _no_script_note(self, script_id: str) -> str:
+		ids = list(reversed(self._script_results))
+		if not ids:
+			return (
+				"No script has run since this webserver component started, so there is no "
+				"result to collect. If a script call timed out, it never reached TouchDesigner."
+			)
+		return (
+			f"No result is kept under id '{script_id}'. Kept ids, newest first: "
+			f"{', '.join(ids)}. A script that ran is kept until {SCRIPT_RESULTS_KEPT} newer "
+			"ones have run or TouchDesigner restarts; if neither happened, this one never "
+			'reached TouchDesigner. script_id="last" gives the newest.'
+		)
 
 	def get_td_python_classes(self, mode: str = "full") -> Result:
 		"""Get list of Python classes and modules available in TouchDesigner.
@@ -1699,11 +1824,14 @@ class TouchDesignerApiService(IApiService):
 		return success_result(self._stamp_mutation(
 			{"result": processed_result}, "exec_node_method", node_path))
 
-	def exec_python_script(self, script: str) -> Result:
+	def exec_python_script(self, script: str, script_id=None) -> Result:
 		"""Execute a Python script directly in TouchDesigner
 
 		Args:
 		    script (str): The Python script to execute
+		    script_id: The client's id for this script. Its result and printed
+		        output are kept under it (see _keep_script_result), so a client that
+		        stopped waiting collects them with get_mutation_status.
 
 		Returns:
 		    Result: Success result with execution output or error result with message
@@ -1820,6 +1948,8 @@ class TouchDesignerApiService(IApiService):
 		except SyntaxError as exec_error:
 			return error_result(f"Script execution failed: {str(exec_error)}")
 
+		started = self._now_iso()
+		clock = time.perf_counter()
 		with (
 			contextlib.redirect_stdout(stdout_capture),
 			contextlib.redirect_stderr(stderr_capture),
@@ -1842,6 +1972,10 @@ class TouchDesignerApiService(IApiService):
 				partial_stdout = stdout_capture.getvalue()
 				partial_stderr = stderr_capture.getvalue()
 				message = f"Script execution failed: {str(exec_error)}"
+				self._keep_script_result(
+					script_id, script, started, time.perf_counter() - clock, "error",
+					stdout=partial_stdout, stderr=partial_stderr, error=message,
+				)
 				if partial_stdout:
 					message += (
 						"\n--- stdout captured before failure ---\n" + partial_stdout
@@ -1858,7 +1992,7 @@ class TouchDesignerApiService(IApiService):
 			stdout_val = stdout_capture.getvalue()
 			stderr_val = stderr_capture.getvalue()
 
-			return success_result(self._stamp_mutation(
+			data = self._stamp_mutation(
 				{
 					"result": processed_result,
 					"stdout": stdout_val,
@@ -1866,7 +2000,12 @@ class TouchDesignerApiService(IApiService):
 				},
 				"exec_python_script",
 				"<script>",
-			))
+			)
+			self._keep_script_result(
+				script_id, script, started, time.perf_counter() - clock, "ok",
+				result=processed_result, stdout=stdout_val, stderr=stderr_val,
+			)
+			return success_result(data)
 
 	@staticmethod
 	def _script_calls_time_sleep(tree: ast.Module) -> bool:

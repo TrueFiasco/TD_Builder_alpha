@@ -701,6 +701,10 @@
                   "script": {
                     "type": "string",
                     "description": "e.g., \"op('/project1/text_over_image').outputConnectors[0].connect(op('/project1/out1'))\""
+                  },
+                  "script_id": {
+                    "type": "string",
+                    "description": "Optional. The client's id for this script (letters, digits, _ . -, up to 64). The result and printed output are kept under it; GET /api/td/server/mutation_status?script_id=<id> returns them."
                   }
                 }
               }

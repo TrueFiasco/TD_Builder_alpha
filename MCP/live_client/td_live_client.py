@@ -11,6 +11,8 @@ Date: 2024-12-27
 import os
 import sys
 import json
+import secrets
+import contextvars
 import difflib
 import asyncio
 import importlib.util
@@ -74,6 +76,20 @@ def _resolve_token() -> Optional[str]:
     return None
 
 
+_TLS_CONTEXT = None
+
+
+def _tls_context():
+    """One TLS context for every TDClient in this process. httpx builds a new one for
+    each client by loading the whole certificate bundle, about 450 ms on Windows, and
+    every live call makes a new client; TouchDesigner is reached over plain HTTP, where
+    the context is never used. Certificates are still checked for an https URL."""
+    global _TLS_CONTEXT
+    if _TLS_CONTEXT is None:
+        _TLS_CONTEXT = httpx.create_ssl_context()
+    return _TLS_CONTEXT
+
+
 class TDClient:
     """Async HTTP client for TouchDesigner WebServer DAT"""
 
@@ -91,6 +107,7 @@ class TDClient:
             base_url=self.base_url,
             timeout=httpx.Timeout(self._read_timeout, connect=5.0),
             headers=headers or None,
+            verify=_tls_context(),
         )
         return self
 
@@ -99,16 +116,27 @@ class TDClient:
             await self._client.aclose()
 
     async def get(self, endpoint: str, params: dict = None) -> httpx.Response:
-        return await self._client.get(endpoint, params=params)
+        return _answered(await self._client.get(endpoint, params=params))
 
     async def post(self, endpoint: str, json: dict = None) -> httpx.Response:
-        return await self._client.post(endpoint, json=json)
+        return _answered(await self._client.post(endpoint, json=json))
 
     async def patch(self, endpoint: str, json: dict = None) -> httpx.Response:
-        return await self._client.patch(endpoint, json=json)
+        return _answered(await self._client.patch(endpoint, json=json))
 
     async def delete(self, endpoint: str, params: dict = None) -> httpx.Response:
-        return await self._client.delete(endpoint, params=params)
+        return _answered(await self._client.delete(endpoint, params=params))
+
+
+# The HTTP status of the last answer TouchDesigner gave in this call (None: no answer).
+# call_live_tool reads it to tell an edit that reached TouchDesigner from one that
+# did not, without looking inside the handlers.
+_LAST_STATUS: contextvars.ContextVar = contextvars.ContextVar("td_live_last_status", default=None)
+
+
+def _answered(response: httpx.Response) -> httpx.Response:
+    _LAST_STATUS.set(response.status_code)
+    return response
 
 
 def _answer_budget(env_name: str, default: int) -> int:
@@ -208,17 +236,23 @@ def _stall_stage(exc: BaseException) -> Optional[str]:
     return None
 
 
-def _script_note(script: bool, verdict: Optional[str]) -> str:
+def _script_note(script: bool, verdict: Optional[str], script_id: Optional[str] = None) -> str:
     """After a script call: it may still run. Not after TouchDesigner closed or
-    crashed, where that advice is wrong."""
+    crashed, where that advice is wrong. With ``script_id`` (execute_python_script)
+    the webserver keeps the script's result under that id, so say where to collect
+    it; a method call has no kept result and keeps the older sentence."""
     if not script or verdict in ("closed", "gone"):
         return ""
+    if script_id:
+        return (" The script may still be running or may have finished. Do not run it "
+                f"again: once TouchDesigner answers, `get_mutation_status(script_id=\"{script_id}\")` "
+                "returns its result and printed output.")
     return (" The script may still be running or may have finished. Call "
             "`get_mutation_status` before running it again.")
 
 
 def _exception_message(exc: BaseException, read_timeout: float = 20.0, script: bool = False,
-                       diagnosis=None) -> str:
+                       diagnosis=None, script_id: Optional[str] = None) -> str:
     """Turn an exception from a live call into a sentence that says what to do.
 
     Never returns an empty or bare ``Error:`` line: httpx timeouts carry an empty
@@ -254,17 +288,17 @@ def _exception_message(exc: BaseException, read_timeout: float = 20.0, script: b
             f"Error ({name}): TouchDesigner accepted the connection but did not answer "
             f"in {secs} s. {reason} Do not retry in a loop."
         )
-        return text + _script_note(script, verdict)
+        return text + _script_note(script, verdict, script_id)
     detail = str(exc).strip()
     if said and _stall_stage(exc) == "lost":
         lost = f"Error ({name}): the connection to TouchDesigner was lost during the call"
         lost += f" ({detail})." if detail else "."
-        return f"{lost} {said} Do not retry in a loop." + _script_note(script, verdict)
+        return f"{lost} {said} Do not retry in a loop." + _script_note(script, verdict, script_id)
     return f"Error ({name}): {detail}" if detail else f"Error ({name}): no further detail from the exception."
 
 
 async def _failure_message(exc: BaseException, read_timeout: float = 20.0,
-                           script: bool = False) -> str:
+                           script: bool = False, script_id: Optional[str] = None) -> str:
     """The one place a failed live call is explained. When TouchDesigner refused,
     timed out or dropped the connection, run the stall check off the event loop
     (the server keeps serving) and name the reason. A failing check gives the old
@@ -276,7 +310,8 @@ async def _failure_message(exc: BaseException, read_timeout: float = 20.0,
             diagnosis = await asyncio.to_thread(td_stall_probe.diagnose, TD_API_URL, stage=stage)
         except Exception:
             diagnosis = None
-    return _exception_message(exc, read_timeout=read_timeout, script=script, diagnosis=diagnosis)
+    return _exception_message(exc, read_timeout=read_timeout, script=script, diagnosis=diagnosis,
+                              script_id=script_id)
 
 
 def _status_message(response: httpx.Response) -> str:
@@ -1376,11 +1411,18 @@ async def delete_td_node(arguments: dict) -> Sequence[TextContent]:
 
 
 async def execute_python_script(arguments: dict) -> Sequence[TextContent]:
-    """Execute arbitrary Python script in TouchDesigner."""
+    """Execute arbitrary Python script in TouchDesigner.
+
+    Each script goes out with a fresh id: the webserver keeps the script's result
+    under it, so when this wait ends before the script does, the timeout message
+    names the id to collect it with instead of running the script again.
+    """
+    script_id = secrets.token_hex(4)
     try:
         async with TDClient(read_timeout=120.0) as client:
             response = await client.post("/api/td/server/exec", json={
-                "script": arguments["script"]
+                "script": arguments["script"],
+                "script_id": script_id,
             })
 
             if response.status_code != 200:
@@ -1401,7 +1443,8 @@ async def execute_python_script(arguments: dict) -> Sequence[TextContent]:
             return _fail(_cut_answer(f"Failed: {_why(data)}"))
 
     except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=120.0, script=True))
+        return _fail(await _failure_message(e, read_timeout=120.0, script=True,
+                                            script_id=script_id))
 
 
 async def exec_node_method(arguments: dict) -> Sequence[TextContent]:
@@ -1650,22 +1693,75 @@ async def save_td_project(arguments: dict) -> Sequence[TextContent]:
         return _fail(await _failure_message(e, read_timeout=60.0))
 
 
+_KEPT_RESULT_CUT_ADVICE = (
+    "The kept result is longer than one answer can show. If you need the middle, run a "
+    "smaller read: print counts or a sample, or write the output to a file in the script."
+)
+
+
+def _kept_script_text(kept: dict) -> str:
+    """A kept script result, laid out like the script tool's own answer."""
+    lines = ["## Kept script result", ""]
+    lines.append(f"**Script** `{kept.get('id')}`: `{kept.get('script_head', '')}`")
+    ran = f"**Ran**: started {kept.get('started')}, took {kept.get('seconds')} s, outcome {kept.get('outcome')}"
+    if kept.get("mutation_seq") is not None:
+        ran += f", mutation_seq {kept['mutation_seq']}"
+    lines.append(ran)
+    for field, sizes in (kept.get("cut") or {}).items():
+        lines.append(f"**Cut**: {field} keeps {sizes.get('kept')} of {sizes.get('of')} "
+                     "characters, its start and its end.")
+    if kept.get("error"):
+        lines.append(f"\n**Error**: {kept['error']}")
+    if kept.get("result") is not None:
+        lines.append(f"\n**Result**: {kept['result']}")
+    if kept.get("stdout"):
+        lines.append(f"\n**Stdout**:\n```\n{kept['stdout']}\n```")
+    if kept.get("stderr"):
+        lines.append(f"\n**Stderr**:\n```\n{kept['stderr']}\n```")
+    return "\n".join(lines)
+
+
+def _mutation_status_text(status: dict, script_id: Optional[str]) -> str:
+    """The status as JSON, as it always was. When a kept script was asked for, that
+    comes first in words: the script, the server's reason there is none, or (an
+    older webserver component) that none are kept."""
+    if not script_id:
+        return json.dumps(status, indent=2)
+    status = dict(status)
+    if "script" not in status:
+        head = ("This webserver component keeps no script results (that needs MCP API "
+                "1.10.0 or newer; update the component in the project). Here is what it "
+                "does report:")
+    else:
+        kept = status.pop("script")
+        note = status.pop("script_note", None)
+        head = _kept_script_text(kept) if kept else (note or "No result is kept under that id.")
+    return _cut_answer(f"{head}\n\n{json.dumps(status, indent=2)}", advice=_KEPT_RESULT_CUT_ADVICE)
+
+
 async def get_mutation_status(arguments: dict) -> Sequence[TextContent]:
-    """Report what committed since server start — the post-timeout recovery surface (D3)."""
+    """Report what committed since server start — the post-timeout recovery surface (D3).
+    With ``script_id`` it also collects that script's kept result."""
+    script_id = arguments.get("script_id")
+    script_id = str(script_id).strip() if script_id not in (None, "") else None
+    # Collecting a result means the script may still be running: this request waits
+    # in line behind it, so give it the script tool's own wait, not 20 s.
+    read_timeout = 120.0 if script_id else 20.0
     try:
-        async with TDClient() as client:
-            response = await client.get("/api/td/server/mutation_status")
+        async with TDClient(read_timeout=read_timeout) as client:
+            response = await client.get("/api/td/server/mutation_status",
+                                        params={"script_id": script_id} if script_id else None)
 
             if response.status_code != 200:
                 return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
-                return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
+                return [TextContent(type="text", text=_mutation_status_text(data["data"], script_id))]
             return _fail(f"Failed: {_why(data)}")
 
     except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+        return _fail(await _failure_message(e, read_timeout=read_timeout))
 
 
 # =============================================================================
@@ -2047,6 +2143,11 @@ TD_LIVE_TOOLS: List[Tool] = [
             "An answer over 24 KB (TD_ANSWER_MAX_BYTES) is cut in the middle: print counts or "
             "samples, or write long output to a file and read the part you need.\n"
             "\n"
+            "IF THE CALL TIMES OUT OR IS CUT OFF: TouchDesigner still finishes the script, "
+            "and its result is kept. Do not run it again: call "
+            "get_mutation_status(script_id=\"last\") (or the id the timeout message names) "
+            "to collect the result and printed output.\n"
+            "\n"
             "PERFORMANCE: prefer bulk DAT-read methods over cell-by-cell iteration.\n"
             "  Table DAT: op('/path').rows()    -> nested list of all rows\n"
             "  Text DAT:  op('/path').text      -> full text\n"
@@ -2083,6 +2184,10 @@ TD_LIVE_TOOLS: List[Tool] = [
                 "script": {
                     "type": "string",
                     "description": "Python script to execute. Prefer bulk DAT-read methods (rows(), text) over cell-by-cell iteration for tables ≥ 500 rows."
+                },
+                "check_path": {
+                    "type": "string",
+                    "description": "The component the script changes, e.g. /project1/comp. The error check after the script reads only there. Without it the whole project is checked (TouchDesigner's own /ui and /sys left out)."
                 }
             },
             "required": ["script"]
@@ -2274,11 +2379,25 @@ TD_LIVE_TOOLS: List[Tool] = [
             "in-band script/method ERROR the graph may be half-mutated even when seq "
             "did not advance (the failure shows as last_mutation.outcome='error' with "
             "api_dirty_since_snapshot=true). Treat rollback as the default posture in "
-            "both cases, disclosing what would be lost first."
+            "both cases, disclosing what would be lost first.\n"
+            "\n"
+            "COLLECT A SCRIPT RESULT: after execute_python_script timed out or was cut "
+            "off, do not run the script again. Pass script_id (the id from the timeout "
+            "message, or \"last\" for the newest script) to get its result and printed "
+            "output; the answer starts with the script's first words, so check it is "
+            "yours. With script_id the call waits up to 120 s for a script that is still "
+            "running. The last 8 scripts since TouchDesigner started are kept; very long "
+            "output keeps its start and end. Without script_id the answer only names the "
+            "last script (last_script) and the kept ids."
         ),
         inputSchema={
             "type": "object",
-            "properties": {},
+            "properties": {
+                "script_id": {
+                    "type": "string",
+                    "description": "Collect a kept script result: the id from a script timeout message, an id from kept_script_ids, or \"last\" for the newest script."
+                }
+            },
             "required": []
         }
     ),
@@ -2338,6 +2457,185 @@ _ARGUMENT_HINTS = {
 }
 
 _TOOLS_BY_NAME = {t.name: t for t in TD_LIVE_TOOLS}
+
+
+# =============================================================================
+# THE ERROR CHECK AFTER AN EDIT
+# =============================================================================
+# After an edit that reached TouchDesigner, the client reads the errors and warnings
+# of the edited component and reports only those that were not there just before
+# the edit. Two read requests (one before, one after); results land a frame later,
+# so the read after is its own request. Renames and deletes read the whole project,
+# leaving out TouchDesigner's own /ui and /sys (about 32,000 operators of its own
+# interface: reading them costs a frame each time). Measured on TouchDesigner
+# 2025.33550: under 0.2 ms inside TouchDesigner for a 400-node component.
+
+ERROR_CHECK_TOOLS = ("create_td_node", "update_td_node_parameters", "delete_td_node",
+                     "exec_node_method", "execute_python_script")
+ERROR_CHECK_ENV = "TD_LIVE_ERROR_CHECK"     # "0" / "off" / "false" / "no" switches it off
+ERROR_CHECK_TIMEOUT = 5.0                   # seconds for each read of the check
+ERROR_CHECK_SHOWN = 10                      # new problems listed; the rest are counted
+_ERROR_CHECK_MESSAGE_CHARS = 300
+_PROJECT_SCOPE = "/"                        # the project, without /ui and /sys
+_INTERFACE_COMPS = ("ui", "sys")
+
+_ERROR_CHECK_SENTENCE = (
+    "\n\nAfter the edit the tool checks for new errors and warnings: in the edited "
+    "component, or in the whole project for a rename or delete. It adds only problems "
+    "that were not there before the edit; nothing is added when there is nothing new. "
+    "A node that nothing uses shows its errors only once it cooks."
+)
+for _tool in TD_LIVE_TOOLS:
+    if _tool.name in ERROR_CHECK_TOOLS:
+        _tool.description = (_tool.description or "") + _ERROR_CHECK_SENTENCE
+
+_NOT_COVERED_NOTE = (
+    "Not covered by this check: an expression elsewhere that still uses the old name "
+    "shows as an error only once its node cooks. Search for the old name to be sure."
+)
+
+
+class _CheckFailed(Exception):
+    """The check could not read the errors; the text says why, in a few words."""
+
+
+def _error_check_on() -> bool:
+    return os.environ.get(ERROR_CHECK_ENV, "").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _parent_scope(path) -> str:
+    """The component an operator sits in; the project for one at the top."""
+    if not isinstance(path, str) or not path.startswith("/"):
+        return _PROJECT_SCOPE
+    head = path.rstrip("/").rsplit("/", 1)[0]
+    return head or _PROJECT_SCOPE
+
+
+def _error_check_plan(tool_name: str, args: dict):
+    """``(scope, renames_or_deletes)`` for an edit tool; None for any other tool."""
+    if tool_name == "create_td_node":
+        parent = args.get("parent_path")
+        ok = isinstance(parent, str) and parent.startswith("/") and parent != "/"
+        return (parent.rstrip("/") if ok else _PROJECT_SCOPE), False
+    if tool_name == "update_td_node_parameters":
+        properties = args.get("properties")
+        if isinstance(properties, dict) and "name" in properties:
+            return _PROJECT_SCOPE, True
+        return _parent_scope(args.get("node_path")), False
+    if tool_name == "delete_td_node":
+        return _PROJECT_SCOPE, True
+    if tool_name == "exec_node_method":
+        if args.get("method") == "destroy":
+            return _PROJECT_SCOPE, True
+        return _parent_scope(args.get("node_path")), False
+    if tool_name == "execute_python_script":
+        where = args.get("check_path")
+        return (where.rstrip("/") or _PROJECT_SCOPE) if where else _PROJECT_SCOPE, False
+    return None
+
+
+def _check_path_refusal(args: dict) -> Optional[str]:
+    if "check_path" not in args:
+        return None
+    where = args["check_path"]
+    if isinstance(where, str) and where.startswith("/"):
+        return None
+    return (
+        f"execute_python_script was not run: check_path={where!r} is not an operator "
+        "path. Give the component the script changes, like /project1/comp, or leave "
+        "check_path out to check the whole project. Nothing was sent to TouchDesigner."
+    )
+
+
+def _check_reason(exc: BaseException) -> str:
+    if isinstance(exc, _CheckFailed):
+        return str(exc)
+    if isinstance(exc, httpx.TimeoutException):
+        return f"TouchDesigner did not answer within {ERROR_CHECK_TIMEOUT:g} s"
+    if isinstance(exc, httpx.TransportError):
+        return "TouchDesigner did not answer"
+    return f"{type(exc).__name__} in the check"
+
+
+def _problem_key(entry: dict, severity: str):
+    message = " ".join(str(entry.get("message") or "").split())
+    return (severity, str(entry.get("nodePath") or ""), message)
+
+
+async def _scan_errors(scope: str):
+    """``({key: entry}, missing_paths)`` for every error and warning in scope.
+    Raises _CheckFailed (or a transport error) when it could not read them."""
+    async with TDClient(read_timeout=ERROR_CHECK_TIMEOUT) as client:
+        if scope == _PROJECT_SCOPE:
+            listing = await client.get("/api/nodes", params={"parentPath": "/"})
+            if listing.status_code != 200:
+                raise _CheckFailed(f"the webserver answered HTTP {listing.status_code}")
+            body = listing.json()
+            if not body.get("success"):
+                raise _CheckFailed("the webserver could not list the project")
+            paths = [n.get("path") for n in (body.get("data") or {}).get("nodes") or []
+                     if n.get("path") and n.get("name") not in _INTERFACE_COMPS]
+        else:
+            paths = [scope]
+        answers = await asyncio.gather(*(
+            client.get("/api/nodes/errors", params={"nodePath": where}) for where in paths
+        ))
+    found, missing = {}, []
+    for where, response in zip(paths, answers):
+        if response.status_code != 200:
+            raise _CheckFailed(f"the webserver answered HTTP {response.status_code}")
+        body = response.json()
+        if not body.get("success"):
+            if "not found" in str(body.get("error") or "").lower():
+                missing.append(where)
+                continue
+            raise _CheckFailed("the webserver could not read the errors")
+        data = body.get("data") or {}
+        for severity, entries in (("error", data.get("errors")), ("warning", data.get("warnings"))):
+            for entry in entries or []:
+                if isinstance(entry, dict):
+                    found[_problem_key(entry, severity)] = dict(entry, severity=severity)
+    return found, missing
+
+
+def _problem_line(entry: dict) -> str:
+    message = " | ".join(line.strip() for line in str(entry.get("message") or "").splitlines()
+                         if line.strip())
+    path = str(entry.get("nodePath") or "")
+    if path and message.startswith(path + ":"):      # TouchDesigner repeats the path
+        message = message[len(path) + 1:].strip()
+    if len(message) > _ERROR_CHECK_MESSAGE_CHARS:
+        message = message[:_ERROR_CHECK_MESSAGE_CHARS - 3] + "..."
+    return f"- {entry['severity']} in {entry.get('nodePath')}: {message}"
+
+
+async def _error_check_after(scope: str, renames: bool, before) -> str:
+    """The text to add after an edit that reached TouchDesigner: the new problems,
+    one line when the check could not run, or nothing."""
+    notes = [_NOT_COVERED_NOTE] if renames else []
+    if isinstance(before, BaseException):
+        return "\n".join([f"Error check not run: {_check_reason(before)} before the edit."] + notes)
+    try:
+        after, missing = await _scan_errors(scope)
+    except Exception as exc:  # noqa: BLE001 - never let the check break the edit's answer
+        return "\n".join([f"Error check not run: {_check_reason(exc)} after the edit."] + notes)
+    if scope != _PROJECT_SCOPE and scope in missing:
+        return "\n".join([f"Error check: {scope} does not exist after this edit, so nothing "
+                          "there was checked."] + notes)
+    new = [entry for key, entry in after.items() if key not in before]
+    if not new:
+        return "\n".join(notes)
+    new.sort(key=lambda e: (e["severity"] != "error", str(e.get("nodePath")), str(e.get("message"))))
+    where = ("the project (TouchDesigner's own /ui and /sys left out)"
+             if scope == _PROJECT_SCOPE else scope)
+    count = f"{len(new)} new problem{'s' if len(new) != 1 else ''}"
+    lines = [f"Error check: {count} in {where} since this edit:"]
+    lines += [_problem_line(entry) for entry in new[:ERROR_CHECK_SHOWN]]
+    if len(new) > ERROR_CHECK_SHOWN:
+        ask = scope if scope != _PROJECT_SCOPE else "/project1"
+        lines.append(f"... and {len(new) - ERROR_CHECK_SHOWN} more: "
+                     f'get_td_node_errors(node_path="{ask}") lists them all.')
+    return "\n".join(lines + notes)
 
 
 def _unknown_argument_text(tool_name: str, key: str, known: list) -> str:
@@ -2422,7 +2720,27 @@ async def call_live_tool(tool_name: str, arguments: dict):
     args, refusal, note = check_arguments(tool_name, arguments or {})
     if refusal:
         return _fail(refusal)
-    content = await handler(args)
+    if tool_name == "execute_python_script":
+        refusal = _check_path_refusal(args)
+        if refusal:
+            return _fail(refusal)
+    plan = _error_check_plan(tool_name, args) if _error_check_on() else None
+    before = None
+    if plan is not None:
+        try:
+            before, _missing = await _scan_errors(plan[0])
+        except Exception as exc:  # noqa: BLE001 - the edit goes ahead; the answer says why
+            before = exc
+    token = _LAST_STATUS.set(None)
+    try:
+        content = await handler(args)
+        reached = _LAST_STATUS.get() == 200
+    finally:
+        _LAST_STATUS.reset(token)
+    if plan is not None and reached:
+        report = await _error_check_after(plan[0], plan[1], before)
+        if report:
+            content = type(content)(list(content) + [TextContent(type="text", text=report)])
     if note:
         content = type(content)(list(content) + [TextContent(type="text", text=note)])
     return content

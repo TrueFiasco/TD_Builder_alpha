@@ -60,7 +60,7 @@ def getMutationStatus(**kwargs) -> Result:
     and the explicit/implicit snapshot metadata for post-timeout reconciliation.
     """
     log_message("getMutationStatus (get_mutation_status) called", LogLevel.DEBUG)
-    return api_service.get_mutation_status()
+    return api_service.get_mutation_status(script_id=kwargs.get("script_id"))
 
 
 # Route mapping for the OpenAPI router (dynamic registration; see api_controller).

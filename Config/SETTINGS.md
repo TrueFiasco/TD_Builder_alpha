@@ -62,7 +62,11 @@ root `.env`), like the other offline knobs above.
 - `TD_API_TOKEN_FILE` — path to a file holding that token instead of the env var (default:
   `~/.td_builder/api_token`; see `MCP/COMM_LAYER.md` for the full auth story).
 
-Set all three in the MCP client config's `"env"` block for `td-builder-live` (see `MCP/README.md`).
+- `TD_LIVE_ERROR_CHECK` (default: on) — after each live edit the client reads the errors of the
+  edited component before and after it and reports only the new ones (two extra read
+  requests). `0`, `off`, `false` or `no` switches it off.
+
+Set these in the MCP client config's `"env"` block for `td-builder-live` (see `MCP/README.md`).
 The **live server reads only the process environment** — it does not load the root `.env` (that
 file feeds the offline server's search stack).
 

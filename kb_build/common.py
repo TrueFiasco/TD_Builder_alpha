@@ -55,8 +55,9 @@ HAIKU = RES / "haiku_output"
 # untracked June-2026 copy that misses every later fix to the tracked files
 # (ticket 53). The build reads the TRACKED files of the checkout this code sits
 # in, and build_kb.preflight_expertise() refuses a file that is missing,
-# untracked or has uncommitted changes. Run the build from the main tree on
-# `main` (as for every other input) and this is the main tree's `main`.
+# untracked or has uncommitted changes. It also refuses unless that checkout IS
+# the main tree (MAIN) on branch `main` (ticket 66): from a worktree or another
+# branch the expertise would not match the census and corpus read from MAIN.
 REPO = Path(__file__).resolve().parents[1]
 EXPERTISE = REPO / "Agents" / "expertise"
 # Every expertise file the build reads, by the module that reads it. The 8
@@ -626,12 +627,25 @@ class Identity:
         gt = json.loads(operator_types_path().read_text(encoding="utf-8"))
         pages = {(fam, _norm(e.get("name"))): e.get("name")
                  for fam, es in (gt.get("operators") or {}).items() for e in es}
+        # The census lists an operator when operator_types.json (generated from
+        # it; build_kb.preflight checks they agree) names it, or names the
+        # create token of the registry record's python_class.
+        creatable = {e.get("td_create") for es in (gt.get("operators") or {}).values()
+                     for e in es if e.get("td_create")}
+        pyclass = {(o.get("family"), o.get("name")): o.get("python_class")
+                   for o in self.operators}
+
+        def in_census(fam: str, name: str) -> bool:
+            pc = pyclass.get((fam, name)) or ""
+            return ((fam, _norm(name)) in pages
+                    or (pc.endswith("_Class") and pc[:-6] in creatable))
         self.corrections: dict[str, int]
         self.retired: set[tuple[str, str]]
         self.corrections, self.retired = corrections.apply(
             self.operators, data, measured,
             param_description=helpdoc.param_description, summary=helpdoc.summary,
-            page_of=lambda fam, name: pages.get((fam, _norm(name))))
+            page_of=lambda fam, name: pages.get((fam, _norm(name))),
+            in_census=in_census)
         # Grounded write-rules + wrong-token prose fixes (same mutate-raw contract)
         self.param_rules_applied: int = enrich_param_rules(self.operators)
         # Live-harvested docked-DAT summaries (same mutate-raw contract)

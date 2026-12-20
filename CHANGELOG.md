@@ -304,6 +304,15 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **Three checks for the next KB build** (ticket 66; no KB was built for this change).
+  The build refuses to run unless it runs from the main tree itself, on branch `main`:
+  from a worktree, another branch or a detached HEAD it read the expertise text of that
+  checkout and the census and corpus of the main tree, and mixed the two. A menu
+  TouchDesigner fills from the machine (addresses, fonts, devices) now drops its default
+  with its value list, in the generator (new and changed parameters too), in every build
+  and in the guard over tracked data; the tracked 2025.33550 corrections lose six such
+  defaults. A `retired` correction for an operator the census still lists is refused,
+  and a rename onto a parameter that already exists keeps the old one's description.
 - **`get_td_node_errors` names the node for an error line that carries no path, whatever
   TouchDesigner thinks the node's truth value is** (ticket 62; MCP API 1.13.1). Pull
   request 128 made it a truth test. On 2025.33550 an empty CHOP, DAT and SOP all test

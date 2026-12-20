@@ -17,9 +17,9 @@ edits approved on the earlier build are checked against the new measurement.
 Only what was approved goes in, and no prose from Derivative: parameter
 descriptions and operator summaries are read from the installed TouchDesigner at
 build time. Names, types, defaults, menu words and limits are kept, except the
-words of a menu TouchDesigner fills from the measuring machine (its network
-addresses, fonts or devices): kb_build/machine_menus.py drops those and marks the
-parameter, so nothing about that machine reaches the tracked file.
+words and the default of a menu TouchDesigner fills from the measuring machine
+(its network addresses, fonts or devices): kb_build/machine_menus.py drops those
+and marks the parameter, so nothing about that machine reaches the tracked file.
 
 The approved edits, by number:
   1  remove parameter names TouchDesigner does not have     -> remove_unreal
@@ -139,14 +139,25 @@ def live_mark(td_build: str) -> str:
     return "live_" + str(td_build).rsplit(".", 1)[-1]
 
 
+def _machine_menu(code: str, spec: dict) -> bool:
+    """Is the measured parameter ``spec`` a menu TouchDesigner fills from the machine?"""
+    return machine_menus.is_machine_menu({"code": code, "menuNames": spec.get("menuNames"),
+                                          "menuLabels": spec.get("menuLabels")})
+
+
 def _record(code: str, spec: dict, live: str) -> dict:
-    """A parameter record from its measured values (no limits: edit 13 carries them)."""
+    """A parameter record from its measured values (no limits: edit 13 carries
+    them; no menu words: edit 18 does). A menu filled from the machine is marked
+    and keeps no default (machine_menus)."""
     page = spec.get("page")
-    return _no_prose({"code": code, "display_name": spec.get("label") or code,
-                      "type": STYLE_TYPE[spec.get("style")], "default": spec.get("default"),
-                      "page": page, "readOnly": spec.get("readOnly"),
-                      "section": f"Parameters - {page} Page" if page else None,
-                      "source": live})
+    rec = {"code": code, "display_name": spec.get("label") or code,
+           "type": STYLE_TYPE[spec.get("style")], "default": spec.get("default"),
+           "page": page, "readOnly": spec.get("readOnly"),
+           "section": f"Parameters - {page} Page" if page else None,
+           "source": live}
+    if _machine_menu(code, spec):
+        rec[machine_menus.MARK] = True
+    return _no_prose(rec)
 
 
 def _measured(rec: dict, spec: dict | None, live: str = "live_33070") -> dict:
@@ -288,7 +299,11 @@ def build_delta(meas: dict, prev: dict[str, dict], after: dict[str, set], live: 
             a, b, upd = p0[c], p1[c], {}
             if c == "pageindex":
                 continue
+            # A machine-filled menu's default is the machine's, not TouchDesigner's.
+            machine = _machine_menu(c, a) or _machine_menu(c, b)
             for field, key in _UPDATE_FIELDS:
+                if machine and key == "default":
+                    continue
                 if a.get(field) != b.get(field) and b.get(field) is not None:
                     if machine_menus.machine_shape(b.get(field)):
                         notes.append(f"{name}.{c}: the new {field} looks like a machine "
@@ -299,7 +314,8 @@ def build_delta(meas: dict, prev: dict[str, dict], after: dict[str, set], live: 
                 upd["section"] = f"Parameters - {upd['page']} Page"
             if a.get("style") != b.get("style"):
                 upd["type"] = STYLE_TYPE[b.get("style")]
-                upd.setdefault("default", b.get("default"))
+                if not machine:
+                    upd.setdefault("default", b.get("default"))
             if upd:
                 rec.setdefault("update", {})[c] = upd
         if rec:

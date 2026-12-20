@@ -12,8 +12,11 @@ A menu depends on the machine when either test holds:
 - its parameter name is one TouchDesigner fills from the machine (``NAMES``);
 - any of its values looks like a machine value (``machine_shape``).
 
-Such a parameter keeps its code, type, default, page and limits. It loses
-``menuNames`` and ``menuLabels`` and carries ``machine_menu: true``.
+Such a parameter keeps its code, type, page and limits. It loses
+``menuNames``, ``menuLabels`` and ``default`` (ticket 66: the default is one of
+the machine's values too: its first address, a font, a device) and carries
+``machine_menu: true``. A menu whose default alone looks like a machine value
+loses the default too.
 
 Only a record that lists values is judged: the KB has ``port`` as a number on
 network operators, ``camera`` and ``device`` as operator references on others,
@@ -99,15 +102,25 @@ def is_machine_menu(param: dict) -> bool:
     return param.get("code") in NAMES or any(machine_shape(v) for v in values)
 
 
+def _is_menu(param: dict) -> bool:
+    return bool(_values(param)) or bool(param.get(MARK))
+
+
 def strip(param: dict) -> bool:
-    """Drop the values of a machine-filled menu and mark it, in place.
-    True when ``param`` changed."""
-    if not is_machine_menu(param):
-        return False
-    for k in VALUE_KEYS:
-        param.pop(k, None)
-    param[MARK] = True
-    return True
+    """Drop the values and the default of a machine-filled menu and mark it, in
+    place; on any other menu drop a default that looks like a machine value.
+    A record marked earlier that still keeps a default loses it. True when
+    ``param`` changed."""
+    if is_machine_menu(param) or param.get(MARK):
+        changed = not param.get(MARK) or any(k in param for k in VALUE_KEYS + ("default",))
+        for k in VALUE_KEYS + ("default",):
+            param.pop(k, None)
+        param[MARK] = True
+        return changed
+    if _is_menu(param) and machine_shape(param.get("default")):
+        param.pop("default")
+        return True
+    return False
 
 
 def strip_all(params: Iterable[dict]) -> int:
@@ -116,10 +129,18 @@ def strip_all(params: Iterable[dict]) -> int:
 
 
 def why(param: dict) -> Optional[str]:
-    """Why ``param`` must not list its values (no values quoted), or None."""
-    if not is_machine_menu(param):
-        return None
-    shapes = sorted({s for s in map(machine_shape, _values(param)) if s})
-    if shapes:
-        return f"values look like {', '.join(shapes)}"
-    return "TouchDesigner fills this menu from the machine"
+    """Why ``param`` must not be kept as it is (no value quoted), or None: it
+    lists a machine-filled menu's values, keeps such a menu's default, or is a
+    menu whose default looks like a machine value."""
+    if is_machine_menu(param):
+        shapes = sorted({s for s in map(machine_shape, _values(param)) if s})
+        if shapes:
+            return f"values look like {', '.join(shapes)}"
+        return "TouchDesigner fills this menu from the machine"
+    if param.get(MARK) and "default" in param:
+        return "keeps a default"
+    if _is_menu(param):
+        shape = machine_shape(param.get("default"))
+        if shape:
+            return f"default looks like {shape}"
+    return None

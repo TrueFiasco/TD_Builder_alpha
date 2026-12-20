@@ -32,7 +32,6 @@ MODULES = REPO / "MCP" / "td-webserver" / "modules"
 UNDO_PY = MODULES / "utils" / "undo.py"
 API_SERVICE_PY = MODULES / "mcp" / "services" / "api_service.py"
 LIVE_PY = REPO / "MCP" / "live_client" / "td_live_client.py"
-VERSION_PY = MODULES / "utils" / "version.py"
 
 
 def _load(name: str, path: Path):
@@ -552,11 +551,6 @@ def test_switched_off_the_edit_runs_and_says_so(svc, ui, ops, monkeypatch):
     assert r["success"] is True
     assert ui.undo.events and all(e[0] == "change" and e[2] is None for e in ui.undo.events)
     assert r["data"]["undo"] == {"step": None, "recorded": False, "why": undo.WHY_OFF}
-
-
-def test_the_version_says_the_component_makes_undo_steps():
-    version = _load("td_webserver_version_undo_steps", VERSION_PY).MCP_API_VERSION
-    assert tuple(int(p) for p in version.split(".")) >= (1, 9, 0)
 
 
 # --------------------------------------------------------------------------

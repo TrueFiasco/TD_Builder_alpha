@@ -46,12 +46,8 @@ def no_override(monkeypatch):
 
 def test_the_documented_name_and_default():
     assert limit.MAX_REQUEST_ENV == "TD_BUILDER_LIVE_MAX_REQUEST_BYTES"
+    # 8 MiB: over 1000 times the largest of 22,675 recorded live tool calls (7,663 bytes).
     assert limit.max_request_bytes() == 8 * 1024 * 1024
-
-
-def test_the_limit_is_far_above_the_largest_request_the_tools_send():
-    # 7,663 bytes: the largest of 22,675 recorded live tool calls (2026-12-19).
-    assert limit.max_request_bytes() >= 1000 * 7663
 
 
 @pytest.mark.parametrize("raw,expected", [

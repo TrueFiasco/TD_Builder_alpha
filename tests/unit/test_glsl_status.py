@@ -21,7 +21,6 @@ import importlib.util
 import os
 import sys
 import types
-from unittest import mock
 
 import pytest
 
@@ -913,18 +912,10 @@ class _Attr:
         self.name = name
 
 
-class _StrPar:
-    def __init__(self, val):
-        self.val = val
-
-    def eval(self):
-        return self.val
-
-
 def _glsl_pop(parent, outputattrs, point=("P", "N", "Tex"), attrclass="point", prim=(), vert=()):
     pop = FakeOp("/project1/glsl1", "glslPOP", parent=parent)
-    pop.par.outputattrs = _StrPar(outputattrs)
-    pop.par.attrclass = _StrPar(attrclass)
+    pop.par.outputattrs = FakePar(outputattrs)
+    pop.par.attrclass = FakePar(attrclass)
     pop.pointAttributes = [_Attr(n) for n in point]
     pop.primAttributes = [_Attr(n) for n in prim]
     pop.vertAttributes = [_Attr(n) for n in vert]

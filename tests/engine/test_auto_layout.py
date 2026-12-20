@@ -75,8 +75,8 @@ def _positioned(design):
     return d
 
 
-# Ticket 18's three designs (.scratch/tdmcp-comparison/ticket-18-build/), the noise TOP's
-# one parameter left out so no KB is needed.
+# Three small designs: a GLSL chain with no positions, the same 150 apart, and one with
+# an operator between the GLSL TOPs; the noise TOP's parameter is left out so no KB is needed.
 DESIGN_A = {"operators": [{"name": "noise1", "type": "noise", "family": "TOP"},
                           _glsl("glsl1"), _glsl("glsl2"), _null("null1")],
             "connections": _chain("noise1", "glsl1", "glsl2", "null1")}

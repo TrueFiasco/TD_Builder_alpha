@@ -17,7 +17,6 @@ import importlib.util
 import os
 import sys
 import types
-from unittest import mock
 
 import pytest
 
@@ -313,21 +312,6 @@ def test_top_prime_is_direct_no_two_phase(monkeypatch):
     assert not r["data"].get("two_phase")     # TOP returns full result in phase 1
 
 
-def test_capture_pop_info_shape(monkeypatch):
-    registry = {}
-    parent = FakeParent(registry)
-    pop = FakePop("/project1/pts", parent, num_points=42)
-    parent.add(pop)
-    mod = _load_capture(monkeypatch, registry)
-    svc = mod.CaptureService()
-
-    r = svc._capture_pop_info(pop)
-    assert r["success"] is True
-    assert r["data"]["family"] == "POP"
-    assert r["data"]["num_points"] == 42
-    assert r["data"]["bounds"]["size"] == [2, 2, 2]
-
-
 def test_pop_num_points_method_is_called_not_serialized(monkeypatch):
     # Regression (P2, live 2026-07-14): POP numPoints is a method, so the old
     # `pop_op.numPoints if hasattr(...)` passed the hasattr guard, grabbed the
@@ -345,11 +329,13 @@ def test_pop_num_points_method_is_called_not_serialized(monkeypatch):
     r = svc._capture_pop_info(pop)
     assert r["success"] is True
     d = r["data"]
+    assert d["family"] == "POP"
     assert isinstance(d["num_points"], int)
     assert d["num_points"] == 10000
     assert d["bounds"] is not None
     assert d["bounds"]["min"] == [-1, -1, -1]
     assert d["bounds"]["max"] == [1, 1, 1]
+    assert d["bounds"]["size"] == [2, 2, 2]
 
     # No bounds available -> field is None, sidecar still succeeds with the count.
     pop_bare = FakePop("/project1/pts_bare", parent, num_points=7, bbox=False)

@@ -1,10 +1,9 @@
 """Offline unit tests: the number in a wire decides which input it goes to.
 
-The builder used to ignore it. `{"from": "a", "to": "c", "to_input": 1}` and
-`{"from": "b", "to": "c", "to_input": 0}` into a Composite TOP were written as 0=a, 1=b
-(swapped, SUCCESS, no warning) while td_validate read the numbers; a lone wire to input 1
-landed on input 0; wires spelled `{source, target}` (which td_validate accepts) were not
-written at all while the answer still counted them.
+`{"from": "a", "to": "c", "to_input": 1}` and `{"from": "b", "to": "c", "to_input": 0}`
+into a Composite TOP are written as 0=b, 1=a, as td_validate reads them; a lone wire to
+input 1 lands on input 1; wires spelled `{source, target}` (which td_validate accepts) are
+written like the others.
 
 TouchDesigner stores the number itself: a `.n` file's `inputs` block holds rows
 `<input number>\\t<source>` and gaps are real (saved files hold only `1\\t<source>`). Wires

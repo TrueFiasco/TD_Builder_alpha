@@ -8,34 +8,19 @@ HTTP client, so the answer text is what an agent reads.
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import os
 import sys
 import types
-from unittest import mock
 
 import httpx
 import pytest
+from live_fakes import load_webserver_module as _load
 from mcp import types as mcp_types
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _MODULES_DIR = os.path.join(_REPO_ROOT, "MCP", "td-webserver", "modules")
 _SERVICES = os.path.join(_MODULES_DIR, "mcp", "services")
 _NODE_LAYOUT = os.path.join(_REPO_ROOT, "MCP", "engine", "core", "node_layout.py")
-
-
-def _load(path, name, monkeypatch=None, td_stub=None):
-    if _MODULES_DIR not in sys.path:
-        sys.path.append(_MODULES_DIR)
-    if td_stub is not None:
-        monkeypatch.setitem(sys.modules, "td", td_stub)
-    else:
-        sys.modules.setdefault("td", mock.MagicMock(name="td"))
-    sys.modules.setdefault("tdu", mock.MagicMock(name="tdu"))
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def node_layout():
@@ -72,10 +57,6 @@ class _Conn:
         for other in list(self.connections):
             other.connections.remove(self)
         self.connections = []
-
-
-def _wire(src, out_index, dst, in_index):
-    dst.inputConnectors[in_index].connect(src.outputConnectors[out_index])
 
 
 class _Op:
@@ -419,7 +400,6 @@ def test_disconnecting_an_empty_input_changes_nothing_and_makes_no_step(wiring):
     (("/project1/level1", 3, "/project1/noise1"), ["input 3", "1 input", "0"]),
     (("/project1/level1", 0, "/project1/split1", 2), ["output 2", "2 outputs", "0 to 1"]),
     (("/project1/noise1", 0, "/project1/level1"), ["no inputs"]),
-    (("/project1/level1", 0, "/project1/lfo1"), ["CHOP", "TOP", "Cannot"]),
     (("/project1/level1", 0, "/project1/level1"), ["itself"]),
     (("/project1/level1", 0, None), ["source_path"]),
 ])
@@ -440,8 +420,8 @@ def test_a_family_mismatch_is_refused_before_touchdesigner_is_asked(wiring, monk
     target = wiring.ops["level1"].inputConnectors[0]
     monkeypatch.setattr(target, "connect", lambda other: asked.append(other))
     r = wiring.svc.wire_node("/project1/level1", 0, "/project1/lfo1")
-    assert r["success"] is False and asked == []
-    assert "CHOP" in r["error"] and "TOP" in r["error"]
+    assert r["success"] is False and asked == [] and wiring.undo.undoStack == []
+    assert "CHOP" in r["error"] and "TOP" in r["error"] and "Cannot" in r["error"]
     assert r["sourceFamily"] == "CHOP" and r["targetFamily"] == "TOP"
 
 

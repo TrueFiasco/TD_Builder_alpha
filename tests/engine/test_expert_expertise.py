@@ -1,15 +1,9 @@
-"""Round-4 #3 (first slice) — wire the dormant expertise YAMLs into the experts.
+"""Each expert's config.yaml declares `expertise_inputs:` (curated YAML knowledge);
+load_expert_prompt appends those YAMLs (size-capped) to the phase .md, so the curated
+knowledge reaches the expert. Tested via the loaded server module.
 
-Each expert's config.yaml declares `expertise_inputs:` (curated YAML knowledge), but no code
-ever read them — get_expert_prompt returned only the phase .md. load_expert_prompt now also
-loads those declared YAMLs and appends them (size-capped) so the curated knowledge actually
-reaches the expert. Tested via the loaded server module.
-
-Candidate-8 fix (2026-07): three experts (network_builder, td_glsl_expert,
-td_python_expert) declared their YAMLs under a different `expertise:` schema the loader
-never read — silently starved (loader returned ""). Their configs were migrated to
-`expertise_inputs`; the roster-wide test below is the schema-drift guard that keeps any
-expert from starving silently again.
+The roster-wide test below is the schema guard: an expert whose config lists its YAMLs
+under another key gets none, and fails there.
 """
 import pytest
 
@@ -44,14 +38,14 @@ def test_every_roster_expert_gets_expertise_injected(server):
         assert "## Curated expertise" in server.load_expert_prompt(name, "build"), name
 
 
+# A file that arrives whole is checked by test_every_listed_expertise_file_reaches_the_expert_whole;
+# a cut one (KNOWN_CUT) still has to send its first keys.
 @pytest.mark.parametrize("expert,first_yaml,content_key", [
-    ("network_builder", "td_network_building.yaml", "build_rules"),
     ("td_glsl_expert", "td_glsl.yaml", "builtin_uniforms"),
-    ("td_python_expert", "td_python.yaml", "referencing"),
 ])
-def test_formerly_starved_expert_gets_yaml_content(server, expert, first_yaml, content_key):
-    """The three migrated experts: their domain YAML's name AND an actual body key must
-    reach the prompt (proves content injection, not just the section header)."""
+def test_a_cut_expertise_file_still_sends_its_first_keys(server, expert, first_yaml, content_key):
+    """The YAML's name AND an actual body key reach the prompt (content, not just the
+    section header)."""
     p = server.load_expert_prompt(expert, "build")
     assert isinstance(p, str) and not p.startswith("ERROR"), p[:200]
     assert first_yaml in p, f"{expert}: {first_yaml} not injected"
@@ -59,10 +53,8 @@ def test_formerly_starved_expert_gets_yaml_content(server, expert, first_yaml, c
 
 
 # ---------------------------------------------------------------------------
-# Does the listed knowledge ARRIVE? The tests above only look for each expert's
-# first file, so they stayed green while the size limits in
-# _load_expert_expertise dropped td_problems.yaml from all four experts that
-# list it, and cut a 230 KB operator catalogue (since quarantined) to its first 7 %.
+# Does the listed knowledge ARRIVE, whole? (The size limits in _load_expert_expertise
+# can drop or cut a file.)
 # ---------------------------------------------------------------------------
 
 # (expert, file) pairs whose file is longer than the per-file limit, so its end

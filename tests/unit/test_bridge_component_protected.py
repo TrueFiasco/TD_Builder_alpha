@@ -137,7 +137,7 @@ def test_other_nodes_are_not_affected(world):
     svc, ops = world
     assert svc.update_node("/project1/noise1", {"seed": 2})["success"] is True
     # A name that only starts like the component's is not inside it.
-    assert svc.delete_node("/project1/mcp_webserver_base2")["success"] in (True, False)
+    assert "protected" not in svc.delete_node("/project1/mcp_webserver_base2")
     assert ops["/project1/mcp_webserver_base2"].destroyed
 
 

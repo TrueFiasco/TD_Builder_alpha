@@ -17,14 +17,12 @@ client.
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import os
-import sys
 import types
 from unittest import mock
 
-import httpx
 import pytest
+from live_fakes import GetClient, load_webserver_module
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _MODULES_DIR = os.path.join(_REPO_ROOT, "MCP", "td-webserver", "modules")
@@ -32,19 +30,8 @@ _CAPTURE_PY = os.path.join(_MODULES_DIR, "mcp", "services", "capture_service.py"
 _LIVE_PY = os.path.join(_REPO_ROOT, "MCP", "live_client", "td_live_client.py")
 
 
-def _load(name, path):
-    if _MODULES_DIR not in sys.path:
-        sys.path.append(_MODULES_DIR)
-    sys.modules.setdefault("td", mock.MagicMock(name="td"))
-    sys.modules.setdefault("tdu", mock.MagicMock(name="tdu"))
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-cap = _load("td_capture_service_cook_perf", _CAPTURE_PY)
-live = _load("td_live_client_cook_perf", _LIVE_PY)
+cap = load_webserver_module(_CAPTURE_PY, "td_capture_service_cook_perf")
+live = load_webserver_module(_LIVE_PY, "td_live_client_cook_perf")
 
 NOW = 1000
 
@@ -237,23 +224,8 @@ def test_limit_is_held_to_the_cap(perf):
 
 # ---- the client -----------------------------------------------------------------
 
-class _Client:
-    def __init__(self, payload):
-        self.payload, self.calls = payload, []
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *a):
-        return None
-
-    async def get(self, endpoint, params=None):
-        self.calls.append((endpoint, params))
-        return httpx.Response(200, json=self.payload)
-
-
 def _text(monkeypatch, payload, **args):
-    client = _Client(payload)
+    client = GetClient(payload)
     monkeypatch.setattr(live, "TDClient", lambda **kw: client)
     out = asyncio.run(live.call_live_tool("get_cook_performance", args or {"path": "/project1"}))
     return "\n".join(c.text for c in out), client

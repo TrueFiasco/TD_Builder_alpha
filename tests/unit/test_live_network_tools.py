@@ -499,10 +499,12 @@ def test_tool_answer_names_the_wire_and_the_inputs_read_back(live):
                                                  "source_path": "/project1/split1",
                                                  "output_index": 1}, _wire_answer())
     assert not is_error
-    assert sent[0][0] == "/api/nodes/wire"
-    assert sent[0][1]["json"] == {"nodePath": "/project1/level1", "inputIndex": 0,
-                                  "sourcePath": "/project1/split1", "outputIndex": 1,
-                                  "action": "connect"}
+    # The error check after an edit reads the component first; the wire is the one POST.
+    wires = [kw for endpoint, kw in sent if endpoint == "/api/nodes/wire"]
+    assert len(wires) == 1
+    assert wires[0]["json"] == {"nodePath": "/project1/level1", "inputIndex": 0,
+                                "sourcePath": "/project1/split1", "outputIndex": 1,
+                                "action": "connect"}
     assert "Connected /project1/split1 (output 1) → /project1/level1 (input 0)" in text
     assert "0←split1(out 1)" in text
     assert "Not undoable" not in text

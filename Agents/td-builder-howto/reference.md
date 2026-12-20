@@ -106,3 +106,21 @@ values follow a change made just before, unlike a POP to CHOP.
 switches it on. On, the open network editor moves to each node an edit creates
 or changes (after a script, to the node it created last); nothing is selected.
 `get_td_info` says whether it is on. Do not switch it yourself.
+
+## The error check after each live edit
+
+After `create_td_node`, `update_td_node_parameters`, `delete_td_node`, `wire_td_node`, `exec_node_method` and `execute_python_script`, the answer lists the errors and warnings that were not there before the edit: in the edited component, or in the whole project (without TouchDesigner's own `/ui` and `/sys`) after a rename or delete. Nothing is added when there is nothing new; one line says so when the check could not run. Give a script `check_path="/project1/your_piece"` when you know where it works; without it the whole project is read. The check cannot see two things: a node that nothing uses shows its errors only once it cooks, and an expression that still names a renamed or deleted operator shows only once its node cooks. That is what the check below is for.
+
+What it reads: the edited component (`get_td_node_errors` on it, everything inside, warnings
+included) just before the edit and again after it, as two separate requests, because results
+land a frame later. After a rename (`update_td_node_parameters` with `name`), a delete or a
+`destroy`, it reads every top-level operator except `/ui` and `/sys`, and adds one line on
+what it cannot see. A failed script is checked too: what it did before the error may have
+broken something. Cost, measured on 2025.33550: about 30 ms more for a component edit, about
+90 ms when the whole project is read. `TD_LIVE_ERROR_CHECK=0` in the live server's
+environment switches it off.
+
+**A script that outlived the wait** (MCP API 1.14.0): TouchDesigner still finishes it, and the
+webserver keeps the result and printed output of the last 8 scripts. Do not run it again: the
+timeout message names its id, and `get_mutation_status(script_id="<id>")` (or `"last"`) returns
+the kept result. A component older than 1.14.0 keeps none, and the tool says so.

@@ -102,9 +102,7 @@ Save at milestones and before anything heavy (large bakes, big point ops, `.tox`
 
 After a client timeout, call `get_mutation_status` once (it queues behind TD's busy main
 thread, so it answers when TD is free); if TD still does not answer, tell the user rather
-than retrying in a loop. A script whose call timed out or was cut off still finishes, and its
-result is kept: do not run it again, call `get_mutation_status(script_id="last")` (or the id
-the timeout message names) to get its result and printed output. Rolling back to a snapshot restores last-saved state and loses **every** API
+than retrying in a loop. Rolling back to a snapshot restores last-saved state and loses **every** API
 mutation since that save — surface that (`source_mtime` + the seq delta) before recommending it.
 
 ### 4. Place every node you create — never leave ops at (0,0)
@@ -252,7 +250,7 @@ When a job fits more than one row:
 - **It depends on nodes already in the project:** build it live.
 - **The project is running a show:** build and test offline or in a copy. Do not touch the live project unless the user says so.
 
-**The live edit tools check for new errors themselves.** After `create_td_node`, `update_td_node_parameters`, `delete_td_node`, `wire_td_node`, `exec_node_method` and `execute_python_script`, the answer lists the errors and warnings that were not there before the edit: in the edited component, or in the whole project (without TouchDesigner's own `/ui` and `/sys`) after a rename or delete. Nothing is added when there is nothing new; one line says so when the check could not run. Give a script `check_path="/project1/your_piece"` when you know where it works; without it the whole project is read. The check cannot see two things: a node that nothing uses shows its errors only once it cooks, and an expression that still names a renamed or deleted operator shows only once its node cooks. That is what the check below is for.
+**Edit tools check for new errors themselves**: the answer adds only problems new since the edit, or nothing. Give a script `check_path="/project1/piece"`. Unused nodes and stale old names stay unseen ([details](reference.md#the-error-check-after-each-live-edit)), hence the check below.
 
 **Check for errors before you say a piece is done**, however it was built: once per finished piece, when it is in TouchDesigner, not after every small edit. How widely depends on what you changed:
 
@@ -409,7 +407,7 @@ You cannot read keyboard input via the MCP. Keys 1/2/3 are for the user after ha
 | A Script operator cooks every frame | It reads a TOP that cooks every frame, so it does too. |
 | A GLSL TOP needs a 4th input | GLSL TOP has 3 inputs. GLSL Multi TOP starts with one connector that takes many. |
 | Constant TOP colour reads lower than set when alpha is below 1 | Its `premultrgbbyalpha` toggle is on by default, so colour is multiplied by alpha (1, 0.5, 0.25 at alpha 0.5 reads 0.5, 0.25, 0.125). |
-| A live tool says TD "accepted the connection but did not answer" | The message names the reason Windows sees: busy, frozen, a dialog a script opened, minimized, cooking switched off, or closed. Call `get_td_info` once (it says why within a few seconds), then tell the user; do not retry in a loop. After a script, do not run it again: `get_mutation_status(script_id="last")` returns its result once TD is free. |
+| A live tool says TD "accepted the connection but did not answer" | The message names the reason Windows sees: busy, frozen, a dialog a script opened, minimized, cooking switched off, or closed. Call `get_td_info` once (it says why within a few seconds), then tell the user; do not retry in a loop. After a script, do not run it again: `get_mutation_status(script_id="last")` gives its result. |
 | `create_td_node`: name already exists | Use that node or pick another name |
 | Re-imported `.tox` has all-broken references | Export wrote absolute paths — should have built with relative refs from the start (see rule 5) |
 | Project breaks when moved/zipped/opened elsewhere | Asset referenced by absolute path — copy assets into project folder, reference relatively |

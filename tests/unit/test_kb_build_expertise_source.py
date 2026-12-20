@@ -222,6 +222,23 @@ def test_recipe_rows_come_from_the_tracked_file(monkeypatch):
     audio = rows["pattern:audio_reactive_visuals"]
     assert "analyze.function=['highestpeakvalue', 'rmspower']" in audio
     assert "'Peak'" not in audio
-    # The tracked file adds a Noise TOP format entry. (Its values arrive empty:
-    # this pattern writes `value:` and the ingest reads `typical_values`.)
-    assert "noiseTOP.format=" in rows["pattern:glsl_particle_swarm"]
+    # The tracked file adds a Noise TOP format entry, with its value (ticket 58).
+    assert "noiseTOP.format=rgba32float" in rows["pattern:glsl_particle_swarm"]
+
+
+def test_no_recipe_key_parameter_comes_out_empty():
+    """Ticket 58: recipes write a key parameter's setting as ``typical_values``,
+    ``value`` or ``typical_range``; the ingest read only the first, so the
+    glsl_particle_swarm settings reached the KB as ``op.param=`` with nothing after.
+    Every key parameter shown in a pattern row must carry its setting."""
+    pytest.importorskip("yaml")
+    import ingest_recipes
+    for row in ingest_recipes._patterns_from_yaml():
+        text = row["text"]
+        if ". Key params: " not in text:
+            continue
+        shown = text.split(". Key params: ", 1)[1].split(". (validated=", 1)[0]
+        for entry in shown.split("; "):
+            name, _, value = entry.partition("=")
+            assert value.strip(), f"{row['id']}: {name} has no setting"
+

@@ -449,6 +449,28 @@ def test_touchdesigner_refusing_reads_the_input_back(wiring, monkeypatch):
     assert "undo" in r["error"].lower()
 
 
+def test_the_edit_record_and_the_undo_step_use_the_tools_name(wiring):
+    """Ticket 58: one edit, one name. The undo step was ``wire_td_node`` and the
+    edit record (get_mutation_status's ``last_mutation.tool``) ``wire_node``."""
+    r = wiring.svc.wire_node("/project1/level1", 0, "/project1/noise1")
+    assert r["data"]["undo"]["step"].startswith("TD Builder: wire_td_node ")
+    assert wiring.svc._last_mutation["tool"] == "wire_td_node"
+    wiring.svc.wire_node("/project1/level1", 0, action="disconnect")
+    assert wiring.svc._last_mutation["tool"] == "wire_td_node"
+
+
+def test_a_wire_not_made_without_an_error_carries_the_inputs_and_undo(wiring, monkeypatch):
+    """The branch the code review named (finding 7): TouchDesigner neither makes
+    the wire nor raises. The details are what the client needs to say that an
+    empty undo step may now be on the stack."""
+    def quietly(other):
+        wiring.undo._changed = True          # TouchDesigner recorded something
+    monkeypatch.setattr(wiring.ops["level1"].inputConnectors[0], "connect", quietly)
+    r = wiring.svc.wire_node("/project1/level1", 0, "/project1/noise1")
+    assert r["success"] is False and "raised no error" in r["error"]
+    assert r["inputs"] == [] and r["undo"]["recorded"] is True
+
+
 def test_an_unknown_action_is_refused(wiring):
     r = wiring.svc.wire_node("/project1/level1", 0, "/project1/noise1", action="swap")
     assert r["success"] is False and "connect" in r["error"] and "disconnect" in r["error"]
@@ -502,6 +524,66 @@ def test_tool_refusal_is_an_error(live):
                                               "source_path": "/project1/lfo1"},
                              {"success": False, "error": "TouchDesigner cannot connect a CHOP output into a TOP input."})
     assert is_error and "CHOP" in text
+
+
+def test_a_wire_not_made_says_the_undo_step_may_be_empty(live):
+    """Ticket 58: TouchDesigner made no wire and raised no error, but recorded an
+    undo step. The agent is told the input read back and that Ctrl+Z on that step
+    changes nothing, so it does not tell the artist to undo it."""
+    is_error, text, _ = live("wire_td_node", {"node_path": "/project1/base1",
+                                              "source_path": "/project1/lfo1"},
+                             {"success": False, "error": (
+                                 "TouchDesigner did not make the wire from output 0 of "
+                                 "/project1/lfo1 (CHOP) into input 0 of /project1/base1 "
+                                 "(COMP); it raised no error. The families may not connect."),
+                              "inputs": [{"from": "/project1/noise1", "input": 0}],
+                              "undo": {"step": "TD Builder: wire_td_node /project1/lfo1[0] -> "
+                                               "/project1/base1[0]", "recorded": True}})
+    assert is_error
+    assert "Inputs of /project1/base1 read back: 0←noise1" in text
+    assert "empty undo step" in text
+    assert "TD Builder: wire_td_node /project1/lfo1[0] -> /project1/base1[0]" in text
+    assert "changes nothing" in text
+
+
+def test_a_refusal_that_already_names_the_undo_step_is_not_repeated(live):
+    """TouchDesigner raised: the bridge's text already says the step was recorded
+    and what the input holds; the client adds nothing twice."""
+    err = ("TouchDesigner refused to connect output 0 of /project1/lfo1 (CHOP) into "
+           "input 0 of /project1/base1 (TOP): bad. Nothing was wired: input 0 holds "
+           "nothing. TouchDesigner still recorded an undo step (TD Builder: wire_td_node "
+           "x); Ctrl+Z on it changes nothing here.")
+    is_error, text, _ = live("wire_td_node", {"node_path": "/project1/base1",
+                                              "source_path": "/project1/lfo1"},
+                             {"success": False, "error": err, "inputs": [],
+                              "sourceFamily": "CHOP", "targetFamily": "TOP",
+                              "undo": {"step": "TD Builder: wire_td_node x", "recorded": True}})
+    assert is_error and text.count("undo step") == 1
+    assert "read back" not in text
+
+
+def test_a_refused_wire_from_an_older_component_reads_as_before(live):
+    """A component before this change sends no details: the text is the bridge's."""
+    is_error, text, _ = live("wire_td_node", {"node_path": "/project1/level1",
+                                              "source_path": "/project1/lfo1"},
+                             {"success": False, "error": "Cannot wire. Nothing was wired."})
+    assert is_error and text == "Not wired: Cannot wire. Nothing was wired."
+
+
+def test_wire_notes_come_in_the_order_of_the_other_edit_tools(live):
+    """Ticket 58: restore point first, then undo, then where the editor moved (as
+    _edit_notes gives them for create, update, delete)."""
+    is_error, text, _ = live("wire_td_node", {"node_path": "/project1/level1",
+                                              "source_path": "/project1/split1",
+                                              "output_index": 1},
+                             _wire_answer(restorePoint={"status": "skipped"},
+                                          undo={"step": None, "recorded": False, "why": "off"},
+                                          follow={"moved": True, "pane": "pane1",
+                                                  "node": "/project1/level1"}))
+    assert not is_error
+    restore, undo, follow = (text.index("Restore point unavailable"),
+                             text.index("Not an undo step"), text.index("Follow agent"))
+    assert restore < undo < follow
 
 
 def test_an_older_component_says_it_has_no_wiring_route(live, monkeypatch):

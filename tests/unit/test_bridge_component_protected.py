@@ -195,3 +195,33 @@ def test_the_controller_passes_refusal_details_to_the_client():
     assert {"existing", "protected"} <= set(ast.literal_eval(keys))
     src = open(path, encoding="utf-8").read()
     assert "for k in _ERROR_DETAIL_KEYS if k in result" in src
+
+
+def test_every_detail_of_a_failed_result_reaches_the_client():
+    """Ticket 58: every key a webserver module puts beside the error text of a
+    failed result (``error_result(text, {...})``) must pass the controller, or
+    the client never sees it. The wire refusals' families, inputs and undo report
+    and update_node's ``failed`` list were dropped."""
+    import ast
+    ctl = os.path.join(_MODULES_DIR, "mcp", "controllers", "api_controller.py")
+    tree = ast.parse(open(ctl, encoding="utf-8").read())
+    keys = next(n.value for n in tree.body if isinstance(n, ast.Assign)
+                and getattr(n.targets[0], "id", "") == "_ERROR_DETAIL_KEYS")
+    passed = set(ast.literal_eval(keys))
+    given = {}
+    for root, _dirs, names in os.walk(_MODULES_DIR):
+        for name in names:
+            if not name.endswith(".py"):
+                continue
+            path = os.path.join(root, name)
+            for n in ast.walk(ast.parse(open(path, encoding="utf-8").read())):
+                if (isinstance(n, ast.Call) and len(n.args) > 1
+                        and getattr(n.func, "id", getattr(n.func, "attr", "")) == "error_result"
+                        and isinstance(n.args[1], ast.Dict)):
+                    for k in n.args[1].keys:
+                        given.setdefault(k.value, f"{name}:{n.lineno}")
+    # errorCategory has its own line in the controller's answer.
+    given.pop("errorCategory", None)
+    assert {"sourceFamily", "targetFamily", "inputs", "undo", "failed"} <= set(given)
+    missing = {k: where for k, where in given.items() if k not in passed}
+    assert missing == {}, f"dropped before the client sees them: {missing}"

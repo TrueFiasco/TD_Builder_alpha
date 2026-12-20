@@ -118,6 +118,28 @@ def test_no_warnings_keeps_clean_shape(api_mod, service, monkeypatch):
     assert d["warningCount"] == 0 and d["glslCompileFailureCount"] == 0
 
 
+class _FalsyNode(_Node):
+    """An operator whose truth value is False. On 2025.33550 an empty CHOP, DAT
+    and SOP all test true (checked live 2026-12-20; they define no ``__len__``),
+    but nothing promises it, and a falsy node must still be named."""
+
+    def __bool__(self):
+        return False
+
+
+def test_an_error_without_a_path_names_the_node_even_when_it_tests_false(
+        api_mod, service, monkeypatch):
+    """Ticket 62 (code review finding 8): an error line that names no path belongs
+    to the node asked about. Pull request 128 made that a truth test, so a node
+    testing false lost its path, name and type."""
+    node = _FalsyNode("/project1/select1", "selectCHOP", errors="Not enough sources specified")
+    monkeypatch.setattr(api_mod.td, "op", lambda path: node)
+    d = service.get_node_errors("/project1/select1")["data"]
+    assert d["errors"][0]["nodePath"] == "/project1/select1"
+    assert d["errors"][0]["nodeName"] == "select1"
+    assert d["errors"][0]["opType"] == "selectCHOP"
+
+
 # ---------------------------------------------------------------------------
 # error_monitor.get_error_summary / get_cook_errors
 # ---------------------------------------------------------------------------

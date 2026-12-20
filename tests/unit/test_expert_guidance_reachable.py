@@ -119,3 +119,22 @@ def test_the_tool_refuses_a_phase_it_does_not_offer(phase):
     assert text.startswith("ERROR"), text[:200]
     for offered in srv.EXPERT_PHASES:
         assert offered in text, text[:200]
+
+
+def test_no_expert_prompt_or_skill_names_the_operator_index():
+    """Ticket 62 (code review finding 6): the "Operator Index" lived in
+    td_operators_v2.yaml, quarantined on 2026-12-18; no agent can receive it. An
+    expert prompt, an expertise file an expert receives, or a skill that still
+    points at it sends the agent looking for something it does not have."""
+    agents = REPO / "Agents"
+    files = [p for p in agents.rglob("*")
+             if p.is_file() and p.suffix in (".md", ".yaml", ".yml")
+             and (p.relative_to(agents).parts[0] in ("experts", "expertise")
+                  or (p.parent / "SKILL.md").exists()
+                  or any((q / "SKILL.md").exists() for q in p.parents if agents in q.parents))]
+    assert any(p.name == "SKILL.md" for p in files) and any(p.name == "build.md" for p in files)
+    named = [f"{p.relative_to(REPO)}:{i}"
+             for p in files
+             for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+             if "operator index" in line.lower() or "td_operators_v2" in line]
+    assert named == [], "guidance names the quarantined operator index: " + ", ".join(named)

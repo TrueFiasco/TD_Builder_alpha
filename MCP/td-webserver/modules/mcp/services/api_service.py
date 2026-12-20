@@ -1634,7 +1634,9 @@ class TouchDesignerApiService(IApiService):
 				# spans several lines and only the last ends with "(node_path)".
 				for message, error_node_path in split_messages(error_output or ""):
 					src = node if error_node_path is None else td.op(error_node_path)
-					if src and src.valid:
+					# An identity test: an operator's truth value is TouchDesigner's
+					# to define (ticket 62), so a node testing false keeps its name.
+					if src is not None and src.valid:
 						who = {"nodePath": src.path, "nodeName": src.name, "opType": src.OPType}
 					else:
 						who = {"nodePath": error_node_path, "nodeName": "", "opType": ""}
@@ -1946,7 +1948,7 @@ class TouchDesignerApiService(IApiService):
 		if sidecars is not None:
 			result["glsl_sidecars"] = sidecars
 		result["undo"] = undo_report
-		return self._done_edit(result, "create_node", new_node.path, new_node)
+		return self._done_edit(result, "create_td_node", new_node.path, new_node)
 
 	@staticmethod
 	def _name_taken(taken, node_name: str) -> Result:
@@ -1988,7 +1990,7 @@ class TouchDesignerApiService(IApiService):
 			log_message(f"Node deleted successfully: {node_path}", LogLevel.DEBUG)
 			return success_result(self._stamp_mutation(
 				{"deleted": True, "node": node_info, "undo": undo_report},
-				"delete_node", node_path))
+				"delete_td_node", node_path))
 		else:
 			log_message(
 				f"Failed to verify node deletion: {node_path}", LogLevel.WARNING
@@ -2052,7 +2054,7 @@ class TouchDesignerApiService(IApiService):
 				conn_in.disconnect()
 			return self._done_edit(self._wire_answer(
 				target, action, i_in, None, None, True, before, undo_report),
-				"wire_node", target_path, target)
+				"wire_td_node", target_path, target)
 
 		if not source_path:
 			return error_result(
@@ -2119,7 +2121,7 @@ class TouchDesignerApiService(IApiService):
 				{"inputs": _wired_inputs(target), "undo": undo_report})
 		return self._done_edit(self._wire_answer(
 			target, action, i_in, source_shown, i_out, True, before, undo_report),
-			"wire_node", target_path, target)
+			"wire_td_node", target_path, target)
 
 	@staticmethod
 	def _resolve_source(target, source_path: str):
@@ -2365,7 +2367,7 @@ class TouchDesignerApiService(IApiService):
 				# the session dirty (NO seq bump) before returning the error. The
 				# earlier returns (parse/compile SyntaxError, time.sleep guard) fire
 				# BEFORE any user code runs, so they correctly stay clean.
-				self._record_failed_mutation("exec_python_script", "<script>")
+				self._record_failed_mutation("execute_python_script", "<script>")
 				# Fold any output captured before the failure into the error string —
 				# it is the only field guaranteed to reach the client on an error path.
 				partial_stdout = stdout_capture.getvalue()
@@ -2395,7 +2397,7 @@ class TouchDesignerApiService(IApiService):
 					"stderr": stderr_val,
 					"undo": undo_report,
 				},
-				"exec_python_script",
+				"execute_python_script",
 				"<script>",
 			)
 			if follow_on:
@@ -2671,7 +2673,7 @@ class TouchDesignerApiService(IApiService):
 			)
 			if glsl_receipt is not None:
 				result["glslStatus"] = glsl_receipt
-			return self._done_edit(result, "update_node", node_path, node)
+			return self._done_edit(result, "update_td_node_parameters", node_path, node)
 		else:
 			log_message(
 				f"No properties were updated. Failed: {failed_properties}",
@@ -2769,7 +2771,10 @@ class TouchDesignerApiService(IApiService):
 	def _get_node_summary(self, node, patterns=None, limit=None, offset=0) -> dict:
 		"""Get detailed information about a node"""
 		try:
-			pars = list(node.pars(*patterns) if patterns else node.pars("*"))
+			# By name, once each: patterns that overlap must not count a parameter
+			# twice (ticket 58; 2025.33550 already returns each once).
+			pars = list({p.name: p for p in (
+				node.pars(*patterns) if patterns else node.pars("*"))}.values())
 			total = len(pars)
 			offset = max(int(offset or 0), 0)
 			end = total if limit is None else min(offset + int(limit), total)

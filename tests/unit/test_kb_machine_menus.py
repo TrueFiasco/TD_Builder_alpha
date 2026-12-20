@@ -13,6 +13,9 @@ list is also wrong on every other machine, so a check of menu values built on
 it would refuse correct values. The rule (kb_build/machine_menus.py) drops the
 values and marks the parameter in the generator, in every KB build, and here
 in a guard over every tracked data file.
+
+Ticket 66: the default of such a menu is one of the machine's values too (the
+first address, a font, a device), so it goes with the list.
 """
 from __future__ import annotations
 
@@ -101,7 +104,7 @@ def test_strip_keeps_the_parameter_and_drops_only_the_values():
     rec = dict(_address_menu(), min=0, max=1, readOnly=False)
     assert M.strip(rec) is True
     assert rec == {"code": "localaddress", "display_name": "Local Address", "type": "string",
-                   "default": "", "page": "Connect", "min": 0, "max": 1, "readOnly": False,
+                   "page": "Connect", "min": 0, "max": 1, "readOnly": False,
                    M.MARK: True}
     assert M.strip(rec) is False, "idempotent"
     assert M.why(rec) is None
@@ -137,7 +140,9 @@ def test_the_generator_writes_no_machine_values_for_a_new_operator():
     by = {p["code"]: p for p in rec["parameters"]}
     for code in ("localaddress", "font"):
         assert M.MARK in by[code] and "menuNames" not in by[code] and "menuLabels" not in by[code]
-    assert by["font"]["default"] == "Example Sans" and by["font"]["type"] == "menu"
+    assert "default" not in by["font"] and by["font"]["type"] == "menu"
+    assert "default" not in by["localaddress"]
+    assert by["format"]["default"] == "text", "an ordinary menu keeps its default"
     assert by["format"]["menuNames"] == ["text", "bytes"] and M.MARK not in by["format"]
     assert "menuNames" not in by["port"] and M.MARK not in by["port"]
     assert "192.0.2.10" not in json.dumps(rec)
@@ -147,6 +152,55 @@ def test_the_generator_writes_no_machine_values_for_an_approved_record():
     """Added, renamed and group records all pass through _no_prose."""
     rec = G._no_prose(dict(_address_menu(), description="Derivative's words"))
     assert "description" not in rec and M.MARK in rec and "menuNames" not in rec
+    assert "default" not in rec
+
+
+def test_a_machine_default_goes_with_the_list():
+    rec = dict(_address_menu(), default="192.0.2.10")
+    assert M.strip(rec) is True
+    assert "default" not in rec and "192.0.2.10" not in json.dumps(rec)
+
+
+def test_a_marked_record_that_still_carries_a_default_loses_it():
+    """A record marked by an earlier generator keeps no list but may keep its
+    default: strip() finishes the job, and says it changed something."""
+    rec = {"code": "font", "type": "menu", "default": "Example Sans", M.MARK: True}
+    assert M.why(rec) == "keeps a default"
+    assert M.strip(rec) is True
+    assert rec == {"code": "font", "type": "menu", M.MARK: True}
+    assert M.strip(rec) is False and M.why(rec) is None
+
+
+def test_a_machine_shaped_default_on_any_menu_is_named():
+    rec = {"code": "something", "type": "menu", "default": "198.51.100.7",
+           "menuNames": ["a", "b"], "menuLabels": ["A", "B"]}
+    assert M.why(rec) == "default looks like a network address"
+    assert M.strip(rec) is True and "default" not in rec
+
+
+def test_the_generator_adds_no_machine_default_for_a_new_parameter():
+    """_record (a parameter the build added, edit 15) writes no menu list; its
+    default must still not carry the machine's value."""
+    spec = _measured_operator()["pars"]["font"]
+    rec = G._record("font", spec, "live_33550")
+    assert "default" not in rec and rec[M.MARK] is True and "menuNames" not in rec
+    spec = _measured_operator()["pars"]["format"]
+    assert G._record("format", spec, "live_33550")["default"] == "text"
+
+
+def test_the_generator_takes_no_changed_default_of_a_machine_menu():
+    """Edit 17 takes a changed default; a machine menu's default changes with the
+    machine, not with TouchDesigner, and must not be carried."""
+    before = _measured_operator()
+    after = _measured_operator()
+    after["pars"]["font"]["default"] = "Example Serif"
+    after["pars"]["format"]["default"] = "bytes"
+    notes: list = []
+    out = G.build_delta({"Example DAT": after}, {"exampleDAT": before["pars"]},
+                        {"Example DAT": {"font", "format"}}, "live_33550", notes)
+    upd = out["Example DAT"]["update"]
+    assert "font" not in upd and upd["format"] == {"default": "bytes"}
+    assert "Example Serif" not in json.dumps(out) + json.dumps(notes)
 
 
 # --- every KB build ---------------------------------------------------------------
@@ -159,7 +213,8 @@ def _registry():
 
 def _apply(ops):
     return K.apply(ops, {"td_build": BUILD}, {}, param_description=lambda t, c: None,
-                   summary=lambda page: None, page_of=lambda fam, name: None)
+                   summary=lambda page: None, page_of=lambda fam, name: None,
+                   in_census=lambda fam, name: True)
 
 
 def test_every_build_drops_machine_values_whatever_listed_them():
@@ -170,6 +225,7 @@ def test_every_build_drops_machine_values_whatever_listed_them():
     assert la[M.MARK] is True and "menuNames" not in la
     assert fmt["menuNames"] == ["text"]
     assert "values dropped: 1" in K.summary_line(counts)
+    assert "default" not in la
     once = json.dumps(ops)
     counts, _ = _apply(ops)
     assert counts["machine_menus"] == 0 and json.dumps(ops) == once
@@ -188,12 +244,13 @@ def _tracked_data_files() -> list[Path]:
 
 
 def _records(doc):
-    """Every dict in a parsed JSON document that lists menu values."""
+    """Every dict in a parsed JSON document that lists menu values or is marked
+    as a machine menu."""
     stack = [doc]
     while stack:
         x = stack.pop()
         if isinstance(x, dict):
-            if any(k in x for k in M.VALUE_KEYS):
+            if any(k in x for k in M.VALUE_KEYS) or x.get(M.MARK):
                 yield x
             stack.extend(x.values())
         elif isinstance(x, list):
@@ -222,6 +279,17 @@ def test_the_guard_finds_a_machine_value(tmp_path):
     f.write_text(json.dumps({"operators": {"Example DAT": {"add": [_address_menu("x")]}}}),
                  encoding="utf-8")
     assert _offenders(f) == ["data.json: x: values look like a network address"]
+
+
+def test_the_guard_finds_a_machine_default(tmp_path):
+    f = tmp_path / "data.json"
+    marked = {"code": "font", "type": "menu", "default": "Example Sans", M.MARK: True}
+    shaped = {"code": "mode", "type": "menu", "default": "203.0.113.5",
+              "menuNames": ["a"], "menuLabels": ["A"]}
+    f.write_text(json.dumps({"x": [marked, shaped]}), encoding="utf-8")
+    assert sorted(_offenders(f)) == ["data.json: font: keeps a default",
+                                     "data.json: mode: default looks like a network address"]
+    assert "203.0.113" not in " ".join(_offenders(f))
 
 
 def test_the_tracked_corrections_mark_the_six_machine_menus():

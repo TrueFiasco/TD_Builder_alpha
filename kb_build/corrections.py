@@ -206,12 +206,15 @@ def _dedupe(params: list[dict]) -> int:
 def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
           param_description: Callable[[Optional[str], str], Optional[str]],
           summary: Callable[[str], Optional[str]],
-          page_of: Callable[[str, str], Optional[str]]) -> tuple[dict[str, int], set]:
+          page_of: Callable[[str, str], Optional[str]],
+          in_census: Callable[[str, str], bool]) -> tuple[dict[str, int], set]:
     """Apply ``data`` to ``operators`` in place.
 
     ``param_description(td_type, code)`` and ``summary(page)`` read Derivative's
-    text; ``page_of(family, name)`` names a new operator's help page.
-    Returns ({edit: changes made}, retired {(family, name)}).
+    text; ``page_of(family, name)`` names a new operator's help page;
+    ``in_census(family, name)`` is True when the census of this build lists the
+    operator (a `retired` entry for one is refused: it would delete a real
+    operator's record). Returns ({edit: changes made}, retired {(family, name)}).
     """
     td_build = str(data["td_build"])
     counts = {k: 0 for k in ("retired", "pointers", "deprecated", "duplicates",
@@ -228,7 +231,13 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
             raise CorrectionError(f"{why}: {name} ({fam}) is not in the registry")
         return o
 
-    # Edit 6: the operators TouchDesigner no longer has.
+    # Edit 6: the operators TouchDesigner no longer has. Checked before anything
+    # changes: retiring removes the whole record.
+    alive = sorted(f"{name} ({lc['family']})" for name, lc in data.get("lifecycle", {}).items()
+                   if lc["lifecycle"] == "retired" and in_census(lc["family"], name))
+    if alive:
+        raise CorrectionError(f"lifecycle: {', '.join(alive)} retired, but the census still "
+                              f"lists it: drop the entry or measure again")
     retired: set[tuple[str, str]] = set()
     for name, lc in data.get("lifecycle", {}).items():
         fam, kind, succ = lc["family"], lc["lifecycle"], lc.get("successor")
@@ -286,6 +295,10 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
                 if keep:
                     new["description"] = keep
                 if rec["code"] in codes:          # the real name is there already
+                    if keep:                      # it keeps its own words, else the old ones
+                        for p in params:
+                            if p.get("code") == rec["code"] and not p.get("description"):
+                                p["description"] = keep
                     params[:] = [p for p in params if p.get("code") != old]
                 else:
                     idx = [i for i, p in enumerate(params) if p.get("code") == old]

@@ -145,14 +145,50 @@ def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
 
 
-def preflight_expertise(paths: Optional[dict] = None, repo: Optional[Path] = None) -> list[str]:
+def checkout_problem(repo: Path, main: Path) -> Optional[str]:
+    """Why ``repo`` is not the main tree's `main`, or None (ticket 66).
+
+    The census, operator types and corpus come from the main tree (common.MAIN),
+    the expertise text from the checkout the build runs in. The two agree only
+    when that checkout IS the main tree, on branch `main`: a worktree or the main
+    tree on another branch (or a detached HEAD) would mix two trees."""
+    try:
+        same = Path(repo).resolve() == Path(main).resolve()
+    except OSError:
+        same = False
+    if not same:
+        return (f"the build runs from {Path(repo)}, not the main tree {Path(main)}: the "
+                f"census and corpus come from the main tree, so the expertise must too. "
+                f"Run kb_build/build_kb.py from the main tree")
+    try:
+        head = _git(repo, "symbolic-ref", "--quiet", "--short", "HEAD")
+    except OSError as e:
+        return f"cannot run git to check the main tree's branch ({e})"
+    branch = head.stdout.strip()
+    if head.returncode != 0 or not branch:
+        return ("the main tree is not on a branch (detached HEAD): check out `main` "
+                "before building")
+    if branch != "main":
+        return (f"the main tree is on branch {branch}, not main: the KB is built from "
+                f"`main` only (git -C \"{Path(main)}\" switch main)")
+    return None
+
+
+def preflight_expertise(paths: Optional[dict] = None, repo: Optional[Path] = None,
+                        main: Optional[Path] = None) -> list[str]:
     """The expertise files the build reads (ticket 53): each must exist, be the
     TRACKED file of ``repo`` (never the untracked June copy under
     ``New KB build/Resources/expertise``) and carry no uncommitted change, so
-    the KB holds exactly the committed text. [] means go; otherwise one sentence
-    per problem, naming the file. ``paths`` = {name: path}, default the
-    build's own (common.EXPERTISE_INPUTS)."""
+    the KB holds exactly the committed text. And ``repo`` must be the main tree
+    ``main``, on branch `main` (ticket 66, checkout_problem). [] means go;
+    otherwise one sentence per problem, naming the file. ``paths`` = {name:
+    path}, default the build's own (common.EXPERTISE_INPUTS); ``repo`` default
+    common.REPO (this checkout), ``main`` default common.MAIN."""
     repo = Path(repo) if repo is not None else C.REPO
+    main = Path(main) if main is not None else C.MAIN
+    wrong_tree = checkout_problem(repo, main)
+    if wrong_tree:
+        return [wrong_tree]
     if paths is None:
         paths = {n: C.expertise_path(n) for n in C.EXPERTISE_INPUTS}
     corpus = C.RES / "expertise"

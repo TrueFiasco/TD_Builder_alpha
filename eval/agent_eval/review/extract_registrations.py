@@ -233,6 +233,7 @@ def _fmt_par(p: dict) -> str:
 SCORE_TEMPLATE = ("`Specificity: _/2   Correctness: _/2   Searchability: _/2   "
                   "→ verdict: ____`")
 _ENTRY_MARK = "<!-- entry: {} -->"
+_ENTRY_PREFIX = _ENTRY_MARK.split("{}")[0]
 
 
 def _preamble(n_entries: int) -> list:
@@ -377,8 +378,8 @@ def reconcile(md_text: str, entries: list) -> tuple[dict, list]:
         head = section[0]
         key = None
         rest = [l for l in section[1:] if l.strip()]
-        if rest and rest[0].startswith("<!-- entry: "):
-            key = rest[0][len("<!-- entry: "):].rstrip(" ->").strip()
+        if rest and rest[0].startswith(_ENTRY_PREFIX):
+            key = rest[0][len(_ENTRY_PREFIX):].rstrip(" ->").strip()
             rest = rest[1:]
         if key is None:
             sub = rest[0] if rest and rest[0].startswith("<sub>") else ""

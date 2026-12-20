@@ -12,6 +12,7 @@ from typing import Any, Optional
 
 import td
 from utils.logging import log_message
+from utils.td_errors import component_path, is_interface_path
 from utils.td_wires import parent_path as _parent_path
 from utils.td_wires import wire as _wire
 from utils.td_wires import wires_into as _wires_into
@@ -173,8 +174,6 @@ COOK_PERF_MAX_LIMIT = 100
 COOK_PERF_SCAN_SECONDS = 1.0
 COOK_PERF_SORTS = ("total", "cpu", "gpu")
 _COOK_PERF_FAMILIES = ("TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP")
-# TouchDesigner's own interface: left out of a scan from the root, as in get_cook_errors.
-_INTERFACE_ROOTS = ("/ui", "/sys")
 
 
 # Ticket 41 (MCP API 1.13.0): POP values through get_top_info.
@@ -219,16 +218,10 @@ def _share(ms: float, budget: Optional[float]) -> Optional[float]:
 def _serving_component_path() -> Optional[str]:
     """The webserver component serving this request (``td.parent()``), or None."""
     try:
-        path = getattr(td.parent(), 'path', None)
+        host = td.parent()
     except Exception:  # noqa: BLE001
         return None
-    if not isinstance(path, str) or not path.startswith('/') or path == '/':
-        return None
-    return path.rstrip('/')
-
-
-def _is_interface(path: str) -> bool:
-    return any(path == r or path.startswith(r + "/") for r in _INTERFACE_ROOTS)
+    return component_path(host)
 
 
 class CaptureService:
@@ -621,7 +614,7 @@ class CaptureService:
                 # Never walk /ui and /sys (about 32,000 operators): skip them whole.
                 candidates = []
                 for top in scope.findChildren(maxDepth=1):
-                    if _is_interface(str(getattr(top, 'path', ''))):
+                    if is_interface_path(getattr(top, 'path', '')):
                         interface_left_out = True
                         continue
                     candidates.append(top)
@@ -693,17 +686,22 @@ class CaptureService:
         # (its childrenCPUCookAbsFrame was 542 frames old while the children cooked
         # every frame).
         branches = []
+        prefix = scope_path.rstrip("/") + "/"
+        by_branch = {}
+        for r in rows:
+            if r['path'].startswith(prefix):
+                head = prefix + r['path'][len(prefix):].split("/", 1)[0]
+                by_branch.setdefault(head, []).append(r)
         try:
             for child in scope.findChildren(maxDepth=1):
                 if not getattr(child, 'isCOMP', False):
                     continue
                 child_path = str(getattr(child, 'path', ''))
-                if scope_path == "/" and _is_interface(child_path):
+                if scope_path == "/" and is_interface_path(child_path):
                     continue
                 if bridge and child_path == bridge:
                     continue
-                inside = [r for r in rows
-                          if r['path'] == child_path or r['path'].startswith(child_path + "/")]
+                inside = by_branch.get(child_path, [])
                 b_cpu = sum(r['cpu_ms'] for r in inside if r['cooked_recently'])
                 b_gpu = sum(r['gpu_ms'] for r in inside if r['cooked_recently'])
                 branches.append({'path': child_path, 'cpu_ms': round(b_cpu, 4),

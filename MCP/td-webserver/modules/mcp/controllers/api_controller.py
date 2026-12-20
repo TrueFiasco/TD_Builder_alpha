@@ -541,10 +541,11 @@ class APIControllerOpenAPI(IController):
 		which project file is open (name, folder) and its timeline are for a caller
 		with the token."""
 		data = result.get("data") if isinstance(result, dict) else None
-		if isinstance(data, dict) and "project" in data:
+		if not isinstance(data, dict):
+			return
+		if "project" in data:
 			data["project"] = {"withheld": "send the token to see the open project"}
-		if isinstance(data, dict):
-			data.pop("timeline", None)
+		data.pop("timeline", None)
 
 	def _read_only_denial(self, method: str, path: str) -> Optional[str]:
 		"""Read-only policy checkpoint (D3). Returns a denial reason string when the
@@ -628,25 +629,21 @@ class APIControllerOpenAPI(IController):
 		# Node routes added after the schema (wire_td_node, MCP API 1.12.0)
 		self._register_node_handlers()
 
+	def _register_routes(self, routes: dict, label: str) -> None:
+		"""Register ``{(method, path): handler}`` routes; the operationIds are the
+		handler ``__name__``s."""
+		for (method, path), handler in routes.items():
+			operation_id = handler.__name__
+			has_body = method.upper() in ["POST", "PUT", "PATCH"]
+			self.router.register_route(method, path, operation_id, handler, has_body)
+		log_message(f"Registered {len(routes)} {label} routes", LogLevel.INFO)
+
 	def _register_feedback_handlers(self) -> None:
 		"""Register visual feedback handlers for Network Editor MCP"""
 		try:
-			from mcp.controllers.feedback_handlers import (
-				captureTopOutput,
-				getTopInfo,
-				getCookErrors,
-				getErrorSummary,
-				get_feedback_routes,
-			)
+			from mcp.controllers.feedback_handlers import get_feedback_routes
 
-			# Register routes with full path information using FEEDBACK_ROUTES mapping
-			feedback_routes = get_feedback_routes()
-			for (method, path), handler in feedback_routes.items():
-				operation_id = handler.__name__
-				has_body = method.upper() in ["POST", "PUT", "PATCH"]
-				self.router.register_route(method, path, operation_id, handler, has_body)
-
-			log_message(f"Registered {len(feedback_routes)} feedback routes", LogLevel.INFO)
+			self._register_routes(get_feedback_routes(), "feedback")
 		except ImportError as e:
 			log_message(f"Feedback handlers not available: {e}", LogLevel.WARNING)
 
@@ -661,13 +658,7 @@ class APIControllerOpenAPI(IController):
 		try:
 			from mcp.controllers.session_handlers import get_session_routes
 
-			session_routes = get_session_routes()
-			for (method, path), handler in session_routes.items():
-				operation_id = handler.__name__
-				has_body = method.upper() in ["POST", "PUT", "PATCH"]
-				self.router.register_route(method, path, operation_id, handler, has_body)
-
-			log_message(f"Registered {len(session_routes)} session routes", LogLevel.INFO)
+			self._register_routes(get_session_routes(), "session")
 		except ImportError as e:
 			log_message(f"Session handlers not available: {e}", LogLevel.WARNING)
 
@@ -677,13 +668,7 @@ class APIControllerOpenAPI(IController):
 		try:
 			from mcp.controllers.node_handlers import get_node_routes
 
-			node_routes = get_node_routes()
-			for (method, path), handler in node_routes.items():
-				operation_id = handler.__name__
-				has_body = method.upper() in ["POST", "PUT", "PATCH"]
-				self.router.register_route(method, path, operation_id, handler, has_body)
-
-			log_message(f"Registered {len(node_routes)} node routes", LogLevel.INFO)
+			self._register_routes(get_node_routes(), "node")
 		except ImportError as e:
 			log_message(f"Node handlers not available: {e}", LogLevel.WARNING)
 

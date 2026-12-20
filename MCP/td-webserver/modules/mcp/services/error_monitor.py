@@ -391,7 +391,7 @@ class ErrorMonitorService:
         ``include_interface=False`` leaves out TouchDesigner's own interface
         (``/ui``, ``/sys``) and says how many entries that left out
         (``interface_left_out``). The default stays True so a client that does not
-        know the argument gets every entry, as before.
+        know the argument gets every entry.
         """
         try:
             records, notes = self._collect_all_errors()

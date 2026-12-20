@@ -2,9 +2,8 @@
 library only: no ``td`` and no ``mcp``, so a test loads it by file path and hands
 it stand-ins.
 
-The owner asked on 2026-12-18 for "a way that i can turn on follow agent that's
-off by default". The switch is the ``Follow Agent`` toggle (``Followagent``) on the
-webserver component, off when the component is dragged in. It is read on every
+The switch is the ``Follow Agent`` toggle (``Followagent``) on the webserver
+component, off when the component is dragged in. It is read on every
 edit, so flipping it needs no restart.
 
 - **Off** (or a component without the toggle): ``follow()`` returns None before it
@@ -36,7 +35,6 @@ through ``run(..., delayFrames=1)``; the zoom stays the network's own.
 from typing import Any, Callable, Iterable, Optional, Union
 
 FOLLOW_PAR = "Followagent"
-FOLLOW_LABEL = "Follow Agent"
 
 # Why the editor did not move (the answer's ``follow.why``).
 WHY_NO_EDITOR = "no_network_editor"   # no network editor pane is open
@@ -143,31 +141,28 @@ def follow(host: Any, ui: Any, target: Union[Any, Callable[[], Any], None],
 	return show(ui, node, run)
 
 
-def max_id(roots: Iterable[Any]) -> int:
-	"""The highest operator id under ``roots`` (TouchDesigner numbers new
-	operators upward). 0 when there are none."""
-	best = 0
+def _ids(roots: Iterable[Any]):
+	"""``(id, op)`` for every operator under ``roots``, the roots included; an
+	operator whose id cannot be read is skipped."""
 	for root in roots:
 		for o in [root] + list(root.findChildren()):
 			try:
-				best = max(best, int(o.id))
+				yield int(o.id), o
 			except Exception:  # noqa: BLE001
 				continue
-	return best
+
+
+def max_id(roots: Iterable[Any]) -> int:
+	"""The highest operator id under ``roots`` (TouchDesigner numbers new
+	operators upward). 0 when there are none."""
+	return max([0] + [i for i, _ in _ids(roots)])
 
 
 def newest_created(roots: Iterable[Any], before_id: int) -> Optional[Any]:
 	"""The operator created last (highest id above ``before_id``) under ``roots``,
 	skipping docked helpers (a GLSL op's ``_info`` DAT) when their host is new too.
 	None when nothing was created."""
-	new = []
-	for root in roots:
-		for o in [root] + list(root.findChildren()):
-			try:
-				if int(o.id) > before_id:
-					new.append(o)
-			except Exception:  # noqa: BLE001
-				continue
+	new = [o for i, o in _ids(roots) if i > before_id]
 	if not new:
 		return None
 	hosts = [o for o in new if getattr(o, "dock", None) is None]

@@ -354,8 +354,7 @@ def _status_message(response: httpx.Response) -> str:
 
 def _why(data: dict) -> str:
     """The reason a live answer could not be shown. TouchDesigner's own error when
-    it sent one; for ``success: true`` with nothing in it, say that (it used to read
-    "Failed: None")."""
+    it sent one; for ``success: true`` with nothing in it, say that."""
     error = data.get("error") if isinstance(data, dict) else None
     if error:
         return str(error)
@@ -520,6 +519,17 @@ def _follow_note(data) -> str:
     if why == "nothing_to_show":
         return ""
     return f"\nFollow agent is on, but the editor did not move: {f.get('error') or why}."
+
+
+def _edit_notes(data) -> str:
+    """What follows an edit's answer: a missing restore point, whether Ctrl+Z takes
+    it back, where the network editor moved."""
+    return _restore_point_note(data) + _undo_note(data) + _follow_note(data)
+
+
+def _wire_sources(wires) -> str:
+    """``[{"from", "output"}]`` as ``"/a/b (output 0), ..."``."""
+    return ", ".join(f"{w.get('from')} (output {w.get('output')})" for w in wires)
 
 
 def _glsl_sidecar_note(sc) -> str:
@@ -855,7 +865,7 @@ def _render_cook_performance(d: dict) -> str:
     if d.get("left_out"):
         lines.append(
             f"\n{d['left_out']} more ranked below these: call again with "
-            f"offset={d.get('next_offset', d.get('offset', 0) + d.get('returned', 0))}.")
+            f"offset={d['next_offset']}.")
     branches = d.get("branches") or []
     if branches:
         lines += ["", f"Components directly under {d.get('path')}: what cooked recently inside each "
@@ -948,7 +958,7 @@ async def get_cook_errors(arguments: dict) -> Sequence[TextContent]:
             if arguments.get("limit"):
                 params["limit"] = arguments["limit"]
             include_interface = bool(arguments.get("include_interface"))
-            params["include_interface"] = "true" if include_interface else "false"
+            params.update(_interface_params(arguments))
 
             response = await client.get("/api/feedback/errors/cook", params=params)
 
@@ -1009,7 +1019,7 @@ async def get_error_summary(arguments: dict) -> Sequence[TextContent]:
                 for severity in ["fatal", "error", "warning", "info"]:
                     if severity in summary:
                         count = summary[severity]["count"]
-                        icon = {"info": "ℹ️", "warning": "⚠️", "error": "❌", "fatal": "💀"}[severity]
+                        icon = _SEVERITY_ICON[severity]
                         lines.append(f"{icon} **{severity.upper()}**: {count}")
                 lines.extend(_interface_left_out_line(data["data"].get("interface_left_out")))
                 lines.extend(_engine_note_lines(data["data"].get("notes") or {}))
@@ -1550,8 +1560,8 @@ async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
                 params["includeProperties"] = arguments["include_properties"]
             if arguments.get("limit"):
                 params["limit"] = arguments["limit"]
-            # Ticket 48 (MCP API 1.12.0): sent only when asked, so a call without
-            # them is the same request as before.
+            # Ticket 48 (MCP API 1.12.0): sent only when asked, so an older
+            # component gets the request it knows.
             if arguments.get("op_type"):
                 params["opType"] = arguments["op_type"]
             if arguments.get("family"):
@@ -1872,8 +1882,7 @@ async def create_td_node(arguments: dict) -> Sequence[TextContent]:
                 text += _create_position_note(node, position)
                 text += _glsl_sidecar_note(node.get("glsl_sidecars"))
                 text += _glsl_status_note(node.get("glslStatus"))
-                text += _restore_point_note(node)
-                text += _undo_note(node) + _follow_note(node)
+                text += _edit_notes(node)
                 report = node.get("parameters")
                 if isinstance(report, dict) and report.get("failed"):
                     # Created, but not every parameter asked for was set.
@@ -1984,8 +1993,7 @@ async def update_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
                     text = _partial_update_text(arguments["node_path"], updated, failed)
                 text += _read_back_note(result, arguments["properties"], partial=bool(failed))
                 text += _glsl_status_note(result.get("glslStatus"))
-                text += _restore_point_note(result)
-                text += _undo_note(result) + _follow_note(result)
+                text += _edit_notes(result)
                 # Partly done is a failed call: what was asked did not all happen.
                 return _fail(text) if failed else [TextContent(type="text", text=text)]
             if data.get("protected"):
@@ -2016,8 +2024,7 @@ async def delete_td_node(arguments: dict) -> Sequence[TextContent]:
             data = response.json()
             if data.get("success"):
                 text = f"Deleted: {arguments['node_path']}"
-                text += _restore_point_note(data.get("data") or {})
-                text += _undo_note(data.get("data") or {}) + _follow_note(data.get("data") or {})
+                text += _edit_notes(data.get("data") or {})
                 return [TextContent(type="text", text=text)]
             return _fail(f"Failed: {_why(data)}")
 
@@ -2065,8 +2072,7 @@ async def wire_td_node(arguments: dict) -> Sequence[TextContent]:
             d = data.get("data") or {}
             node = d.get("node") or arguments["node_path"]
             if d.get("action") == "disconnect":
-                was = ", ".join(
-                    f"{w.get('from')} (output {w.get('output')})" for w in d.get("replaced") or [])
+                was = _wire_sources(d.get("replaced") or [])
                 head = (f"Disconnected input {d.get('input')} of {node} (was {was})."
                         if d.get("changed") else
                         f"Input {d.get('input')} of {node} had no wire; nothing changed.")
@@ -2074,8 +2080,7 @@ async def wire_td_node(arguments: dict) -> Sequence[TextContent]:
                 head = (f"Connected {d.get('source')} (output {d.get('output')}) → {node} "
                         f"(input {d.get('input')}).")
                 if d.get("replaced"):
-                    head += " Replaced: " + ", ".join(
-                        f"{w.get('from')} (output {w.get('output')})" for w in d["replaced"]) + "."
+                    head += " Replaced: " + _wire_sources(d["replaced"]) + "."
             wired = _inputs_text({"path": node, "inputs": d.get("inputs") or []})
             lines = [head, f"Inputs of {node} read back: {wired}" if wired
                      else f"{node} now has no wired inputs."]
@@ -2108,8 +2113,7 @@ async def execute_python_script(arguments: dict) -> Sequence[TextContent]:
                     text += f"\n**Stdout**:\n```\n{result['stdout']}\n```\n"
                 if result.get("stderr"):
                     text += f"\n**Stderr**:\n```\n{result['stderr']}\n```\n"
-                text += _restore_point_note(result)
-                text += _undo_note(result) + _follow_note(result)
+                text += _edit_notes(result)
                 return [TextContent(type="text", text=_cut_answer(text))]
             return _fail(_cut_answer(f"Failed: {_why(data)}"))
 
@@ -2144,8 +2148,7 @@ async def exec_node_method(arguments: dict) -> Sequence[TextContent]:
                 # `undo` is said in words only when the edit is not an undo step.
                 payload = {k: v for k, v in payload.items() if k != "undo"}
                 text = json.dumps(payload, indent=2)
-                text += note
-                text += _undo_note(data["data"]) + _follow_note(data["data"])
+                text += _edit_notes(data["data"])
                 return [TextContent(type="text", text=_cut_answer(text))]
             return _fail(_cut_answer(f"Failed: {_why(data)}"))
 
@@ -2357,7 +2360,7 @@ async def save_td_project(arguments: dict) -> Sequence[TextContent]:
         # project can take a moment. Generous read timeout so a big-project save
         # doesn't look like a hang.
         async with TDClient(read_timeout=60.0) as client:
-            # Checkpoint keeps the old empty body, so every webserver answers as before.
+            # Checkpoint sends an empty body, which every webserver component reads.
             body = {"mode": "increment"} if mode == "increment" else {}
             response = await client.post("/api/td/server/save", json=body)
 

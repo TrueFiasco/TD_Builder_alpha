@@ -450,4 +450,7 @@ print([c.path for c in root.findChildren(type=COMP) if c.op('mpc_webserver') and
 
 Last verified end-to-end against TD 099.2025.33070 with MCP API 1.5.0 (embedded copy).
 MCP API 1.13.0 (tickets 40, 41, 50) was checked on 2025.33550 as a second component
-on port 9982, loaded from a `.tox` built from this code.
+on port 9982, loaded from a `.tox` built from this code. MCP API 1.13.1 (tickets 58
+and 62: details of a failed edit reach the client, the edit record uses the tool
+names) was checked the same way on 2025.33550 on 2026-12-20, and the live client of
+1.13.1 against the 1.13.0 component on port 9981.

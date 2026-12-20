@@ -2032,6 +2032,27 @@ async def delete_td_node(arguments: dict) -> Sequence[TextContent]:
         return _fail(await _failure_message(e, read_timeout=20.0))
 
 
+def _wire_refusal_notes(data: dict, node_path: str) -> str:
+    """Ticket 58 (MCP API 1.13.1): what a refused wire's details add to the text.
+    When TouchDesigner made no wire and raised no error, the text does not say what
+    the input holds, nor that TouchDesigner may have put an empty step on the undo
+    stack: say both, so nobody presses Ctrl+Z expecting it to undo a wire. A
+    refusal whose text already says so, and an older component that sends no
+    details, add nothing."""
+    error = str(data.get("error") or "")
+    out = ""
+    inputs = data.get("inputs")
+    if isinstance(inputs, list) and "holds" not in error:
+        wired = _inputs_text({"path": node_path, "inputs": inputs})
+        out += (f"\nInputs of {node_path} read back: {wired}" if wired
+                else f"\n{node_path} has no wired inputs.")
+    undo = data.get("undo")
+    if isinstance(undo, dict) and undo.get("recorded") and "undo step" not in error:
+        out += (f"\nTouchDesigner may have recorded an empty undo step ({undo.get('step')}): "
+                "Ctrl+Z on it changes nothing here.")
+    return out
+
+
 def _route_missing(route_error) -> bool:
     """A component older than the route answers it with "No route
     matched" (HTTP 200, success false)."""
@@ -2068,7 +2089,8 @@ async def wire_td_node(arguments: dict) -> Sequence[TextContent]:
                         "than 1.12.0): nothing was wired. Swap in the current "
                         "mcp_webserver_base.tox, or make the wire with execute_python_script "
                         "(`op(dst).inputConnectors[i].connect(op(src).outputConnectors[o])`).")
-                return _fail(f"Not wired: {_why(data)}")
+                return _fail(f"Not wired: {_why(data)}" + _wire_refusal_notes(
+                    data, arguments["node_path"]))
             d = data.get("data") or {}
             node = d.get("node") or arguments["node_path"]
             if d.get("action") == "disconnect":
@@ -2086,7 +2108,7 @@ async def wire_td_node(arguments: dict) -> Sequence[TextContent]:
                      else f"{node} now has no wired inputs."]
             text = "\n".join(lines)
             if d.get("changed"):
-                text += _undo_note(d) + _follow_note(d) + _restore_point_note(d)
+                text += _edit_notes(d)
             return [TextContent(type="text", text=text)]
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))

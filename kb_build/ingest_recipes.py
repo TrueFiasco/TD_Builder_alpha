@@ -161,6 +161,20 @@ RECIPES = [
 ]
 
 
+# How a recipe's key parameter gives its setting, in the order read: the
+# patterns file writes all three (ticket 58: only the first was read, so the
+# glsl_particle_swarm settings reached the KB empty).
+SETTING_KEYS = ("typical_values", "value", "typical_range")
+
+
+def _setting(entry: dict):
+    """A key parameter's setting, whichever way the recipe writes it ('' if none)."""
+    for key in SETTING_KEYS:
+        if entry.get(key) not in (None, ""):
+            return entry[key]
+    return ""
+
+
 def _patterns_from_yaml(path=None) -> list[dict]:
     """PATTERN rows from the tracked td_network_patterns.yaml (``path`` only to
     compare another copy, as ticket 53's dry comparison does). Only ``workflows``
@@ -180,7 +194,7 @@ def _patterns_from_yaml(path=None) -> list[dict]:
             chain.append(f"{step.get('step', '?')}. {role} ({ops})")
         kp = []
         for k in body.get("key_parameters", []) or []:
-            kp.append(f"{k.get('operator', '')}.{k.get('param', '')}={k.get('typical_values', '')}")
+            kp.append(f"{k.get('operator', '')}.{k.get('param', '')}={_setting(k)}")
         conf = body.get("confidence")
         val = body.get("validated")
         text = (f"PATTERN — {name.replace('_', ' ')}: {desc}. Pipeline: " + " -> ".join(chain)

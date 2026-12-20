@@ -3,6 +3,67 @@
 ## Unreleased
 
 ### Changed
+- **Edits are named once, and a refused wire says what TouchDesigner kept** (tickets 58
+  and 62; MCP API 1.13.1, rebuilt `mcp_webserver_base.tox`). The edit record
+  `get_mutation_status` reports (`last_mutation.tool`) now uses the tool's name, as the
+  undo step already did: `create_td_node`, `update_td_node_parameters`,
+  `delete_td_node`, `wire_td_node`, `execute_python_script` (were `create_node`,
+  `update_node`, `delete_node`, `wire_node`, `exec_python_script`). The component now
+  passes every detail of a failed edit to the client (a refused wire's families, the
+  inputs read back, the undo report; `update_td_node_parameters`' list of names not
+  set), and when TouchDesigner made no wire and raised no error, `wire_td_node` says
+  what the input holds and that TouchDesigner may have recorded an empty undo step,
+  which Ctrl+Z on changes nothing. `wire_td_node` gives its notes in the order of the
+  other edit tools (restore point, undo, where the editor moved). A parameter matched by
+  two patterns of `get_td_node_parameters` is listed and counted once.
+- **The always-on GLSL rule holds for every GLSL operator** (ticket 29). It said compile
+  errors are invisible to `node.errors()` after a GLSL TOP or POP edit; measured on
+  2025.33070 that is true of a GLSL TOP only, while a GLSL MAT and a GLSL POP report the
+  failure there without the reason. It now reads `GLSL ERRORS: THE REASON IS INVISIBLE to
+  node.errors(). After ANY GLSL edit read …`. The live rules went from 1,999 to 1,994 of
+  2,000 bytes, and the canary test fails a set that sits at the cap.
+- **Guidance no agent could receive is quarantined** (tickets 24, 25). Eight expertise
+  files no expert listed and the `question`/`three_step` phase files `get_expert_prompt`
+  cannot return moved to `quarantine/guidance_2026_12/`. `get_expert_prompt` refuses a
+  phase it does not offer, and a test fails on an unlisted expertise file or an
+  unreachable phase file.
+- **Parameter advice and GLSL templates checked live** (tickets 26, 27).
+  `td_parameters.yaml` and `td_glsl.yaml` were checked against the KB and on
+  TouchDesigner 2025.33550. Five GLSL TOP templates that did not compile are fixed
+  (`vUV` is a `vec3`: sample with `vUV.st`), every template writes its colour through
+  `TDOutputSwizzle()`, `uTDGeneral` is described as it is, and four parameter entries
+  that named parameters TouchDesigner does not have are corrected or removed.
+- **Network-pattern shaders sample `vUV.st`** (ticket 54): five lines in
+  `td_network_patterns.yaml` that did not compile now do (checked on 2025.33550);
+  `tests/unit/test_expertise_network_patterns.py` is new.
+- **The skill names the expert prompts** (ticket 20): `td-builder-howto` lists the six
+  experts, what each is for and when to fetch it, and a test keeps the table, the expert
+  folders and `get_expert_prompt` in step. Its manual GLSL compile check and old-name
+  search script moved to `reference.md` beside it (553 characters shorter). Guidance
+  fixes (ticket 28): the critic's config uses its prompt's pass marks (0.75, conditional
+  0.65); shader text is `shader` on a GLSL op and `content` on any other DAT; converter
+  operators are written as TouchDesigner names them (`toptoCHOP`); placement examples
+  step 150. The skill lint gained `file-reached`: every Markdown file in a skill folder
+  must be reached by links from its `SKILL.md`.
+- **`td-network-analysis` is a short skill with one job** (ticket 22): reading a `.toe` /
+  `.tox` the agent did not build and explaining it with `expand_toe_file`, in 5,167
+  characters instead of 16,285. Its folder is renamed from `Agents/td_network_analysis`
+  to `Agents/td-network-analysis`, so name and folder match; the skill lint has no known
+  faults left, and the installer installs both skills by default.
+- **The Web Server DAT keeps TouchDesigner's default minimum TLS version** (1.2) instead
+  of 1.0 (MCP API 1.12.0).
+- **Guidance facts the KB and the builder contradict are corrected** (pull request 101).
+  Feedback POP `play` is a toggle (`initializepulse`, `startpulse` are the pulses); a
+  GLSL POP outputs `P Color` (`Cd` is the SOP name); no `#version` line in TOP or MAT
+  source; a GLSL MAT vertex is `TDWorldToProj(TDDeform(TDPos()))`; DAT to CHOP `output`
+  is `chanperrow`/`chanpercol`; Analyze CHOP `function` takes `highestpeakvalue`,
+  `rmspower` and the like and has no `threshold`; Composite TOP's parameter is
+  `operand`; a custom GLSL TOP size is `outputresolution: "custom"` with `resolution`;
+  Noise TOP `type` defaults to `simplex3d`; GLSL TOP templates no longer declare
+  `sTD2DInputs`. From the builder's code: a conversion operator's first wire becomes its
+  source parameter when the design leaves it unset; references and exports are written
+  as parameters of the target, never as `connections`; `td_validate` runs 6 blocking
+  checks and 1 advisory.
 - **The KB build reads its expertise text from the tracked files** (ticket 53).
   `td_network_patterns.yaml` and `palette_semantic_catalog.yaml` now come from
   `Agents/expertise/` of the checkout the build runs from, not from the untracked June 2026
@@ -56,37 +117,6 @@
 - **The palette harvest reads the TouchDesigner the census names**, its palette and its
   `toeexpand`, refuses a running TouchDesigner of another build, and stamps that build
   (it stamped 2025.32820 whatever it read).
-
-### Added
-- **One page with every ticket** (`scripts/ticket_board.py`). It reads every ticket map
-  named in a local sources file (ticket folders on disk or on a branch, and the defect
-  triage board), checks each status against the pull requests it names on GitHub, and
-  writes one self-contained HTML page: totals per map and status, the decisions waiting
-  for the owner, what can start now, ticket files whose status line is out of date, and
-  maps that could be lost (untracked, unpushed or outside git). `--check` exits 1 when
-  the page is older than a ticket file or would read differently; `--offline` skips
-  GitHub and says so on the page.
-- **Each live edit is one undo step in TouchDesigner.** The webserver component wraps
-  every edit it serves (create, update and delete through the node tools,
-  `exec_node_method`, one whole `execute_python_script` call) in an undo block, so the
-  artist can take back any single thing the agent did with Ctrl+Z. Edit > Undo names it
-  `TD Builder: <tool> <target>`. A script that fails part way leaves what ran as that
-  step, and the error answer says so; a script's own undo block folds into the step;
-  read-only requests make none. Each edit's answer carries `undo` (`step`, `recorded`).
-  `TD_BUILDER_LIVE_UNDO=0` in TouchDesigner's environment switches it off. Measured on
-  2025.33070: no measurable cost on a 100-node script. Needs the new component (MCP API
-  1.9.0); with an older one the live client says after each edit that Ctrl+Z will not
-  take it back.
-- **A lock that makes the live bridge answer this machine only.** Set
-  `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own environment and restart it.
-  The webserver component then binds its port to `127.0.0.1` (the Web Server DAT's
-  Local Address parameter) and refuses, with 403 and before the token check, any
-  caller that is not on this machine, any request from a web page, and any request
-  addressed to another name. Off by default: with the variable unset nothing
-  changes. The textport says which it is each time the server starts. Needs the new
-  component (MCP API 1.8.0); an older one ignores the variable.
-
-### Changed
 - **Two KB notes about fixed builder faults are gone.** The Select CHOP `channames`
   note said a space-separated name list keeps only its first channel in an offline
   build, and the Table DAT `cellexpr` note said expressions with parentheses may not be
@@ -202,7 +232,98 @@
   live server it read as forbidding scripts. Session primers and the two builder
   expert prompts match.
 
+### Added
+- **`wire_td_node`** (ticket 39; MCP API 1.12.0): connects or disconnects one input of
+  a node as one undo step, a component at either end included, and refuses mismatched
+  families and missing connectors before anything changes. Live tools 22 → 23. In the
+  same change `get_td_nodes` takes `op_type` and `family` filters and says how many
+  matched and how many the limit left out (no filter, no change), and
+  `capture_network_layout` lists nodes whose tiles overlap, docked DATs included, with
+  the same check as `td_validate` (tickets 48, 17).
+- **`get_cook_performance`** (ticket 40; MCP API 1.13.0): ranks operators by their own
+  cook time (CPU, GPU, share of the frame, frames since the last cook), capped and
+  paged, with branch totals; read-only. Live tools 23 → 24. `get_top_info` on a POP
+  gives its counts, bounds, attributes with types and a capped sample of values, read
+  fresh from the POP (ticket 41).
+- **The Follow Agent switch** (ticket 50; MCP API 1.13.0): a toggle on the webserver
+  component, off by default. When on, the open network editor shows each node the agent
+  creates or changes; selection, colours and undo are untouched.
+- **Live bridge, MCP API 1.11.0** (tickets 36, 09, 12, 13): a request body over 8 MiB is
+  refused with HTTP 413 before any script runs (`TD_BUILDER_LIVE_MAX_REQUEST_BYTES`
+  changes the limit, and the live client does not send a larger body);
+  `create_td_node` takes `parameters` (also `properties`), set and read back in the same
+  call, a name the node lacks listed as not set; `get_td_node_parameters` shows a bind's
+  `bindExpr` and an export's `exportOP`/`exportSource`, takes `pattern`, `limit` and
+  `offset`, and cuts a large answer only between whole parameters; `get_top_info` says
+  how many frames ago the TOP last cooked and warns when the cook time is not current.
+  The setup pages say to switch on the local-only lock on a network you do not control.
+- **An overlap advisory in `td_validate` and `td_build_project`** (ticket 17, offline
+  half): they name nodes that would overlap once built, docked helper DATs included
+  (advisory, never an error).
+- **A skill installer with a manifest and a drift check** (ticket 23):
+  `scripts/install_skills.py` (`install`/`update`, `check`, `uninstall`) copies every
+  `Agents/<folder>/SKILL.md` and the files beside it, writes `.td-builder-skills.json`
+  (files, commit, a hash per file), touches only skills it installed, backs up before
+  `--adopt` or `--force`, and `check` exits 1 on drift either way.
+- **CI runs a skill lint** (ticket 21): `scripts/skill_lint.py` fails on a malformed
+  skill (name against folder, links that leave the skill folder, description limits,
+  size budget). Fixing a known fault means deleting its entry in
+  `scripts/skill_lint_rules.json`.
+- **A setup page for Claude Code** (`docs/SETUP/claude-code.md`): both servers with
+  `claude mcp add`, the token, the local-only lock, installing the skill, a first check
+  and removal. Every command on it was run on Windows; it says what was not run.
+- **What is tested, and what is not** (`docs/WHAT_IS_TESTED.md`): operating systems,
+  Python, TouchDesigner builds, clients and kinds of project, each line from CI, the
+  tests or a dated record. A pull request that adds or removes live coverage updates it.
+- **One page with every ticket** (`scripts/ticket_board.py`). It reads every ticket map
+  named in a local sources file (ticket folders on disk or on a branch, and the defect
+  triage board), checks each status against the pull requests it names on GitHub, and
+  writes one self-contained HTML page: totals per map and status, the decisions waiting
+  for the owner, what can start now, ticket files whose status line is out of date, and
+  maps that could be lost (untracked, unpushed or outside git). `--check` exits 1 when
+  the page is older than a ticket file or would read differently; `--offline` skips
+  GitHub and says so on the page.
+- **Each live edit is one undo step in TouchDesigner.** The webserver component wraps
+  every edit it serves (create, update and delete through the node tools,
+  `exec_node_method`, one whole `execute_python_script` call) in an undo block, so the
+  artist can take back any single thing the agent did with Ctrl+Z. Edit > Undo names it
+  `TD Builder: <tool> <target>`. A script that fails part way leaves what ran as that
+  step, and the error answer says so; a script's own undo block folds into the step;
+  read-only requests make none. Each edit's answer carries `undo` (`step`, `recorded`).
+  `TD_BUILDER_LIVE_UNDO=0` in TouchDesigner's environment switches it off. Measured on
+  2025.33070: no measurable cost on a 100-node script. Needs the new component (MCP API
+  1.9.0); with an older one the live client says after each edit that Ctrl+Z will not
+  take it back.
+- **A lock that makes the live bridge answer this machine only.** Set
+  `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own environment and restart it.
+  The webserver component then binds its port to `127.0.0.1` (the Web Server DAT's
+  Local Address parameter) and refuses, with 403 and before the token check, any
+  caller that is not on this machine, any request from a web page, and any request
+  addressed to another name. Off by default: with the variable unset nothing
+  changes. The textport says which it is each time the server starts. Needs the new
+  component (MCP API 1.8.0); an older one ignores the variable.
+
 ### Fixed
+- **`get_td_node_errors` names the node for an error line that carries no path, whatever
+  TouchDesigner thinks the node's truth value is** (ticket 62; MCP API 1.13.1). Pull
+  request 128 made it a truth test. On 2025.33550 an empty CHOP, DAT and SOP all test
+  true (checked 2026-12-20), so no answer changed there; it is now an identity test.
+- **The recipe ingest reads every way a recipe gives a setting** (ticket 58):
+  `typical_values`, `value` and `typical_range`. The `glsl_particle_swarm` settings
+  (`value:`) and one `audio_reactive_visuals` range reached the KB as `op.param=` with
+  nothing after; they arrive at the next KB build. A test fails when a recipe's setting
+  comes out empty.
+- **The designer's build prompt no longer points at the operator index** (ticket 62):
+  that index was quarantined with `td_operators_v2.yaml`; the sentence now says what the
+  KB covers and how it marks retired operators, as `plan.md` does. A test fails if an
+  expert prompt, an expertise file or a skill names the operator index.
+- **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
+  address the live server calls; the component listens on port 9981 on every network
+  interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.
+- **The component boot tests cleared the read-only setting under a wrong name** and
+  failed on a machine with `TD_BUILDER_LIVE_READONLY` set.
+- **Tests no longer write restore-point copies** into the user's
+  `~/.td_builder/restore_points`.
 - **A GLSL POP output attribute that does not exist is named** (ticket 16; owner: in the
   live receipt, not in `td_validate`; MCP API 1.10.0). `outputattrs='P Cd'` compiled with
   no error and no warning and `Cd` was simply not there. The receipt after a GLSL POP

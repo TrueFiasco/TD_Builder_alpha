@@ -29,8 +29,16 @@ from utils.types import LogLevel, Result
 PUBLIC_ROUTES = {("GET", "/api/td/server/td")}
 
 
-# Keys of a failed result passed through to the client beside the error text.
-_ERROR_DETAIL_KEYS = ("existing", "protected")
+# Keys of a failed result passed through to the client beside the error text:
+# every key a service puts beside it (tests/unit/test_bridge_component_protected.py
+# fails on one left out). Since MCP API 1.13.1 also a refused or not-made wire's
+# families, inputs read back and undo report, update_node's ``failed`` list and a
+# refused node filter.
+_ERROR_DETAIL_KEYS = (
+	"existing", "protected",
+	"sourceFamily", "targetFamily", "inputs", "undo",
+	"failed", "filter",
+)
 
 
 class ApiServiceProtocol(Protocol):
@@ -469,8 +477,8 @@ class APIControllerOpenAPI(IController):
 							if hasattr(error_category, "__str__")
 							else None
 						),
-						# What a refusal names, for the client (MCP API 1.10.0): the
-						# node a taken name belongs to, the protected component.
+						# What a refusal names, for the client (MCP API 1.10.0, all of
+						# it since 1.13.1): see _ERROR_DETAIL_KEYS.
 						**{k: result[k] for k in _ERROR_DETAIL_KEYS if k in result},
 					}
 				)

@@ -115,7 +115,7 @@ When you call `find_parameter_usage` and retrieve examples, extract **ALL** para
 
 ## Operator Lookup
 
-The **Sweet 16** below are the most used operators, by name only: look up their parameters like any other. The **Operator Index** covers 650 of TouchDesigner 2025.33550's 655 operators (the 5 new in 2025.33550 come with the next KB rebuild). A name that is not in the index does not create, even if the KB still describes it (it keeps 19 retired operators, each marked).
+The **Sweet 16** below are the most used operators, by name only: look up their parameters like any other. The KB covers 650 of TouchDesigner 2025.33550's 655 operators (the 5 new in 2025.33550 come with the next KB rebuild). It also keeps 19 retired operators: `get_operator_info` gives each of those a `lifecycle` such as `deprecated` or `renamed`, says it cannot be created, and names its successor where there is one. A retired operator does not create.
 
 **For every operator:** Query `get_operator_info(operator="OPNAME")` (and `get_parameter_detail` / `hybrid_search`) before use.
 

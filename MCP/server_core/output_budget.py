@@ -1,14 +1,9 @@
-"""Output budgets for the two flood-prone offline tools (W4b, audit cluster C3).
+"""Output budget for ``hybrid_search`` (W4b, audit cluster C3).
 
-Two `td-builder` tools can blow past the model's context window:
-
-  * ``expand_toe_file(mode='full')`` returns the complete *lossless* JSON (operators
-    + raw files + ``.toc``) so it round-trips back into a ``.toe.dir``. On a large
-    project this is megabytes. (Now paged in mcp_server._full_view under the
-    answer budget, like the KB lookups; nothing is withheld.)
-  * ``hybrid_search`` returns ranked hits, and the handler enriches each hit with the
-    operator's full ``wiki_parameters`` — for a heavy op across several results that
-    balloons the envelope.
+``hybrid_search`` returns ranked hits, and the handler enriches each hit with the
+operator's full ``wiki_parameters`` — for a heavy op across several results that
+balloons the envelope past the model's context window. (``expand_toe_file`` and the KB
+lookups are paged instead, in mcp_server.)
 
 These are *pure* helpers (no MCP / KB / TD imports) so they unit-test in isolation in
 the PR CI lane. When output is over budget they replace the flood with an explicit,
@@ -35,9 +30,8 @@ def _cap(env_name: str, default: int) -> int:
     return default
 
 
-# Generous defaults: a normal component/query serialises well under these; only a
-# genuinely huge network or heavy multi-result enrichment trips the budget.
-# 64 KB: a client may refuse a longer answer outright (Claude Code did at 88,000
+# Generous default: a normal query serialises well under it; only heavy multi-result
+# enrichment trips the budget. 64 KB: a client may refuse a longer answer outright (Claude Code did at 88,000
 # characters), and a shed answer is worth more than a refused one.
 HYBRID_SEARCH_MAX_BYTES = _cap("TD_HYBRID_SEARCH_MAX_BYTES", 64 * 1024)
 

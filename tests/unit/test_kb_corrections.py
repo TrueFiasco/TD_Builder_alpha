@@ -107,10 +107,20 @@ def _help_desc(td_type, code):
             ("freedCHOP", "port"): "The port."}.get((td_type, code))
 
 
-def _apply(ops, data=None, measured=MEASURED):
+# The operators the census lists, as (family, name): wrnchAI CHOP is retired.
+CENSUS = {("TOP", "Corner Pin TOP"), ("TOP", "Constant TOP"), ("TOP", "Layer Mix TOP"),
+          ("SOP", "Text SOP"), ("CHOP", "FreeD In CHOP")}
+
+
+def _in_census(fam, name):
+    return (fam, name) in CENSUS
+
+
+def _apply(ops, data=None, measured=MEASURED, in_census=_in_census):
     return K.apply(ops, data or _data(), measured, param_description=_help_desc,
                    summary=lambda page: "The FreeD CHOP reads tracking." if page else None,
-                   page_of=lambda fam, name: "FreeD_In_CHOP" if name == "FreeD In CHOP" else None)
+                   page_of=lambda fam, name: "FreeD_In_CHOP" if name == "FreeD In CHOP" else None,
+                   in_census=in_census)
 
 
 def _by(ops):
@@ -183,6 +193,46 @@ def test_idempotent():
     assert not any(counts.values()), counts
 
 
+def test_never_retires_an_operator_the_census_lists():
+    """Ticket 66: a `retired` entry deletes the operator's whole record. If the
+    census still lists it, the entry is wrong (or the census is of another
+    build): refuse, and delete nothing."""
+    ops = _registry()
+    before = copy.deepcopy(ops)
+    with pytest.raises(K.CorrectionError, match="wrnchAI CHOP.*census still lists it"):
+        _apply(ops, in_census=lambda fam, name: (fam, name) in CENSUS | {("CHOP", "wrnchAI CHOP")})
+    assert ops == before, "nothing applied before the refusal"
+
+
+def test_a_retired_entry_with_no_record_is_still_checked():
+    data = _data()
+    data["lifecycle"]["Ghost TOP"] = {"family": "TOP", "lifecycle": "retired"}
+    with pytest.raises(K.CorrectionError, match="Ghost TOP"):
+        _apply(_registry(), data, in_census=lambda fam, name: name == "Ghost TOP")
+
+
+def test_a_rename_onto_an_existing_record_keeps_the_description():
+    """Ticket 66: when the registry has both the old and the real name, the old
+    record goes; its description must move to the real one (as it does when
+    only the old name is there)."""
+    ops = _registry()
+    _by(ops)["Constant TOP"]["parameters"].append(
+        {"code": "premultrgbbyalpha", "display_name": "Pre-Multiply RGB by Alpha"})
+    counts, _ = _apply(ops)
+    params = _by(ops)["Constant TOP"]["parameters"]
+    assert _codes(_by(ops)["Constant TOP"]) == ["premultrgbbyalpha"]
+    assert params[0]["description"] == "Multiply RGB by alpha."
+    assert counts["renames"] == 1
+
+
+def test_a_rename_onto_a_described_record_keeps_its_own_description():
+    ops = _registry()
+    _by(ops)["Constant TOP"]["parameters"].append(
+        {"code": "premultrgbbyalpha", "description": "Its own words."})
+    _apply(ops)
+    assert _by(ops)["Constant TOP"]["parameters"][0]["description"] == "Its own words."
+
+
 def test_never_removes_a_measured_name():
     data = _data()
     data["operators"]["Corner Pin TOP"]["remove_unreal"].append("level")
@@ -222,7 +272,8 @@ def test_a_correction_that_no_longer_fits_raises(mutate, match):
 def test_new_operator_without_a_summary_raises():
     with pytest.raises(K.CorrectionError, match="no summary"):
         K.apply(_registry(), _data(), MEASURED, param_description=_help_desc,
-                summary=lambda page: None, page_of=lambda fam, name: "FreeD_In_CHOP")
+                summary=lambda page: None, page_of=lambda fam, name: "FreeD_In_CHOP",
+                in_census=_in_census)
 
 
 def test_summary_from_html_takes_the_summary_section():

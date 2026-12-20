@@ -11,6 +11,12 @@ Analyze CHOP tokens and the Noise TOP settings of pull request 101, among
 others), with every gate green. The build now reads the tracked files of the
 checkout it runs from, and its preflight refuses a file that is missing, is
 the corpus copy, is not tracked, or carries uncommitted changes.
+
+Ticket 66: the census, operator types and corpus come from the MAIN tree
+(common.MAIN), so expertise from any other checkout mixes two trees. A build
+from a worktree, or from the main tree on another branch, passed this
+preflight. The rule now: the build runs from the main tree itself, on branch
+`main`; anything else is refused before a file is checked.
 """
 from __future__ import annotations
 
@@ -42,7 +48,7 @@ def repo(tmp_path):
     """A git repository with one committed expertise file."""
     r = tmp_path / "repo"
     (r / "Agents" / "expertise").mkdir(parents=True)
-    _git(r, "init", "-q")
+    _git(r, "init", "-q", "-b", "main")
     _git(r, "config", "user.email", "t@example.invalid")
     _git(r, "config", "user.name", "t")
     _git(r, "config", "core.autocrlf", "false")
@@ -89,11 +95,11 @@ def test_no_quarantined_file_is_a_build_input():
 # --- preflight_expertise() ----------------------------------------------------
 
 def test_tracked_clean_file_passes(repo):
-    assert build_kb.preflight_expertise(_paths(repo), repo) == []
+    assert build_kb.preflight_expertise(_paths(repo), repo, repo) == []
 
 
 def test_missing_file_refuses(repo):
-    problems = build_kb.preflight_expertise(_paths(repo, "palette_semantic_catalog.yaml"), repo)
+    problems = build_kb.preflight_expertise(_paths(repo, "palette_semantic_catalog.yaml"), repo, repo)
     assert len(problems) == 1
     assert "palette_semantic_catalog.yaml is missing" in problems[0]
 
@@ -101,7 +107,7 @@ def test_missing_file_refuses(repo):
 def test_untracked_file_refuses(repo):
     other = "palette_semantic_catalog.yaml"
     (repo / "Agents" / "expertise" / other).write_text("{}\n", encoding="utf-8")
-    problems = build_kb.preflight_expertise(_paths(repo, other), repo)
+    problems = build_kb.preflight_expertise(_paths(repo, other), repo, repo)
     assert len(problems) == 1
     assert other in problems[0] and "not tracked by git" in problems[0]
 
@@ -109,7 +115,7 @@ def test_untracked_file_refuses(repo):
 def test_uncommitted_change_refuses(repo):
     f = repo / "Agents" / "expertise" / NAME
     f.write_text("workflows: {changed: 1}\n", encoding="utf-8")
-    problems = build_kb.preflight_expertise(_paths(repo), repo)
+    problems = build_kb.preflight_expertise(_paths(repo), repo, repo)
     assert len(problems) == 1
     assert NAME in problems[0] and "uncommitted changes" in problems[0]
 
@@ -118,7 +124,7 @@ def test_staged_but_uncommitted_change_refuses(repo):
     f = repo / "Agents" / "expertise" / NAME
     f.write_text("workflows: {staged: 1}\n", encoding="utf-8")
     _git(repo, "add", "--", "Agents/expertise/" + NAME)
-    problems = build_kb.preflight_expertise(_paths(repo), repo)
+    problems = build_kb.preflight_expertise(_paths(repo), repo, repo)
     assert len(problems) == 1 and "uncommitted changes" in problems[0]
 
 
@@ -127,7 +133,7 @@ def test_the_untracked_corpus_copy_refuses(tmp_path, repo, monkeypatch):
     (res / "expertise").mkdir(parents=True)
     (res / "expertise" / NAME).write_text("workflows: {}\n", encoding="utf-8")
     monkeypatch.setattr(C, "RES", res)
-    problems = build_kb.preflight_expertise({NAME: res / "expertise" / NAME}, repo)
+    problems = build_kb.preflight_expertise({NAME: res / "expertise" / NAME}, repo, repo)
     assert len(problems) == 1
     assert NAME in problems[0] and "untracked corpus copy" in problems[0]
 
@@ -136,7 +142,7 @@ def test_a_file_outside_the_repository_refuses(tmp_path, repo):
     elsewhere = tmp_path / "elsewhere" / NAME
     elsewhere.parent.mkdir()
     elsewhere.write_text("workflows: {}\n", encoding="utf-8")
-    problems = build_kb.preflight_expertise({NAME: elsewhere}, repo)
+    problems = build_kb.preflight_expertise({NAME: elsewhere}, repo, repo)
     assert len(problems) == 1 and NAME in problems[0] and "outside the repository" in problems[0]
 
 
@@ -156,6 +162,51 @@ def test_main_refuses_on_an_expertise_problem_before_touching_out(tmp_path, monk
     assert ei.value.code == 2
     assert NAME in capsys.readouterr().out
     assert not out.exists()
+
+
+# --- ticket 66: only the main tree's `main` ------------------------------------
+
+def test_a_worktree_of_the_main_tree_refuses(tmp_path, repo):
+    """The build runs from a worktree: its expertise is committed and clean, but
+    the census and corpus come from the main tree."""
+    wt = tmp_path / "wt"
+    _git(repo, "worktree", "add", "-q", "-b", "feature", str(wt))
+    f = wt / "Agents" / "expertise" / NAME
+    f.write_text("workflows: {from_the_worktree: 1}\n", encoding="utf-8")
+    _git(wt, "commit", "-q", "-am", "worktree change")
+    problems = build_kb.preflight_expertise(_paths(wt), wt, repo)
+    assert len(problems) == 1
+    assert "not the main tree" in problems[0] and "wt" in problems[0]
+
+
+def test_the_main_tree_on_an_old_branch_refuses(repo):
+    _git(repo, "checkout", "-q", "-b", "old-work")
+    problems = build_kb.preflight_expertise(_paths(repo), repo, repo)
+    assert len(problems) == 1
+    assert "on branch old-work, not main" in problems[0]
+
+
+def test_the_main_tree_on_a_detached_head_refuses(repo):
+    _git(repo, "checkout", "-q", "--detach")
+    problems = build_kb.preflight_expertise(_paths(repo), repo, repo)
+    assert len(problems) == 1 and "not on a branch" in problems[0]
+
+
+def test_the_default_check_compares_this_checkout_with_the_main_tree(tmp_path, repo, monkeypatch):
+    """With no arguments (as main() calls it) the checkout is common.REPO and
+    the main tree common.MAIN: a worktree build is refused, the main tree's
+    `main` passes."""
+    wt = tmp_path / "wt"
+    _git(repo, "worktree", "add", "-q", "-b", "feature", str(wt))
+    monkeypatch.setattr(C, "MAIN", repo)
+    monkeypatch.setattr(C, "REPO", wt)
+    monkeypatch.setattr(C, "EXPERTISE", wt / "Agents" / "expertise")
+    monkeypatch.setattr(C, "EXPERTISE_INPUTS", {NAME: "ingest_recipes"})
+    problems = build_kb.preflight_expertise()
+    assert len(problems) == 1 and "not the main tree" in problems[0]
+    monkeypatch.setattr(C, "REPO", repo)
+    monkeypatch.setattr(C, "EXPERTISE", repo / "Agents" / "expertise")
+    assert build_kb.preflight_expertise() == []
 
 
 # --- guard: nothing reads the corpus expertise again ------------------------------

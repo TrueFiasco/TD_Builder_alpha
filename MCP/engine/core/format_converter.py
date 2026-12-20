@@ -254,13 +254,13 @@ class FormatConverter:
         network.uniform_findings = design_uniform_findings(builder_json)
         network.custom_par_findings = design_custom_par_findings(builder_json)
         network.item_list_findings = design_item_list_findings(
-            builder_json, lambda node: ":".join(self._split_family(node)))
+            builder_json, _node_layout.type_key)
         # Operators wired below the inputs they need: a hint, never an error.
         network.input_findings = input_notes
         # Nodes the builder would put on top of each other, docked helper DATs included,
         # placed by the builder's own numbers (core/node_layout.py): advice, never an error.
         network.layout_findings = _node_layout.design_layout_findings(
-            builder_json, lambda node: ":".join(self._split_family(node)),
+            builder_json, _node_layout.type_key,
             _node_layout.load_docked_specs())
 
         return network
@@ -304,22 +304,8 @@ class FormatConverter:
 
         return builder
 
-    @staticmethod
-    def _split_family(node: Dict[str, Any]):
-        """(family, type) the way the builder reads them: explicit ``family`` (any case),
-        the ``FAMILY:type`` colon form, or TouchDesigner's own ``noiseTOP`` spelling."""
-        family_str = str(node.get("family") or "").strip()
-        type_str = str(node.get("type") or "").strip()
-        if ":" in type_str:
-            pre, post = type_str.split(":", 1)
-            if not family_str or pre.strip().upper() == family_str.upper():
-                family_str, type_str = pre.strip(), post.strip()
-        for fam in _FAMILIES:
-            if (type_str.endswith(fam) and len(type_str) > len(fam)
-                    and family_str.upper() in ("", fam)):
-                family_str, type_str = fam, type_str[:-len(fam)].strip()
-                break
-        return family_str.upper(), type_str
+    # (family, type) the way the builder reads them (core/node_layout.py).
+    _split_family = staticmethod(_node_layout.split_family)
 
     def _node_problem(self, node: Any, where: str) -> Optional[str]:
         """One sentence naming what is wrong with a builder node and the form to use, or
@@ -399,8 +385,7 @@ class FormatConverter:
 
         inner = [c for c in _wires.scope_parts(node)[0]
                  if isinstance(c, dict) and c.get("name")]
-        natural = lambda d: [int(t) if t.isdigit() else t.lower()  # noqa: E731
-                             for t in re.split(r"(\d+)", str(d["name"]))]
+        natural = lambda d: _wires.natural_key(d["name"])  # noqa: E731
         return {"kind": "comp", "known": True, "index_authority": False,
                 "inputs": sorted((connector(c) for c in inner if _short_type_is(c, "in")),
                                  key=natural),

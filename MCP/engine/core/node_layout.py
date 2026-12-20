@@ -18,7 +18,7 @@ docked helper DATs sit 120 below their operator, 160 apart, so two GLSL TOPs 150
 helper DATs that overlap by 120 x 90.
 
 Overlaps are ADVICE: they never fail validation and never stop a build. With no overlap
-nothing is said, so an answer for a tidy design is the same as it was before this check.
+nothing is said.
 """
 import heapq
 import math
@@ -145,7 +145,12 @@ def given_position(node) -> Optional[list]:
 
 
 def type_key(node: dict) -> str:
-    """"FAMILY:type" of a design node, read the way td_validate and the builder read it:
+    """"FAMILY:type" of a design node (``split_family``)."""
+    return ":".join(split_family(node))
+
+
+def split_family(node: dict) -> Tuple[str, str]:
+    """(FAMILY, type) of a design node, read the way td_validate and the builder read it:
     an explicit family (any case), the "TOP:glsl" colon form, or the "glslTOP" form."""
     family = str(node.get("family") or "").strip()
     kind = str(node.get("type") or "").strip()
@@ -157,7 +162,7 @@ def type_key(node: dict) -> str:
         if kind.endswith(fam) and len(kind) > len(fam) and family.upper() in ("", fam):
             family, kind = fam, kind[:-len(fam)].strip()
             break
-    return f"{family.upper()}:{kind}"
+    return family.upper(), kind
 
 
 def docked_slots(op: dict, op_type: str, docked_specs: dict) -> List[int]:
@@ -172,14 +177,19 @@ def docked_slots(op: dict, op_type: str, docked_specs: dict) -> List[int]:
     return []
 
 
+def _tox_placeholder(node: dict) -> bool:
+    """An external .tox the builder writes as a base COMP placeholder."""
+    return bool(node.get("external_tox") or node.get("externaltox")) and \
+        str(node.get("family") or "").upper() != "COMP"
+
+
 def _footprint(node: dict, as_container: bool, docked_specs: dict):
     """(tile width, tile height, the last docked slot or -1) of a node."""
     if node.get("palette"):
         return TILE_W, TILE_H, -1
     if as_container:
         return COMP_TILE_W, COMP_TILE_H, -1
-    if (node.get("external_tox") or node.get("externaltox")) and \
-            str(node.get("family") or "").upper() != "COMP":
+    if _tox_placeholder(node):
         return TILE_W, TILE_H, -1
     slots = docked_slots(node, type_key(node), docked_specs)
     return TILE_W, TILE_H, (max(slots) if slots else -1)
@@ -380,11 +390,15 @@ def _place_scope(nodes, edges, docked_specs) -> Dict[str, list]:
         w, _, last = size[n]
         return _advance(w, last)
 
+    width: Dict[int, float] = {}
+    for n in lane:
+        a = adv(n)
+        width[rank[n]] = max(width.get(rank[n], a), a)
     col_x: Dict[int, float] = {}
     x = 0
     for c in range(max((rank[n] for n in lane), default=-1) + 1):
         col_x[c] = x
-        x += max((adv(n) for n in lane if rank[n] == c), default=ROW_STEP)
+        x += width.get(c, ROW_STEP)
     rows: List[List[str]] = [[] for _ in range(lanes)]
     for n in autos:
         if n in lane:
@@ -501,8 +515,7 @@ def design_layout(design: dict, type_of: Callable[[dict], str],
             put(scope, name, pos, (TILE_W, TILE_H))
             return
         op_type = type_of(op) or ""
-        if (op.get("external_tox") or op.get("externaltox")) and \
-                str(op.get("family") or "").upper() != "COMP":
+        if _tox_placeholder(op):
             put(scope, name, pos, (TILE_W, TILE_H))
             return                              # written as a base COMP
         docks(op, name, op_type, scope, pos)
@@ -511,20 +524,10 @@ def design_layout(design: dict, type_of: Callable[[dict], str],
     def docks(op, name, op_type, scope, pos):
         here = placed.setdefault(scope, {})
         specs = _specs_for(op_type, docked_specs)
-        if specs:
-            for slot, spec in enumerate(specs):
-                child = f"{name}{spec.get('suffix', '')}"
-                if child in here:
-                    continue                    # the design wrote that DAT itself
-                hp = spec.get("host_param")
-                if hp and _sets_param(op, hp):
-                    continue                    # the design points the operator elsewhere
+        for slot in docked_slots(op, op_type, docked_specs):
+            child = f"{name}{specs[slot].get('suffix', '')}" if specs else f"{name}_info"
+            if child not in here:               # else the design wrote that DAT itself
                 put(scope, child, docked_position(pos, slot), (TILE_W, TILE_H), str(name))
-        elif "glsl" in op_type.lower():
-            child = f"{name}_info"
-            if child not in here:
-                put(scope, child, docked_position(pos, INFO_FALLBACK_SLOT),
-                    (TILE_W, TILE_H), str(name))
 
     if not isinstance(design, dict):
         return placed

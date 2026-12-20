@@ -31,6 +31,7 @@ read the gitignored KB from the MAIN tree, `GroundTruth`, `ParamDefaults`).
 | `track_b_driver.py` | live round-trip (runs INSIDE TD via `execute_python_script`): create via `td_create` → read back `n.type`/`n.family` → set perturbed params → record to a resumable JSONL → destroy. Driven in slices (set `_B_START`/`_B_END`/`_B_RESET`, then `exec` it in a merged globals+locals namespace). |
 | `track_c_smoke.py` | search→build handoff: `hybrid_search`→`get_operator_info`→`get_parameter_detail`→build→`td_validate` over realistic briefs. |
 | `confirm_custom_pars.py` | builds a `.tox` with every supported custom parameter type, and writes the script to run in TouchDesigner that loads it, reads every custom parameter back and reports what differs from the design. |
+| `measure_error_check_cost.py` | decision input, not a gate: times an error scan (`errors`, `warnings`, `scriptErrors`) inside a running TouchDesigner for a small component, a large one and the whole project (from `/`, and without TouchDesigner's own `/ui` and `/sys`), the frame each scan ran in, the round trip of today's error tools, and a before/after-edit check. Needs `--only-in <project file name>`; works only in one scratch COMP it creates and destroys, saves nothing. |
 | `build_gate.py` | merger: unifies A+B, generates `proposed_fixes`, emits `grounding_token_map.json`, computes the release verdict. |
 
 The Track-D guardrail *prototype* that used to live here shipped for real as

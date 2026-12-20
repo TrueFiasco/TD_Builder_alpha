@@ -107,7 +107,7 @@ there.
 | get_td_classes | READ_ONLY | |
 | get_td_class_details | READ_ONLY | |
 | get_td_module_help | READ_ONLY | |
-| get_mutation_status | READ_ONLY | reports what committed since server start (post-timeout recovery) |
+| get_mutation_status | READ_ONLY | reports what committed since server start (post-timeout recovery); with `script_id`, returns a script's kept result |
 | get_cook_performance | READ_ONLY | reads cook times only (reading them does not cook); no undo step, the edit counter does not move (MCP API 1.13.0) |
 | **save_td_project** | **WRITE_CHECKPOINT** | default `checkpoint` mode: dialog-proof filesystem copy of the last-saved `.toe`; never mutates the graph; overwrites a stable target. `increment` mode saves to a new numbered file and moves the project there (not idempotent; see above) |
 | **create_td_node** | **DESTRUCTIVE** | adds a node (a taken name is refused → a repeat call fails, not idempotent) |

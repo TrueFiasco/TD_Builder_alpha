@@ -56,6 +56,13 @@ class _FakeClient:
         return await self._go(endpoint, params=params)
 
 
+def _created(sent):
+    """The body of the create request. The error check after an edit also reads the
+    component before it (a GET), so the create is not always the first request."""
+    return next(kw["json"] for endpoint, kw in sent
+                if endpoint == "/api/nodes" and kw.get("json") is not None)
+
+
 @pytest.fixture
 def live(live_server, monkeypatch):
     """Call a live tool through the MCP library's tools/call handler.
@@ -218,7 +225,7 @@ def test_create_takes_name_as_node_name(live):
         "parent_path": "/p", "node_type": "chopexecuteDAT", "name": "shipstate_apply"},
         _ok(_CREATED))
     assert is_error is False
-    assert sent[0][1]["json"]["nodeName"] == "shipstate_apply"
+    assert _created(sent)["nodeName"] == "shipstate_apply"
     assert "Created node: shipstate_apply" in text
 
 
@@ -235,7 +242,7 @@ def test_create_with_the_same_name_twice_is_fine(live):
         "parent_path": "/p", "node_type": "chopexecuteDAT",
         "name": "shipstate_apply", "node_name": "shipstate_apply"}, _ok(_CREATED))
     assert is_error is False
-    assert sent[0][1]["json"]["nodeName"] == "shipstate_apply"
+    assert _created(sent)["nodeName"] == "shipstate_apply"
 
 
 def test_create_says_when_the_name_was_not_given(live):

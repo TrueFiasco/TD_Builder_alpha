@@ -106,6 +106,9 @@ the client gives the script that reads it) and has no Follow Agent toggle
 (`get_td_info` says it cannot follow). One that runs 1.13.0 code from disk but
 was dragged in before has no toggle either (`get_td_info`: "no Follow Agent
 toggle"): drag the new `.tox` in to get it.
+A component older than 1.14.0 keeps no script results: a script that outlived the
+client's wait cannot be collected with `get_mutation_status(script_id=…)`, and the
+client says so in one line.
 
 ## Request size limit
 
@@ -345,6 +348,20 @@ The file really written is still read back from the project, and the answer
 names it if it is not the one asked. A component older than 1.10.0 leaves the
 preference on, so the number can be one higher than asked; the client says so
 after each save.
+
+## Collecting a script that outlived the wait
+
+Since MCP API 1.14.0 the component keeps the result, printed output and error of
+the last 8 scripts that ran (not those refused before running), each under the id
+the client sends with the script (`script_id` in the body of `POST
+/api/td/server/exec`; one is made when none comes). `GET
+/api/td/server/mutation_status` always names the newest (`last_script`, without
+its output) and lists `kept_script_ids`; with `?script_id=<id>` or `last` it adds
+`script`, the kept record. A field over 32,000 characters (8,000 for errors and
+stderr) keeps its start and end, and `cut` says how long it was. The client's
+timeout message names the id, so a script that finished after the client stopped
+waiting is collected instead of run again. The records live in memory and go when
+the component reloads.
 
 ## Creating a node with a name that is taken
 

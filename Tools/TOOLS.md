@@ -64,8 +64,13 @@ message rather than failing.
 | `update_td_node_parameters` | Set parameter values | `node_path`, `properties` |
 | `exec_node_method` | Call a method on a node | `node_path`, `method`, `args` |
 | `wire_td_node` | Connect or disconnect one input (one undo step) | `node_path`, `input_index`, `source_path`, `output_index`, `action` |
-| `execute_python_script` | Run Python inside TD | `script` |
+| `execute_python_script` | Run Python inside TD | `script`, `check_path` |
 | `get_td_classes` / `get_td_class_details` / `get_td_module_help` | TD Python API introspection | class/module name |
+
+The six tools that change the project (create, delete, update, wire, method, script) check for new
+errors after the edit and add only those to the answer: in the edited component, or in the whole
+project without TouchDesigner's own `/ui` and `/sys` after a rename or delete. A script is
+checked where `check_path` says, else in the whole project. `TD_LIVE_ERROR_CHECK=0` switches it off.
 
 ### Live tools — diagnostics
 | Tool | Purpose | Key inputs |
@@ -80,4 +85,4 @@ message rather than failing.
 | Tool | Purpose | Key inputs |
 |---|---|---|
 | `save_td_project` | Dialog-free checkpoint (copies the last-saved .toe to a restore point) | — |
-| `get_mutation_status` | Mutation counter + restore-point staleness | — |
+| `get_mutation_status` | Mutation counter + restore-point staleness; with `script_id`, the kept result of a script whose call timed out | `script_id` |

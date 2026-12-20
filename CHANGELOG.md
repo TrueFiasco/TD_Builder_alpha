@@ -233,6 +233,21 @@
   expert prompts match.
 
 ### Added
+- **The live edit tools check for new errors themselves.** After `create_td_node`,
+  `update_td_node_parameters`, `delete_td_node`, `wire_td_node`, `exec_node_method` and
+  `execute_python_script`, the client reads the errors and warnings of the edited
+  component just before and just after the edit and adds to the answer only the new
+  ones; nothing is added when there is nothing new, and one line says so when the
+  check could not run. A rename or delete reads the whole project, leaving out
+  TouchDesigner's own `/ui` and `/sys`, and says what it cannot see (an expression
+  that still uses the old name shows only once its node cooks). A script is checked
+  where its new `check_path` argument says, else in the whole project. Measured on
+  TouchDesigner 2025.33550: under 0.2 ms inside TouchDesigner for a 400-node
+  component and for a 500-node project without `/ui` and `/sys`; reading from `/`
+  would cost about 14 ms and a dropped frame, so it is never done. Two extra read
+  requests per edit, measured as about 30 ms more for a component edit and about
+  90 ms for a project-wide one; client only, no new component. `TD_LIVE_ERROR_CHECK=0`
+  switches it off.
 - **`wire_td_node`** (ticket 39; MCP API 1.12.0): connects or disconnects one input of
   a node as one undo step, a component at either end included, and refuses mismatched
   families and missing connectors before anything changes. Live tools 22 → 23. In the
@@ -304,6 +319,21 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **Every live tool call answers about 0.4 s sooner.** Each call builds a new HTTP
+  client, and httpx loaded the whole certificate bundle for each one: about 450 ms on
+  Windows, although TouchDesigner is reached over plain HTTP. The clients now share one
+  TLS context, built once per process (certificates are still checked for an `https`
+  URL). A parameter edit measured 450 ms before and 17 ms after.
+- **A script that outlives the wait is collected, not run again** (webserver
+  component MCP API 1.14.0; swap the component as for 1.6.0 below).
+  `execute_python_script` waits 120 s, and a host may give up sooner. TouchDesigner
+  finishes the script either way, and its result used to be lost: a heavy read had
+  to be run a second time. The webserver now keeps the result and printed output of
+  the last 8 scripts, each under an id the client sends. The timeout message names
+  that id, and `get_mutation_status(script_id=…)` (the id, or `"last"`) returns the
+  kept result; without `script_id` the answer names the last script and the kept
+  ids. A field over 32,000 characters keeps its start and end and says so. With an
+  older component the tool answers as before and says that it keeps no results.
 - **Three checks for the next KB build** (ticket 66; no KB was built for this change).
   The build refuses to run unless it runs from the main tree itself, on branch `main`:
   from a worktree, another branch or a detached HEAD it read the expertise text of that

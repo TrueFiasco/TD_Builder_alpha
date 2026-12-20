@@ -1,8 +1,10 @@
 """
 TD Builder v0.2 KB rebuild — shared scaffold (Phase 1, anatomy rebuild).
 
-Reads ONLY from the LOCAL build corpus at ``New KB build/Resources`` and stages
-all outputs under ``New KB build/Output/KB`` (never committed as a KB).
+Reads from the LOCAL build corpus at ``New KB build/Resources`` -- except the
+expertise text, which comes from the tracked ``Agents/expertise`` files (see
+EXPERTISE below) -- and stages all outputs under ``New KB build/Output/KB``
+(never committed as a KB).
 
 The chunk contract is driven by the Phase-0 eval harness (eval/predicates.py):
 every chunk's ``meta`` must carry the identity/type fields the relevance and
@@ -29,7 +31,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 # ---------------------------------------------------------------------------
-# Paths — the pipeline reads only from Resources, writes only to Output/KB.
+# Paths — the pipeline reads from Resources (expertise: the tracked files),
+# writes only to Output/KB.
 # ---------------------------------------------------------------------------
 # MAIN deliberately anchors to the MAIN tree: KB-build Resources/Output live
 # there even when this code runs from a worktree. Do NOT adopt paths.REPO_ROOT
@@ -48,7 +51,32 @@ SHIPPED_KB = MAIN / "KB"
 REGROUNDED = MAIN / "New KB build" / "Output" / "build_gate" / "operators.regrounded.json"
 
 HAIKU = RES / "haiku_output"
-EXPERT = RES / "expertise"
+# Expertise text is NOT read from the corpus: ``RES / "expertise"`` is an
+# untracked June-2026 copy that misses every later fix to the tracked files
+# (ticket 53). The build reads the TRACKED files of the checkout this code sits
+# in, and build_kb.preflight_expertise() refuses a file that is missing,
+# untracked or has uncommitted changes. It also refuses unless that checkout IS
+# the main tree (MAIN) on branch `main` (ticket 66): from a worktree or another
+# branch the expertise would not match the census and corpus read from MAIN.
+REPO = Path(__file__).resolve().parents[1]
+EXPERTISE = REPO / "Agents" / "expertise"
+# Every expertise file the build reads, by the module that reads it. The 8
+# files quarantined in December 2026 (quarantine/guidance_2026_12/expertise)
+# are not build inputs and are deliberately not read.
+EXPERTISE_INPUTS = {
+    "td_network_patterns.yaml": "ingest_recipes",     # PATTERN rows (workflows with a typical_chain)
+    "palette_semantic_catalog.yaml": "ingest_palette",  # palette component list + categories
+}
+
+
+def expertise_path(name: str) -> Path:
+    """The tracked expertise file the build reads. Only names listed in
+    EXPERTISE_INPUTS: a new input must be added there so the preflight checks it."""
+    if name not in EXPERTISE_INPUTS:
+        raise KeyError(f"{name} is not a listed KB-build expertise input (common.EXPERTISE_INPUTS)")
+    return EXPERTISE / name
+
+
 PAL_LOSSLESS = RES / "palette_lossless"
 SNIPPETS = RES / "snippets"
 GT = RES / "operator_ground_truth"
@@ -94,9 +122,8 @@ def census_operators(census_path: Optional[Path] = None) -> dict[str, list[str]]
 
 def source_td_build(census_path: Optional[Path] = None) -> Optional[str]:
     """The TouchDesigner build the KB's ground truth was captured from, in the
-    census format (``099.2025.32820``). This replaces a hard-coded stamp that
-    still named an older build than the inputs the build reads. None when the
-    census is absent or names no build; build_kb refuses to build then."""
+    census format (``099.2025.32820``). None when the census is absent or names
+    no build; build_kb refuses to build then."""
     p = Path(census_path) if census_path is not None else GT_CENSUS
     try:
         tb = json.loads(p.read_text(encoding="utf-8")).get("td_build")
@@ -337,14 +364,6 @@ PARAM_RULES: dict[tuple[str, str, str], str] = {
         "it must be selected here; otherwise the shader fails to compile with "
         "\"'P' : undeclared identifier\".",
     # --- migrated from Agents/expertise (2026-07-02 review; sources noted) ---
-    ("CHOP", "Select CHOP", "channames"):
-        "Space-separated name lists can fail in offline .tox builds (only the first "
-        "channel selected) — prefer wildcard patterns ('t*') over 'tx ty'; never "
-        "comma-separate.",  # PROB-002, validated
-    ("DAT", "Table DAT", "cellexpr"):
-        "Python expressions with parentheses may not serialize correctly into "
-        ".toe/.tox — prefer simple literals in cell expressions, or verify the "
-        "built file.",  # PROB-012, validated workaround
     ("COMP", "Geometry COMP", "instanceactive"):
         "Per-instance active SELECTOR (StrMenu naming an attribute), NOT an on/off "
         "switch — a boolean here makes TD hunt for an attribute literally named "
@@ -605,15 +624,28 @@ class Identity:
         # which then see the corrected names and the new operators.
         import corrections
         data, measured, helpdoc = load_corrections()
+        gt = json.loads(operator_types_path().read_text(encoding="utf-8"))
         pages = {(fam, _norm(e.get("name"))): e.get("name")
-                 for fam, es in (json.loads(operator_types_path().read_text(
-                     encoding="utf-8")).get("operators") or {}).items() for e in es}
+                 for fam, es in (gt.get("operators") or {}).items() for e in es}
+        # The census lists an operator when operator_types.json (generated from
+        # it; build_kb.preflight checks they agree) names it, or names the
+        # create token of the registry record's python_class.
+        creatable = {e.get("td_create") for es in (gt.get("operators") or {}).values()
+                     for e in es if e.get("td_create")}
+        pyclass = {(o.get("family"), o.get("name")): o.get("python_class")
+                   for o in self.operators}
+
+        def in_census(fam: str, name: str) -> bool:
+            pc = pyclass.get((fam, name)) or ""
+            return ((fam, _norm(name)) in pages
+                    or (pc.endswith("_Class") and pc[:-6] in creatable))
         self.corrections: dict[str, int]
         self.retired: set[tuple[str, str]]
         self.corrections, self.retired = corrections.apply(
             self.operators, data, measured,
             param_description=helpdoc.param_description, summary=helpdoc.summary,
-            page_of=lambda fam, name: pages.get((fam, _norm(name))))
+            page_of=lambda fam, name: pages.get((fam, _norm(name))),
+            in_census=in_census)
         # Grounded write-rules + wrong-token prose fixes (same mutate-raw contract)
         self.param_rules_applied: int = enrich_param_rules(self.operators)
         # Live-harvested docked-DAT summaries (same mutate-raw contract)
@@ -625,8 +657,6 @@ class Identity:
         self.pyclass_to_n: dict[str, str] = {}
         self.name_norm_to_n: dict[str, str] = {}
         gt_by_fam_name: dict[tuple[str, str], str] = {}
-        gt_path = operator_types_path()
-        gt = json.loads(gt_path.read_text(encoding="utf-8"))
         for fam, entries in (gt.get("operators") or {}).items():
             for e in entries:
                 tdc = e.get("td_create")

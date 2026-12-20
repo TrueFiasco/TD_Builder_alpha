@@ -7,11 +7,13 @@ Author: FELIX (Feature Engineer)
 Date: 2024-12-25n"""
 
 import base64
+import time
 from typing import Any, Optional
 
 import td
 from utils.logging import log_message
-from utils.td_wires import parent_path as _parent_path  # noqa: F401 - kept for callers
+from utils.td_errors import component_path, is_interface_path
+from utils.td_wires import parent_path as _parent_path
 from utils.td_wires import wire as _wire
 from utils.td_wires import wires_into as _wires_into
 from utils.types import LogLevel, Result
@@ -90,6 +92,15 @@ def _scaled_size(width: int, height: int, longest: int) -> tuple:
     return max(1, round(width * longest / height)), longest
 
 
+def _dock_name(node):
+    """The name of the operator ``node`` is docked to, or None."""
+    try:
+        host = getattr(node, 'dock', None)
+        return str(host.name) if host is not None else None
+    except Exception:  # noqa: BLE001 -- a layout read never fails on one node
+        return None
+
+
 def _boundary_wires(comp) -> list:
     """Wires that cross ``comp``'s own boundary: from outside into one of its
     inputs (inside, the In operator ``via``), and from one of its outputs (inside,
@@ -115,6 +126,103 @@ def _boundary_wires(comp) -> list:
                 'via': via.path if via is not None else None,
             })
     return out
+
+def cook_age(node) -> dict:
+    """How old an operator's cook time is (ticket 13, MCP API 1.11.0).
+
+    Measured on TouchDesigner 2025.33550: an operator nothing views or uses stops
+    cooking and keeps its last ``cookTime``; one that never cooked has
+    ``cookAbsFrame`` -1 and ``cookTime`` 0.0. Reading ``cookTime`` or
+    ``gpuMemory`` does not cook it; reading a TOP's ``width``, ``height``,
+    ``aspect`` or ``pixelFormat`` does when it needs a cook, so call this first.
+    ``frames_since_cook`` counts from ``absTime.frame`` (None when it never
+    cooked or the build cannot say); ``cooked_recently`` is true when it cooked
+    this frame or the one before. Never raises."""
+    out = {'cook_abs_frame': None, 'frames_since_cook': None,
+           'cooked_recently': False, 'cook_rate': None}
+    try:
+        out['cook_rate'] = getattr(getattr(td, 'project', None), 'cookRate', None)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        last = getattr(node, 'cookAbsFrame', None)
+        if last is None:
+            return out
+        last = int(last)
+        out['cook_abs_frame'] = last
+        if last >= 0:
+            ago = max(int(td.absTime.frame) - last, 0)
+            out['frames_since_cook'] = ago
+            out['cooked_recently'] = ago <= 1
+    except Exception:  # noqa: BLE001 - an age must never break the answer
+        pass
+    return out
+
+
+def _cooked_since(node, before) -> bool:
+    """Whether the operator cooked after ``cook_age`` read ``before``."""
+    try:
+        now = int(getattr(node, 'cookAbsFrame'))
+        return before is not None and now != before
+    except Exception:  # noqa: BLE001
+        return False
+
+
+# Ticket 40 (MCP API 1.13.0): get_cook_performance.
+COOK_PERF_DEFAULT_LIMIT = 20
+COOK_PERF_MAX_LIMIT = 100
+COOK_PERF_SCAN_SECONDS = 1.0
+COOK_PERF_SORTS = ("total", "cpu", "gpu")
+_COOK_PERF_FAMILIES = ("TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP")
+
+
+# Ticket 41 (MCP API 1.13.0): POP values through get_top_info.
+POP_SAMPLE_DEFAULT = 5
+POP_SAMPLE_MAX = 20
+POP_SAMPLE_MAX_ATTRIBUTES = 24
+POP_VALUE_MAX_COMPONENTS = 16
+
+
+def _plain_value(v):
+    """One attribute value as JSON: a number, or a list of numbers (vectors, arrays)."""
+    if isinstance(v, (int, float, str, bool)) or v is None:
+        return round(v, 6) if isinstance(v, float) else v
+    try:
+        return [round(x, 6) if isinstance(x, float) else x for x in list(v)]
+    except TypeError:
+        try:
+            return round(float(v), 6)
+        except Exception:  # noqa: BLE001
+            return str(v)
+
+
+def _ms(node, attr) -> float:
+    try:
+        value = float(getattr(node, attr, 0.0) or 0.0)
+    except Exception:  # noqa: BLE001
+        return 0.0
+    return value if value > 0 else 0.0
+
+
+def _flag(node, attr) -> bool:
+    try:
+        return getattr(node, attr, False) is True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _share(ms: float, budget: Optional[float]) -> Optional[float]:
+    return round(ms / budget * 100.0, 3) if budget else None
+
+
+def _serving_component_path() -> Optional[str]:
+    """The webserver component serving this request (``td.parent()``), or None."""
+    try:
+        host = td.parent()
+    except Exception:  # noqa: BLE001
+        return None
+    return component_path(host)
+
 
 class CaptureService:
     """
@@ -299,7 +407,7 @@ class CaptureService:
             raise
         return scaler
 
-    def get_top_info(self, operator_path: str) -> Result:
+    def get_top_info(self, operator_path: str, sample_count=None, sample_start=0) -> Result:
         """
         Get information about a TOP operator without capturing its output.
 
@@ -320,24 +428,33 @@ class CaptureService:
                     'error': f"Operator not found: {operator_path}"
                 }
 
+            # Ticket 13: the age BEFORE anything below can cook the TOP (reading its
+            # size does, measured on 2025.33550; hasattr reads it too).
+            age = cook_age(top_op)
+
+            # Ticket 41 (MCP API 1.13.0): a POP answers with what it holds.
+            if str(getattr(top_op, 'family', '')) == 'POP':
+                return self._pop_values(top_op, operator_path, age, sample_count, sample_start)
+
             if not hasattr(top_op, 'width'):
                 return {
                     'success': False,
-                    'error': f"Operator is not a TOP: {operator_path}"
+                    'error': (f"Operator is neither a TOP nor a POP: {operator_path} "
+                              f"(family {getattr(top_op, 'family', '?')})")
                 }
 
-            return {
-                'success': True,
-                'data': {
-                    'operator_path': operator_path,
-                    'width': top_op.width,
-                    'height': top_op.height,
-                    'aspect': top_op.aspect if hasattr(top_op, 'aspect') else None,
-                    'pixel_format': str(top_op.pixelFormat) if hasattr(top_op, 'pixelFormat') else None,
-                    'gpu_memory': top_op.gpuMemory if hasattr(top_op, 'gpuMemory') else None,
-                    'cook_time': top_op.cookTime if hasattr(top_op, 'cookTime') else None,
-                }
+            data = {
+                'operator_path': operator_path,
+                'width': top_op.width,
+                'height': top_op.height,
+                'aspect': top_op.aspect if hasattr(top_op, 'aspect') else None,
+                'pixel_format': str(top_op.pixelFormat) if hasattr(top_op, 'pixelFormat') else None,
+                'gpu_memory': top_op.gpuMemory if hasattr(top_op, 'gpuMemory') else None,
+                'cook_time': top_op.cookTime if hasattr(top_op, 'cookTime') else None,
             }
+            age['cooked_by_this_call'] = _cooked_since(top_op, age['cook_abs_frame'])
+            data.update(age)
+            return {'success': True, 'data': data}
 
         except Exception as e:
             log_message(f"Error getting TOP info: {str(e)}", LogLevel.ERROR)
@@ -345,6 +462,288 @@ class CaptureService:
                 'success': False,
                 'error': f"Exception getting TOP info: {str(e)}"
             }
+
+    def _pop_values(self, pop, operator_path, age, sample_count, sample_start) -> Result:
+        """Ticket 41 (MCP API 1.13.0): what a POP holds, read from the POP itself.
+
+        Counts (points, primitives, vertices), ``bounds()`` (never
+        ``computeBounds()``: zeros on a POP), each attribute class with name, type,
+        components and whether it is an array, and a sample of values: at most
+        ``POP_SAMPLE_MAX`` elements from ``sample_start``, each value at most
+        ``POP_VALUE_MAX_COMPONENTS`` numbers. Start and count are passed as keywords
+        only: given by position TouchDesigner ignores them and downloads every point
+        (measured on 2025.33550). Reading the POP makes it cook when it needs to, so
+        the values follow a change made just before (a POP to CHOP is one cook
+        behind); ``age`` was taken before any read, and ``cooked_by_this_call`` says
+        whether this read made it cook.
+        """
+        try:
+            count = POP_SAMPLE_DEFAULT if sample_count is None else int(sample_count)
+            start = int(sample_start or 0)
+        except (TypeError, ValueError):
+            return {'success': False, 'error': "sample_count and sample_start must be whole numbers."}
+        if count < 0 or start < 0:
+            return {'success': False, 'error': "sample_count and sample_start must be 0 or more."}
+        capped = count > POP_SAMPLE_MAX
+        count = min(count, POP_SAMPLE_MAX)
+
+        data = {'operator_path': operator_path, 'family': 'POP',
+                'type': str(getattr(pop, 'OPType', '') or '')}
+        totals = {}
+        for key, method in (('num_points', 'numPoints'), ('num_prims', 'numPrims'),
+                            ('num_verts', 'numVerts')):
+            try:
+                totals[key] = int(getattr(pop, method)())
+            except Exception:  # noqa: BLE001
+                totals[key] = None
+        data.update(totals)
+        data['bounds'] = self._read_bounds(pop)
+        sample = {'start': start, 'count': count, 'capped': capped,
+                  'points': {}, 'verts': {}, 'prims': {}, 'cut_values': []}
+        for cls, attrs_name, reader, total in (
+                ('point', 'pointAttributes', 'points', totals['num_points']),
+                ('vert', 'vertAttributes', 'verts', totals['num_verts']),
+                ('prim', 'primAttributes', 'prims', totals['num_prims'])):
+            listed = []
+            try:
+                attrs = list(getattr(pop, attrs_name, None) or [])
+            except Exception:  # noqa: BLE001
+                attrs = []
+            for a in attrs:
+                if a is None:
+                    continue
+                listed.append({'name': str(getattr(a, 'name', '?')),
+                               'type': str(getattr(a, 'type', '?')).rsplit('.', 1)[-1],
+                               'size': getattr(a, 'size', None),
+                               'is_array': bool(getattr(a, 'isArray', False))})
+            data[f'{cls}_attributes'] = listed
+            n = count if total is None else max(min(count, total - start), 0)
+            if n <= 0:
+                continue
+            for a in listed[:POP_SAMPLE_MAX_ATTRIBUTES]:
+                try:
+                    raw = getattr(pop, reader)(a['name'], startIndex=start, count=n)
+                    values = [_plain_value(v) for v in list(raw)[:n]]
+                except Exception as e:  # noqa: BLE001 - one attribute must not fail the answer
+                    sample[reader][a['name']] = f"not read: {e}"
+                    continue
+                cut = False
+                for i, v in enumerate(values):
+                    if isinstance(v, list) and len(v) > POP_VALUE_MAX_COMPONENTS:
+                        values[i] = v[:POP_VALUE_MAX_COMPONENTS]
+                        cut = True
+                if cut:
+                    sample['cut_values'].append(a['name'])
+                sample[reader][a['name']] = values
+            if len(listed) > POP_SAMPLE_MAX_ATTRIBUTES:
+                sample.setdefault('attributes_not_sampled', []).extend(
+                    a['name'] for a in listed[POP_SAMPLE_MAX_ATTRIBUTES:])
+        data['sample'] = sample
+        data['cook_time'] = getattr(pop, 'cookTime', None)
+        age['cooked_by_this_call'] = _cooked_since(pop, age['cook_abs_frame'])
+        data.update(age)
+        return {'success': True, 'data': data}
+
+    def get_cook_performance(
+        self,
+        path: str = "/",
+        limit=COOK_PERF_DEFAULT_LIMIT,
+        offset=0,
+        sort: str = "total",
+        family: Optional[str] = None,
+    ) -> Result:
+        """Ticket 40 (MCP API 1.13.0): what the operators under ``path`` cost to run.
+
+        Every operator below ``path`` (the whole tree; from the root, TouchDesigner's
+        own ``/ui`` and ``/sys`` are left out) with a cook time is ranked by its OWN
+        cook time (``sort``: ``total`` = CPU + GPU, ``cpu`` or ``gpu``); a component's
+        children are rows of their own, so nothing is counted twice. Each row gives
+        CPU and GPU ms, each as a share of the frame (1000 / cook rate ms), and how
+        long ago it last cooked (``cook_age``, ticket 13). The list is capped
+        (``limit``, at most ``COOK_PERF_MAX_LIMIT``) and paged (``offset``); the
+        answer counts what was left out. The totals for the frame count only the
+        operators that cooked this frame or the one before: an operator that stopped
+        cooking keeps its last numbers, which are not a cost now. ``branches`` gives
+        each component directly under ``path`` the sum of what cooked recently inside
+        it (itself included), to read a large project one branch at a time.
+
+        Read-only: nothing is cooked (reading the cook times does not cook, measured
+        on 2025.33550), no undo step, the edit counter does not move. The scan stops
+        after ``COOK_PERF_SCAN_SECONDS``; ``complete`` then says it was cut.
+        """
+        sort = str(sort or "total").strip().lower()
+        if sort not in COOK_PERF_SORTS:
+            return {'success': False, 'error': (
+                f"sort must be one of {', '.join(COOK_PERF_SORTS)} (total = cpu + gpu), "
+                f"got {sort!r}.")}
+        fam = None
+        if family:
+            fam = str(family).strip().upper()
+            if fam not in _COOK_PERF_FAMILIES:
+                return {'success': False, 'error': (
+                    f"Unknown family {family!r}: use one of {', '.join(_COOK_PERF_FAMILIES)}.")}
+        try:
+            limit = int(COOK_PERF_DEFAULT_LIMIT if limit is None else limit)
+            offset = int(offset or 0)
+        except (TypeError, ValueError):
+            return {'success': False, 'error': "limit and offset must be whole numbers."}
+        if limit < 1 or offset < 0:
+            return {'success': False, 'error': "limit must be 1 or more and offset 0 or more."}
+        limit = min(limit, COOK_PERF_MAX_LIMIT)
+
+        scope = td.op(path or "/")
+        if scope is None or not getattr(scope, 'valid', True):
+            return {'success': False, 'error': f"Operator not found: {path}"}
+        scope_path = str(getattr(scope, 'path', path))
+
+        rate = None
+        try:
+            rate = float(getattr(getattr(td, 'project', None), 'cookRate', None) or 0) or None
+        except Exception:  # noqa: BLE001
+            rate = None
+        budget = 1000.0 / rate if rate else None
+
+        deadline = time.monotonic() + COOK_PERF_SCAN_SECONDS
+        complete = True
+        interface_left_out = False
+        rows = []
+        scanned = never = stale = 0
+        recent_cpu = recent_gpu = 0.0
+        try:
+            if scope_path == "/":
+                # Never walk /ui and /sys (about 32,000 operators): skip them whole.
+                candidates = []
+                for top in scope.findChildren(maxDepth=1):
+                    if is_interface_path(getattr(top, 'path', '')):
+                        interface_left_out = True
+                        continue
+                    candidates.append(top)
+                    candidates.extend(top.findChildren())
+            else:
+                candidates = [scope] + list(scope.findChildren())
+        except Exception as e:  # noqa: BLE001
+            return {'success': False, 'error': f"Could not list the operators under {scope_path}: {e}"}
+        # The webserver component serving this request is left out: its callbacks
+        # DAT cooks while it serves a request (this one included), measured on
+        # 2025.33550 at 115 ms "this frame", which is not the project's cost.
+        bridge = _serving_component_path()
+        bridge_left_out = 0
+        for node in candidates:
+            if time.monotonic() >= deadline:
+                complete = False
+                break
+            node_path = str(getattr(node, 'path', ''))
+            if bridge and (node_path == bridge or node_path.startswith(bridge + "/")):
+                bridge_left_out += 1
+                continue
+            node_family = str(getattr(node, 'family', '') or '')
+            if fam and node_family != fam:
+                continue
+            scanned += 1
+            cpu, gpu = _ms(node, 'cpuCookTime'), _ms(node, 'gpuCookTime')
+            if not cpu and not gpu:
+                cpu = _ms(node, 'cookTime')
+            age = cook_age(node)
+            if age['cook_abs_frame'] is not None and age['cook_abs_frame'] < 0:
+                never += 1
+                continue
+            if not cpu and not gpu:
+                continue
+            # TouchDesigner's own flags too: after a slow frame absTime.frame jumps
+            # (measured: an operator cooking every frame read "2 frames ago" right
+            # after the component was loaded), while cookedPreviousFrame stays true.
+            recent = bool(age['cooked_recently'] or _flag(node, 'cookedThisFrame')
+                          or _flag(node, 'cookedPreviousFrame'))
+            age['cooked_recently'] = recent
+            if recent:
+                recent_cpu += cpu
+                recent_gpu += gpu
+            else:
+                stale += 1
+            rows.append({
+                'path': node_path,
+                'type': str(getattr(node, 'OPType', '') or ''),
+                'family': node_family,
+                'cpu_ms': round(cpu, 4),
+                'gpu_ms': round(gpu, 4),
+                'cpu_share': _share(cpu, budget),
+                'gpu_share': _share(gpu, budget),
+                'cook_abs_frame': age['cook_abs_frame'],
+                'frames_since_cook': age['frames_since_cook'],
+                'cooked_recently': age['cooked_recently'],
+            })
+
+        key = {'total': lambda r: r['cpu_ms'] + r['gpu_ms'],
+               'cpu': lambda r: r['cpu_ms'], 'gpu': lambda r: r['gpu_ms']}[sort]
+        rows.sort(key=lambda r: (-key(r), r['path']))
+        for i, r in enumerate(rows):
+            r['rank'] = i + 1
+        page = rows[offset:offset + limit]
+
+        # The components directly under the scope, each with the sum of the own
+        # times of what was read inside it (itself included) that cooked recently.
+        # Not childrenCPUCookTime: measured on 2025.33550 it keeps an old total
+        # (its childrenCPUCookAbsFrame was 542 frames old while the children cooked
+        # every frame).
+        branches = []
+        prefix = scope_path.rstrip("/") + "/"
+        by_branch = {}
+        for r in rows:
+            if r['path'].startswith(prefix):
+                head = prefix + r['path'][len(prefix):].split("/", 1)[0]
+                by_branch.setdefault(head, []).append(r)
+        try:
+            for child in scope.findChildren(maxDepth=1):
+                if not getattr(child, 'isCOMP', False):
+                    continue
+                child_path = str(getattr(child, 'path', ''))
+                if scope_path == "/" and is_interface_path(child_path):
+                    continue
+                if bridge and child_path == bridge:
+                    continue
+                inside = by_branch.get(child_path, [])
+                b_cpu = sum(r['cpu_ms'] for r in inside if r['cooked_recently'])
+                b_gpu = sum(r['gpu_ms'] for r in inside if r['cooked_recently'])
+                branches.append({'path': child_path, 'cpu_ms': round(b_cpu, 4),
+                                 'gpu_ms': round(b_gpu, 4), 'cpu_share': _share(b_cpu, budget),
+                                 'gpu_share': _share(b_gpu, budget),
+                                 'operators': len(inside),
+                                 'stale': sum(1 for r in inside if not r['cooked_recently'])})
+        except Exception:  # noqa: BLE001 - the branch table is extra; never fail for it
+            pass
+        branches.sort(key=lambda b: (-(b['cpu_ms'] + b['gpu_ms']), b['path']))
+
+        data = {
+            'path': scope_path,
+            'sort': sort,
+            'cook_rate': rate if rate is None or rate != int(rate) else int(rate),
+            'budget_ms': budget,
+            'frame': getattr(getattr(td, 'absTime', None), 'frame', None),
+            'scanned': scanned,
+            'measured': len(rows),
+            'never_cooked': never,
+            'stale': stale,
+            'recent_cpu_ms': round(recent_cpu, 4),
+            'recent_gpu_ms': round(recent_gpu, 4),
+            'recent_cpu_share': _share(recent_cpu, budget),
+            'recent_gpu_share': _share(recent_gpu, budget),
+            'rows': page,
+            'offset': offset,
+            'limit': limit,
+            'returned': len(page),
+            'left_out': max(len(rows) - offset - len(page), 0),
+            'branches': branches[:10],
+            'branches_left_out': max(len(branches) - 10, 0),
+            'complete': complete,
+            'interface_left_out': interface_left_out,
+            'bridge_left_out': bridge_left_out,
+            'bridge': bridge if bridge_left_out else None,
+        }
+        if offset + len(page) < len(rows):
+            data['next_offset'] = offset + len(page)
+        if fam:
+            data['filter'] = {'family': fam}
+        return {'success': True, 'data': data}
 
     def capture_network_layout(self, comp_path: str, depth: int = 1) -> Result:
         """
@@ -398,6 +797,13 @@ class CaptureService:
                     'family': child.family if hasattr(child, 'family') else '',
                     'x': child.nodeX if hasattr(child, 'nodeX') else 0,
                     'y': child.nodeY if hasattr(child, 'nodeY') else 0,
+                    # Ticket 17 (MCP API 1.12.0): the tile and what it is docked to,
+                    # so the client can name nodes that sit on top of each other
+                    # (it uses the engine's node_layout.overlap_groups).
+                    'w': getattr(child, 'nodeWidth', None),
+                    'h': getattr(child, 'nodeHeight', None),
+                    'docked_to': _dock_name(child),
+                    'parent': _parent_path(child),
                 }
                 nodes.append(node_info)
 

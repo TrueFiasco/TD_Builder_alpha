@@ -177,11 +177,11 @@ When td_glsl_expert provides shader code, embed in glslTOP/glslMAT:
   "name": "glsl1",
   "type": "glslTOP",
   "parameters": {},
-  "content": "// GLSL shader code here\nvoid main() { ... }"
+  "shader": "// GLSL shader code here\nvoid main() { ... }"
 }
 ```
 
-The "content" field populates the .text file for glslTOP/glslMAT operators.
+The `shader` field fills the GLSL op's own pixel shader DAT, which the builder docks and links (a vertex shader goes in `vertex_shader`, a compute shader in `compute_shader`). A separate Text DAT takes its text in `content`.
 
 ### Which input a wire takes
 

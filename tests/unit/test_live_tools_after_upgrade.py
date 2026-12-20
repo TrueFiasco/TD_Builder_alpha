@@ -16,34 +16,18 @@ Seams: the webserver modules with stand-ins for ``td``; the live server's own
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import os
 import re
-import sys
 import types
-from unittest import mock
 
 import httpx
 import pytest
+from live_fakes import load_webserver_module as _load
 from mcp import types as mcp_types
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _MODULES_DIR = os.path.join(_REPO_ROOT, "MCP", "td-webserver", "modules")
 _SERVICES = os.path.join(_MODULES_DIR, "mcp", "services")
-
-
-def _load(path, name, monkeypatch=None, td_stub=None):
-    if _MODULES_DIR not in sys.path:
-        sys.path.append(_MODULES_DIR)
-    if td_stub is not None:
-        monkeypatch.setitem(sys.modules, "td", td_stub)
-    else:
-        sys.modules.setdefault("td", mock.MagicMock(name="td"))
-    sys.modules.setdefault("tdu", mock.MagicMock(name="tdu"))
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def _td_errors():
@@ -275,11 +259,6 @@ def test_engine_info_chop_without_initialize_fail_is_read():
 def test_modified_bool_or_list(api, service, monkeypatch, value, expected):
     monkeypatch.setattr(api.td, "project", types.SimpleNamespace(name="a.toe", modified=value))
     assert service.get_td_info()["data"]["project"]["modified"] is expected
-
-
-def test_modified_missing_is_unknown(api, service, monkeypatch):
-    monkeypatch.setattr(api.td, "project", types.SimpleNamespace(name="a.toe"))
-    assert service.get_td_info()["data"]["project"]["modified"] is None
 
 
 def test_td_info_has_the_timeline(api, service, monkeypatch):

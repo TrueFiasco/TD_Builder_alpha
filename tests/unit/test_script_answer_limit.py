@@ -118,7 +118,8 @@ def test_a_failed_script_with_long_output_is_cut(monkeypatch):
 
 
 def test_a_small_answer_is_unchanged(monkeypatch):
-    out = _script(monkeypatch, {"result": 3, "stdout": "hello\n", "stderr": ""})
+    out = _script(monkeypatch, {"result": 3, "stdout": "hello\n", "stderr": "",
+                                "undo": {"step": "TD Builder: execute_python_script", "recorded": True}})
     assert out == "## Script Execution Result\n\n**Result**: 3\n\n**Stdout**:\n```\nhello\n\n```\n"
 
 
@@ -131,7 +132,8 @@ def test_exec_node_method_answer_is_cut_under_budget(monkeypatch):
 
 
 def test_exec_node_method_small_answer_is_unchanged(monkeypatch):
-    out = _method(monkeypatch, {"result": [1, 2]})
+    out = _method(monkeypatch, {"result": [1, 2],
+                                "undo": {"step": "TD Builder: exec_node_method", "recorded": True}})
     assert out == '{\n  "result": [\n    1,\n    2\n  ]\n}'
 
 

@@ -30,6 +30,8 @@ __all__ = [
     "captureOpViewer",
     # W-A2: GLSL compile status
     "getGlslStatus",
+    # Ticket 40: ranked cook times
+    "getCookPerformance",
 ]
 
 
@@ -103,10 +105,14 @@ def getTopInfo(**kwargs) -> Result:
     """
     Handler for GET /api/feedback/top/info
 
-    Gets metadata about a TOP operator without capturing its output.
+    Gets metadata about a TOP operator without capturing its output. On a POP
+    (MCP API 1.13.0, ticket 41): counts, bounds, attributes with their types and a
+    capped sample of values.
 
     Query parameters:
-        - operator_path: Path to the TOP operator
+        - operator_path: Path to the TOP or POP operator
+        - sample_count: POP only, values per attribute (default 5, at most 20)
+        - sample_start: POP only, the first element sampled (default 0)
 
     Response:
         {
@@ -131,9 +137,41 @@ def getTopInfo(**kwargs) -> Result:
             error="Missing required parameter: operator_path"
         )
 
-    result = capture_service.get_top_info(operator_path)
+    # Ticket 41 (MCP API 1.13.0): on a POP, sample_count / sample_start choose the
+    # values sampled (at most 20 per attribute).
+    result = capture_service.get_top_info(
+        operator_path,
+        sample_count=kwargs.get("sample_count"),
+        sample_start=kwargs.get("sample_start") or 0,
+    )
 
     return result
+
+
+def getCookPerformance(**kwargs) -> Result:
+    """
+    Handler for GET /api/feedback/cook/performance (ticket 40, MCP API 1.13.0).
+
+    What the operators under a path cost to run, ranked by their own cook time.
+
+    Query parameters:
+        - path: the branch to read (default "/": the whole project; TouchDesigner's
+          own /ui and /sys are left out)
+        - limit: rows to return (default 20, at most 100)
+        - offset: rows to skip, for the next page (default 0)
+        - sort: "total" (CPU + GPU, default), "cpu" or "gpu"
+        - family: keep one family (TOP, CHOP, SOP, DAT, MAT, COMP, POP)
+
+    Read-only: nothing is cooked, no undo step, the edit counter does not move.
+    """
+    log_message(f"getCookPerformance called with kwargs: {kwargs}", LogLevel.DEBUG)
+    return capture_service.get_cook_performance(
+        path=kwargs.get("path") or "/",
+        limit=kwargs.get("limit"),
+        offset=kwargs.get("offset") or 0,
+        sort=kwargs.get("sort") or "total",
+        family=kwargs.get("family"),
+    )
 
 
 def getCookErrors(**kwargs) -> Result:
@@ -479,6 +517,8 @@ FEEDBACK_ROUTES = {
     # Phase 1: TOP Capture & Error Monitoring
     ("POST", "/api/feedback/capture/top"): captureTopOutput,
     ("GET", "/api/feedback/top/info"): getTopInfo,
+    # Ticket 40 (MCP API 1.13.0): ranked cook times
+    ("GET", "/api/feedback/cook/performance"): getCookPerformance,
     ("GET", "/api/feedback/errors/cook"): getCookErrors,
     ("GET", "/api/feedback/errors/summary"): getErrorSummary,
     # Phase 2: Network Layout & Python Exceptions

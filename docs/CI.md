@@ -14,7 +14,7 @@ self-hosted** (pre-CLA public-PR RCE risk).
 
 | Job | Trigger | Runner | Deps | KB | Runs | Gate |
 |---|---|---|---|---|---|---|
-| `docs-lint` | PR + push | ubuntu | none (stdlib) | – | `python scripts/docs_lint.py` | exit code |
+| `docs-lint` | PR + push | ubuntu | none (stdlib) | – | `python scripts/docs_lint.py`, then `python scripts/skill_lint.py` (rules and known faults: `scripts/skill_lint_rules.json`) | exit code of each |
 | `hermetic` | PR + push | ubuntu **+** windows | `.github/requirements-light.txt` | **absent** (guard step enforces) | `pytest tests/engine tests/unit -m "not requires_kb" -q` | 0 failures + collection floor **555** |
 | `engine-kb` | PR + push | windows | same light list | cached release fetch | `pytest tests/engine tests/unit -q` | 0 failures + collection floor **724** |
 | `kb-full` | nightly + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | acceptance+measure, then `tests/retrieval_user`, then retrieval eval vs committed baseline, then agent-eval Lane R `--compare` | 0 failures + pass floors **22** (acceptance) / **12** (retrieval_user); `scripts/ci_compare_eval.py` exit code; Lane R exit code (see [Lane R](#agent-eval-lane-r-kb-full)) |
@@ -205,7 +205,7 @@ belt-and-braces rather than load-bearing. The lane therefore:
    the untracked main-tree corpus, absent on CI. See
    [`eval/ground_truth/README.md`](../eval/ground_truth/README.md) for
    provenance: the main-tree corpus stays authoritative; the committed file is
-   a pinned snapshot (TD build `099.2025.33070`, the census build);
+   a pinned snapshot (TD build `099.2025.33550`, the census build);
 3. gates with `python scripts/ci_compare_eval.py eval/baseline.json
    <candidate>`: aggregate recall@5/MRR/nDCG@10 may drop ≤ **0.02**,
    per-category metrics ≤ **0.05** (one flipped query in an n=12 category

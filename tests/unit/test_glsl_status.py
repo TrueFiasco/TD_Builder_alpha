@@ -21,7 +21,6 @@ import importlib.util
 import os
 import sys
 import types
-from unittest import mock
 
 import pytest
 
@@ -897,3 +896,66 @@ def test_receipt_project_scan_skipped_for_datto_family_text_write(monkeypatch):
     receipt = mod.GlslStatusService().receipt_for_mutation(datto, {"text": "x"})
     assert receipt is None
     assert root.findChildren_calls == 0
+
+
+# ---------------------------------------------------------------------------
+# Ticket 16: a GLSL POP output attribute that its output does not have
+# ---------------------------------------------------------------------------
+# Measured on 2025.33550: a GLSL POP on a Grid POP with outputattrs='P Cd' compiles
+# with no error and no warning; its pointAttributes are P, N, Tex (no Cd). With the
+# first "Create Attributes" entry set to color and outputattrs='P Color', Color is
+# there. The receipt after an edit names an output attribute the output lacks.
+
+
+class _Attr:
+    def __init__(self, name):
+        self.name = name
+
+
+def _glsl_pop(parent, outputattrs, point=("P", "N", "Tex"), attrclass="point", prim=(), vert=()):
+    pop = FakeOp("/project1/glsl1", "glslPOP", parent=parent)
+    pop.par.outputattrs = FakePar(outputattrs)
+    pop.par.attrclass = FakePar(attrclass)
+    pop.pointAttributes = [_Attr(n) for n in point]
+    pop.primAttributes = [_Attr(n) for n in prim]
+    pop.vertAttributes = [_Attr(n) for n in vert]
+    parent.add(pop)
+    return pop
+
+
+def _receipt(monkeypatch, pop):
+    mod = _load_service(monkeypatch, {pop.path: pop})
+    return mod.GlslStatusService().receipt_for_mutation(pop, {"outputattrs": pop.par.outputattrs.val})
+
+
+def test_missing_output_attribute_is_named(monkeypatch):
+    pop = _glsl_pop(FakeParent(info_text="Compiled Successfully\n"), "P Cd")
+    r = _receipt(monkeypatch, pop)
+    assert r["missing_output_attributes"] == {"names": ["Cd"], "attrclass": "point",
+                                              "present": ["P", "N", "Tex"]}
+
+
+def test_an_attribute_the_op_creates_gets_no_note(monkeypatch):
+    pop = _glsl_pop(FakeParent(info_text="Compiled Successfully\n"), "P Color",
+                    point=("P", "N", "Color", "Tex"))
+    r = _receipt(monkeypatch, pop)
+    assert "missing_output_attributes" not in r
+
+
+def test_patterns_and_other_classes(monkeypatch):
+    pop = _glsl_pop(FakeParent(info_text="Compiled Successfully\n"), "P* Zz*  ", attrclass="prim",
+                    point=("P",), prim=("Pid",))
+    r = _receipt(monkeypatch, pop)
+    assert r["missing_output_attributes"]["names"] == ["Zz*"]
+    assert r["missing_output_attributes"]["attrclass"] == "prim"
+
+
+def test_no_note_off_glsl_pops_or_when_attributes_cannot_be_read(monkeypatch):
+    parent = FakeParent(info_text="Compiled Successfully\n")
+    top = FakeOp("/project1/glsl1", "glslTOP", parent=parent)
+    parent.add(top)
+    mod = _load_service(monkeypatch, {top.path: top})
+    assert "missing_output_attributes" not in mod.GlslStatusService().receipt_for_mutation(top, {"x": 1})
+    pop = _glsl_pop(FakeParent(info_text="Compiled Successfully\n"), "P Cd")
+    del pop.pointAttributes
+    assert "missing_output_attributes" not in _receipt(monkeypatch, pop)

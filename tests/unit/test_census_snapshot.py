@@ -6,9 +6,10 @@ in BOTH ci.yml lanes -- including the hermetic lane, which actively fails if
 KB/operators.json is present.
 
 The snapshot is CI's stand-in for a live TouchDesigner: a dump of TD's own
-`families[]` class registry at build 099.2025.33070, captured by
+`families[]` class registry at build 099.2025.33550, captured by
 scripts/capture_td_census.py. It is the creatable authority behind the owner
-ruling (650 operators in TD), so these assertions ARE that ruling, pinned.
+ruling (655 operators in TD since 2025.33550; 650 at 2025.33070), so these
+assertions ARE that ruling, pinned.
 
 The negative tests matter as much as the positive ones. A checker that crashed
 on malformed input would "pass" a negative test that only asserted truthiness,
@@ -44,7 +45,7 @@ def test_snapshot_is_clean():
 def test_build_id_is_inside_the_json():
     """Not in sibling prose. operator_types.json's predecessor recorded its TD pin
     only in a README paragraph, so no test could assert it."""
-    assert CENSUS["td_build"] == "099.2025.33070"
+    assert CENSUS["td_build"] == "099.2025.33550"
     assert CENSUS["_schema"] == "td_census/1"
     assert CENSUS["captured_utc"].endswith("Z")
 
@@ -92,7 +93,7 @@ def test_every_operator_has_a_chain_terminating_at_OP():
 
 
 def test_chain_variety_is_small_and_base_heavy():
-    """650 operators share only 12 distinct chains, and no leaf class is shared by
+    """655 operators share only 12 distinct chains, and no leaf class is shared by
     two operators. So ALL duplicated class surface is inherited from a handful of
     bases -- which is why deduplicating by DEFINING class (not per operator) is
     the lever for tool-response size. Pinned so the shape of that claim is
@@ -114,10 +115,22 @@ def test_an_operator_class_may_subclass_another_operator_class():
 # --------------------------------------------------------------------------
 def test_family_pins_match_the_owner_ruling():
     assert CENSUS["by_family"] == {
-        "CHOP": 165, "TOP": 146, "SOP": 112, "DAT": 71,
-        "COMP": 42, "MAT": 13, "POP": 101,
+        "CHOP": 166, "TOP": 147, "SOP": 112, "DAT": 71,
+        "COMP": 42, "MAT": 13, "POP": 104,
     }
-    assert CENSUS["total_operators"] == 650
+    assert CENSUS["total_operators"] == 655
+
+
+def test_the_count_change_says_why():
+    """2025.33550 added five operators. The census was recaptured through the
+    script's count-change path, which writes the change and its reason into the
+    snapshot."""
+    ch = CENSUS["count_change"]
+    assert (ch["from_total"], ch["to_total"]) == (650, 655)
+    assert (ch["from_build"], ch["to_build"]) == ("099.2025.33070", CENSUS["td_build"])
+    for name in ("Color Mix POP", "Delaunay POP", "Time Filter POP", "Nuitrack CHOP",
+                 "Nuitrack TOP"):
+        assert name in ch["reason"]
     assert G.check_family_pins(CENSUS) == []
 
 

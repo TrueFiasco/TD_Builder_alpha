@@ -3,7 +3,20 @@ TouchDesigner MCP Web Server Serialization Utilities
 Provides JSON serialization functionality for objects
 """
 
+import json
 from typing import Any
+
+
+def json_body(kwargs: dict) -> dict:
+	"""A handler's ``body`` keyword as a dict: JSON text is parsed; anything that
+	is not a JSON object (or does not parse) gives ``{}``."""
+	body = kwargs.get("body")
+	if isinstance(body, str):
+		try:
+			body = json.loads(body)
+		except ValueError:
+			body = {}
+	return body if isinstance(body, dict) else {}
 
 
 def safe_serialize(obj: Any) -> Any:

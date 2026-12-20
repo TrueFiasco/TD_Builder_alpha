@@ -17,7 +17,7 @@ source_of_truth:
 expertise_inputs:
 - path: Agents/expertise/td_network_building.yaml
   purpose: Working/failing patterns, build rules, default overrides, connection and naming conventions maintained by this expert
-# Operator facts come from the KB tools; td_operators.yaml (230 KB) does not fit here.
+# Operator facts come from the KB tools (get_operator_info / get_parameter_detail).
 - path: Agents/expertise/td_problems.yaml
   purpose: Known problems and pitfalls to avoid
 - path: Agents/expertise/td_parameters.yaml

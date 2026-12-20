@@ -2,32 +2,137 @@
 
 ## Unreleased
 
-### Added
-- **The live edit tools check for new errors themselves.** After `create_td_node`,
-  `update_td_node_parameters`, `delete_td_node`, `exec_node_method` and
-  `execute_python_script`, the client reads the errors and warnings of the edited
-  component just before and just after the edit and adds to the answer only the new
-  ones; nothing is added when there is nothing new, and one line says so when the
-  check could not run. A rename or delete reads the whole project, leaving out
-  TouchDesigner's own `/ui` and `/sys`, and says what it cannot see (an expression
-  that still uses the old name shows only once its node cooks). A script is checked
-  where its new `check_path` argument says, else in the whole project. Measured on
-  TouchDesigner 2025.33550: under 0.2 ms inside TouchDesigner for a 400-node
-  component and for a 500-node project without `/ui` and `/sys`; reading from `/`
-  would cost about 14 ms and a dropped frame, so it is never done. Two extra read
-  requests per edit, measured as about 30 ms more for a component edit and about
-  90 ms for a project-wide one; client only, no new component. `TD_LIVE_ERROR_CHECK=0`
-  switches it off.
-- **A lock that makes the live bridge answer this machine only.** Set
-  `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own environment and restart it.
-  The webserver component then binds its port to `127.0.0.1` (the Web Server DAT's
-  Local Address parameter) and refuses, with 403 and before the token check, any
-  caller that is not on this machine, any request from a web page, and any request
-  addressed to another name. Off by default: with the variable unset nothing
-  changes. The textport says which it is each time the server starts. Needs the new
-  component (MCP API 1.8.0); an older one ignores the variable.
-
 ### Changed
+- **Edits are named once, and a refused wire says what TouchDesigner kept** (tickets 58
+  and 62; MCP API 1.13.1, rebuilt `mcp_webserver_base.tox`). The edit record
+  `get_mutation_status` reports (`last_mutation.tool`) now uses the tool's name, as the
+  undo step already did: `create_td_node`, `update_td_node_parameters`,
+  `delete_td_node`, `wire_td_node`, `execute_python_script` (were `create_node`,
+  `update_node`, `delete_node`, `wire_node`, `exec_python_script`). The component now
+  passes every detail of a failed edit to the client (a refused wire's families, the
+  inputs read back, the undo report; `update_td_node_parameters`' list of names not
+  set), and when TouchDesigner made no wire and raised no error, `wire_td_node` says
+  what the input holds and that TouchDesigner may have recorded an empty undo step,
+  which Ctrl+Z on changes nothing. `wire_td_node` gives its notes in the order of the
+  other edit tools (restore point, undo, where the editor moved). A parameter matched by
+  two patterns of `get_td_node_parameters` is listed and counted once.
+- **The always-on GLSL rule holds for every GLSL operator** (ticket 29). It said compile
+  errors are invisible to `node.errors()` after a GLSL TOP or POP edit; measured on
+  2025.33070 that is true of a GLSL TOP only, while a GLSL MAT and a GLSL POP report the
+  failure there without the reason. It now reads `GLSL ERRORS: THE REASON IS INVISIBLE to
+  node.errors(). After ANY GLSL edit read …`. The live rules went from 1,999 to 1,994 of
+  2,000 bytes, and the canary test fails a set that sits at the cap.
+- **Guidance no agent could receive is quarantined** (tickets 24, 25). Eight expertise
+  files no expert listed and the `question`/`three_step` phase files `get_expert_prompt`
+  cannot return moved to `quarantine/guidance_2026_12/`. `get_expert_prompt` refuses a
+  phase it does not offer, and a test fails on an unlisted expertise file or an
+  unreachable phase file.
+- **Parameter advice and GLSL templates checked live** (tickets 26, 27).
+  `td_parameters.yaml` and `td_glsl.yaml` were checked against the KB and on
+  TouchDesigner 2025.33550. Five GLSL TOP templates that did not compile are fixed
+  (`vUV` is a `vec3`: sample with `vUV.st`), every template writes its colour through
+  `TDOutputSwizzle()`, `uTDGeneral` is described as it is, and four parameter entries
+  that named parameters TouchDesigner does not have are corrected or removed.
+- **Network-pattern shaders sample `vUV.st`** (ticket 54): five lines in
+  `td_network_patterns.yaml` that did not compile now do (checked on 2025.33550);
+  `tests/unit/test_expertise_network_patterns.py` is new.
+- **The skill names the expert prompts** (ticket 20): `td-builder-howto` lists the six
+  experts, what each is for and when to fetch it, and a test keeps the table, the expert
+  folders and `get_expert_prompt` in step. Its manual GLSL compile check and old-name
+  search script moved to `reference.md` beside it (553 characters shorter). Guidance
+  fixes (ticket 28): the critic's config uses its prompt's pass marks (0.75, conditional
+  0.65); shader text is `shader` on a GLSL op and `content` on any other DAT; converter
+  operators are written as TouchDesigner names them (`toptoCHOP`); placement examples
+  step 150. The skill lint gained `file-reached`: every Markdown file in a skill folder
+  must be reached by links from its `SKILL.md`.
+- **`td-network-analysis` is a short skill with one job** (ticket 22): reading a `.toe` /
+  `.tox` the agent did not build and explaining it with `expand_toe_file`, in 5,167
+  characters instead of 16,285. Its folder is renamed from `Agents/td_network_analysis`
+  to `Agents/td-network-analysis`, so name and folder match; the skill lint has no known
+  faults left, and the installer installs both skills by default.
+- **The Web Server DAT keeps TouchDesigner's default minimum TLS version** (1.2) instead
+  of 1.0 (MCP API 1.12.0).
+- **Guidance facts the KB and the builder contradict are corrected** (pull request 101).
+  Feedback POP `play` is a toggle (`initializepulse`, `startpulse` are the pulses); a
+  GLSL POP outputs `P Color` (`Cd` is the SOP name); no `#version` line in TOP or MAT
+  source; a GLSL MAT vertex is `TDWorldToProj(TDDeform(TDPos()))`; DAT to CHOP `output`
+  is `chanperrow`/`chanpercol`; Analyze CHOP `function` takes `highestpeakvalue`,
+  `rmspower` and the like and has no `threshold`; Composite TOP's parameter is
+  `operand`; a custom GLSL TOP size is `outputresolution: "custom"` with `resolution`;
+  Noise TOP `type` defaults to `simplex3d`; GLSL TOP templates no longer declare
+  `sTD2DInputs`. From the builder's code: a conversion operator's first wire becomes its
+  source parameter when the design leaves it unset; references and exports are written
+  as parameters of the target, never as `connections`; `td_validate` runs 6 blocking
+  checks and 1 advisory.
+- **The KB build reads its expertise text from the tracked files** (ticket 53).
+  `td_network_patterns.yaml` and `palette_semantic_catalog.yaml` now come from
+  `Agents/expertise/` of the checkout the build runs from, not from the untracked June 2026
+  copy in `New KB build/Resources/expertise/`, so the next rebuild carries the later fixes
+  (the Analyze CHOP menu tokens and the Noise TOP settings of pull request 101 change two
+  `pattern` rows). The build refuses before writing anything when one of these files is
+  missing, untracked or has uncommitted changes; a test fails if a `kb_build` module reads the
+  corpus copy again. Nothing was rebuilt.
+- **Guidance statements proven wrong are corrected (ticket 57).** Checks on a running TouchDesigner 2025.33550 (tickets 04, 42-47) found wrong names, call forms and claims in the skill, five expertise files and two expert prompts: `instancechop` is `instanceop`; there is no `popnet` operator (Particle POP -> Force Radial POP -> Null POP, `targetpop`); a new Noise CHOP has one channel `chan1`; `points('P', 0, 5)` ignores start and count (keywords only); the lagging point reader is POP to CHOP (`downloadtype`), not a Delete POP; a Feedback POP loop advances only while something cooks its end; in a parameter a sibling is its bare name, not `../name`; an unassigned GLSL MAT uniform is undefined, not 0; `TDTexCoord` gives no UVs on POP geometry; `par.custom1`, the `iop` line, the `hasattr(listener.ext, ...)` broadcast and unwarned state on `self` in the Python expertise; the Lister's outputs are the DATs `out_table` and `out_selected`. `tests/unit/test_guidance_proven_wrong.py` fails on each old wording a test can catch.
+- **A design without positions comes out readable** (ticket 19). The offline builder used
+  to put every operator with no `"position"` in one row in list order, and every container
+  with none at `[0, 0]`, so two GLSL TOPs side by side had overlapping helper DATs and
+  containers stacked. Now such nodes are laid out by signal flow: columns by the longest
+  wiring path from the sources, a row per branch, 160 per docked helper DAT before the next
+  column, unwired nodes in one row below, the same rules inside each container; feedback
+  loops are handled. Positions the design gives are never changed (nodes placed for you go
+  below them), and a design that gives every position builds byte for byte as before: all
+  14 replay-trace builds checked against `main`. The rules live in
+  `MCP/engine/core/node_layout.py` (`auto_positions`), which both the builder and
+  `td_validate`'s overlap advisory read, so the prediction and the built file agree.
+- **The KB follows TouchDesigner 2025.33550** (owner-approved edits 7b and 15-19, 19 Dec
+  2026: "approve all 6"). The census was recaptured on 2025.33550
+  (655 creatable operators, was 650; the census now records the count change and its
+  reason), `operator_types.json` regenerated from it, and the corrections the next KB
+  build applies are now those for 2025.33550 (`kb_build/corrections_data/kb_2025_33550.json`,
+  measured with the new `scripts/measure_td_parameters.py`). They carry every edit
+  approved for 2025.33070 plus what 2025.33550 changed: five operators (Color Mix POP,
+  Delaunay POP, Time Filter POP, Nuitrack CHOP, Nuitrack TOP), 40 parameters on 14
+  operators, two renamed parameters (`quadreprojsop` is `quadreprojop` on Camera COMP,
+  `netmode` is `meshmode` on glTF Out COMP; the old names still work and are recorded as
+  accepted), Blob Track CHOP `searchmode` now a menu, and two Video Device Out TOP
+  defaults. The KB itself changes only with the next rebuild (until then the published
+  KB covers 650 of the 655 operators). The input limits the builder checks
+  (`MCP/engine/core/op_inputs.json`) follow 2025.33550 now: Delete POP and Group POP take
+  a second input; OAK Device CHOP, OAK Select CHOP, Substance Select TOP and Web Render
+  TOP take none.
+  **If you still run 2025.33070:** after that rebuild the KB describes five operators, 40
+  parameters and the names `quadreprojop` and `meshmode` your build does not have (use
+  `quadreprojsop` and `netmode` there), and the builder refuses a wire into OAK Device
+  CHOP, OAK Select CHOP, Substance Select TOP and Web Render TOP that 2025.33070 accepts.
+- **Every menu list in the KB is TouchDesigner's own.** 73 menu lists, all from an older
+  parameter capture, disagreed with TouchDesigner 2025.33070 itself: they lacked 155
+  words (Count CHOP `zigzag`, `quat` and `dquat` on the POP attribute types) and listed 28
+  it does not show. The corrections now take the words and labels of every fixed menu
+  from the measurement (126 lists corrected, 73 filled, 56 parameters typed as menus),
+  record 11 old words TouchDesigner still accepts with the word each becomes (Circle POP
+  `pointNormals` is `point`, MIDI In CHOP `preserveduty` is `preservetimesteps`), and the
+  KB build now fails when a listed menu differs from the measurement. Measured on the
+  way: a word a menu does not know raises nothing in TouchDesigner, it sets the menu's
+  first entry.
+- **The palette harvest reads the TouchDesigner the census names**, its palette and its
+  `toeexpand`, refuses a running TouchDesigner of another build, and stamps that build
+  (it stamped 2025.32820 whatever it read).
+- **Two KB notes about fixed builder faults are gone.** The Select CHOP `channames`
+  note said a space-separated name list keeps only its first channel in an offline
+  build, and the Table DAT `cellexpr` note said expressions with parentheses may not be
+  written correctly. Both came from the time the builder wrote values with spaces
+  unquoted; every value and expression is now quoted, which
+  `tests/engine/test_builder_parm_quoting.py` checks against TouchDesigner's own save.
+  The notes leave the KB's parameter descriptions at the next KB build.
+- **Guidance corrected from checks on a running TouchDesigner 2025.33070.** The Python
+  expertise set the Extension Object to `op.MyClass`, which raises AttributeError and
+  shows only in the component's `scriptErrors()`; it now gives
+  `op('./MyClass').module.MyClass(me)`. Node spacing was 150/150 in the skill and
+  150/100 in the designer prompt: both now say 150/150, give the measured node size
+  (130 by 90), and say to leave room for docked helper DATs, which sit 120 below
+  their op. The skill says where a GLSL compile failure shows (a warning on a GLSL
+  TOP, an error without the reason on a GLSL MAT or POP) and that the Feedback POP
+  `play` toggle is set, not pulsed.
 - **Menus TouchDesigner fills from the machine keep no values in the KB data.** The
   corrections for 2025.33070 were measured on one machine and recorded its network
   addresses (the Local Address menu of five operators) and its installed fonts (Text POP
@@ -127,6 +232,92 @@
   live server it read as forbidding scripts. Session primers and the two builder
   expert prompts match.
 
+### Added
+- **The live edit tools check for new errors themselves.** After `create_td_node`,
+  `update_td_node_parameters`, `delete_td_node`, `wire_td_node`, `exec_node_method` and
+  `execute_python_script`, the client reads the errors and warnings of the edited
+  component just before and just after the edit and adds to the answer only the new
+  ones; nothing is added when there is nothing new, and one line says so when the
+  check could not run. A rename or delete reads the whole project, leaving out
+  TouchDesigner's own `/ui` and `/sys`, and says what it cannot see (an expression
+  that still uses the old name shows only once its node cooks). A script is checked
+  where its new `check_path` argument says, else in the whole project. Measured on
+  TouchDesigner 2025.33550: under 0.2 ms inside TouchDesigner for a 400-node
+  component and for a 500-node project without `/ui` and `/sys`; reading from `/`
+  would cost about 14 ms and a dropped frame, so it is never done. Two extra read
+  requests per edit, measured as about 30 ms more for a component edit and about
+  90 ms for a project-wide one; client only, no new component. `TD_LIVE_ERROR_CHECK=0`
+  switches it off.
+- **`wire_td_node`** (ticket 39; MCP API 1.12.0): connects or disconnects one input of
+  a node as one undo step, a component at either end included, and refuses mismatched
+  families and missing connectors before anything changes. Live tools 22 → 23. In the
+  same change `get_td_nodes` takes `op_type` and `family` filters and says how many
+  matched and how many the limit left out (no filter, no change), and
+  `capture_network_layout` lists nodes whose tiles overlap, docked DATs included, with
+  the same check as `td_validate` (tickets 48, 17).
+- **`get_cook_performance`** (ticket 40; MCP API 1.13.0): ranks operators by their own
+  cook time (CPU, GPU, share of the frame, frames since the last cook), capped and
+  paged, with branch totals; read-only. Live tools 23 → 24. `get_top_info` on a POP
+  gives its counts, bounds, attributes with types and a capped sample of values, read
+  fresh from the POP (ticket 41).
+- **The Follow Agent switch** (ticket 50; MCP API 1.13.0): a toggle on the webserver
+  component, off by default. When on, the open network editor shows each node the agent
+  creates or changes; selection, colours and undo are untouched.
+- **Live bridge, MCP API 1.11.0** (tickets 36, 09, 12, 13): a request body over 8 MiB is
+  refused with HTTP 413 before any script runs (`TD_BUILDER_LIVE_MAX_REQUEST_BYTES`
+  changes the limit, and the live client does not send a larger body);
+  `create_td_node` takes `parameters` (also `properties`), set and read back in the same
+  call, a name the node lacks listed as not set; `get_td_node_parameters` shows a bind's
+  `bindExpr` and an export's `exportOP`/`exportSource`, takes `pattern`, `limit` and
+  `offset`, and cuts a large answer only between whole parameters; `get_top_info` says
+  how many frames ago the TOP last cooked and warns when the cook time is not current.
+  The setup pages say to switch on the local-only lock on a network you do not control.
+- **An overlap advisory in `td_validate` and `td_build_project`** (ticket 17, offline
+  half): they name nodes that would overlap once built, docked helper DATs included
+  (advisory, never an error).
+- **A skill installer with a manifest and a drift check** (ticket 23):
+  `scripts/install_skills.py` (`install`/`update`, `check`, `uninstall`) copies every
+  `Agents/<folder>/SKILL.md` and the files beside it, writes `.td-builder-skills.json`
+  (files, commit, a hash per file), touches only skills it installed, backs up before
+  `--adopt` or `--force`, and `check` exits 1 on drift either way.
+- **CI runs a skill lint** (ticket 21): `scripts/skill_lint.py` fails on a malformed
+  skill (name against folder, links that leave the skill folder, description limits,
+  size budget). Fixing a known fault means deleting its entry in
+  `scripts/skill_lint_rules.json`.
+- **A setup page for Claude Code** (`docs/SETUP/claude-code.md`): both servers with
+  `claude mcp add`, the token, the local-only lock, installing the skill, a first check
+  and removal. Every command on it was run on Windows; it says what was not run.
+- **What is tested, and what is not** (`docs/WHAT_IS_TESTED.md`): operating systems,
+  Python, TouchDesigner builds, clients and kinds of project, each line from CI, the
+  tests or a dated record. A pull request that adds or removes live coverage updates it.
+- **One page with every ticket** (`scripts/ticket_board.py`). It reads every ticket map
+  named in a local sources file (ticket folders on disk or on a branch, and the defect
+  triage board), checks each status against the pull requests it names on GitHub, and
+  writes one self-contained HTML page: totals per map and status, the decisions waiting
+  for the owner, what can start now, ticket files whose status line is out of date, and
+  maps that could be lost (untracked, unpushed or outside git). `--check` exits 1 when
+  the page is older than a ticket file or would read differently; `--offline` skips
+  GitHub and says so on the page.
+- **Each live edit is one undo step in TouchDesigner.** The webserver component wraps
+  every edit it serves (create, update and delete through the node tools,
+  `exec_node_method`, one whole `execute_python_script` call) in an undo block, so the
+  artist can take back any single thing the agent did with Ctrl+Z. Edit > Undo names it
+  `TD Builder: <tool> <target>`. A script that fails part way leaves what ran as that
+  step, and the error answer says so; a script's own undo block folds into the step;
+  read-only requests make none. Each edit's answer carries `undo` (`step`, `recorded`).
+  `TD_BUILDER_LIVE_UNDO=0` in TouchDesigner's environment switches it off. Measured on
+  2025.33070: no measurable cost on a 100-node script. Needs the new component (MCP API
+  1.9.0); with an older one the live client says after each edit that Ctrl+Z will not
+  take it back.
+- **A lock that makes the live bridge answer this machine only.** Set
+  `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own environment and restart it.
+  The webserver component then binds its port to `127.0.0.1` (the Web Server DAT's
+  Local Address parameter) and refuses, with 403 and before the token check, any
+  caller that is not on this machine, any request from a web page, and any request
+  addressed to another name. Off by default: with the variable unset nothing
+  changes. The textport says which it is each time the server starts. Needs the new
+  component (MCP API 1.8.0); an older one ignores the variable.
+
 ### Fixed
 - **Every live tool call answers about 0.4 s sooner.** Each call builds a new HTTP
   client, and httpx loaded the whole certificate bundle for each one: about 450 ms on
@@ -134,7 +325,7 @@
   TLS context, built once per process (certificates are still checked for an `https`
   URL). A parameter edit measured 450 ms before and 17 ms after.
 - **A script that outlives the wait is collected, not run again** (webserver
-  component MCP API 1.10.0; swap the component as for 1.6.0 below).
+  component MCP API 1.14.0; swap the component as for 1.6.0 below).
   `execute_python_script` waits 120 s, and a host may give up sooner. TouchDesigner
   finishes the script either way, and its result used to be lost: a heavy read had
   to be run a second time. The webserver now keeps the result and printed output of
@@ -143,6 +334,59 @@
   kept result; without `script_id` the answer names the last script and the kept
   ids. A field over 32,000 characters keeps its start and end and says so. With an
   older component the tool answers as before and says that it keeps no results.
+- **Three checks for the next KB build** (ticket 66; no KB was built for this change).
+  The build refuses to run unless it runs from the main tree itself, on branch `main`:
+  from a worktree, another branch or a detached HEAD it read the expertise text of that
+  checkout and the census and corpus of the main tree, and mixed the two. A menu
+  TouchDesigner fills from the machine (addresses, fonts, devices) now drops its default
+  with its value list, in the generator (new and changed parameters too), in every build
+  and in the guard over tracked data; the tracked 2025.33550 corrections lose six such
+  defaults. A `retired` correction for an operator the census still lists is refused,
+  and a rename onto a parameter that already exists keeps the old one's description.
+- **`get_td_node_errors` names the node for an error line that carries no path, whatever
+  TouchDesigner thinks the node's truth value is** (ticket 62; MCP API 1.13.1). Pull
+  request 128 made it a truth test. On 2025.33550 an empty CHOP, DAT and SOP all test
+  true (checked 2026-12-20), so no answer changed there; it is now an identity test.
+- **The recipe ingest reads every way a recipe gives a setting** (ticket 58):
+  `typical_values`, `value` and `typical_range`. The `glsl_particle_swarm` settings
+  (`value:`) and one `audio_reactive_visuals` range reached the KB as `op.param=` with
+  nothing after; they arrive at the next KB build. A test fails when a recipe's setting
+  comes out empty.
+- **The designer's build prompt no longer points at the operator index** (ticket 62):
+  that index was quarantined with `td_operators_v2.yaml`; the sentence now says what the
+  KB covers and how it marks retired operators, as `plan.md` does. A test fails if an
+  expert prompt, an expertise file or a skill names the operator index.
+- **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
+  address the live server calls; the component listens on port 9981 on every network
+  interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.
+- **The component boot tests cleared the read-only setting under a wrong name** and
+  failed on a machine with `TD_BUILDER_LIVE_READONLY` set.
+- **Tests no longer write restore-point copies** into the user's
+  `~/.td_builder/restore_points`.
+- **A GLSL POP output attribute that does not exist is named** (ticket 16; owner: in the
+  live receipt, not in `td_validate`; MCP API 1.10.0). `outputattrs='P Cd'` compiled with
+  no error and no warning and `Cd` was simply not there. The receipt after a GLSL POP
+  edit now names each output attribute the output does not have, with what it has; an
+  attribute the op creates gets no note.
+- **The node tools cannot delete or change the webserver component** they talk through
+  (ticket 11; MCP API 1.10.0). Delete on it, inside it or on a component containing it,
+  parameter edits on it or inside it, creating inside it and `exec_node_method`
+  `destroy`/`changeType` there are refused with the reason; nothing changes and reads
+  still work. Doing it cut the connection and looked like TouchDesigner hanging. A
+  script can still do it; the skill says not to.
+- **`create_td_node` refuses a name that is taken** (ticket 10; owner: "refuse and tell";
+  MCP API 1.10.0). Nothing is created; the answer names the node there, its type, path
+  and docked helpers, and says to use it or choose another name. A retry after a timeout
+  made a second node (`noise2`); it is now told the first attempt made it. Scripts are
+  not affected. An older component still adds a number; the client says so.
+- **A numbered save writes exactly the number asked** (ticket 15; webserver component
+  MCP API 1.10.0). TouchDesigner's Increment Filename preference (2 here) made
+  `project.save(path)` write the asked number plus one; the save now sets it to 0 for the
+  call and puts the value back, also when the save fails. TouchDesigner also rewrites (or
+  creates) the unnumbered `<name>.toe` on every numbered save, whatever the preference;
+  that is not undone (owner's decision), and the answer says "also rewritten" or
+  "created". The read-back of the file really written stays. An older component leaves
+  the preference on; the client says so.
 - **Live tools after the TouchDesigner 2025.33070 upgrade** (webserver component
   MCP API 1.7.0; swap the component as for 1.6.0 below). A failed Python callback
   (a Script CHOP/DAT `onCook`, an Execute DAT) leaves `errors()` and `warnings()`

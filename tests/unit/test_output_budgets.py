@@ -35,6 +35,7 @@ MCP_SERVER_PY = REPO / "MCP" / "server_core" / "mcp_server.py"
 DESTRUCTIVE_LIVE = {
     "create_td_node", "update_td_node_parameters", "delete_td_node",
     "execute_python_script", "exec_node_method",
+    "wire_td_node",  # ticket 39 (MCP API 1.12.0)
 }
 # D3 (W6a): the single WRITE_CHECKPOINT live tool (dialog-proof disk checkpoint;
 # writes a file, never mutates the graph, idempotent overwrite).
@@ -379,12 +380,12 @@ def test_hydrate_collapse_still_caps_when_over_after_collapse():
 # ---------------------------------------------------------------------------
 def test_live_tools_all_annotated():
     tools = live.TD_LIVE_TOOLS
-    assert len(tools) == 22  # W-A2 added get_glsl_status
+    assert len(tools) == 24  # W-A2 added get_glsl_status; ticket 39 wire_td_node; ticket 40 get_cook_performance
     assert all(t.annotations is not None for t in tools), \
         [t.name for t in tools if t.annotations is None]
 
 
-def test_live_destructive_set_is_exactly_the_five_mutators():
+def test_live_destructive_set_is_exactly_the_six_mutators():
     got = {t.name for t in live.TD_LIVE_TOOLS
            if t.annotations.destructiveHint is True}
     assert got == DESTRUCTIVE_LIVE

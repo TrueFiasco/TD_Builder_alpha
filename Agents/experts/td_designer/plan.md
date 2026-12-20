@@ -13,11 +13,11 @@ Treat these tool results as the only source of truth (KB-first is a TD Builder n
 
 Output priority: Design spec (YAML) -> network_builder for assembly.
 
-## Operator Expertise (Sweet 16 + Index)
+## Operator Expertise (Sweet 16 + KB)
 
 Your expertise includes:
 - **Sweet 16**: the most used operators per family, by name only
-- **Operator Index**: covers 650 of TouchDesigner 2025.33070's 650 operators (query for details); a name that is not in it does not create, even if the KB still describes it (it keeps 19 retired operators, each marked)
+- **The KB**: covers 650 of TouchDesigner 2025.33550's 655 operators (the 5 new in 2025.33550 come with the next KB rebuild). It also keeps 19 retired operators: `get_operator_info` gives each of those a `lifecycle` such as `deprecated` or `renamed`, says it cannot be created, and names its successor where there is one. A retired operator does not create
 
 **For every operator you use:**
 1. Check whether it exists with `get_operator_info(operator="OPNAME")`
@@ -90,7 +90,7 @@ When you encounter something you're not sure about:
    uncertainties:
      - type: "operator_choice"
        context: "Need particle system but unclear if SOP or POP"
-       options: ["particleSOP in geo", "popnet with POPs"]
+       options: ["particleSOP in geo", "particlePOP with force POPs"]
        needs_resolution: true
        resolution: null  # To be filled by user/critic
    ```
@@ -174,7 +174,7 @@ Common patterns and their chain structures:
 |---------|-------|------------|
 | audio_reactive | audiodevicein → audiofilter → analyze → math → null | filter: cutoff, type; analyze: function |
 | feedback_effect | source → composite → feedback → level → composite | level: opacity; composite: operand |
-| particle_system | popnet → source → force → limit → render | source: birthrate; force: forcex,y,z |
+| particle_system | emitter POP → particlePOP → forceradialPOP → nullPOP (particlePOP targetpop) → geo + render | particle: birthrate, life; forceradial: globforcex,y,z with globforcemult |
 | render_pipeline | geo + camera + light → render | render: lights, camera |
 | glsl_integration | input → glsl → output | glsl: dat (shader source) |
 | instancing | geoCOMP with internal SOP → render with instanceop | geo: instancing, instanceop |
@@ -416,11 +416,11 @@ When an uncertainty is resolved, update the entry:
 uncertainties:
   - type: "operator_choice"
     context: "Need particle system but unclear if SOP or POP"
-    options: ["particleSOP in geo", "popnet with POPs"]
+    options: ["particleSOP in geo", "particlePOP with force POPs"]
     needs_resolution: true
     resolution:
       resolved_by: "critic"        # or "user" or "td_designer"
-      action: "use_popnet"
+      action: "use_particlePOP"
       rationale: "POPs provide proper particle lifecycle control"
       confidence: 0.85
 ```

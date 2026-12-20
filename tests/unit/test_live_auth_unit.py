@@ -568,7 +568,7 @@ def test_mutator_envelope_stamps_seq_and_restore_point(api_service_mod, tmp_path
     assert d["mutation_seq"] == 1
     assert isinstance(d["restorePoint"], dict) and d["restorePoint"]["status"] == "ok"
     assert svc._dirty_since_snapshot is True
-    assert svc._last_mutation["seq"] == 1 and svc._last_mutation["tool"] == "create_node"
+    assert svc._last_mutation["seq"] == 1 and svc._last_mutation["tool"] == "create_td_node"
     d2 = svc.update_node("/x", {"foo": 1})["data"]
     assert d2["mutation_seq"] == 2
 
@@ -586,7 +586,7 @@ def test_get_mutation_status_null_last_snapshot_fallback(api_service_mod, tmp_pa
     assert ms["last_snapshot"] is None
     rp = ms["restore_point"]
     assert rp["status"] == "ok" and rp["at_seq"] == 0 and rp["source_mtime"] is not None
-    assert ms["last_mutation"]["tool"] == "create_node"
+    assert ms["last_mutation"]["tool"] == "create_td_node"
 
 
 def test_get_mutation_status_no_rollback_target_when_skipped(api_service_mod, tmp_path, restore_dir):
@@ -634,7 +634,7 @@ def test_exec_script_failure_marks_dirty_no_seq_bump(api_service_mod, tmp_path, 
     assert svc._mutation_seq == 0, "a failed exec must NOT advance the commit receipt"
     assert svc._dirty_since_snapshot is True, "failed exec may have half-mutated the graph"
     lm = svc._last_mutation
-    assert lm["outcome"] == "error" and lm["tool"] == "exec_python_script"
+    assert lm["outcome"] == "error" and lm["tool"] == "execute_python_script"
     assert lm["seq"] == 0  # receipt of the last COMMIT, not this failure
     ms = svc.get_mutation_status()["data"]
     assert ms["last_committed_seq"] == 0 and ms["api_dirty_since_snapshot"] is True

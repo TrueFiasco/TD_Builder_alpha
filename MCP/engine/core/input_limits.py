@@ -13,8 +13,7 @@ asks here with the result:
     base records (as ``build_token`` or as the registry's display-derived type) is taken
     to its operator's OPType through that operator's TouchDesigner class name or display
     name ("Point Generator POP" -> ``pointgeneratorPOP``); any other token only when
-    ``type + FAMILY`` is itself an OPType in the file;
-  * ``limits_for_name("Level TOP")`` -- a knowledge-base display name.
+    ``type + FAMILY`` is itself an OPType in the file.
 
 A conversion operator TouchDesigner gives no inputs (``soptoCHOP``, ``choptoTOP``, ...)
 takes its source as a parameter; the builder sets that parameter from the operator's first
@@ -39,8 +38,7 @@ FAMILIES = ("CHOP", "TOP", "SOP", "DAT", "MAT", "POP", "COMP")
 
 _table: Optional[Dict[str, Tuple[int, int]]] = None
 _by_lower: Dict[str, str] = {}
-_build: str = ""
-_kb: Optional[Dict[str, str]] = None  # token / "name:<display name>" -> OPType
+_kb: Optional[Dict[str, str]] = None  # FAMILY:type token -> OPType
 
 
 def _alnum(s) -> str:
@@ -49,12 +47,11 @@ def _alnum(s) -> str:
 
 def table() -> Dict[str, Tuple[int, int]]:
     """OPType -> (minimum, maximum); empty when the file cannot be read."""
-    global _table, _build
+    global _table
     if _table is None:
         _table = {}
         try:
             data = json.loads(DATA.read_text(encoding="utf-8"))
-            _build = str(data.get("td_build") or "")
             for name, pair in (data.get("operators") or {}).items():
                 _table[name] = (int(pair[0]), int(pair[1]))
         except (OSError, ValueError, TypeError, IndexError):
@@ -62,11 +59,6 @@ def table() -> Dict[str, Tuple[int, int]]:
         _by_lower.clear()
         _by_lower.update({k.lower(): k for k in _table})
     return _table
-
-
-def td_build() -> str:
-    table()
-    return _build
 
 
 def _optype(base, family: str) -> Optional[str]:
@@ -78,16 +70,15 @@ def _optype(base, family: str) -> Optional[str]:
     return _by_lower.get(b + family.lower()) if b else None
 
 
-def _kb_index(kb_operators_path=None) -> Dict[str, str]:
-    """token / display name -> OPType, from the knowledge base's operator entries."""
+def _kb_index() -> Dict[str, str]:
+    """token -> OPType, from the knowledge base's operator entries."""
     global _kb
-    if _kb is not None and kb_operators_path is None:
+    if _kb is not None:
         return _kb
     index: Dict[str, str] = {}
     try:
-        if kb_operators_path is None:
-            from paths import KB_OPERATORS as kb_operators_path  # lazy: repo-root module
-        data = json.loads(Path(kb_operators_path).read_text(encoding="utf-8"))
+        from paths import KB_OPERATORS  # lazy: repo-root module
+        data = json.loads(Path(KB_OPERATORS).read_text(encoding="utf-8"))
         entries = data.get("operators", [])
     except Exception:  # noqa: BLE001 - no knowledge base: only the file itself answers
         entries = []
@@ -110,18 +101,15 @@ def _kb_index(kb_operators_path=None) -> Dict[str, str]:
                 break
         if found:
             resolved.append((name, fam, base, token, found))
-    # A recorded build token first, then the display name, then the operator registry's
-    # display-derived type ("Noise CHOP" -> "CHOP:noise"): a token never loses its own
-    # operator to another one's display spelling.
+    # A recorded build token first, then the operator registry's display-derived type
+    # ("Noise CHOP" -> "CHOP:noise"): a token never loses its own operator to another
+    # one's display spelling.
     for name, fam, base, token, found in resolved:
         if ":" in token:
             index.setdefault(token, found)
     for name, fam, base, token, found in resolved:
-        index.setdefault(f"name:{name}", found)
-    for name, fam, base, token, found in resolved:
         index.setdefault(f"{fam}:{base.lower().replace(' ', '')}", found)
-    if kb_operators_path is None or _kb is None:
-        _kb = index
+    _kb = index
     return index
 
 
@@ -145,11 +133,6 @@ def limits_for_token(token) -> Optional[Tuple[str, int, int]]:
     if found is None:
         found = _optype(typ, fam)
     return _answer(found)
-
-
-def limits_for_name(name) -> Optional[Tuple[str, int, int]]:
-    """(OPType, minimum, maximum) for a knowledge-base display name, or None."""
-    return _answer(_kb_index().get(f"name:{name}"))
 
 
 _refs: Optional[Dict[str, str]] = None

@@ -22,10 +22,12 @@ import hashlib
 import importlib
 import json
 import shutil
+import subprocess
 import sys
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import common as C
@@ -139,6 +141,88 @@ def preflight_corrections(census_path: Path) -> list[str]:
             for f in files if not f.is_file()]
 
 
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+
+
+def checkout_problem(repo: Path, main: Path) -> Optional[str]:
+    """Why ``repo`` is not the main tree's `main`, or None (ticket 66).
+
+    The census, operator types and corpus come from the main tree (common.MAIN),
+    the expertise text from the checkout the build runs in. The two agree only
+    when that checkout IS the main tree, on branch `main`: a worktree or the main
+    tree on another branch (or a detached HEAD) would mix two trees."""
+    try:
+        same = Path(repo).resolve() == Path(main).resolve()
+    except OSError:
+        same = False
+    if not same:
+        return (f"the build runs from {Path(repo)}, not the main tree {Path(main)}: the "
+                f"census and corpus come from the main tree, so the expertise must too. "
+                f"Run kb_build/build_kb.py from the main tree")
+    try:
+        head = _git(repo, "symbolic-ref", "--quiet", "--short", "HEAD")
+    except OSError as e:
+        return f"cannot run git to check the main tree's branch ({e})"
+    branch = head.stdout.strip()
+    if head.returncode != 0 or not branch:
+        return ("the main tree is not on a branch (detached HEAD): check out `main` "
+                "before building")
+    if branch != "main":
+        return (f"the main tree is on branch {branch}, not main: the KB is built from "
+                f"`main` only (git -C \"{Path(main)}\" switch main)")
+    return None
+
+
+def preflight_expertise(paths: Optional[dict] = None, repo: Optional[Path] = None,
+                        main: Optional[Path] = None) -> list[str]:
+    """The expertise files the build reads (ticket 53): each must exist, be the
+    TRACKED file of ``repo`` (never the untracked June copy under
+    ``New KB build/Resources/expertise``) and carry no uncommitted change, so
+    the KB holds exactly the committed text. And ``repo`` must be the main tree
+    ``main``, on branch `main` (ticket 66, checkout_problem). [] means go;
+    otherwise one sentence per problem, naming the file. ``paths`` = {name:
+    path}, default the build's own (common.EXPERTISE_INPUTS); ``repo`` default
+    common.REPO (this checkout), ``main`` default common.MAIN."""
+    repo = Path(repo) if repo is not None else C.REPO
+    main = Path(main) if main is not None else C.MAIN
+    wrong_tree = checkout_problem(repo, main)
+    if wrong_tree:
+        return [wrong_tree]
+    if paths is None:
+        paths = {n: C.expertise_path(n) for n in C.EXPERTISE_INPUTS}
+    corpus = C.RES / "expertise"
+    problems: list[str] = []
+    for name, p in paths.items():
+        p = Path(p)
+        if corpus in p.parents:
+            problems.append(f"expertise {name} is read from the untracked corpus copy "
+                            f"(New KB build/Resources/expertise), not the tracked "
+                            f"Agents/expertise/{name}")
+            continue
+        if not p.is_file():
+            problems.append(f"expertise {name} is missing: {_lock_path(p)}")
+            continue
+        try:
+            rel = p.resolve().relative_to(Path(repo).resolve()).as_posix()
+        except ValueError:
+            problems.append(f"expertise {name} lies outside the repository the build "
+                            f"runs from: {p.name}")
+            continue
+        try:
+            tracked = _git(repo, "ls-files", "--error-unmatch", "--", rel)
+        except OSError as e:
+            problems.append(f"expertise {name}: cannot run git to check it ({e})")
+            continue
+        if tracked.returncode != 0:
+            problems.append(f"expertise {name} is not tracked by git: {rel}")
+            continue
+        if _git(repo, "diff", "--quiet", "HEAD", "--", rel).returncode != 0:
+            problems.append(f"expertise {name} has uncommitted changes: {rel} "
+                            f"(commit or discard them; the KB must hold committed text)")
+    return problems
+
+
 def stage_graph(idn, out_dir: Path) -> dict:
     """Rebuild the graph (canonical identity + OPType normalization + readMe
     filter, §6.11) into ``out_dir`` -- the build's own --out, never the default
@@ -169,8 +253,8 @@ def _lock_path(p: Path) -> str:
 
 
 def registry_header(meta: dict, n_operators: int, td_build: str) -> dict:
-    """operators.json's ``metadata`` for this build. It used to be carried over
-    unchanged, so the file kept the operator counts of much earlier stages."""
+    """operators.json's ``metadata`` for this build: the operator count and the
+    TouchDesigner build of this KB, not those of an earlier stage."""
     out = {**(meta or {}), "total_operators": n_operators, "td_build": td_build}
     if isinstance(out.get("regrounded"), dict):
         out["regrounded"] = {k: v for k, v in out["regrounded"].items() if k != "operators_out"}
@@ -207,25 +291,28 @@ def main():
     problems = preflight(C.GT_CENSUS, C.operator_types_path())
     if not problems:
         problems = preflight_corrections(C.GT_CENSUS)
+    problems += preflight_expertise()
     if problems:
-        print("[preflight] REFUSED -- ground truth is missing or stale "
-              "(is the main tree on `main`?). Nothing was changed.")
+        print("[preflight] REFUSED -- ground truth or expertise text is missing or stale "
+              "(is the main tree on `main`, with no uncommitted changes?). Nothing was changed.")
         for prob in problems:
             print(f"  - {prob}")
         sys.exit(2)
+    # preflight_corrections refused a census that names no build.
     td_build = C.source_td_build(C.GT_CENSUS)
-    if not td_build:
-        print(f"[preflight] REFUSED -- the census names no TouchDesigner build "
-              f"(td_build): {C.GT_CENSUS}. Recapture it with "
-              f"scripts/capture_td_census.py. Nothing was changed.")
-        sys.exit(2)
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     want = None if args.sections == "all" else {s.strip() for s in args.sections.split(",")}
 
     print("[load] Identity registry (operator_ground_truth + operators.json)...")
-    idn = C.Identity()
+    try:
+        idn = C.Identity()
+    except corrections.CorrectionError as e:
+        # Among them: a menu list that is not the one TouchDesigner offers
+        # (corrections.check_menus). Nothing under --out has been written yet.
+        print(f"[corrections] REFUSED -- {e}. Nothing was written.")
+        sys.exit(2)
     print(f"  operators={len(idn.operators)} classes={len(idn.classes)} concepts={len(idn.concepts)}")
     print(f"  python_class: filled={idn.python_class_filled} "
           f"corrected={idn.python_class_corrected} "

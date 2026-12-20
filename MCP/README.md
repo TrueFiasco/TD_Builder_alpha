@@ -8,7 +8,7 @@ MCP/
 ├── live_server.py     # LIVE launcher    → live_client/td_live_client (register as "td-builder-live")
 ├── server_core/       # the offline server brain: mcp_server.py + KB search stack + config/ + meta_agentic/{execution}
 ├── engine/            # the TouchDesigner-file engine (parser, 7-stage validator, format converter, builder)
-├── live_client/       # td_live_client.py — HTTP client + the 22 live-TD tools
+├── live_client/       # td_live_client.py — HTTP client + the 24 live-TD tools
 ├── td-webserver/      # the TouchDesigner-side asset: mcp_webserver_base.tox + handlers (WebServer DAT on :9981)
 └── COMM_LAYER.md      # the HTTP protocol between the live tools and TouchDesigner
 ```
@@ -46,14 +46,18 @@ Use `claude_desktop_config.json` (template below — replace `<RELEASE_ROOT>` wi
 - Setting **`TD_BUILDER_ROOT`** makes the install fully relocatable (the server resolves `KB/`,
   `Agents/`, etc. from there). Without it, paths are inferred from the file location.
 - The **live server** needs TouchDesigner running with `td-webserver/mcp_webserver_base.tox`
-  imported (its WebServer DAT listens on `http://127.0.0.1:9981`; override with `TD_API_URL`).
-- See `docs/SETUP/` for ChatGPT-desktop and Cursor variants.
+  imported. Its WebServer DAT listens on port 9981 on **every network interface** by default,
+  guarded by a token; the live server calls it at `http://127.0.0.1:9981` (override with
+  `TD_API_URL`) and reads the token from `~/.td_builder/api_token` itself. To let only this machine
+  reach the port, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own environment (not in
+  the client config) and restart TouchDesigner: see [COMM_LAYER.md](COMM_LAYER.md), "Local-only lock".
+- See `docs/SETUP/` for Claude Code (`claude mcp add`), ChatGPT-desktop and Cursor variants.
 
 ## What each server exposes
 
 - **`td-builder` (offline, 18 tools):** KB search + `td_validate` / `td_convert` / `td_build_project`
   / `td_build_status` + `expand_toe_file` + `register_component` + `get_expert_prompt`
   + `get_server_info`. 100% key-free.
-- **`td-builder-live` (22 tools):** capture / node CRUD / introspection of the running TD project.
+- **`td-builder-live` (24 tools):** capture / node CRUD / introspection of the running TD project.
 
 Full tool reference: [`../Tools/TOOLS.md`](../Tools/TOOLS.md).

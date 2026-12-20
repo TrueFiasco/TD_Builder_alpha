@@ -108,6 +108,8 @@ _EDIT_ANSWERS = {
     ("POST", "/api/nodes"): {"result": {"name": "math2", "path": "/project1/comp/math2",
                                         "opType": "mathCHOP", "nodeX": 0, "nodeY": 0}},
     ("POST", "/api/td/nodes/exec"): {"result": None},
+    ("POST", "/api/nodes/wire"): {"node": "/project1/comp/math1", "inputIndex": 0,
+                                  "action": "connect", "inputs": []},
 }
 
 
@@ -233,6 +235,14 @@ def test_a_method_call_checks_the_component_the_node_is_in(td):
     _call("exec_node_method", {"node_path": "/project1/comp/math1", "method": "cook",
                                "args": [], "kwargs": {"force": True}})
     assert td.scanned() == ["/project1/comp", "/project1/comp"]
+
+
+def test_a_wire_checks_the_component_the_node_is_in(td):
+    _breaks(td, "/project1/comp/math1", "wrong input type")
+    report = _text(_call("wire_td_node", {"node_path": "/project1/comp/math1",
+                                          "source_path": "/project1/comp/const1"}))
+    assert td.scanned() == ["/project1/comp", "/project1/comp"]
+    assert "1 new problem in /project1/comp" in report and "wrong input type" in report
 
 
 def test_an_edit_at_the_top_checks_the_whole_project(td):

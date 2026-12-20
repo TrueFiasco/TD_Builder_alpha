@@ -36,7 +36,7 @@ CAP = si.MAX_BYTES  # 2 KB
 
 # Text that identifies each [live-only] rule; MUST be absent from the offline
 # payload and present in the live payload.
-LIVE_ONLY_MARKERS = ("GLSL COMPILE", "execute_python_script", "SAVE OFTEN", "PLACE EVERY NODE",
+LIVE_ONLY_MARKERS = ("GLSL ERRORS", "execute_python_script", "SAVE OFTEN", "PLACE EVERY NODE",
                      "BUILD BY JOB", "get_td_node_errors", "get_cook_errors")
 # [always] grounding/build rules; present in BOTH payloads.
 ALWAYS_MARKERS = ("KB-FIRST", "STRING TOKENS", "EVERY BUILD", "RELATIVE PATHS")
@@ -81,11 +81,14 @@ def test_live_scope_payload():
 @pytest.mark.parametrize("scope", ["offline", "live"])
 def test_nothing_is_cut_off(monkeypatch, scope):
     """The loader cuts a payload over the cap without saying so, and the cut text then
-    passes every size check: compare with what is written, not with the cap."""
+    passes every size check: compare with what is written, not with the cap. What is
+    written must also stay under the cap, not at it: at exactly the cap a cut payload and
+    a whole one are the same size."""
     delivered = si.load_instructions(REPO, scope=scope)
     monkeypatch.setattr(si, "MAX_BYTES", 10 ** 6)
     written = si.load_instructions(REPO, scope=scope)
     assert delivered == written, f"{scope} rules are {len(written.encode('utf-8'))} B, cap {CAP} B"
+    assert len(written.encode("utf-8")) < CAP, f"{scope} rules are at the {CAP} B cap, not under it"
 
 
 def test_live_build_rule_allows_scripts():
@@ -94,6 +97,18 @@ def test_live_build_rule_allows_scripts():
     rule = next(line for line in si.load_instructions(REPO, scope="live").splitlines()
                 if line.startswith("EVERY BUILD"))
     assert rule.startswith("EVERY BUILD of a .toe/.tox goes through td_build_project")
+
+
+def test_glsl_rule_covers_every_glsl_op():
+    """Measured on 2025.33070: a failed compile leaves a GLSL TOP's errors() empty (a
+    warning only), while a GLSL MAT or GLSL POP says there that the compile failed, without
+    the reason. The rule must claim only what holds for all three: the REASON is not in
+    errors(), and the Info DAT is read after any GLSL edit, not a TOP/POP one only."""
+    rule = next(line for line in si.load_instructions(REPO, scope="live").splitlines()
+                if line.startswith("GLSL"))
+    assert rule.startswith("GLSL ERRORS: THE REASON IS INVISIBLE to node.errors(). "
+                           "After ANY GLSL edit read op('<n>_info').text")
+    assert "TOP/POP" not in rule
 
 
 def test_default_scope_is_live():

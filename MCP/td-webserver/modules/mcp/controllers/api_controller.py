@@ -17,7 +17,7 @@ from mcp.controllers.tier_policy import (
 	read_only_denial,
 	read_only_enabled,
 )
-from utils import auth, net_policy
+from utils import auth, net_policy, request_limit
 from utils.error_handling import ErrorCategory
 from utils.logging import log_message
 from utils.serialization import safe_serialize
@@ -27,6 +27,18 @@ from utils.types import LogLevel, Result
 # (no node/project/exec capability) so "is TD up + what version" stays graceful
 # for a tokenless client. Every other route requires the Bearer token.
 PUBLIC_ROUTES = {("GET", "/api/td/server/td")}
+
+
+# Keys of a failed result passed through to the client beside the error text:
+# every key a service puts beside it (tests/unit/test_bridge_component_protected.py
+# fails on one left out). Since MCP API 1.13.1 also a refused or not-made wire's
+# families, inputs read back and undo report, update_node's ``failed`` list and a
+# refused node filter.
+_ERROR_DETAIL_KEYS = (
+	"existing", "protected",
+	"sourceFamily", "targetFamily", "inputs", "undo",
+	"failed", "filter",
+)
 
 
 class ApiServiceProtocol(Protocol):
@@ -324,6 +336,28 @@ class APIControllerOpenAPI(IController):
 				)
 				return response
 
+		# Size limit (ticket 36, utils/request_limit.py): a body over the limit is
+		# refused before it is decoded, parsed, authenticated or routed, so no script
+		# runs. TouchDesigner has already read it; its main thread does nothing more.
+		too_big = request_limit.refusal(request)
+		if too_big is not None:
+			log_message(
+				f"413 refused a {request_limit.request_bytes(request)}-byte request",
+				LogLevel.WARNING,
+			)
+			response["statusCode"] = 413
+			response["statusReason"] = "Payload Too Large"
+			response["data"] = json.dumps(
+				{
+					"success": False,
+					"data": None,
+					"error": too_big,
+					"limitBytes": request_limit.max_request_bytes(),
+					"errorCategory": str(ErrorCategory.VALIDATION),
+				}
+			)
+			return response
+
 		try:
 			method, path, query_params, body = self._normalize_request(request)
 		except Exception as e:
@@ -443,6 +477,9 @@ class APIControllerOpenAPI(IController):
 							if hasattr(error_category, "__str__")
 							else None
 						),
+						# What a refusal names, for the client (MCP API 1.10.0, all of
+						# it since 1.13.1): see _ERROR_DETAIL_KEYS.
+						**{k: result[k] for k in _ERROR_DETAIL_KEYS if k in result},
 					}
 				)
 
@@ -512,10 +549,11 @@ class APIControllerOpenAPI(IController):
 		which project file is open (name, folder) and its timeline are for a caller
 		with the token."""
 		data = result.get("data") if isinstance(result, dict) else None
-		if isinstance(data, dict) and "project" in data:
+		if not isinstance(data, dict):
+			return
+		if "project" in data:
 			data["project"] = {"withheld": "send the token to see the open project"}
-		if isinstance(data, dict):
-			data.pop("timeline", None)
+		data.pop("timeline", None)
 
 	def _read_only_denial(self, method: str, path: str) -> Optional[str]:
 		"""Read-only policy checkpoint (D3). Returns a denial reason string when the
@@ -596,25 +634,24 @@ class APIControllerOpenAPI(IController):
 		# Register D3 session handlers (save + mutation_status)
 		self._register_session_handlers()
 
+		# Node routes added after the schema (wire_td_node, MCP API 1.12.0)
+		self._register_node_handlers()
+
+	def _register_routes(self, routes: dict, label: str) -> None:
+		"""Register ``{(method, path): handler}`` routes; the operationIds are the
+		handler ``__name__``s."""
+		for (method, path), handler in routes.items():
+			operation_id = handler.__name__
+			has_body = method.upper() in ["POST", "PUT", "PATCH"]
+			self.router.register_route(method, path, operation_id, handler, has_body)
+		log_message(f"Registered {len(routes)} {label} routes", LogLevel.INFO)
+
 	def _register_feedback_handlers(self) -> None:
 		"""Register visual feedback handlers for Network Editor MCP"""
 		try:
-			from mcp.controllers.feedback_handlers import (
-				captureTopOutput,
-				getTopInfo,
-				getCookErrors,
-				getErrorSummary,
-				get_feedback_routes,
-			)
+			from mcp.controllers.feedback_handlers import get_feedback_routes
 
-			# Register routes with full path information using FEEDBACK_ROUTES mapping
-			feedback_routes = get_feedback_routes()
-			for (method, path), handler in feedback_routes.items():
-				operation_id = handler.__name__
-				has_body = method.upper() in ["POST", "PUT", "PATCH"]
-				self.router.register_route(method, path, operation_id, handler, has_body)
-
-			log_message(f"Registered {len(feedback_routes)} feedback routes", LogLevel.INFO)
+			self._register_routes(get_feedback_routes(), "feedback")
 		except ImportError as e:
 			log_message(f"Feedback handlers not available: {e}", LogLevel.WARNING)
 
@@ -629,15 +666,19 @@ class APIControllerOpenAPI(IController):
 		try:
 			from mcp.controllers.session_handlers import get_session_routes
 
-			session_routes = get_session_routes()
-			for (method, path), handler in session_routes.items():
-				operation_id = handler.__name__
-				has_body = method.upper() in ["POST", "PUT", "PATCH"]
-				self.router.register_route(method, path, operation_id, handler, has_body)
-
-			log_message(f"Registered {len(session_routes)} session routes", LogLevel.INFO)
+			self._register_routes(get_session_routes(), "session")
 		except ImportError as e:
 			log_message(f"Session handlers not available: {e}", LogLevel.WARNING)
+
+
+	def _register_node_handlers(self) -> None:
+		"""Register the node routes added after the OpenAPI schema (ticket 39)."""
+		try:
+			from mcp.controllers.node_handlers import get_node_routes
+
+			self._register_routes(get_node_routes(), "node")
+		except ImportError as e:
+			log_message(f"Node handlers not available: {e}", LogLevel.WARNING)
 
 
 api_controller_openapi = APIControllerOpenAPI()

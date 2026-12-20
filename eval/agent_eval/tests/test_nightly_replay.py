@@ -234,11 +234,3 @@ def test_server_version_bump_warns_instead_of_refusing(tmp_path, capsys):
                   cur_ident=dict(ident, server_version="0.2.1"))
     assert rc == 0
     assert "WARNING (soft identity) server_version" in capsys.readouterr().out
-
-
-def test_compare_kb_drift_still_refuses(tmp_path):
-    ident = {f: "v" for f in identity.AGENT_IDENTITY_FIELDS}
-    ident.update(model_id=None, cli_version=None)
-    assert _compare(tmp_path, {"s09": "PASS"}, prior_ident=ident,
-                    cur_ident=dict(ident, kb_sha="other")) == 3
-

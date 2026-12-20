@@ -55,7 +55,9 @@ RECIPES = [
         "text": "RECIPE — Build a GPU particle system (swarm) with POPs. Use a ping-pong Feedback POP "
                 "(or GLSL POP) that updates per-particle position+velocity on the GPU each frame, seeded "
                 "from a Point Generator / SOP-to-POP, then render the points with a Geometry COMP "
-                "(instancing) or a POP-to-TOP. Pulse init/start/play to drive the sim. Keywords: gpu "
+                "(instancing) or a POP-to-TOP. Drive the sim with the Feedback POP's two pulses: "
+                "initializepulse (Initialize), then startpulse (Start). play is a toggle (on runs the "
+                "loop, off pauses it): set it, do not pulse it. Keywords: gpu "
                 "particle, particle system, particle swarm, swarm, boids, flocking, gpu particles.",
         "ops": ["Feedback POP", "GLSL POP", "Geometry COMP"],
         "hydrate": "find_operator_examples('feedbackPOP_Class')",
@@ -159,9 +161,27 @@ RECIPES = [
 ]
 
 
-def _patterns_from_yaml() -> list[dict]:
+# How a recipe's key parameter gives its setting, in the order read: the
+# patterns file writes all three (ticket 58: only the first was read, so the
+# glsl_particle_swarm settings reached the KB empty).
+SETTING_KEYS = ("typical_values", "value", "typical_range")
+
+
+def _setting(entry: dict):
+    """A key parameter's setting, whichever way the recipe writes it ('' if none)."""
+    for key in SETTING_KEYS:
+        if entry.get(key) not in (None, ""):
+            return entry[key]
+    return ""
+
+
+def _patterns_from_yaml(path=None) -> list[dict]:
+    """PATTERN rows from the tracked td_network_patterns.yaml (``path`` only to
+    compare another copy, as ticket 53's dry comparison does). Only ``workflows``
+    entries with a ``typical_chain`` become rows: the shader text under
+    ``glsl_templates`` and the other top-level sections are not KB text."""
     rows = []
-    data = yaml.safe_load((C.EXPERT / "td_network_patterns.yaml").read_text(encoding="utf-8")) or {}
+    data = yaml.safe_load((path or C.expertise_path("td_network_patterns.yaml")).read_text(encoding="utf-8")) or {}
     wf = data.get("workflows", data)
     for name, body in wf.items():
         if not isinstance(body, dict) or "typical_chain" not in body:
@@ -174,7 +194,7 @@ def _patterns_from_yaml() -> list[dict]:
             chain.append(f"{step.get('step', '?')}. {role} ({ops})")
         kp = []
         for k in body.get("key_parameters", []) or []:
-            kp.append(f"{k.get('operator', '')}.{k.get('param', '')}={k.get('typical_values', '')}")
+            kp.append(f"{k.get('operator', '')}.{k.get('param', '')}={_setting(k)}")
         conf = body.get("confidence")
         val = body.get("validated")
         text = (f"PATTERN — {name.replace('_', ' ')}: {desc}. Pipeline: " + " -> ".join(chain)
@@ -199,4 +219,4 @@ def build(idn: C.Identity) -> list[dict]:
 
 
 # td_glsl.yaml was pinned here but never read (dead pin polluting sources.lock)
-INPUTS = [C.EXPERT / "td_network_patterns.yaml"]
+INPUTS = [C.expertise_path("td_network_patterns.yaml")]

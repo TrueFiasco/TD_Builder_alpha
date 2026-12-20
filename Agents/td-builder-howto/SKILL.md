@@ -10,7 +10,7 @@ You are working against a live TouchDesigner instance via the `td-builder-live` 
 ## The non-negotiables
 
 The always-on ≤2KB summary of these rules is the canonical single source at
-[`docs/NON_NEGOTIABLES.md`](../../docs/NON_NEGOTIABLES.md) (also delivered as the
+`docs/NON_NEGOTIABLES.md` in the TD Builder repo (also delivered as the
 MCP server `instructions=` and by `get_server_info`). This section is the **deep
 layer** for most of them — worked detail for the exec-scope, GLSL, save, place,
 and relative-path rules (the menu-token and build-pipeline rules live in the
@@ -57,7 +57,7 @@ calls; for big data print counts, shapes or a sample, never the whole thing (an 
 
 ### 2. GLSL compile errors are invisible via `.errors()`
 
-`get_td_node_errors` (which calls `node.errors()` server-side) **does not surface compute/GLSL shader compile failures**. A broken shader will run as a no-op, the node will look fine via the normal error API, and you will debug the wrong layer for hours.
+`node.errors()` **never carries the compiler's own messages**. Measured on 2025.33070: on a GLSL TOP a failed compile leaves `errors()` empty and shows only as a warning; on a GLSL MAT or GLSL POP `errors()` says the compile failed but not why. The reason is only in the Info DAT. A broken shader runs as a no-op, and without the Info DAT you will debug the wrong layer for hours.
 
 **The fast path (use this first):** call **`get_glsl_status(node_path)`** — it reads the
 shader's Info DAT AND folds in `op.warnings()` in one call, and answers with the
@@ -82,43 +82,21 @@ recompiles on its next cook, and no mutation receipt exists for a file edit. Cal
 GLSL op fed by a DAT synced to that file, force-cooks them (so the recompile actually
 happens), and reports each one's status in one call.
 
-The manual recipe below is still valid (and is what the tools do under the hood).
-After ANY edit to a GLSL TOP or GLSL POP, read its info DAT and scan for **both errors and warnings in the same pass**:
+**Without the tool** (it does the same): after ANY edit to a GLSL TOP or GLSL POP, read its Info DAT (`op('<node>_info').text`) for errors and warnings in the same pass, and read `op('<node>').warnings()` separately. The script is in [reference.md](reference.md#checking-a-glsl-compile-by-hand). The Info DAT is the source of truth for compile status.
 
-```python
-info = op('<shader_node>_info').text
-errors   = [ln for ln in info.splitlines() if 'ERROR:' in ln or 'Compile Failed' in ln]
-warnings = [ln for ln in info.splitlines() if 'WARNING:' in ln]
-print(f'errors: {len(errors)}  warnings: {len(warnings)}')
-for ln in errors:   print('  E ' + ln)
-for ln in warnings: print('  W ' + ln)
-```
-
-- `ERROR:` / `Compile Failed` — fatal. The shader is not running. Fix before doing anything else.
-- `WARNING:` — informational, NOT fatal, but **read them** — they often surface real problems (uniform unassigned, deprecated feature, type-narrowing) that look fine until they bite later. Surface warnings to the user even when there are no errors.
-
-The info DAT is the source of truth for shader compile status. Always check it after a shader edit.
-
-**The info DAT is necessary but not sufficient.** Also read `op('<node>').warnings()` separately:
-
-```python
-node_warnings = op('<shader_node>').warnings()
-if node_warnings:
-    print('node.warnings():', node_warnings)
-```
-
-The info DAT carries GLSL compile output; `op.warnings()` carries TD's runtime parameter/binding warnings on the op itself. The two surfaces report different problem classes. The killer pattern: **"Compiled Successfully" in the info DAT + non-empty `op.warnings()` is a silent failure.** Typical cause: a uniform assigned on the wrong UI page (e.g. Constants instead of Vectors on a GLSL TOP), an unbound sampler, a deprecated feature still allowed but flagged. The shader runs; the uniform you assigned silently reads as 0.
-
-Surface `op.warnings()` content to the user whenever it's populated — even on a "clean" compile.
+- `ERROR:` / `Compile Failed`: fatal, the shader is not running. Fix it before anything else.
+- `WARNING:`: not fatal, but read them (an unassigned uniform, a deprecated feature, type narrowing) and surface them to the user even when there are no errors.
+- **"Compiled Successfully" in the Info DAT + non-empty `op.warnings()` is a silent failure.** The Info DAT carries the compile output; `op.warnings()` the op's parameter and binding warnings. Typical cause: a uniform assigned on the wrong UI page (Constants instead of Vectors on a GLSL TOP), an unbound sampler. The shader runs; the uniform you assigned silently reads as 0 (GLSL TOP; on a GLSL MAT its value is undefined, seen on 2025.33550 only). Surface `op.warnings()` to the user whenever it is populated, even on a clean compile.
 
 ### 3. Saving: save often, never through a dialog
 
 TD can crash, sometimes during heavy compute, sometimes for no obvious reason. When it does, you lose every change since the last save. Saving from a script is allowed; a save that can open a dialog is not.
 
-- **To save work, call `save_td_project(mode="increment")`.** It saves the open project, unsaved changes included, to the next free numbered file beside it (`<name>.<N>.toe`), and the open project moves to that file. It refuses an untitled project, a missing folder and a target that exists. The file TouchDesigner really writes is not always the one asked for, so the answer reads it back from the project: use the name the answer gives, never one you worked out. It also warns, without blocking, about components with cooking off, large operator storage (saved with its component) and the webserver component being saved in the project; remove that component before saving a file that ships (`MCP/td-webserver/README.md` says how). An older webserver component lacks this mode; the answer then says the project was not saved.
+- **To save work, call `save_td_project(mode="increment")`.** It saves the open project, unsaved changes included, to the next free numbered file beside it (`<name>.<N>.toe`), and the open project moves to that file. It refuses an untitled project, a missing folder and a target that exists. Use the file name the answer gives (read back from the project), not one you worked out. It also warns, without blocking, about components with cooking off, large operator storage (saved with its component) and the webserver component being saved in the project; remove that component before saving a file that ships (`MCP/td-webserver/README.md` says how). An older webserver component lacks this mode; the answer then says the project was not saved.
 - **Why no dialogs:** the live connection runs on TD's **single main thread**. A dialog opened **by a script** (any `ui.*` dialog, an overwrite prompt) stops every later answer until someone clicks it, and nothing can dismiss it from code. A dialog the user opens from the menu does not stop answers. So in a script never call `ui.*` dialogs, and never `project.save()` with no path or onto a file that exists; the script tool refuses both forms (a deterrent: an aliased or computed call gets through). A save to a new path that does not exist yet is allowed.
 - **`save_td_project()` with no mode (`"checkpoint"`)** copies the last-saved `.toe` into the project's `Backup/` folder. It never touches the open project and never sees unsaved changes; `source_mtime` in the answer says how old the copy is.
 - **The server takes an automatic pre-mutation restore point** — a pure filesystem copy of the last-saved on-disk `.toe`, once per server process, before the first mutation. Its outcome is in `get_td_info`'s `restorePoint` field: `status: ok` means a rollback copy exists (at `path`); `skipped`/`unavailable` means there is **no rollback point**. Either way it captures **last-saved state only** — unsaved in-session edits are never in it.
+- **Each live edit is one undo step** (webserver component MCP API 1.9.0): a node tool, `exec_node_method` or one whole `execute_python_script` call shows in TouchDesigner's Edit > Undo as `TD Builder: <tool> <target>`, and Ctrl+Z there takes it back, a script that failed part way included. `get_mutation_status` does not see an undo the artist makes: after they undo, read the network again before building on it.
 
 Save at milestones and before anything heavy (large bakes, big point ops, `.tox` exports).
 
@@ -133,12 +111,13 @@ mutation since that save — surface that (`source_mtime` + the seq delta) befor
 
 Every op you create gets an explicit position the same call. If you create three ops without setting `nodeX`/`nodeY`, they all stack at (0,0) and the user has to manually drag them apart. This is the most common visual landmine in agent-built networks.
 
-**Default placement rules:**
+**Default placement rules.** A node is 130 wide and 90 tall, docked helpers included (measured on 2025.33070), so the steps below leave a gap of 20 across and 60 between rows:
 
 - **Downstream of an existing op** (you just wired its input from `upstream`): `new.nodeX = upstream.nodeX + 150`, `new.nodeY = upstream.nodeY`
 - **Sibling of an existing op** (parallel chain, no connection): `new.nodeX = sibling.nodeX`, `new.nodeY = sibling.nodeY + 150`
 - **First op in an empty container**: start at `(0, 0)`; the next one grows right or down from there
 - **Sidecar ops** (Info DATs, callback DATs, helper Text DATs documenting an op): place ~150 below the op they document — they're not part of the data flow
+- **Ops with docked helpers** (GLSL ops, Script ops): the helpers sit 120 below their op and 160 apart to the right, which is where a row 150 below would go. Put the next row 300 below such an op, and when the op to its right has helpers too, step right 160 for each helper of the left op (a GLSL TOP has three: 480)
 
 Read direction in TD networks is **left → right** (data) with **control/ancillary ops below**. Don't break that.
 
@@ -158,7 +137,7 @@ script_sop = g.create(td.scriptSOP, 'build')
 script_sop.nodeX, script_sop.nodeY = 0, 0
 
 out_sop = g.create(td.outSOP, 'out1')
-out_sop.nodeX, out_sop.nodeY = 200, 0
+out_sop.nodeX, out_sop.nodeY = 150, 0
 out_sop.inputConnectors[0].connect(script_sop)
 
 callback_dat = g.create(td.textDAT, 'build_callbacks')
@@ -218,7 +197,7 @@ Two related rules — break either one and the project becomes non-portable.
 
 **A. Use relative paths for every op reference.** Whenever you set a parameter that points at another op (sampler `top` params, GLSL `top` inputs, POP `pop` params, compute DAT refs, `Geo.instanceop`, expressions like `op('foo')`):
 - Prefer `op('siblingName')` or `op('../parent/foo')` over `op('/test/p02/foo')`.
-- Prefer relative parameter strings (`../cloudSurf`) over absolute (`/test/p02/cloudSurf`).
+- In a parameter a sibling is its bare name (`cloudSurf`), never `/test/p02/cloudSurf`; `../cloudSurf` climbs out of the op's network and finds nothing (seen on 2025.33550 only).
 - When in doubt, use `op('node').relativePath(target)` to derive the right relative string.
 - A container's Background TOP (`par.top`) set to `'bg'` resolves beside the container, in its parent. For a TOP inside the container write `'./bg'`.
 
@@ -255,7 +234,8 @@ A new Panel Execute DAT has Off to On switched on, and Value Change, On to Off, 
 and While Off switched off. Switch on the one your callback needs.
 
 Pulse/callback effects are not visible until the **next frame** — verify with a separate
-call/read, not inline in the same script that fired the pulse.
+call/read, not inline in the same script that fired the pulse. Exception: a
+`reinitextensions` pulse acts at once (seen on 2025.33550 only).
 
 ## How to build: choose by the job
 
@@ -263,7 +243,7 @@ call/read, not inline in the same script that fired the pulse.
 |---|---|
 | A new project, or a self-contained component | **Offline**: `td_validate`, then `td_build_project` |
 | Adding to or changing several nodes in an open project | **Live, with a script** (`execute_python_script`) |
-| One or two nodes, or a few settings | **Live, with the node tools** (`create_td_node`, `update_td_node_parameters`) |
+| One or two nodes, or a few settings | **Live, with the node tools** (`create_td_node`, `update_td_node_parameters`, `wire_td_node`) |
 | Adjusting look, timing or performance | **Live**: it can only be judged while it runs |
 
 When a job fits more than one row:
@@ -272,7 +252,7 @@ When a job fits more than one row:
 - **It depends on nodes already in the project:** build it live.
 - **The project is running a show:** build and test offline or in a copy. Do not touch the live project unless the user says so.
 
-**The live edit tools check for new errors themselves.** After `create_td_node`, `update_td_node_parameters`, `delete_td_node`, `exec_node_method` and `execute_python_script`, the answer lists the errors and warnings that were not there before the edit: in the edited component, or in the whole project (without TouchDesigner's own `/ui` and `/sys`) after a rename or delete. Nothing is added when there is nothing new; one line says so when the check could not run. Give a script `check_path="/project1/your_piece"` when you know where it works; without it the whole project is read. The check cannot see two things: a node that nothing uses shows its errors only once it cooks, and an expression that still names a renamed or deleted operator shows only once its node cooks. That is what the check below is for.
+**The live edit tools check for new errors themselves.** After `create_td_node`, `update_td_node_parameters`, `delete_td_node`, `wire_td_node`, `exec_node_method` and `execute_python_script`, the answer lists the errors and warnings that were not there before the edit: in the edited component, or in the whole project (without TouchDesigner's own `/ui` and `/sys`) after a rename or delete. Nothing is added when there is nothing new; one line says so when the check could not run. Give a script `check_path="/project1/your_piece"` when you know where it works; without it the whole project is read. The check cannot see two things: a node that nothing uses shows its errors only once it cooks, and an expression that still names a renamed or deleted operator shows only once its node cooks. That is what the check below is for.
 
 **Check for errors before you say a piece is done**, however it was built: once per finished piece, when it is in TouchDesigner, not after every small edit. How widely depends on what you changed:
 
@@ -283,27 +263,7 @@ When a job fits more than one row:
 
 Both report warnings, GLSL compile failures and failed Python callbacks that `errors()` misses. The whole-project list leaves out TouchDesigner's own interface (`/ui`, `/sys`) and says how many it left out, but it still holds problems that were there before: read it before and after a rename or delete, and compare. (`get_error_summary` gives the same totals as counts only.) If the piece is not in TouchDesigner yet, say that this check is still to do.
 
-**A rename or delete needs the search too.** "No references found" is true only if you looked at every `.expr` and `.bindExpr` (whatever the mode), exports, and the text of DATs (a Parameter Execute DAT callback reads a parameter by name). Renaming an op or channel from a script does not update what refers to it, and a broken reference is reported only once the node holding it cooks, or the script holding it runs. A node nobody is viewing can stay silent. Look for the old name before the change, and fix what you find:
-
-```python
-import re
-old = re.compile(r'(?<!\w)' + re.escape('old_name') + r'(?!\w)')
-hits = []
-for o in op('/project1').findChildren():      # a very large project: one branch per call
-    for p in o.pars():
-        texts = [p.expr, p.bindExpr, p.val]
-        if p.mode == ParMode.EXPORT and p.exportOP:
-            texts.append(f'{p.exportOP.path} {p.exportSource!r}')  # !r: the channel's name, not its value
-        for s in texts:
-            if isinstance(s, str) and old.search(s):
-                hits.append(f'{o.path}.{p.name}: {s[:120]}')
-                break
-    if o.family == 'DAT' and old.search(o.text):
-        hits.append(f'{o.path} (text)')
-result = hits[:200]
-```
-
-It cannot find a name that a script or a wildcard pattern builds.
+**A rename or delete needs the search too.** "No references found" is true only if you looked at every `.expr` and `.bindExpr` (whatever the mode), exports, and the text of DATs (a Parameter Execute DAT callback reads a parameter by name). Renaming an op or channel from a script does not update what refers to it, and a broken reference is reported only once the node holding it cooks, or the script holding it runs. A node nobody is viewing can stay silent. Look for the old name before the change, with the search script in [reference.md](reference.md#searching-for-an-old-name), and fix what you find. It cannot find a name that a script or a wildcard pattern builds.
 
 **Leave no build scripts in the user's project.** Send a script straight to TouchDesigner; the session transcript keeps it. A long script you rerun again and again may sit in the session's temporary folder: write it so a second run changes nothing it already made, and run it with `exec(open(path, encoding='utf-8').read())` (without the encoding Windows garbles non-ASCII text). Save one in the project only when the user asks.
 
@@ -314,13 +274,16 @@ Always prefer `td-builder` / `td-builder-live` namespace tools over generic ones
 | Job | Use | Don't use |
 |---|---|---|
 | Health check | `get_server_info` (offline server); `get_td_info` on the live server (also: the open project file, its save number, unsaved changes) | Anything else |
-| Create one or two ops | `create_td_node` with `nodeX`/`nodeY` | `execute_python_script` for a single `op('/path').create(...)` |
+| Create one or two ops | `create_td_node` with `nodeX`/`nodeY` and starting `parameters` | `execute_python_script` for a single `op('/path').create(...)` |
 | Add or change several nodes live | `execute_python_script`, sent directly (see *How to build* above) | One node-tool call per node; a script file left in the project |
 | Save work | `save_td_project(mode="increment")` | `project.save()` in a script |
 | Before you say a piece is done | `get_td_node_errors` on the component; after a rename or delete `get_cook_errors()` for the whole project (see *How to build* above) | Calling `errors()` by hand on each op |
 | Set one or a few params | `update_td_node_parameters` | A script |
 | Set many params at once | `execute_python_script` (one script, one call) | N separate `update_td_node_parameters` calls |
-| Read one param | `get_td_node_parameters` | A script |
+| Wire or unwire one input | `wire_td_node` (one undo step) | A script |
+| Find every op of a type | `get_td_nodes` with `op_type` or `family` | A script |
+| Read one param | `get_td_node_parameters` (`pattern` narrows it; it shows what drives a bound or exported one) | A script |
+| Change the webserver component (`mcp_webserver_base`) or its contents | Ask the user (it cuts the connection; node tools refuse) | A script |
 | Run anything complex / loops / data | `execute_python_script` | — |
 | Change a value for a test | Read it first, then put back the value you read | Restoring the default |
 | Render capture | `capture_top_output` (param is `operator_path`, NOT `node_path`) | — |
@@ -330,7 +293,7 @@ Always prefer `td-builder` / `td-builder-live` namespace tools over generic ones
 
 `capture_top_output` uses parameter name `operator_path` (not `node_path`). Getting this wrong returns "Input validation error".
 
-`create_td_node` auto-suffixes on name collision — if you ask for `cloudSurf_compute` and one exists, you'll get `cloudSurf_compute1`; the answer warns and names it. Use the returned name.
+`create_td_node` refuses a taken name: nothing is created and the answer names the node there (a timed-out earlier call may have made it). Use it or pick another name. An older webserver component adds a number and says so.
 
 ### Offline tools — do not forget these
 
@@ -345,9 +308,22 @@ A lot of useful work does not need TD running. Use these whenever you can — th
 | **Build a `.tox` offline, then import live** | `python "Tools/offline Builder tools/td_build.py"` or `TOEBuilder._build_lossless()` directly → produces `.toe.dir/` → `toecollapse` → `.tox` → drop into the live network | For a self-contained component, when the `td_build_project` tool is not available. Let the user drag the result in. Never load a test `.tox` into an open show project. |
 | KB lookups (operator info, param names, examples, patterns) | `hybrid_search`, `get_operator_info`, `get_parameter_detail`, `find_operator_examples`, `find_operator_combination`, `find_parameter_usage`, `find_similar_networks`, `get_network_patterns`, `list_pop_operators` | These query the local vector DB / graph — no TD round-trip |
 
-The repo's CLI entry points are in `MCP/engine/cli/` (also exposed as the launchers in `Tools/offline Builder tools/`) and the round-trip pipeline is `td_fixture_pipeline.py`. The operator ground-truth JSON at `KB/operators.json` (669 entries = 650 of TouchDesigner 2025.33070's 650 creatable operators + 19 retired names, each marked with its `lifecycle`) is the canonical reference if you need to read params directly (paths.py exposes it as `KB_OPERATORS`).
+The repo's CLI entry points are in `MCP/engine/cli/` (also exposed as the launchers in `Tools/offline Builder tools/`) and the round-trip pipeline is `td_fixture_pipeline.py`. The operator ground-truth JSON at `KB/operators.json` (669 entries = 650 of TouchDesigner 2025.33550's 655 creatable operators + 19 retired names, each marked with its `lifecycle`; the 5 operators 2025.33550 added arrive with the next KB rebuild) is the canonical reference if you need to read params directly (paths.py exposes it as `KB_OPERATORS`).
 
 **Looking at what is there** usually needs no live session: reach for the offline tools first. For building, choose by the job (*How to build* above).
+
+## Expert prompts
+
+`get_expert_prompt(expert_name=...)` returns an expert's prompt with its expertise files (`phase` `build` by default, or `plan`, `self_improve`). Fetch it before the job:
+
+| Expert | Purpose | Fetch it |
+|---|---|---|
+| `td_designer` | Brief → network design: ops, parameters, wires | Before designing a network to build |
+| `network_builder` | Design → validated `.toe`/`.tox` | Before building a design of more than a few ops |
+| `td_glsl_expert` | GLSL shaders (TOP, POP, MAT) and their uniforms | Before writing or fixing a shader |
+| `td_python_expert` | Expressions, callbacks, extensions, DAT scripts | Before an extension, callback or long script |
+| `ui_expert` | Control panels and widgets | Before building a panel |
+| `critic` | Scores a design, lists fixes | Before calling a large design done |
 
 ## KB-first is mandatory, not a recommendation
 
@@ -387,25 +363,23 @@ Exact lookups (`get_operator_info`, `get_parameter_detail`, `query_graph`, `find
 
 Tell the user explicitly. That's a real KB gap worth filling, not a license to guess. A live read of the op is allowed now. Configure minimally, verify each param read-back, and surface any unexpected behavior immediately. Flag the missing exemplar in your final report so it can be added.
 
-## Reading point data: double-cook flush
+## Reading point data: POP to CHOP lags one cook
 
 `poptoCHOP`:
 - Reads its POP via the `pop` parameter (NOT a wired input).
 - Needs `attribscope='*'` and `scope='*'` to actually see attributes.
 
-Reading point data **through a Delete POP** returns stale data by one cook. Either:
-- Cook twice and read on the second (call `op.cook(force=True)` twice in your script before reading), OR
-- Read the upstream POP directly, before the Delete.
+A POP to CHOP on its default `downloadtype='nextframe'` shows the old values until it cooks again (a Delete POP before it is not the cause; seen on 2025.33550 only). Either `cook(force=True)` the POP to CHOP once before reading, set `downloadtype='immediate'`, or read the POP itself.
 
-For a fresh value read the POP itself: `op('pop1').points('P', 0, 5)` and `op('pop1').bounds()` answer with the new value in the same call as the change; a POP to CHOP probe is one cook behind. `computeBounds()` returns zeros on a POP.
+The POP is never behind: `op('pop1').points('P', startIndex=0, count=5)` and `op('pop1').bounds()` answer with the new value in the same call as the change. Start and count work only as keywords; by position they are ignored and every point comes back. `computeBounds()` returns zeros on a POP.
 
-Symptom of hitting this: your fix obviously worked (you verified it in the script that set it) but the downstream reader still shows the old value. You're reading stale-by-one-cook data.
+Symptom of hitting this: your fix obviously worked (you verified it in the script that set it) but the POP to CHOP still shows the old value.
 
 ## Feedback POPs — drive them yourself, then hand off
 
-Feedback POPs iterate on timeline playback; `cook(force=True)` does not advance the sim. Two phases:
+A Feedback POP loop steps once per frame in which something cooks its end (a viewed render, a reader). Nothing pulling it: it does not advance; several `cook(force=True)` in one frame add no step (seen on 2025.33550 only). Two phases:
 
-**During the task — you drive the controls yourself.** Every feedback POP has two pulse params, `initializepulse` (snapshot the input and wait) and `startpulse` (begin the loop), and one toggle, `play` (on by default; off pauses the loop). Pulse via script (`op('fb').par.initializepulse.pulse()`, then `op('fb').par.startpulse.pulse()`), make sure `play` is on (`op('fb').par.play = True`), advance frames by nudging the timeline or letting it run wall-clock, then verify state with `poptoCHOP`. Do not tell the user to press anything mid-task.
+**During the task — you drive the controls yourself.** Every feedback POP has two pulse params, `initializepulse` (snapshot the input and wait) and `startpulse` (begin the loop), and one toggle, `play` (on by default; off pauses the loop). Pulse via script (`op('fb').par.initializepulse.pulse()`, then `op('fb').par.startpulse.pulse()`), make sure `play` is on (`op('fb').par.play = True`; do not pulse it, a pulse holds it on for one frame only), keep something pulling the loop's end every frame (a viewed render, or a frame-start Execute DAT cooking the end Null), then verify state with `poptoCHOP`. Do not tell the user to press anything mid-task.
 
 **At hand-off — point the user at the interactive control.** The convention is keys `1`/`2`/`3` → `initializepulse`/`startpulse`/`play` (key 3 flips the toggle). Before telling the user to press them, check whether a keyboard CHOP wired to these controls already exists in the project. If it does, use the convention. If it doesn't, **search the KB for a feedback POP + keyboard-wiring exemplar** (`find_operator_examples('keyboardinCHOP')`, `find_similar_networks` with the right keywords) — the exemplar is the source of truth for the create-and-wire tool calls. If the KB has no such exemplar, tell the user it's missing rather than improvising, and fall back to telling them how to drive the controls from a Text DAT (`op('fb').par.initializepulse.pulse()` etc.). Flag the missing exemplar — it's worth adding to the KB.
 
@@ -419,10 +393,10 @@ You cannot read keyboard input via the MCP. Keys 1/2/3 are for the user after ha
 | `time.sleep() is not allowed in execute_python_script` | Static guard rejects `time.sleep()` (freezes TD's main thread) — split the delay across multiple tool calls |
 | `'operator_path' Required` | You passed `node_path` to `capture_top_output` — it wants `operator_path` |
 | Shader runs but outputs zeros / uniform reads as 0 / custom attr missing downstream | Op-specific setup gotcha — search KB for the exemplar (don't guess at params) |
-| Fix verified in-script but downstream sees old value | Reading through Delete POP — needs double-cook flush |
-| Feedback sim won't iterate from `cook(force=True)` | Pulse `initializepulse` then `startpulse` via script and check the `play` toggle is on; nudge frames or wait wall-clock; verify with poptoCHOP |
+| Fix verified in-script but a POP to CHOP shows the old value | Its `downloadtype` `nextframe` lags one cook: cook it once, or set `immediate` |
+| Feedback sim won't iterate from `cook(force=True)` | Pulse `initializepulse` then `startpulse` via script and check the `play` toggle is on; something must cook the loop's end every frame; verify with poptoCHOP |
 | `node.errors()` clean but shader is broken | Read `<node>_info.text` — that's where GLSL errors actually live |
-| `"Compiled Successfully"` in info DAT + `op.warnings()` populated | Silent failure — typically a uniform assigned on the WRONG UI page (e.g. Constants instead of Vectors on a GLSL TOP). The shader runs; the uniform reads as 0. Check `op.warnings()` separately from the info DAT. |
+| `"Compiled Successfully"` in info DAT + `op.warnings()` populated | Silent failure — typically a uniform assigned on the WRONG UI page (e.g. Constants instead of Vectors on a GLSL TOP). The shader runs; the uniform reads as 0 (GLSL TOP; undefined on a GLSL MAT). Check `op.warnings()` separately from the info DAT. |
 | GLSL TOP shader compiles but `uPhase` (or any scalar uniform) reads as 0 | TOP does NOT auto-declare Vectors-page uniforms — your shader must include `uniform float uPhase;` explicitly. |
 | GLSL POP shader fails: `uPhase already defined` or `uPhase is not defined` | POP auto-declares Arrays-page uniforms as a `float[]`. Use `uLfo[0]`, do NOT redeclare. (TOP and POP differ — symptom flips by op family.) |
 | Imported `.tox` from `td_build_project`, file-sync isn't pulling on-disk edits | By design: a `.tox` build is standalone, its shader text embedded and no file linked. A `.toe` build, or a `.tox` with design-level `"standalone": false`, links each shader by relative path (`shaders/<op>.glsl`) with sync on; one DAT can ask for its own file with `"file": "shaders/x.glsl", "sync": true`. |
@@ -436,7 +410,7 @@ You cannot read keyboard input via the MCP. Keys 1/2/3 are for the user after ha
 | A GLSL TOP needs a 4th input | GLSL TOP has 3 inputs. GLSL Multi TOP starts with one connector that takes many. |
 | Constant TOP colour reads lower than set when alpha is below 1 | Its `premultrgbbyalpha` toggle is on by default, so colour is multiplied by alpha (1, 0.5, 0.25 at alpha 0.5 reads 0.5, 0.25, 0.125). |
 | A live tool says TD "accepted the connection but did not answer" | The message names the reason Windows sees: busy, frozen, a dialog a script opened, minimized, cooking switched off, or closed. Call `get_td_info` once (it says why within a few seconds), then tell the user; do not retry in a loop. After a script, do not run it again: `get_mutation_status(script_id="last")` returns its result once TD is free. |
-| Created op with name X but tool returned X1 | Name collision auto-suffix — use the returned name |
+| `create_td_node`: name already exists | Use that node or pick another name |
 | Re-imported `.tox` has all-broken references | Export wrote absolute paths — should have built with relative refs from the start (see rule 5) |
 | Project breaks when moved/zipped/opened elsewhere | Asset referenced by absolute path — copy assets into project folder, reference relatively |
 | Phase / uniform value won't change | Check `.expr` not just `.val` — an expression binding will override fixed values; clear the expr |
@@ -460,7 +434,7 @@ This caught real bugs that visual inspection missed in the prior session: bake c
 
 ## Key-free — no API key, no modes
 
-This release has no API key and a single mode. Every tool (18 offline + 22 live)
+This release has no API key and a single mode. Every tool (18 offline + 24 live)
 works with no credentials; KB search uses a local embedding model. There are no
 agent-spawning tools.
 

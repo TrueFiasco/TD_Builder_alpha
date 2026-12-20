@@ -21,10 +21,11 @@ REQUIRES THE KB, in two ways that must BOTH be respected:
 
 THE THREE NUMBERS, never to be conflated (owner ruling), all asserted here
 against the artifacts rather than quoted:
-    650 = operators in TouchDesigner   (the census, build 2025.33070)
+    655 = operators in TouchDesigner   (the census, build 2025.33550)
     650 = KB coverage                  (669 entries minus 19 fossils)
     669 = KB entries
-669 - 19 + 0 = 650.
+669 - 19 + 5 = 655: the five operators 2025.33550 added are KNOWN_HOLES until the
+next KB rebuild adds them (then 674 - 19 + 0 = 655).
 """
 from __future__ import annotations
 
@@ -80,14 +81,16 @@ def test_kb_entries_absent_from_the_census_are_exactly_the_19_fossils():
 
 
 def test_the_owner_arithmetic_closes():
-    """669 KB entries - 19 fossils + 0 holes = 650 census, derived rather than
-    asserted -- this is the ruling reproduced from the artifacts."""
+    """669 KB entries - 19 fossils + 5 holes = 655 census, derived rather than
+    asserted -- this is the ruling reproduced from the artifacts. The holes are
+    the five operators TouchDesigner 2025.33550 added, until a rebuild adds them."""
     resolved, unresolved = G.resolve_kb_to_census(_kb_operators(), GT)
     assert len(_kb_operators()) == 669
     assert len(unresolved) == 19
-    assert len(G.KNOWN_HOLES) == 0
-    assert len(_kb_operators()) - len(unresolved) + len(G.KNOWN_HOLES) == 650
-    assert CENSUS["total_operators"] == 650
+    assert G.KNOWN_HOLES == {"colormixPOP", "delaunayPOP", "nuitrackCHOP", "nuitrackTOP",
+                             "timefilterPOP"}
+    assert len(_kb_operators()) - len(unresolved) + len(G.KNOWN_HOLES) == 655
+    assert CENSUS["total_operators"] == 655
 
 
 # --------------------------------------------------------------------------
@@ -106,10 +109,10 @@ def test_counts_are_clean():
     assert G.check_counts(CENSUS, _kb_operators(), GT) == []
 
 
-def test_kb_coverage_is_the_whole_census():
+def test_kb_coverage_is_the_census_less_the_known_holes():
     census_types = {t for names in CENSUS["operators"].values() for t in names}
     resolved, _ = G.resolve_kb_to_census(_kb_operators(), GT)
-    assert len(census_types & resolved) == 650
+    assert len(census_types & resolved) == 650          # 655 once the rebuild adds the holes
 
 
 def test_len_kb_operators_is_the_only_honest_entry_count():
@@ -167,8 +170,8 @@ def test_a_stale_hole_allowlist_is_caught():
 
 def test_a_wrong_count_is_caught():
     c = copy.deepcopy(CENSUS)
-    c["total_operators"] = 651
-    assert any("650" in f for f in G.check_counts(c, _kb_operators(), GT))
+    c["total_operators"] = 656
+    assert any("656" in f and "655" in f for f in G.check_counts(c, _kb_operators(), GT))
 
 
 def test_self_test_harness_reports_all_six_mutations_red():

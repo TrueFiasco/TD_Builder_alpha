@@ -58,6 +58,24 @@
               "type": "integer",
               "description": "Max children to return"
             }
+          },
+          {
+            "name": "opType",
+            "description": "Keep one operator type, TouchDesigner's name (e.g. glslTOP); MCP API 1.12.0",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "family",
+            "description": "Keep one family (TOP, CHOP, SOP, DAT, MAT, COMP, POP); MCP API 1.12.0",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -254,6 +272,27 @@
               "type": "string",
               "description": "e.g., \"/project1/textTOP\""
             }
+          },
+          {
+            "description": "Parameter names to keep: TouchDesigner patterns, several separated by spaces or commas (MCP API 1.11.0)",
+            "in": "query",
+            "name": "pattern",
+            "required": false,
+            "schema": {"type": "string"}
+          },
+          {
+            "description": "Most parameters to return, in whole entries (MCP API 1.11.0)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {"type": "integer", "minimum": 1}
+          },
+          {
+            "description": "First parameter to return, counted from 0 (MCP API 1.11.0)",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {"type": "integer", "minimum": 0}
           }
         ],
         "responses": {

@@ -17,10 +17,9 @@ touched. The operationIds are the handler ``__name__``s below;
 ``MCP/live_tool_risk.json`` classifies them.
 """
 
-import json
-
 from mcp.services.api_service import api_service
 from utils.logging import log_message
+from utils.serialization import json_body
 from utils.types import LogLevel, Result
 
 
@@ -40,15 +39,7 @@ def saveProject(**kwargs) -> Result:
     the service, which fail-fast JSON-errors on any failure and attempts only saves
     that cannot raise a TD modal.
     """
-    body = kwargs.get("body")
-    if isinstance(body, str):
-        try:
-            body = json.loads(body)
-        except ValueError:
-            body = {}
-    if not isinstance(body, dict):
-        body = {}
-    mode = body.get("mode") or "checkpoint"
+    mode = json_body(kwargs).get("mode") or "checkpoint"
     log_message(f"saveProject (save_td_project, mode={mode}) called", LogLevel.DEBUG)
     return api_service.save_project(mode=mode)
 

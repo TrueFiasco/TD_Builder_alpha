@@ -6,9 +6,11 @@ installed TouchDesigner (one test that reads the installed help skips without it
 
 WHY. A rebuild reads an untracked registry from the main tree, so a correction
 made only to KB/operators.json is undone by the next build. The approved edits
-for TouchDesigner 2025.33070 are therefore tracked data that every build
-applies. They must never delete a name TouchDesigner has, never skip a
-correction that no longer matches its input, and carry no Derivative prose.
+(for TouchDesigner 2025.33070, carried to 2025.33550 with what that build
+changed) are therefore tracked data that every build applies. They must never
+delete a name TouchDesigner has, never skip a correction that no longer matches
+its input, and carry no Derivative prose; and every menu list of a measured
+operator must be TouchDesigner's own, or the build fails.
 """
 from __future__ import annotations
 
@@ -26,7 +28,10 @@ for p in (str(REPO), str(REPO / "kb_build")):
 
 import corrections as K  # noqa: E402
 
-BUILD = "099.2025.33070"
+BUILD = "099.2025.33070"          # the hand-made data below
+# The tracked data is for the build the census names.
+TRACKED = json.loads((REPO / "eval" / "ground_truth" / "td_census.json")
+                     .read_text(encoding="utf-8"))["td_build"]
 
 
 def _registry() -> list[dict]:
@@ -102,10 +107,20 @@ def _help_desc(td_type, code):
             ("freedCHOP", "port"): "The port."}.get((td_type, code))
 
 
-def _apply(ops, data=None, measured=MEASURED):
+# The operators the census lists, as (family, name): wrnchAI CHOP is retired.
+CENSUS = {("TOP", "Corner Pin TOP"), ("TOP", "Constant TOP"), ("TOP", "Layer Mix TOP"),
+          ("SOP", "Text SOP"), ("CHOP", "FreeD In CHOP")}
+
+
+def _in_census(fam, name):
+    return (fam, name) in CENSUS
+
+
+def _apply(ops, data=None, measured=MEASURED, in_census=_in_census):
     return K.apply(ops, data or _data(), measured, param_description=_help_desc,
                    summary=lambda page: "The FreeD CHOP reads tracking." if page else None,
-                   page_of=lambda fam, name: "FreeD_In_CHOP" if name == "FreeD In CHOP" else None)
+                   page_of=lambda fam, name: "FreeD_In_CHOP" if name == "FreeD In CHOP" else None,
+                   in_census=in_census)
 
 
 def _by(ops):
@@ -178,6 +193,46 @@ def test_idempotent():
     assert not any(counts.values()), counts
 
 
+def test_never_retires_an_operator_the_census_lists():
+    """Ticket 66: a `retired` entry deletes the operator's whole record. If the
+    census still lists it, the entry is wrong (or the census is of another
+    build): refuse, and delete nothing."""
+    ops = _registry()
+    before = copy.deepcopy(ops)
+    with pytest.raises(K.CorrectionError, match="wrnchAI CHOP.*census still lists it"):
+        _apply(ops, in_census=lambda fam, name: (fam, name) in CENSUS | {("CHOP", "wrnchAI CHOP")})
+    assert ops == before, "nothing applied before the refusal"
+
+
+def test_a_retired_entry_with_no_record_is_still_checked():
+    data = _data()
+    data["lifecycle"]["Ghost TOP"] = {"family": "TOP", "lifecycle": "retired"}
+    with pytest.raises(K.CorrectionError, match="Ghost TOP"):
+        _apply(_registry(), data, in_census=lambda fam, name: name == "Ghost TOP")
+
+
+def test_a_rename_onto_an_existing_record_keeps_the_description():
+    """Ticket 66: when the registry has both the old and the real name, the old
+    record goes; its description must move to the real one (as it does when
+    only the old name is there)."""
+    ops = _registry()
+    _by(ops)["Constant TOP"]["parameters"].append(
+        {"code": "premultrgbbyalpha", "display_name": "Pre-Multiply RGB by Alpha"})
+    counts, _ = _apply(ops)
+    params = _by(ops)["Constant TOP"]["parameters"]
+    assert _codes(_by(ops)["Constant TOP"]) == ["premultrgbbyalpha"]
+    assert params[0]["description"] == "Multiply RGB by alpha."
+    assert counts["renames"] == 1
+
+
+def test_a_rename_onto_a_described_record_keeps_its_own_description():
+    ops = _registry()
+    _by(ops)["Constant TOP"]["parameters"].append(
+        {"code": "premultrgbbyalpha", "description": "Its own words."})
+    _apply(ops)
+    assert _by(ops)["Constant TOP"]["parameters"][0]["description"] == "Its own words."
+
+
 def test_never_removes_a_measured_name():
     data = _data()
     data["operators"]["Corner Pin TOP"]["remove_unreal"].append("level")
@@ -217,7 +272,8 @@ def test_a_correction_that_no_longer_fits_raises(mutate, match):
 def test_new_operator_without_a_summary_raises():
     with pytest.raises(K.CorrectionError, match="no summary"):
         K.apply(_registry(), _data(), MEASURED, param_description=_help_desc,
-                summary=lambda page: None, page_of=lambda fam, name: "FreeD_In_CHOP")
+                summary=lambda page: None, page_of=lambda fam, name: "FreeD_In_CHOP",
+                in_census=_in_census)
 
 
 def test_summary_from_html_takes_the_summary_section():
@@ -255,7 +311,7 @@ def test_installed_help_missing_raises(tmp_path):
 
 # --- the tracked data ---------------------------------------------------------
 
-DATA, MEAS = K.load(BUILD)
+DATA, MEAS = K.load(TRACKED)
 
 
 def test_tracked_data_matches_the_owner_ruling():
@@ -271,9 +327,16 @@ def test_tracked_data_matches_the_owner_ruling():
         "Layer TOP": "Layer Mix TOP"}
     assert len(by["deprecated"]) == 12
     new = DATA["new_operators"]
-    assert len(new) == 10
+    assert len(new) == 15          # 10 approved on 16 Dec, 5 new in 2025.33550 (7b, 19 Dec)
     assert {new["FreeD In CHOP"]["formerly"], new["Stype In CHOP"]["formerly"]} == \
         {"FreeD CHOP", "Stype CHOP"}
+    # The create token TouchDesigner 2025.33550 itself writes (saved, expanded).
+    assert {n: new[n]["build_token"] for n in ("Color Mix POP", "Delaunay POP",
+                                               "Time Filter POP", "Nuitrack CHOP",
+                                               "Nuitrack TOP")} == {
+        "Color Mix POP": "POP:colormix", "Delaunay POP": "POP:delaunay",
+        "Time Filter POP": "POP:timefilter", "Nuitrack CHOP": "CHOP:nuitrack",
+        "Nuitrack TOP": "TOP:nuitrack"}
 
 
 def test_tracked_data_sizes_are_the_approved_ones():
@@ -287,18 +350,27 @@ def test_tracked_data_sizes_are_the_approved_ones():
     # Divide SOP `angle` is grouped by enrich_tuplets already: not marked here.
     assert total("groups") == 1352
     assert total("group_records") == 3131
-    assert total("add") == 1516                   # edit 4
-    assert total("remove_renamed") == 14 + 39     # edit 9: pathsop, and 39 more
+    # edit 4, and edit 15: the 38 parameters 2025.33550 added on operators the KB
+    # lists (not hidden; the other 2 of the 40 are on glTF Out COMP, a new
+    # operator), the records of their 6 groups, and quadreprojop (edit 16)
+    assert total("add") == 1516 + 38 + 6 + 1
+    # edit 9: pathsop, and 39 more; edit 16: Camera COMP quadreprojsop
+    assert total("remove_renamed") == 14 + 39 + 1
     assert total("remove_buttons") == 290         # edit 10
     assert total("types") == 170                  # edit 11
-    # edit 13: 1,867 measured hard limits; 36 sit on hidden parameters the KB does
-    # not list, and the new operators carry their own.
-    assert total("limits") == 1831
+    # edit 13: the measured hard limits on parameters the KB lists (2025.33550
+    # also measured Annotate, Button and Slider COMP); the new operators carry
+    # their own.
+    assert total("limits") == 1866
     assert sum(1 for o in ops if o.get("drop_menu_block")) == 4     # edit 14
+    assert total("update") == 4                   # edit 17
+    assert total("menus") == 4885                 # edit 18
+    assert total("text_menus") == 3
+    assert sum(len(w) for o in ops for w in o.get("former_words", {}).values()) == 11  # edit 19
 
 
 def test_tracked_data_carries_no_derivative_prose():
-    text = K.data_path(BUILD).read_text(encoding="utf-8")
+    text = K.data_path(TRACKED).read_text(encoding="utf-8")
     assert '"description"' not in text and '"summary"' not in text
     for o in DATA["operators"].values():
         for key in ("remove_unreal", "remove_buttons", "remove_renamed"):
@@ -327,7 +399,7 @@ def test_a_renamed_parameter_goes_under_its_old_name_only(op, old, new):
 def test_tracked_former_names_lead_from_a_removed_name_to_a_real_one():
     pairs = [(op, old, new) for op, o in DATA["operators"].items()
              for old, new in o.get("former_names", {}).items()]
-    assert len(pairs) == 99
+    assert len(pairs) == 99 + 1     # + Camera COMP quadreprojsop (2025.33550)
     for op, old, new in pairs:
         o = DATA["operators"][op]
         assert new in MEAS[op] and old not in MEAS[op], (op, old, new)
@@ -350,6 +422,146 @@ def test_tracked_limits_are_hard_only_and_well_formed():
     for o in DATA["operators"].values():
         for code, lim in o.get("limits", {}).items():
             assert len(lim) == 2 and any(v is not None for v in lim), code
+
+
+def test_what_2025_33550_changed_is_in():
+    """Edits 15 to 17, measured on 2025.33550 against 2025.33070 (18 Dec 2026)."""
+    ops = DATA["operators"]
+    added = {n: {r["code"] for r in o.get("add", [])} for n, o in ops.items()}
+    assert {"raydir", "raydirx", "raydiry", "raydirz", "hwraytracing"} <= added["Delete POP"]
+    assert {"t", "tx", "r", "p", "scale", "splatformat", "xord"} <= added["Point File In POP"]
+    assert {"maxqueued", "maxthreads"} <= added["Web Server DAT"]
+    assert "legacyorient" in added["Sphere POP"] and "sizefrom" in added["Audio Spectrum CHOP"]
+    raydir = next(r for r in ops["Delete POP"]["add"] if r["code"] == "raydir")
+    assert raydir["tuple_group"] and raydir["tuple_components"] == ["raydirx", "raydiry", "raydirz"]
+    # renamed: the new name listed, the old one recorded as still accepted
+    cam = ops["Camera COMP"]
+    assert "quadreprojsop" in cam["remove_renamed"] and "quadreprojop" in added["Camera COMP"]
+    assert cam["former_names"]["quadreprojsop"] == "quadreprojop"
+    meshmode = next(p for p in DATA["new_operators"]["glTF Out COMP"]["parameters"]
+                    if p["code"] == "meshmode")
+    assert meshmode["former_names"] == ["netmode"]
+    assert ops["Video Device Out TOP"]["update"] == {"colorspace": {"default": "rec709"},
+                                                     "hdrmetadata": {"default": True}}
+    assert ops["Blob Track CHOP"]["update"]["searchmode"] == {"default": "all", "type": "menu"}
+    # A record of edit 15 says it was read on 2025.33550; the 16 Dec records keep
+    # their own mark (what 2025.33550 changed on them is edit 17).
+    for rec in ops["Delete POP"]["add"] + ops["Web Server DAT"]["add"]:
+        if rec["code"] in {"raydir", "raydirx", "raydiry", "raydirz", "hwraytracing",
+                           "maxqueued", "maxthreads"}:
+            assert rec["source"] == "live_33550", rec
+
+
+def test_every_listed_menu_takes_touchdesigners_words():
+    """Edit 18. The 73 lists the 16 Dec corrections left from the older capture
+    (all equal to it word for word) now come from the measurement."""
+    ops = DATA["operators"]
+    assert ops["Count CHOP"]["menus"]["output"][0][-1] == "zigzag"
+    normal = ops["Circle POP"]["menus"]["normal"][0]
+    assert "point" in normal and "vert" in normal and "pointNormals" not in normal
+    assert "luminance" in ops["Math Combine POP"]["menus"]["comb0oper"][0]
+    assert "compsub" not in ops["Math Combine POP"]["menus"]["comb0oper"][0]
+    assert ops["MIDI In CHOP"]["menus"]["resamplemode"][0] == ["even", "preservetimesteps"]
+    assert "deltacast" not in ops["ST2110 Device CHOP"]["menus"]["driver"][0]
+    assert ops["Blob Track CHOP"]["menus"]["searchmode"][0] == ["all", "consecutive"]
+    for name, o in ops.items():
+        for key in ("menus", "text_menus"):
+            for code, (words, labels) in o.get(key, {}).items():
+                assert words and len(words) == len(labels), (name, code)
+                assert code in MEAS[name], (name, code)
+
+
+def test_old_menu_words_lead_to_listed_ones():
+    """Edit 19, tried live on 2025.33550: TouchDesigner still takes these and
+    sets the word shown; an unknown word would set the first entry instead."""
+    ops = DATA["operators"]
+    assert ops["MIDI In CHOP"]["former_words"] == {"resamplemode": {"preserveduty": "preservetimesteps"}}
+    assert ops["Circle POP"]["former_words"]["texture"] == {"pointNormals": "point",
+                                                            "vertNormals": "vert"}
+    assert ops["Render TOP"]["former_words"]["antialias"]["aa16high"] == "aa16"
+    for name, o in ops.items():
+        for code, pairs in o.get("former_words", {}).items():
+            words = o["menus"][code][0]
+            assert all(old not in words and new in words for old, new in pairs.items())
+    assert "Math POP" not in {n for n, o in ops.items() if o.get("former_words")}, \
+        "compsub and compdiv are gone: TouchDesigner sets the first entry for them"
+
+
+def _menu_data():
+    d = _data()
+    cp = d["operators"]["Corner Pin TOP"]
+    cp["menus"] = {"level": [["a", "b"], ["A", "B"]]}
+    return d
+
+
+def _menu_registry(**level):
+    ops = _registry()
+    for p in _by(ops)["Corner Pin TOP"]["parameters"]:
+        if p["code"] == "level":
+            p.update(level)
+    return ops
+
+
+def test_menus_take_the_measured_words_and_make_a_menu():
+    ops = _menu_registry(menuNames=["b", "x"], menuLabels=["B", "X"])
+    counts, _ = _apply(ops, _menu_data())
+    lvl = next(p for p in _by(ops)["Corner Pin TOP"]["parameters"] if p["code"] == "level")
+    assert (lvl["menuNames"], lvl["menuLabels"], lvl["type"]) == (["a", "b"], ["A", "B"], "menu")
+    assert counts["menu_words"] == 1 and counts["typed_menu"] == 1
+
+
+def test_update_and_old_words_land():
+    d = _menu_data()
+    cp = d["operators"]["Corner Pin TOP"]
+    cp["update"] = {"text": {"default": "hello", "page": "Text", "section": "Parameters - Text Page"}}
+    cp["former_words"] = {"level": {"old": "a"}}
+    ops = _registry()
+    counts, _ = _apply(ops, d)
+    b = {p["code"]: p for p in _by(ops)["Corner Pin TOP"]["parameters"]}
+    assert (b["text"]["default"], b["text"]["page"]) == ("hello", "Text") and counts["updated"] == 1
+    assert b["level"]["former_words"] == {"old": "a"} and counts["former_words"] == 1
+    d["operators"]["Corner Pin TOP"]["former_words"] = {"level": {"a": "b"}}
+    with pytest.raises(K.CorrectionError, match="old menu words"):
+        _apply(_registry(), d)
+
+
+@pytest.mark.parametrize("level, why", [
+    ({"menuNames": ["a", "b"], "menuLabels": ["A", "other"]}, None),   # apply fixes labels
+    ({}, None),                                                        # apply fills it
+])
+def test_apply_leaves_every_listed_menu_as_measured(level, why):
+    ops = _menu_registry(**level)
+    _apply(ops, _menu_data())
+    assert K.check_menus(ops, _menu_data(), MEASURED) == []
+
+
+@pytest.mark.parametrize("change, finding", [
+    (lambda p: p.update(menuNames=["b", "a"]), "other words or labels"),      # order counts
+    (lambda p: p.update(menuLabels=["A", "Bee"]), "other words or labels"),
+    (lambda p: [p.pop("menuNames"), p.pop("menuLabels")], "lacks the words"),
+])
+def test_the_build_check_fails_on_a_menu_that_is_not_the_measured_one(change, finding):
+    """Item 4 of ticket 52: a listed menu that differs from the measurement fails
+    the build (apply raises CorrectionError; build_kb stops with REFUSED)."""
+    ops = _menu_registry()
+    _apply(ops, _menu_data())
+    lvl = next(p for p in _by(ops)["Corner Pin TOP"]["parameters"] if p["code"] == "level")
+    change(lvl)
+    found = K.check_menus(ops, _menu_data(), MEASURED)
+    assert len(found) == 1 and finding in found[0] and "Corner Pin TOP.level" in found[0]
+
+
+def test_a_measured_operator_may_not_list_words_touchdesigner_did_not_offer():
+    ops = _registry()
+    text = next(p for p in _by(ops)["Corner Pin TOP"]["parameters"] if p["code"] == "text")
+    text["menuNames"], text["menuLabels"] = ["old"], ["Old"]
+    with pytest.raises(K.CorrectionError, match=r"Corner Pin TOP.text lists words TouchDesigner "
+                                                r"did not offer"):
+        _apply(ops)
+    # an operator the measurement does not cover (kept old ones) is not checked
+    font = next(p for p in _by(_registry())["Font SOP"]["parameters"])
+    assert K.check_menus([{"name": "Font SOP", "parameters": [dict(font, menuNames=["x"])]}],
+                         _data(), MEASURED) == []
 
 
 def test_missing_corrections_say_so():
@@ -439,7 +651,7 @@ def test_every_tracked_record_has_its_measured_default():
     recs = [(n, r) for n, c in DATA["operators"].items()
             for key in ("add", "group_records") for r in c.get(key, [])]
     assert not [(n, r["code"]) for n, r in recs if r.get("note") or r["source"] == "td_33070_stub"]
-    assert "None Page" not in K.data_path(BUILD).read_text(encoding="utf-8"), "a page-less record has no section"
+    assert "None Page" not in K.data_path(TRACKED).read_text(encoding="utf-8"), "a page-less record has no section"
     sizeu = next(r for n, r in recs if (n, r["code"]) == ("Rectangle POP", "sizeu"))
     assert sizeu["display_name"] == "Size" and sizeu["default"] == 1.0
 
@@ -483,5 +695,5 @@ def test_loading_the_corrections_refuses_another_installed_version(monkeypatch):
     census = REPO / "eval" / "ground_truth" / "td_census.json"
     with pytest.raises(K.CorrectionError, match="2025.40000 is installed"):
         C.load_corrections(census)
-    monkeypatch.setattr(K, "installed_build", lambda root: "0.99.2025.33070")
-    assert C.load_corrections(census)[0]["td_build"] == BUILD
+    monkeypatch.setattr(K, "installed_build", lambda root: "0.99." + TRACKED.split(".", 1)[1])
+    assert C.load_corrections(census)[0]["td_build"] == TRACKED

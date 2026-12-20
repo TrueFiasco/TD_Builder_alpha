@@ -9,10 +9,12 @@ Date: 2024-12-27
 """
 
 import os
+import re
 import sys
 import json
 import secrets
 import contextvars
+import fnmatch
 import difflib
 import asyncio
 import importlib.util
@@ -90,6 +92,38 @@ def _tls_context():
     return _TLS_CONTEXT
 
 
+# Largest request body sent (ticket 36). Mirrors the webserver component's limit
+# (MCP/td-webserver/modules/utils/request_limit.py): same variable, same default,
+# so a body the component would refuse is not sent, and an older component (which
+# has no limit) is protected too.
+MAX_REQUEST_ENV = "TD_BUILDER_LIVE_MAX_REQUEST_BYTES"
+DEFAULT_MAX_REQUEST_BYTES = 8 * 1024 * 1024
+
+
+def _max_request_bytes() -> int:
+    raw = os.environ.get(MAX_REQUEST_ENV, "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    return DEFAULT_MAX_REQUEST_BYTES
+
+
+class RequestTooLarge(Exception):
+    """A request body over the limit; raised before anything is sent."""
+
+
+def _check_request_size(body) -> None:
+    size = len(json.dumps(body).encode("utf-8"))
+    limit = _max_request_bytes()
+    if size > limit:
+        raise RequestTooLarge(
+            f"This request is {size:,} bytes, over the {limit:,}-byte limit, so it was "
+            "not sent to TouchDesigner and nothing ran. Send less (a script that reads "
+            "a file from disk instead of carrying the data), or raise the limit with "
+            f"{MAX_REQUEST_ENV} (set it for this server and in TouchDesigner's "
+            "environment)."
+        )
+
+
 class TDClient:
     """Async HTTP client for TouchDesigner WebServer DAT"""
 
@@ -119,9 +153,11 @@ class TDClient:
         return _answered(await self._client.get(endpoint, params=params))
 
     async def post(self, endpoint: str, json: dict = None) -> httpx.Response:
+        _check_request_size(json)
         return _answered(await self._client.post(endpoint, json=json))
 
     async def patch(self, endpoint: str, json: dict = None) -> httpx.Response:
+        _check_request_size(json)
         return _answered(await self._client.patch(endpoint, json=json))
 
     async def delete(self, endpoint: str, params: dict = None) -> httpx.Response:
@@ -260,6 +296,8 @@ def _exception_message(exc: BaseException, read_timeout: float = 20.0, script: b
     the stall check's answer (td_stall_probe.Diagnosis) when one was run; without
     it the text is the one from before the check existed.
     """
+    if isinstance(exc, RequestTooLarge):
+        return f"Error (RequestTooLarge): {exc}"
     name = type(exc).__name__
     verdict = getattr(diagnosis, "verdict", None)
     said = getattr(diagnosis, "sentence", "") or ""
@@ -326,6 +364,12 @@ def _status_message(response: httpx.Response) -> str:
             "presents as a failed login."
             + (f" Body: {body}" if body else "")
         )
+    if code == 413:
+        try:
+            said = (json.loads(body) or {}).get("error")
+        except ValueError:
+            said = None
+        return f"TD Error (413): {said or body or 'the request was too large.'}"
     if code == 404:
         has_json_error = False
         if body:
@@ -345,8 +389,7 @@ def _status_message(response: httpx.Response) -> str:
 
 def _why(data: dict) -> str:
     """The reason a live answer could not be shown. TouchDesigner's own error when
-    it sent one; for ``success: true`` with nothing in it, say that (it used to read
-    "Failed: None")."""
+    it sent one; for ``success: true`` with nothing in it, say that."""
     error = data.get("error") if isinstance(data, dict) else None
     if error:
         return str(error)
@@ -447,6 +490,83 @@ def _restore_point_note(data: dict) -> str:
     )
 
 
+def _undo_note(data) -> str:
+    """Whether Ctrl+Z in TouchDesigner takes this edit back. Since MCP API 1.9.0 the
+    webserver makes each edit one undo step and says so in ``undo``; this note is
+    written only when the edit is NOT one: a component older than this client
+    (it sends no ``undo``), the step switched off, or the block failed. An edit that
+    is a step, or that changed nothing undoable (a script that only reads), gets no
+    note."""
+    if not isinstance(data, dict):
+        return ""
+    if "undo" not in data:
+        return (
+            "\nNot undoable: this webserver component is older than this client (MCP API "
+            "before 1.9.0), so Ctrl+Z in TouchDesigner does not take this edit back. Swap "
+            "in the current mcp_webserver_base.tox to make each edit one undo step."
+        )
+    undo = data.get("undo")
+    if not isinstance(undo, dict) or undo.get("recorded") is not False:
+        return ""
+    why = undo.get("why")
+    if why == "off":
+        return ("\nNot an undo step: TD_BUILDER_LIVE_UNDO switches undo steps off in "
+                "TouchDesigner's environment.")
+    if why == "touchdesigner_off":
+        return ("\nNot an undo step: undo is switched off in TouchDesigner "
+                "(ui.undo.globalState is False).")
+    if why == "no_undo":
+        return "\nNot an undo step: this TouchDesigner gives scripts no undo."
+    if why == "error":
+        return f"\nNot an undo step: the undo block failed ({undo.get('error') or 'no detail'})."
+    return ""
+
+
+_FOLLOW_HOW = ("the Follow Agent toggle on the webserver component's parameters; "
+               "no restart needed")
+
+
+def _follow_row(info: dict) -> str:
+    """Ticket 50 (MCP API 1.13.0): whether the network editor follows the agent."""
+    state = info.get("followAgent")
+    if state == "on":
+        return f"| Follow agent | on: the network editor moves to each node edited ({_FOLLOW_HOW}) |\n"
+    if state == "off":
+        return f"| Follow agent | off (the editor is never touched; to switch on: {_FOLLOW_HOW}) |\n"
+    if state == "absent":
+        return ("| Follow agent | not available: this component has no Follow Agent toggle "
+                "(it runs 1.13.0 code from disk); drag in the current mcp_webserver_base.tox |\n")
+    return ("| Follow agent | not available: this webserver component is older than 1.13.0 "
+            "and cannot follow the agent |\n")
+
+
+def _follow_note(data) -> str:
+    """Ticket 50: where the network editor moved after an edit (Follow Agent on).
+    Nothing when the switch is off: the answer then has no ``follow``."""
+    if not isinstance(data, dict) or not isinstance(data.get("follow"), dict):
+        return ""
+    f = data["follow"]
+    if f.get("moved"):
+        return f"\nFollow agent: network editor {f.get('pane')} now shows {f.get('node')}."
+    why = f.get("why")
+    if why == "no_network_editor":
+        return "\nFollow agent is on, but no network editor is open; none was opened."
+    if why == "nothing_to_show":
+        return ""
+    return f"\nFollow agent is on, but the editor did not move: {f.get('error') or why}."
+
+
+def _edit_notes(data) -> str:
+    """What follows an edit's answer: a missing restore point, whether Ctrl+Z takes
+    it back, where the network editor moved."""
+    return _restore_point_note(data) + _undo_note(data) + _follow_note(data)
+
+
+def _wire_sources(wires) -> str:
+    """``[{"from", "output"}]`` as ``"/a/b (output 0), ..."``."""
+    return ", ".join(f"{w.get('from')} (output {w.get('output')})" for w in wires)
+
+
 def _glsl_sidecar_note(sc) -> str:
     """Create-reply note for a GLSL-family op: TD's create() ships docked shader
     DAT(s) and a `<name>_info` — name them so the agent writes shader code into
@@ -487,10 +607,28 @@ def _glsl_status_note(gs) -> str:
         # on-disk file feeding it when the DAT is file-synced.
         lines.extend(_shader_source_lines(gs.get("shader_sources")))
         lines.append("Fix the shader before continuing — the op is running as a no-op.")
-        return "\n".join(lines)
+        return "\n".join(lines) + _missing_output_attrs_note(gs)
     if gs.get("is_glsl"):
-        return f"\n\n✅ GLSL compile OK on `{node}`."
+        return f"\n\n✅ GLSL compile OK on `{node}`." + _missing_output_attrs_note(gs)
     return ""
+
+
+def _missing_output_attrs_note(gs: dict) -> str:
+    """Ticket 16 (MCP API 1.10.0): names in a GLSL POP's outputattrs that its output
+    does not have. TouchDesigner ignores them with no error and no warning."""
+    m = gs.get("missing_output_attributes")
+    if not isinstance(m, dict) or not m.get("names"):
+        return ""
+    names = ", ".join(f"`{n}`" for n in m["names"])
+    cls = m.get("attrclass")
+    present = ", ".join(m.get("present") or []) or "none"
+    return (
+        f"\n⚠️ outputattrs names {names}, which the output of `{gs.get('checked_node', '?')}` "
+        f"does not have{f' as a {cls} attribute' if cls else ''} (it has: {present}). "
+        "TouchDesigner ignores it silently: a shader that writes it fails to compile, one "
+        "that does not leaves it missing. Fix the name, or create the attribute (Create "
+        "Attributes on the GLSL POP)."
+    )
 
 
 # =============================================================================
@@ -540,26 +678,143 @@ async def capture_top_output(arguments: dict) -> Sequence[Union[TextContent, Ima
         return _fail(await _failure_message(e, read_timeout=60.0))
 
 
+def _cook_time_lines(info: dict):
+    """The Cook Time row and, when the number is not the operator's cost now, a
+    note (ticket 13). An operator nothing views or uses stops cooking and keeps its
+    last cook time; reading a TOP's size (as get_top_info does) makes it cook."""
+    cook_time = info.get("cook_time")
+    shown = f"{cook_time:.3f} ms" if isinstance(cook_time, (int, float)) else "n/a"
+    if "frames_since_cook" not in info and "cook_abs_frame" not in info:
+        return (f"| Cook Time | {shown} (age not reported) |\n",
+                "\nThis webserver component is older than this client (MCP API before "
+                "1.11.0) and does not say when the operator last cooked: the cook time may "
+                "be old.\n")
+    ago = info.get("frames_since_cook")
+    rate = info.get("cook_rate")
+    by_call = bool(info.get("cooked_by_this_call"))
+    if ago is None:
+        before = "never cooked before"
+    else:
+        before = ("this frame" if ago == 0 else
+                  "the frame before" if ago == 1 else f"{ago} frames ago")
+        if ago > 1 and isinstance(rate, (int, float)) and rate > 0:
+            before += f", {ago / rate:.1f} s"
+    if by_call:
+        row = f"| Cook Time | {shown} (a cook this call made; before it: {before}) |\n"
+        if info.get("cooked_recently"):
+            return row, ""
+        earlier = "had never cooked" if ago is None else f"had last cooked {before}"
+        return row, ("\n⚠️ Reading this TOP's size made it cook, so the cook time is that "
+                     f"one cook. Before this call it {earlier}: nothing views or uses it, "
+                     "so in the running project it is not cooking and this is not its "
+                     "cost now.\n")
+    if ago is None:
+        return (f"| Cook Time | {shown} (never cooked) |\n",
+                "\n⚠️ The operator has never cooked, so there is no cook time; something "
+                "must view or use it for it to cook.\n")
+    row = f"| Cook Time | {shown} (last cooked {before}) |\n"
+    if info.get("cooked_recently"):
+        return row, ""
+    return row, (f"\n⚠️ The operator has not cooked recently (last {before}): the cook time "
+                 "is from then, not its cost now. It cooks again when something views or "
+                 "uses it.\n")
+
+
+def _num(v) -> str:
+    return f"{v:g}" if isinstance(v, (int, float)) and not isinstance(v, bool) else str(v)
+
+
+def _vec(v) -> str:
+    return "(" + ", ".join(_num(x) for x in v) + ")" if isinstance(v, list) else _num(v)
+
+
+def _render_pop_info(info: dict) -> str:
+    """Ticket 41: a POP's counts, bounds, attributes and sample values."""
+    def count(key):
+        v = info.get(key)
+        return f"{v:,}" if isinstance(v, int) else "n/a"
+
+    lines = [f"## POP Info: {info.get('operator_path')} ({info.get('type') or 'POP'})", "",
+             f"Points: {count('num_points')} | Primitives: {count('num_prims')} | "
+             f"Vertices: {count('num_verts')}"]
+    b = info.get("bounds")
+    if isinstance(b, dict):
+        lines.append(f"Bounds: min {_vec(b.get('min'))}, max {_vec(b.get('max'))}, "
+                     f"size {_vec(b.get('size'))}, center {_vec(b.get('center'))}")
+    else:
+        lines.append("Bounds: not read")
+    cook_row, cook_note = _cook_time_lines(info)
+    lines.append(cook_row.strip().strip("|").replace(" | ", ": ", 1).strip())
+    if cook_note.strip():
+        lines.append(cook_note.strip().replace("Reading this TOP's size made it cook",
+                                               "Reading this POP made it cook"))
+    sample = info.get("sample") or {}
+    start, n = sample.get("start", 0), sample.get("count", 0)
+    for cls, reader, word in (("point", "points", "points"), ("vert", "verts", "vertices"),
+                              ("prim", "prims", "primitives")):
+        attrs = info.get(f"{cls}_attributes") or []
+        if not attrs:
+            continue
+        values = sample.get(reader) or {}
+        lines += ["", f"### {cls.capitalize()} attributes ({len(attrs)})"]
+        shown = [len(v) for v in values.values() if isinstance(v, list)]
+        if shown and max(shown):
+            last = start + max(shown) - 1
+            lines.append(f"Sample: {word} {start} to {last}.")
+        lines += ["| Name | Type | Components | Sample |", "|------|------|------------|--------|"]
+        for a in attrs:
+            name = a.get("name")
+            comps = f"{a.get('size')}" + (" (array)" if a.get("is_array") else "")
+            v = values.get(name)
+            if isinstance(v, list):
+                cell = ", ".join(json.dumps(x) for x in v) or "none in range"
+            elif v is None:
+                cell = "not sampled"
+            else:
+                cell = str(v)
+            lines.append(f"| {name} | {a.get('type')} | {comps} | {cell} |")
+    if sample.get("cut_values"):
+        lines.append(f"\nValues cut to their first numbers: {', '.join(sample['cut_values'])}.")
+    if sample.get("attributes_not_sampled"):
+        lines.append("Not sampled (too many attributes): "
+                     + ", ".join(sample["attributes_not_sampled"]) + ".")
+    if sample.get("capped"):
+        lines.append(f"\nThe sample is capped at {n} elements per attribute; pass "
+                     "sample_start to read further.")
+    return "\n".join(lines)
+
+
+_OLD_TOP_INFO_POP_NOTE = (
+    " If it is a POP: this webserver component (MCP API older than 1.13.0) reads TOPs "
+    "only. Swap in the current mcp_webserver_base.tox, or read the POP with "
+    "execute_python_script: `p = op(path); p.numPoints(), p.bounds(), "
+    "[(a.name, str(a.type), a.size) for a in p.pointAttributes], "
+    "list(p.points('P', startIndex=0, count=5))` (start and count only as keywords: "
+    "given by position they are ignored and every point comes back; bounds(), not "
+    "computeBounds(), which answers zeros on a POP)."
+)
+
+
 async def get_top_info(arguments: dict) -> Sequence[TextContent]:
-    """Get metadata about a TOP operator without capturing."""
+    """Get metadata about a TOP operator without capturing; on a POP (MCP API 1.13.0)
+    its counts, bounds, attributes and sample values (ticket 41)."""
+    params = {"operator_path": arguments["operator_path"]}
+    for key in ("sample_count", "sample_start"):
+        if arguments.get(key) is not None:
+            params[key] = arguments[key]
     try:
         async with TDClient() as client:
-            response = await client.get("/api/feedback/top/info", params={
-                "operator_path": arguments["operator_path"]
-            })
+            response = await client.get("/api/feedback/top/info", params=params)
 
             if response.status_code != 200:
                 return _fail(_status_message(response))
 
             data = response.json()
+            if data.get("success") and data.get("data") and data["data"].get("family") == "POP":
+                return [TextContent(type="text", text=_render_pop_info(data["data"]))]
             if data.get("success") and data.get("data"):
                 info = data["data"]
-                cook_time = info.get('cook_time')
-                cook_row = (
-                    f"| Cook Time | {cook_time:.3f} ms |\n"
-                    if isinstance(cook_time, (int, float))
-                    else "| Cook Time | n/a |\n"
-                )
+                cook_row, cook_note = _cook_time_lines(info)
                 text = f"""## TOP Info: {info['operator_path']}
 
 | Property | Value |
@@ -568,10 +823,121 @@ async def get_top_info(arguments: dict) -> Sequence[TextContent]:
 | Aspect Ratio | {info['aspect']:.3f} |
 | Pixel Format | {info['pixel_format']} |
 | GPU Memory | {info['gpu_memory'] / 1024:.1f} KB |
-{cook_row}"""
+{cook_row}{cook_note}"""
                 return [TextContent(type="text", text=text)]
-            return _fail(f"Failed to get TOP info: {_why(data)}")
+            why = _why(data)
+            if isinstance(data.get("error"), str) and data["error"].startswith(
+                    "Operator is not a TOP:"):
+                why += _OLD_TOP_INFO_POP_NOTE
+            return _fail(f"Failed to get TOP info: {why}")
 
+    except Exception as e:
+        return _fail(await _failure_message(e, read_timeout=20.0))
+
+
+def _ago_text(row: dict, rate) -> str:
+    """How long ago an operator cooked, in the words get_top_info uses."""
+    ago = row.get("frames_since_cook")
+    if ago is None:
+        return "age unknown"
+    if ago == 0:
+        return "this frame"
+    if ago == 1:
+        return "the frame before"
+    text = f"{ago} frames ago"
+    if isinstance(rate, (int, float)) and rate > 0:
+        text += f" ({ago / rate:.1f} s)"
+    return text
+
+
+def _pct(value) -> str:
+    return f"{value:.1f} %" if isinstance(value, (int, float)) else "n/a"
+
+
+def _render_cook_performance(d: dict) -> str:
+    rate = d.get("cook_rate")
+    budget = d.get("budget_ms")
+    head = f"## Cook performance under {d.get('path')}"
+    if d.get("filter"):
+        head += f" ({d['filter'].get('family')} only)"
+    lines = [head, ""]
+    frame = (f"one frame = {budget:.2f} ms at {rate} fps" if isinstance(budget, (int, float))
+             else "frame length unknown (no cook rate)")
+    lines.append(
+        f"Cooked this frame or the one before: CPU {d.get('recent_cpu_ms', 0):.3f} ms "
+        f"({_pct(d.get('recent_cpu_share'))} of the frame), GPU {d.get('recent_gpu_ms', 0):.3f} ms "
+        f"({_pct(d.get('recent_gpu_share'))}); {frame}. Own cook times: a component's "
+        "children are rows of their own.")
+    counts = [f"{d.get('scanned', 0)} operators read", f"{d.get('measured', 0)} with a cook time"]
+    if d.get("stale"):
+        counts.append(f"{d['stale']} not cooked recently (their numbers are old, not a cost now)")
+    if d.get("never_cooked"):
+        counts.append(f"{d['never_cooked']} never cooked")
+    lines.append("; ".join(counts) + ".")
+    if d.get("interface_left_out"):
+        lines.append("TouchDesigner's own interface (/ui, /sys) is left out.")
+    if d.get("bridge_left_out"):
+        lines.append(f"The webserver component {d.get('bridge')} is left out "
+                     f"({d['bridge_left_out']} operators): it cooks while it serves a request, "
+                     "this one included.")
+    if d.get("complete") is False:
+        lines.append("⚠️ The scan stopped at its time limit: the list is not complete. "
+                     "Read one branch at a time (path).")
+    rows = d.get("rows") or []
+    if rows:
+        lines += ["", "| # | Operator | Type | CPU ms | GPU ms | CPU % frame | GPU % frame | Last cooked |",
+                  "|---|----------|------|--------|--------|-------------|-------------|-------------|"]
+        for r in rows:
+            ago = _ago_text(r, rate)
+            if not r.get("cooked_recently"):
+                ago = f"⚠️ {ago}"
+            lines.append(
+                f"| {r.get('rank')} | {r.get('path')} | {r.get('type')} | {r.get('cpu_ms', 0):.3f} "
+                f"| {r.get('gpu_ms', 0):.3f} | {_pct(r.get('cpu_share'))} | {_pct(r.get('gpu_share'))} "
+                f"| {ago} |")
+    else:
+        lines += ["", "No operator here has a cook time."]
+    if d.get("left_out"):
+        lines.append(
+            f"\n{d['left_out']} more ranked below these: call again with "
+            f"offset={d['next_offset']}.")
+    branches = d.get("branches") or []
+    if branches:
+        lines += ["", f"Components directly under {d.get('path')}: what cooked recently inside each "
+                      "(itself included):",
+                  "| Component | CPU ms | GPU ms | CPU % frame | GPU % frame |",
+                  "|-----------|--------|--------|-------------|-------------|"]
+        for b in branches:
+            lines.append(f"| {b.get('path')} | {b.get('cpu_ms', 0):.3f} | {b.get('gpu_ms', 0):.3f} "
+                         f"| {_pct(b.get('cpu_share'))} | {_pct(b.get('gpu_share'))} |")
+        if d.get("branches_left_out"):
+            lines.append(f"({d['branches_left_out']} smaller components not shown.)")
+        lines.append("Pass one of them as path to rank what is inside it.")
+    return "\n".join(lines)
+
+
+async def get_cook_performance(arguments: dict) -> Sequence[TextContent]:
+    """Ticket 40: operators ranked by cook time, CPU and GPU, share of the frame, age."""
+    params = {"path": arguments.get("path") or "/"}
+    for key in ("limit", "offset", "sort", "family"):
+        if arguments.get(key) is not None:
+            params[key] = arguments[key]
+    try:
+        async with TDClient() as client:
+            response = await client.get("/api/feedback/cook/performance", params=params)
+            if response.status_code != 200:
+                return _fail(_status_message(response))
+            data = response.json()
+            if not data.get("success"):
+                if _route_missing(data.get("error")):
+                    return _fail(
+                        "get_cook_performance is not in this webserver component (MCP API "
+                        "older than 1.13.0). Swap in the current mcp_webserver_base.tox, or "
+                        "read the times with execute_python_script (`o.cpuCookTime`, "
+                        "`o.gpuCookTime`, `o.cookAbsFrame` for each `o` in "
+                        "`op(path).findChildren()`; reading them does not cook).")
+                return _fail(f"Cook performance not read: {_why(data)}")
+            return [TextContent(type="text", text=_render_cook_performance(data.get("data") or {}))]
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))
 
@@ -627,7 +993,7 @@ async def get_cook_errors(arguments: dict) -> Sequence[TextContent]:
             if arguments.get("limit"):
                 params["limit"] = arguments["limit"]
             include_interface = bool(arguments.get("include_interface"))
-            params["include_interface"] = "true" if include_interface else "false"
+            params.update(_interface_params(arguments))
 
             response = await client.get("/api/feedback/errors/cook", params=params)
 
@@ -688,7 +1054,7 @@ async def get_error_summary(arguments: dict) -> Sequence[TextContent]:
                 for severity in ["fatal", "error", "warning", "info"]:
                     if severity in summary:
                         count = summary[severity]["count"]
-                        icon = {"info": "ℹ️", "warning": "⚠️", "error": "❌", "fatal": "💀"}[severity]
+                        icon = _SEVERITY_ICON[severity]
                         lines.append(f"{icon} **{severity.upper()}**: {count}")
                 lines.extend(_interface_left_out_line(data["data"].get("interface_left_out")))
                 lines.extend(_engine_note_lines(data["data"].get("notes") or {}))
@@ -719,6 +1085,91 @@ def _connection_line(conn: dict) -> str:
     elif crossing:
         line += " [crosses a COMP boundary]"
     return line
+
+
+_NODE_LAYOUT = None
+
+
+def _node_layout():
+    """The engine's ``node_layout`` (overlap groups and placement numbers), loaded
+    by path once: this client is itself often loaded by path, and the module needs
+    nothing beyond the standard library at import. None when it cannot be read."""
+    global _NODE_LAYOUT
+    if _NODE_LAYOUT is None:
+        path = Path(__file__).resolve().parents[1] / "engine" / "core" / "node_layout.py"
+        try:
+            spec = importlib.util.spec_from_file_location("td_builder_node_layout", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _NODE_LAYOUT = module
+        except Exception:  # noqa: BLE001 - the overlap check is advice, never a failure
+            _NODE_LAYOUT = False
+    return _NODE_LAYOUT or None
+
+
+def _overlap_groups_by_scope(nodes: list) -> dict:
+    """Ticket 17: {container path: [[name, ...], ...]} for the nodes whose tiles
+    share area, with the engine's own ``overlap_groups`` (the one td_validate and
+    the build use). Only containers with an overlap are keys."""
+    nl = _node_layout()
+    if nl is None:
+        return {}
+    scopes = {}
+    for n in nodes:
+        try:
+            tile = (float(n["x"]), float(n["y"]), float(n["w"]), float(n["h"]),
+                    n.get("docked_to"))
+        except (KeyError, TypeError, ValueError):
+            continue
+        scope = n.get("parent") or str(n.get("path") or "").rsplit("/", 1)[0] or "/"
+        scopes.setdefault(scope, {})[str(n.get("name"))] = tile
+    found = {}
+    for scope, tiles in scopes.items():
+        groups = nl.overlap_groups(tiles)
+        if groups:
+            found[scope] = groups
+    return found
+
+
+def _overlap_lines(nodes: list) -> list:
+    """capture_network_layout: the nodes that sit on top of each other, docked
+    helpers included. Nothing when nothing overlaps; one line when the component
+    sends no node sizes (MCP API before 1.12.0)."""
+    if len(nodes) < 2:
+        return []
+    if not any("w" in n for n in nodes):
+        return ["\n(This webserver component does not send node sizes, so overlapping "
+                "nodes are not checked; swap it for the current mcp_webserver_base.tox.)"]
+    nl = _node_layout()
+    if nl is None:
+        return ["\n(Overlapping nodes are not checked: MCP/engine/core/node_layout.py "
+                "could not be read beside this client.)"]
+    found = _overlap_groups_by_scope(nodes)
+    if not found:
+        return []
+    docked = {str(n.get("name")): n.get("docked_to") for n in nodes}
+
+    def named(name):
+        host = docked.get(name)
+        return f"'{name}' (docked to {host})" if host else f"'{name}'"
+
+    lines = ["\n### Overlapping nodes"]
+    any_docked = False
+    for scope, groups in found.items():
+        parts = []
+        for g in groups:
+            any_docked = any_docked or any(docked.get(n) for n in g)
+            parts.append(" and ".join(named(n) for n in g) if len(g) == 2
+                         else f"{len(g)} nodes: " + ", ".join(named(n) for n in g))
+        lines.append(f"- in `{scope}` ({len(groups)}): " + "; ".join(parts))
+    if any_docked:
+        lines.append(f"Docked DATs sit {nl.DOCK_DROP} below their operator, {nl.DOCK_STEP} "
+                     f"apart: leave {nl.DOCK_STEP} across per docked DAT before the next "
+                     "operator, or use another row; move a host and its docked DATs together.")
+    else:
+        lines.append("Give each node its own place (a tile is about "
+                     f"{nl.TILE_W} x {nl.TILE_H}).")
+    return lines
 
 
 async def capture_network_layout(arguments: dict) -> Sequence[TextContent]:
@@ -755,6 +1206,7 @@ async def capture_network_layout(arguments: dict) -> Sequence[TextContent]:
                             "\n(This webserver component does not report output "
                             "indexes or wires that cross a COMP; swap it for the "
                             "current mcp_webserver_base.tox to see them.)")
+                lines.extend(_overlap_lines(nodes))
 
                 return [TextContent(type="text", text="\n".join(lines))]
             return _fail(f"Failed to get layout: {_why(data)}")
@@ -1081,6 +1533,7 @@ async def get_td_info(arguments: dict) -> Sequence[TextContent]:
 """
                 text += _project_rows(info.get("project"))
                 text += _timeline_rows(info.get("timeline"))
+                text += _follow_row(info)
                 # Session restore point (pre-mutation safety copy). Surface it so the
                 # AI can tell the user where rollback lives AND — critically — notice
                 # when the best-effort copy did NOT happen (skipped/unavailable), i.e.
@@ -1142,6 +1595,13 @@ async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
                 params["includeProperties"] = arguments["include_properties"]
             if arguments.get("limit"):
                 params["limit"] = arguments["limit"]
+            # Ticket 48 (MCP API 1.12.0): sent only when asked, so an older
+            # component gets the request it knows.
+            if arguments.get("op_type"):
+                params["opType"] = arguments["op_type"]
+            if arguments.get("family"):
+                params["family"] = arguments["family"]
+            filtered = "opType" in params or "family" in params
 
             response = await client.get("/api/nodes", params=params)
 
@@ -1151,6 +1611,15 @@ async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
             data = response.json()
             if data.get("success") and data.get("data"):
                 payload = data["data"]
+                if filtered and not isinstance(payload.get("filter"), dict):
+                    # An older component ignores the filter and lists everything:
+                    # showing that list as the filtered one would mislead.
+                    return _fail(
+                        "This webserver component cannot filter by type or family (MCP API "
+                        "older than 1.12.0): it listed every node instead, so nothing is "
+                        "shown. Swap in the current mcp_webserver_base.tox, or filter with "
+                        "pattern or a script (`[o.path for o in op(parent).findChildren("
+                        "type=glslTOP)]`).")
                 nodes = payload.get("nodes", [])
                 shown = payload.get("returnedCount", len(nodes))
                 total = payload.get("totalCount", len(nodes))
@@ -1169,7 +1638,16 @@ async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
                     wired = _inputs_text(node)
                     if wired:
                         lines.append(f"  in: {wired}")
-                lines.append(f"\n_{shown} of {total} node(s) shown._")
+                flt = payload.get("filter")
+                if isinstance(flt, dict):
+                    said = " and ".join(
+                        f"{k} {flt[k]}" for k in ("type", "family") if flt.get(k))
+                    left = payload.get("leftOut", total - shown)
+                    lines.append(
+                        f"\n_{total} matched {said}; {shown} shown"
+                        + (f", {left} left out by the limit" if left else "") + "._")
+                else:
+                    lines.append(f"\n_{shown} of {total} node(s) shown._")
                 return [TextContent(type="text", text="\n".join(lines))]
             return _fail(f"Failed: {_why(data)}")
 
@@ -1177,20 +1655,155 @@ async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
         return _fail(await _failure_message(e, read_timeout=20.0))
 
 
+# A parameter value longer than this is shortened in the answer (ticket 12).
+_PAR_VALUE_MAX_CHARS = 2000
+# Room kept for the note that follows the JSON of a cut answer.
+_PAR_NOTE_RESERVE = 1024
+
+
+def _whole_argument(arguments: dict, key: str, minimum: int):
+    """A whole-number argument >= minimum: (value or None, error or None)."""
+    value = arguments.get(key)
+    if value is None:
+        return None, None
+    if isinstance(value, bool) or not (
+            isinstance(value, int) or (isinstance(value, float) and value.is_integer())):
+        return None, f"{key} must be a whole number, got {value!r}."
+    if int(value) < minimum:
+        return None, f"{key} must be {minimum} or more, got {value!r}."
+    return int(value), None
+
+
+def _keep_parameters(node: dict, names: list) -> None:
+    """Narrow ``properties`` and ``_expressions`` to ``names``, in place, keeping
+    each entry whole."""
+    props = node.get("properties") or {}
+    node["properties"] = {k: props[k] for k in names if k in props}
+    exprs = node.get("_expressions")
+    if isinstance(exprs, dict):
+        kept = {k: v for k, v in exprs.items() if k in node["properties"]}
+        if kept:
+            node["_expressions"] = kept
+        else:
+            node.pop("_expressions", None)
+
+
+def _page_here(node: dict, pattern, limit, offset) -> None:
+    """An older component sent every parameter: filter and page here, with the
+    fields a 1.11.0 component sends."""
+    props = node.get("properties") or {}
+    names = list(props)
+    patterns = [p for p in re.split(r"[\s,]+", pattern or "") if p]
+    if patterns:
+        names = [n for n in names if any(fnmatch.fnmatchcase(n, p) for p in patterns)]
+    total = len(names)
+    off = offset or 0
+    end = total if limit is None else min(off + limit, total)
+    _keep_parameters(node, names[off:end])
+    node.update(parameterCount=total, returnedCount=len(node["properties"]), offset=off,
+                truncated=end < total)
+    if end < total:
+        node["nextOffset"] = end
+    if patterns:
+        node["pattern"] = " ".join(patterns)
+
+
+def _shorten_values(node: dict) -> None:
+    props = node.get("properties") or {}
+    for k, v in props.items():
+        if isinstance(v, str) and len(v) > _PAR_VALUE_MAX_CHARS:
+            props[k] = (v[:_PAR_VALUE_MAX_CHARS] + f"... [{len(v)} characters; shortened here, "
+                        "read the whole value with a script]")
+
+
+def _cap_parameters(node: dict, budget: int) -> bool:
+    """Cut ``properties`` from the end, whole entries only, until the JSON fits
+    ``budget`` bytes. Returns whether anything was cut."""
+    def size(n):
+        trial = dict(node)
+        _keep_parameters(trial, names[:n])
+        return len(json.dumps(trial, indent=2).encode("utf-8")), trial
+
+    names = list(node.get("properties") or {})
+    if size(len(names))[0] <= budget:
+        return False
+    lo, hi = 0, len(names)  # the most entries that fit lies in [lo, hi)
+    while lo < hi - 1:
+        mid = (lo + hi) // 2
+        if size(mid)[0] <= budget:
+            lo = mid
+        else:
+            hi = mid
+    _keep_parameters(node, names[:lo])
+    off = node.get("offset") or 0
+    node["returnedCount"] = lo
+    node["truncated"] = True
+    node["nextOffset"] = off + lo
+    return True
+
+
+def _parameters_note(node: dict, cut_by_size: bool, older: bool) -> str:
+    lines = []
+    if older:
+        lines.append(
+            "This webserver component is older than this client (MCP API before 1.11.0): it "
+            "sent every parameter, so the filter and paging were applied here, and it does "
+            "not say what drives a bound or exported parameter (bindExpr, exportOP, "
+            "exportSource). Swap the component to see them.")
+    if node.get("truncated"):
+        total = node.get("parameterCount")
+        shown = node.get("returnedCount", len(node.get("properties") or {}))
+        matching = f" matching `{node['pattern']}`" if node.get("pattern") else ""
+        start = node.get("offset") or 0
+        text = (f"Showing {shown} of {total} parameters{matching}"
+                + (f", from offset {start}" if start else "") + ".")
+        if cut_by_size:
+            text += (f" The rest did not fit the {ANSWER_MAX_BYTES}-byte answer limit "
+                     "(TD_ANSWER_MAX_BYTES); the list was cut between whole entries.")
+        text += (f" For the next ones call again with offset={node.get('nextOffset')}, or "
+                 "narrow the answer with a pattern (e.g. pattern=\"t* rot*\").")
+        lines.append(text)
+    return "\n".join(lines)
+
+
 async def get_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
-    """Get detailed parameters of a node."""
+    """A node's parameters (ticket 12: bind and export sources, a name pattern,
+    paging, and an answer cut between whole entries when it is too large)."""
+    limit, error = _whole_argument(arguments, "limit", 1)
+    if not error:
+        offset, error = _whole_argument(arguments, "offset", 0)
+    if error:
+        return _fail(error + " Nothing was read.")
+    pattern = arguments.get("pattern")
+    params = {"nodePath": arguments["node_path"]}
+    if pattern:
+        params["pattern"] = pattern
+    if limit is not None:
+        params["limit"] = limit
+    if offset:
+        params["offset"] = offset
     try:
         async with TDClient() as client:
-            response = await client.get("/api/nodes/detail", params={
-                "nodePath": arguments["node_path"]
-            })
+            response = await client.get("/api/nodes/detail", params=params)
 
             if response.status_code != 200:
                 return _fail(_status_message(response))
 
             data = response.json()
             if data.get("success") and data.get("data"):
-                return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
+                node = data["data"]
+                older = isinstance(node, dict) and "parameterCount" not in node
+                cut = False
+                if isinstance(node, dict) and isinstance(node.get("properties"), dict):
+                    if older:
+                        _page_here(node, pattern, limit, offset)
+                    _shorten_values(node)
+                    cut = _cap_parameters(node, ANSWER_MAX_BYTES - _PAR_NOTE_RESERVE)
+                out = [TextContent(type="text", text=json.dumps(node, indent=2))]
+                note = _parameters_note(node, cut, older) if isinstance(node, dict) else ""
+                if note:
+                    out.append(TextContent(type="text", text=note))
+                return out
             return _fail(f"Failed: {_why(data)}")
 
     except Exception as e:
@@ -1247,13 +1860,23 @@ def _create_position_note(node: dict, asked: dict) -> str:
 
 
 def _create_name_note(asked, node: dict) -> str:
-    """A name asked for and not given: say so, so later calls use the real one."""
+    """A name asked for and not given: say so, so later calls use the real one.
+    Since MCP API 1.10.0 the webserver refuses a taken name (``nameChecked``), so a
+    different name means characters a node name cannot hold; an older component
+    added a number to a taken name."""
     got = node.get("name")
     if not asked or not got or got == asked:
         return ""
+    if node.get("nameChecked"):
+        return (
+            f"\n⚠️ Asked for the name `{asked}`; TouchDesigner named it `{got}` (it has "
+            f"characters a node name cannot hold). Use `{got}` from now on."
+        )
     return (
-        f"\n⚠️ Asked for the name `{asked}`; TouchDesigner named it `{got}` (the name "
-        f"was taken, or has characters a node name cannot hold). Use `{got}` from now on."
+        f"\n⚠️ Asked for the name `{asked}`; TouchDesigner named it `{got}`. This webserver "
+        "component is older than this client (MCP API before 1.10.0): it adds a number "
+        "to a taken name instead of refusing, so a node with that name may already have "
+        f"been there (or a timed-out earlier call made it). Use `{got}` from now on."
     )
 
 
@@ -1262,6 +1885,14 @@ async def create_td_node(arguments: dict) -> Sequence[TextContent]:
     position, error = _node_position(arguments)
     if error:
         return _fail(error)
+    parameters = arguments.get("parameters")
+    if parameters is not None and not isinstance(parameters, dict):
+        return _fail(
+            f"parameters must be an object of name: value, got {type(parameters).__name__}. "
+            "Nothing was created."
+        )
+    if parameters is not None:
+        position = {**position, "parameters": parameters}
     try:
         async with TDClient(read_timeout=60.0) as client:
             response = await client.post("/api/nodes", json={
@@ -1282,10 +1913,15 @@ async def create_td_node(arguments: dict) -> Sequence[TextContent]:
                 path = node.get("path", "unknown")
                 text = f"Created node: {name} ({op_type}) at {path}"
                 text += _create_name_note(arguments.get("node_name"), node)
-                text += _create_parameters_note(node.get("parameters"))
+                text += _create_parameters_note(node.get("parameters"), parameters, path)
                 text += _create_position_note(node, position)
                 text += _glsl_sidecar_note(node.get("glsl_sidecars"))
-                text += _restore_point_note(node)
+                text += _glsl_status_note(node.get("glslStatus"))
+                text += _edit_notes(node)
+                report = node.get("parameters")
+                if isinstance(report, dict) and report.get("failed"):
+                    # Created, but not every parameter asked for was set.
+                    return _fail(text)
                 return [TextContent(type="text", text=text)]
             return _fail(f"Failed: {_why(data)}")
 
@@ -1317,20 +1953,38 @@ def _read_back_note(result: dict, asked, partial: bool = False) -> str:
     return "\n".join(lines)
 
 
-def _create_parameters_note(report) -> str:
-    """create node with parameters (sent by a direct caller of the route): name
-    each parameter not set, and values read back differently."""
+def _create_parameters_note(report, asked=None, path: str = "the node") -> str:
+    """create_td_node with ``parameters`` (ticket 09): the same read-back as
+    update_td_node_parameters. Names each parameter not set (the node stays), and
+    values read back differently. An older component that sends no report is said
+    to be older."""
     if not isinstance(report, dict):
+        if asked:
+            return (
+                "\n⚠️ The webserver component did not report on the parameters: it is "
+                "older than this client (MCP API before 1.6.0). They may or may not be "
+                f"set; read them with get_td_node_parameters on {path}."
+            )
         return ""
     out = ""
+    set_names = report.get("set") or []
     failed = report.get("failed") or []
     if failed:
-        out += "\n⚠️ Parameters NOT set: " + "; ".join(
-            f"{f.get('name')}: {f.get('reason')}" for f in failed if isinstance(f, dict))
-    differs = report.get("readBackDiffers") or {}
-    if differs:
-        out += "\n⚠️ Read back differently: " + ", ".join(
-            f"{k} = {v!r}" for k, v in differs.items())
+        out += (f"\n⚠️ The node was created, but {len(failed)} parameter"
+                f"{'s were' if len(failed) > 1 else ' was'} NOT set:")
+        for f in failed:
+            if isinstance(f, dict):
+                out += f"\n  - {f.get('name')}: {f.get('reason')}"
+        out += (f"\nThe node stays. Fix the names (get_td_node_parameters lists them) and "
+                f"set them with update_td_node_parameters on {path}; do not create it again.")
+    if set_names:
+        out += f"\n{len(set_names)} parameter{'s' if len(set_names) > 1 else ''} set"
+        if report.get("readBackDiffers"):
+            out += "." + _read_back_note(report, asked, partial=True)
+        elif "readBackChecked" in report:
+            out += ", read back as asked."
+        else:  # a component from 1.6.0 to 1.10.0 reads back without the count
+            out += "."
     return out
 
 
@@ -1374,9 +2028,12 @@ async def update_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
                     text = _partial_update_text(arguments["node_path"], updated, failed)
                 text += _read_back_note(result, arguments["properties"], partial=bool(failed))
                 text += _glsl_status_note(result.get("glslStatus"))
-                text += _restore_point_note(result)
+                text += _edit_notes(result)
                 # Partly done is a failed call: what was asked did not all happen.
                 return _fail(text) if failed else [TextContent(type="text", text=text)]
+            if data.get("protected"):
+                # Refused before anything was written (the webserver component).
+                return _fail(f"Failed: {_why(data)}")
             asked = arguments["properties"]
             asked = ", ".join(map(str, asked)) if isinstance(asked, dict) else repr(asked)
             return _fail(
@@ -1402,10 +2059,92 @@ async def delete_td_node(arguments: dict) -> Sequence[TextContent]:
             data = response.json()
             if data.get("success"):
                 text = f"Deleted: {arguments['node_path']}"
-                text += _restore_point_note(data.get("data") or {})
+                text += _edit_notes(data.get("data") or {})
                 return [TextContent(type="text", text=text)]
             return _fail(f"Failed: {_why(data)}")
 
+    except Exception as e:
+        return _fail(await _failure_message(e, read_timeout=20.0))
+
+
+def _wire_refusal_notes(data: dict, node_path: str) -> str:
+    """Ticket 58 (MCP API 1.13.1): what a refused wire's details add to the text.
+    When TouchDesigner made no wire and raised no error, the text does not say what
+    the input holds, nor that TouchDesigner may have put an empty step on the undo
+    stack: say both, so nobody presses Ctrl+Z expecting it to undo a wire. A
+    refusal whose text already says so, and an older component that sends no
+    details, add nothing."""
+    error = str(data.get("error") or "")
+    out = ""
+    inputs = data.get("inputs")
+    if isinstance(inputs, list) and "holds" not in error:
+        wired = _inputs_text({"path": node_path, "inputs": inputs})
+        out += (f"\nInputs of {node_path} read back: {wired}" if wired
+                else f"\n{node_path} has no wired inputs.")
+    undo = data.get("undo")
+    if isinstance(undo, dict) and undo.get("recorded") and "undo step" not in error:
+        out += (f"\nTouchDesigner may have recorded an empty undo step ({undo.get('step')}): "
+                "Ctrl+Z on it changes nothing here.")
+    return out
+
+
+def _route_missing(route_error) -> bool:
+    """A component older than the route answers it with "No route
+    matched" (HTTP 200, success false)."""
+    return isinstance(route_error, str) and "No route matched" in route_error
+
+
+async def wire_td_node(arguments: dict) -> Sequence[TextContent]:
+    """Ticket 39: connect or disconnect one input of a node (one undo step)."""
+    action = str(arguments.get("action") or "connect").strip().lower()
+    if action not in ("connect", "disconnect"):
+        return _fail(f'wire_td_node: action must be "connect" or "disconnect", got '
+                     f"{arguments.get('action')!r}. Nothing was sent to TouchDesigner.")
+    body = {"nodePath": arguments["node_path"],
+            "inputIndex": arguments.get("input_index", 0),
+            "action": action}
+    if action == "connect":
+        if not arguments.get("source_path"):
+            return _fail("wire_td_node: source_path is needed to connect. Nothing was sent "
+                         "to TouchDesigner.")
+        body["sourcePath"] = arguments["source_path"]
+        body["outputIndex"] = arguments.get("output_index", 0)
+        body = {k: body[k] for k in ("nodePath", "inputIndex", "sourcePath", "outputIndex",
+                                     "action")}
+    try:
+        async with TDClient() as client:
+            response = await client.post("/api/nodes/wire", json=body)
+            if response.status_code != 200:
+                return _fail(_status_message(response))
+            data = response.json()
+            if not data.get("success"):
+                if _route_missing(data.get("error")):
+                    return _fail(
+                        "wire_td_node is not in this webserver component (MCP API older "
+                        "than 1.12.0): nothing was wired. Swap in the current "
+                        "mcp_webserver_base.tox, or make the wire with execute_python_script "
+                        "(`op(dst).inputConnectors[i].connect(op(src).outputConnectors[o])`).")
+                return _fail(f"Not wired: {_why(data)}" + _wire_refusal_notes(
+                    data, arguments["node_path"]))
+            d = data.get("data") or {}
+            node = d.get("node") or arguments["node_path"]
+            if d.get("action") == "disconnect":
+                was = _wire_sources(d.get("replaced") or [])
+                head = (f"Disconnected input {d.get('input')} of {node} (was {was})."
+                        if d.get("changed") else
+                        f"Input {d.get('input')} of {node} had no wire; nothing changed.")
+            else:
+                head = (f"Connected {d.get('source')} (output {d.get('output')}) → {node} "
+                        f"(input {d.get('input')}).")
+                if d.get("replaced"):
+                    head += " Replaced: " + _wire_sources(d["replaced"]) + "."
+            wired = _inputs_text({"path": node, "inputs": d.get("inputs") or []})
+            lines = [head, f"Inputs of {node} read back: {wired}" if wired
+                     else f"{node} now has no wired inputs."]
+            text = "\n".join(lines)
+            if d.get("changed"):
+                text += _edit_notes(d)
+            return [TextContent(type="text", text=text)]
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=20.0))
 
@@ -1438,7 +2177,7 @@ async def execute_python_script(arguments: dict) -> Sequence[TextContent]:
                     text += f"\n**Stdout**:\n```\n{result['stdout']}\n```\n"
                 if result.get("stderr"):
                     text += f"\n**Stderr**:\n```\n{result['stderr']}\n```\n"
-                text += _restore_point_note(result)
+                text += _edit_notes(result)
                 return [TextContent(type="text", text=_cut_answer(text))]
             return _fail(_cut_answer(f"Failed: {_why(data)}"))
 
@@ -1471,8 +2210,10 @@ async def exec_node_method(arguments: dict) -> Sequence[TextContent]:
                 note = _restore_point_note(payload)
                 if note:
                     payload = {k: v for k, v in payload.items() if k != "restorePoint"}
+                # `undo` is said in words only when the edit is not an undo step.
+                payload = {k: v for k, v in payload.items() if k != "undo"}
                 text = json.dumps(payload, indent=2)
-                text += note
+                text += _edit_notes(data["data"])
                 return [TextContent(type="text", text=_cut_answer(text))]
             return _fail(_cut_answer(f"Failed: {_why(data)}"))
 
@@ -1623,6 +2364,33 @@ async def get_td_module_help(arguments: dict) -> Sequence[TextContent]:
         return _fail(await _failure_message(e, read_timeout=20.0))
 
 
+def _unnumbered_lines(d: dict) -> str:
+    """What TouchDesigner did to ``<base>.toe`` (it writes it on every numbered save,
+    creating it if absent; reported, not undone), and the Increment Filename
+    preference. Since MCP API 1.10.0 the webserver switches that preference off for
+    the save (``increment_preference``); an older component does not."""
+    unnumbered = d.get("unnumbered_path")
+    text = ""
+    if d.get("unnumbered_rewritten") and unnumbered:
+        what = "rewritten" if d.get("unnumbered_existed", True) else "created"
+        text += f"- **Also {what} by TouchDesigner**: `{unnumbered}` (it now holds this save)\n"
+    if "increment_preference" not in d:
+        return text + (
+            "- ⚠️ **Older webserver component** (MCP API before 1.10.0): it does not switch "
+            "off TouchDesigner's Increment Filename preference for the save, so the number "
+            "written may be one above the one asked. Swap in the current "
+            "mcp_webserver_base.tox.\n"
+        )
+    pref = d.get("increment_preference") or {}
+    if pref.get("switched_off") and pref.get("restored") is False:
+        text += (
+            f"- ⚠️ **TouchDesigner's Increment Filename preference is 0 now** and could not "
+            f"be set back to {pref.get('before')!r} ({pref.get('restore_error') or 'no detail'}). "
+            "Tell the user to set it back in Edit > Preferences > General.\n"
+        )
+    return text
+
+
 def _render_increment_save(d: dict) -> str:
     """save_td_project(mode="increment"): the file really written, read back by the
     webserver from project.name/folder, never the one asked for."""
@@ -1634,8 +2402,7 @@ def _render_increment_save(d: dict) -> str:
             "above instead\n"
         )
     text += f"- **The open project is now**: `{d.get('path')}` (was `{d.get('previous_path')}`)\n"
-    if d.get("unnumbered_rewritten"):
-        text += f"- **Also rewritten by TouchDesigner**: `{d.get('unnumbered_path')}`\n"
+    text += _unnumbered_lines(d)
     text += f"- **mutation_seq** (receipt): {d.get('mutation_seq')}\n"
     warnings = d.get("warnings") or []
     if warnings:
@@ -1658,7 +2425,7 @@ async def save_td_project(arguments: dict) -> Sequence[TextContent]:
         # project can take a moment. Generous read timeout so a big-project save
         # doesn't look like a hang.
         async with TDClient(read_timeout=60.0) as client:
-            # Checkpoint keeps the old empty body, so every webserver answers as before.
+            # Checkpoint sends an empty body, which every webserver component reads.
             body = {"mode": "increment"} if mode == "increment" else {}
             response = await client.post("/api/td/server/save", json=body)
 
@@ -1832,16 +2599,51 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_top_info",
-        description="Get metadata about a TOP operator (resolution, aspect, pixel format, GPU memory) without capturing.",
+        description="Get metadata about a TOP operator (resolution, aspect, pixel format, GPU memory, cook time) without capturing. On a POP: point, primitive and vertex counts, bounds, every attribute with its type and components, and a capped sample of values, read from the POP itself (fresh right after a change, unlike a POP to CHOP). The cook time says how many frames ago the operator last cooked; an operator nothing views or uses stops cooking and keeps an old cook time.",
         inputSchema={
             "type": "object",
             "properties": {
                 "operator_path": {
                     "type": "string",
-                    "description": "Path to TOP operator"
+                    "description": "Path to a TOP or POP operator"
+                },
+                "sample_count": {
+                    "type": "integer", "minimum": 0, "maximum": 20, "default": 5,
+                    "description": "POP only: values per attribute (at most 20)"
+                },
+                "sample_start": {
+                    "type": "integer", "minimum": 0, "default": 0,
+                    "description": "POP only: first point (vertex, primitive) sampled"
                 }
             },
             "required": ["operator_path"]
+        }
+    ),
+    Tool(
+        annotations=READ_ONLY,
+        name="get_cook_performance",
+        description=(
+            "What a component costs to run: the operators under path ranked by their own "
+            "cook time (CPU + GPU, or sort by one), each with CPU and GPU ms, its share of "
+            "the frame and how many frames ago it last cooked (an operator that stopped "
+            "cooking keeps old numbers). Capped and paged (limit, offset) with the totals "
+            "and the count left out; the components directly under path are listed with "
+            "what cooked inside each, to read a large project one branch at a time. Read-only: "
+            "nothing cooks."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "default": "/",
+                         "description": "Branch to read (a component); \"/\" = the whole "
+                                        "project without TouchDesigner's /ui and /sys"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
+                "offset": {"type": "integer", "minimum": 0, "default": 0},
+                "sort": {"type": "string", "enum": ["total", "cpu", "gpu"], "default": "total"},
+                "family": {"type": "string",
+                           "enum": ["TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP"]}
+            },
+            "required": []
         }
     ),
     Tool(
@@ -1893,7 +2695,7 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="capture_network_layout",
-        description="Get network layout data showing operators and connections within a COMP. Returns node positions and connection graph: each wire with its output and input index; wires into or out of the COMP are flagged, not left out.",
+        description="Get network layout data showing operators and connections within a COMP. Returns node positions and connection graph: each wire with its output and input index; wires into or out of the COMP are flagged, not left out. Lists nodes that sit on top of each other, docked DATs included.",
         inputSchema={
             "type": "object",
             "properties": {
@@ -2014,7 +2816,7 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_td_nodes",
-        description="List nodes under a parent path in TouchDesigner, each with its wired inputs (in: 0←ramp1, 1←noise1(out 1); a source in another COMP by its path).",
+        description="List nodes under a parent path in TouchDesigner, each with its wired inputs (in: 0←ramp1, 1←noise1(out 1); a source in another COMP by its path). Direct children; with pattern, the whole tree below. op_type and family keep one type or family.",
         inputSchema={
             "type": "object",
             "properties": {
@@ -2025,6 +2827,15 @@ TD_LIVE_TOOLS: List[Tool] = [
                 "pattern": {
                     "type": "string",
                     "description": "Optional filter pattern"
+                },
+                "op_type": {
+                    "type": "string",
+                    "description": "Keep one operator type, TouchDesigner's name (glslTOP, noiseCHOP)"
+                },
+                "family": {
+                    "type": "string",
+                    "enum": ["TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP"],
+                    "description": "Keep one family"
                 },
                 "include_properties": {
                     "type": "boolean",
@@ -2042,13 +2853,34 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=READ_ONLY,
         name="get_td_node_parameters",
-        description="Get detailed parameters of a specific node.",
+        description=(
+            "Get the parameters of a node: each value, and in _expressions what drives "
+            "a parameter not set by hand (an expression's expr, a bind's bindExpr, an "
+            "export's exportOP and exportSource channel or cell). pattern keeps matching "
+            "names (TouchDesigner wildcards, case-sensitive, several separated by spaces "
+            "or commas); limit and offset page the list. An answer over the answer limit "
+            "is cut between whole parameters and says the offset of the next ones."
+        ),
         inputSchema={
             "type": "object",
             "properties": {
                 "node_path": {
                     "type": "string",
                     "description": "Full path to node"
+                },
+                "pattern": {
+                    "type": "string",
+                    "description": "Optional: parameter names to keep, e.g. \"t* rot*\" or \"amp,period\""
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Optional: most parameters to return"
+                },
+                "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Optional: first parameter to return, counted from 0 (the nextOffset of a cut answer)"
                 }
             },
             "required": ["node_path"]
@@ -2064,7 +2896,13 @@ TD_LIVE_TOOLS: List[Tool] = [
             "write code into, the <name>_info DAT where compile errors land, and "
             "the pre-wired shader-source pars; use those, do not create your own. "
             "Pass nodeX/nodeY to place the node at creation (docked helpers move with "
-            "it); the reply states the position the node really has."
+            "it); the reply states the position the node really has. Pass parameters "
+            "to set starting values in the same call; they are read back like "
+            "update_td_node_parameters, and a name the node lacks is listed as not set "
+            "(the node stays). A node_name that "
+            "already exists in the parent (any type) is refused: nothing is created and "
+            "the reply names the node there, its type and path; use it or choose another "
+            "name (a retry after a timeout is told the first attempt made it)."
         ),
         inputSchema={
             "type": "object",
@@ -2088,6 +2926,14 @@ TD_LIVE_TOOLS: List[Tool] = [
                 "nodeY": {
                     "type": "integer",
                     "description": "Optional network-editor Y position, set at creation"
+                },
+                "parameters": {
+                    "type": "object",
+                    "description": (
+                        "Optional starting parameters, name: value, set in the same call "
+                        "and the same undo step (the same values update_td_node_parameters "
+                        "takes, menu tokens included)"
+                    )
                 }
             },
             "required": ["parent_path", "node_type"]
@@ -2103,7 +2949,10 @@ TD_LIVE_TOOLS: List[Tool] = [
             "fires nothing). To fire a pulse par's onPulse, run op('/path').par.<x>.pulse() "
             "via execute_python_script (exec_node_method cannot resolve dotted par paths). "
             "GLSL-affecting writes get a compile-status receipt; if the checked GLSL op "
-            "has no Info DAT, a persistent <name>_info is created and docked to it."
+            "has no Info DAT, a persistent <name>_info is created and docked to it; on a "
+            "GLSL POP it also names any outputattrs entry its output does not have. "
+            "Refused on the TD Builder webserver component this tool talks through and "
+            "anything inside it (nothing is changed; reading them works)."
         ),
         inputSchema={
             "type": "object",
@@ -2123,7 +2972,11 @@ TD_LIVE_TOOLS: List[Tool] = [
     Tool(
         annotations=DESTRUCTIVE,
         name="delete_td_node",
-        description="Delete an operator from running TouchDesigner.",
+        description=(
+            "Delete an operator from running TouchDesigner. Refused for the TD Builder "
+            "webserver component this tool talks through, anything inside it, and a "
+            "component that contains it: deleting it cuts the live connection."
+        ),
         inputSchema={
             "type": "object",
             "properties": {
@@ -2131,6 +2984,32 @@ TD_LIVE_TOOLS: List[Tool] = [
                     "type": "string",
                     "description": "Full path to node to delete"
                 }
+            },
+            "required": ["node_path"]
+        }
+    ),
+    Tool(
+        annotations=DESTRUCTIVE,
+        name="wire_td_node",
+        description=(
+            "Connect or disconnect ONE input of a node in running TouchDesigner, as one "
+            "undo step. connect: output_index of source_path into input_index of "
+            "node_path (a wire already there is replaced); a component works at either "
+            "end. disconnect: removes the wire into input_index. The answer lists the "
+            "node's inputs read back. Several wires: one execute_python_script."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "node_path": {"type": "string",
+                              "description": "Path of the node whose input is wired"},
+                "input_index": {"type": "integer", "minimum": 0, "default": 0},
+                "source_path": {"type": "string",
+                                "description": "connect: path of the source, or the name "
+                                               "of a node beside node_path"},
+                "output_index": {"type": "integer", "minimum": 0, "default": 0},
+                "action": {"type": "string", "enum": ["connect", "disconnect"],
+                           "default": "connect"}
             },
             "required": ["node_path"]
         }
@@ -2333,9 +3212,11 @@ TD_LIVE_TOOLS: List[Tool] = [
             "mode=\"increment\": saves the project WITH unsaved work to the next free "
             "numbered file beside it (<name>.<N>.toe, N above every number on disk), and "
             "the open project MOVES to that file. Refused for an untitled project, a "
-            "missing folder, or a target that exists. Reports the file really written "
-            "(read back from the project; TouchDesigner has been seen to write N+1 and to "
-            "rewrite the unnumbered <name>.toe) and warns, without blocking, about "
+            "missing folder, or a target that exists. TouchDesigner's Increment Filename "
+            "preference is off for the save (else it writes N+1) and put back after. "
+            "TouchDesigner also writes the unnumbered <name>.toe on every numbered save "
+            "(it then holds this save); the reply says so. Reports the file really "
+            "written (read back from the project) and warns, without blocking, about "
             "components with cooking off, large operator storage and the webserver "
             "component being saved in the project. Use this, not project.save() in a "
             "script, to save work.\n"
@@ -2424,7 +3305,9 @@ TD_LIVE_HANDLERS = {
     "delete_td_node": delete_td_node,
     "execute_python_script": execute_python_script,
     "exec_node_method": exec_node_method,
+    "wire_td_node": wire_td_node,
     "get_td_node_errors": get_td_node_errors,
+    "get_cook_performance": get_cook_performance,
     "get_td_classes": get_td_classes,
     "get_td_class_details": get_td_class_details,
     "get_td_module_help": get_td_module_help,
@@ -2441,15 +3324,13 @@ TD_LIVE_HANDLERS = {
 # Other spellings taken for an argument, per tool: {tool: {other: real}}. Only where
 # a wrong spelling is really likely: the offline network design names a node "name".
 ARGUMENT_ALIASES = {
-    "create_td_node": {"name": "node_name"},
+    "create_td_node": {"name": "node_name", "properties": "parameters"},
 }
 
 # What to say for a wrong name that no near spelling explains.
 _ARGUMENT_HINTS = {
     "create_td_node": {
         "position": "use nodeX and nodeY",
-        "parameters": "create the node first, then set them with update_td_node_parameters",
-        "properties": "create the node first, then set them with update_td_node_parameters",
     },
     "update_td_node_parameters": {
         "parameters": "the argument is `properties` (a JSON object of name: value)",
@@ -2471,7 +3352,7 @@ _TOOLS_BY_NAME = {t.name: t for t in TD_LIVE_TOOLS}
 # 2025.33550: under 0.2 ms inside TouchDesigner for a 400-node component.
 
 ERROR_CHECK_TOOLS = ("create_td_node", "update_td_node_parameters", "delete_td_node",
-                     "exec_node_method", "execute_python_script")
+                     "wire_td_node", "exec_node_method", "execute_python_script")
 ERROR_CHECK_ENV = "TD_LIVE_ERROR_CHECK"     # "0" / "off" / "false" / "no" switches it off
 ERROR_CHECK_TIMEOUT = 5.0                   # seconds for each read of the check
 ERROR_CHECK_SHOWN = 10                      # new problems listed; the rest are counted
@@ -2524,6 +3405,8 @@ def _error_check_plan(tool_name: str, args: dict):
         return _parent_scope(args.get("node_path")), False
     if tool_name == "delete_td_node":
         return _PROJECT_SCOPE, True
+    if tool_name == "wire_td_node":
+        return _parent_scope(args.get("node_path")), False
     if tool_name == "exec_node_method":
         if args.get("method") == "destroy":
             return _PROJECT_SCOPE, True

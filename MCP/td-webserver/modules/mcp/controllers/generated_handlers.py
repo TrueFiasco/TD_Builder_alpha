@@ -66,6 +66,8 @@ def get_nodes(**kwargs) -> Result:
         - pattern: Optional. Pattern to filter nodes.
         - includeProperties: Optional. Whether to include full properties.
         - limit: Optional. Max children to return (response is truncated+flagged if exceeded).
+        - opType: Optional. Keep one operator type (TouchDesigner's name, e.g. glslTOP).
+        - family: Optional. Keep one family (TOP, CHOP, SOP, DAT, MAT, COMP, POP).
     """
     log_message(f"get_nodes called with kwargs: {kwargs}", LogLevel.DEBUG)
 
@@ -97,12 +99,32 @@ def get_nodes(**kwargs) -> Result:
     if limit is not None and limit < 1:
         limit = None
 
+    # Ticket 48 (MCP API 1.12.0): one operator type and/or one family.
+    filters = {}
+    if kwargs.get("opType"):
+        filters["op_type"] = kwargs.get("opType")
+    if kwargs.get("family"):
+        filters["family"] = kwargs.get("family")
+
     return api_service.get_nodes(
         parent_path=parent_path,
         pattern=pattern,
         include_properties=include_properties,
         limit=limit,
+        **filters,
     )
+
+
+def _whole(raw, minimum: int):
+    """A query value as a whole number >= minimum, else None (query values are
+    strings)."""
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, str) and raw.strip().isdigit():
+        raw = int(raw.strip())
+    if isinstance(raw, int) and raw >= minimum:
+        return raw
+    return None
 
 
 def get_node_detail(**kwargs) -> Result:
@@ -111,6 +133,10 @@ def get_node_detail(**kwargs) -> Result:
 
     Query parameters:
         - nodePath: Required. Path to the node.
+        - pattern: Optional (MCP API 1.11.0). Parameter names to keep:
+          TouchDesigner patterns, several separated by spaces or commas.
+        - limit, offset: Optional (MCP API 1.11.0). Page the parameters in whole
+          entries.
     """
     log_message(f"get_node_detail called with kwargs: {kwargs}", LogLevel.DEBUG)
 
@@ -121,7 +147,13 @@ def get_node_detail(**kwargs) -> Result:
             "error": "Missing required parameter: nodePath"
         }
 
-    return api_service.get_node_detail(node_path)
+    pattern = kwargs.get("pattern")
+    return api_service.get_node_detail(
+        node_path,
+        pattern=pattern if isinstance(pattern, str) and pattern.strip() else None,
+        limit=_whole(kwargs.get("limit"), 1),
+        offset=_whole(kwargs.get("offset"), 0) or 0,
+    )
 
 
 def get_node_errors(**kwargs) -> Result:

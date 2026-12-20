@@ -21,11 +21,12 @@ Five checks, against the committed census snapshot:
       with no KB; the KB-side half runs in tests/unit/test_census_guard.py.
 
 THE THREE NUMBERS, which must never be conflated (owner ruling):
-    650 = operators in TouchDesigner   (this census, build 2025.33070)
+    655 = operators in TouchDesigner   (this census, build 2025.33550)
     650 = KB coverage                  (669 entries minus 19 fossils)
     669 = KB entries                   -- and ONLY where it literally means that
-669 - 19 + 0 = 650: since the rebuild of 2026-12-17 every creatable operator has an
-entry. Two of the numbers are equal today; they still mean different things.
+669 - 19 + 5 = 655: the five operators 2025.33550 added (KNOWN_HOLES) have no
+entry until the next KB rebuild adds them; then coverage is 655 again, the KB
+has 674 entries and KNOWN_HOLES is empty.
 
 Checkers are pure functions returning a list of finding strings, so the negative
 tests can doctor a snapshot in memory and assert the exact finding. `--self-test`
@@ -54,22 +55,28 @@ GT_PATH = REPO / "eval" / "ground_truth" / "operator_types.json"
 KB_OPERATORS_PATH = REPO / "KB" / "operators.json"
 
 EXPECTED_SCHEMA = "td_census/1"
-EXPECTED_BUILD = "099.2025.33070"
-EXPECTED_TOTAL = 650
+EXPECTED_BUILD = "099.2025.33550"
 EXPECTED_KB_ENTRIES = 669
 EXPECTED_KB_COVERAGE = 650
 
 # Owner ruling, live-verified 2026-07-17 and re-verified 2026-07-18 at 32820;
-# re-captured at 2025.33070 on 2026-12-16 (+glTF In/Out COMP, +Script POP).
+# re-captured at 2025.33070 on 2026-12-16 (+glTF In/Out COMP, +Script POP) and at
+# 2025.33550 on 2026-12-18 (+Color Mix, Delaunay, Time Filter POP, +Nuitrack CHOP,
+# +Nuitrack TOP).
 FAMILY_PINS: dict[str, int] = {
-    "CHOP": 165, "TOP": 146, "SOP": 112, "DAT": 71,
-    "COMP": 42, "MAT": 13, "POP": 101,
+    "CHOP": 166, "TOP": 147, "SOP": 112, "DAT": 71,
+    "COMP": 42, "MAT": 13, "POP": 104,
 }
+EXPECTED_TOTAL = sum(FAMILY_PINS.values())  # 655
 
-# Real operators the KB has no entry for at all. None since the rebuild of
-# 2026-12-17, which added the last ten. A new TouchDesigner build may bring new
-# ones: name them here until a rebuild adds them, so the gap stays bounded.
-KNOWN_HOLES: frozenset[str] = frozenset()
+# Real operators the KB has no entry for at all. The rebuild of 2026-12-17 added
+# the last ten; TouchDesigner 2025.33550 brought these five, which the corrections
+# for 2025.33550 add at the next rebuild. Remove them here in the change that
+# publishes that rebuild: once the KB has them, the anti-rot check below fails
+# until they leave this list.
+KNOWN_HOLES: frozenset[str] = frozenset({
+    "colormixPOP", "delaunayPOP", "nuitrackCHOP", "nuitrackTOP", "timefilterPOP",
+})
 
 # KB entries that are not creatable in the pinned build -- deprecated classes and
 # pre-rename fossils. Keyed (family, name) because that is how the KB identifies
@@ -261,7 +268,7 @@ def check_counts(census: dict, kb_operators: list[dict], gt: dict) -> list[str]:
     out: list[str] = []
     if census.get("total_operators") != EXPECTED_TOTAL:
         out.append(f"counts: census total {census.get('total_operators')} != "
-                   f"{EXPECTED_TOTAL} (the '650 operators in TD' number)")
+                   f"{EXPECTED_TOTAL} (the 'operators in TD' number)")
     if len(kb_operators) != EXPECTED_KB_ENTRIES:
         out.append(f"counts: KB has {len(kb_operators)} entries != "
                    f"{EXPECTED_KB_ENTRIES} (the 'KB entries' number)")

@@ -24,7 +24,7 @@ Accepted spellings (anything else in a wire is refused, never dropped):
     are parameter settings, not wires, and are refused here.
 
 Numbers decide the input. Wires without a number fill the free inputs in the order they
-are given, lowest first, so a design without numbers builds exactly as before; two wires
+are given, lowest first (0, 1, 2 ... for a design without numbers); two wires
 on one input are refused. A component's In ops are known, so a number past them is
 refused. How many inputs an ordinary operator type takes comes from TouchDesigner's own
 class registry (core/input_limits.py, asked through the caller's ``input_limits``): a wire

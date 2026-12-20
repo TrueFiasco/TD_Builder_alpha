@@ -37,7 +37,7 @@ WEBSERVER = REPO / "MCP" / "td-webserver"
 MODULES = WEBSERVER / "modules"
 README = WEBSERVER / "README.md"
 # The webserver's MCP API version (modules/utils/version.py); bump both together.
-MCP_API_VERSION = "1.10.0"
+MCP_API_VERSION = "1.14.0"
 
 
 def _load(name: str, path: Path):
@@ -96,15 +96,41 @@ _PRELUDE = textwrap.dedent(
 )
 
 
+# Settings of this machine a child boot must not see (ticket 35: the read-only one
+# was cleared under a wrong name, so with read-only mode set the boots failed).
+_CLEARED_FOR_CHILD = (
+	"TD_BUILDER_LIVE_READONLY",
+	"TD_BUILDER_LIVE_LOCAL_ONLY",  # the lock tests switch it on themselves
+	"TD_BUILDER_LIVE_UNDO",
+	"TD_BUILDER_LIVE_MAX_REQUEST_BYTES",
+)
+
+
+def _child_env() -> dict:
+	env = dict(os.environ)
+	env["TD_API_TOKEN"] = "test-token"  # never write ~/.td_builder/api_token
+	env.pop(boot_mod.MODULES_ENV, None)
+	for name in _CLEARED_FOR_CHILD:
+		env.pop(name, None)
+	return env
+
+
+def test_child_boots_never_see_this_machines_live_settings(monkeypatch):
+	"""Ticket 35: the names cleared are the ones the component reads."""
+	tier_policy = _load("td_webserver_tier_policy_undertest",
+	                    MODULES / "mcp" / "controllers" / "tier_policy.py")
+	assert tier_policy.READONLY_ENV in _CLEARED_FOR_CHILD
+	for name in _CLEARED_FOR_CHILD:
+		monkeypatch.setenv(name, "1")
+	env = _child_env()
+	assert not set(_CLEARED_FOR_CHILD) & set(env)
+
+
 def _run(body: str, tmp_path: Path) -> dict:
 	"""Run ``body`` after the prelude; it must print one JSON line last."""
 	script = tmp_path / "child.py"
 	script.write_text(_PRELUDE + textwrap.dedent(body), encoding="utf-8")
-	env = dict(os.environ)
-	env["TD_API_TOKEN"] = "test-token"  # never write ~/.td_builder/api_token
-	env.pop(boot_mod.MODULES_ENV, None)
-	env.pop("TD_LIVE_READONLY", None)
-	env.pop("TD_BUILDER_LIVE_LOCAL_ONLY", None)  # the lock tests switch it on themselves
+	env = _child_env()
 	# -S: no site-packages, like TouchDesigner's Python (which has no MCP SDK). The
 	# SDK case is covered by a pip-style `mcp` package in the user-modules test.
 	proc = subprocess.run(
@@ -361,6 +387,43 @@ def test_the_lock_refuses_a_network_caller_whatever_token_it_sends(tmp_path):
 	assert "192.168.1.20:53549" in out["network_token"][1]
 	assert out["local_token"][0] == 200
 	assert out["local_no_token"][0] == 401  # on this machine the token is still needed
+
+
+def test_a_request_over_the_size_limit_is_refused_before_any_script_runs(tmp_path):
+	"""Ticket 36: 413 naming the limit, from the real controller; the exec route
+	is never reached. A body within the limit goes through as before."""
+	out = _run_lock(
+		"""
+		c = boot_embedded()["controller"]
+		svc = sys.modules["mcp.services.api_service"]
+		ran = []
+		svc.api_service.exec_python_script = lambda script, script_id=None: ran.append(script) or {
+			"success": True, "data": {"result": "ran"}}
+		os.environ["TD_BUILDER_LIVE_MAX_REQUEST_BYTES"] = "300"
+
+		def post(body, headers=TOKEN):
+			req = {"method": "POST", "uri": "/api/td/server/exec", "pars": {},
+			       "data": json.dumps({"script": body}).encode(), "clientAddress": LOCAL}
+			req.update(headers)
+			resp = c.onHTTPRequest(None, req, {})
+			return [resp.get("statusCode"), json.loads(resp.get("data") or "null")]
+
+		big = post("x = 1\\n" * 100)
+		big_no_token = post("x = 1\\n" * 100, headers={})
+		small = post("result = 1")
+		print(json.dumps({"big": big, "big_no_token": big_no_token, "small": small,
+		                  "ran": ran}))
+		""",
+		tmp_path,
+	)
+	status, body = out["big"]
+	assert status == 413, out
+	assert body["success"] is False
+	assert "300-byte limit" in body["error"] and "Nothing was run" in body["error"]
+	assert body["limitBytes"] == 300
+	assert out["big_no_token"][0] == 413  # refused before the token is even read
+	assert out["small"][0] == 200 and out["small"][1]["success"] is True
+	assert out["ran"] == ["result = 1"]  # only the small one reached the service
 
 
 def test_the_lock_moves_the_listen_address_at_server_start_and_on_the_first_request(tmp_path):
@@ -740,6 +803,16 @@ def test_toc_lists_each_file_once_parents_first(composed):
 		if "/" in rel:
 			parent_n = rel.rsplit("/", 1)[0] + ".n"
 			assert parent_n in toc[:i], f"{rel} listed before {parent_n}"
+
+
+def test_webserver_dat_keeps_touchdesigners_default_tls_minimum(composed):
+	"""Ticket 35: the component was built with a TLS 1.0 minimum; 2025.33070 and
+	2025.33550 default to TLS 1.2. A parameter left at its default is not written,
+	so the component follows TouchDesigner's own default."""
+	_, tox_files, _ = composed
+	parm = tox_files[f"{gen.COMP}/mpc_webserver.parm"].decode()
+	assert "minprotocol" not in parm
+	assert "tls10" not in parm
 
 
 def test_dat_names_are_legal():

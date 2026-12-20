@@ -18,7 +18,7 @@
   "tool_counts": {
     "_comment": "Ground truth is parsed from the registries (Tool(name=...) literals); docs claims must match. If a wave deliberately changes the tool surface, bump expected_* here AND update every claim_files doc (mirrors tests/acceptance P01b). allowed = {offline, live, offline+live}. Claim lines are lines containing 'tool' plus a context word, so category headers like 'KB tools (10)' don't false-positive.",
     "expected_offline": 18,
-    "expected_live": 22,
+    "expected_live": 24,
     "offline_registry": "MCP/server_core/mcp_server.py",
     "live_registry": "MCP/live_client/td_live_client.py",
     "claim_context_regex": "offline|live|key-free|td-builder",
@@ -38,24 +38,23 @@
   },
 
   "operator_counts": {
-    "_comment": "THREE numbers, three meanings — never conflate them (owner ruling): 650 = operators in TouchDesigner (eval/ground_truth/td_census.json, the live families[] census, build 2025.33070); 669 = KB ENTRIES (KB/manifest.json); 650 = KB coverage of the census (669 minus 19 fossils). Docs state all three in ONE compound phrase, and this rule pins that PHRASE SHAPE rather than bare numbers — a number-near-the-word-operator rule would fire on '636/636 operator tokens' (build-gate metric), 'Sweet 16 operators' and '7 real operators', and an allowlist of every plausible number has no teeth. min_compound_claims is the reverse check: delete a claim and this fires, so the forward check cannot pass vacuously. Bumping any expected_* requires fresh census receipts (scripts/capture_td_census.py).",
+    "_comment": "THREE numbers, three meanings — never conflate them (owner ruling): 655 = operators in TouchDesigner (eval/ground_truth/td_census.json, the live families[] census, build 2025.33550); 669 = KB ENTRIES (KB/manifest.json); 650 = KB coverage of the census (669 minus 19 fossils; the 5 operators 2025.33550 added come with the next KB rebuild, which makes it 674 entries covering 655). Docs state all three in ONE compound phrase, and this rule pins that PHRASE SHAPE rather than bare numbers — a number-near-the-word-operator rule would fire on '636/636 operator tokens' (build-gate metric), 'Sweet 16 operators' and '7 real operators', and an allowlist of every plausible number has no teeth. min_compound_claims is the reverse check: delete a claim and this fires, so the forward check cannot pass vacuously. Bumping any expected_* requires fresh census receipts (scripts/capture_td_census.py). min_compound_claims went from 5 to 4 on 2026-12-19 (ticket 22): the network-analysis skill was cut to a short read-a-project-file skill and no longer states the operator counts.",
     "census_file": "eval/ground_truth/td_census.json",
     "kb_manifest": "KB/manifest.json",
     "kb_manifest_key": [
       "chunk_type_histogram",
       "operator_overview"
     ],
-    "expected_census": 650,
+    "expected_census": 655,
     "expected_kb_entries": 669,
     "expected_kb_coverage": 650,
-    "expected_td_build": "099.2025.33070",
+    "expected_td_build": "099.2025.33550",
     "compound_claim_regex": "(\\d+)\\s+of\\s+TouchDesigner\\s+([0-9][0-9.]*)\\S{0,3}\\s+(\\d+)\\s+(?:[A-Za-z-]+\\s+){0,2}operators?\\b",
-    "min_compound_claims": 5,
+    "min_compound_claims": 4,
     "claim_files": [
       "Agents/td-builder-howto/SKILL.md",
       "Agents/experts/td_designer/build.md",
       "Agents/experts/td_designer/plan.md",
-      "Agents/td_network_analysis/SKILL.md",
       "docs/DEMO_WALKTHROUGH.md"
     ]
   },

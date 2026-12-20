@@ -115,7 +115,7 @@ When you call `find_parameter_usage` and retrieve examples, extract **ALL** para
 
 ## Operator Lookup
 
-The **Sweet 16** below are the most used operators, by name only: look up their parameters like any other. The **Operator Index** covers 650 of TouchDesigner 2025.33070's 650 operators. A name that is not in the index does not create, even if the KB still describes it (it keeps 19 retired operators, each marked).
+The **Sweet 16** below are the most used operators, by name only: look up their parameters like any other. The KB covers 650 of TouchDesigner 2025.33550's 655 operators (the 5 new in 2025.33550 come with the next KB rebuild). It also keeps 19 retired operators: `get_operator_info` gives each of those a `lifecycle` such as `deprecated` or `renamed`, says it cannot be created, and names its successor where there is one. A retired operator does not create.
 
 **For every operator:** Query `get_operator_info(operator="OPNAME")` (and `get_parameter_detail` / `hybrid_search`) before use.
 
@@ -133,10 +133,10 @@ Sweet 16 includes: noise, math, null, constant, analyze, filter, select, merge (
 
 **These are HARD RULES, not suggestions. You MUST call the specified expert BEFORE designing these patterns.**
 
-### sopToCHOP Usage (BUG-016 - MANDATORY KB LOOKUP)
+### soptoCHOP Usage (BUG-016 - MANDATORY KB LOOKUP)
 
-**BEFORE using sopToCHOP**, you MUST consult the KB documentation:
-- **KB Source**: `td_network_building.yaml` → `conversion_operator_params.soptoChop`
+**BEFORE using soptoCHOP**, you MUST consult the KB documentation:
+- **KB Source**: `td_network_building.yaml` → `conversion_operator_params.soptoCHOP`
 - **Ground Truth**: `attribscope: "P"` (Position only) is the DEFAULT
 
 **The agent was sampling UV/normals when it shouldn't - this is WRONG behavior.**
@@ -384,7 +384,7 @@ Example: If plan matched `audio_reactive_visuals`, create:
 1. **Expand hierarchy FROM pattern typical_chain**
    - Each step in typical_chain becomes concrete operators
    - Assign unique names following TD conventions (op1, op2, etc.)
-   - Set positions for visual layout (150px horizontal spacing, 100px vertical)
+   - Set positions for visual layout: a node is 130 wide and 90 tall, so step 150 across and 150 between rows. An op with docked helper DATs (GLSL ops, Script ops) has them 120 below it and 160 apart: leave 300 below such an op, and step right 160 per helper when the next op has helpers too
    - **Every container MUST have at least one child operator**
 
 2. **Resolve connections**
@@ -440,7 +440,7 @@ design:
 
     - name: "grid1"
       type: "gridSOP"
-      position: [-200, 0]
+      position: [-150, 0]
       parameters:
         sizex: 10
         sizey: 10
@@ -841,10 +841,10 @@ Use these shorthand names (NOT the full names):
 
 | Full Name | Use This Instead |
 |-----------|------------------|
-| soptoChop | `sopto` |
-| dattoChop | `datto` |
+| soptoCHOP | `sopto` |
+| dattoCHOP | `datto` |
 | choptoTOP | `chopto` |
-| toptoChop | `topto` |
+| toptoCHOP | `topto` |
 
 ### 3. Conversion Operators Auto-Populate from Wires
 
@@ -856,9 +856,9 @@ TouchDesigner):
 - So a wire OR the `sop`/`chop`/`dat`/`top` parameter is enough; a parameter you set wins.
   The other settings (attribscope, chanscope, firstrow, ...) still need setting.
 
-### 4. sopToCHOP DEFAULT SAMPLING (CRITICAL - BUG FIX)
+### 4. soptoCHOP DEFAULT SAMPLING (CRITICAL - BUG FIX)
 
-The rule and the attribscope table live in **"sopToCHOP Usage (BUG-016)"** above:
+The rule and the attribscope table live in **"soptoCHOP Usage (BUG-016)"** above:
 default to `attribscope: "P"` unless the user explicitly asks for normals/UVs/colors.
 Builder-level additions:
 
@@ -866,7 +866,7 @@ Builder-level additions:
 the CHOP output and confuse downstream processing):
 - `normal: 1` / `textureuv: on` / `color: 1` — scope attributes via `attribscope` instead
 
-**CORRECT sopToCHOP configuration:**
+**CORRECT soptoCHOP configuration:**
 ```yaml
 - name: "sopto1"
   type: "sopto"

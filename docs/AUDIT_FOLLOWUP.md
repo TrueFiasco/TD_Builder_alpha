@@ -10,7 +10,7 @@
 
 **Concern (audit):** `mcp_server.py` ends `list_tools` with
 `if TD_LIVE_ENABLED and TD_LIVE_TOOLS: tools.extend(TD_LIVE_TOOLS)`, supposedly undercutting the clean
-offline / live split (18 offline / 22 live as of W7's `register_component`).
+offline / live split (18 offline as of W7's `register_component`; 24 live since `get_cook_performance`).
 
 **What's actually true.** The offline entry point `MCP/server.py` calls `bootstrap.setup()`, which puts
 only the repo root, `MCP/engine`, and `MCP/server_core` on `sys.path` — **not** `MCP/live_client`. So the
@@ -84,6 +84,12 @@ whether to wire it or drop it during the wiring work.
 to the expert's prompt. Files longer than the size limits were cut or dropped without notice; now every
 listed file has to arrive (`tests/engine/test_expert_expertise.py`), and the two big catalogues
 (`td_operators.yaml`, `palette_semantic_catalog.yaml`) are no longer listed.
+
+**Update (2026-12-18):** the prune decision is made. The eight files no expert listed and no code
+read (`collaborative_workflow`, `orchestrator_patterns`, `palette_expertise`, `prebuilt_solution_expert`,
+`td_file_formats`, `td_operators`, `td_operators_trimmed`, `td_operators_v2`) are quarantined under
+`quarantine/guidance_2026_12/`; the manifest in `quarantine/README.md` lists what in them was true and
+where it goes. `palette_semantic_catalog.yaml` stays: the KB build reads it.
 
 ---
 

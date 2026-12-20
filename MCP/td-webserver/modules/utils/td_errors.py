@@ -8,10 +8,10 @@ with plain stand-ins.
 * ``split_messages`` keeps the lines of one error together. ``op.errors()`` and
   ``op.warnings()`` return one string; an error such as a failed parameter
   expression spans several lines, and only its LAST line ends with the
-  ``(<op path>)`` that says where it is. Splitting by line kept only that last
-  line beside its operator.
+  ``(<op path>)`` that says where it is.
 * ``is_interface_path`` tells TouchDesigner's own interface (``/ui``, ``/sys``)
-  from the project, so the error tools can answer for the project by default.
+  from the project, so the error tools can answer for the project by default;
+  ``component_path`` names the webserver component, which the tools leave alone.
 * ``engine_status`` reads what TouchDesigner offers about an Engine COMP: the
   Info CHOP docked to it (``<name>_info1``). In TouchDesigner 2025.33070 its
   channels are engine_launching, engine_running, engine_none, engine_error,
@@ -64,8 +64,8 @@ def split_messages(text: str) -> List[Tuple[str, Optional[str]]]:
 
 	A line that ends with ``(<op path>)`` closes an error; the lines before it
 	that did not close an earlier one belong to it, joined with newlines. Lines
-	after the last closed error stay one message each, with no path (as before:
-	a recursive read can drop the path of a one-line message).
+	after the last closed error stay one message each, with no path (a recursive
+	read can drop the path of a one-line message).
 	"""
 	out: List[Tuple[str, Optional[str]]] = []
 	pending: List[str] = []
@@ -88,6 +88,15 @@ def is_interface_path(path: Any) -> bool:
 	"""True for TouchDesigner's own interface: ``/ui``, ``/sys`` and below."""
 	p = str(path or "")
 	return any(p == root or p.startswith(root + "/") for root in INTERFACE_ROOTS)
+
+
+def component_path(host: Any) -> Optional[str]:
+	"""Path of the webserver component ``host`` (``td.parent()`` in a request), or
+	None if it cannot be told. The root is never treated as the component."""
+	path = getattr(host, "path", None)
+	if not isinstance(path, str) or not path.startswith("/") or path == "/":
+		return None
+	return path.rstrip("/")
 
 
 def is_engine_comp(op: Any) -> bool:

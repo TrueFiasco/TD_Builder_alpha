@@ -10,7 +10,7 @@ TouchDesigner editing/feedback tools. Everything runs locally — **no API key r
 |---|---|
 | **`MCP/`** | The two MCP servers + all the code they run. `server.py` (offline) and `live_server.py` (live-TD) are the entry points; `server_core/` is the server brain, `engine/` is the TD-file engine, `live_client/` holds the live-TD client, `td-webserver/` is the TouchDesigner-side `.tox` asset. |
 | **`KB/`** | The knowledge base (operator specs, graph, vector store, wiki guides). Fetched/placed on install — see `KB/README.md`. |
-| **`Agents/`** | Expert prompts (`experts/`), learned expertise (`expertise/`), skills (`td-builder-howto/`, `td_network_analysis/`), and strategy notes (`Strategies/`). The server reads experts/expertise from here. |
+| **`Agents/`** | Expert prompts (`experts/`), learned expertise (`expertise/`), skills (`td-builder-howto/`, `td-network-analysis/`), and strategy notes (`Strategies/`). The server reads experts/expertise from here. |
 | **`Tools/`** | LLM-facing documentation of every tool (`TOOLS.md` + the `KB tools/`, `Live tools/`, `offline Builder tools/`, `Other/` categories) and the offline CLI launchers. |
 | **`Config/`** | User configuration: `.env.template`, `search_config.json`, and `SETTINGS.md`. |
 | **`LLM/Pre-Prompts/`** | Reusable pre-prompts and when to use them. |
@@ -22,9 +22,9 @@ TouchDesigner editing/feedback tools. Everything runs locally — **no API key r
 | Server | Register as | Tools | When |
 |---|---|---|---|
 | `MCP/server.py` | `td-builder` | **18** key-free tools — KB search, `td_validate`/`td_convert`/`td_build_project`/`td_build_status`, `expand_toe_file`, `register_component`, `get_expert_prompt`, `get_server_info` | always |
-| `MCP/live_server.py` | `td-builder-live` | **22** live tools — capture / node CRUD / introspection of a running TouchDesigner | only when TouchDesigner is open |
+| `MCP/live_server.py` | `td-builder-live` | **24** live tools — capture / node CRUD / introspection of a running TouchDesigner | only when TouchDesigner is open |
 
-Keeping the live tools in a separate server means offline sessions don't carry their ~22 tool
+Keeping the live tools in a separate server means offline sessions don't carry their ~24 tool
 schemas in the model's context. See [MCP/README.md](MCP/README.md) for the client config.
 
 ## Quick start (Windows + PowerShell)
@@ -53,13 +53,23 @@ python scripts\check_deps.py        # expect all green
 #    (<ROOT>\.venv\Scripts\python.exe; macOS/Linux: <ROOT>/.venv/bin/python) —
 #    a bare "python" is the system interpreter and dies with ImportError.
 #    Offline:  .venv\Scripts\python.exe MCP\server.py       (td-builder, 18 tools)
-#    Live:     .venv\Scripts\python.exe MCP\live_server.py  (td-builder-live, 22 tools — only with TD open)
+#    Live:     .venv\Scripts\python.exe MCP\live_server.py  (td-builder-live, 24 tools — only with TD open)
 ```
+
+Step 5 for your client: [Claude Code](docs/SETUP/claude-code.md) ·
+[Claude Desktop](docs/SETUP/claude-desktop.md) · [Cursor](docs/SETUP/cursor.md) ·
+[ChatGPT Desktop](docs/SETUP/chatgpt-desktop.md).
 
 > **After each start** the server loads the knowledge base in the background: exact lookups answer
 > within seconds, searches after about half a minute (14–26 s measured on a 6-core PC). Until then a
 > search answers "still loading" and says when to retry. The very first run also downloads the small
 > embedding model once.
+
+> **Live tools** need TouchDesigner open with `MCP/td-webserver/mcp_webserver_base.tox` in the
+> project. Its port, 9981, is open to the network by default; every request except the health check
+> needs the token the component writes to `~/.td_builder/api_token`, which the live server reads by
+> itself. To let only this machine in, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own
+> environment and restart TouchDesigner: see [MCP/COMM_LAYER.md](MCP/COMM_LAYER.md), "Local-only lock".
 
 ## Modes
 
@@ -80,6 +90,9 @@ The KB and builder are gated by a published eval harness ([eval/](eval/)) — ev
   every family** (all 669 KB entries enumerated). Hybrid retrieval (dense + BM25 + reranker) took
   the aggregate score from 0.86 → 0.93 over dense-only.
 - **Name integrity**: zero retokenized operator names in returned chunks (was 294 pre-redesign).
+
+What has and has not been tested — operating systems, TouchDesigner builds, clients and kinds of
+project — is listed in [docs/WHAT_IS_TESTED.md](docs/WHAT_IS_TESTED.md).
 
 ## Run the gate
 
@@ -110,3 +123,5 @@ TD Builder is licensed under the **GNU Affero General Public License v3.0 or lat
 (AGPL-3.0-or-later)** — see [LICENSE](LICENSE). Note AGPL **§13 (Remote Network Interaction)**: if you
 run a modified version of these MCP servers for others to interact with over a network, you must offer
 those users the Corresponding Source of your modified version.
+
+Built by TRUE FIASCO. I take TouchDesigner development work: https://truefiasco.org/services/consulting/

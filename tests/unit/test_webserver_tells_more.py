@@ -12,7 +12,7 @@
   from TouchDesigner's own interface, and keeps the lines of one error together.
 * Engine COMPs: the error channels of the docked Info CHOP are read, and the
   answer says that errors inside the loaded component are not visible.
-* ``success: true`` with no data no longer reads "Failed: None".
+* ``success: true`` with no data says so instead of a bare failure.
 
 Both directions of a mismatch are covered: a newer client with an older
 component (old answer shapes) and an older client with the newer component
@@ -24,33 +24,17 @@ Seams: the webserver services with stand-ins for ``td``; the live server's own
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import os
-import sys
 import types
-from unittest import mock
 
 import httpx
 import pytest
+from live_fakes import load_webserver_module as _load
 from mcp import types as mcp_types
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _MODULES_DIR = os.path.join(_REPO_ROOT, "MCP", "td-webserver", "modules")
 _SERVICES = os.path.join(_MODULES_DIR, "mcp", "services")
-
-
-def _load(path, name, monkeypatch=None, td_stub=None):
-    if _MODULES_DIR not in sys.path:
-        sys.path.append(_MODULES_DIR)
-    if td_stub is not None:
-        monkeypatch.setitem(sys.modules, "td", td_stub)
-    else:
-        sys.modules.setdefault("td", mock.MagicMock(name="td"))
-    sys.modules.setdefault("tdu", mock.MagicMock(name="tdu"))
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 # =============================================================================
@@ -610,7 +594,9 @@ def test_update_names_values_read_back_differently(live, api, service, monkeypat
 
 def test_update_all_as_asked_is_a_short_confirmation(live):
     data = {"success": True, "data": {"updated": ["amp"], "failed": [],
-                                      "readBackChecked": 1, "readBackDiffers": {}}}
+                                      "readBackChecked": 1, "readBackDiffers": {},
+                                      "undo": {"step": "TD Builder: update_td_node_parameters /p/n",
+                                               "recorded": True}}}
     _, text, _ = live("update_td_node_parameters",
                       {"node_path": "/p/n", "properties": {"amp": 1}}, data)
     assert text == "Updated 1 parameters, read back as asked."

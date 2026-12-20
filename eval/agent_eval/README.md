@@ -63,10 +63,20 @@ Exit codes: `0` clean, `1` a gate scenario is red (FAIL), `2` the sweep itself i
 suspect (≥1 ERROR, or a spend/rate abort), `3` `--compare` refused on identity
 drift.
 
+**A/B arms of guidance delivery** (model lane only): `--config skills
+--skill-dir <folder>` installs skill folders as the trial's own project skills
+and turns the Skill tool on; `--no-experts` removes `get_expert_prompt`. Every
+model-lane trial records which skills were offered and loaded and every
+expert fetch (`advisory.guidance`). Arms, commands, isolation and cost:
+[`AB_GUIDANCE.md`](AB_GUIDANCE.md).
+
 ## What's here
 
 ```
 run_agent_eval.py   THE one command (both lanes, capture/compare/bless)
+AB_GUIDANCE.md      the A/B of guidance delivery: arms, commands, isolation, cost
+ab_report.py        counts the A/B arms from runs/<id>/report.json
+preflight.py        free check of what a trial's model sees (real CLI, stand-in API)
 score.py            deterministic scorer — assertion vocabulary, verdict taxonomy,
                     out-of-band ValidationPipeline, connection barrier (R-3)
 identity.py         shared environment-identity stamp (also imported by run_eval.py, §8)
@@ -340,6 +350,12 @@ the exit code. It stays unstamped in the committed baseline until the next
 `--capture-baseline`. The block also carries `git_sha` (the commit the sweep
 ran on) — informational only, in neither tier, never compared.
 
+The **A/B arm fields** (`AGENT_IDENTITY_ARM_FIELDS`: `skills_hash`, `experts`;
+plus the informational `skills` folder names) are stamped only when an A/B arm
+is on (AB_GUIDANCE.md) and compared whenever either side carries one, so a
+run without an arm compares exactly as before and a skill-arm run never
+compares quietly against a run without it.
+
 - **Tool-surface changes** (later waves touch `mcp_server.py`'s 18-tool list):
   `tool_inventory_hash` flips → re-bless traces + re-capture, bump
   `scenario_set_version` minor. **Every wave that edits the tool list must budget
@@ -464,6 +480,24 @@ Before tagging any post-remediation release:
 
 ## Changelog
 
+- **Auto-memory off; the skill arm; the uptake record** (2026-12-18): a trial's
+  real request, sent to a local stand-in API (CLI 2.1.283, fake key, no model),
+  showed every arm's first message carrying the maintainer's `MEMORY.md` for
+  this repository: Claude Code keys auto-memory to the git repository and the
+  trials run inside it. The 2.1.81 CLI behind `baseline.json` had no
+  auto-memory; the 17 Dec runs had it. The runner now sets
+  `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and the scorer books ERROR if a
+  transcript still reports an auto-memory path. The maintainer's installed
+  skills did not reach any existing arm (no Skill tool, so no skill list in the
+  request). New: the A/B skill arm (`--config skills --skill-dir`,
+  `--no-experts`), `advisory.guidance` on every model-lane trial, `ab_report.py`,
+  `preflight.py` (the stand-in check, kept: free, rerun it after a CLI update)
+  and [`AB_GUIDANCE.md`](AB_GUIDANCE.md). Identity fields `skills`,
+  `skills_hash` and `experts` appear only when an arm is on. With no arm the
+  replay lane, its traces, `baseline.json` and the identity block are
+  unchanged: a replay sweep before and after compared 17, skipped 4, 0
+  regressions, with byte-identical `verdicts.json` apart from `git_sha`. No
+  re-bless, no re-capture.
 - **Replay trials get their own component store; s21 v2** (2026-12-17): the first
   nightly that really compared (`edcb999`) went red on s21, for two reasons that
   are the harness's, not the product's. (1) Lane R shared one component store

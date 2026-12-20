@@ -1,0 +1,57 @@
+{
+  "_comment": "Rules for scripts/skill_lint.py (CI docs-lint job). Every limit below says where it comes from. Sources were read on 2026-12-18: the Claude Code skills page (https://code.claude.com/docs/en/skills) and the Agent Skills specification it links to for use outside Claude Code (https://agentskills.io/specification).",
+
+  "scan": {
+    "_comment": "A skill is any folder holding skill_file. The whole repo is walked so a skill added anywhere is checked; exclude_dirs are skipped (worktrees live under .claude, quarantine holds dead code by the project's convention, KB is a fetched download). min_skills guards against a silent pass: if the scan finds fewer skills than this, a skill was removed or fell out of the scan. Lower it only when a skill is retired on purpose.",
+    "skill_file": "SKILL.md",
+    "exclude_dirs": [
+      ".git", ".claude", ".venv", "venv", "__pycache__", ".pytest_cache",
+      "node_modules", "KB", "New KB build", "quarantine",
+      "Output", "output", "build", "dist"
+    ],
+    "min_skills": 2
+  },
+
+  "name": {
+    "_comment": "Agent Skills specification, section 'name field': 1-64 characters, lowercase letters a-z, digits and hyphens, no hyphen at the start or end, no two hyphens in a row, and the name must match the parent folder's name. Claude Code itself shows 'name' as the skill's command and falls back to the folder name when 'name' is absent (skills page, 'Frontmatter reference'), so a name that differs from its folder gives one skill two identities. The pattern below encodes the character rules; max_chars the length.",
+    "max_chars": 64,
+    "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+  },
+
+  "description": {
+    "_comment": "Two limits, both checked. (1) max_chars: the Agent Skills specification, section 'description field', allows 1-1024 characters; Claude Code's page sends readers to that specification for any client other than Claude Code, and Anthropic's skill best-practices page states the same 1,024. (2) listing_max_chars: Claude Code's skills page, 'Frontmatter reference', description row, says the combined description and when_to_use text is cut at 1,536 characters in the skill listing (the section 'Skill descriptions are cut short' adds that the cap can be changed with the setting skillListingMaxDescChars). Claude Code does not reject a longer text; it cuts it, so whatever comes after the cut never reaches the model. listing_fields are the fields Claude Code adds together.",
+    "max_chars": 1024,
+    "listing_max_chars": 1536,
+    "listing_fields": ["description", "when_to_use"]
+  },
+
+  "links": {
+    "_comment": "Links are read from every Markdown file in a skill folder (fenced code and inline code are skipped; URLs and in-page anchors are skipped). must_stay_inside_skill: a link may not leave the skill folder, because an installed copy of a skill is only that folder (the Agent Skills specification asks for paths relative to the skill root). must_resolve: a link inside the folder must find its file. every_markdown_file_reached: every Markdown file in the folder must be reached by links from SKILL.md, directly or through another reached file: a client loads SKILL.md and reaches the other files only by following its links, so a file nothing links to is never read (added 2026-12-19 with ticket 20, when worked detail first moved out of the td-builder-howto SKILL.md).",
+    "must_stay_inside_skill": true,
+    "must_resolve": true,
+    "every_markdown_file_reached": true
+  },
+
+  "size_budget": {
+    "_comment": "Budget for each SKILL.md, counted with one newline convention so Windows and Linux checkouts measure the same. default.max_lines = 500: Claude Code's skills page, section 'Add supporting files', advises keeping SKILL.md under 500 lines and moving detail to separate files. default.max_chars = 20000: roughly the Agent Skills specification's 'under 5000 tokens recommended' for the body (section 'Progressive disclosure') at about 4 characters a token; that ratio is an estimate, not a measurement. Sizes on 2026-12-18: td_network_analysis 474 lines, 15628 characters (inside the default; cut to a short skill on 2026-12-19, see its own budget below); td-builder-howto 470 lines, 40116 characters (outside it, so it has its own budget below). A skill listed in per_skill uses that budget instead of the default; every entry needs a reason.",
+    "default": {
+      "max_lines": 500,
+      "max_chars": 20000
+    },
+    "per_skill": {
+      "Agents/td-network-analysis": {
+        "max_lines": 120,
+        "max_chars": 6000,
+        "reason": "Ticket 22 (2026-12-19): the skill was cut from 16285 characters to one job, reading a project file it did not build with the offline tools, and the owner asked for a small skill. The budget is the ticket's target (4000 to 6000 characters), not its size: on 2026-12-19 it is 5167 characters and 85 lines. Raising it means the skill is growing back into a tutorial; move detail into a linked file in its folder first."
+      },
+      "Agents/td-builder-howto": {
+        "max_lines": 500,
+        "max_chars": 42000,
+        "reason": "Set from its size, not as a target. On 2026-12-18 it is 40116 characters; open pull requests 104 (+647) and 106 (+416) bring it to 41179 once both merge, and 42000 leaves about 800 characters above that. It is already about twice the default. On 2026-12-19 ticket 20 moved two worked scripts (the manual GLSL compile check and the old-name search) into reference.md in the same folder, leaving it at 41266 with the experts table added. The guidance restructure (ticket 31) decides its real budget; lower this then."
+      }
+    }
+  },
+
+  "_known_faults_comment": "Each entry excuses one exact fault: {rule, skill, detail, reason, removed_by}, where skill is the skill folder and detail the wrong value the lint prints. Any other fault fails, including a new one of the same kind. When the fault is fixed the entry must go: the lint reports a leftover entry as rules-stale. Empty since 2026-12-19: the last entry (the network-analysis skill's name not matching its folder td_network_analysis) went when ticket 22 renamed the folder to td-network-analysis.",
+  "known_faults": []
+}

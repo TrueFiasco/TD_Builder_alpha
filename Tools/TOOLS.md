@@ -1,6 +1,6 @@
 # TD Builder — Tool Reference
 
-40 tools across two MCP servers. All **offline** tools are key-free. The **live** tools require a
+42 tools across two MCP servers. All **offline** tools are key-free. The **live** tools require a
 running TouchDesigner (WebServer DAT on `:9981`); with TD down they return a clear "not running"
 message rather than failing.
 
@@ -42,31 +42,32 @@ message rather than failing.
 
 ---
 
-## Live server `td-builder-live` — 22 tools (TouchDesigner must be open)
+## Live server `td-builder-live` — 24 tools (TouchDesigner must be open)
 
 ### Live tools — visual feedback
 | Tool | Purpose | Key inputs |
 |---|---|---|
 | `capture_top_output` | Capture a TOP's rendered image (base64 JPEG/PNG) | `operator_path`, `format`, `resolution` |
-| `get_top_info` | TOP metadata (resolution, format, GPU mem) | `operator_path` |
+| `get_top_info` | TOP metadata (resolution, format, GPU mem, cook age); on a POP its counts, bounds, attributes with types and a capped sample of values | `operator_path`, `sample_count`, `sample_start` |
 | `capture_op_viewer` | Capture an operator's viewer | `operator_path` |
-| `capture_network_layout` | Capture the network canvas + node positions | `comp_path`, `depth` |
+| `capture_network_layout` | Node positions and wires; lists nodes that overlap | `comp_path`, `depth` |
 
 ### Live tools — node CRUD + introspection
 | Tool | Purpose | Key inputs |
 |---|---|---|
 | `get_td_info` | TD version / OS / API info | — |
-| `get_td_nodes` | List nodes under a path | `parent_path`, `pattern`, `limit` |
+| `get_td_nodes` | List nodes under a path | `parent_path`, `pattern`, `op_type`, `family`, `limit` |
 | `get_td_node_parameters` | Read a node's parameters | `node_path` |
 | `get_td_node_errors` | A node's cook/validation errors | `node_path` |
 | `create_td_node` | Create an operator | `parent_path`, `node_type`, `node_name` |
 | `delete_td_node` | Delete an operator | `node_path` |
 | `update_td_node_parameters` | Set parameter values | `node_path`, `properties` |
 | `exec_node_method` | Call a method on a node | `node_path`, `method`, `args` |
+| `wire_td_node` | Connect or disconnect one input (one undo step) | `node_path`, `input_index`, `source_path`, `output_index`, `action` |
 | `execute_python_script` | Run Python inside TD | `script`, `check_path` |
 | `get_td_classes` / `get_td_class_details` / `get_td_module_help` | TD Python API introspection | class/module name |
 
-The five tools that change the project (create, delete, update, method, script) check for new
+The six tools that change the project (create, delete, update, wire, method, script) check for new
 errors after the edit and add only those to the answer: in the edited component, or in the whole
 project without TouchDesigner's own `/ui` and `/sys` after a rename or delete. A script is
 checked where `check_path` says, else in the whole project. `TD_LIVE_ERROR_CHECK=0` switches it off.
@@ -78,6 +79,7 @@ checked where `check_path` says, else in the whole project. `TD_LIVE_ERROR_CHECK
 | `get_error_summary` | Summarized error report | — |
 | `get_python_exceptions` | Python runtime exceptions | — |
 | `get_glsl_status` | GLSL compile status (Info-DAT log + warnings; force-cooks first) | `node_path` or `file_path` |
+| `get_cook_performance` | Operators ranked by own cook time (CPU, GPU, share of the frame, frames since the last cook); capped and paged, components listed per branch | `path`, `limit`, `offset`, `sort`, `family` |
 
 ### Live tools — session safety
 | Tool | Purpose | Key inputs |

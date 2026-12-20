@@ -196,3 +196,124 @@ Formerly `MCP/engine/schemas/lossless_v2.schema.json`.
   which is not dataclass-enforced), re-verifying schema accuracy first.
 - **Disposal trigger:** delete outright if a tagged release ships the lossless layer with
   a different validation story (or a decision to have none).
+
+### guidance_2026_12/ (quarantined 2026-12-18, TDMCP comparison tickets 24 and 25)
+
+Twelve guidance files that no agent could ever receive: eight expertise files that no
+expert lists (`expertise/`) and four phase files that `get_expert_prompt` cannot return
+(`experts/`). Absence pins:
+`tests/engine/test_import_isolation.py::test_guidance_2026_12_absent_from_live_tree`. The
+guards that stop a new file of either kind: `tests/unit/test_expert_guidance_reachable.py`.
+
+#### expertise/ — eight files no expert lists
+
+Formerly `Agents/expertise/`. `get_expert_prompt` sends an expert only the files its
+`config.yaml` lists under `expertise_inputs`. On 2026-12-18 the six configs listed 10 of
+the 19 files:
+
+| Listed file | Listed by |
+|---|---|
+| `td_problems.yaml`, `td_parameters.yaml` | network_builder, td_designer, td_glsl_expert, td_python_expert |
+| `td_network_patterns.yaml` | network_builder, td_designer |
+| `td_network_building.yaml` | network_builder (and `td_build_project` reads it) |
+| `td_glsl.yaml` | td_glsl_expert |
+| `td_python.yaml` | td_python_expert |
+| `critique_patterns.yaml`, `creative_vision.yaml`, `cg_concepts.yaml` | critic |
+| `ui_design_patterns.yaml` | ui_expert |
+
+Of the nine left, `palette_semantic_catalog.yaml` stays: the KB build reads it
+(`kb_build/ingest_palette.py`, `kb_build/harvest_palette_components.py`) and so does
+`eval/gen_coverage.py`. The other eight were listed by no expert and read by no tool or
+build; three tests read `td_operators.yaml`, `td_operators_v2.yaml` and
+`td_file_formats.yaml` only to keep them honest (those tests went with them).
+
+| File | Size | What it was |
+|---|---|---|
+| `collaborative_workflow.yaml` | 22 KB | Script for a multi-expert discussion (creative, CG, palette, critic, orchestrator) |
+| `orchestrator_patterns.yaml` | 15 KB | How an orchestrator runs that discussion |
+| `prebuilt_solution_expert.yaml` | 18 KB | Palette-first workflow for that discussion, with a use-case list of palette components |
+| `palette_expertise.yaml` | 7 KB | Loading palette widgets at runtime, widget wiring, an Xbox-pad layout |
+| `td_file_formats.yaml` | 25 KB | Notes on the expanded `.toe`/`.tox` files from building them by hand, plus GLSL and CHOP lessons |
+| `td_operators.yaml` | 232 KB | Operator catalogue: summary, Python class and parameter count per operator |
+| `td_operators_trimmed.yaml` | 5 KB | A 20-operator extract of the same |
+| `td_operators_v2.yaml` | 35 KB | A conversion-operator guide, a "Sweet 16" parameter list and an index of all 650 operators |
+
+- **Why quarantined:** the owner's answer on ticket 25 (2026-12-18): quarantine all eight
+  after lifting anything true and useful. Nothing delivered them, and some taught wrong
+  facts that would reach agents the day someone listed the file again. Checked with the KB
+  tools on 2026-12-18:
+  - `td_operators_v2.yaml` says Constant CHOP channels are `name0`/`value0`, "NOT
+    const0name". The parameter is `const0name`.
+  - `td_file_formats.yaml` says the Speed CHOP's Time Slice is off by default. The KB's
+    Speed CHOP summary says it is time-sliced by default. The same file says a Select
+    CHOP given `tx ty` may select only the first channel (not supported by anything), and
+    gives two different `.parm` codes (16 and 17) for an expression.
+  - `td_operators.yaml` and `td_operators_trimmed.yaml` give the Filter CHOP a `filter`
+    menu of Lowpass/Highpass/Bandpass. The Filter CHOP's menu is `type`, with `gauss`,
+    `box`, `edge`, `despike` and others.
+  - `palette_expertise.yaml` and `prebuilt_solution_expert.yaml` hold absolute folder paths
+    from the machine they were written on, and a `.build` file for build 2023.11880.
+  - The three workflow files describe experts and an orchestrator this release does not
+    have: here an expert is a prompt an agent fetches with `get_expert_prompt`.
+- **Knowledge salvaged:** the list for ticket 05 ("add the checked facts, each in its
+  agreed home"), also in the description of the pull request that made this move:
+  1. *Smooth speed control.* Drive an animation from a Speed CHOP's accumulated value,
+     not from time multiplied by a speed control: the product jumps whenever the control
+     changes, the accumulated value only changes rate. The Speed CHOP adds up its input
+     (an input of 1 rises by 1 a second) and is time-sliced by default: **confirmed by the
+     KB tools** (Speed CHOP summary). Said today only to the GLSL expert
+     (`Agents/experts/td_glsl_expert/build.md`, `plan.md`), as `uPhase` instead of
+     `uTime * uSpeed`; under ticket 05's rule it is a KB recipe. From
+     `td_file_formats.yaml` `design_patterns.CRITICAL_SPEED_CONTROL`.
+  2. *Check that every control does something.* Set each control to its minimum and its
+     maximum and look for a clear change in the output. When nothing changes, look for a
+     uniform the shader never uses, a uniform not set on the GLSL TOP's parameter page, or
+     an expression that does not point at the CHOP. **Unchecked**: a way of working, not a
+     TouchDesigner fact; its home under ticket 05's rule is the skill. From
+     `td_file_formats.yaml` `design_patterns.control_connectivity`.
+
+  Everything else true in the eight is said elsewhere or answered by the KB:
+  - Parameter names and menu tokens, operator summaries, the operator list, palette
+    components and their wiring, `COMP.loadTox()` and the custom-parameter Python API: the
+    KB tools (`get_operator_info`, `get_parameter_detail`, `hybrid_search`).
+  - Converters need their source parameter, ranges and transforms are separate values
+    not lists, `absTime.stepSeconds`, Noise TOP centring: `td_problems.yaml`.
+  - Multi-value custom parameter names (`Name1`, `Namex`, `Namer`...), Table DAT
+    content (`table_data`), `dataformat` as a token: `Agents/experts/td_designer/build.md`.
+  - `uTDOutputInfo` / `uTD2DInfos`, GLSL uniform parameters: the GLSL expert's prompts.
+  - Palette widget outputs (`slider2D`, `buttonRadio` `Value0`): `ui_design_patterns.yaml`.
+  - The layout of expanded `.toe`/`.tox` files (`.toc` order, `.n`, `.parm`, `.cparm`,
+    `compinputs`, CHOP state files): owned by the builder code (`MCP/engine/core/`,
+    `toe_builder_bridge.py`); agents read expanded files through `expand_toe_file`, which
+    parses them.
+- **Revival condition:** none as a file. A fact from here goes to its home under ticket
+  05's rule (one operator: a KB note; several operators: a KB recipe; how to work: the
+  skill), checked against the KB or live first. Listing one of these files in an expert's
+  config again is an owner decision; the reachability test fails until it is listed.
+- **Disposal trigger:** delete once ticket 05 has placed or turned down the two salvaged
+  items.
+
+#### experts/ — four phase files get_expert_prompt cannot return
+
+`network_builder/question.md`, `network_builder/three_step.md`,
+`td_glsl_expert/question.md`, `td_glsl_expert/three_step.md`, formerly under
+`Agents/experts/`.
+
+- **What:** `question.md` is a "question mode" prompt: answer one question from the KB
+  tools as a YAML answer, with a `{{question}}` placeholder that nothing filled.
+  `three_step.md` describes a `/three_step <expert> "task"` command that runs plan, build
+  and self_improve in turn.
+- **Why quarantined:** `get_expert_prompt` offers the phases `build`, `plan` and
+  `self_improve` only, so no agent could fetch these. Nothing used them: no code, eval
+  scenario or document named either phase, no `/three_step` command exists, and the one
+  test that touched them (`tests/unit/test_expert_prompt_parts.py`) loops over every
+  `.md` in an expert folder. They are leftovers of the multi-agent workflow removed in
+  2026-07 (commits `c0be554`, `b620246`). The handler did return them to a client that
+  ignored the schema; it now refuses any phase not in `EXPERT_PHASES`.
+- **Knowledge salvaged:** none needed. The rules in `question.md` (ground every fact in
+  the KB tools, flag gaps) are in every phase prompt and in `docs/NON_NEGOTIABLES.md`; the
+  order in `three_step.md` is the order of the three phases the tool offers.
+- **Revival condition:** owner decision: add the phase name to `EXPERT_PHASES` in
+  `MCP/server_core/mcp_server.py` (the tool schema and the handler both read it) and move
+  the file back; `tests/unit/test_expert_guidance_reachable.py` then passes.
+- **Disposal trigger:** deletable outright; nothing depends on them.

@@ -125,7 +125,7 @@ CONTEXT_FILES = ("CLAUDE.md", "AGENTS.md", ".claude/CLAUDE.md", ".claude/rules",
 @dataclass(frozen=True)
 class Arm:
     """Which guidance a model-lane trial gets. The default (guided, experts
-    on) is today's lane exactly; bare is today's --config bare."""
+    on) is the gate lane; bare is --config bare."""
     config: str = "guided"            # guided | bare | skills
     skill_dirs: tuple = ()            # --skill-dir folders (skills arm only)
     experts: bool = True              # False: get_expert_prompt removed
@@ -149,7 +149,7 @@ class Arm:
         return out
 
     def identity(self) -> dict:
-        """Additive identity fields: empty for today's arms."""
+        """Additive identity fields: empty for the guided and bare arms."""
         out = {}
         if self.skills:
             out.update(identity_mod.skills_identity(self.skill_dirs))
@@ -597,7 +597,7 @@ def model_cli_command(exe: str, model_id: str, cfg_path: Path, scenario: dict,
                       live: bool, guided: bool, *, skills: bool = False,
                       experts: bool = True, run_dir: Path | None = None) -> list:
     """The `claude -p` argv for one Lane-M trial. With skills=False and
-    experts=True this is today's command, unchanged (tests pin it).
+    experts=True this is the gate lane's command (tests pin it).
 
     experts=False: get_expert_prompt leaves --allowedTools and joins
     --disallowedTools, which removes it from the model's context.
@@ -642,7 +642,7 @@ def run_model_once(scenario: dict, trial_dir: Path, cfg: dict, model_id: str,
                    guided: bool, tvars: dict, *, skills=(),
                    experts: bool = True) -> tuple[NormalizedRun, Path]:
     """One Lane-M trial. `skills` (folders) turns on the skill arm for it;
-    experts=False removes get_expert_prompt. The defaults are today's lane."""
+    experts=False removes get_expert_prompt. The defaults are the gate lane."""
     work = trial_dir / "work"
     work.mkdir(parents=True, exist_ok=True)
     stage_fixtures(scenario, work)
@@ -744,7 +744,7 @@ def run_model_once(scenario: dict, trial_dir: Path, cfg: dict, model_id: str,
         "guided": guided, "model_requested": model_id,
         "model_observed": run.model_id,
     }
-    # Arm facts only when an arm is on: today's trials write today's meta.json.
+    # Arm facts only when an arm is on: guided and bare trials write no arm fields.
     if skills:
         meta["skills"] = sorted(Path(d).name for d in skills)
         meta["cwd"] = Path(cwd).resolve().as_posix()
@@ -1033,18 +1033,15 @@ def _arm_label(arm: dict | None) -> str:
 def uptake_summary(results: dict) -> str | None:
     """One line over every trial that ran: how many loaded a skill (and how
     many of those before their first build) and how many fetched an expert."""
+    import ab_report
     gs = [t.advisory["guidance"] for trials in results.values() for t in trials
           if (t.advisory or {}).get("guidance") is not None]
     if not gs:
         return None
-    loaded = [g for g in gs if g["skills_loaded"]]
-    early = sum(1 for g in loaded if g["first_build_turn"] is None
-                or (g["first_skill_load_turn"] or 0) <= g["first_build_turn"])
-    fetched = sum(1 for g in gs if g["experts_fetched"])
-    calls = sum(len(g["expert_fetches"]) for g in gs)
-    return (f"skill loaded in {len(loaded)}/{len(gs)} trials ({early} before the "
-            f"first build); experts fetched in {fetched}/{len(gs)} trials "
-            f"({calls} get_expert_prompt calls)")
+    c = ab_report.guidance_counts(gs)
+    return (f"skill loaded in {c['skill_loaded']}/{len(gs)} trials "
+            f"({c['skill_loaded_before_build']} before the first build); experts fetched "
+            f"in {c['expert_trials']}/{len(gs)} trials ({c['expert_calls']} get_expert_prompt calls)")
 
 
 def _stage_markdown(sweep, combined, fingerprints, by_id):
@@ -1444,7 +1441,7 @@ def main():
                 "resolution run, then commit the observed id to config.json).")
 
     identity = build_identity(cfg, args.lane, model_id)
-    # A/B arm fields, additive: nothing is added for today's arms.
+    # A/B arm fields, additive: nothing is added for the guided and bare arms.
     identity.update(arm_from_args(args).identity())
     sweep = run_sweep(args, cfg, scenarios, args.lane, model_id, identity)
     rc = write_outputs(args, cfg, sweep, scenarios)

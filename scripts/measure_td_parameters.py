@@ -3,8 +3,7 @@
 
 A new TouchDesigner build needs a new census, a new measurement and a new
 corrections file (kb_build/README.md). This script makes the measurement, in the
-shape kb_build/gen_corrections.py reads. The measurement of 16 December 2026 was
-made by a script that was never kept; this one replaces it.
+shape kb_build/gen_corrections.py reads.
 
 It writes into --out-dir, which must be OUTSIDE the repository: the files hold
 values of the machine they were made on (TouchDesigner fills some menus with the
@@ -51,7 +50,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 import urllib.error
 import urllib.request
@@ -274,9 +272,8 @@ def run(script: str, timeout: float = 240.0, **names) -> str:
     return (data.get("stdout") or "").strip()
 
 
-def norm(s: str | None) -> str:
-    """The name join key census_guard, predicates and kb_build use."""
-    return re.sub(r"[^a-z0-9]+", "", (s or "").lower())
+# The name join key census_guard, predicates and kb_build use.
+from census_guard import _norm as norm  # noqa: E402
 
 
 def kb_names(kb_path: Path) -> dict[tuple[str, str], str]:

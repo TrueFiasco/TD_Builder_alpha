@@ -76,8 +76,7 @@ def _is_helper(op: dict, primary: str = "") -> bool:
     annotates and a Text DAT example its Text DATs."""
     name = str(op.get("name") or "")
     ty = str(op.get("type") or "")
-    fam, _, base = ty.partition(":")
-    if base and (base + fam).lower() == primary.rpartition("/")[2].lower():
+    if opsnippets.is_own_type(ty, primary.rpartition("/")[2]):
         return "readme" in name.lower()
     if ty in _HELPER_TYPES:
         return True
@@ -139,9 +138,10 @@ def add_census_operator_nodes(nodes: dict, census: dict[str, list[str]],
                 "n_token": t, "optype": t, "source": "census",
             }
             created.append(t)
-        report[fam] = {"census": len(real), "had": len(set(real) & had),
+        real_set = set(real)
+        report[fam] = {"census": len(real), "had": len(real_set & had),
                        "created": created,
-                       "not_in_census": sorted(x for x in had if x and x not in set(real))}
+                       "not_in_census": sorted(x for x in had if x and x not in real_set)}
     after: dict[str, set] = {}
     for n in nodes.values():
         if n.get("type") == "Operator":

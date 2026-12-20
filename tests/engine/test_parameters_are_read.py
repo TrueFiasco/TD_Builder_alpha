@@ -163,8 +163,8 @@ def test_a_wrong_path_never_lands_on_another_operator_of_the_same_name(tmp_path)
                                   "expression": "me.digits"}]}, "p")
     said = [w for w in b.build_warnings if not w.startswith("Advisory")]
     assert len(said) == 2 and all("no operator" in w for w in said)
-    # No node has a position, so the builder places them (ticket 19): c1's container tile
-    # no longer sits on n1 and n2, and ticket 17's advisory has nothing to say.
+    # No node has a position, so the builder places them apart and no overlap advisory
+    # is given.
     assert [w for w in b.build_warnings if w.startswith("Advisory")] == []
     top = b._placed[""]
     assert len({top[n][:2] for n in ("c1", "n1", "n2")}) == 3

@@ -159,7 +159,7 @@ def preflight_expertise(paths: Optional[dict] = None, repo: Optional[Path] = Non
     problems: list[str] = []
     for name, p in paths.items():
         p = Path(p)
-        if p == corpus / name or corpus in p.parents:
+        if corpus in p.parents:
             problems.append(f"expertise {name} is read from the untracked corpus copy "
                             f"(New KB build/Resources/expertise), not the tracked "
                             f"Agents/expertise/{name}")
@@ -217,8 +217,8 @@ def _lock_path(p: Path) -> str:
 
 
 def registry_header(meta: dict, n_operators: int, td_build: str) -> dict:
-    """operators.json's ``metadata`` for this build. It used to be carried over
-    unchanged, so the file kept the operator counts of much earlier stages."""
+    """operators.json's ``metadata`` for this build: the operator count and the
+    TouchDesigner build of this KB, not those of an earlier stage."""
     out = {**(meta or {}), "total_operators": n_operators, "td_build": td_build}
     if isinstance(out.get("regrounded"), dict):
         out["regrounded"] = {k: v for k, v in out["regrounded"].items() if k != "operators_out"}
@@ -262,12 +262,8 @@ def main():
         for prob in problems:
             print(f"  - {prob}")
         sys.exit(2)
+    # preflight_corrections refused a census that names no build.
     td_build = C.source_td_build(C.GT_CENSUS)
-    if not td_build:
-        print(f"[preflight] REFUSED -- the census names no TouchDesigner build "
-              f"(td_build): {C.GT_CENSUS}. Recapture it with "
-              f"scripts/capture_td_census.py. Nothing was changed.")
-        sys.exit(2)
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)

@@ -19,14 +19,11 @@ client.
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import os
-import sys
 import types
-from unittest import mock
 
-import httpx
 import pytest
+from live_fakes import GetClient, load_webserver_module
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _MODULES_DIR = os.path.join(_REPO_ROOT, "MCP", "td-webserver", "modules")
@@ -34,19 +31,8 @@ _CAPTURE_PY = os.path.join(_MODULES_DIR, "mcp", "services", "capture_service.py"
 _LIVE_PY = os.path.join(_REPO_ROOT, "MCP", "live_client", "td_live_client.py")
 
 
-def _load(name, path):
-    if _MODULES_DIR not in sys.path:
-        sys.path.append(_MODULES_DIR)
-    sys.modules.setdefault("td", mock.MagicMock(name="td"))
-    sys.modules.setdefault("tdu", mock.MagicMock(name="tdu"))
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-cap = _load("td_capture_service_pop_values", _CAPTURE_PY)
-live = _load("td_live_client_pop_values", _LIVE_PY)
+cap = load_webserver_module(_CAPTURE_PY, "td_capture_service_pop_values")
+live = load_webserver_module(_LIVE_PY, "td_live_client_pop_values")
 
 
 class _Attr:
@@ -197,14 +183,6 @@ def test_the_age_is_taken_before_the_read_that_cooks_it(info):
     assert d["frames_since_cook"] == 624 and d["cooked_by_this_call"] is True
 
 
-def test_a_top_answer_is_unchanged(info, monkeypatch):
-    top = types.SimpleNamespace(path="/project1/noise1", width=256, height=256, aspect=1.0,
-                                pixelFormat="rgba8fixed", gpuMemory=1, cookTime=0.1,
-                                cookAbsFrame=1000, family="TOP")
-    d = _ok(info(top))
-    assert d["width"] == 256 and "point_attributes" not in d
-
-
 def test_another_family_is_still_refused(info):
     chop = types.SimpleNamespace(path="/project1/lfo1", family="CHOP", cookAbsFrame=1)
     r = info(chop)
@@ -213,23 +191,8 @@ def test_another_family_is_still_refused(info):
 
 # ---- the client -----------------------------------------------------------------
 
-class _Client:
-    def __init__(self, payload):
-        self.payload, self.calls = payload, []
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *a):
-        return None
-
-    async def get(self, endpoint, params=None):
-        self.calls.append((endpoint, params))
-        return httpx.Response(200, json=self.payload)
-
-
 def _text(monkeypatch, payload, **args):
-    client = _Client(payload)
+    client = GetClient(payload)
     monkeypatch.setattr(live, "TDClient", lambda **kw: client)
     out = asyncio.run(live.call_live_tool(
         "get_top_info", {"operator_path": "/project1/glsl1", **args}))

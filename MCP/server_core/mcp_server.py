@@ -213,8 +213,7 @@ def _load_expert_expertise(expert_name: str, per_file_cap: int = 16000,
     """Load the curated expertise YAMLs an expert declares in its config.yaml
     `expertise_inputs:` and return them as an appendable prompt block (Round-4 #3 slice).
 
-    These YAMLs were dormant — declared in every expert config but never read by any
-    code. Size-capped so a big catalogue cannot blow the prompt; the MCP tools
+    Size-capped so a big catalogue cannot blow the prompt; the MCP tools
     (get_operator_info / find_operator_examples / hybrid_search) remain the source for
     exhaustive operator/param facts."""
     config_path = EXPERTS_DIR / expert_name / "config.yaml"
@@ -262,7 +261,7 @@ def _load_expert_expertise(expert_name: str, per_file_cap: int = 16000,
 
 def load_expert_prompt(expert_name: str, phase: str = "build") -> str:
     """Load expert prompt from meta_agentic/experts/{expert}/{phase}.md, with the expert's
-    declared expertise YAMLs appended (Round-4 #3 slice — previously dormant)."""
+    declared expertise YAMLs appended (Round-4 #3 slice)."""
     if phase not in EXPERT_PHASES:
         return (f"ERROR: Phase '{phase}' is not offered; the phases are "
                 + ", ".join(EXPERT_PHASES) + ".")
@@ -311,6 +310,30 @@ def _split_text(text: str, max_bytes: int) -> List[str]:
     return pieces
 
 
+def _part_number(part) -> int:
+    """The part a paged tool was asked for (``part=``); 0 when it is not a number."""
+    try:
+        return int(part or 1)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _pack_parts(entries, cost, room) -> list:
+    """Whole entries packed in order into parts of at most ``room`` (``cost(e)`` each);
+    an entry bigger than a part gets a part of its own. Never empty."""
+    parts, cur, used = [], [], 0
+    for e in entries:
+        c = cost(e)
+        if cur and used + c > room:
+            parts.append(cur)
+            cur, used = [], 0
+        cur.append(e)
+        used += c
+    if cur or not parts:
+        parts.append(cur)
+    return parts
+
+
 def _expert_prompt_part(text: str, expert_name: str, phase: str, part=1) -> str:
     """One readable answer of an expert prompt (answer budget, ticket 11).
 
@@ -324,10 +347,7 @@ def _expert_prompt_part(text: str, expert_name: str, phase: str, part=1) -> str:
     if total < ANSWER_MAX_BYTES and part in (1, None, "1"):
         return text
     parts = _split_text(text, ANSWER_MAX_BYTES - _ENVELOPE_MARGIN - 512)
-    try:
-        k = int(part or 1)
-    except (TypeError, ValueError):
-        k = 0
+    k = _part_number(part)
     n = len(parts)
     if not 1 <= k <= n:
         return (f"ERROR: part {part!r} out of range: {expert_name}/{phase} comes in "
@@ -424,31 +444,15 @@ def _paged_answer(result, tool: str, arguments: dict, part=1, note: str = "",
     def _cost(e):
         return _emitted_bytes(list(e) if isinstance(e, tuple) else e) + 2
 
-    def _pack(room):
-        parts, cur, used = [], [], 0
-        for e in entries:
-            c = _cost(e)
-            if cur and used + c > room:
-                parts.append(cur)
-                cur, used = [], 0
-            cur.append(e)
-            used += c
-        if cur or not parts:
-            parts.append(cur)
-        return parts
-
     # Room for the header: its fixed text plus an index naming every entry.
     labels = [_entry_label(e) for e in entries]
     index_bytes = _emitted_bytes(labels) + 64
     header_bytes = 1024 + len(note.encode("utf-8")) + index_bytes
     if list_key and isinstance(result, dict):
         header_bytes += _emitted_bytes({k: v for k, v in result.items() if k != list_key})
-    parts = _pack(max(limit - header_bytes, 1024))
+    parts = _pack_parts(entries, _cost, max(limit - header_bytes, 1024))
     n = len(parts)
-    try:
-        k = int(part or 1)
-    except (TypeError, ValueError):
-        k = 0
+    k = _part_number(part)
     if not 1 <= k <= n:
         return (f"ERROR: part {part!r} out of range: this {tool} answer comes in "
                 f"part 1 of {n} to part {n} of {n}.")
@@ -542,8 +546,8 @@ def _example_brief(ex: dict, tokens) -> dict:
 
 # hybrid_search attaches up to two example networks to each of its top operators.
 # Most are small (median about 2 KB); one this big goes out in short form instead,
-# with the call that returns it in full. Without it, one 163-operator example made
-# every search that met its operator too long for the client to accept.
+# with the call that returns it in full, so one large example (163 operators) cannot
+# make every search that meets its operator too long for the client to accept.
 SAMPLE_EXAMPLE_MAX_BYTES = 4 * 1024
 
 
@@ -556,12 +560,14 @@ def _shorten_sample_examples(relationships) -> None:
         examples = rel.get("sample_examples") if isinstance(rel, dict) else None
         if not isinstance(examples, list):
             continue
+        tokens = None  # the operator's create tokens, resolved once when first needed
         for i, ex in enumerate(examples):
             if not isinstance(ex, dict) or _emitted_bytes(ex) <= SAMPLE_EXAMPLE_MAX_BYTES:
                 continue
-            refs = (knowledge_graph.resolve_operator(op_name).get("operators") or []
-                    if knowledge_graph else [])
-            brief = _example_brief(ex, [t for r in refs for t in r.get("tokens", [])])
+            if tokens is None:
+                refs = knowledge_graph.resolve_operator(op_name).get("operators") or []
+                tokens = [t for r in refs for t in r.get("tokens", [])]
+            brief = _example_brief(ex, tokens)
             if _emitted_bytes(brief) > SAMPLE_EXAMPLE_MAX_BYTES:
                 types = collections.Counter(brief.pop("operators").values())
                 brief["operator_types"] = dict(types.most_common(20))
@@ -615,9 +621,10 @@ def _param_known_on(wiki_params, parameter_name: str) -> bool:
                for c in _param_codes_of(wiki_params))
 
 
-def _why_no_usage(ref: dict, summary: dict, parameter_name: Optional[str]) -> None:
+def _why_no_usage(ref: dict, summary: dict, parameter_name: Optional[str], wiki: dict) -> None:
     """Say, in `summary`, why it lists no parameters: the operator is in no
-    example, the parameter is never changed in them, or it does not exist."""
+    example, the parameter is never changed in them, or it does not exist. `wiki` is
+    the operator's documented parameters."""
     name, n = ref["name"], summary["used_in"]["instances"]
     if n == 0:
         summary["_resolution"] = "no-examples"
@@ -630,8 +637,6 @@ def _why_no_usage(ref: dict, summary: dict, parameter_name: Optional[str]) -> No
         summary["message"] = (f"{name} appears {n} time(s) in the examples, but none "
                               f"changes any parameter from its default.")
         return
-    info = knowledge_graph.get_operator_info(name) if knowledge_graph else None
-    wiki = (info or {}).get("wiki_parameters") or {}
     if not wiki:
         summary["_resolution"] = "parameter-not-set"
         summary["message"] = (
@@ -666,10 +671,11 @@ def _why_no_usage(ref: dict, summary: dict, parameter_name: Optional[str]) -> No
            f"get_operator_info('{name}') lists them."))
 
 
-def _usage_by_any_name(ref: dict, parameter_name: Optional[str]) -> dict:
-    """parameter_usage_summary, knowing the parameters TouchDesigner renamed: an older
-    example sets `maxrows` on a Layout TOP where the parameter is now `numrows`. Asked
-    for one name, the other is looked up too; an old name listed says what it is now."""
+def _usage_by_any_name(ref: dict, parameter_name: Optional[str]):
+    """(parameter_usage_summary, the operator's documented parameters), knowing the
+    parameters TouchDesigner renamed: an older example sets `maxrows` on a Layout TOP
+    where the parameter is now `numrows`. Asked for one name, the other is looked up
+    too; an old name listed says what it is now."""
     s = knowledge_graph.parameter_usage_summary(ref, parameter_name)
     info = knowledge_graph.get_operator_info(ref["name"]) or {}
     wiki = info.get("wiki_parameters") or {}
@@ -688,7 +694,7 @@ def _usage_by_any_name(ref: dict, parameter_name: Optional[str]) -> dict:
         now = _current_param_code(wiki, p["name"])
         if now:
             p["now_called"] = now
-    return s
+    return s, wiki
 
 
 def _parameter_usage_short(refs, query: str, parameter_name: Optional[str]) -> dict:
@@ -696,9 +702,9 @@ def _parameter_usage_short(refs, query: str, parameter_name: Optional[str]) -> d
     parameters the examples set, how often, the common values and example ids."""
     summaries = []
     for ref in refs:
-        s = _usage_by_any_name(ref, parameter_name)
+        s, wiki = _usage_by_any_name(ref, parameter_name)
         if not s["parameters"]:
-            _why_no_usage(ref, s, parameter_name)
+            _why_no_usage(ref, s, parameter_name, wiki)
         summaries.append(s)
     first = refs[0]["name"]
     note = (
@@ -936,7 +942,6 @@ def _vector_db_ro_doc_count(vdb):
     search_docs.chroma_store_doc_count — keep the three in sync:
     None = chroma.sqlite3 absent; 0 = present but empty/unreadable; N>0 rows.
     (stdlib-only so hermetic tests can call/fake it without chromadb.)"""
-    import contextlib
     import sqlite3
     db = Path(vdb) / "chroma.sqlite3"
     if not db.exists():
@@ -1458,6 +1463,11 @@ def _is_group(p: dict) -> bool:
     return bool(p.get("tuple_group") and p.get("tuple_components"))
 
 
+def _param_type(p: dict) -> str:
+    """A documented parameter's type; "group" for a dialog row of several."""
+    return p.get("type") or ("group" if _is_group(p) else "unknown")
+
+
 def _find_param_code(wiki_params, code: str):
     """Exact, case-insensitive lookup of ``code`` in a wiki_parameters dict OR list.
 
@@ -1473,7 +1483,7 @@ def _find_param_code(wiki_params, code: str):
             return {
                 "code": found_code,
                 "name": p.get("display_name", found_code),
-                "type": p.get("type") or ("group" if _is_group(p) else "unknown"),
+                "type": _param_type(p),
                 "description": p.get("description", "No description available"),
                 "section": p.get("section", ""),
                 "default": p.get("default"),
@@ -1689,8 +1699,9 @@ async def td_build_project(design: Dict, project_name: str = None, output_dir: s
             # A5: loud non-fatal drops (palette parameter values) reach the caller
             if builder.build_warnings:
                 result["warnings"] = list(builder.build_warnings)
-            if builder.adjusted():
-                result["adjusted"] = builder.adjusted()
+            adjusted = builder.adjusted()
+            if adjusted:
+                result["adjusted"] = adjusted
             return result
         else:
             return {
@@ -2977,21 +2988,9 @@ def _full_view(data: dict, part=1, arguments: Optional[dict] = None,
     for i, c in enumerate(data.get("connections") or []):
         entries.append(("connections", i, c))
 
-    parts, cur, used = [], [], 0
-    for e in entries:
-        cost = _emitted_bytes(e[2]) + len(str(e[1])) + 8
-        if cur and used + cost > body:
-            parts.append(cur)
-            cur, used = [], 0
-        cur.append(e)
-        used += cost
-    if cur or not parts:
-        parts.append(cur)
+    parts = _pack_parts(entries, lambda e: _emitted_bytes(e[2]) + len(str(e[1])) + 8, body)
     n = len(parts)
-    try:
-        k = int(part or 1)
-    except (TypeError, ValueError):
-        k = 0
+    k = _part_number(part)
     if not 1 <= k <= n:
         return (f"ERROR: part {part!r} out of range: this expand_toe_file answer comes "
                 f"in part 1 of {n} to part {n} of {n}.")
@@ -3397,7 +3396,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     # Dict format: {"param_code": {"description": ..., ...}}
                     for code, p in wiki_params.items():
                         if isinstance(p, dict):
-                            ptype = p.get("type") or ("group" if _is_group(p) else "unknown")
+                            ptype = _param_type(p)
                             desc = p.get("description", "")
                             # Infer type from description if not explicit
                             if ptype == "unknown":
@@ -3417,7 +3416,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     for p in wiki_params:
                         if isinstance(p, dict):
                             code = p.get("code", p.get("name", ""))
-                            ptype = p.get("type") or ("group" if _is_group(p) else "unknown")
+                            ptype = _param_type(p)
                             # Normalize type names
                             if "menu" in ptype.lower():
                                 ptype = "menu"
@@ -3512,7 +3511,6 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     return [TextContent(type="text", text=(
                         f"Error: unknown family '{family}'. Use one of CHOP, TOP, SOP, "
                         f"DAT, COMP, MAT, POP."))]
-                result = knowledge_graph.get_operators_by_family(family)
 
                 # Compact (default): the family's documented operator names.
                 if compact and hasattr(knowledge_graph, "operator_names_by_family"):
@@ -3531,6 +3529,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                             "gives the raw records (large; comes in parts).")
                         return [TextContent(type="text", text=json.dumps(out))]
 
+                result = knowledge_graph.get_operators_by_family(family)
                 # Legacy compact (documentation not loaded): names grouped by a name heuristic
                 if compact and isinstance(result, list):
                     # Group by function/category based on operator name patterns
@@ -3686,7 +3685,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     "Error: 'operator_type' is required, e.g. 'Noise TOP', 'noiseTOP' "
                     "or 'TOP:noise'."))]
             # Same name resolution as get_operator_info / find_operator_examples:
-            # 'Noise TOP' and 'noiseTOP' used to match nothing and answer [].
+            # 'Noise TOP', 'noiseTOP' and 'TOP:noise' all name the operator.
             res = knowledge_graph.resolve_operator(operator_type)
             refs = res.get("operators") or []
             if res.get("status") == "unknown" or not refs:
@@ -4181,8 +4180,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     # are the full round-trippable JSON.
                     view = _full_view(data, arguments.get("part", 1), arguments)
                     if isinstance(view, str):
-                        return _expand_err(view[len("ERROR: "):] if view.startswith("ERROR: ")
-                                           else view)
+                        return _expand_err(view.removeprefix("ERROR: "))
                     if "_part" in view:
                         part_meta, data = view["_part"], view["data"]
                     else:

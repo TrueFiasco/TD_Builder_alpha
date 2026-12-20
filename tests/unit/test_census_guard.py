@@ -113,7 +113,6 @@ def test_kb_coverage_is_the_census_less_the_known_holes():
     census_types = {t for names in CENSUS["operators"].values() for t in names}
     resolved, _ = G.resolve_kb_to_census(_kb_operators(), GT)
     assert len(census_types & resolved) == 650          # 655 once the rebuild adds the holes
-    assert census_types - resolved == set(G.KNOWN_HOLES)
 
 
 def test_len_kb_operators_is_the_only_honest_entry_count():

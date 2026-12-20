@@ -56,7 +56,6 @@ KB_OPERATORS_PATH = REPO / "KB" / "operators.json"
 
 EXPECTED_SCHEMA = "td_census/1"
 EXPECTED_BUILD = "099.2025.33550"
-EXPECTED_TOTAL = 655
 EXPECTED_KB_ENTRIES = 669
 EXPECTED_KB_COVERAGE = 650
 
@@ -68,6 +67,7 @@ FAMILY_PINS: dict[str, int] = {
     "CHOP": 166, "TOP": 147, "SOP": 112, "DAT": 71,
     "COMP": 42, "MAT": 13, "POP": 104,
 }
+EXPECTED_TOTAL = sum(FAMILY_PINS.values())  # 655
 
 # Real operators the KB has no entry for at all. The rebuild of 2026-12-17 added
 # the last ten; TouchDesigner 2025.33550 brought these five, which the corrections

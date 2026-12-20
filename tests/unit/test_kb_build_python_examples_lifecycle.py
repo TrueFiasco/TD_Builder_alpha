@@ -16,7 +16,6 @@ folders. No KB, no ML deps, nothing read from the main tree.
 from __future__ import annotations
 
 import json
-import pickle
 import re
 import struct
 import sys

@@ -147,6 +147,14 @@ def _fit_budget(ex: dict, texts: dict[str, str], primary: str) -> dict:
     return ex
 
 
+def is_own_type(ty: str, optype: str) -> bool:
+    """True if op type token 'DAT:text' is the example's own operator 'textDAT'.
+    The helper filters must never strip it: a Text DAT (or Null CHOP, In DAT...)
+    example is mostly that operator."""
+    fam, _, base = ty.partition(":")
+    return bool(base) and (base + fam).lower() == optype.lower()
+
+
 def primary_type(optype: str) -> str:
     """'glslPOP' -> 'POP:glsl' (the corpus' type token for the example's own operator)."""
     for fam in ("COMP", "CHOP", "TOP", "SOP", "MAT", "DAT", "POP"):

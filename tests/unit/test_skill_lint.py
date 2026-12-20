@@ -417,39 +417,15 @@ def test_exit_codes(tmp_path, rules, capsys):
 # ---------------------------------------------------------------------------
 # This repo
 # ---------------------------------------------------------------------------
-def test_repo_skills_pass_today():
+def test_repo_skills_pass_with_no_known_faults():
+    """Both skills pass and nothing is excused: a fault that came back would fail
+    here rather than hide in known_faults."""
+    assert REAL_RULES["known_faults"] == []
     faults, known, n = skill_lint.lint(REPO, REAL_RULES)
     assert faults == [], "\n".join(f"{f.path}:{f.line} [{f.rule}] {f.message}" for f in faults)
-    assert n == 2
-    # Every listed known fault is still there (else it would be rules-stale).
-    assert len(known) == len(REAL_RULES["known_faults"])
-
-
-def test_repo_has_no_known_faults_left():
-    """Ticket 22 (2026-12-19) renamed Agents/td_network_analysis to
-    td-network-analysis and removed the last known fault: the list is empty and
-    the repo passes without it."""
-    assert REAL_RULES["known_faults"] == []
-    faults, known, _ = skill_lint.lint(REPO, REAL_RULES)
-    assert faults == [] and known == []
-
-
-def test_the_howto_skill_links_nothing_outside_its_folder():
-    """Fixed 2026-12-19 (the always-on rules path is plain text now): the fault
-    is gone and is no longer excused, so it cannot come back unnoticed."""
-    rules = copy.deepcopy(REAL_RULES)
-    rules["known_faults"] = []
-    faults, _, _ = skill_lint.lint(REPO, rules)
-    assert [f for f in faults if f.rule == "link-inside-skill"] == []
-    assert not [k for k in REAL_RULES["known_faults"] if k["rule"] == "link-inside-skill"]
-
-
-def test_the_howto_skill_reaches_every_file_it_holds():
-    skill = REPO / "Agents" / "td-builder-howto"
-    files = sorted(p.relative_to(skill).as_posix() for p in skill.rglob("*.md"))
-    assert len(files) >= 2, "the worked detail moved out of SKILL.md is gone"
-    faults, _, _ = skill_lint.lint(REPO, REAL_RULES)
-    assert [f for f in faults if f.skill == "Agents/td-builder-howto"] == []
+    assert known == [] and n == 2
+    howto = REPO / "Agents" / "td-builder-howto"
+    assert len(list(howto.rglob("*.md"))) >= 2, "the worked detail moved out of SKILL.md is gone"
 
 
 def test_the_howto_skill_links_land_on_a_heading():

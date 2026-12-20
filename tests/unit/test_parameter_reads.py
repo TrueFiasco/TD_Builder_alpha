@@ -1,7 +1,6 @@
 """Parameter reads: bind and export sources, a name filter, a cap (ticket 12).
 
-``get_td_node_parameters`` used to show a bound parameter's mode but not what it
-is bound to, and had no filter and no size limit. Since MCP API 1.11.0:
+``get_td_node_parameters`` since MCP API 1.11.0:
 
 * ``_expressions`` gives a bound parameter's ``bindExpr`` and an exported one's
   ``exportOP`` and ``exportSource`` (measured on 2025.33550: a CHOP export shows

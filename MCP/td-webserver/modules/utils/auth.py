@@ -143,7 +143,7 @@ def token_from_request(request: Any) -> Optional[str]:
     also check a nested ``request['headers']`` dict defensively in case that
     convention differs across builds. Header lookup is case-insensitive.
     """
-    raw = _header_value(request, AUTH_HEADER)
+    raw = header_value(request, AUTH_HEADER)
     if not raw:
         return None
     raw = raw.strip()
@@ -155,10 +155,6 @@ def token_from_request(request: Any) -> Optional[str]:
 
 def header_value(request: Any, name: str) -> Optional[str]:
     """One HTTP header of a TD WebServer DAT request dict (case-blind), or None."""
-    return _header_value(request, name)
-
-
-def _header_value(request: Any, name: str) -> Optional[str]:
     if not isinstance(request, dict):
         return None
     target = name.lower()

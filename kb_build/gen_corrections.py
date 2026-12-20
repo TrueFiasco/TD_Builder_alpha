@@ -73,10 +73,11 @@ import re
 import sys
 from pathlib import Path
 
+import corrections
 import machine_menus
 
 HERE = Path(__file__).resolve().parent
-DATA_DIR = HERE / "corrections_data"
+DATA_DIR = corrections.DATA_DIR
 
 # Edit 6, as the owner ruled it (16 Dec 2026). "renamed" only where the
 # operator's own text says so; "replaced" says "no longer exists, use X".
@@ -678,9 +679,9 @@ def main() -> int:
     doc, names, notes = generate(load(args.edits), measured, load(args.measured_new),
                                  args.tokens.read_text(encoding="utf-8"), load(args.kb),
                                  groups, load(args.old_names), previous, tried)
-    tail = str(measured["td_build"]).split(".", 1)[-1].replace(".", "_")
-    targets = {args.out_dir / f"kb_{tail}.json": dumps(doc),
-               args.out_dir / f"measured_names_{tail}.txt": names}
+    td = measured["td_build"]
+    targets = {args.out_dir / corrections.data_path(td).name: dumps(doc),
+               args.out_dir / corrections.measured_names_path(td).name: names}
     for n in notes:
         print(f"  note: {n}")
     stale = 0

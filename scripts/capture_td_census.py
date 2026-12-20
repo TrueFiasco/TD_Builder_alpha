@@ -59,8 +59,8 @@ TD_API_URL = os.environ.get("TD_API_URL", "http://127.0.0.1:9981")
 EXEC_ENDPOINT = "/api/td/server/exec"
 
 SCHEMA = "td_census/1"
-EXPECTED_TOTAL = 655
-EXPECTED_BUILD = "099.2025.33550"
+# The pinned count and build: census_guard.py holds them.
+from census_guard import EXPECTED_BUILD, EXPECTED_TOTAL  # noqa: E402
 
 # Runs inside TouchDesigner. `families` is an injected global; `me`/`parent` are
 # not available (scripts run outside any node). Prints one JSON object.
@@ -324,7 +324,7 @@ def main() -> int:
 
     snapshot = build_snapshot(raw, args.reason)
     # A relative --out is relative to where the script runs; resolve it once, so
-    # printing it never fails after the file is written (it used to).
+    # printing it never fails after the file is written.
     out = args.out.resolve()
     if args.dry_run:
         print(f"\n  dry-run: clean; would write {_shown(out)} "

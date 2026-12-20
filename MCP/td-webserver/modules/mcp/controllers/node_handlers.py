@@ -9,23 +9,12 @@ touched. The operationId is the handler's ``__name__``; ``MCP/live_tool_risk.jso
 classifies it.
 """
 
-import json
-
 from mcp.services.api_service import api_service
 from utils.logging import log_message
+from utils.serialization import json_body
 from utils.types import LogLevel, Result
 
 __all__ = ["wireNode"]
-
-
-def _body(kwargs) -> dict:
-    body = kwargs.get("body")
-    if isinstance(body, str):
-        try:
-            body = json.loads(body)
-        except ValueError:
-            body = {}
-    return body if isinstance(body, dict) else {}
 
 
 def wireNode(**kwargs) -> Result:
@@ -34,7 +23,7 @@ def wireNode(**kwargs) -> Result:
     Body: ``nodePath`` (required), ``inputIndex`` (0), ``sourcePath`` (for
     connect), ``outputIndex`` (0), ``action`` ("connect" or "disconnect").
     """
-    body = _body(kwargs)
+    body = json_body(kwargs)
     node_path = body.get("nodePath")
     if not node_path:
         return {"success": False, "error": "Missing required parameter: nodePath"}

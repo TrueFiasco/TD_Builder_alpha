@@ -121,9 +121,8 @@ def census_operators(census_path: Optional[Path] = None) -> dict[str, list[str]]
 
 def source_td_build(census_path: Optional[Path] = None) -> Optional[str]:
     """The TouchDesigner build the KB's ground truth was captured from, in the
-    census format (``099.2025.32820``). This replaces a hard-coded stamp that
-    still named an older build than the inputs the build reads. None when the
-    census is absent or names no build; build_kb refuses to build then."""
+    census format (``099.2025.32820``). None when the census is absent or names
+    no build; build_kb refuses to build then."""
     p = Path(census_path) if census_path is not None else GT_CENSUS
     try:
         tb = json.loads(p.read_text(encoding="utf-8")).get("td_build")
@@ -624,9 +623,9 @@ class Identity:
         # which then see the corrected names and the new operators.
         import corrections
         data, measured, helpdoc = load_corrections()
+        gt = json.loads(operator_types_path().read_text(encoding="utf-8"))
         pages = {(fam, _norm(e.get("name"))): e.get("name")
-                 for fam, es in (json.loads(operator_types_path().read_text(
-                     encoding="utf-8")).get("operators") or {}).items() for e in es}
+                 for fam, es in (gt.get("operators") or {}).items() for e in es}
         self.corrections: dict[str, int]
         self.retired: set[tuple[str, str]]
         self.corrections, self.retired = corrections.apply(
@@ -644,8 +643,6 @@ class Identity:
         self.pyclass_to_n: dict[str, str] = {}
         self.name_norm_to_n: dict[str, str] = {}
         gt_by_fam_name: dict[tuple[str, str], str] = {}
-        gt_path = operator_types_path()
-        gt = json.loads(gt_path.read_text(encoding="utf-8"))
         for fam, entries in (gt.get("operators") or {}).items():
             for e in entries:
                 tdc = e.get("td_create")

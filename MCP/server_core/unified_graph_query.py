@@ -905,7 +905,7 @@ class UnifiedGraphQuery:
                       "query_graph(command='family', family=<FAMILY>)."),
             }
 
-        info = self.enriched_wiki.get(doc_key) or self.wiki_data.get(doc_key) or {}
+        info = self._doc_entry(doc_key)
         display = info.get('operator_name') or doc_key
         fam = (info.get('family') or family or '').upper()
         candidates = [operator_name, display]
@@ -954,7 +954,7 @@ class UnifiedGraphQuery:
                or token_key)
         if not key:
             return None
-        info = self.enriched_wiki.get(key) or self.wiki_data.get(key) or {}
+        info = self._doc_entry(key)
         if (info.get('family') or '').upper() not in ('', fam):
             return None
         return key
@@ -1010,12 +1010,13 @@ class UnifiedGraphQuery:
         names = [" / ".join(r["name"] for r in refs) for refs in refs_per]
         together = egq.examples_with_operator_sets(token_sets, False, 1) \
             if require_connection and len(token_sets) > 1 else []
-        solo = {n: bool(egq.examples_with_operator_sets([s], False, 1))
-                for n, s in zip(names, token_sets)}
         if together:
             msg = (f"Some example networks contain {' + '.join(names)}, but none wires "
                    f"them to each other; require_connection=false returns those.")
         else:
+            # Only when no example holds them together: one search per operator.
+            solo = {n: bool(egq.examples_with_operator_sets([s], False, 1))
+                    for n, s in zip(names, token_sets)}
             absent = [n for n, has in solo.items() if not has]
             msg = (f"No example network contains {' + '.join(names)} together."
                    + (f" No example uses {', '.join(absent)} at all." if absent else

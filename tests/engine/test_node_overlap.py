@@ -18,7 +18,6 @@ KB-free: the designs carry no parameters (parameter names need KB/operators.json
 the final collapse step is stubbed, so no TouchDesigner program runs.
 """
 import copy
-import json
 import sys
 import time
 from pathlib import Path
@@ -33,17 +32,13 @@ import bootstrap  # noqa: E402
 bootstrap.setup()
 
 from core import node_layout  # noqa: E402
-from core.format_converter import FormatConverter  # noqa: E402
 from core.models import FormatLayer, Metadata, TDNetwork  # noqa: E402
 from validation.td_rules_validator import TDRulesValidator  # noqa: E402
 
 
-def _type_of(node):
-    return ":".join(FormatConverter._split_family(node))
-
-
 def _advice(design):
-    return node_layout.design_layout_findings(design, _type_of, node_layout.load_docked_specs())
+    return node_layout.design_layout_findings(design, node_layout.type_key,
+                                              node_layout.load_docked_specs())
 
 
 def _glsl(name, **kw):
@@ -106,19 +101,16 @@ def test_two_nodes_at_the_same_position_are_named():
 
 
 def test_two_glsl_tops_150_apart_name_the_helper_dats_that_collide():
-    assert _advice(DESIGN_A) == []          # no positions: placed for you (ticket 19)
-    for design in (DESIGN_B,):
-        got = _advice(design)
-        assert got == [
-            "Advisory, the build goes ahead: nodes would sit on top of each other at the "
-            "top level (2 overlaps): 'glsl1_pixel' (docked to glsl1) and 'glsl2_compute' "
-            "(docked to glsl2); 'glsl1_info' (docked to glsl1) and 'glsl2_pixel' (docked to "
-            "glsl2). Docked DATs sit 120 below their operator, 160 apart: leave 160 across "
-            "per docked DAT before the next operator, or use another row."], got
+    got = _advice(DESIGN_B)
+    assert got == [
+        "Advisory, the build goes ahead: nodes would sit on top of each other at the "
+        "top level (2 overlaps): 'glsl1_pixel' (docked to glsl1) and 'glsl2_compute' "
+        "(docked to glsl2); 'glsl1_info' (docked to glsl1) and 'glsl2_pixel' (docked to "
+        "glsl2). Docked DATs sit 120 below their operator, 160 apart: leave 160 across "
+        "per docked DAT before the next operator, or use another row."], got
 
 
 def test_one_operator_between_still_leaves_one_pair():
-    assert _advice(DESIGN_C) == []
     got = _advice(DESIGN_C_150)
     assert len(got) == 1 and "(1 overlap)" in got[0]
     assert "'glsl1_info' (docked to glsl1) and 'glsl2_compute' (docked to glsl2)" in got[0]
@@ -230,11 +222,12 @@ NESTED = {"containers": [{"name": "outer", "operators": [_null("x"), _glsl("g0")
           "operators": [_null("a"), _glsl("b", position=[100, 40])]}
 
 
-@pytest.mark.parametrize("design", [DESIGN_A, DESIGN_B, DESIGN_C, DESIGN_C_150, NESTED, TIDY],
-                         ids=["A", "B", "C", "C150", "nested", "tidy"])
+# Designs A and C (no positions) are compared in test_auto_layout.py.
+@pytest.mark.parametrize("design", [DESIGN_B, DESIGN_C_150, NESTED, TIDY],
+                         ids=["B", "C150", "nested", "tidy"])
 def test_validate_predicts_exactly_what_the_build_writes(tmp_path, design):
     b = _build(tmp_path, design)
-    predicted = node_layout.design_layout(design, _type_of, node_layout.load_docked_specs())
+    predicted = node_layout.design_layout(design, node_layout.type_key, node_layout.load_docked_specs())
     # the same tiles, in the same order (the order decides how the advisory reads)
     assert {s: list(t.items()) for s, t in predicted.items()} == \
         {s: list(t.items()) for s, t in b._placed.items()}
@@ -278,7 +271,7 @@ def test_a_few_hundred_nodes_is_quick():
     got = _advice(design)
     took = time.perf_counter() - t0
     assert len(got) == 1, got                       # one line for the top level
-    assert "300 nodes around (0, 0)" in got[0] or "nodes around (0, 0)" in got[0]
+    assert "nodes around (0, 0)" in got[0]
     assert len(got[0]) < 1200
     assert took < 1.0, took
 

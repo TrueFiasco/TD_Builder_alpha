@@ -241,7 +241,7 @@ def test_glsl_status_note_ok_is_quiet(client_mod):
         "checked_node": "/project1/glsl1", "compile_failed": False, "is_glsl": True,
     })
     assert "✅" in note and "OK" in note
-    assert "FAILED" not in note
+    assert "FAILED" not in note and "outputattrs" not in note
 
 
 def test_glsl_status_note_absent_when_not_glsl(client_mod):
@@ -329,7 +329,3 @@ def test_glsl_status_note_names_a_missing_output_attribute(client_mod):
     assert "compile OK" in note
 
 
-def test_glsl_status_note_without_missing_attributes_says_nothing_of_them(client_mod):
-    note = client_mod._glsl_status_note({"checked_node": "/p/g", "is_glsl": True, "ok": True,
-                                         "compile_failed": False})
-    assert "outputattrs" not in note

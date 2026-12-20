@@ -415,24 +415,12 @@ RERANKER = "models/ms-marco-MiniLM-L-6-v2/config.json"
 CONTENTS = ["operators.json", GPICKLE, "vector_db/", "lexical_index/", "models/", "sources.lock.json"]
 
 
-def _store(vdb: Path):
-    vdb.mkdir(parents=True)
-    con = sqlite3.connect(vdb / "chroma.sqlite3")
-    con.executescript("CREATE TABLE collections(id TEXT, name TEXT);"
-                      "CREATE TABLE segments(id TEXT, collection TEXT);"
-                      "CREATE TABLE embeddings(id INTEGER, segment_id TEXT);"
-                      "INSERT INTO collections VALUES('c','td_unified');"
-                      "INSERT INTO segments VALUES('s','c');"
-                      "INSERT INTO embeddings VALUES(1,'s');")
-    con.close()
-
-
 def _write_kb(root: Path, mark: bytes):
     for rel, data in {GPICKLE: mark + b"-graph", BM25: mark + b"-bm25", "operators.json": mark,
                       RERANKER: mark, "sources.lock.json": mark}.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_bytes(data)
-    _store(root / "vector_db")
+    _make_chroma_sqlite(root / "vector_db", docs=1)
     (root / "vector_db" / mark.decode()).write_bytes(mark)      # a segment of its own
 
 

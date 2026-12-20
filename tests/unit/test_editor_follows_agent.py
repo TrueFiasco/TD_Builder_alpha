@@ -1,14 +1,14 @@
 """The network editor follows the agent: a switch, off by default (ticket 50,
-MCP API 1.13.0; the owner on 2026-12-18: "a way that i can turn on follow agent
-that's off by default").
+MCP API 1.13.0).
 
 The switch is the ``Follow Agent`` toggle (``Followagent``) on the webserver
 component, read on every edit, so it changes without a restart. With it off
 nothing about the editor is read or changed: no pane, no view, no selection, no
 colour. With it on, after an edit the network editor that is already open shows
-the node created or changed (its owner set to the node's network, then
-``home(zoom=False, op=node)``): once per request, after the agent's undo step has
-closed, never opening a pane, never selecting anything, never colouring a node.
+the node created or changed (its owner set to the node's network, then its x/y set
+to the node's centre; the zoom is kept and the centre is set again next frame): once
+per request, after the agent's undo step has closed, never opening a pane, never
+selecting anything, never colouring a node.
 
 Three seams: the policy module (``utils/follow.py``, standard library only) with
 stand-ins; ``TouchDesignerApiService`` with a faked ``td``; the live client with a
@@ -76,25 +76,25 @@ class _Pane:
     def __init__(self, name, kind="NETWORKEDITOR", owner=None, x=10.0, y=20.0, zoom=0.5):
         self.name, self.type = name, _PaneType(kind)
         self.owner, self.x, self.y, self.zoom = owner, x, y, zoom
-        self.homed = []
+        self.xy_writes = []
 
     def home(self, zoom=True, op=None):  # measured: halves the zoom; must not be used
         raise AssertionError("home() changes the zoom")
 
     def __setattr__(self, name, value):
-        if name in ("x", "y") and hasattr(self, "homed") and value is not None:
-            self.homed.append((name, value))
+        if name in ("x", "y") and hasattr(self, "xy_writes") and value is not None:
+            self.xy_writes.append((name, value))
         object.__setattr__(self, name, value)
 
     @property
     def moved_to(self):
-        xs = [v for k, v in self.homed if k == "x"]
-        ys = [v for k, v in self.homed if k == "y"]
+        xs = [v for k, v in self.xy_writes if k == "x"]
+        ys = [v for k, v in self.xy_writes if k == "y"]
         return (xs[-1], ys[-1]) if xs else None
 
     @property
     def moves(self):
-        return sum(1 for k, _ in self.homed if k == "x")
+        return sum(1 for k, _ in self.xy_writes if k == "x")
 
 
 class _Panes(list):
@@ -253,7 +253,7 @@ def test_a_failure_is_reported_never_raised():
 
     class _Broken(_Pane):
         def __setattr__(self, name, value):
-            if name == "x" and hasattr(self, "homed"):
+            if name == "x" and hasattr(self, "xy_writes"):
                 raise RuntimeError("pane gone")
             object.__setattr__(self, name, value)
 

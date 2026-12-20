@@ -7,6 +7,8 @@ Uses ground truth for parameter validation.
 """
 
 import difflib
+import importlib
+import importlib.util
 import math
 import shutil
 import subprocess
@@ -173,145 +175,40 @@ def _unknown_palette_error(component_name: str, op_name: str = None) -> ValueErr
 _EXTERNAL_MANIFEST_CACHE = {}
 
 
+def _import_engine_core(name: str, probe: str):
+    """Import engine ``core.<name>`` (checked by its attribute ``probe``); fall back to
+    loading it by absolute file path — a foreign 'core' package already on sys.path
+    would shadow a path insert (sys.path-minimal contexts)."""
+    try:
+        mod = importlib.import_module(f"core.{name}")
+        if hasattr(mod, probe):
+            return mod
+    except Exception:
+        pass
+    p = Path(__file__).resolve().parents[3] / "engine" / "core" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"td_builder_{name}", str(p))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def _import_manifest_module():
-    """Import engine core.component_manifest; fall back to loading it by absolute file
-    path — a foreign 'core' package already on sys.path would shadow a path insert."""
-    try:
-        from core import component_manifest as cm
-        if hasattr(cm, "manifest_from_tox"):
-            return cm
-    except Exception:
-        pass
-    import importlib.util
-    p = Path(__file__).resolve().parents[3] / "engine" / "core" / "component_manifest.py"
-    spec = importlib.util.spec_from_file_location("td_builder_component_manifest", str(p))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    """engine core.component_manifest, imported when a design wires an external .tox."""
+    return _import_engine_core("component_manifest", "manifest_from_tox")
 
 
-def _import_glsl_uniforms():
-    """Import engine core.glsl_uniforms -- the one rule set td_validate shares -- with the
-    same by-file fallback as _import_manifest_module (sys.path-minimal contexts)."""
-    try:
-        from core import glsl_uniforms as gu
-        if hasattr(gu, "check_uniforms"):
-            return gu
-    except Exception:
-        pass
-    import importlib.util
-    p = Path(__file__).resolve().parents[3] / "engine" / "core" / "glsl_uniforms.py"
-    spec = importlib.util.spec_from_file_location("td_builder_glsl_uniforms", str(p))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-_GLSL_UNIFORMS = _import_glsl_uniforms()
-
-
-def _import_custom_pars():
-    """engine core.custom_pars -- the custom-parameter rules td_validate shares -- with
-    the same by-file fallback as _import_glsl_uniforms."""
-    try:
-        from core import custom_pars as cp
-        if hasattr(cp, "check_custom_pars"):
-            return cp
-    except Exception:
-        pass
-    import importlib.util
-    p = Path(__file__).resolve().parents[3] / "engine" / "core" / "custom_pars.py"
-    spec = importlib.util.spec_from_file_location("td_builder_custom_pars", str(p))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-_CUSTOM_PARS = _import_custom_pars()
-
-
-def _import_wires():
-    """engine core.wires -- how a design's wires are read, shared with td_validate --
-    with the same by-file fallback as _import_glsl_uniforms."""
-    try:
-        from core import wires as wr
-        if hasattr(wr, "design_wire_problems"):
-            return wr
-    except Exception:
-        pass
-    import importlib.util
-    p = Path(__file__).resolve().parents[3] / "engine" / "core" / "wires.py"
-    spec = importlib.util.spec_from_file_location("td_builder_wires", str(p))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-_WIRES = _import_wires()
-
-
-def _import_item_lists():
-    """engine core.item_lists -- the points of a Line/Point/Primitive POP and the layers of
-    a Layer Mix TOP, shared with td_validate -- with the same by-file fallback."""
-    try:
-        from core import item_lists as il
-        if hasattr(il, "take"):
-            return il
-    except Exception:
-        pass
-    import importlib.util
-    p = Path(__file__).resolve().parents[3] / "engine" / "core" / "item_lists.py"
-    spec = importlib.util.spec_from_file_location("td_builder_item_lists", str(p))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-_ITEM_LISTS = _import_item_lists()
-
-
-def _import_node_layout():
-    """engine core.node_layout -- every placement number the builder writes (tile sizes,
-    where a node with no position goes (ticket 19), where docked DATs go), shared with
-    td_validate's overlap advisory (ticket 17) -- with the same by-file fallback as
-    _import_wires."""
-    try:
-        from core import node_layout as nl
-        if hasattr(nl, "auto_positions"):
-            return nl
-    except Exception:
-        pass
-    import importlib.util
-    p = Path(__file__).resolve().parents[3] / "engine" / "core" / "node_layout.py"
-    spec = importlib.util.spec_from_file_location("td_builder_node_layout", str(p))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-_LAYOUT = _import_node_layout()
+# The rules the builder shares with td_validate, each one module of MCP/engine/core:
+# GLSL uniforms, custom parameters, how wires are read, the item lists of a POP / Layer
+# Mix TOP, every placement number (tile sizes, automatic layout, docked DATs) and how
+# many inputs each operator type takes.
+_GLSL_UNIFORMS = _import_engine_core("glsl_uniforms", "check_uniforms")
+_CUSTOM_PARS = _import_engine_core("custom_pars", "check_custom_pars")
+_WIRES = _import_engine_core("wires", "design_wire_problems")
+_ITEM_LISTS = _import_engine_core("item_lists", "take")
+_LAYOUT = _import_engine_core("node_layout", "auto_positions")
 TILE_W, TILE_H = _LAYOUT.TILE_W, _LAYOUT.TILE_H
 COMP_TILE_W, COMP_TILE_H = _LAYOUT.COMP_TILE_W, _LAYOUT.COMP_TILE_H
-
-
-def _import_input_limits():
-    """engine core.input_limits -- how many inputs each operator type takes, shared with
-    td_validate -- with the same by-file fallback as _import_wires."""
-    try:
-        from core import input_limits as il
-        if hasattr(il, "limits_for_token"):
-            return il
-    except Exception:
-        pass
-    import importlib.util
-    p = Path(__file__).resolve().parents[3] / "engine" / "core" / "input_limits.py"
-    spec = importlib.util.spec_from_file_location("td_builder_input_limits", str(p))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-_INPUT_LIMITS = _import_input_limits()
+_INPUT_LIMITS = _import_engine_core("input_limits", "limits_for_token")
 
 
 def _load_external_manifest(resolved_path: Path) -> dict:
@@ -952,8 +849,8 @@ _ROLE_FIELDS = {
     "rules":     ["rules"],
 }
 # Every key of an operator or container that the builder reads, plus the ones a design
-# may carry as remarks or that td_convert writes. Anything else is named in a warning:
-# a misspelled key used to vanish without a word.
+# may carry as remarks or that td_convert writes. Anything else is named in a warning,
+# so a misspelled key is never dropped without a word.
 _NODE_KEYS = frozenset((
     "name", "type", "family", "path", "parent", "position", "tile", "viewport", "flags",
     "parameters", "params", "expressions", "uniforms", "inputs",
@@ -1031,6 +928,9 @@ class ToeBuilderBridge:
         # Ticket 17: every tile this build wrote, {scope: {name: (x, y, w, h, docked_to)}},
         # read back from the .n text in _write_file; overlaps become an advisory warning.
         self._placed = {}
+        # Where each node with no position goes ({scope: {name: [x, y]}}) and the path the
+        # top level is written in; set by _plan_layout.
+        self._auto, self._auto_root = {}, None
         # "comp1: operand 'multiply' written as 'mult'" -- parameters stored under another
         # name or value than the design gave; a dict as an ordered set. See adjusted().
         self._adjusted = {}
@@ -1124,11 +1024,12 @@ class ToeBuilderBridge:
                 f"component of a vector its own parameter or write a list.")
         return value, None, mode != "constant"
 
-    def _warn_unread_keys(self, nodes):
+    def _warn_unread_keys(self, nodes, known=None):
         """Name every key of an operator or container the builder does not read."""
-        known = set(_NODE_KEYS)
-        for specs in _load_docked_dats().values():
-            known.update(s["content"] for s in specs if isinstance(s.get("content"), str))
+        if known is None:
+            known = set(_NODE_KEYS)
+            for specs in _load_docked_dats().values():
+                known.update(s["content"] for s in specs if isinstance(s.get("content"), str))
         for node in nodes or []:
             if not isinstance(node, dict):
                 continue
@@ -1146,7 +1047,7 @@ class ToeBuilderBridge:
                 self._warn(f"'{node.get('name')}': the builder does not read "
                            f"{', '.join(shown)}, so it had no effect.")
             ops, _, nested = _WIRES.scope_parts(node)
-            self._warn_unread_keys(list(ops) + list(nested))
+            self._warn_unread_keys(list(ops) + list(nested), known)
 
     def _plan_layout(self, network: dict, root: str):
         """Where every node with no position goes (core/node_layout.py, ticket 19): the
@@ -1157,12 +1058,12 @@ class ToeBuilderBridge:
     def _auto_default(self, node: dict, parent_path: str, name, fallback) -> list:
         """The planned place of a node with no position, or ``fallback`` when the plan did
         not see it (a direct call that skipped ``_plan_layout``)."""
-        root = getattr(self, "_auto_root", None)
+        root = self._auto_root
         if root is None:
             return list(fallback)
         scope = parent_path[len(root) + 1:] if parent_path.startswith(root + "/") else (
             "" if parent_path == root else None)
-        got = (getattr(self, "_auto", None) or {}).get(scope, {}).get(str(name))
+        got = self._auto.get(scope, {}).get(str(name))
         return list(got) if got is not None else list(fallback)
 
     def _position(self, op: dict, default) -> list:
@@ -1224,8 +1125,6 @@ class ToeBuilderBridge:
         # BUG-3: prime component interfaces before ANY op writes (design order is
         # arbitrary; a consumer may be written before its palette/external_tox comp).
         self._prepass_component_io(network)
-
-        # Build expression map
 
         # =================================================================
         # BUG-012 FIX: Extract table_data map for Table DAT operators
@@ -1333,7 +1232,7 @@ class ToeBuilderBridge:
         designer expert writes, {"operator": "viz/level1", "param": "opacity",
         "expression": "..."}, or {"parameter": "viz/level1/opacity", "expression": "..."}.
         _parameters merges them like the operator's own `expressions`. An entry that
-        names no operator of the design is a warning: it used to vanish."""
+        names no operator of the design is a warning."""
         self._design_exprs, at, lists = {}, {}, [("", network.get("expressions"))]
         by_parent = {}         # name -> its operators in the flat `"parent": "geo1"` form
         roots = ("project1", (self._artifact or "").rpartition(".")[0])
@@ -1904,7 +1803,7 @@ end
         # `inputs`; a direct call that skipped the pre-pass has none.
         infos = list(self.wire_info.get(input_key, [])) if input_key else []
         if len(infos) != len(inputs):
-            infos = [{"input": None, "label": f"'{s}' -> '{name}'"} for s in inputs]
+            infos = [{"input": None, "label": _WIRES.label(s, name)} for s in inputs]
 
         # A wire into a component the design defines comes from OUTSIDE the component,
         # so it is not its In op's own input: TD stores it as a compinputs row in
@@ -1926,7 +1825,7 @@ end
             inputs, infos = [], []
 
         # Which input each wire goes to: the number it gives, else the next free one in
-        # the order given (a design without numbers: 0, 1, 2 ... as always). TD keeps
+        # the order given (a design without numbers: 0, 1, 2 ...). TD keeps
         # gaps: a .n may hold only "1\t<source>".
         placed, problem = _WIRES.place(input_key or name,
                                        [dict(inf, i=i) for i, inf in enumerate(infos)])
@@ -2199,7 +2098,6 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # into its compute DAT (BUG 3).
         has_pixel = any(s.get("role") == "pixel" for s in specs)
         family = td_type.split(":")[0] if ":" in td_type else "DAT"
-        pos = position or [0, 0]
         for i, spec in enumerate(specs):
             child = host_name + spec["suffix"]
             child_rel = f"{container_path}/{child}"
@@ -2211,11 +2109,12 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             # TD's last-wins leaves the host pointing at our stub. (The shader-field path
             # doesn't set the link param, so it still auto-docks normally.)
             hp = spec.get("host_param")
-            if hp and self._parameters(op).get(hp):
-                self.log(f"    [docking] {host_name}: design sets {hp}={self._parameters(op)[hp]}; "
+            set_to = self._parameters(op).get(hp) if hp else None
+            if set_to:
+                self.log(f"    [docking] {host_name}: design sets {hp}={set_to}; "
                          f"skipping auto-dock of {spec['suffix']}")
                 continue
-            ix, iy = _LAYOUT.docked_position(pos, i)
+            ix, iy = _LAYOUT.docked_position(position, i)
             flags = spec.get("flags", "viewer 1")
             dat = spec["dat"]
             if dat == "info":
@@ -2339,8 +2238,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         if (self.project_dir / f"{info_rel}.n").exists():
             return
         self._auto_info_hosts.add(key)
-        pos = host_position or [0, 0]
-        ix, iy = _LAYOUT.docked_position(pos, _LAYOUT.INFO_FALLBACK_SLOT)
+        ix, iy = _LAYOUT.docked_position(host_position, _LAYOUT.INFO_FALLBACK_SLOT)
         n_content = (
             "DAT:info\n"
             f"tile {ix} {iy} {TILE_W} {TILE_H}\n"
@@ -2398,7 +2296,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                          else _parm_line("pixeldat", 0, value))
 
         # Other parameters, written the way every operator's are: expressions, vectors and
-        # names included. (They went out raw here, so {"expr": ...} became its own text.)
+        # names included.
         wired = set(docked_wiring or {}) | {"pixeldat", "shader_dat"}
         lines += self._param_lines({k: v for k, v in params.items() if k not in wired}, td_type,
                                    op.get("type", "glsl"), full_path, container_path,
@@ -2510,28 +2408,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
     # COMPONENTS THE DESIGN DEFINES ITSELF (containers with children)
     # =========================================================================
 
-    _COMP_TYPES = _WIRES.COMP_TYPES
-
     def _is_comp_with_children(self, op) -> bool:
         """BUG-002: a COMP operator listing its own children is written as a container
         (_write_container), unless it is an external_tox placeholder. The rule td_validate
         shares (core/wires.py)."""
         return _WIRES.is_comp_with_children(op)
-
-    @staticmethod
-    def _container_parts(container: dict):
-        """(operators, connections, nested containers) exactly as _write_container reads them."""
-        network = container.get("network", {}) or {}
-        ops = (container.get("operators", []) or network.get("operators", [])
-               or container.get("children", []))
-        conns = container.get("connections", []) or network.get("connections", [])
-        nested = container.get("containers", []) or network.get("containers", [])
-        return ops or [], conns or [], nested or []
-
-    @staticmethod
-    def _natural_key(name: str):
-        """TD positions component connectors alphanumerically by In/Out op name."""
-        return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", str(name))]
 
     def _prepass_design_comps(self, network: dict):
         """Prime the interface of every component the design defines itself, BEFORE any
@@ -2622,7 +2503,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             if c.get("palette"):
                 continue
             name = c.get("name", "container")
-            c_ops, c_conns, c_nested = self._container_parts(c)
+            c_ops, c_conns, c_nested = _WIRES.scope_parts(c)
             ins, outs = [], []
             for idx, o in enumerate(c_ops):
                 if (not isinstance(o, dict) or self._is_comp_with_children(o)
@@ -2690,7 +2571,6 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                     suffixes.add(spec["suffix"])
         return any(name == host + sfx for host in names for sfx in suffixes)
 
-    _IN_SUFFIX = re.compile(r"in(?:put)?\d*")
     _OUT_SUFFIX = re.compile(r"out(?:put)?\d*")
 
     def _sort_scope_wires(self, scope_name, conns, children: dict, names: dict,
@@ -2718,8 +2598,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             self._declared_wires.add((key, key_src))
             bucket = self.connections.setdefault(key, [])
             info = self.wire_info.setdefault(key, [])
-            # Top-level duplicates were always kept (and written twice); container-local
-            # ones de-duplicated — both as before (a duplicate is the same source AND input).
+            # Top-level duplicates are kept (and written twice); container-local ones are
+            # de-duplicated (a duplicate is the same source AND input).
             if scope_name is None or not any(
                     s == key_src and inf["input"] == number for s, inf in zip(bucket, info)):
                 bucket.append(key_src)
@@ -2812,7 +2692,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 f"\"{d[0]}/{ins[0] if ins else '<In op>'}\".")
         comp["inbound"].append({
             "in_op": rest[0] if rest else None, "src": s, "scope": scope, "node": node,
-            "pair": pair, "label": f"'{src}' -> '{dst}'",
+            "pair": pair, "label": _WIRES.label(src, dst),
         })
         return pair + (None,)
 
@@ -3671,17 +3551,13 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             return
         tile = _LAYOUT.tile_from_node_file(content)
         if tile is not None:
-            placed = getattr(self, "_placed", None)
-            if placed is None:
-                placed = self._placed = {}
-            placed.setdefault("/".join(parts[1:-1]), {})[parts[-1]] = tile
+            self._placed.setdefault("/".join(parts[1:-1]), {})[parts[-1]] = tile
 
     def _advise_overlaps(self):
         """Ticket 17: name the nodes this build put on top of each other, docked DATs
         included. A warning in the build answer only; it never stops the build."""
-        for w in _LAYOUT.overlap_advisories(getattr(self, "_placed", None) or {}):
-            self.build_warnings.append(w)
-            self.log(f"    WARNING: {w}")
+        for w in _LAYOUT.overlap_advisories(self._placed):
+            self._warn(w)
 
     def _write_binary_table(self, rel_path: str, rows: list):
         """Write a binary .table file for Table DAT in TD's native format.

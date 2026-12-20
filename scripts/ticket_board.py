@@ -268,7 +268,6 @@ def _first_question(body: str) -> str:
 
 
 def extract_question(text: str) -> str:
-    inline = re.findall(r"\*\*Question for the owner:?\*\*:?\s*(.+)", text, re.IGNORECASE)
     secs = _section(text, r"(the\s+)?question(s)?(\s+for\s+the\s+owner)?\b")
     cand = ""
     # the LAST question in the file is the one still open
@@ -288,8 +287,6 @@ def extract_question(text: str) -> str:
         if answers and max(answers) > last_q[0]:
             return ""          # the last question was answered: the status line says what is left
         cand = last_q[1]
-    elif inline:
-        cand = inline[-1]
     elif secs:
         cand = _first_question(secs[-1])
     cand = " ".join(cand.split())
@@ -563,7 +560,6 @@ def read_git_source(cfg: dict, export_root: Path | None, redact: Redactor) -> tu
         src.map_link = file_url(dest / Path(cfg["map"]).name)
     src.link = file_url(dest) if dest else ""
     src.newest, src.newest_file = commit_time, f"{ref} ({sha[:8]})"
-    src.fmt_extra = sha  # type: ignore[attr-defined]
     pushed, why = _branch_pushed(repo, ref)
     if pushed:
         src.safety, src.safety_why = "safe", f"committed on `{ref}` ({sha[:8]}), pushed"
@@ -736,7 +732,7 @@ def verify(tickets: list[Ticket], prs: dict[int, dict] | None) -> None:
                 b["cleared"] = bool(other) and other.verified == "done"
                 b["label"] = b["ref"]
             else:
-                info = (prs or {}).get(b["ref"]) if prs is not None else None
+                info = prs.get(b["ref"]) if prs is not None else None
                 b["exists"] = prs is None or info is not None
                 b["cleared"] = pr_done(info) if prs is not None else None
                 b["label"] = f"PR {b['ref']}"
@@ -747,12 +743,13 @@ def verify(tickets: list[Ticket], prs: dict[int, dict] | None) -> None:
                 t.flags.append(f"not done, but all {t.crit_total} criteria ticked")
 
 
-def open_blockers(t: Ticket) -> list[dict]:
-    return [b for b in t.blockers if b.get("cleared") is not True]
+def _open(blockers: list) -> list[dict]:
+    """The blockers not yet cleared (``cleared`` False, or None when unknown)."""
+    return [b for b in blockers if b.get("cleared") is not True]
 
 
 def can_start(t: Ticket) -> bool:
-    return t.verified in OPENISH and not open_blockers(t) and not t.blocker_text
+    return t.verified in OPENISH and not _open(t.blockers) and not t.blocker_text
 
 
 # ----------------------------------------------------------------------------
@@ -1067,7 +1064,7 @@ def render_html(model: dict, now: _dt.datetime) -> str:
              or (t["verified"] in OPENISH and re.search(r"owner action", t["blocked_raw"], re.I))]
     li = []
     for t in sorted(owner, key=lambda t: (t["map_key"], t["num"])):
-        waiting = t["blocker_text"] or [b for b in t["blockers"] if b.get("cleared") is not True]
+        waiting = t["blocker_text"] or _open(t["blockers"])
         q = t["question"] or (("Waits for: " + t["blocked_raw"]) if waiting else t["status_raw"])
         li.append(f"<tr><td class='muted'>{_e(srcs[t['map_key']]['name'])}</td><td class='id'>{_e(t['num'])}</td>"
                   f"<td><a href='{_e(t['file_url'])}'>{_md(t['title'])}</a></td><td>{_md(q)}</td></tr>")
@@ -1076,7 +1073,7 @@ def render_html(model: dict, now: _dt.datetime) -> str:
                  + ("".join(li) or "<tr><td colspan=4 class='muted'>None.</td></tr>") + "</tbody></table>")
 
     # can start now
-    starts = [t for t in ts if t["verified"] in OPENISH and not [b for b in t["blockers"] if b.get("cleared") is not True]
+    starts = [t for t in ts if t["verified"] in OPENISH and not _open(t["blockers"])
               and not t["blocker_text"]]
     li = []
     for t in sorted(starts, key=lambda t: (t["map_key"], t["num"])):
@@ -1219,7 +1216,7 @@ def main(argv: list[str] | None = None) -> int:
         fp = str((payload.get("tool_input") or {}).get("file_path") or "")
         if not is_ticket_path(cfg, fp):
             return 0
-        args.quiet = True       # GitHub is still asked; without a network the page says so
+        # GitHub is still asked; without a network the page says so.
         try:
             model = build(cfg, offline=args.offline, export=True)
             model["pr_url"] = cfg["pr_url"]

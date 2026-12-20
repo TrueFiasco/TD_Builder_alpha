@@ -17,14 +17,12 @@ client.
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import os
-import sys
 import types
-from unittest import mock
 
 import httpx
 import pytest
+from live_fakes import load_webserver_module
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _MODULES_DIR = os.path.join(_REPO_ROOT, "MCP", "td-webserver", "modules")
@@ -32,19 +30,8 @@ _CAPTURE_PY = os.path.join(_MODULES_DIR, "mcp", "services", "capture_service.py"
 _LIVE_PY = os.path.join(_REPO_ROOT, "MCP", "live_client", "td_live_client.py")
 
 
-def _load(name, path):
-    if _MODULES_DIR not in sys.path:
-        sys.path.append(_MODULES_DIR)
-    sys.modules.setdefault("td", mock.MagicMock(name="td"))
-    sys.modules.setdefault("tdu", mock.MagicMock(name="tdu"))
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-cap = _load("td_capture_service_cook_age", _CAPTURE_PY)
-live = _load("td_live_client_cook_age", _LIVE_PY)
+cap = load_webserver_module(_CAPTURE_PY, "td_capture_service_cook_age")
+live = load_webserver_module(_LIVE_PY, "td_live_client_cook_age")
 
 OLD_KEYS = {"operator_path", "width", "height", "aspect", "pixel_format", "gpu_memory", "cook_time"}
 
@@ -82,6 +69,7 @@ def test_old_fields_are_unchanged(info):
     d = info(_Top(1000, 0.25))
     assert OLD_KEYS <= set(d)
     assert d["cook_time"] == 0.25 and d["width"] == 256
+    assert "point_attributes" not in d  # a TOP gets no POP values
 
 
 def test_cooking_every_frame_is_current(info):

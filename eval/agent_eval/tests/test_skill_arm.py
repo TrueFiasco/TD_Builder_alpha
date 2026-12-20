@@ -219,8 +219,7 @@ def test_no_experts_removes_only_the_expert_tool(skills):
     a_on, a_off = _flag(on, "--allowedTools").split(","), _flag(off, "--allowedTools").split(",")
     assert EXPERT in a_on and EXPERT not in a_off
     assert [t for t in a_on if t != EXPERT] == a_off
-    assert _flag(off, "--disallowedTools").split(",")[-1] == EXPERT \
-        or EXPERT in _flag(off, "--disallowedTools").split(",")
+    assert EXPERT in _flag(off, "--disallowedTools").split(",")
     assert _flag(off, "--tools") == _flag(on, "--tools")
 
 

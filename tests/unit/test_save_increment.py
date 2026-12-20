@@ -408,9 +408,8 @@ def test_client_schema_offers_both_modes():
 # ``ui.preferences['general.inc']`` at 1 or 2, ``project.save(path)`` writes the asked
 # number plus one; at 0 it writes exactly the path. Separately, every save to a
 # numbered name also writes ``<base>.toe`` (creating it if absent), whatever the
-# preference. The save now switches the preference off for the call and puts it back
-# (also when the save fails), and puts ``<base>.toe`` back as it was (owner-side
-# decision: the user's own file is not overwritten behind their back).
+# preference. The save switches the preference off for the call and puts it back
+# (also when the save fails); a rewritten ``<base>.toe`` is reported, not undone.
 
 class _Prefs(dict):
     """A fake ``ui.preferences``: records every write; can refuse reads or writes."""

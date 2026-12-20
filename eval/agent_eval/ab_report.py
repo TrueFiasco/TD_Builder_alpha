@@ -38,15 +38,27 @@ def _median(xs):
     return round(statistics.median(xs), 4) if xs else None
 
 
+def guidance_counts(gs: list) -> dict:
+    """Over recorded guidance uptakes: trials that loaded a skill (and of those, before
+    their first build), trials that fetched an expert, and expert calls."""
+    loaded = [g for g in gs if g["skills_loaded"]]
+    return {
+        "skill_loaded": len(loaded),
+        "skill_loaded_before_build": sum(
+            1 for g in loaded if g["first_build_turn"] is None
+            or (g["first_skill_load_turn"] or 0) <= g["first_build_turn"]),
+        "expert_trials": sum(1 for g in gs if g["experts_fetched"]),
+        "expert_calls": sum(len(g["expert_fetches"]) for g in gs),
+    }
+
+
 def summarize(trials: list) -> dict:
     """Totals over trial dicts as report.json stores them."""
     ran = [t for t in trials if t.get("verdict") != "SKIP"]
     scored = [t for t in ran if t.get("verdict") in ("PASS", "FAIL")]
     guid = [(t.get("advisory") or {}).get("guidance") for t in ran]
     has = [g for g in guid if g is not None]
-    loaded = [g for g in has if g["skills_loaded"]]
-    early = [g for g in loaded if g["first_build_turn"] is None
-             or (g["first_skill_load_turn"] or 0) <= g["first_build_turn"]]
+    counts = guidance_counts(has)
     adv = [t.get("advisory") or {} for t in ran]
     return {
         "trials": len(ran),
@@ -60,11 +72,11 @@ def summarize(trials: list) -> dict:
         "turns_median": _median([a.get("turns") for a in adv]),
         "kb_first_ratio_median": _median([a.get("kb_first_ratio") for a in adv]),
         "recorded": len(has),
-        "skill_loaded": len(loaded) if has else None,
-        "skill_loaded_before_build": len(early) if has else None,
+        "skill_loaded": counts["skill_loaded"] if has else None,
+        "skill_loaded_before_build": counts["skill_loaded_before_build"] if has else None,
         "skill_files_read": sum(len(g["skill_file_reads"]) for g in has) if has else None,
-        "expert_trials": sum(1 for g in has if g["experts_fetched"]) if has else None,
-        "expert_calls": sum(len(g["expert_fetches"]) for g in has) if has else None,
+        "expert_trials": counts["expert_trials"] if has else None,
+        "expert_calls": counts["expert_calls"] if has else None,
     }
 
 

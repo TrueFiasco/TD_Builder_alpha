@@ -2,16 +2,15 @@
 """Install TD Builder's skills into a skills folder, keep them up to date, and
 report drift (ticket 23).
 
-Until now the skill was copied by hand from ``Agents/td-builder-howto/SKILL.md``
-into the user's skills folder, and the copy drifted. This script does that copy,
-records what it did, and can tell afterwards whether the copy still matches.
+This script copies each skill into the user's skills folder, records what it
+did, and can tell afterwards whether the copy still matches.
 
 What it installs: every folder ``Agents/<folder>/`` that holds a ``SKILL.md``.
 The installed folder is named after the skill's ``name:`` in its frontmatter
 (``scripts/skill_lint.py`` makes that the source folder's name as well). A later
 split into several skills therefore needs no change here.
 
-What it changes in the copy (the two changes a hand sync used to make):
+What it changes in the copy:
 
   1. A marker comment right after the frontmatter of ``SKILL.md``, naming the
      source file, the commit and the date of the install.
@@ -483,7 +482,6 @@ class Context:
     repo: Path
     target: Path
     skills: list[RepoSkill]
-    problems: list[str]
     out: list[str] = field(default_factory=list)
     now: _dt.datetime = field(default_factory=lambda: _dt.datetime.now().astimezone())
 
@@ -837,7 +835,7 @@ def main(argv: list[str] | None = None, now: _dt.datetime | None = None) -> int:
         print(f"Refused: {target} is not a folder.", file=sys.stderr)
         return 2
     skills, problems = discover_skills(repo)
-    ctx = Context(repo, target, skills, problems)
+    ctx = Context(repo, target, skills)
     if now is not None:
         ctx.now = now
     head = source_commit(repo, ".")

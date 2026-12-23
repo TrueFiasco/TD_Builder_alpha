@@ -266,6 +266,12 @@ def test_a_placed_type_that_does_not_exist_is_named_as_the_design_wrote_it(serve
 REFUSED_BEFORE = {
     "a type with no family at the top level": (
         {"operators": [{"name": "g", "type": "noise"}]}, "operators[0] ('g') has no operator family"),
+    # the design ticket 65 was reported with: the builder class builds it without an
+    # overlap (test_layout_reads_as_builder.py); a tool call never gets that far
+    "ticket 65's design, two GLSL TOPs with no family at the top level": (
+        {"operators": [{"name": "g1", "type": "glsl_top"}, {"name": "g2", "type": "glsltop"}],
+         "connections": [{"from": "g1", "to": "g2"}]},
+        "operators[0] ('g1') has no operator family"),
     "a made-up type at the top level": (
         {"operators": [{"name": "g", "type": "TOP:sparkle"}]},
         "Operator type 'TOP:sparkle' does not exist"),

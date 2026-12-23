@@ -21,7 +21,7 @@ bootstrap.setup()
 
 from validation.component_source_validator import ComponentSourceValidator  # noqa: E402
 from core.operator_registry import OperatorRegistry  # noqa: E402
-from core.format_converter import FormatConverter, extract_component_io  # noqa: E402
+from core.format_converter import DesignError, FormatConverter, extract_component_io  # noqa: E402
 from core.models import OperatorFamily  # noqa: E402
 from validation.pipeline import ValidationPipeline  # noqa: E402
 
@@ -249,28 +249,35 @@ def test_shipped_single_out_bare_source_is_valid_with_warning():
     assert warns and not warns[0].suggestion and "src/out1" not in warns[0].message, _codes(cw)
 
 
+def _refused(design):
+    """The sentences td_validate's reader refuses a design with, before the stages run.
+    Ticket 88: a wire out of a component the DESIGN defines is judged by the wire rules
+    the build uses (core/wires.py), in the build's sentence and at any depth. This stage
+    still judges a palette component, whose Out ops come from the registry."""
+    with pytest.raises(DesignError) as refused:
+        _pipeline_report(design)
+    return refused.value.problems
+
+
 def test_shipped_multi_out_bare_source_is_error():
-    _, rep = _pipeline_report({
+    assert _refused({
         "operators": [_comp("src", ["outA", "outB"]), {"name": "dst", "type": "base", "family": "COMP"}],
-        "connections": [{"from": "src", "to": "dst"}]})
-    cw = _cw_stage(rep)
-    assert cw.status == "FAIL"
-    errs = [e for e in cw.errors if e.code == "COMPONENT_AS_SOURCE"]
-    assert errs and "outA" in errs[0].message and "outB" in errs[0].message, _codes(cw)
-    assert rep.valid is False
+        "connections": [{"from": "src", "to": "dst"}]}) == [
+        "Cannot wire 'dst' from component 'src': a component is never itself a data source; "
+        "name its Out op. 'src' has 2 Out ops: ['outA', 'outB']. Use an explicit source, "
+        "e.g. \"from\": \"src/outA\"."]
 
 
 def test_shipped_zero_out_bare_source_is_error():
     # a COMP that has inner ops but NO out op -> genuinely zero outputs -> ERROR.
     src = {"name": "src", "type": "base", "family": "COMP",
            "operators": [{"name": "mid", "type": "noise", "family": "CHOP"}]}
-    _, rep = _pipeline_report({
+    assert _refused({
         "operators": [src, {"name": "dst", "type": "base", "family": "COMP"}],
-        "connections": [{"from": "src", "to": "dst"}]})
-    cw = _cw_stage(rep)
-    assert cw.status == "FAIL"
-    assert any(e.code == "COMPONENT_AS_SOURCE" for e in cw.errors), _codes(cw)
-    assert rep.valid is False
+        "connections": [{"from": "src", "to": "dst"}]}) == [
+        "Cannot wire 'dst' from component 'src': a component is never itself a data source, "
+        "and 'src' contains no Out operators. Add an Out op inside 'src' and wire from it, "
+        "e.g. \"from\": \"src/out1\"."]
 
 
 def test_shipped_explicit_inner_ref_is_component_wiring_clean():
@@ -302,9 +309,9 @@ def test_shipped_root_qualified_source_matches_bare_form():
     # out?), single-out -> WARNING (valid). The full path names the component, not the output.
     multi = {"operators": [_comp("src", ["out1", "out2"]), {"name": "d", "type": "base", "family": "COMP"}],
              "connections": [{"from": "/project1/src", "to": "d"}]}
-    _, rep = _pipeline_report(multi)
-    cw = _cw_stage(rep)
-    assert cw.status == "FAIL" and any(e.code == "COMPONENT_AS_SOURCE" for e in cw.errors), _codes(cw)
+    bare = {**multi, "connections": [{"from": "src", "to": "d"}]}
+    assert _refused(multi) == _refused(bare)
+    assert "'src' has 2 Out ops: ['out1', 'out2']" in _refused(multi)[0]
 
     single = {"operators": [_comp("src", ["out1"]), {"name": "d", "type": "base", "family": "COMP"}],
               "connections": [{"from": "/project1/src", "to": "d"}]}
@@ -324,18 +331,20 @@ def test_shipped_root_qualified_explicit_ref_is_clean():
     assert not any(f.code == "COMPONENT_AS_SOURCE" for f in cw.errors + cw.warnings), _codes(cw)
 
 
-def test_shipped_nested_component_source_defers():
-    # a source referencing a component NESTED inside another comp ('/project1/geo1/mixer'):
-    # from_builder only stashes top-level components, so the validator can't see mixer's
-    # interface -> it DEFERS (no finding), never false-positives. The design still builds.
+def test_shipped_nested_component_source_is_refused_as_the_build_refuses_it():
+    # a source referencing a component NESTED inside another comp ('/project1/geo1/mixer').
+    # This stage sees top-level components only, so it gave no finding and td_validate
+    # called the design valid; the build refused it. Ticket 88: the shared wire rules say
+    # the build's sentence (a wire leaves 'geo1' only through one of its Out ops).
     nested = {"operators": [
         {"name": "geo1", "type": "base", "family": "COMP",
          "operators": [_comp("mixer", ["out1", "out2"])]},
         {"name": "d", "type": "base", "family": "COMP"}],
         "connections": [{"from": "/project1/geo1/mixer", "to": "d"}]}
-    _, rep = _pipeline_report(nested)
-    cw = _cw_stage(rep)
-    assert not any(f.code == "COMPONENT_AS_SOURCE" for f in cw.errors + cw.warnings), _codes(cw)
+    assert _refused(nested) == [
+        "Connection '/project1/geo1/mixer' -> 'd' takes its source from inside component "
+        "'geo1', but a wire leaves a component only through one of its Out ops. 'geo1' Out "
+        "ops: []. Use \"from\": \"geo1/<Out op>\", adding an Out op inside 'geo1' if needed."]
 
 
 def test_shipped_explicit_ref_colliding_with_component_name_not_blocked():
@@ -361,10 +370,12 @@ def test_shipped_nested_ref_with_toplevel_same_name_not_misjudged():
                   _comp("mixer", ["single"]),
                   {"name": "d", "type": "base", "family": "COMP"}],
               "connections": [{"from": "foo/mixer", "to": "d"}]}
-    _, rep = _pipeline_report(design)
-    cw = _cw_stage(rep)
-    # 'foo/mixer' is not an exact-identity match for any top-level component -> deferred.
-    assert not any(f.code == "COMPONENT_AS_SOURCE" for f in cw.errors + cw.warnings), _codes(cw)
+    # 'foo/mixer' is not the top-level 'mixer' (one Out op, which would pass): it is inside
+    # 'foo', and the refusal names 'foo' (ticket 88; the build's sentence).
+    assert _refused(design) == [
+        "Connection 'foo/mixer' -> 'd' takes its source from inside component 'foo', but a "
+        "wire leaves a component only through one of its Out ops. 'foo' Out ops: []. Use "
+        "\"from\": \"foo/<Out op>\", adding an Out op inside 'foo' if needed."]
 
 
 def test_shipped_single_out_warning_does_not_recommend_rejected_form():

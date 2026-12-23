@@ -1714,6 +1714,72 @@
   Written up in `docs/KNOWN_ISSUES.md`, not changed: the check reads operators and
   text, not parameters; and a DAT named like a helper, listed before an operator that
   carries no text of its own, is still not linked.
+- **`td_validate` and the build give one answer for a component's wires, a conversion
+  operator's first wire, the operator count and `table_data`** (ticket 88). Five places
+  where the two tools still answered differently:
+  - *The wires of a component the design defines.* A wire joins operators that share a
+    parent, so it enters a component through an In op and leaves it through an Out op.
+    The build refused a wire that did anything else. `td_validate` shared two of those
+    rules (ticket 74) and called the rest valid: a wire with no In op named into a
+    component where it is not clear which one it takes (several In ops, or one that
+    another wire takes), a wire with no Out op named out of a component with several Out
+    ops or with none (refused at the top level by a stage in other words, valid below
+    it), a wire that names an operator inside a component that is not one of its In ops,
+    a wire whose source is inside a component and is not one of its Out ops, and a
+    component wired into itself. The rules are in `core/wires.py` now and both tools call
+    them: `td_validate` refuses such a design in the build's sentence, at any depth.
+    The build said three of them while it wrote the component, with part of the folder
+    on disk; it says all of them before a file is written. Three things change in the
+    sentences with the move. A wire with a fault at its source is still judged at its
+    target, so two faults on one wire come in one answer. A component below the top
+    level is named by its path (`'outer/b'`), and the example is written as the wire's
+    own list writes it (`"from": "b/out1"` in the list inside `outer`,
+    `"from": "outer/b/out1"` in the list above). One wire written twice in a design
+    gives one sentence.
+  - *The first wire into a conversion operator* (`sopto`, `topto` and `datto` CHOP,
+    `chopto` TOP, SOP and DAT, `sopto` DAT). The build takes it on purpose and writes it
+    as the operator's source parameter. `td_validate` refused it ("Cannot connect SOP to
+    CHOP"), against the guidance, which says a wire or the parameter is enough. It is
+    valid now when the source is of the family the operator converts from.
+  - *`"from": "noise1/out1"` where `noise1` is an ordinary top-level operator.* The build
+    reads the source as `noise1`; `td_validate` said "Connection source
+    '/project1/noise1/out1' does not exist". It reads it as the build does.
+  - *The `operators` count of a build's answer* read two levels, and only the `operators`
+    spelling of a container's children: a design of 9 operators four levels deep answered
+    `"operators": 2`. It counts every operator the design lists, at any depth and in any
+    spelling. A `containers` entry is not counted itself, as before.
+  - *`table_data` in `td_validate`.* The build tool takes table rows as an argument beside
+    the design. `td_validate` had no such argument, so rows for a name no DAT has, or two
+    different sets of rows for one table, passed validation and failed the build.
+    `td_validate` takes the argument and reads it as the build does, in the build's
+    sentences.
+
+  Still two answers (known issue, shortened): a wire of another family into a conversion
+  operator, and a wire between two families into any other operator, such as a Render TOP
+  wired from the Geometry COMP it renders. `td_validate` refuses both and the build
+  writes them; the Render TOP case stays so until the built file has been tried in
+  TouchDesigner. `docs/KNOWN_ISSUES.md` loses the row "Four component wire rules only the
+  build applies".
+  Not in this change, and older than it: a design wrapped as `{"network_design": {...}}`
+  is read whole by the build, while `td_validate` judges only its operator types, so a
+  wire rule, rows given twice or two operators of one name are valid there and refused
+  by the build. Found by this change's corpus comparison (three of the review's
+  designs); `docs/KNOWN_ISSUES.md` has a row for it now.
+
+  Measured on 3,872 designs (the test suite's, the two reviews', 255 hand-written), each
+  through `td_validate` and both builders before and after: 388 moved. Before, 70
+  designs passed `td_validate` and were refused by the builder for one of the six
+  component wire rules; after, none, and no design is refused by `td_validate` for such
+  a rule and built. `td_validate` now refuses those 70; 297 designs it refused already,
+  and it says the wire rules it had left to the builder as well. 17 designs it had
+  refused are valid, and all 17 were built before and are built now: 14 for the first
+  wire into a conversion operator, 3 for `"from": "noise1/out1"` on a plain operator.
+  Two hold the same sentences in another order. In 138 designs the
+  builder's refusal changed, in its words or in what it left on disk: it names the
+  component by its path, and in 52 of them it refuses before a file is written, where it
+  had stopped part-way. No built file changed, and no design moved between built and
+  refused. The operator count in the answer moved for 1,259 of the 4,416 builds that
+  wrote a file (634 as a `.toe`, 625 as a `.tox`).
 - **`td_validate` reads a node's type and level the way the build does** (ticket 65).
   The layout planner decides where a node with no position goes and how much room the
   helper DATs docked under it need, and `td_validate` reads the same plan to name

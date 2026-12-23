@@ -127,10 +127,10 @@ def _staged(tmp_path, change=lambda ops: None) -> dict:
     source = tmp_path / "source.json"
     source.write_text(json.dumps(raw), encoding="utf-8")
     _apply(raw["operators"])
-    record = K.measured_record(raw["operators"], _data(), MEASURED)
+    record = K.menu_record(raw["operators"], _data(), MEASURED)
     change(raw["operators"])
     idn = types.SimpleNamespace(raw=raw, operators=raw["operators"], source_path=source,
-                                measured_record=record)
+                                menu_record=record)
     build_kb.stage_registry(idn, tmp_path, TRACKED, wiki_pages.refresh([], C.WIKI_DOCS))
     return json.loads((tmp_path / "operators.json").read_text(encoding="utf-8"))
 

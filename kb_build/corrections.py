@@ -19,7 +19,7 @@ machine (network addresses, fonts, devices; kb_build/machine_menus.py) across
 the whole registry, whichever source listed them, and marks the parameter.
 Then it checks every menu list of an operator the measurement covers against
 the measurement (check_menus) and raises on any difference, so a build whose
-menu words did not all come from TouchDesigner fails. measured_record() writes that
+menu words did not all come from TouchDesigner fails. menu_record() writes that
 down for the registry's metadata.
 
 The value a new operator starts with, where it is not the declared default, is
@@ -630,15 +630,13 @@ def menus_digest(operators: list[dict]) -> str:
     return hashlib.sha256(json.dumps(lists, separators=(",", ":")).encode("ascii")).hexdigest()
 
 
-def measured_record(operators: list[dict], data: dict, measured: dict[str, set[str]]) -> dict:
-    """What the registry's metadata says about the measurements. The build the starting
-    values come from, and what check_menus proved about the menu lists: the
+def menu_record(operators: list[dict], data: dict, measured: dict[str, set[str]]) -> dict:
+    """What check_menus proved about the menu lists, for the registry's metadata: the
     TouchDesigner build they were compared with, the operators whose lists were compared
     with nothing, and the digest of all lists. Take it right after apply(). A file whose
-    lists no longer give the digest was changed since, and those two say nothing about it."""
+    lists no longer give the digest was changed since, and the other two say nothing about it."""
     covered = measured_menus(data, measured)
-    return {**({"starts_measured_on": str(data["td_build"])} if data.get(STARTS_AT) else {}),
-            "menus_measured_on": str(data["td_build"]),
+    return {"menus_measured_on": str(data["td_build"]),
             "menus_not_measured": sorted({
                 o["name"] for o in operators if o.get("name") not in covered
                 and any(p.get("menuNames") for p in o.get("parameters") or [])}),

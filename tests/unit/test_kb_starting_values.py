@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import json
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -21,9 +22,12 @@ for p in (str(REPO), str(REPO / "kb_build")):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+import build_kb  # noqa: E402
+import common as C  # noqa: E402
 import corrections as K  # noqa: E402
 import gen_starting_values as G  # noqa: E402
 import machine_menus as M  # noqa: E402
+import wiki_pages  # noqa: E402
 
 TRACKED = json.loads((REPO / "eval" / "ground_truth" / "td_census.json")
                      .read_text(encoding="utf-8"))["td_build"]
@@ -164,23 +168,34 @@ def _registry() -> list[dict]:
 
 def _apply(ops, starts):
     data = {"td_build": TRACKED, "operators": {}, "starts_at": {"Lamp TOP": starts}}
-    counts = K.apply(ops, data, {}, param_description=lambda t, c: None, summary=lambda p: None,
-                     page_of=lambda f, n: None, in_census=lambda f, n: True)[0]
-    return data, counts
+    return K.apply(ops, data, {}, param_description=lambda t, c: None, summary=lambda p: None,
+                   page_of=lambda f, n: None, in_census=lambda f, n: True)[0]
 
 
 def test_the_build_writes_the_field_beside_the_default():
     ops, before = _registry(), _registry()
     starts = {"tz": {"val": 5.0}, "r": {"expr": "ui.colors['x'][0]"}}
-    data, counts = _apply(ops, starts)
+    counts = _apply(ops, starts)
     tz, r, font = ops[0]["parameters"]
     assert tz == {**before[0]["parameters"][0], "starts_at": {"val": 5.0}}
     assert r == {**before[0]["parameters"][1], "starts_at": {"expr": "ui.colors['x'][0]"}}
     assert "starts_at" not in font and ops[1] == before[1]
     assert counts["starts_at"] == 2
-    assert K.measured_record(ops, data, {})["starts_measured_on"] == TRACKED
     once = copy.deepcopy(ops)
-    assert _apply(ops, starts)[1]["starts_at"] == 0 and ops == once
+    assert _apply(ops, starts)["starts_at"] == 0 and ops == once
+
+
+@pytest.mark.parametrize("starts", [{"tz": {"val": 5.0}}, {}])
+def test_the_metadata_names_the_build_only_where_the_field_is(tmp_path, starts):
+    ops = _registry()
+    _apply(ops, starts)
+    source = tmp_path / "source.json"
+    source.write_text(json.dumps({"operators": _registry()}), encoding="utf-8")
+    idn = types.SimpleNamespace(raw={"operators": ops}, operators=ops, source_path=source,
+                                menu_record={"menus_digest": K.menus_digest(ops)})
+    build_kb.stage_registry(idn, tmp_path, TRACKED, wiki_pages.refresh([], C.WIKI_DOCS))
+    kb = json.loads((tmp_path / "operators.json").read_text(encoding="utf-8"))
+    assert kb["metadata"].get("starts_measured_on") == (TRACKED if starts else None)
 
 
 @pytest.mark.parametrize("code, match", [

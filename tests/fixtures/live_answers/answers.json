@@ -5419,7 +5419,7 @@
   "content": [
    {
     "type": "text",
-    "text": "This webserver component keeps no script results (that needs MCP API 1.10.0 or newer; update the component in the project). Here is what it does report:\n\n{\n  \"last_mutation_seq\": 42,\n  \"last_mutation\": {\n    \"seq\": 42,\n    \"tool\": \"create_node\",\n    \"outcome\": \"ok\"\n  },\n  \"api_dirty_since_snapshot\": true,\n  \"explicit_snapshot\": null,\n  \"implicit_snapshot\": {\n    \"status\": \"ok\",\n    \"age_s\": 120\n  }\n}"
+    "text": "This webserver component keeps no script results (that needs MCP API 1.14.0 or newer; update the component in the project). Here is what it does report:\n\n{\n  \"last_mutation_seq\": 42,\n  \"last_mutation\": {\n    \"seq\": 42,\n    \"tool\": \"create_node\",\n    \"outcome\": \"ok\"\n  },\n  \"api_dirty_since_snapshot\": true,\n  \"explicit_snapshot\": null,\n  \"implicit_snapshot\": {\n    \"status\": \"ok\",\n    \"age_s\": 120\n  }\n}"
    }
   ]
  },

@@ -517,6 +517,11 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **`get_mutation_status` named the wrong version to an older component** (ticket 60).
+  Asked for a kept script result, a webserver component that keeps none answered "that
+  needs MCP API 1.10.0 or newer". Script results arrived with 1.14.0, so a project on
+  1.10.0 to 1.13.0 was told a version it already had. The sentence now says 1.14.0. The
+  new table test found it: a row's sentence may name only its row's version.
 - **A script's `project.save` is checked against the file TouchDesigner really writes**
   (ticket 64; webserver component MCP API 1.15.0). `execute_python_script` refuses a
   `project.save()` that could open TouchDesigner's overwrite dialog, which stops every

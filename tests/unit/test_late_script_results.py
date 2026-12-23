@@ -418,7 +418,7 @@ def test_an_older_component_says_it_keeps_no_results_then_answers_as_before(monk
     _fake(monkeypatch, _ok(_TODAY))
     out = _run(live.get_mutation_status({"script_id": "abc12345"}))[0].text
     first, rest = out.split("\n\n", 1)
-    assert "keeps no script results" in first and "1.10.0" in first
+    assert "keeps no script results" in first and "1.14.0" in first
     assert rest == json.dumps(_TODAY, indent=2)
 
 

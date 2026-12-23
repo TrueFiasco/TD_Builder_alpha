@@ -112,18 +112,13 @@ def test_a_row_no_reply_shows_cannot_be_asked():
                 contract.has(row.key, {})
 
 
-# The one sentence that names another version than its row's. Ticket 60 corrects it
-# in its last commit; this entry goes with it.
-_NAMES_ANOTHER_VERSION = {"kept_script_results": "1.10.0"}
-
 _SAYING = [row for row in ROWS if row.sentence]
 
 
 @pytest.mark.parametrize("row", _SAYING, ids=_ids(_SAYING))
 def test_a_sentence_that_names_a_version_names_its_row_s(row):
     named = set(_VERSION.findall(row.sentence))
-    expected = {_NAMES_ANOTHER_VERSION.get(row.key, row.since)}
-    assert named <= expected, (
+    assert named <= {row.since}, (
         f"{row.key} arrived in MCP API {row.since}; its sentence names {sorted(named)}")
 
 

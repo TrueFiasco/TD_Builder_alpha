@@ -512,7 +512,7 @@ _ROWS = (
         shows='script_id was given and the status has no "script"',
         present=_has_key("script"),
         sentence=("This webserver component keeps no script results (that needs MCP API "
-                  "1.10.0 or newer; update the component in the project). Here is what it "
+                  "1.14.0 or newer; update the component in the project). Here is what it "
                   "does report:"),
         readme="keeps no script results",
         has_example={"last_mutation_seq": 1, "script": None},

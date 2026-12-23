@@ -1797,16 +1797,27 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # sets a helper's link param (pixeldat -> a hand-authored Text DAT) gets none
         # for that role -- unless it also carries the text (pixel_shader beside
         # pixeldat, ticket 78): the text belongs in the DAT the link names, so the
-        # helper is docked under that name and holds it.
+        # helper is docked under that name and holds it. Where the design has a DAT of
+        # that name itself, that DAT takes the text (_given) and none is docked.
+        parts = getattr(self, "_parts", None)
+        beside = parts.beside(op) if parts is not None else None
         docked = dict(_LAYOUT.docked_children(op, host_name, td_type, _load_docked_dats(),
-                                              self._design_exprs.get(id(op))))
+                                              self._design_exprs.get(id(op)), beside))
         for i, spec in enumerate(specs):
             hp = spec.get("host_param")
             set_to = self._parameters(op).get(hp) if hp else None
             child = docked.get(i)
             if child is None:
-                self.log(f"    [docking] {host_name}: design sets {hp}={set_to}; "
-                         f"skipping auto-dock of {spec['suffix']}")
+                own = host_name + spec["suffix"]
+                if hp and not set_to and beside is not None and own in beside:
+                    # The design's own DAT of the helper's name holds this operator's
+                    # text: link the operator to it, whichever of the two is listed first.
+                    wiring[hp] = own
+                    self.log(f"    [docking] {host_name}: the design's '{own}' holds its "
+                             f"{spec.get('role') or 'helper'} text; linking {hp}")
+                else:
+                    self.log(f"    [docking] {host_name}: design sets {hp}={set_to}; "
+                             f"skipping auto-dock of {spec['suffix']}")
                 continue
             child_rel = f"{container_path}/{child}"
             if (self.project_dir / f"{child_rel}.n").exists():

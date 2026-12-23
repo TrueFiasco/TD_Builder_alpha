@@ -205,6 +205,19 @@ class Parts:
         self.texts: List[Text] = []
         self.given: Dict[int, Any] = {}
         self.docked_as: Dict[Tuple[int, str], str] = {}
+        self._beside: Dict[int, set] = {}
+        try:
+            for nodes in design.scopes().values():
+                names = {n.name for n in nodes}
+                for n in nodes:
+                    self._beside[id(n.raw)] = names
+        except Exception:  # noqa: BLE001 -- a design no reader can walk
+            pass
+
+    def beside(self, raw) -> Optional[set]:
+        """The names of the design's nodes on the level of the node ``raw`` (itself
+        among them), or None for a dict that is no node of the design."""
+        return self._beside.get(id(raw))
 
 
 def written_token(node) -> str:
@@ -355,6 +368,11 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                 continue
             chose(node, fields, field)
             kind = "table" if spec.get("dat") == "table" else "text"
+            if kind == "text" and not isinstance(text, str):
+                parts.problems.append(
+                    f"'{node.name}' gives the text of its {role or 'helper'} DAT in "
+                    f"\"{field}\" as a list: no build writes it. Give it as one string.")
+                continue
             link_par = spec.get("host_param")
             link = params.get(link_par) if link_par else None
             what = (f"'{node.name}' carries the text of its {role or 'helper'} DAT in "
@@ -442,6 +460,12 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                     f"'{node.name}' gives one text twice, in \"{instead[field]}\" and in "
                     f"\"{field}\", with two contents: only \"{instead[field]}\" would be "
                     f"built. Give it once.")
+            elif is_dat(node):
+                parts.problems.append(
+                    f"'{node.name}' gives \"{field}\" as "
+                    f"{'a list' if isinstance(value, list) else 'text'}, and no build "
+                    f"writes it there: the text of a DAT goes in \"content\" as one "
+                    f"string, the rows of a table in \"rows\" as a list of rows.")
             else:
                 what = ("a component written with operators inside it"
                         if node.is_container and not node.is_palette

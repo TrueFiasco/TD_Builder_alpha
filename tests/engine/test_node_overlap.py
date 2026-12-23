@@ -155,11 +155,24 @@ def test_a_comp_with_children_in_operators_is_a_container_tile():
 
 
 def test_a_design_that_points_the_glsl_elsewhere_docks_no_helper_there():
-    g1 = _glsl("glsl1", parameters={"pixeldat": "mine"}, position=[0, 0])
-    got = _advice({"operators": [g1, _glsl("glsl2", position=[150, 0])]})
+    # glsl1 carries no shader: its pixel shader is the design's own DAT 'mine'.
+    g1 = {"name": "glsl1", "type": "glsl", "family": "TOP", "position": [0, 0],
+          "parameters": {"pixeldat": "mine"}}
+    mine = {"name": "mine", "type": "text", "family": "DAT", "position": [0, 900],
+            "content": "out vec4 fragColor;\nvoid main(){ fragColor = vec4(1.0); }\n"}
+    got = _advice({"operators": [g1, mine, _glsl("glsl2", position=[150, 0])]})
     # glsl1 docks no _pixel (slot 1 stays empty), so only glsl1_info meets glsl2_pixel.
     assert len(got) == 1 and "(1 overlap)" in got[0], got
     assert "'glsl1_info' (docked to glsl1) and 'glsl2_pixel' (docked to glsl2)" in got[0]
+
+
+def test_a_shader_beside_a_link_docks_its_helper_under_the_linked_name():
+    # Ticket 78: glsl1 carries the shader and names the DAT it goes in. The builder docks
+    # that DAT (it used to dock none and drop the text), so the planner counts it.
+    g1 = _glsl("glsl1", parameters={"pixeldat": "mine"}, position=[0, 0])
+    got = _advice({"operators": [g1, _glsl("glsl2", position=[150, 0])]})
+    assert len(got) == 1 and "(2 overlaps)" in got[0], got
+    assert "'mine' (docked to glsl1)" in got[0]
 
 
 def test_touching_edges_are_not_an_overlap():

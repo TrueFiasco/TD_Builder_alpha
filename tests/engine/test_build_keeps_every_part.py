@@ -414,6 +414,71 @@ def test_a_dat_of_the_design_with_the_same_text_is_left_alone(tmp_path, tox):
     assert not (b.project_dir / f"{root}/g_pixel.n").exists()
 
 
+def _beside_its_dat(named, dat_first, standalone=True):
+    """A GLSL TOP that carries its shader, beside a Text DAT of the design with no text:
+    under the name a link gives, or under the helper's own name with no link."""
+    host = _glsl(pixel_shader=SHADER,
+                 **({} if named == "g_pixel" else {"parameters": {"pixeldat": named}}))
+    ops = [host, _text_dat(named)]
+    return {"operators": ops[::-1] if dat_first else ops, "standalone": standalone}
+
+
+@pytest.mark.requires_kb
+@BOTH
+@pytest.mark.parametrize("dat_first", [False, True], ids=["operator first", "DAT first"])
+@pytest.mark.parametrize("standalone", [True, False], ids=["embedded", "linked build"])
+@pytest.mark.parametrize("named", ["sh", "g_pixel"])
+def test_the_design_s_own_dat_takes_the_text_whichever_is_listed_first(
+        tmp_path, tox, named, standalone, dat_first):
+    """It holds the text and the operator is linked to it, and no helper is written over
+    it or beside it. (Listed first, the DAT stayed empty and unlinked; in a linked
+    build the text went to a shader file that nothing loaded.)"""
+    design = _beside_its_dat(named, dat_first, standalone)
+    assert _problems(design) == []
+    b, root = _build(tmp_path, design, tox)
+    assert _first_line(b, f"{root}/{named}.n") == "DAT:text"
+    assert "dock " not in (b.project_dir / f"{root}/{named}.n").read_text(encoding="utf-8")
+    assert _text(b, f"{root}/{named}.text") == SHADER
+    assert _parm(b, f"{root}/g.parm").count(f"pixeldat 0 {named}") == 1
+    assert sum(line.startswith("pixeldat ") for line in _parm(b, f"{root}/g.parm")) == 1
+    assert not [f for f in b._linked_files if Path(f).stem == named]
+
+
+PLANNED = {
+    "the link names a DAT the build makes": lambda: _linked("my_shader"),
+    "the link names the helper's own name": lambda: _linked("g_pixel"),
+    "the link names a DAT of the design": lambda: _linked("sh", ops=[_text_dat("sh")]),
+    "a DAT of the link's name, listed first": lambda: _beside_its_dat("sh", True),
+    "a DAT of the helper's name, listed after": lambda: _beside_its_dat("g_pixel", False),
+    "a DAT of the helper's name, listed first": lambda: _beside_its_dat("g_pixel", True),
+}
+
+
+@pytest.mark.requires_kb
+@BOTH
+@pytest.mark.parametrize("case", list(PLANNED))
+def test_the_layout_plan_is_what_the_build_places(tmp_path, tox, case):
+    """td_validate's overlap advisory reads the plan: it has the helper the build docks
+    under the linked name, and none where the design's own DAT takes the text."""
+    from core import node_layout
+    design = PLANNED[case]()
+    b, _root = _build(tmp_path, design, tox)
+    assert {s: list(t.items()) for s, t in node_layout.design_layout(
+        design, as_tox=tox).items()} == {s: list(t.items()) for s, t in b._placed.items()}
+
+
+def test_a_list_given_as_shader_text_is_refused():
+    """It reached the writer and stopped the build with a Python error."""
+    got = _problems({"operators": [_glsl(shader=[["a", "b"]])]})
+    assert len(got) == 1 and "'g'" in got[0] and '"shader"' in got[0] and "list" in got[0]
+
+
+@pytest.mark.parametrize("field, value", [("rows", "a\tb"), ("script", ["a", "b"])])
+def test_a_dat_s_text_in_a_form_no_build_writes_is_refused(field, value):
+    got = _problems({"operators": [dict(_text_dat("t"), **{field: value})]})
+    assert len(got) == 1 and "'t'" in got[0] and f'"{field}"' in got[0], got
+
+
 TEXT_REFUSED = {
     "the DAT the link names has another text": (
         _linked("sh", ops=[_text_dat("sh", content=OTHER)]),

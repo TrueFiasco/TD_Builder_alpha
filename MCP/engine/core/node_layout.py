@@ -245,7 +245,7 @@ def split_family(node: dict) -> Tuple[str, str]:
 
 
 def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
-                    listed: Optional[dict] = None) -> List[Tuple[int, str]]:
+                    listed: Optional[dict] = None, beside=None) -> List[Tuple[int, str]]:
     """(slot, name) of each helper DAT the builder docks to ``op``, which is called
     ``name``. A helper is called ``<name><suffix>``.
 
@@ -253,9 +253,13 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
     the operator at a DAT of its own, and the builder docks none for that role. Unless
     the operator also carries the text for it (``pixel_shader`` beside ``pixeldat``):
     then the text belongs in the DAT the link names, and the builder docks the helper
-    under that name (core/design_parts.py; the builder writes none where the design
-    has an operator of the name). ``listed`` is the node's share of the expressions
-    listed apart from their operators."""
+    under that name and puts the text in it (ticket 78).
+
+    ``beside`` are the names of the design's nodes on the operator's level. The text an
+    operator carries for a helper goes in the design's own DAT of the helper's name when
+    there is one (core/design_parts.py: the DAT takes it), so none is docked then.
+    ``listed`` is the node's share of the expressions listed apart from their
+    operators."""
     specs = _specs_for(op_type, docked_specs)
     if not specs:
         return [(INFO_FALLBACK_SLOT, f"{name}_info")] if "glsl" in op_type.lower() else []
@@ -268,11 +272,14 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
     out = []
     for slot, spec in enumerate(specs):
         link = params.get(spec.get("host_param")) if spec.get("host_param") else None
-        if not link:
-            out.append((slot, f"{name}{spec.get('suffix', '')}"))
-        elif (spec.get("dat") in ("text", "table") and parts.plain_name(link) and parts.is_text(
-                parts.docked_text(op, spec.get("role", ""), allow_generic=not has_pixel)[1])):
-            out.append((slot, link))
+        carries = spec.get("dat") in ("text", "table") and parts.is_text(
+            parts.docked_text(op, spec.get("role", ""), allow_generic=not has_pixel)[1])
+        child = link if link else f"{name}{spec.get('suffix', '')}"
+        if link and not (carries and parts.plain_name(link)):
+            continue                    # the link is the design's own business
+        if carries and beside is not None and child in beside:
+            continue                    # the design's DAT of that name takes the text
+        out.append((slot, child))
     return out
 
 
@@ -649,6 +656,8 @@ def design_layout(design: dict, type_of: Optional[Callable[[dict, str], str]] = 
     tree = _design.read(design, as_tox=as_tox, root=root)
     auto = auto_positions(with_parent_groups(design) if as_tox else design,
                           docked_specs, type_of, root, tree.listed)
+    beside = {"/".join(scope): {n.name for n in nodes}
+              for scope, nodes in tree.scopes().items()}
     for node in tree.walk():
         op, name, scope = node.raw, node.name, "/".join(node.scope)
         planned = auto.get(scope, {}).get(name)
@@ -668,7 +677,7 @@ def design_layout(design: dict, type_of: Optional[Callable[[dict, str], str]] = 
                     # the helper DATs the builder docks, written before the operator
                     here = placed.setdefault(scope, {})
                     for slot, child in docked_children(op, name, op_type, docked_specs,
-                                                       node.listed):
+                                                       node.listed, beside.get(scope)):
                         if child not in here:   # else the design wrote that DAT itself
                             put(scope, child, docked_position(pos, slot),
                                 (TILE_W, TILE_H), name)

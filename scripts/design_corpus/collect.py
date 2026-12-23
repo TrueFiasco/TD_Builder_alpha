@@ -2,8 +2,9 @@
 
     py -3.11 scripts/design_corpus/collect.py <corpus.jsonl> [--tests] [--track-a <stage folder>]
 
-Always added: the designs of the replay traces (``eval/agent_eval/traces``) and the
-hand-written designs (``handwritten.py``).
+Always added: the designs of the replay traces (``eval/agent_eval/traces``), the stored
+builds of the skills A/B rounds that lost a part (``tests/fixtures/ab_rounds_lost_parts.json``,
+ticket 78) and the hand-written designs (``handwritten.py``).
 ``--tests``     first run the engine, unit and agent-eval tests with the recorder
                 (``corpus_recorder.py``): every design a test builds or validates. About
                 ten minutes; with the KB in the tree the tests that need it add theirs.
@@ -55,6 +56,21 @@ def rows_from_traces(repo: Path):
                     yield f"trace:{p.stem}#{n}:build", args.get("project_name"), design
 
 
+def rows_from_stored_builds(repo: Path):
+    """(source, name, design) of the td_build_project calls a model sent in the skills A/B
+    rounds whose built file lost a part (ticket 78), the ``table_data`` argument in the
+    design as the tool puts it there."""
+    stored = repo / "tests/fixtures/ab_rounds_lost_parts.json"
+    if not stored.is_file():
+        return
+    for build in json.loads(stored.read_text(encoding="utf-8"))["builds"]:
+        args = build["arguments"]
+        design = copy.deepcopy(args.get("network_design") or args.get("design"))
+        if args.get("table_data") and "table_data" not in design:
+            design["table_data"] = args["table_data"]
+        yield f"ab:{build['id']}", args.get("project_name"), design
+
+
 def add(path: Path, rows) -> int:
     """Append the (source, name, design) rows not yet in the corpus file; how many."""
     seen = corpus_recorder.read_ids(path)
@@ -102,6 +118,7 @@ def main(argv=None):
     if a.tests:
         print(f"tests: {record_tests(corpus, repo)} designs added")
     print(f"traces: {add(corpus, rows_from_traces(repo))} designs added")
+    print(f"stored A/B builds: {add(corpus, rows_from_stored_builds(repo))} designs added")
     print("hand-written: %d designs added" % add(
         corpus, ((f"extra:{label}", None, d) for label, d in handwritten.designs().items())))
     if a.track_a:

@@ -116,8 +116,9 @@ end
                     custom, parent_params, custom_lines = self._custom_pars(
                         parent_op, parent_name, td_type, self._parameters(parent_op))
                     parm_lines = ["?"]
-                    parm_lines += self._param_lines(parent_params, td_type,
-                                                    op_type, container_path, component_name, parent_name)
+                    parm_lines += self._param_lines(
+                        self._writer_params(parent_op, parent_params), td_type,
+                        op_type, container_path, component_name, parent_name)
                     parm_lines += custom_lines
                     parm_lines.append("?")
                     self._write_file(f"{container_path}.parm", "\n".join(parm_lines) + "\n")

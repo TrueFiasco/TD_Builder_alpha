@@ -3,6 +3,35 @@
 ## Unreleased
 
 ### Changed
+- **The parameter writer's steps are engine modules that a check of a design can read**
+  (ticket 104, menu check slice 2; a move: no built file and no `td_validate` answer
+  changes, and nothing judges a value yet). A check of a design's menu values (tickets 106
+  and 107) must judge a value if and only if the build writes it as a menu value. That
+  holds only when both run the same code, so the steps left the builder as they were:
+  - `MCP/engine/core/param_values.py`: how one value is read (plain, `{"value": ...}`,
+    `{"expr": ...}`, td_convert's form) and when a plain text is taken for an expression.
+  - `MCP/engine/core/param_names.py`: the name a parameter is written under (the alias
+    table, the KB's names and labels, the sibling rule), and the two rules that take names
+    out of a DAT's and a list operator's parameters. `param_name_resolver.py` keeps its
+    public names and asks this module; the KB is still parsed once.
+  - `MCP/engine/core/menu_values.py`: the walk `_param_lines` held (which parameters leave
+    as a resolution, a vector or a numbered list, which name is left out, which run on an
+    expression), and `menu_step(node, parts)`: every (name as given, name as written,
+    value) that reaches the menu step.
+  - `design_parts.writer_params(node, parts)`: the dictionary the writer gets for a node.
+    Out of it are what the build writes another way: every parameter of a palette
+    component, `subcompname` of an external component, a DAT's file link, a component's
+    custom values, list items, and a GLSL TOP's shader links. In it are the values the build
+    sets itself (`attribscope` on a SOP to CHOP, `outputattrs` on a GLSL POP). All four
+    calls of `_param_lines` take their dictionary from it.
+  - `resolve_menu_value` and both value maps are untouched.
+  - Proof: 6,196 designs (`scripts/design_corpus`, 39 of them new and hand-written
+    for this move) snapshotted before and after: no built file, no warning and no
+    `td_validate` answer differs. Over the same designs a test watches `resolve_menu_value`
+    in both builders: 25,325 nodes, 53,508 values, each one yielded by `menu_step`
+    under the same name and in the same order. The 38 values a check of the design alone
+    does not see are the sources a build gives a conversion operator from its first wire,
+    each an expression.
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"
@@ -2314,6 +2343,14 @@
   callbacks DAT in TouchDesigner too, but its text has not been read, so a built one
   still has none. A test goes over all 61 operators of the KB with a `callbacks`
   parameter and holds the reason for each of the eight without an entry.
+- **A design's own helper DAT is linked wherever it stands in the list** (ticket 160). A
+  design may bring its own DAT for an operator's code and name it by the convention, such
+  as `script1_callbacks` for `script1`. Listed after the operator it was linked; listed
+  before it, and without `callbacks` set, the build reported success and wrote no link, so
+  the operator never ran that code. Both orders now write the same parameter file, for
+  every helper with a link parameter (callbacks, shader, rules and table DATs), in a
+  `.toe` and a `.tox`, inside a component as well. A link the design sets is kept, and an
+  operator of that name that is no DAT is not linked when it comes first.
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

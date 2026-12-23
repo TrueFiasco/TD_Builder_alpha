@@ -19,6 +19,8 @@ The review counted six variables of the desktop app that still reached a trial. 
 
 The list is now the other way round: `TRIAL_ENV_KEPT` in `run_agent_eval.py` names what a trial needs, and everything else is dropped. The preflight prints the names it leaves out.
 
+**Corrected later (ticket 98).** The first list also kept whole families of names, such as `HF_*` and `TD_*`, so `HF_TOKEN` and the bridge's token still reached every trial. The list now holds exact names, and only a trial with live tools gets the bridge's token.
+
 **Round 2 is not affected.** Free check: every request was the same from the app and from a freshly started program, and with each of the names alone. A 30-call trial was the same with and without `DISABLE_MICROCOMPACT`. The one difference was the time limit for a single request, 900 seconds in place of 600.
 
 ## 2. The trial that ended in ERROR

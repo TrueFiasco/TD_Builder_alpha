@@ -166,7 +166,8 @@ arm.
 - **The same from a terminal and from the app.** A trial gets only the
   environment variables on a fixed list (`TRIAL_ENV_KEPT` in
   `run_agent_eval.py`: system names, proxy and certificate names, the names our
-  server reads, the CLI's login) and three the runner sets: auto-memory off, no
+  server reads, the CLI's login; a live scenario adds the bridge's address and
+  token, `TRIAL_ENV_KEPT_LIVE`) and three the runner sets: auto-memory off, no
   CLI update during a run, and two minutes for the td-builder server to start.
   `preflight.py` prints the names it leaves out; if your machine needs one of
   them, add it to the list. What stays different is what the shell itself sets:

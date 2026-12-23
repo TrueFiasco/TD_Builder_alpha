@@ -477,7 +477,9 @@ GLSL_NO_SHADER = {
     "warnings": [_NO_SHADER_WARNING], "compiler_log": "",
     "shader_sources": [{"par": "computedat", "dat": None, "dat_name": "glsl1_compute",
                         "file": ""}],
+    "shader_pars": ["computedat"],
 }
+_TOP_PARS = ["pixeldat", "vertexdat", "computedat"]
 _PIXEL = {"par": "pixeldat", "dat": "/project1/glsl1_pixel", "dat_name": "glsl1_pixel",
           "file": "shaders/pixel.glsl"}
 _COMPILED_LOG = ("Vertex Shader Compile Results:\nCompiled Successfully\n\n"
@@ -485,21 +487,31 @@ _COMPILED_LOG = ("Vertex Shader Compile Results:\nCompiled Successfully\n\n"
 case("glsl.no_shader_dat_missing", "get_glsl_status", {"node_path": "/project1/glsl1"},
      D(GLSL_NO_SHADER))
 case("glsl.no_shader_dat_empty", "get_glsl_status", {"node_path": "/project1/glsl1"},
-     D(plus(GLSL_NO_SHADER, op_type="glslTOP", warnings=[],
+     D(plus(GLSL_NO_SHADER, op_type="glslTOP", warnings=[], shader_pars=_TOP_PARS,
             shader_sources=[plus(_PIXEL, empty=True),
                             {"par": "computedat", "dat": "/project1/glsl1_compute",
                              "dat_name": "glsl1_compute", "file": "", "empty": True}])))
 case("glsl.no_shader_none_set", "get_glsl_status", {"node_path": "/project1/glsl1"},
      D(plus(GLSL_NO_SHADER, warnings=[], shader_sources=[])))
+case("glsl.no_shader_none_of_several_set", "get_glsl_status", {"node_path": "/project1/glsl1"},
+     D(plus(GLSL_NO_SHADER, op_type="glslTOP", warnings=[], shader_sources=[],
+            shader_pars=_TOP_PARS)))
+# A GLSL Select POP: it has no shader DAT parameter at all.
+case("glsl.no_shader_to_check", "get_glsl_status", {"node_path": "/project1/glslselect1"},
+     D(plus(GLSL_NO_SHADER, node_path="/project1/glslselect1", op_type="glslselectPOP",
+            warnings=[], shader_sources=[], shader_pars=[])))
 case("glsl.no_compile_result", "get_glsl_status", {"node_path": "/project1/glsl1"},
      D(plus(GLSL_NO_SHADER, op_type="glslTOP", warnings=[], shader_sources=[_PIXEL],
+            shader_pars=_TOP_PARS,
             compiler_log="Vertex Shader Compile Results:\n\nPixel Shader Compile Results:\n")))
 case("glsl.no_compile_result_long_log", "get_glsl_status", {"node_path": "/project1/glsl1"},
      D(plus(GLSL_NO_SHADER, op_type="glslTOP", warnings=[], shader_sources=[_PIXEL],
+            shader_pars=_TOP_PARS,
             compiler_log="\n".join(f"line {i}" for i in range(12)))))
 case("glsl.compiled_but_a_dat_missing", "get_glsl_status", {"node_path": "/project1/glsl1"},
      D(plus(GLSL_NO_SHADER, op_type="glslMAT", compiled=True, compiler_log=_COMPILED_LOG,
             warnings=[], errors=["Invalid path for node glsl1_pixel"],
+            shader_pars=["pdat", "vdat", "gdat"],
             shader_sources=[{"par": "vdat", "dat": "/project1/glsl1_vertex",
                              "dat_name": "glsl1_vertex", "file": ""},
                             {"par": "pdat", "dat": None, "dat_name": "glsl1_pixel",
@@ -510,10 +522,10 @@ case("glsl.compiled_but_a_dat_missing", "get_glsl_status", {"node_path": "/proje
 case("glsl.older_ok_read_from_the_log", "get_glsl_status", {"node_path": "/project1/glsl1"},
      D(plus(without(GLSL_OK, "compiled"), compiler_log=_COMPILED_LOG, shader_sources=[_PIXEL])))
 case("glsl.older_no_shader_said_ok", "get_glsl_status", {"node_path": "/project1/glsl1"},
-     D(plus(without(GLSL_NO_SHADER, "compiled"), ok=True)))
+     D(plus(without(GLSL_NO_SHADER, "compiled", "shader_pars"), ok=True)))
 case("glsl.older_no_compile_result_said_ok", "get_glsl_status",
      {"node_path": "/project1/glsl1"},
-     D(plus(without(GLSL_NO_SHADER, "compiled"), ok=True, warnings=[],
+     D(plus(without(GLSL_NO_SHADER, "compiled", "shader_pars"), ok=True, warnings=[],
             shader_sources=[_PIXEL])))
 case("glsl.file_not_compiled", "get_glsl_status", {"file_path": _FILE},
      D({"file_path": _FILE, "ok": False, "compiled": False, "compile_failed": False,
@@ -525,7 +537,7 @@ case("glsl.file_not_compiled", "get_glsl_status", {"file_path": _FILE},
 case("glsl.file_older_no_shader_said_ok", "get_glsl_status", {"file_path": _FILE},
      D({"file_path": _FILE, "ok": True, "compile_failed": False,
         "checked_ops": ["/project1/glsl1"], "matched_dats": ["/project1/glsl1_pixel"],
-        "statuses": [plus(without(GLSL_NO_SHADER, "compiled"), ok=True)]}))
+        "statuses": [plus(without(GLSL_NO_SHADER, "compiled", "shader_pars"), ok=True)]}))
 case("glsl.both_arguments", "get_glsl_status",
      {"node_path": "/project1/glsl1", "file_path": _FILE}, D(GLSL_OK))
 case("glsl.neither_argument", "get_glsl_status", {})
@@ -750,7 +762,8 @@ case("create.glsl_no_shader", "create_td_node",
             glslStatus={"checked_node": "/project1/glsl1", "is_glsl": True, "ok": False,
                         "compiled": False, "compile_failed": False, "compiler_errors": [],
                         "warnings": [_NO_SHADER_WARNING],
-                        "shader_sources": GLSL_NO_SHADER["shader_sources"]})))
+                        "shader_sources": GLSL_NO_SHADER["shader_sources"],
+                        "shader_pars": ["computedat"]})))
 case("create.glsl_compile_failed", "create_td_node",
      {"parent_path": "/project1", "node_type": "glslPOP", "node_name": "glsl1",
       "parameters": {"outputattrs": "Pos Colour"}},
@@ -865,7 +878,7 @@ case("update.glsl_ok", "update_td_node_parameters",
                         "missing_output_attributes": {"names": ["Colour"], "present": []}})))
 _RECEIPT = {"checked_node": "/project1/glsl1", "op_type": "glslPOP", "is_glsl": True,
             "ok": False, "compiled": False, "compile_failed": False, "compiler_errors": [],
-            "warnings": [], "shader_sources": []}
+            "warnings": [], "shader_sources": [], "shader_pars": ["computedat"]}
 _EDIT_SHADER = {"node_path": "/project1/glsl1", "properties": {"computedat": "glsl1_compute"}}
 case("update.glsl_no_shader", "update_td_node_parameters", _EDIT_SHADER,
      D(plus(UPDATED, updated=["computedat"],
@@ -877,6 +890,13 @@ case("update.glsl_no_shader_empty_dat", "update_td_node_parameters", _EDIT_SHADE
                             missing_output_attributes={"names": ["Colour"], "present": []}))))
 case("update.glsl_no_shader_none_set", "update_td_node_parameters", _EDIT_SHADER,
      D(plus(UPDATED, updated=["computedat"], glslStatus=_RECEIPT)))
+case("update.glsl_no_shader_none_of_several_set", "update_td_node_parameters", _EDIT_SHADER,
+     D(plus(UPDATED, updated=["computedat"], glslStatus=plus(_RECEIPT, shader_pars=_TOP_PARS))))
+case("update.glsl_no_shader_to_check", "update_td_node_parameters",
+     {"node_path": "/project1/glslselect1", "properties": {"pop": "glsladv1"}},
+     D(plus(UPDATED, updated=["pop"],
+            glslStatus=plus(_RECEIPT, checked_node="/project1/glslselect1",
+                            op_type="glslselectPOP", shader_pars=[]))))
 case("update.glsl_no_compile_result", "update_td_node_parameters", _EDIT_SHADER,
      D(plus(UPDATED, updated=["computedat"],
             glslStatus=plus(_RECEIPT, shader_sources=[_PIXEL]))))
@@ -889,10 +909,11 @@ case("update.older_glsl_compile_not_said", "update_td_node_parameters",
      D(plus(UPDATED, updated=["text"],
             glslStatus={"checked_node": "/project1/glsl1", "is_glsl": True, "ok": True,
                         "compile_failed": False, "shader_sources": [_PIXEL]})),
-     lacks="glsl_receipt_compiled", twin="update.glsl_ok")
+     lacks="glsl_receipt_compiled", twin="update.glsl_ok",
+     context={"node": "/project1/glsl1"})
 case("update.older_glsl_no_shader_said_ok", "update_td_node_parameters", _EDIT_SHADER,
      D(plus(UPDATED, updated=["computedat"],
-            glslStatus=plus(without(_RECEIPT, "compiled"), ok=True,
+            glslStatus=plus(without(_RECEIPT, "compiled", "shader_pars"), ok=True,
                             warnings=[_NO_SHADER_WARNING],
                             shader_sources=GLSL_NO_SHADER["shader_sources"]))))
 case("update.glsl_failed", "update_td_node_parameters",

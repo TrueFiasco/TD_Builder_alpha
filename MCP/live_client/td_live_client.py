@@ -639,9 +639,110 @@ def _glsl_status_note(gs) -> str:
         lines.extend(_shader_source_lines(gs.get("shader_sources")))
         lines.append("Fix the shader before continuing — the op is running as a no-op.")
         return "\n".join(lines) + _missing_output_attrs_note(gs)
-    if gs.get("is_glsl"):
-        return f"\n\n✅ GLSL compile OK on `{node}`." + _missing_output_attrs_note(gs)
-    return ""
+    if not gs.get("is_glsl"):
+        return ""
+    # Ticket 79: "no failure" is not "compiled". OK only on the Info DAT's own word.
+    verdict = _glsl_verdict(gs, receipt=True)
+    if verdict == "missing":
+        gaps = _glsl_shader_gaps(gs) or [_glsl_none_set(gs, capital=False)]
+        note = f"⚠️ MISSING SHADER on `{node}` after this edit: " + " ".join(gaps)
+        compiled = _glsl_compiled(gs)
+        if compiled is False:
+            note += " Nothing shows that a shader was compiled: this is not a pass."
+        elif compiled:
+            note += " " + _GLSL_SOME_COMPILED
+    elif verdict == "no_result":
+        note = (f"⚠️ No compile result on `{node}` after this edit: {_GLSL_NO_RESULT} "
+                "This is not a pass; read it with get_glsl_status.")
+    elif verdict == "older":
+        note = bridge_contract.sentence("glsl_receipt_compiled", node=node)
+    elif verdict == "unchecked":
+        # No shader DAT parameter on it and no compile result: nothing to say.
+        return _missing_output_attrs_note(gs)
+    else:
+        note = f"✅ GLSL compile OK on `{node}`."
+    return "\n\n" + note + _missing_output_attrs_note(gs)
+
+
+# ---- What a GLSL status says about its shader (ticket 79) -----------------------------
+# Measured on 2025.33550 (ticket 80): a GLSL POP whose Compute Shader DAT is not there
+# has no error and no compile error, only a warning, and its Info DAT holds no compile
+# result. "No failure" was read as OK. Only the Info DAT's "Compiled Successfully"
+# shows that a shader was compiled.
+
+_GLSL_NO_RESULT = ('the Info DAT says neither "Compiled Successfully" nor an error, so '
+                   "nothing shows that the shader was compiled.")
+_GLSL_NOT_A_PASS = ("Nothing shows that a shader was compiled: the Info DAT holds no "
+                    '"Compiled Successfully". This is not a pass.')
+_GLSL_SOME_COMPILED = 'The Info DAT does say "Compiled Successfully" for what it compiled.'
+
+
+def _glsl_compiled(s: dict):
+    """Whether the Info DAT says the shader compiled: True or False, or None when the
+    reply cannot tell. A component since MCP API 1.16.0 says it ("compiled"). For an
+    older one the client reads the Info DAT text a status carries; a receipt after an
+    edit carries none."""
+    if bridge_contract.has("glsl_compiled", s):
+        return bool(s.get("compiled"))
+    log = s.get("compiler_log")
+    if not isinstance(log, str):
+        return None
+    return ("compiled successfully" in " ".join(log.lower().split())
+            and not (s.get("compile_failed") or s.get("compiler_errors")))
+
+
+def _glsl_source_gap(src) -> Optional[str]:
+    """The sentence for a shader DAT that a parameter names and that is not there, or
+    that is there and holds no text; None for any other source."""
+    if not isinstance(src, dict):
+        return None
+    par = src.get("par")
+    if "dat" in src and src["dat"] is None and src.get("dat_name"):
+        named = f"`{par}` names" if par else "A shader DAT parameter names"
+        return f"{named} `{src['dat_name']}`, and no such DAT exists."
+    if src.get("empty") and src.get("dat"):
+        by = f" (named by `{par}`)" if par else ""
+        synced = f"; it is synced to {src['file']}" if src.get("file") else ""
+        return f"`{src['dat']}`{by} is empty{synced}."
+    return None
+
+
+def _glsl_shader_gaps(s: dict) -> list:
+    return [gap for gap in map(_glsl_source_gap, s.get("shader_sources") or []) if gap]
+
+
+def _glsl_none_set(s: dict, capital: bool = True) -> str:
+    """The sentence for a GLSL op none of whose shader DAT parameters names a DAT,
+    with the parameters that were read when the component names them."""
+    pars = [str(p) for p in s.get("shader_pars") or []]
+    if len(pars) == 1:
+        said = f"its shader DAT parameter `{pars[0]}` names no DAT."
+    else:
+        named = " (" + ", ".join(f"`{p}`" for p in pars) + ")" if pars else ""
+        said = f"none of its shader DAT parameters{named} names a DAT."
+    return said[0].upper() + said[1:] if capital else said
+
+
+def _glsl_verdict(s: dict, receipt: bool = False) -> str:
+    """What one GLSL status comes to: ``failed``, ``missing`` (a shader DAT is not
+    there or is empty, or no parameter names one), ``unchecked`` (the op has no
+    shader DAT parameter and no compile result), ``no_result`` (the Info DAT says
+    neither success nor failure), ``older`` (a receipt that cannot tell),
+    ``op_errors`` or ``ok``."""
+    if s.get("compile_failed") or s.get("compiler_errors"):
+        return "failed"
+    if _glsl_shader_gaps(s):
+        return "missing"
+    compiled = _glsl_compiled(s)
+    if compiled is None and receipt:
+        return "older"
+    if not compiled:
+        if s.get("shader_sources") == []:
+            return "unchecked" if s.get("shader_pars") == [] else "missing"
+        return "no_result"
+    if receipt:
+        return "ok"     # the edit tools report the op's other errors in their own check
+    return "ok" if s.get("ok") else "op_errors"
 
 
 def _missing_output_attrs_note(gs: dict) -> str:
@@ -1276,7 +1377,7 @@ async def capture_op_viewer(arguments: dict) -> Sequence[Union[TextContent, Imag
 def _shader_source_lines(sources) -> list:
     """Which DAT holds each shader stage, and the file it syncs to: what to edit."""
     lines = []
-    for src in (sources or [])[:5]:
+    for src in [s for s in sources or [] if _glsl_source_gap(s) is None][:5]:
         dat = src.get("dat") or src.get("dat_name") or "?"
         file_ref = src.get("file") or ""
         lines.append(f"  source: {dat}" + (f" ← {file_ref}" if file_ref else ""))
@@ -1293,13 +1394,27 @@ def _bullet(entry) -> str:
 def _glsl_status_lines(s: dict) -> list:
     """One GLSL op's status, the same for node_path and file_path: the compile
     verdict apart from the op's other errors, then the lines behind it."""
-    node, op_type = s.get("node_path", "?"), s.get("op_type", "?")
-    if s.get("compile_failed") or s.get("compiler_errors"):
-        lines = [f"❌ GLSL COMPILE FAILED: `{node}` ({op_type})"]
-    elif s.get("ok"):
-        lines = [f"✅ GLSL COMPILE OK: `{node}` ({op_type})"]
+    where = f"`{s.get('node_path', '?')}` ({s.get('op_type', '?')})"
+    verdict = _glsl_verdict(s)
+    if verdict == "failed":
+        lines = [f"❌ GLSL COMPILE FAILED: {where}"]
+    elif verdict == "missing":
+        lines = [f"⚠️ MISSING SHADER: {where}"]
+        lines.extend("  " + gap for gap in _glsl_shader_gaps(s) or [_glsl_none_set(s)])
+        lines.append("  " + (_GLSL_SOME_COMPILED if _glsl_compiled(s) else _GLSL_NOT_A_PASS))
+    elif verdict == "unchecked":
+        lines = [f"ℹ️ NO SHADER TO CHECK: {where}",
+                 "  It has none of the shader DAT parameters this check reads, and its "
+                 'Info DAT holds no "Compiled Successfully". Nothing was compiled here '
+                 "that this check can see."]
+    elif verdict == "no_result":
+        lines = [f"⚠️ NO COMPILE RESULT: {where}",
+                 f"  T{_GLSL_NO_RESULT[1:]} This is not a pass."]
+        lines.extend(_info_dat_lines(s))
+    elif verdict == "ok":
+        lines = [f"✅ GLSL COMPILE OK: {where}"]
     else:
-        lines = [f"⚠️ GLSL compiled, but the op has errors: `{node}` ({op_type})"]
+        lines = [f"⚠️ GLSL compiled, but the op has errors: {where}"]
     for title, key in (("Compiler errors", "compiler_errors"), ("Op errors", "errors"),
                        ("Warnings", "warnings")):
         items = s.get(key) or []
@@ -1308,8 +1423,22 @@ def _glsl_status_lines(s: dict) -> list:
             lines.extend(_bullet(ln) for ln in items[:20])
             if len(items) > 20:
                 lines.append(f"  … and {len(items) - 20} more")
-    if not s.get("ok"):
+    if verdict != "ok":
         lines.extend(_shader_source_lines(s.get("shader_sources")))
+    return lines
+
+
+def _info_dat_lines(s: dict, limit: int = 8) -> list:
+    """What the Info DAT holds, for a status that has no compile result in it."""
+    log = s.get("compiler_log")
+    if not isinstance(log, str):
+        return []
+    held = [ln.rstrip() for ln in log.splitlines() if ln.strip()]
+    if not held:
+        return ["  Info DAT: (empty)"]
+    lines = ["  Info DAT:"] + ["    " + ln for ln in held[:limit]]
+    if len(held) > limit:
+        lines.append(f"  … and {len(held) - limit} more lines")
     return lines
 
 
@@ -1328,8 +1457,15 @@ def _answer_get_glsl_status(data: dict, arguments: dict, sent: dict):
     so the recompile actually happens before status is read)."""
     d = data["data"]
     if "statuses" in d:
-        head = ("✅ ALL SHADERS COMPILE OK" if d.get("ok")
-                else "❌ GLSL COMPILE FAILED" if d.get("compile_failed", True)
+        # Each status is read here, so that a component older than MCP API 1.16.0,
+        # whose "ok" only means "nothing failed", gets the same headline.
+        verdicts = [_glsl_verdict(st) for st in d.get("statuses") or []]
+        head = ("❌ GLSL COMPILE FAILED"
+                if "failed" in verdicts or d.get("compile_failed", not verdicts)
+                else "✅ ALL SHADERS COMPILE OK"
+                if d.get("ok") and verdicts and all(v == "ok" for v in verdicts)
+                else "⚠️ NOT EVERY SHADER WAS COMPILED"
+                if any(v in ("missing", "unchecked", "no_result") for v in verdicts)
                 else "⚠️ SHADERS COMPILE, BUT AN OP HAS ERRORS")
         lines = [f"{head} — shader file {d.get('file_path')}"]
         lines.append(f"Checked: {', '.join(d.get('checked_ops') or [])} "

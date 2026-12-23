@@ -440,7 +440,7 @@ def _load_service_with_root(monkeypatch, registry, root):
 def _shader_file_rig(broken=True):
     """A project with a textDAT synced to a shader file and a glslTOP fed by it."""
     parent = FakeParent(info_text=COMPILE_LOG if broken else "Compiled Successfully")
-    dat = FakeOp("/project1/shader_src", "textDAT", parent=parent)
+    dat = FakeOp("/project1/shader_src", "textDAT", text="void main(){}", parent=parent)
     dat.par.file = FakePar(r"C:\proj\shaders\probe_shader.glsl")
     parent.add(dat)
     glsl = FakeOp(
@@ -732,7 +732,7 @@ def test_status_reports_shader_sources_dat_and_file(monkeypatch):
 def test_status_shader_sources_without_file_sync(monkeypatch):
     # DAT not synced to disk: `file` reports "" (embedded shader text).
     parent = FakeParent(info_text="Compiled Successfully\n")
-    dat = parent.add(FakeOp("/project1/pixel", "textDAT"))
+    dat = parent.add(FakeOp("/project1/pixel", "textDAT", text="void main(){}"))
     glsl = parent.add(FakeOp("/project1/glsl1", "glslTOP"))
     glsl.par.pixeldat = FakePar(val="pixel", target=dat)
     mod = _load_service(monkeypatch, {glsl.path: glsl, dat.path: dat})
@@ -1125,7 +1125,62 @@ def test_the_file_form_is_not_ok_when_an_op_it_feeds_did_not_compile(monkeypatch
 
 def test_the_file_form_is_ok_when_every_op_compiled(monkeypatch):
     parent, dat, glsl, registry = _shader_file_rig(broken=False)
-    dat._text = "void main(){}"
     mod = _load_service_with_root(monkeypatch, registry, parent)
     d = mod.GlslStatusService().get_glsl_status(file_path=r"C:\proj\shaders\probe_shader.glsl")["data"]
     assert d["ok"] is True and d["compiled"] is True
+
+
+@pytest.mark.parametrize("optype, par_name", [
+    ("glslMAT", "gdat"), ("glslcopyPOP", "ptcomputedat"), ("glslcopyPOP", "vertcomputedat"),
+    ("glslcopyPOP", "primcomputedat"), ("glsladvancedPOP", "computedat"),
+    ("glslCOMP", "pixeldat"),
+])
+def test_the_other_glsl_operators_shader_dats_are_read_too(monkeypatch, optype, par_name):
+    """The GLSL MAT's geometry shader and the GLSL Copy POP's three compute shaders
+    joined the list with ticket 79 (names from KB/operators.json): a DAT one of them
+    names and that is not there is named like any other."""
+    op_, _ = _glsl_op(optype, par_name, info_text=COMPILED_LOG, dat=False)
+    d = _status(monkeypatch, op_)
+    assert d["shader_sources"] == [
+        {"par": par_name, "dat": None, "dat_name": "glsl1_shader", "file": ""}]
+    assert d["compiled"] is True and d["ok"] is False
+
+
+def test_the_shader_dat_parameters_an_operator_has_are_listed(monkeypatch):
+    parent = FakeParent(info_text="")
+    top = FakeOp("/project1/glsl1", "glslTOP", parent=parent)
+    top.par.pixeldat = FakePar("")
+    top.par.vertexdat = FakePar("")
+    top.par.computedat = FakePar("")
+    parent.add(top)
+    d = _status(monkeypatch, top)
+    assert d["shader_pars"] == ["pixeldat", "vertexdat", "computedat"]
+    assert d["shader_sources"] == [] and d["ok"] is False
+
+    # A GLSL Select POP has none: there is no shader here to look for.
+    select = FakeOp("/project1/glslselect1", "glslselectPOP", parent=parent)
+    select.par.pop = FakePar("glsladv1")
+    parent.add(select)
+    d = _status(monkeypatch, select)
+    assert d["is_glsl"] is True and d["shader_pars"] == [] and d["shader_sources"] == []
+    assert d["compiled"] is False and d["ok"] is False
+
+    receipt_mod = _load_service(monkeypatch, {top.path: top})
+    receipt = receipt_mod.GlslStatusService().receipt_for_mutation(top, {"resolutionw": 4})
+    assert receipt["shader_pars"] == ["pixeldat", "vertexdat", "computedat"]
+
+
+def test_a_dat_whose_text_cannot_be_read_is_not_called_empty(monkeypatch):
+    class NoText(FakeOp):
+        @property
+        def text(self):
+            raise RuntimeError("no text here")
+
+    parent = FakeParent(info_text=COMPILED_LOG)
+    top = FakeOp("/project1/glsl1", "glslTOP", parent=parent)
+    source = NoText("/project1/glsl1_shader", "nullTOP", parent=parent)
+    top.par.pixeldat = FakePar("glsl1_shader", target=source)
+    parent.add(top)
+    parent.add(source)
+    d = _status(monkeypatch, top)
+    assert "empty" not in d["shader_sources"][0] and d["ok"] is True

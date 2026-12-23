@@ -39,7 +39,7 @@ def answers():
 
 def test_a_shader_dat_that_is_not_there_is_its_own_answer(answers):
     assert answers("glsl.no_shader_dat_missing") == "\n".join([
-        "⚠️ NO SHADER: `/project1/glsl1` (glslPOP)",
+        "⚠️ MISSING SHADER: `/project1/glsl1` (glslPOP)",
         "  `computedat` names `glsl1_compute`, and no such DAT exists.",
         NOT_A_PASS,
         "**Warnings:**",
@@ -49,7 +49,7 @@ def test_a_shader_dat_that_is_not_there_is_its_own_answer(answers):
 
 def test_an_empty_shader_dat_is_named_with_the_file_it_syncs_to(answers):
     assert answers("glsl.no_shader_dat_empty") == "\n".join([
-        "⚠️ NO SHADER: `/project1/glsl1` (glslTOP)",
+        "⚠️ MISSING SHADER: `/project1/glsl1` (glslTOP)",
         "  `/project1/glsl1_pixel` (named by `pixeldat`) is empty; it is synced to "
         "shaders/pixel.glsl.",
         "  `/project1/glsl1_compute` (named by `computedat`) is empty.",
@@ -59,10 +59,28 @@ def test_an_empty_shader_dat_is_named_with_the_file_it_syncs_to(answers):
 
 def test_no_shader_parameter_set_is_said(answers):
     assert answers("glsl.no_shader_none_set") == "\n".join([
-        "⚠️ NO SHADER: `/project1/glsl1` (glslPOP)",
-        "  None of its shader DAT parameters names a DAT.",
+        "⚠️ MISSING SHADER: `/project1/glsl1` (glslPOP)",
+        "  Its shader DAT parameter `computedat` names no DAT.",
         NOT_A_PASS,
     ])
+    assert answers("glsl.no_shader_none_of_several_set") == "\n".join([
+        "⚠️ MISSING SHADER: `/project1/glsl1` (glslTOP)",
+        "  None of its shader DAT parameters (`pixeldat`, `vertexdat`, `computedat`) "
+        "names a DAT.",
+        NOT_A_PASS,
+    ])
+
+
+def test_an_operator_without_a_shader_dat_parameter_is_neither_a_pass_nor_a_fault(answers):
+    """A GLSL Select POP has no shader of its own. The answer says what was read."""
+    assert answers("glsl.no_shader_to_check") == "\n".join([
+        "ℹ️ NO SHADER TO CHECK: `/project1/glslselect1` (glslselectPOP)",
+        "  It has none of the shader DAT parameters this check reads, and its Info DAT "
+        "holds no \"Compiled Successfully\". Nothing was compiled here that this check "
+        "can see.",
+    ])
+    receipt = answers("update.glsl_no_shader_to_check")
+    assert "GLSL" not in receipt and "SHADER" not in receipt
 
 
 def test_no_compile_result_is_not_a_pass_and_shows_the_info_dat(answers):
@@ -85,7 +103,7 @@ def test_a_long_info_dat_is_cut_and_an_empty_one_is_said(answers):
 
 def test_a_missing_dat_is_named_even_when_another_stage_compiled(answers):
     assert answers("glsl.compiled_but_a_dat_missing") == "\n".join([
-        "⚠️ NO SHADER: `/project1/glsl1` (glslMAT)",
+        "⚠️ MISSING SHADER: `/project1/glsl1` (glslMAT)",
         "  `pdat` names `glsl1_pixel`, and no such DAT exists.",
         "  The Info DAT does say \"Compiled Successfully\" for what it compiled.",
         "**Op errors:**",
@@ -96,6 +114,7 @@ def test_a_missing_dat_is_named_even_when_another_stage_compiled(answers):
 
 @pytest.mark.parametrize("case_id", [
     "glsl.no_shader_dat_missing", "glsl.no_shader_dat_empty", "glsl.no_shader_none_set",
+    "glsl.no_shader_none_of_several_set", "glsl.no_shader_to_check",
     "glsl.no_compile_result", "glsl.compiled_but_a_dat_missing",
     "glsl.older_no_shader_said_ok", "glsl.older_no_compile_result_said_ok",
     "glsl.file_not_compiled", "glsl.file_older_no_shader_said_ok",
@@ -133,7 +152,7 @@ def test_the_file_form_does_not_say_all_ok_when_one_operator_did_not_compile(ans
     assert text.splitlines()[0] == (
         "⚠️ NOT EVERY SHADER WAS COMPILED — shader file shaders/pixel.glsl")
     assert "✅ GLSL COMPILE OK: `/project1/glsl1` (glslTOP)" in text
-    assert "⚠️ NO SHADER: `/project1/glsl2` (glslTOP)" in text
+    assert "⚠️ MISSING SHADER: `/project1/glsl2` (glslTOP)" in text
     assert "`/project1/glsl1_pixel` (named by `pixeldat`) is empty" in text
 
 
@@ -153,26 +172,29 @@ def test_the_file_form_still_says_all_ok_and_failed(answers):
 
 def test_the_receipt_names_a_missing_shader(answers):
     text = answers("update.glsl_no_shader")
-    assert ("\n\n⚠️ NO SHADER on `/project1/glsl1` after this edit: `computedat` names "
+    assert ("\n\n⚠️ MISSING SHADER on `/project1/glsl1` after this edit: `computedat` names "
             "`glsl1_compute`, and no such DAT exists. Nothing shows that a shader was "
             "compiled: this is not a pass.") in text
     assert "GLSL compile OK" not in text
-    assert "NO SHADER on `/project1/glsl1` after this edit" in answers("create.glsl_no_shader")
+    assert "MISSING SHADER on `/project1/glsl1` after this edit" in answers("create.glsl_no_shader")
     assert "GLSL compile OK" not in answers("create.glsl_no_shader")
 
 
 def test_the_receipt_names_an_empty_dat_and_keeps_the_attribute_note(answers):
     text = answers("update.glsl_no_shader_empty_dat")
-    assert ("⚠️ NO SHADER on `/project1/glsl1` after this edit: `/project1/glsl1_pixel` "
+    assert ("⚠️ MISSING SHADER on `/project1/glsl1` after this edit: `/project1/glsl1_pixel` "
             "(named by `pixeldat`) is empty; it is synced to shaders/pixel.glsl. Nothing "
             "shows that a shader was compiled: this is not a pass.") in text
     assert "outputattrs names `Colour`" in text
 
 
 def test_the_receipt_says_when_no_shader_parameter_is_set(answers):
-    assert ("⚠️ NO SHADER on `/project1/glsl1` after this edit: none of its shader DAT "
-            "parameters names a DAT. Nothing shows that a shader was compiled: this is "
-            "not a pass.") in answers("update.glsl_no_shader_none_set")
+    assert ("⚠️ MISSING SHADER on `/project1/glsl1` after this edit: its shader DAT "
+            "parameter `computedat` names no DAT. Nothing shows that a shader was "
+            "compiled: this is not a pass.") in answers("update.glsl_no_shader_none_set")
+    assert ("after this edit: none of its shader DAT parameters (`pixeldat`, `vertexdat`, "
+            "`computedat`) names a DAT. Nothing shows"
+            ) in answers("update.glsl_no_shader_none_of_several_set")
 
 
 def test_the_receipt_says_when_there_is_no_compile_result(answers):
@@ -201,5 +223,5 @@ def test_an_older_component_s_receipt_does_not_claim_a_compile(answers):
 
 def test_an_older_component_s_receipt_still_names_a_missing_shader(answers):
     text = answers("update.older_glsl_no_shader_said_ok")
-    assert "⚠️ NO SHADER on `/project1/glsl1` after this edit" in text
+    assert "⚠️ MISSING SHADER on `/project1/glsl1` after this edit" in text
     assert "GLSL compile OK" not in text and "older than MCP API" not in text

@@ -583,6 +583,29 @@ _ROWS = (
               "is read",
         readme="records no edit when a script's `result` or a method's return value "
                "cannot be read"),
+    Capability(
+        key="glsl_compiled", since="1.16.0", kind="does_it_here",
+        tools=("get_glsl_status",),
+        shows='a GLSL status has no "compiled", and says "ok" for an operator that has '
+              "no error: the client reads the Info DAT text the status carries, and "
+              "names a shader DAT that is not there",
+        present=_has_key("compiled"),
+        readme='calls a GLSL operator "ok" when nothing failed',
+        has_example={"is_glsl": True, "ok": True, "compiled": True},
+        lacks_example={"is_glsl": True, "ok": True}),
+    Capability(
+        key="glsl_receipt_compiled", since="1.16.0", kind="says",
+        tools=("create_td_node", "update_td_node_parameters"),
+        shows='the GLSL receipt after an edit has no "compiled", no compile failure, and '
+              "names no shader DAT that is not there",
+        present=_has_key("compiled"),
+        sentence=("No GLSL compile error on `{node}`. This webserver component is older "
+                  "than MCP API 1.16.0 and does not say whether the shader was compiled: "
+                  "check with get_glsl_status."),
+        readme="does not say in the receipt after an edit whether the shader was compiled",
+        has_example={"is_glsl": True, "compiled": True},
+        lacks_example={"is_glsl": True},
+        context={"node": "/project1/glsl1"}),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

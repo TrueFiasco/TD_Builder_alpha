@@ -568,10 +568,58 @@
 
 ### Fixed
 - **Live bridge, MCP API 1.16.0: cooking stays on above the component, the save guard
-  reads a script in order, and a result that cannot be read is an answer** (ticket 79;
+  reads a script in order, a result that cannot be read is an answer, and a GLSL operator
+  is OK only when its shader compiled** (ticket 79;
   owner ruling of 23 December 2026 and the code review of that day, findings 17, 18, 19
   and 21; rebuilt `mcp_webserver_base.tox`, swap or reload the component as the README
   says). Every answer that changes:
+  - `get_glsl_status` said `✅ GLSL COMPILE OK` whenever nothing had failed. A GLSL POP
+    whose Compute Shader DAT is not there has no error and no compile error, only a
+    warning about the path, and its Info DAT holds no compile result (measured on
+    2025.33550 by ticket 80: three stored builds were called OK, with the warning below
+    the verdict). OK is now said only when the Info DAT says "Compiled Successfully",
+    every shader DAT a parameter names is there and holds text, and the operator has no
+    error. The new answers, for one operator:
+    - `⚠️ MISSING SHADER: <node> (<type>)` with `` `computedat` names `glsl1_compute`,
+      and no such DAT exists. `` or `` `<dat>` (named by `pixeldat`) is empty; it is
+      synced to <file>. `` or `Its shader DAT parameter `computedat` names no DAT.`,
+      then `Nothing shows that a shader was compiled: the Info DAT holds no "Compiled
+      Successfully". This is not a pass.` (or, when another stage did compile, `The
+      Info DAT does say "Compiled Successfully" for what it compiled.`).
+    - `⚠️ NO COMPILE RESULT: <node> (<type>)` with `The Info DAT says neither "Compiled
+      Successfully" nor an error, so nothing shows that the shader was compiled. This is
+      not a pass.` and up to eight lines of what the Info DAT holds.
+    - `ℹ️ NO SHADER TO CHECK: <node> (<type>)` for an operator that has none of the
+      shader DAT parameters the check reads and no compile result (a GLSL Select POP).
+    - `⚠️ GLSL compiled, but the op has errors` is now said only with "Compiled
+      Successfully" in the Info DAT; an operator with an error and no compile result
+      gets one of the answers above.
+    - With `file_path`: `⚠️ NOT EVERY SHADER WAS COMPILED — shader file …` when an
+      operator the file feeds has no shader or no compile result. Before:
+      `✅ ALL SHADERS COMPILE OK`.
+    - The receipt after `create_td_node` and `update_td_node_parameters`:
+      `⚠️ MISSING SHADER on <node> after this edit: … Nothing shows that a shader was
+      compiled: this is not a pass.` or `⚠️ No compile result on <node> after this edit:
+      the Info DAT says neither "Compiled Successfully" nor an error, so nothing shows
+      that the shader was compiled. This is not a pass; read it with get_glsl_status.`
+      Before: `✅ GLSL compile OK on <node>.` After an edit of an operator without
+      shader DAT parameters and without a compile result the receipt says nothing.
+    - The component's status and receipt have three new parts: `compiled`, `shader_pars`
+      (the shader DAT parameters the operator has) and `"empty": true` on a source whose
+      DAT holds no text. `ok` is false without `compiled`, and for a missing or empty
+      shader DAT. The file form has `compiled` too.
+    - The shader DAT parameters read grow by four (`gdat` of the GLSL MAT, and
+      `ptcomputedat`, `vertcomputedat`, `primcomputedat` of the GLSL Copy POP), so a
+      text edit of a DAT one of them names now gets the compile receipt, and
+      `create_td_node` lists those that are set on the new operator in its `wired
+      shader-source pars` line.
+    - With a component older than 1.16.0 `get_glsl_status` gives the same answers: the
+      client reads the Info DAT text the status carries and the missing DAT its sources
+      name (an empty DAT it cannot see: that reads NO COMPILE RESULT). The receipt of an
+      older component carries no Info DAT text, so where it said `✅ GLSL compile OK on
+      <node>.` the client now says `No GLSL compile error on <node>. This webserver
+      component is older than MCP API 1.16.0 and does not say whether the shader was
+      compiled: check with get_glsl_status.`
   - `update_td_node_parameters` refuses to switch `allowCooking` off on a component that
     holds the webserver component (with the default install `/`): `Refused: /project1
     contains the TD Builder webserver component …, which this tool talks through.
@@ -649,10 +697,26 @@
   - Recorded answers (`tests/fixtures/live_answers/answers.json`): four new cases
     (`update.refused_cooking_off`, `script.result_not_read`, `method.result_not_read`,
     `status.kept_script_result_not_read`) and two changed ones
-    (`create.parameters_set`, `create.older_no_position_only_parameters_asked`).
+    (`create.parameters_set`, `create.older_no_position_only_parameters_asked`). For
+    the GLSL verdict: 23 new cases (`glsl.no_shader_dat_missing`,
+    `glsl.no_shader_dat_empty`, `glsl.no_shader_none_set`,
+    `glsl.no_shader_none_of_several_set`, `glsl.no_shader_to_check`,
+    `glsl.no_compile_result`, `glsl.no_compile_result_long_log`,
+    `glsl.compiled_but_a_dat_missing`, `glsl.older_ok_read_from_the_log`,
+    `glsl.older_no_shader_said_ok`, `glsl.older_no_compile_result_said_ok`,
+    `glsl.file_not_compiled`, `glsl.file_older_no_shader_said_ok`,
+    `create.glsl_no_shader`, `update.glsl_no_shader`, `update.glsl_no_shader_empty_dat`,
+    `update.glsl_no_shader_none_set`, `update.glsl_no_shader_none_of_several_set`,
+    `update.glsl_no_shader_to_check`, `update.glsl_no_compile_result`,
+    `update.glsl_compiled_op_has_errors`, `update.older_glsl_compile_not_said`,
+    `update.older_glsl_no_shader_said_ok`). No recorded answer text changed. In seven
+    cases only the stand-in reply did, which now carries `compiled` as a current
+    component's reply does (`glsl.ok`, `glsl.op_errors_only`, `glsl.file_all_ok`,
+    `glsl.file_op_errors`, `glsl.both_arguments`, `create.glsl_sidecars_ok`,
+    `update.glsl_ok`).
   - `MCP/td-webserver/README.md` has the steps to reload the component in an open project
     (the Re-Init Network pulse) with the check that the version changed, and
-    `MCP/live_client/bridge_contract.py` has six new rows (four for 1.16.0, two for the
+    `MCP/live_client/bridge_contract.py` has eight new rows (six for 1.16.0, two for the
     unlisted changes of 1.15.0).
 - **A script's `project.save` is checked against the file TouchDesigner really writes**
   (ticket 64; webserver component MCP API 1.15.0). `execute_python_script` refuses a

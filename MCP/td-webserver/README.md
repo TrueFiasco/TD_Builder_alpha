@@ -132,6 +132,13 @@ off for its own save and passes one that switches it on, or that saves the same
 new file twice; lets `project.save(None)` through; and answers "Handler execution
 error" and records no edit when a script's `result` or a method's return value
 cannot be read. Nothing in the client says so: swap the component.
+It also calls a GLSL operator "ok" when nothing failed, whether or not a shader
+was compiled, and does not say in the receipt after an edit whether the shader was
+compiled (see "A GLSL operator without a shader"). For `get_glsl_status` the
+client reads the Info DAT text of the status itself and gives the answer a
+current component gets; after an edit it says `No GLSL compile error on <node>.
+This webserver component is older than MCP API 1.16.0 and does not say whether the
+shader was compiled: check with get_glsl_status.`
 
 Each clause above has a row in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
@@ -594,6 +601,47 @@ has), and the client turns it into a note. Wildcard names count as missing when
 they match nothing. The check is in the live receipt only, not in `td_validate`
 (owner's answer). This receipt is imported at request time, so an older
 component beside a newer one gets it too (see below).
+
+## A GLSL operator without a shader
+
+`get_glsl_status` said "GLSL COMPILE OK" whenever nothing had failed. A GLSL POP
+whose Compute Shader DAT is not there has no error and no compile error, only a
+warning about the path, and its Info DAT holds no compile result at all (measured
+on 2025.33550; three stored builds of an evaluation round were called OK that
+way, `reports/ticket80-eval-follow-ups.md`, section 5). Since MCP API 1.16.0 a
+status carries `compiled`: the Info DAT says "Compiled Successfully" and names
+no failure. `ok` needs it. What the tool answers for one operator:
+
+- **GLSL COMPILE OK** only when the Info DAT says "Compiled Successfully", every
+  shader DAT that a parameter names is there and holds text, and the operator
+  has no error.
+- **MISSING SHADER** when a parameter names a DAT that does not exist
+  (`"dat": null` in `shader_sources`, as before), or one that holds no text
+  (`"empty": true`, new), or when the operator has shader DAT parameters and
+  none names a DAT. The answer names the parameter and the DAT, and says whether
+  the Info DAT reports a compile for another stage.
+- **NO COMPILE RESULT** when the shader DATs are there and hold text, and the
+  Info DAT says neither "Compiled Successfully" nor an error. The answer shows
+  what the Info DAT holds.
+- **NO SHADER TO CHECK** when the operator has none of the shader DAT parameters
+  this check reads (`shader_pars` is empty: a GLSL Select POP) and its Info DAT
+  holds no compile result. It is neither a pass nor a fault.
+- **GLSL COMPILE FAILED**, and "compiled, but the op has errors", as before. The
+  second is now said only with "Compiled Successfully" in the Info DAT.
+
+With `file_path` the headline is "ALL SHADERS COMPILE OK" only when every
+operator checked is OK; one that has no shader or no compile result makes it
+"NOT EVERY SHADER WAS COMPILED". The receipt after an edit says "GLSL compile
+OK" only with `compiled`; otherwise it names the missing or empty DAT, or says
+that there is no compile result. For an operator without shader DAT parameters
+and without a compile result it says nothing.
+
+The parameters read are `pixeldat`, `vertexdat`, `computedat` (GLSL TOP, GLSL
+Multi TOP, GLSL POP, GLSL Advanced POP, GLSL COMP), `pdat`, `vdat`, `gdat` (GLSL
+MAT) and `ptcomputedat`, `vertcomputedat`, `primcomputedat` (GLSL Copy POP). The
+last four joined the list in 1.16.0, so a text edit of a DAT one of them names
+now gets the compile receipt too, and `create_td_node` lists those set on a new
+operator among its wired shader DATs. `shader_pars` lists the ones an operator has.
 
 ## Two components in one TouchDesigner
 

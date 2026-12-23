@@ -302,8 +302,9 @@ is written as before.
 
 The live server reads the KB for this once per process, at the first write that
 carries a text or a number: 2 to 3 s and a peak of about 340 MB that is released
-(measured at full machine load, 23 December 2026); the table it keeps is under a
-kilobyte.
+(measured at full machine load, 23 December 2026); the table it keeps is about
+3 kilobytes with the KB build for 2025.33550 (53 operators) and empty with KB
+0.2.2.
 
 The answer of both tools carries `menuRule` (the number of the component's rule),
 `menuChecked` (how many written values the rule judged) and `menuRepaired`

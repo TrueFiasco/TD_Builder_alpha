@@ -2167,10 +2167,11 @@
   and 33 from refused to valid, all built. The 1,850 answers of ticket 150's 925 designs
   are byte for byte the same.
   Not changed: a wire into a *palette* component follows rules of its own, and 186 of the
-  4,800 are still valid and not built, all of them such wires. Most are a wire with an
-  input number into a palette component inside another component, which the build refuses
-  though nothing is wrong with it; the rest name one wire twice, or are not judged below
-  the top level.
+  4,800 are still valid and not built, all of them such wires. Most are an `inputs` entry,
+  or a wire with an input number, into a palette component inside a component given as an
+  operator: the build refuses it though nothing is wrong with it. The same design under
+  `containers` builds. The rest name one wire twice, give the one input two sources, or
+  name a place inside the palette component that is not there.
 - **`td_validate` reads a node's type and level the way the build does** (ticket 65).
   The layout planner decides where a node with no position goes and how much room the
   helper DATs docked under it need, and `td_validate` reads the same plan to name

@@ -154,6 +154,29 @@ RECIPES = [
         "hydrate": "find_operator_examples('lfoCHOP_Class')",
     },
     {
+        # Ticket 25's salvaged speed line (ticket 133, item 7), from the Speed CHOP's
+        # own KB record: a rate in, a running total out, added up on every frame it cooks.
+        "id": "speed_control_smooth",
+        "title": "A speed control that changes smoothly (Speed CHOP)",
+        "text": "RECIPE — A speed control that changes smoothly. Time multiplied by a speed "
+                "(absTime.seconds * speed in an expression, uTime * uSpeed in a shader) jumps "
+                "the moment the speed changes, because the whole product is worked out again "
+                "from the start. Add the speed up instead: a Speed CHOP turns a rate (units "
+                "per second) into a running total, adding it on every frame it cooks, so a new "
+                "speed only changes how fast the value moves on from where it is. Give it the "
+                "speed as a channel (a Constant CHOP or a slider's channel), or with no input "
+                "set its Speed parameter (speed). Bind the target parameter to it "
+                "(op('speed1')[0], or a Null CHOP after it); in a GLSL TOP send it as a uniform "
+                "(vec0name uPhase, vec0valuex op('speed1')[0]) and use uPhase where "
+                "uTime * uSpeed was. Set Limit Type (limittype) to loop with Minimum 0 and "
+                "Maximum one cycle (1, or 6.2832 in radians) so the value stays small: a value "
+                "that grows very large starts to step. Reset Pulse (resetpulse) sets it back "
+                "to the Reset Value. Keywords: speed control, smooth speed change, phase, "
+                "integrate speed, time times speed jumps, uTime uSpeed, animation speed.",
+        "ops": ["Speed CHOP", "Constant CHOP", "Null CHOP", "GLSL TOP"],
+        "hydrate": "find_operator_examples('speedCHOP_Class')",
+    },
+    {
         "id": "blend_modes_composite",
         "title": "Composite layers using blend modes",
         "text": "RECIPE — Composite layers using different blend modes. Stack layers with a Composite "

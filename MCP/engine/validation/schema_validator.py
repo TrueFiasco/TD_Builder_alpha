@@ -99,8 +99,9 @@ class SchemaValidator:
 
         # Convert TDNetwork to dict if needed
         from core.models import TDNetwork, Connection, ParameterValue
+        from core.param_values import plain
         if isinstance(network_json, TDNetwork):
-            # Convert to dict using the same serialization as NetworkBuilder
+            # Convert to dict
             from enum import Enum
             def _serialize(obj):
                 """Recursively serialize dataclasses and enums."""
@@ -136,11 +137,21 @@ class SchemaValidator:
                 else:
                     return obj
 
+            def _operator(op):
+                """An operator, each ``{"raw": X}`` among its parameter values as X."""
+                said = _serialize(op)
+                params = said.get("parameters") if isinstance(said, dict) else None
+                if isinstance(params, dict):
+                    said["parameters"] = {
+                        k: [plain(x) for x in v] if isinstance(v, list) else plain(v)
+                        for k, v in params.items()}
+                return said
+
             network_dict = {
                 "format_version": network_json.format_version,
                 "format_layer": network_json.format_layer.value,
                 "metadata": _serialize(network_json.metadata),
-                "operators": [_serialize(op) for op in network_json.operators],
+                "operators": [_operator(op) for op in network_json.operators],
                 "connections": [_serialize(conn) for conn in network_json.connections]
             }
         else:

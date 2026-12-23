@@ -23,7 +23,7 @@ were, in the builder.
 from __future__ import annotations
 
 import re
-from typing import Any, Iterator, NamedTuple, Optional
+from typing import Any, Iterator, List, NamedTuple, Optional
 
 from . import design_parts as _parts
 from . import param_names as _names
@@ -31,6 +31,7 @@ from . import param_values as _values
 
 # The ways a parameter goes (``Entry.kind``).
 STEP = "step"                # through the name step, then the menu step
+RAW = "raw"                  # {"raw": X}: through the name step, then written as it is
 RESOLUTION = "resolution"    # ``resolution: [w, h]`` -> resolutionw, resolutionh
 VECTOR = "vector"            # ``t: [1, 2, 3]`` -> tx, ty, tz
 INDEXED = "indexed"          # ``fromrange: [0, 1]`` -> fromrange1, fromrange2
@@ -72,10 +73,10 @@ INDEXED_PARAMS = {
 class Entry(NamedTuple):
     """One parameter on its way into the file.
 
-    ``kind``        which way it goes (``STEP`` ...)
+    ``kind``        which way it goes (``STEP`` ...; ``RAW``: past the menu step)
     ``given``       its name as the design gives it
-    ``written``     the name it is written under (``STEP``; for ``NO_LABEL`` the name that
-                    was refused), else ""
+    ``written``     the name it is written under (``STEP``, ``RAW``; for ``NO_LABEL`` the
+                    name that was refused), else ""
     ``value``       its value, read (``param_values.value_and_expr``). ``STEP``: what the
                     menu step gets, which beside an expression is the constant written
                     with it (0 unless the design gives one)
@@ -113,6 +114,7 @@ def entries(params: dict, td_type: str, op_type: str, owner: str, *, resolve=Non
     for param_name, param_value in params.items():
         if not strict and not isinstance(param_name, str):
             continue
+        raw = _values.is_raw(param_value)
         try:
             param_value, inline_expression, promote = _values.value_and_expr(
                 owner, param_name, param_value)
@@ -149,6 +151,10 @@ def entries(params: dict, td_type: str, op_type: str, owner: str, *, resolve=Non
             yield Entry(NO_LABEL, param_name, td_param_name, param_value, inline_expression)
             continue
 
+        if raw:         # {"raw": X}: written as it is (ticket 105)
+            yield Entry(RAW, param_name, td_param_name, param_value, None)
+            continue
+
         # {"expr": "...", "value": ...} was taken apart above (value_and_expr).
         if promote and isinstance(param_value, str):
             # Auto-detect expression strings containing TD Python patterns; both
@@ -159,6 +165,42 @@ def entries(params: dict, td_type: str, op_type: str, owner: str, *, resolve=Non
                 param_value = 0  # Default value for expression parameters
 
         yield Entry(STEP, param_name, td_param_name, param_value, inline_expression)
+
+
+def written_unchecked(parts, *, resolve=None) -> List[str]:
+    """Every parameter the design gives as ``{"raw": X}`` and a build writes, as
+    ``operator.parameter`` with the name the design gives it, in the design's order. A list
+    with such a component counts once. Not named, because not written from the value: the
+    parameters of a palette component, the link of a DAT that names its file, and a name
+    that is no parameter."""
+    names = []
+    for node in parts.design.walk():
+        if node.is_palette and not node.parent_form:
+            continue
+        params = node.params_or_none() or {}
+        asked = [k for k, v in params.items()
+                 if any(_values.is_raw(x) for x in (v if isinstance(v, (list, tuple)) else [v]))]
+        if not asked:
+            continue
+        token = node.token if node.parent_form else _parts.written_token(node)
+        out = set()
+        if token.startswith("DAT:") and _names.take_file_link(dict(params), node.raw.get("file")):
+            out = {k for k in asked if str(k).lower() in _names.DAT_FILE_LINK_PARAMS}
+        op_type = design_type(node)
+        if isinstance(op_type, str):
+            out |= {e.given for e in entries(_parts.writer_params(node, parts), token, op_type,
+                                             node.name, resolve=resolve, strict=False)
+                    if e.kind == NO_LABEL}
+        names += [f"{node.name}.{k}" for k in asked if k not in out]
+    return names
+
+
+def unchecked_sentence(names, most: int = 8) -> Optional[str]:
+    """The one entry of ``warnings`` that names them, or None when there is none."""
+    if not names:
+        return None
+    more = f", and {len(names) - most} more" if len(names) > most else ""
+    return f"Written unchecked, as asked: {', '.join(names[:most])}{more}."
 
 
 class Step(NamedTuple):
@@ -193,7 +235,8 @@ def menu_step(node, parts, *, own=None, linked=None, resolve=None) -> Iterator[S
     the ones the writer gets for it (``design_parts.writer_params``; ``own`` and
     ``linked`` are handed on to it), walked as the writer walks them (``entries``). A node
     the build writes no parameter for, or whose type cannot be read, yields nothing; a
-    value no build can write is passed over (the build refuses the design on it)."""
+    value no build can write is passed over (the build refuses the design on it), and so is
+    ``{"raw": X}``, which never gets there."""
     token = node.token if node.parent_form else _parts.written_token(node)
     op_type = design_type(node)
     if not token or not isinstance(op_type, str):

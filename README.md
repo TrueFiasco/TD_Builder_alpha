@@ -111,8 +111,6 @@ An older component keeps working with a newer client, without the newer answers.
 
 ## Known limitations
 
-- BASIC-mode `.toe` building (from-scratch networks) emits parameter-format warnings; the LOSSLESS
-  round-trip path (the CLIs / `td_fixture_pipeline`) is solid.
 - Palette components go on an operator (`{"name": "b1", "palette": "bloom"}`); a `palette` key on
   the whole design is refused with a message saying so.
 - See [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md).

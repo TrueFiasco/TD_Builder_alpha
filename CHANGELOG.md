@@ -23,7 +23,9 @@
     component, `subcompname` of an external component, a DAT's file link, a component's
     custom values, list items, and a GLSL TOP's shader links. In it are the values the build
     sets itself (`attribscope` on a SOP to CHOP, `outputattrs` on a GLSL POP). All four
-    calls of `_param_lines` take their dictionary from it.
+    calls of `_param_lines` take their dictionary from it. It follows ticket 160: a shader
+    link the design leaves empty is one the build writes also when the design's own DAT of
+    the helper's name stands before the operator.
   - `resolve_menu_value` and both value maps are untouched.
   - Proof: 6,196 designs (`scripts/design_corpus`, 39 of them new and hand-written
     for this move) snapshotted before and after: no built file, no warning and no
@@ -32,6 +34,23 @@
     under the same name and in the same order. The 38 values a check of the design alone
     does not see are the sources a build gives a conversion operator from its first wire,
     each an expression.
+- **A design may give a parameter value as `{"raw": X}`: X is written as it is** (ticket 105,
+  menu check slice 3). No map, no repair and no judgement touches X, and it is never taken
+  for an expression; the parameter's name is resolved like any other. The build names every
+  parameter given this way in one entry of `warnings`: "Written unchecked, as asked:
+  lfo1.wavetype, comp1.operand." (in the design's order; after 8, ", and 5 more"). Until now
+  the build stopped on the form while `td_validate` called the design valid.
+  - X is one text or one number. A truth value, a list, an object, or `raw` beside another
+    key is refused before anything is written, by `td_validate` and the build with the same
+    sentence, which shows the form.
+  - Defined once, in `MCP/engine/core/param_values.py` (`is_raw`, `plain`, `raw_problem`).
+    Every reader of a value asks it: the writer, a component's custom values, the order of
+    In and Out operators, the points and layers of a list operator, the DAT a link names, the
+    checks of wires and layouts, and the schema stage of `td_validate`.
+  - A value for a component's own menu may be a word that menu lacks: it is written into
+    the file as given. What TouchDesigner shows for it after loading is not measured; set
+    by script, such a menu falls to its first entry (ticket 159).
+  - `td_convert` keeps the form. A component of a list may use it.
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"
@@ -540,6 +559,29 @@
   `warnings` that the `shaders/` folder there is no longer used; it does not delete it.
   Links stay relative, never absolute (ticket 17). The `td_build_project` description, the
   skill's error table and the GLSL expert prompts say the same.
+- **The offline command line builds with the build `td_build_project` runs** (ticket 111;
+  behaviour change for `Tools/offline Builder tools/td_build.py`; the tool's answers and files
+  do not change). The command had a writer of its own that checked nothing and read a design
+  shape no other part of TD Builder reads: a design in the tool's shape gave "0 operators ...
+  Success!", and a parameter or a wire it could not take was left out without a word. Now one
+  design gives the same files, the same refusal and the same answer on both roads:
+  - it reads the design `td_build_project` and `td_validate.py` take, and prints the tool's
+    answer as JSON on stdout (`--verbose` puts the builder's log on stderr);
+  - it writes the packed `.toe` or `.tox`; the `toecollapse` step by hand is only needed when
+    that program is not found, and then the exit code is 1 and the command says so;
+  - **the old shape with `"nodes"` is refused** with a message that shows the one to write.
+    Nothing documented it, and `td_validate.py` read it as an empty design;
+  - `--format canonical` (it built an empty project) and `--no-validate` (the checks are the
+    build's own now) are gone; `--format lossless` works as before;
+  - exit codes: 0 built, 1 not built, 2 the command could not start. The launcher passes them on;
+    it ended with 0 whatever happened.
+
+  The build functions moved from `MCP/server_core/mcp_server.py` to
+  `MCP/server_core/design_build.py`, which needs neither the server nor the `mcp` package. The
+  command's own writer is gone: `api/network_builder.py` is in `quarantine/`, and the half of
+  `TOEBuilder` that wrote new projects is deleted (it now refuses a network that was not
+  parsed from a file). The notes on "BASIC mode" in the README, the demo walkthrough, the known
+  issues and the how-to skill's `offline.md` described that writer and are corrected.
 - **The KB's menu lists are guarded** (menu-token ticket 12). `scripts/census_guard.py`
   checked which operators the KB holds and nothing about their menus, so a KB in which a
   whole family had lost its lists passed every test. It now also pins, for each family,

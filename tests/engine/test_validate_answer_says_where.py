@@ -199,6 +199,22 @@ def test_a_design_that_cannot_be_read_has_no_location_field(tool):
         assert "operators[0] ('n1')" in error["message"]
 
 
+def test_a_refusal_of_table_data_has_the_fields_of_a_finding_without_a_location(tool):
+    """Ticket 88's refusal (one table with two different sets of rows) is a sentence the
+    tool writes itself, before the validator runs: no validator finding, so no location.
+    Its one error is written by hand; this holds it to the shape of a finding."""
+    design = {"operators": [_op("a")], "table_data": {"t": [["1"]]}}
+    answer = json.loads(asyncio.run(srv._dispatch_tool(
+        "td_validate", {"network": design, "table_data": {"t": [["2"]]}}))[0].text)
+    assert (answer["valid"], answer["total_errors"], answer["warnings"]) == (False, 1, [])
+    (error,) = answer["errors"]
+    assert "'t' gets its rows twice" in error["message"]
+    said = seam.validate_finding(ValidationError(
+        code="TABLE_DATA", stage=error["stage"], severity=error["severity"],
+        message=error["message"]))
+    assert error == said and "location" not in error
+
+
 # ---------------------------------------------------------------------------
 # Every finding of every stage: the validator's own, plus its location
 # ---------------------------------------------------------------------------
@@ -358,12 +374,35 @@ def test_the_stop_follows_the_budget_and_is_no_typed_number(tool, monkeypatch):
     assert listed[16 * 1024] > 1.9 * listed[8 * 1024] > 0
 
 
-def test_a_budget_too_small_for_one_finding_lists_none_and_counts_them_all(tool, monkeypatch):
+@pytest.mark.parametrize("verbose", [False, True])
+def test_a_budget_too_small_for_one_finding_lists_none_and_counts_them_all(
+        tool, monkeypatch, verbose):
+    """What says how the design stands is never cut. It is 352 bytes for 400 errors, 780
+    with the seven stage results, which do not grow with the design, so only a budget set
+    under that (``TD_ANSWER_MAX_BYTES``) has no room for one finding. The answer is then
+    that fixed part alone, longer than such a budget, and still true."""
+    design = _wrong(40, renamed=3)
+    whole = _former(tool.report(design), verbose)
     monkeypatch.setattr(srv, "ANSWER_MAX_BYTES", 200)
-    answer = tool.validate(_wrong(40, renamed=3))
-    assert answer["valid"] is False and answer["errors"] == [] == answer["warnings"]
+    answer = tool.validate(design, verbose=verbose)
+    not_listed = answer.pop("not_listed")
+    assert answer == {**whole, "errors": [], "warnings": []}
+    assert answer["valid"] is False
     assert (answer["total_errors"], answer["total_warnings"]) == (40, 3)
-    assert (answer["not_listed"]["errors"], answer["not_listed"]["warnings"]) == (40, 3)
+    assert (not_listed["errors"], not_listed["warnings"]) == (40, 3)
+    if verbose:
+        assert answer["stages"]["semantic"] == {"passed": False, "errors": 40, "warnings": 3}
+    assert tool.size(design, verbose=verbose) < 1024
+
+
+@pytest.mark.parametrize("verbose", [False, True])
+def test_an_answer_with_no_finding_is_never_changed(tool, monkeypatch, verbose):
+    """Nothing can be left out of it, so it says nothing of a stop, whatever the budget."""
+    design = DESIGNS["valid"]
+    monkeypatch.setattr(srv, "ANSWER_MAX_BYTES", 50)
+    text = tool.text(design, verbose=verbose)
+    assert text == json.dumps(_former(tool.report(design), verbose))
+    assert json.loads(text)["valid"] is True and "not_listed" not in text
 
 
 # ---------------------------------------------------------------------------

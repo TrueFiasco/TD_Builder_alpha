@@ -1898,8 +1898,10 @@
   `not_listed` says how many more errors and warnings there are, and that fixing the listed
   ones and validating again shows the rest. `valid`, `total_errors`, `total_warnings` and
   the stage results of `"verbose": true` stay whole and true, so a cut list never makes a
-  design look valid. How many findings fit is measured against `ANSWER_MAX_BYTES`; no count
-  is typed in. **An answer that fit before is byte for byte the same.** Measured with KB
+  design look valid. That part is never cut: it is 352 bytes for 400 errors and 780 with
+  the seven stage results, which do not grow with the design. How many findings fit is
+  measured against `ANSWER_MAX_BYTES`; no count is typed in. **An answer that fit before
+  is byte for byte the same**, and an answer with no finding is never changed. Measured with KB
   0.2.2 on 925 designs, plain and verbose (the 919 of ticket 144 and six long ones): the
   1,837 answers under the budget are unchanged, and the 13 over it now take 24,339 to
   24,526 bytes, each list the start of the former one. The tool's description is

@@ -2042,12 +2042,19 @@ def _validate_lists_that_fit(answer: dict) -> dict:
     on the answer itself, so it follows the budget: 400 operators of a type that does not
     exist answered with 62 KB, where a session reads 24,576 bytes whole and the client
     cuts the rest in the middle. One finding is shaped by ``api.validate.validate_finding``
-    (``_validate_finding`` here), which the command line uses too."""
+    (``_validate_finding`` here), which the command line uses too.
+
+    What says how the design stands is never cut. It is 352 bytes for 400 errors and 780
+    with the seven stage results, which do not grow with the design. Only a budget set
+    under that (``TD_ANSWER_MAX_BYTES``) has no room for one finding: the lists are then
+    empty, ``not_listed`` counts every finding, and the answer is that fixed part, longer
+    than such a budget. An answer with no finding has nothing to leave out and is never
+    changed."""
     def size(part) -> int:
         return len(json.dumps(part))      # ASCII: json.dumps escapes the rest
 
     limit = ANSWER_MAX_BYTES
-    if size(answer) <= limit:
+    if size(answer) <= limit or not (answer["errors"] or answer["warnings"]):
         return answer
     cut = {**answer, "errors": [], "warnings": [],
            "not_listed": {"errors": len(answer["errors"]), "warnings": len(answer["warnings"]),

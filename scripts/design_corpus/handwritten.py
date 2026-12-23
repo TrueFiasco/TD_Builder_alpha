@@ -840,6 +840,31 @@ def designs() -> dict:
         op("d1", "text", "DAT", parameters={"SyncFile": True, "language": "glsl"})]}
     out["writer/the file parameter of an operator that is no DAT"] = {"operators": [
         op("m1", "moviefilein", "TOP", parameters={"file": "a.mov", "play": False})]}
+    # --- ticket 156: a parameter named in another letter case, or given twice -----------
+    for kind, family, name, value in (
+            ("webserver", "DAT", "MinProtocol", "tls13"), ("sopto", "POP", "Polygons", "ignore"),
+            ("alembicin", "POP", "LoadType", "immediate"),
+            ("texturemap", "POP", "Outsidenearfaru", 0.5),
+            ("noise", "TOP", "PERIOD", 2), ("sopto", "CHOP", "AttribScope", "N"),
+            ("glsl", "POP", "OutputAttrs", "N"), ("glsl", "TOP", "PixelDat", "own1"),
+            ("script", "CHOP", "Callbacks", "own1"), ("line", "POP", "PT0POSX", 2)):
+        out[f"letter case/{name} of a {kind} {family}"] = {"operators": [
+            op("n1", kind, family, parameters={name: value}),
+            op("own1", "text", "DAT", text="# x")]}
+    out["letter case/a GLSL TOP with uniforms and its own pixel DAT"] = {"operators": [
+        op("n1", "glsl", "TOP", parameters={"PixelDat": "own1", "ComputeDat": ""},
+           uniforms=[{"name": "uTime", "type": "float", "value": 1.0}]),
+        op("own1", "text", "DAT", text="// x")]}
+    out["letter case/a component's own parameter named like a built-in one"] = {"operators": [
+        op("c1", "container", "COMP", customPars=[{"name": "Opacity", "type": "float"}],
+           parameters={"Opacity": 0.3, "opacity": 0.7, "Display": False})]}
+    out["letter case/one parameter given twice"] = {"operators": [
+        op("n1", "noise", "TOP", parameters={"Period": 5, "period": 3, "t": [1, 2, 3], "tx": 9}),
+        op("w1", "webserver", "DAT", parameters={"minprotocol": "tls13", "MinProtocol": "tls11"})]}
+    out["letter case/an empty link to a helper DAT"] = {"operators": [
+        op("g1", "glsl", "TOP", parameters={"pixeldat": ""})]}
+    out["letter case/the two viewers of an Annotate COMP"] = {"operators": [
+        op("a1", "annotate", "COMP", parameters={"opviewer": "a", "Opviewer": "b"})]}
     out["writer/list items beside another parameter"] = {"operators": [
         op("l1", "line", "POP", parameters={"pt0pos": [1, 2, 3], "pt1posx": 4, "numpts": 2})]}
     out["writer/a list field by its label"] = {"operators": [

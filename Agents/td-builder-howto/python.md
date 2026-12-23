@@ -41,7 +41,7 @@ causes, both seen on a Base COMP (2025.33550 only):
 - **An exception in `__init__`.** The class DAT's own `scriptErrors()` is empty too.
   Correcting the DAT's text repairs it without a pulse.
 
-After setting up or editing an extension, read `comp.extensions` and the component's
+After setting up or editing an extension, read `str(comp.extensions)` and the component's
 `scriptErrors()` in a later call: a `None` in the list is a block that is empty or did
 not build.
 

@@ -297,7 +297,7 @@ def test_the_fields_of_a_starting_point_follow_the_operators_settings():
     ("POP:line", {"attr0name": {"expr": "'color'"}}),
     ("POP:line", {"attr0customname": "glow", "attr0type": "matrix"}),    # storage not known
     ("POP:line", {"attr0customname": "divs", "divmethod": "defpersegment"}),   # a name twice
-    ("POP:line", {"attr0customname": "a", "attr1customname": "a"}),
+    ("POP:line", {"attr0name": "color", "attr1customname": "colorr"}),    # one name, two fields
     ("POP:point", {"createp": False}),                         # a point without a field
 ])
 def test_no_starting_list_where_the_fields_cannot_be_told(td_type, params):

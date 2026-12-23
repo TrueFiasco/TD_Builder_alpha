@@ -1743,6 +1743,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             raise ValueError(" ".join(errors))
         for w in warnings:
             self._warn(w)
+        if cparm is None:
+            # Ticket 102: the design names no item, so the list is the one a new operator
+            # starts with, where the KB in use says which that is.
+            cparm, values = _STARTS.blocks(td_type, rest)
         lines = []
         for code, value in values:
             value, expr, promote = self._value_and_expr(name, code, value)

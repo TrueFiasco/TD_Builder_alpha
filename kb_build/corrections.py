@@ -24,7 +24,9 @@ down for the registry's metadata.
 
 The value a new operator starts with, where it is not the declared default, is
 data of its own (starting_values_path, made by gen_starting_values.py); load()
-adds it and apply() writes it on the parameter as ``starts_at``.
+adds it and apply() writes it on the parameter as ``starts_at``. The same file
+holds how many blocks each sequence of a new operator has; apply() writes that
+on the operator's record as ``starts_with_blocks``.
 """
 from __future__ import annotations
 
@@ -43,6 +45,8 @@ DATA_DIR = Path(__file__).resolve().parent / "corrections_data"
 ANY_WORD = "keeps_any_word"
 # On a parameter that starts elsewhere than its declared default: {"val": ...} or {"expr": ...}.
 STARTS_AT = "starts_at"
+# On an operator: the number of blocks of each of its sequences when it is new, {"pt": 2}.
+STARTS_WITH = "starts_with_blocks"
 
 
 class CorrectionError(ValueError):
@@ -112,6 +116,7 @@ def load(td_build: str) -> tuple[dict, dict[str, set[str]]]:
             raise CorrectionError(f"{f.name} is for TouchDesigner {doc.get('td_build')}, "
                                   f"the census for {td_build}")
     data[STARTS_AT] = starts["operators"]
+    data[STARTS_WITH] = starts.get("blocks", {})     # a file made before ticket 102 has none
     if any_word_path(td_build).is_file():
         _add_any_word(data, any_word_path(td_build))
     measured: dict[str, set[str]] = {}
@@ -273,7 +278,7 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
                              "types", "limits", "former_names", "menu_blocks", "new_operators",
                              "descriptions", "machine_menus", "updated", "menu_words",
                              "menu_words_filled", "typed_menu", "former_words", "any_word",
-                             STARTS_AT)}
+                             STARTS_AT, STARTS_WITH)}
     by_key = {(o.get("family"), o.get("name")): o for o in operators}
 
     def find(fam: str, name: str, why: str) -> dict:
@@ -561,6 +566,18 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
         counts[STARTS_AT] += p.get(STARTS_AT) != start
         p[STARTS_AT] = dict(start)
 
+    by_name = {o.get("name"): o for o in operators}
+    for name, blocks in data.get(STARTS_WITH, {}).items():
+        if name not in by_name:
+            raise CorrectionError(f"{STARTS_WITH}: {name} is not in the registry")
+        if not isinstance(blocks, dict) or not blocks:
+            raise CorrectionError(f"{STARTS_WITH}: {name} has no blocks")
+        for seq, n in blocks.items():
+            if not (isinstance(seq, str) and seq and type(n) is int and n >= 0):
+                raise CorrectionError(f"{STARTS_WITH}: {name}.{seq} is not a number of blocks")
+        counts[STARTS_WITH] += by_name[name].get(STARTS_WITH) != blocks
+        by_name[name][STARTS_WITH] = dict(blocks)
+
     # A pointer must point somewhere real.
     for name, lc in data.get("lifecycle", {}).items():
         succ = lc.get("successor")
@@ -670,4 +687,5 @@ def summary_line(counts: dict[str, int]) -> str:
         f"  menus TouchDesigner fills from the machine, values dropped: {c['machine_menus']}",
         f"  menus that keep any word, marked: {c['any_word']}",
         f"  parameters that start elsewhere than their default: {c[STARTS_AT]}",
+        f"  operators whose starting blocks are recorded: {c[STARTS_WITH]}",
     ])

@@ -15,6 +15,10 @@ them differ in one default that an expression sets there). What the samples lack
 types, which settings go together) and the Layer Mix TOP were measured in 33070 itself, and
 built points and layers were read back there. `.cparm` must be packed before `.parm` (the
 builders' file order does that).
+
+A design that names no item gets the list a new operator starts with (`starting`), where
+the KB in use says how many blocks that is: TouchDesigner makes those blocks only when the
+operator first cooks, so a file that leaves them out does not hold them (ticket 102).
 """
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -313,6 +317,61 @@ def take(td_type: str, params: Dict[str, Any], owner: str):
               for i in range(items) for f, spec in fields.items()
               for n, s in enumerate(spec.suffixes)]
     return cparm_text(base, fields), rest, values, errors, warnings
+
+
+# every name a design could use for a field of a point: with all of them "used",
+# point_fields() also gives the fields whose setting cannot be judged
+_EVERY_NAME = frozenset(n + s for n, f in _FIXED.items() for s in ("", *f.suffixes))
+
+
+def starting(td_type: str, params: Optional[Dict[str, Any]], blocks: Optional[Dict[str, int]],
+             values: Optional[Dict[str, Any]] = None
+             ) -> Tuple[Optional[str], List[Tuple[str, Any]]]:
+    """The list of an operator whose design names no item, as a new operator has it.
+
+    ``blocks``  how many blocks each sequence of a new operator has ({"pt": 2})
+    ``values``  where a field of a block starts when that is not the default of its
+                definition ({"pt1posx": 1.0}); None for a field no line can carry
+    Both are measurements and are handed in (core/starting_values.py reads them from the
+    KB in use): this module knows the fields of an item, never how many items are new.
+
+    -> (.cparm text, [(code, value)]) as take() gives them, or (None, []) where nothing
+    is written: the operator has no such list, the measurement names no block of it, or
+    the fields cannot be told for certain from ``params`` (a setting that is an expression
+    or a label, an attribute whose storage is not known, a name used twice, a field that
+    starts at no plain value). TouchDesigner then makes the list on the operator's first
+    cook, as it did before."""
+    layers = td_type == "TOP:layermix"
+    base = "lay" if layers else "pt" if td_type in POINT_POPS else None
+    count = (blocks or {}).get(base) if base else None
+    if type(count) is not int or not 1 <= count <= MAX_ITEMS:
+        return None, []
+    params = params or {}
+    if any(is_item(td_type, c) for c in params):
+        return None, []                 # the design's own list: take() writes it
+    if layers:
+        fields = _LAYER
+    else:
+        if any(re.search(r"[A-Z /]", str(c)) for c in params) \
+                or any(re.match(r"attr\d", str(k), re.I) and _plain(v) == _EXPRESSION
+                       for k, v in params.items()):
+            return None, []             # a setting by its label, or one only TouchDesigner knows
+        fields, unknown = point_fields(td_type, params)
+        ends = [f + s for f, spec in fields.items() for s in spec.suffixes]
+        if unknown or _taken_names(params, fields) or len(ends) != len(set(ends)) \
+                or fields.keys() != point_fields(td_type, params, _EVERY_NAME)[0].keys():
+            return None, []
+    starts = {str(k).lower(): v for k, v in (values or {}).items()}
+    out = []
+    for item in range(count):
+        for name, spec in fields.items():
+            for n, end in enumerate(spec.suffixes):
+                code = f"{base}{item}{name}{end}"
+                value = starts[code] if code in starts else spec.defaults[n]
+                if value is None:
+                    return None, []
+                out.append((code, value))
+    return (cparm_text(base, fields), out) if out else (None, [])
 
 
 def cparm_text(base: str, fields: Dict[str, Field]) -> str:

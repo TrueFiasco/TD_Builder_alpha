@@ -285,7 +285,9 @@ def _apply_blocks(ops, blocks, starts=None):
 def test_the_build_writes_the_blocks_on_the_operators_record():
     ops, before = _registry(), _registry()
     counts = _apply_blocks(ops, {"Lamp TOP": {"pt": 2, "attr": 1}})
-    assert ops[0] == {**before[0], "starts_with_blocks": {"pt": 2, "attr": 1}}
+    assert ops[0]["starts_with_blocks"] == {"pt": 2, "attr": 1}
+    assert set(ops[0]) == {*before[0], "starts_with_blocks"}
+    assert [p["code"] for p in ops[0]["parameters"]] == ["tz", "r", "font"]
     assert ops[1] == before[1] and counts[K.STARTS_WITH] == 1
     once = copy.deepcopy(ops)
     assert _apply_blocks(ops, {"Lamp TOP": {"pt": 2, "attr": 1}})[K.STARTS_WITH] == 0

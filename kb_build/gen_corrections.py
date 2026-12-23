@@ -661,7 +661,7 @@ def dumps(doc: dict) -> str:
     top = list(doc.items())
     for i, (k, v) in enumerate(top):
         comma = "," if i < len(top) - 1 else ""
-        if k in ("operators", "lifecycle", "new_operators"):
+        if k in ("operators", "lifecycle", "new_operators", "blocks"):
             out.append(f"  {json.dumps(k)}: {{")
             items = list(v.items())
             for j, (name, rec) in enumerate(items):

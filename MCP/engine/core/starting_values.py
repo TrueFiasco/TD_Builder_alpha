@@ -22,6 +22,9 @@ TouchDesigner build it was measured on (``starts_measured_on``). The object also
       the build's pass. After the last operator is written, each node of the design
       gets a line for every starting value its ``.parm`` file has no line for. Both
       builders call it once, in the tail they share.
+  ``blocks(td_type, params)``
+      the list a new operator starts with, for a node whose design names no item of
+      it (ticket 102, below).
 
 A parameter the design sets is never written again, whatever way the design sets it,
 because the pass reads the finished ``.parm`` file and not the design: a name that has a
@@ -53,6 +56,18 @@ value as well, so a KB made before the mark, or a value the mark misses, is stil
 A node whose parameters come from a file is skipped as a whole: a palette component and
 an ``external_tox`` placeholder. So is a node the build makes without the design asking
 (the root, a helper DAT, a parent made up for the ``"parent"`` form).
+
+THE BLOCKS OF A NEW OPERATOR (ticket 102). A Line POP made in TouchDesigner has two
+points, a Point POP and a Primitive POP one, a Layer Mix TOP one layer. TouchDesigner
+makes them when the operator first cooks, so a file that leaves the list out does not
+hold them. The KB build records how many blocks each sequence of a new operator has on
+the operator's record as ``starts_with_blocks`` ({"pt": 2}); where a field of a block
+starts is the ``starts_at`` of its parameter (``pt1posx`` of a Line POP). ``blocks``
+hands both to ``core/item_lists.py``, which knows how a list is written, and the builders
+write the result where they write the list of a design that names its items. Only the
+lists a file has to state are written (``item_lists.starting``); every other sequence
+TouchDesigner makes with the operator. A KB without ``starts_with_blocks`` names no
+block, and every file is written as before.
 """
 from __future__ import annotations
 
@@ -71,6 +86,7 @@ logger = logging.getLogger(__name__)
 
 FIELD = "starts_at"
 MARK = "points_at"                     # inside FIELD: what the value points at
+BLOCKS = "starts_with_blocks"          # on an operator: {sequence: its blocks when new}
 MEASURED_ON = "starts_measured_on"
 # The mode numbers of a ``.parm`` line: a constant, a Python expression.
 CONSTANT, EXPRESSION = 0, 49
@@ -107,6 +123,10 @@ class Starts:
     ``values``       {token: {parameter: (constant, expression or None)}}: what a build
                      writes for a parameter the design leaves out
     ``left_out``     {token: {parameter: reason}}: recorded in the KB, never written
+    ``blocks``       {token: {sequence: the number of its blocks on a new operator}}
+    ``items``        {token: {parameter: constant}}: where a field of such a block starts
+                     (left out above with the reason ``ITEM``); None where it starts at
+                     no value one line can carry
     ``measured_on``  the TouchDesigner build the values were measured on, or ""
 
     False when the KB has no value to write.
@@ -115,6 +135,8 @@ class Starts:
     def __init__(self):
         self.values: Dict[str, Dict[str, Value]] = {}
         self.left_out: Dict[str, Dict[str, str]] = {}
+        self.blocks: Dict[str, Dict[str, int]] = {}
+        self.items: Dict[str, Dict[str, Any]] = {}
         self.measured_on = ""
 
     def __bool__(self) -> bool:
@@ -216,6 +238,27 @@ def _judge(token: str, record: dict, links: frozenset) -> Tuple[Optional[Value],
     return (value, None), None
 
 
+def _plain_start(start):
+    """The constant a field of a block starts at, or None where ``start`` holds no value
+    one line can carry (an expression, a reference, text of several lines)."""
+    if not isinstance(start, dict) or start.get(MARK) is not None:
+        return None
+    expr, value = start.get("expr"), start.get("val")
+    if expr is not None and not (isinstance(expr, str) and not expr.strip() and "val" in start):
+        return None
+    if not _scalar(value) or (isinstance(value, str) and ("\n" in value or "\r" in value)):
+        return None
+    return value
+
+
+def _counts(blocks) -> Dict[str, int]:
+    """{sequence: blocks} of one operator's record, without what is no count of blocks."""
+    if not isinstance(blocks, dict):
+        return {}
+    return {seq: n for seq, n in blocks.items()
+            if isinstance(seq, str) and seq and type(n) is int and n >= 1}
+
+
 def read(kb) -> Starts:
     """The starting values of a KB given as the object KB/operators.json holds."""
     out = Starts()
@@ -227,21 +270,27 @@ def read(kb) -> Starts:
     links = None
     operators = kb.get("operators")
     for record in operators if isinstance(operators, list) else []:
-        parameters = record.get("parameters") if isinstance(record, dict) else None
-        if not isinstance(parameters, list):
+        if not isinstance(record, dict):
             continue
-        token = None
-        for parameter in parameters:
+        parameters = record.get("parameters")
+        token, counts = None, _counts(record.get(BLOCKS))
+        if counts:
+            token = token_of(record)
+            if token:
+                out.blocks.setdefault(token, counts)        # a token's first record counts
+        for parameter in parameters if isinstance(parameters, list) else []:
             if not isinstance(parameter, dict) or parameter.get(FIELD) is None \
                     or not isinstance(parameter.get("code"), str):
                 continue
-            if token is None:
-                token = token_of(record)
-                links = helper_links() if links is None else links
+            token = token_of(record) if token is None else token
+            links = helper_links() if links is None else links
             if not token or parameter["code"] in out.values.get(token, {}) \
                     or parameter["code"] in out.left_out.get(token, {}):
                 continue            # no token to find it by, or the token's second record
             value, why = _judge(token, parameter, links)
+            if _item_lists.is_item(token, parameter["code"]):
+                out.items.setdefault(token, {})[parameter["code"].lower()] = \
+                    _plain_start(parameter[FIELD])
             if why:
                 out.left_out.setdefault(token, {})[parameter["code"]] = why
             else:
@@ -270,13 +319,27 @@ def load(source=None) -> Starts:
         try:
             raw = path.read_bytes()
             # (most KBs in use have no such field: no need to parse 37 MB to learn that)
-            if b'"' + FIELD.encode() + b'"' in raw:
+            if any(b'"' + name.encode() + b'"' in raw for name in (FIELD, BLOCKS)):
                 got = read(json.loads(raw))
         except (OSError, ValueError) as exc:
             logger.warning("starting values not read from %s (%s): a parameter a design "
                            "leaves out gets its declared default", path.name, exc)
         _CACHE["key"], _CACHE["starts"] = key, got
     return _CACHE["starts"]
+
+
+def blocks(td_type: str, params, source=None):
+    """The list a new operator of the token ``td_type`` starts with, for a node whose
+    design names no item of it: (.cparm text, [(code, value)]) as ``item_lists.take``
+    gives them for a design that names its items, or (None, []) where the KB in use
+    records no block for it or the list cannot be written for certain
+    (``item_lists.starting``). ``params``: the node's parameters, which decide the
+    fields of an item."""
+    starts = load(source)
+    counts = starts.blocks.get(td_type)
+    if not counts:
+        return None, []
+    return _item_lists.starting(td_type, params, counts, starts.items.get(td_type))
 
 
 # --------------------------------------------------------------------------------------

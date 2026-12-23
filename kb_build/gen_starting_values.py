@@ -12,6 +12,11 @@ kb_build/corrections.py puts them on the parameter records as ``starts_at`` (tic
 hold: "own_operators" (inside the component itself) or "touchdesigner" (a component
 built into TouchDesigner). A builder must not write those.
 
+The same measurement read how many blocks each sequence of the new operator had: a Line
+POP has two points, a Layer Mix TOP one layer. They go into the same file under
+``blocks`` and onto the operator's record as ``starts_with_blocks`` (ticket 102). A file
+that leaves such a list out does not hold its blocks, so a builder writes them.
+
 Left out, and counted in the output: whatever left_out() names. No value is printed:
 the measurement was made on one machine, and a value of that machine must not get out.
 
@@ -41,6 +46,9 @@ ABOUT = {
     "val": "a constant", "expr": "an expression",
     "points_at": "the value names an operator a built file may not hold: own_operators, inside "
                  "the component itself; touchdesigner, a component built into TouchDesigner",
+    "blocks": "the number of blocks each sequence of a new operator had, read one call after "
+              "the operator was made: {operator: {sequence: number}}. kb_build/corrections.py "
+              "writes it on the operator's record as starts_with_blocks.",
 }
 _TOUCHDESIGNER = re.compile(r"^/(sys|ui)/|\bop\.TD[A-Z]")
 _OWN = re.compile(r"^\./\w|\bop\(")
@@ -76,10 +84,26 @@ def left_out(optype: str, op: dict, code: str, rec: dict, names: list[str]) -> O
     return None
 
 
+def blocks_of(op: dict) -> dict:
+    """{sequence: its number of blocks} as read on the new operator, by sequence name;
+    {} where the operator has no sequence or the reading failed. A count that is no
+    whole number is a measurement nobody understands yet: it raises."""
+    read = (op.get("blocks") or {}).get("script")
+    if not isinstance(read, dict) or any(str(k).startswith("!") for k in read):
+        return {}
+    for seq, n in read.items():
+        if not (isinstance(seq, str) and seq and type(n) is int and n >= 0):
+            raise ValueError(f"{op['label']}: the sequence {seq!r} was read with {n!r} blocks, "
+                             f"which is no whole number")
+    return dict(sorted(read.items()))
+
+
 def generate(measured: dict, names: list[str]) -> tuple[dict, Counter]:
     """(the tracked file, how many were left out by reason)."""
-    out, skipped = {}, Counter()
+    out, blocks, skipped = {}, {}, Counter()
     for optype, op in sorted(measured["operators"].items(), key=lambda kv: kv[1]["label"]):
+        if blocks_of(op):
+            blocks[op["label"]] = blocks_of(op)
         starts = {}
         for code, rec in op["differs"].items():
             if not rec["script_vs_declared"]:
@@ -92,7 +116,8 @@ def generate(measured: dict, names: list[str]) -> tuple[dict, Counter]:
             starts[code] = {**rec["script"], **({"points_at": where} if where else {})}
         if starts:
             out[op["label"]] = starts
-    return {"_about": ABOUT, "td_build": measured["td_build"], "operators": out}, skipped
+    return {"_about": ABOUT, "td_build": measured["td_build"], "operators": out,
+            "blocks": blocks}, skipped
 
 
 def main() -> int:
@@ -109,6 +134,8 @@ def main() -> int:
           f"{sum('points_at' in r for r in recs)} of them point at an operator")
     for why, n in skipped.most_common():
         print(f"  left out, {why}: {n}")
+    print(f"  the blocks of {sum(map(len, doc['blocks'].values()))} sequences on "
+          f"{len(doc['blocks'])} operators")
     path = args.out_dir / corrections.starting_values_path(measured["td_build"]).name
     text = gen_corrections.dumps(doc)
     if args.check:

@@ -972,8 +972,8 @@ def test_compare_excludes_model_fields_for_replay_lane_only(tmp_path):
 
 
 # ===========================================================================
-# work_file_re (ticket 17): a docked shader is a file beside a PROJECT build,
-# or text embedded in the DAT of a STANDALONE .tox — either counts, and re /
+# work_file_re (tickets 17, 72): a docked shader is a file beside a LINKED build,
+# or text embedded in the DAT of a STANDALONE one (the default) — either counts, and re /
 # not_re apply to whichever is found.
 # ===========================================================================
 _WF_SPEC = {"tox": "wf.tox", "work_file_re": [
@@ -1051,3 +1051,23 @@ def test_work_file_re_real_standalone_build(tmp_path):
                         "shader": _AUTHORED}]}, "wf")
     assert not (tmp_path / "shaders").exists()
     assert _wf_score(tmp_path) == []
+
+
+def test_work_file_re_real_default_toe_build(tmp_path):
+    # Ticket 72: a .toe embeds its shaders by default, so a scenario globbing
+    # **/shaders/*_pixel.glsl must find the text inside the expanded .toe.dir.
+    _require_toecollapse()
+    for p in (str(AGENT_EVAL_DIR.parents[1]),
+              str(AGENT_EVAL_DIR.parents[1] / "MCP" / "server_core"),
+              str(AGENT_EVAL_DIR.parents[1] / "MCP" / "engine")):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+    ToeBuilderBridge(tmp_path, verbose=False).build_from_design(
+        {"operators": [{"name": "glsl1", "type": "glsl", "family": "TOP",
+                        "shader": _AUTHORED}]}, "wf")
+    assert not (tmp_path / "shaders").exists()
+    res = S.ScoreResult(scenario_id="wf", lane="replay", verdict="PASS")
+    S._score_artifact({"toe": "wf.toe", "work_file_re": _WF_SPEC["work_file_re"]},
+                      None, tmp_path, res)
+    assert res.failures == [], res.failures

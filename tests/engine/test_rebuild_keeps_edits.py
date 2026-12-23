@@ -235,8 +235,10 @@ POP = {"name": "px", "type": "glsl", "family": "POP", "shader": "// DESIGN\nvoid
 
 
 def _toe(tmp_path, ops):
+    # "standalone": false -- these files are linked, so a rebuild writes them again;
+    # a default build embeds the text and writes no file (ticket 72).
     b = bridge.ToeBuilderBridge(Path(tmp_path), verbose=False)
-    b.build_from_design({"operators": copy.deepcopy(ops)}, "proj")
+    b.build_from_design({"operators": copy.deepcopy(ops), "standalone": False}, "proj")
     return b
 
 

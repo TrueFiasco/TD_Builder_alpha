@@ -33,10 +33,10 @@ class ToxBuilder(ToeBuilderBridge):
         network = design.get("network_design", design)
         component_name = component_name or network.get("project", "component")
         # Ticket 17: a .tox is a standalone component by default -- shader/script text is
-        # embedded in its DATs and nothing is linked on disk. "standalone": false (a .tox
-        # meant for one project) links files relatively instead, like a .toe.
+        # embedded in its DATs and nothing is linked on disk (a .toe too, since ticket 72).
+        # "standalone": false (a .tox meant for one project) links files relatively instead.
         self.standalone = _truthy(network.get("standalone", True))
-        self._linked_files = []
+        self._reset_file_tracking()
         self._artifact = f"{component_name}.tox"
 
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -186,6 +186,8 @@ end
                  f"beside the .toe that loads this component.")
             self.build_warnings.append(w)
             self.log(f"    WARNING: {w}")
+        # Ticket 72: name files an earlier linked build left that this one ignores.
+        self._report_unused_files()
 
         toc_path = self._write_tox_toc(component_name)
         self._write_component_summary(component_name)

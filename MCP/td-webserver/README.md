@@ -291,6 +291,15 @@ value}`. Without hints (no KB, a KB whose records carry no marks, another client
 the component judges by TouchDesigner's list and the machine names alone: an old
 word is then refused, and a menu that keeps any word is held to its list.
 
+Measured with this component on 2025.33550 (23 December 2026): a menu's own
+default that its list lacks is a value the rule accepts, and TouchDesigner then
+holds what a new operator holds (Remap TOP `interp`; GLSL TOP `glslversion`, where
+that is not the first entry), so the answer says the value reads back differently.
+On the Movie File Out TOP the list of `videopixelformat` follows `videocodec`
+inside one script: that is the case the second judgement of a refused value is
+for. A parameter of style `Menu` can have no list at all (`menuNames` is None); it
+is written as before.
+
 The live server reads the KB for this once per process, at the first write that
 carries a text or a number: 2 to 3 s and a peak of about 340 MB that is released
 (measured at full machine load, 23 December 2026); the table it keeps is under a

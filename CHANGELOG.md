@@ -871,7 +871,11 @@
   On the published KB 0.2.2 the table is empty, so until a KB with marks is installed
   an old word is refused and a menu that keeps any word is held to its list. A script
   gets the rule as `set_menu(op_or_path, name, value)`. The reply carries `menuRule`,
-  `menuChecked` and `menuRepaired`.
+  `menuChecked` and `menuRepaired`. Run live on TouchDesigner 2025.33550 as a second
+  copy beside the installed 1.15.0 (the record is in `docs/WHAT_IS_TESTED.md`).
+  Measured there: written by script, a menu's own default that its list lacks gives
+  what a new operator holds (Remap TOP `interp`; GLSL TOP `glslversion`, where that is
+  not the first entry).
 - **A skill installer with a manifest and a drift check** (ticket 23):
   `scripts/install_skills.py` (`install`/`update`, `check`, `uninstall`) copies every
   `Agents/<folder>/SKILL.md` and the files beside it, writes `.td-builder-skills.json`

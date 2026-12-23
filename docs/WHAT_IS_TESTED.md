@@ -70,7 +70,7 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
 | 2025.32460 | The knowledge base of v0.2.0 was indexed from it. | Not used since: the knowledge base now follows 2025.33070. |
 | 2025.32820 | Release 0.2.1 was certified against it, with a census of 647 operators. The build gate's live ground truth was captured on it, and the palette registry (277 components) was harvested from it. | It is no longer installed on the maintainer's machine (pull request 144), and no run after release 0.2.1 is recorded on it: none of the webserver components from MCP API 1.7.0 on and none of the builder's changes since. |
 | 2025.33070 (the published knowledge base, 0.2.2, follows it) | Census of 650 operators. Parameter names were measured on it, and the input counts of all 650 operators read from it. The live tools were reworked after the upgrade to it (webserver MCP API 1.7.0). Built custom parameters and POP point lists were loaded in it and read back. The webserver's listen address was measured on it: every interface by default, this machine only with the local-only lock. On 2026-12-18: four guidance facts (pull request 104), each edit as one undo step (106, MCP API 1.9.0) and where a GLSL compile failure shows (107). The numbered save was measured on it too (122). On 2026-12-23 the component parser read its palette (see "Existing files read offline"). | No record of a full build-gate run on this build; the gate still compares against the 2025.32820 ground truth. No record of a webserver component from MCP API 1.11.0 on running in it. |
-| 2025.33550 (the census, the builder's input limits and the next KB build follow it) | The census, the parameter measurements, most live checks since 2026-12-18 and the built files opened in it: listed by date below this table. | No acceptance probe and no agent eval scenario has run in it; the stored A/B builds were loaded by hand after their trials. The only recorded run of MCP API 1.16.0 is as a second copy beside the installed 1.15.0 one (pull request 165). MCP API 1.17.0, the component on `main`, has not run in TouchDesigner: its check of menu values (ticket 108) is tested against a stand-in parameter only. The measurements of tickets 92 and 93 left out the 65 device and window operators. The published knowledge base lacks its 5 new operators and 40 new parameters until the next KB build. The Follow Agent toggle (pull request 127) was not checked with the owner watching, as its ticket asked. |
+| 2025.33550 (the census, the builder's input limits and the next KB build follow it) | The census, the parameter measurements, most live checks since 2026-12-18 and the built files opened in it: listed by date below this table. | No acceptance probe and no agent eval scenario has run in it; the stored A/B builds were loaded by hand after their trials. The only recorded runs of MCP API 1.16.0 and of MCP API 1.17.0, the component on `main`, are as second copies beside the installed 1.15.0 one (pull requests 165 and 200). The measurements of tickets 92 and 93 left out the 65 device and window operators. The published knowledge base lacks its 5 new operators and 40 new parameters until the next KB build. The Follow Agent toggle (pull request 127) was not checked with the owner watching, as its ticket asked. |
 | Any other build, and builds before 2025 | Nothing recorded. | [PREREQUISITES.md](../PREREQUISITES.md) asks for 2025 or later. |
 
 **On 2025.33550, by date.**
@@ -136,6 +136,19 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     raises, so nothing in it ran), a result that cannot be read answered as such, and the GLSL check
     on 29 GLSL operators. Nothing was saved and the scratch components were deleted; the second
     component took a restore point, a copy of the saved project file, on its first edit.
+  - MCP API 1.17.0 (ticket 108, pull request 200) ran as a second copy on a port of its own beside
+    the installed 1.15.0, in a scratch host, on 13 operators in a scratch container (no device,
+    window or network operator). Through the two edit tools: a menu value refused with the menu's
+    words and not written; a label, another case, a position and a word that lacks its trailing
+    tab written as the menu's word; an old word refused without hints and written as the current
+    word with the hints of KB build three; a value marked raw written unchecked; a machine-filled
+    menu and, with its hint, a menu that keeps any word written as before; the same on create;
+    `set_menu` in a script. Three writes through the installed 1.15.0 showed the client's sentence
+    for an older component. Measured beside it: written by script, the own default of a menu whose
+    list lacks it gives what a new operator holds (Remap TOP `interp`; GLSL TOP `glslversion`,
+    where that is not the first entry), and on a Movie File Out TOP that never recorded one menu's
+    list follows another parameter inside the same script. Nothing was saved and the scratch
+    components were deleted.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,
     three from the palette and a changed copy of one, were loaded into a scratch container with
     cooking off, only read, and deleted. TouchDesigner gives the constant, whatever text is saved

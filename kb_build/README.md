@@ -155,11 +155,11 @@ already holds some (a published `KB/operators.json`): a removed note would stay 
 **Expertise text comes from the tracked files.** The two expertise files the build
 reads, `td_network_patterns.yaml` (`ingest_recipes`: the `pattern` rows) and
 `palette_semantic_catalog.yaml` (`ingest_palette`), are read from `Agents/expertise/`
-of the checkout `kb_build/` sits in (`common.EXPERTISE_INPUTS`), never from
-`New KB build/Resources/expertise/`: that folder is an untracked June 2026 copy that
-misses every later fix (ticket 53). It is left in place and no longer read. The files
-quarantined in December 2026 (`quarantine/guidance_2026_12/expertise/`) are not build
-inputs. The build refuses, before touching `--out`, when one of the two files is
+of the checkout `kb_build/` sits in (`common.EXPERTISE_INPUTS`). The untracked June 2026
+copy in the main tree, `New KB build/Resources/expertise/`, misses every later fix: that
+folder is left in place and no longer read (ticket 53). The files quarantined in
+December 2026 (`quarantine/guidance_2026_12/expertise/`) are not build inputs. The
+build refuses, before touching `--out`, when one of the two files is
 missing, is not tracked by git, or has uncommitted changes, so the KB holds committed
 text. Run the build from the main tree on `main`, as for every other input. A new
 expertise input must be added to `common.EXPERTISE_INPUTS` (the preflight checks

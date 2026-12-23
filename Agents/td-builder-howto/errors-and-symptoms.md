@@ -30,6 +30,7 @@ Part of `td-builder-howto`. [SKILL.md](SKILL.md) says when to read this file.
 | A GLSL TOP needs a 4th input | GLSL TOP has 3 inputs. GLSL Multi TOP starts with one connector that takes many. |
 | Constant TOP colour reads lower than set when alpha is below 1 | Its `premultrgbbyalpha` toggle is on by default, so colour is multiplied by alpha (1, 0.5, 0.25 at alpha 0.5 reads 0.5, 0.25, 0.125). |
 | A live tool says TD "accepted the connection but did not answer" | The message names the reason Windows sees: busy, frozen, a dialog a script opened, minimized, cooking switched off, or closed. Call `get_td_info` once (it says why within a few seconds), then tell the user; do not retry in a loop. After a script, do not run it again: `get_mutation_status(script_id="last")` gives its result. |
+| A live tool stops answering right after a script called `loadTox()` | TouchDesigner may be waiting on a "File load version conflict" window: the `.tox` names a newer build than the running TouchDesigner (rule 3, `live.md`). Ask the user to look for that window and answer it; the row above says what to do next. |
 | `create_td_node`: name already exists | Use that node or pick another name |
 | Re-imported `.tox` has all-broken references | Export wrote absolute paths — should have built with relative refs from the start (see rule 5, `SKILL.md`) |
 | Project breaks when moved/zipped/opened elsewhere | Asset referenced by absolute path — copy assets into project folder, reference relatively |

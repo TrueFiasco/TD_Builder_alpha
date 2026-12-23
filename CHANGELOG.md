@@ -3,6 +3,21 @@
 ## Unreleased
 
 ### Changed
+- **How-to skill: a `.tox` that names a newer build, loaded by a script** (ticket 126, from
+  ticket 100's measurement; guidance text only). Rule 3 in
+  `Agents/td-builder-howto/live.md`, which holds the rule on dialogs a script opens, gains
+  one bullet: in TouchDesigner 2025.33070 a script's `loadTox()` on a `.tox` whose file
+  names build 2025.33550 stops inside `loadTox()` on a "File load version conflict" window,
+  and nothing after that line runs until someone answers it. Before a script loads a `.tox`
+  that came from somewhere else, the agent asks which TouchDesigner saved it, and has the
+  user drag the file in when that is newer than the running one or not known.
+  `errors-and-symptoms.md` gains one row (a live tool stops answering right after
+  `loadTox()`) that points to the rule, and `docs/KNOWN_ISSUES.md` one row with the pair of
+  builds and the limits of the measurement: one pair of builds, a script inside a project
+  file and not a request through the live server, a `.tox` this project built with its
+  build line set to the newer number. `SKILL.md` and `docs/NON_NEGOTIABLES.md` are not
+  changed. `live.md` goes from 12,824 to 13,737 characters and `errors-and-symptoms.md`
+  from 7,557 to 7,873, each under the 16,000 a file beside `SKILL.md` may hold.
 - **A built file writes the parameters its build number would otherwise start elsewhere**
   (ticket 100; behaviour change for parameters a design leaves out). TouchDesigner fills a
   parameter a file leaves out the way the build named in the file's `.build` did, and every
@@ -166,6 +181,33 @@
     says so in one line.
   - A test that made a build with no written stubs gave it `{"pages": {}}`. It now gives a
     file with one stub, for a page none of its records is.
+- **Eight small gaps from the check of every done ticket's criteria** (ticket 133).
+  - **Guide pages, server:** a `KB/guide_stubs.json` nested too deep for Python's JSON
+    reader raised `RecursionError`, and every `get_operator_info` call answered "internal
+    error". It now counts as missing, like any file that cannot be read: operators answer,
+    pages answer with their first words, and one line on stderr names the file.
+  - **KB build, recipes:** a new recipe, `speed_control_smooth`, takes effect at the next KB
+    build. It says that time multiplied by a speed jumps whenever the control moves and
+    nothing reports it, and that the control goes into a Speed CHOP whose output is used
+    instead. It is 116 word pieces, so the embedding model reads it whole. It is written
+    from the Speed CHOP's KB record, which explains the integration but not the jump. This
+    is the KB home of ticket 25's salvaged line; the skill's `ui.md` has had the line
+    since ticket 122.
+  - **Critic expertise:** `Agents/expertise/critique_patterns.yaml` now passes creative and
+    technical reviews at 0.75, as the critic's `config.yaml` does (it said 0.65), and a test
+    holds the two together. Its `final_approval` (0.95) still differs from the config's
+    0.75; which one is meant is not decided here.
+  - **How-to skill:** the failed-callback paragraph moved from `glsl.md` to a "Script
+    operators" section of `python.md`, the file `SKILL.md` sends a Script operator to. It
+    points to the Script operator rows of `errors-and-symptoms.md`; `glsl.md` keeps a
+    one-line pointer to it. `SKILL.md` is unchanged.
+  - **Documents:** `MCP/td-webserver/README.md` says why a POP's values come through
+    `get_top_info` and not a new tool (ticket 41). `kb_build/README.md` names the folder it
+    no longer reads in the same sentence (ticket 53).
+  - **Tests:** `get_cook_performance` is tested with one operator of each of the seven
+    families, each family filter giving its own (ticket 40); the old test had three.
+  - **Already right:** the KB build has read a recipe's `value:` since ticket 58. No key
+    parameter of the patterns file comes out empty, so nothing changed there.
 - **KB build: guide and page text reaches search** (ticket 73; build code only, takes
   effect at the next KB rebuild, no KB was built here). Five faults ticket 56's count found:
   - *Authoring guides are split, not cut.* Every section of the ten `Write a …` guides was
@@ -758,6 +800,12 @@
   through `td_build_project`" now says it is about `.toe`/`.tox` files: on the
   live server it read as forbidding scripts. Session primers and the two builder
   expert prompts match.
+- **Two sentences on what a saved file holds** (ticket 138; guidance text only). The analysis
+  skill said that every parameter in a file is a choice someone made, and
+  `docs/TOE_FORMAT_LEARNINGS.md` that TouchDesigner writes no parameter at its default. Both
+  now speak of the declared default and name what else is in a file: the value a new operator
+  starts with, where that is another one (a Camera COMP at `tz` 5), and the unchanged parts of
+  a vector, which TouchDesigner writes together with the changed one.
 - **A parameter a design leaves out starts where a new operator starts** (ticket 101, the
   builder half; it takes effect with a KB that holds `starts_at`, which the published KB
   0.2.2 does not, so no build changes until the next KB is in use). TouchDesigner gives a
@@ -1768,6 +1816,17 @@
   `MCP/td-webserver/modules/utils/version.py`), and the tool-count rule reads the page too.
   `docs/KNOWN_ISSUES.md` gets no row for a component written without a family (ticket 74):
   since pull request 173, `td_build_project` refuses it in `td_validate`'s own sentence.
+- **The tested page has the live runs after `b9531091`** (ticket 140). `docs/WHAT_IS_TESTED.md`
+  adds ticket 101's live proof, recorded in a comment on pull request 192: ten built `.tox`
+  files loaded in 2025.33550, 87 operators and 4,847 parameters compared with the same
+  operators made by script, all 124 written starting values equal; 48 network, device, audio
+  and SDK operators were not loaded. And ticket 100's measurements (pull request 198): in
+  2025.33070 a `.toe` that names 2025.33550 opens only after the "File load version conflict"
+  dialog and a script's `loadTox()` of such a `.tox` stops on it, while a built file, which
+  names 2025.31760, opened with no dialog there and in 2025.33550; and the 12 parameters on 8
+  operators that start elsewhere under the older number. The page says that no built `.toe`
+  naming 2025.31760 with the seven written has been opened in 2025.33550 yet (ticket 142). No
+  other pull request merged since `b9531091` recorded a live run.
 - **Every live tool call answers about 0.4 s sooner.** Each call builds a new HTTP
   client, and httpx loaded the whole certificate bundle for each one: about 450 ms on
   Windows, although TouchDesigner is reached over plain HTTP. The clients now share one

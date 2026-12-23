@@ -1,0 +1,447 @@
+{
+ "_about": "What errors(), warnings() and the docked Info DAT say about 14 GLSL operators with a broken shader, TouchDesigner 2025.33550, 23 December 2026 (ticket 165). Read by one script in the open project, in a scratch container that was deleted. The cook counts are read three times: before, after errors() and warnings(), after the Info DAT's text.",
+ "broken_and_cooked": {
+  "top": {
+   "type": "glslTOP",
+   "broken": "syntax error in the pixel shader",
+   "errors": "",
+   "warnings": "Warning: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb165/top)",
+   "info": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\nERROR: /tdb165/top_pixel:9: 'tdbNotDeclared' : undeclared identifier \nERROR: 1 compilation errors.  No code generated.\n",
+   "cooks_of_operator_and_info_dat": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ]
+  },
+  "topcompute": {
+   "type": "glslTOP",
+   "broken": "compute mode, syntax error in the compute shader",
+   "errors": "",
+   "warnings": "Warning: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb165/topcompute)",
+   "info": "\n=============\nCompute Shader Compile Results:\nERROR: /tdb165/topcompute_compute:8: 'tdbNotDeclared' : undeclared identifier \nERROR: 1 compilation errors.  No code generated.\n",
+   "cooks_of_operator_and_info_dat": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ]
+  },
+  "multi": {
+   "type": "glslmultiTOP",
+   "broken": "syntax error in the pixel shader",
+   "errors": "",
+   "warnings": "Warning: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb165/multi)",
+   "info": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\nERROR: /tdb165/multi_pixel:9: 'tdbNotDeclared' : undeclared identifier \nERROR: 1 compilation errors.  No code generated.\n",
+   "cooks_of_operator_and_info_dat": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ]
+  },
+  "pop": {
+   "type": "glslPOP",
+   "broken": "syntax error in the compute shader",
+   "errors": "  Error: Compile failed (/tdb165/pop)",
+   "warnings": "",
+   "info": "\n=============\nCompute Shader Compile Results:\nERROR: /tdb165/pop_compute:2: 'tdbNotDeclared' : undeclared identifier \nERROR: 1 compilation errors.  No code generated.\n\n==========\n\n",
+   "cooks_of_operator_and_info_dat": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ]
+  },
+  "advanced": {
+   "type": "glsladvancedPOP",
+   "broken": "syntax error in the compute shader",
+   "errors": "  Error: Compile failed (/tdb165/advanced)",
+   "warnings": "",
+   "info": "\n=============\nCompute Shader Compile Results:\nERROR: /tdb165/advanced_compute:2: 'tdbNotDeclared' : undeclared identifier \nERROR: 1 compilation errors.  No code generated.\n\n==========\n\n",
+   "cooks_of_operator_and_info_dat": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ]
+  },
+  "copy": {
+   "type": "glslcopyPOP",
+   "broken": "syntax error in the point shader",
+   "errors": "  Error: Point Shader Compile failed (/tdb165/copy)",
+   "warnings": "",
+   "info": "\n=============\nCompute Shader Compile Results:\nERROR: /tdb165/copy_ptCompute:2: 'tdbNotDeclared' : undeclared identifier \nERROR: 1 compilation errors.  No code generated.\n\n==========\n\n",
+   "cooks_of_operator_and_info_dat": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ]
+  },
+  "matvertex": {
+   "type": "glslMAT",
+   "broken": "syntax error in the vertex shader",
+   "errors": "  Error: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb165/matvertex)",
+   "warnings": "",
+   "info": "Vertex Shader Compile Results:\nERROR: /tdb165/matvertex_vertex:5: 'tdbNotDeclared' : undeclared identifier \nERROR: 1 compilation errors.  No code generated.\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\n\n=============\n\nLinked Successfully\n",
+   "cooks_of_operator_and_info_dat": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ]
+  },
+  "matpixel": {
+   "type": "glslMAT",
+   "broken": "syntax error in the pixel shader",
+   "errors": "  Error: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb165/matpixel)",
+   "warnings": "",
+   "info": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\nERROR: /tdb165/matpixel_pixel:8: 'tdbNotDeclared' : undeclared identifier \nERROR: 1 compilation errors.  No code generated.\n\n=============\n\nLinked Successfully\n",
+   "cooks_of_operator_and_info_dat": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ]
+  },
+  "matlink": {
+   "type": "glslMAT",
+   "broken": "two varyings with another type in each stage",
+   "errors": "  Error: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb165/matlink)",
+   "warnings": "",
+   "info": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\n\n=============\nShader Link Results:\nERROR: Linking vertex and fragment stages: Types must match:\n    vertex stage: \" vec2 vTdbA\"\n    fragment stage: \" vec4 vTdbA\"\nERROR: Linking vertex and fragment stages: Types must match:\n    vertex stage: \" float vTdbB\"\n    fragment stage: \" vec3 vTdbB\"\n",
+   "cooks_of_operator_and_info_dat": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ]
+  },
+  "comp": {
+   "type": "glslCOMP",
+   "broken": "syntax error in the pixel shader",
+   "errors": "",
+   "warnings": "",
+   "info": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\nERROR: /tdb165/comp_pixel:31: 'tdbNotDeclared' : undeclared identifier \nERROR: 1 compilation errors.  No code generated.\n",
+   "cooks_of_operator_and_info_dat": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ]
+  },
+  "complink": {
+   "type": "glslCOMP",
+   "broken": "an input of the pixel shader that nobody writes",
+   "errors": "",
+   "warnings": "",
+   "info": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\nERROR: Linking vertex and fragment stages: Input 'vTdbNobody' in fragment shader has no corresponding output in vertex shader.\n",
+   "cooks_of_operator_and_info_dat": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ]
+  },
+  "compgone": {
+   "type": "glslCOMP",
+   "broken": "pixel DAT deleted",
+   "errors": "  Error: Pixel Shader cannot be empty. (/tdb165/compgone)",
+   "warnings": "Warning: Invalid path for node \"compgone_pixel\" referenced by parameter \"Pixel Shader\" (/tdb165/compgone)",
+   "info": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\nERROR: At least both a Vertex and a Pixel shader must be provided.",
+   "cooks_of_operator_and_info_dat": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ]
+  },
+  "compempty": {
+   "type": "glslCOMP",
+   "broken": "pixel DAT emptied",
+   "errors": "  Error: Pixel Shader cannot be empty. (/tdb165/compempty)",
+   "warnings": "",
+   "info": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\nERROR: At least both a Vertex and a Pixel shader must be provided.",
+   "cooks_of_operator_and_info_dat": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ]
+  },
+  "topunused": {
+   "type": "glslTOP",
+   "broken": "pixel mode, syntax error in the compute DAT, which does not run",
+   "errors": "",
+   "warnings": "",
+   "info": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\n",
+   "cooks_of_operator_and_info_dat": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ]
+   ]
+  }
+ },
+ "repaired_not_cooked": {
+  "top": {
+   "type": "glslTOP",
+   "broken": "syntax error in the pixel shader",
+   "errors": "",
+   "warnings": "Warning: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb165/top)",
+   "info": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\n",
+   "cooks_of_operator_and_info_dat": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     4,
+     4
+    ]
+   ]
+  },
+  "pop": {
+   "type": "glslPOP",
+   "broken": "syntax error in the compute shader",
+   "errors": "  Error: Compile failed (/tdb165/pop)",
+   "warnings": "",
+   "info": "\n=============\nCompute Shader Compile Results:\n\nCompiled Successfully\n\n==========\n\n",
+   "cooks_of_operator_and_info_dat": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     4,
+     4
+    ]
+   ]
+  },
+  "matpixel": {
+   "type": "glslMAT",
+   "broken": "syntax error in the pixel shader",
+   "errors": "  Error: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb165/matpixel)",
+   "warnings": "",
+   "info": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\n\n=============\n\nLinked Successfully\n",
+   "cooks_of_operator_and_info_dat": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     4,
+     4
+    ]
+   ]
+  },
+  "comp": {
+   "type": "glslCOMP",
+   "broken": "syntax error in the pixel shader",
+   "errors": "",
+   "warnings": "",
+   "info": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\n",
+   "cooks_of_operator_and_info_dat": [
+    [
+     3,
+     3
+    ],
+    [
+     3,
+     3
+    ],
+    [
+     4,
+     4
+    ]
+   ]
+  }
+ },
+ "first_and_second_read_after_an_edit_ms": {
+  "comp": {
+   "ms": [
+    537.498,
+    0.005
+   ],
+   "cooks_of_operator_and_info_dat": [
+    [
+     5,
+     5
+    ],
+    [
+     6,
+     6
+    ],
+    [
+     6,
+     6
+    ]
+   ]
+  },
+  "complink": {
+   "ms": [
+    23.62,
+    0.005
+   ],
+   "cooks_of_operator_and_info_dat": [
+    [
+     4,
+     4
+    ],
+    [
+     5,
+     5
+    ],
+    [
+     5,
+     5
+    ]
+   ]
+  },
+  "topunused": {
+   "ms": [
+    0.005,
+    0.004
+   ],
+   "cooks_of_operator_and_info_dat": [
+    [
+     4,
+     4
+    ],
+    [
+     4,
+     4
+    ],
+    [
+     4,
+     4
+    ]
+   ]
+  }
+ }
+}

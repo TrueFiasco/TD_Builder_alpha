@@ -1186,9 +1186,16 @@
     warning and no script error. `get_td_node_errors`, `get_cook_errors` and
     `get_error_summary` called it clean. They now read the Info DAT docked to it and list the
     failure first, as a GLSL compile failure, with the compiler's lines. No Info DAT is made
-    and nothing is cooked for it. A GLSL COMP without an Info DAT, or whose Info DAT holds no
-    compile result, is named as not checked, with the advice to call `get_glsl_status`. An
-    older component says nothing of it.
+    for it. The read can compile a shader that changed since its last cook (24 and 537 ms in
+    the live run, 0.005 ms for an unchanged one), so a scan begins no further read once its
+    reads have taken 50 ms; one long compile can go over that. A GLSL COMP that was left for
+    the next call, has its cooking switched off or has no compile result to read is named as
+    not checked, with the reason and the advice to call `get_glsl_status`. An older component
+    says nothing of it.
+  - The error check after a live edit does not call a GLSL COMP that is not checked a new
+    problem. Those the limit left out are named in a line of their own, since the edit may have
+    broken them. A failure that only the read after the edit reached is reported with its place
+    and the words that it may be older.
   - `get_glsl_status` and the receipt after an edit: an `ERROR:` line keeps the indented
     lines right after it. For a varying with another type in each stage of a GLSL MAT the
     answer ended at `Types must match:`; now the varying and its two types follow. With an

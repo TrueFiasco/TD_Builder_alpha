@@ -712,7 +712,9 @@ _ROWS = (
         key="glsl_comp_errors", since="1.19.0", kind="cannot_tell",
         tools=("get_cook_errors", "get_error_summary", "get_td_node_errors"),
         shows="nothing: an older component calls a GLSL COMP whose shader does not compile "
-              "clean, as TouchDesigner does; get_glsl_status reads it",
+              "clean, as TouchDesigner does; get_glsl_status reads it. A current one reads "
+              "the Info DATs until the reads have taken 50 ms, which is looked at before each "
+              "read, so one long compile goes over it, and names the GLSL COMPs it left out",
         readme="calls a GLSL COMP whose shader does not compile clean"),
     Capability(
         key="glsl_error_lines", since="1.19.0", kind="does_it_here",

@@ -37,10 +37,15 @@ with plain stand-ins.
   shader that does not compile as a warning on a GLSL TOP and as an error on a GLSL
   MAT, and not at all on a GLSL COMP: ``errors()``, ``warnings()`` and
   ``scriptErrors()`` stay empty, and only the Info DAT holds the compiler's lines
-  (measured on 2025.33550, ticket 165). The Info DAT is read as it stands: none is
-  made and nothing is cooked for it.
+  (measured on 2025.33550, ticket 165). No Info DAT is made for it. Reading the text
+  can compile the shader: TouchDesigner cooks the GLSL COMP for the read when something
+  changed since its last cook, and not otherwise, so the text is always right. Measured:
+  0.005 ms when nothing changed, 24 and 537 ms after a changed shader. No member tells
+  beforehand which it is, so ``collect`` begins no further read once they have taken
+  ``GLSL_READ_LIMIT_MS``. One long compile can go over that.
 """
 
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from utils.glsl import (
@@ -208,20 +213,53 @@ def _components(scope: Any, td_module: Any, recurse: bool) -> List[Any]:
 # Measured on 2025.33550: see the module's docstring.
 SILENT_GLSL_TYPES = ("glslCOMP",)
 
-GLSL_BLIND_NOTE = (
-	"TouchDesigner reports no error for a GLSL COMP whose shader does not compile, and "
-	"for these no compile result could be read: call get_glsl_status on each."
+GLSL_READ_LIMIT_MS = 50
+
+# Why the shader of one was not checked.
+GLSL_NO_RESULT = "no compile result to read"
+GLSL_COOKING_OFF = "cooking is switched off"      # the text may be of an older shader
+GLSL_LEFT = "left for the next call"
+
+_GLSL_BLIND_NOTE = (
+	"TouchDesigner reports no error for a GLSL COMP whose shader does not compile, so each "
+	"of these may be broken: call get_glsl_status on it."
+)
+_GLSL_LEFT_NOTE = (
+	f" Those left for the next call were not read because the compiles before them took "
+	f"{GLSL_READ_LIMIT_MS} ms: asking again goes further, since a shader that is compiled "
+	"is read at once."
 )
 
 _GLSL_LINES_SHOWN = 10
+
+_clock = time.perf_counter
 
 
 def is_silent_glsl_op(op: Any) -> bool:
 	return str(getattr(op, "OPType", "") or "") in SILENT_GLSL_TYPES
 
 
+def glsl_unread_note(unread: List[Dict[str, str]]) -> str:
+	"""What the error tools say about the GLSL COMPs ``collect`` did not check."""
+	left = any(entry["why"] == GLSL_LEFT for entry in unread)
+	return _GLSL_BLIND_NOTE + (_GLSL_LEFT_NOTE if left else "")
+
+
+def can_cook(op: Any) -> bool:
+	"""False when cooking is switched off on ``op`` or on a component above it."""
+	try:
+		while op is not None:
+			if getattr(op, "allowCooking", True) is False:
+				return False
+			op = op.parent()
+	except Exception:  # noqa: BLE001
+		pass
+	return True
+
+
 def glsl_result(op: Any) -> Dict[str, Any]:
-	"""What the Info DAT docked to ``op`` says about its shader, read as it stands.
+	"""What the Info DAT docked to ``op`` says about its shader. Reading it can compile
+	the shader (see the module's docstring).
 
 	Returns ``{"path", "info", "errors", "read"}``: ``errors`` are the compiler's
 	errors; ``read`` is False when there is no Info DAT or it holds neither an error
@@ -248,7 +286,7 @@ def glsl_result_message(result: Dict[str, Any]) -> str:
 	"""The error text for a GLSL operator whose Info DAT alone says that the compile
 	failed: where that stands, then the compiler's errors."""
 	errors = result["errors"]
-	lines = [f"the operator reports no error itself; its Info DAT {result['info']} says:"]
+	lines = [f"the Info DAT {result['info']} says:"]
 	lines.extend(errors[:_GLSL_LINES_SHOWN])
 	if len(errors) > _GLSL_LINES_SHOWN:
 		lines.append(f"and {len(errors) - _GLSL_LINES_SHOWN} more")
@@ -452,7 +490,9 @@ def collect(
 	                              # held, before any was dropped or left out
 	     "engine_comps": [...],   # every Engine COMP in scope, by path
 	     "engine_unread": [...],  # those whose state could not be read
-	     "glsl_unread": [...],    # GLSL COMPs with no Info DAT or no compile result in it
+	     "glsl_unread": [...],    # GLSL COMPs that were not checked, {"path", "why"}: no
+	                              # Info DAT or no compile result in it, cooking off, or
+	                              # the reads had taken GLSL_READ_LIMIT_MS
 	     "unread": {source: why}} # a source that raised: "errors", "warnings"
 
 	One finding, whatever its kind::
@@ -496,12 +536,20 @@ def collect(
 			 if wanted & {"glsl_info", "engine"} else [])
 
 	# GLSL COMPs: a shader that does not compile is in none of TouchDesigner's reports.
-	glsl_unread: List[str] = []
+	glsl_unread: List[Dict[str, str]] = []
 	if "glsl_info" in wanted:
 		# Named already, should another build report it as it does for a GLSL TOP.
 		named = {f["path"] for f in found if is_compile_failure_message(f["message"])}
+		begun = _clock()
 		for op in comps:
-			if not is_silent_glsl_op(op) or str(getattr(op, "path", "")) in named:
+			path = str(getattr(op, "path", ""))
+			if not is_silent_glsl_op(op) or path in named:
+				continue
+			if not can_cook(op):
+				glsl_unread.append({"path": path, "why": GLSL_COOKING_OFF})
+				continue
+			if (_clock() - begun) * 1000 >= GLSL_READ_LIMIT_MS:
+				glsl_unread.append({"path": path, "why": GLSL_LEFT})
 				continue
 			result = glsl_result(op)
 			if result["errors"]:
@@ -512,7 +560,7 @@ def collect(
 					"message": glsl_result_message(result), "docked_to": None,
 				})
 			elif not result["read"]:
-				glsl_unread.append(result["path"])
+				glsl_unread.append({"path": path, "why": GLSL_NO_RESULT})
 
 	# Engine COMPs: the loaded component runs in another process, so its operators'
 	# errors are not in errors()/warnings(). What TouchDesigner offers here is the

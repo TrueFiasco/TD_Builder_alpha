@@ -29,11 +29,11 @@ from utils.result import error_result, success_result
 from utils.serialization import safe_serialize
 from utils.td_errors import (
 	ENGINE_BLIND_NOTE,
-	GLSL_BLIND_NOTE,
 	KINDS as FINDING_KINDS,
 	collect as collect_findings,
 	component_path,
 	glsl_failure_text,
+	glsl_unread_note,
 	project_roots,
 	script_error_text,
 )
@@ -2487,10 +2487,10 @@ class TouchDesignerApiService(IApiService):
 			"warnings": warnings_list,
 			"glslCompileFailureCount": len(glsl_failures),
 		}
-		# GLSL COMPs about whose shader nothing could be read: they are not clean.
+		# GLSL COMPs whose shader was not checked: they are not clean.
 		if collected["glsl_unread"]:
 			data["glslNotChecked"] = collected["glsl_unread"]
-			data["glslNote"] = GLSL_BLIND_NOTE
+			data["glslNote"] = glsl_unread_note(collected["glsl_unread"])
 		# Engine COMPs: the loaded component runs in another process, so the errors of
 		# its operators are not visible here; the answer says so.
 		if collected["engine_comps"]:

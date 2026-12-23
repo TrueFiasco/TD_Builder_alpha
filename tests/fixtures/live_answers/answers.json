@@ -834,7 +834,7 @@
   ]
  },
  "cook_errors.glsl_not_checked": {
-  "input": "1c938ce8f00c8505",
+  "input": "0e7d3915814ff874",
   "events": [
    {
     "method": "GET",
@@ -847,7 +847,7 @@
   "content": [
    {
     "type": "text",
-    "text": "No cook errors found in the project.\n\nGLSL COMP(s) not checked: /project1/glsl1. TouchDesigner reports no error for a GLSL COMP whose shader does not compile, and for these no compile result could be read: call get_glsl_status on each."
+    "text": "No cook errors found in the project.\n\nGLSL COMP(s) not checked: /project1/glsl1 (no compile result to read). TouchDesigner reports no error for a GLSL COMP whose shader does not compile, so each of these may be broken: call get_glsl_status on it."
    }
   ]
  },
@@ -906,7 +906,7 @@
   ]
  },
  "summary.glsl_not_checked": {
-  "input": "25892e775539a606",
+  "input": "899670d7dfa57562",
   "events": [
    {
     "method": "GET",
@@ -919,7 +919,7 @@
   "content": [
    {
     "type": "text",
-    "text": "## Error Summary (8 total)\n\n💀 **FATAL**: 1\n❌ **ERROR**: 2\n⚠️ **WARNING**: 1\nℹ️ **INFO**: 4\n5 more from TouchDesigner's own interface (/ui, /sys) left out; pass include_interface=true to see them.\n\nEngine COMP(s) here: /project1/engine1. Not read inside.\n\nGLSL COMP(s) not checked: /project1/glsl1, /project1/glsl2, /project1/glsl3, /project1/glsl4, /project1/glsl5 and 2 more. TouchDesigner reports no error for a GLSL COMP whose shader does not compile, and for these no compile result could be read: call get_glsl_status on each."
+    "text": "## Error Summary (8 total)\n\n💀 **FATAL**: 1\n❌ **ERROR**: 2\n⚠️ **WARNING**: 1\nℹ️ **INFO**: 4\n5 more from TouchDesigner's own interface (/ui, /sys) left out; pass include_interface=true to see them.\n\nEngine COMP(s) here: /project1/engine1. Not read inside.\n\nGLSL COMP(s) not checked: /project1/glsl1 (no compile result to read), /project1/glsl2 (cooking is switched off), /project1/glsl3 (left for the next call), /project1/glsl4 (left for the next call), /project1/glsl5 (left for the next call) and 2 more. TouchDesigner reports no error for a GLSL COMP whose shader does not compile, so each of these may be broken: call get_glsl_status on it. Those left for the next call were not read because the compiles before them took 50 ms: asking again goes further, since a shader that is compiled is read at once."
    }
   ]
  },

@@ -1204,11 +1204,13 @@ def _engine_notes(payload: dict) -> dict:
 
 def _engine_note_lines(notes: dict) -> list:
     """What these tools cannot see: one line when Engine COMPs are in scope, and one
-    when a GLSL COMP's compile result could not be read (MCP API 1.19.0)."""
+    when the shader of a GLSL COMP was not checked (MCP API 1.19.0)."""
     lines = []
     for title, key, note in (("Engine COMP(s) here", "engine_comps", "engine_note"),
                              ("GLSL COMP(s) not checked", "glsl_not_checked", "glsl_note")):
-        paths = notes.get(key) or []
+        # A GLSL COMP comes with the reason it was not checked.
+        paths = [f"{p.get('path')} ({p.get('why')})" if isinstance(p, dict) else p
+                 for p in notes.get(key) or []]
         if paths:
             shown = ", ".join(paths[:5]) + (f" and {len(paths) - 5} more" if len(paths) > 5
                                             else "")
@@ -3710,6 +3712,15 @@ _NOT_COVERED_NOTE = (
 )
 
 
+_MAY_BE_OLDER = " (not checked before the edit, so it may be older)"
+_GLSL_LEFT = "left for the next call"       # the component's reason: its read limit was reached
+_GLSL_LEFT_LINE = (
+    "Error check: these GLSL COMPs were not checked after this edit, since compiling the shaders "
+    "before them took the time one read has: {}. Each may be broken: call get_glsl_status on it, "
+    "or get_td_node_errors again, which goes further."
+)
+
+
 class _CheckFailed(Exception):
     """The check could not read the errors; the text says why, in a few words."""
 
@@ -3753,7 +3764,8 @@ def _problem_key(entry: dict, severity: str):
 
 
 async def _scan_errors(scope: str):
-    """``({key: entry}, missing_paths)`` for every error and warning in scope.
+    """``({key: entry}, missing_paths, {path: why})`` for every error and warning in
+    scope; the last are the GLSL COMPs whose shader the component did not check.
     Raises _CheckFailed (or a transport error) when it could not read them."""
     async with TDClient(read_timeout=ERROR_CHECK_TIMEOUT) as client:
         if scope == _PROJECT_SCOPE:
@@ -3770,7 +3782,7 @@ async def _scan_errors(scope: str):
         answers = await asyncio.gather(*(
             client.get("/api/nodes/errors", params={"nodePath": where}) for where in paths
         ))
-    found, missing = {}, []
+    found, missing, unread = {}, [], {}
     for where, response in zip(paths, answers):
         if response.status_code != 200:
             raise _CheckFailed(f"the webserver answered HTTP {response.status_code}")
@@ -3781,11 +3793,13 @@ async def _scan_errors(scope: str):
                 continue
             raise _CheckFailed("the webserver could not read the errors")
         data = body.get("data") or {}
+        unread.update((str(entry.get("path")), entry.get("why"))
+                      for entry in data.get("glslNotChecked") or [] if isinstance(entry, dict))
         for severity, entries in (("error", data.get("errors")), ("warning", data.get("warnings"))):
             for entry in entries or []:
                 if isinstance(entry, dict):
                     found[_problem_key(entry, severity)] = dict(entry, severity=severity)
-    return found, missing
+    return found, missing, unread
 
 
 def _problem_line(entry: dict) -> str:
@@ -3801,18 +3815,28 @@ def _problem_line(entry: dict) -> str:
 
 async def _error_check_after(scope: str, renames: bool, before) -> str:
     """The text to add after an edit that reached TouchDesigner: the new problems,
-    one line when the check could not run, or nothing."""
+    one line when the check could not run, or nothing.
+
+    A GLSL COMP that is not checked is no problem (ticket 165). Those the read after the
+    edit left out because its limit was reached are named in a line of their own: the
+    edit may have broken them. One the read before the edit left out, and the read after
+    it found broken, is reported and said to be perhaps older."""
     notes = [_NOT_COVERED_NOTE] if renames else []
     if isinstance(before, BaseException):
         return "\n".join([f"Error check not run: {_check_reason(before)} before the edit."] + notes)
     try:
-        after, missing = await _scan_errors(scope)
+        after, missing, unread = await _scan_errors(scope)
     except Exception as exc:  # noqa: BLE001 - never let the check break the edit's answer
         return "\n".join([f"Error check not run: {_check_reason(exc)} after the edit."] + notes)
     if scope != _PROJECT_SCOPE and scope in missing:
         return "\n".join([f"Error check: {scope} does not exist after this edit, so nothing "
                           "there was checked."] + notes)
-    new = [entry for key, entry in after.items() if key not in before]
+    left = [path for path, why in unread.items() if why == _GLSL_LEFT]
+    if left:
+        shown = ", ".join(left[:5]) + (f" and {len(left) - 5} more" if len(left) > 5 else "")
+        notes.insert(0, _GLSL_LEFT_LINE.format(shown))
+    known, unread_before = before
+    new = [entry for key, entry in after.items() if key not in known]
     if not new:
         return "\n".join(notes)
     new.sort(key=lambda e: (e["severity"] != "error", str(e.get("nodePath")), str(e.get("message"))))
@@ -3820,7 +3844,9 @@ async def _error_check_after(scope: str, renames: bool, before) -> str:
              if scope == _PROJECT_SCOPE else scope)
     count = f"{len(new)} new problem{'s' if len(new) != 1 else ''}"
     lines = [f"Error check: {count} in {where} since this edit:"]
-    lines += [_problem_line(entry) for entry in new[:ERROR_CHECK_SHOWN]]
+    lines += [_problem_line(entry) + (_MAY_BE_OLDER if entry.get("nodePath") in unread_before
+                                      and entry.get("isGlslCompileFailure") else "")
+              for entry in new[:ERROR_CHECK_SHOWN]]
     if len(new) > ERROR_CHECK_SHOWN:
         ask = scope if scope != _PROJECT_SCOPE else "/project1"
         lines.append(f"... and {len(new) - ERROR_CHECK_SHOWN} more: "
@@ -3918,7 +3944,8 @@ async def call_live_tool(tool_name: str, arguments: dict):
     before = None
     if plan is not None:
         try:
-            before, _missing = await _scan_errors(plan[0])
+            known, _missing, unread = await _scan_errors(plan[0])
+            before = (known, unread)
         except Exception as exc:  # noqa: BLE001 - the edit goes ahead; the answer says why
             before = exc
     token = _LAST_STATUS.set(None)

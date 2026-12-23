@@ -7,8 +7,11 @@ get_td_node_errors, get_cook_errors and get_error_summary called it clean, and t
 guidance ends every piece of work with one of them.
 
 Since MCP API 1.19.0 ``utils/td_errors.collect`` reads the Info DAT that is docked to a
-GLSL COMP as it stands. It makes none and cooks nothing. A GLSL COMP whose Info DAT is
-not there, or holds no compile result, is named as not checked.
+GLSL COMP. It makes none. The read of its text can compile the shader: TouchDesigner
+cooks the GLSL COMP for it when something changed since the last cook (measured in ticket
+165's live run: 0.005 ms and no cook when nothing changed, 24 and 537 ms after a changed
+shader). So the text is always right, and the reads stop once they have taken 50 ms. A
+GLSL COMP that was not read, or whose Info DAT says nothing, is named as not checked.
 """
 from __future__ import annotations
 
@@ -33,11 +36,19 @@ with open(os.path.join(_REPO_ROOT, "tests", "fixtures", "glsl_status_measured",
     _MEASURED = json.load(_f)["mcp_api_1_18_0"]
 BROKEN_LOG = _MEASURED["comp_syntax_error"]["compiler_log"]
 HEALTHY_LOG = _MEASURED["comp_compiled"]["compiler_log"]
-SAYS = ("the operator reports no error itself; its Info DAT /project1/{0}_info says:\n"
+SAYS = ("the Info DAT /project1/{0}_info says:\n"
         "ERROR: /tdb135/glsl/comp_ok_pixel:25: 'tdbNotDeclared' : undeclared identifier\n"
         "ERROR: 1 compilation errors.  No code generated.")
-NOTE = ("TouchDesigner reports no error for a GLSL COMP whose shader does not compile, and "
-        "for these no compile result could be read: call get_glsl_status on each.")
+NOTE = ("TouchDesigner reports no error for a GLSL COMP whose shader does not compile, so each "
+        "of these may be broken: call get_glsl_status on it.")
+FURTHER = (" Those left for the next call were not read because the compiles before them took "
+           "50 ms: asking again goes further, since a shader that is compiled is read at once.")
+NO_RESULT, COOKING_OFF, LIMIT = ("no compile result to read", "cooking is switched off",
+                                 "left for the next call")
+
+
+def named(*pairs):
+    return [{"path": f"/project1/{name}", "why": why} for name, why in pairs]
 
 
 def network() -> Tree:
@@ -104,17 +115,66 @@ def test_it_is_not_a_python_exception(net):
     assert "/project1/broken" not in [e["source"] for e in data["exceptions"]]
 
 
+# ---- every GLSL operator, as TouchDesigner really reports it ------------------------------
+
+with open(os.path.join(_REPO_ROOT, "tests", "fixtures", "glsl_errors_measured",
+                       "readings_2025_33550.json"), encoding="utf-8") as _f:
+    READ = json.load(_f)["broken_and_cooked"]
+
+
+@pytest.fixture
+def measured_net(monkeypatch):
+    """The 14 operators of ticket 165's live read, each with the errors, warnings and
+    Info DAT text it had."""
+    tree = Tree()
+    tree.add("/tdb165", "baseCOMP")
+    for name, op in READ.items():
+        made = tree.add(f"/tdb165/{name}", op["type"], errors=op["errors"],
+                        warnings=op["warnings"])
+        tree.add(f"/tdb165/{name}_info", "infoDAT", dock=made, text=op["info"])
+    for module in (api, monitor, glsl):
+        monkeypatch.setattr(module, "td", tree)
+    return tree
+
+
+def test_only_a_glsl_comp_is_silent_about_a_shader_that_does_not_compile():
+    silent = [name for name, op in READ.items()
+              if "ERROR:" in op["info"] and not op["errors"] and not op["warnings"]]
+    assert silent == ["comp", "complink"]
+    assert {READ[name]["type"] for name in silent} == set(td_errors.SILENT_GLSL_TYPES)
+
+
+def test_every_broken_one_is_in_the_three_tools_and_the_unused_stage_is_not(measured_net):
+    broken = {f"/tdb165/{name}" for name in READ if name != "topunused"}
+    data = api.TouchDesignerApiService().get_node_errors("/tdb165")["data"]
+    assert {e["nodePath"] for e in data["errors"]} == broken
+    assert "glslNotChecked" not in data
+    rows = monitor.ErrorMonitorService().get_cook_errors(include_interface=False)["data"]["errors"]
+    assert {r["source"] for r in rows if r["severity"] == "error"} == broken
+    count = monitor.ErrorMonitorService().get_error_summary(include_interface=False)["data"][
+        "summary"]["error"]["count"]
+    assert count == len([r for r in rows if r["severity"] == "error"])
+
+
+def test_the_link_error_of_a_glsl_comp_is_said_in_the_compiler_s_words(measured_net):
+    data = api.TouchDesignerApiService().get_node_errors("/tdb165/complink")["data"]
+    assert [e["message"] for e in data["errors"]] == [
+        "GLSL COMPILE FAILURE: the Info DAT /tdb165/complink_info says:\n"
+        "ERROR: Linking vertex and fragment stages: Input 'vTdbNobody' in fragment shader has "
+        "no corresponding output in vertex shader."]
+
+
 # ---- what could not be checked is named -------------------------------------------------
 
 def test_one_without_a_compile_result_is_named_as_not_checked(net):
     """/project1/noinfo has no Info DAT; the Info DAT of /project1/empty holds nothing."""
-    unread = ["/project1/empty", "/project1/noinfo"]
+    unread = named(("empty", NO_RESULT), ("noinfo", NO_RESULT))
     data = api.TouchDesignerApiService().get_node_errors("/project1")["data"]
-    assert sorted(data["glslNotChecked"]) == unread and data["glslNote"] == NOTE
+    assert data["glslNotChecked"] == unread and data["glslNote"] == NOTE
     for read in (monitor.ErrorMonitorService().get_cook_errors,
                  monitor.ErrorMonitorService().get_error_summary):
         notes = read(include_interface=False)["data"]["notes"]
-        assert sorted(notes["glsl_not_checked"]) == unread and notes["glsl_note"] == NOTE
+        assert notes["glsl_not_checked"] == unread and notes["glsl_note"] == NOTE
 
 
 def test_a_project_whose_glsl_comps_all_compile_has_no_note(net):
@@ -138,12 +198,106 @@ def test_an_info_dat_that_cannot_be_read_does_not_break_the_answer(net, monkeypa
     net.op("/project1/broken_info").__class__ = Unreadable
     data = api.TouchDesignerApiService().get_node_errors("/project1")["data"]
     assert [e["nodePath"] for e in data["errors"]] == ["/project1/null1"]
-    assert "/project1/broken" in data["glslNotChecked"]
+    assert named(("broken", NO_RESULT))[0] in data["glslNotChecked"]
+
+
+# ---- the limit: a read can compile a shader --------------------------------------------------
+
+class Clock:
+    """The time inside TouchDesigner. Reading an Info DAT moves it on by what compiling
+    its shader takes: once after a change, nothing from then on."""
+
+    def __init__(self, tree, costs):
+        self.now, self.reads = 0.0, []
+        costs, clock = dict(costs), self
+        for name, ms in costs.items():
+            info = tree.op(f"/project1/{name}_info")
+
+            class Timed(type(info)):
+                cost, held = ms, info.text
+
+                @property
+                def text(self):
+                    clock.reads.append(self.name[:-5])
+                    clock.now += self.cost / 1000.0
+                    self.cost = 0.0
+                    return self.held
+
+                @text.setter
+                def text(self, value):
+                    pass
+            info.__class__ = Timed
+
+    def __call__(self):
+        return self.now
+
+
+def changed(monkeypatch, **costs) -> tuple:
+    """Three GLSL COMPs, the last one broken, each with a shader that compiles in the
+    given milliseconds."""
+    tree = Tree()
+    tree.add("/project1", "containerCOMP")
+    for name in ("a", "b", "c"):
+        comp = tree.add(f"/project1/{name}", "glslCOMP")
+        tree.add(f"/project1/{name}_info", "infoDAT", dock=comp,
+                 text=BROKEN_LOG if name == "c" else HEALTHY_LOG)
+    clock = Clock(tree, costs)
+    monkeypatch.setattr(api, "td", tree)
+    collector = api.collect_findings.__globals__
+    monkeypatch.setitem(collector, "_clock", clock)
+    return tree, clock
+
+
+def test_a_broken_one_behind_an_expensive_one_is_named_and_found_by_the_next_call(monkeypatch):
+    _tree, clock = changed(monkeypatch, a=20.0, b=500.0, c=30.0)
+    read = api.TouchDesignerApiService().get_node_errors
+    first = read("/project1")["data"]
+    assert clock.reads == ["a", "b"]        # begun at 0 and 20 ms; at 520 ms no more
+    assert first["errors"] == [] and first["glslNotChecked"] == named(("c", LIMIT))
+    assert first["glslNote"] == NOTE + FURTHER
+    second = read("/project1")["data"]
+    assert [e["nodePath"] for e in second["errors"]] == ["/project1/c"]
+    assert "glslNotChecked" not in second and "glslNote" not in second
+
+
+def test_the_limit_is_looked_at_before_each_read(monkeypatch):
+    """So one long compile goes over it, and a cheap one after 49 ms is still read."""
+    _tree, clock = changed(monkeypatch, a=49.0, b=1.0, c=5.0)
+    data = api.TouchDesignerApiService().get_node_errors("/project1")["data"]
+    assert clock.reads == ["a", "b"] and data["glslNotChecked"] == named(("c", LIMIT))
+    _tree, clock = changed(monkeypatch, a=2000.0, b=1.0, c=5.0)
+    data = api.TouchDesignerApiService().get_node_errors("/project1")["data"]
+    assert clock.reads == ["a"]
+    assert data["glslNotChecked"] == named(("b", LIMIT), ("c", LIMIT))
+
+
+def test_unchanged_ones_are_all_read(monkeypatch):
+    _tree, clock = changed(monkeypatch, a=0.005, b=0.005, c=0.005)
+    data = api.TouchDesignerApiService().get_node_errors("/project1")["data"]
+    assert clock.reads == ["a", "b", "c"] and data["glslCompileFailureCount"] == 1
+
+
+def test_the_python_exceptions_compile_nothing(net, monkeypatch):
+    """That tool drops every shader finding, so it does not read for one."""
+    clock = Clock(net, {"broken": 5.0, "healthy": 5.0})
+    data = monitor.ErrorMonitorService().get_python_exceptions()["data"]
+    assert clock.reads == [] and "glsl_not_checked" not in data["notes"]
+
+
+# ---- cooking off: the text may be old --------------------------------------------------------
+
+@pytest.mark.parametrize("where", ["/project1/broken", "/project1", "/"])
+def test_one_that_cannot_cook_is_not_read(net, where):
+    net.op(where).allowCooking = False
+    clock = Clock(net, {"broken": 5.0})
+    data = api.TouchDesignerApiService().get_node_errors("/project1")["data"]
+    assert clock.reads == [] and data["glslCompileFailureCount"] == 0
+    assert named(("broken", COOKING_OFF))[0] in data["glslNotChecked"]
 
 
 # ---- it reads, and nothing else -----------------------------------------------------------
 
-def test_nothing_is_cooked_and_nothing_is_made(net):
+def test_no_cook_is_forced_and_nothing_is_made(net):
     before = sorted(net._ops)
     api.TouchDesignerApiService().get_node_errors("/project1")
     monitor.ErrorMonitorService().get_cook_errors()
@@ -201,9 +355,11 @@ def answers():
     return text
 
 
-@pytest.mark.parametrize("case_id, named", [
-    ("cook_errors.glsl_not_checked", "/project1/glsl1"),
-    ("summary.glsl_not_checked", "/project1/glsl1, /project1/glsl2, /project1/glsl3, "
-                                 "/project1/glsl4, /project1/glsl5 and 2 more")])
-def test_the_client_names_the_ones_not_checked(answers, case_id, named):
-    assert answers(case_id).splitlines()[-1] == f"GLSL COMP(s) not checked: {named}. {NOTE}"
+@pytest.mark.parametrize("case_id, shown, note", [
+    ("cook_errors.glsl_not_checked", f"/project1/glsl1 ({NO_RESULT})", NOTE),
+    ("summary.glsl_not_checked",
+     f"/project1/glsl1 ({NO_RESULT}), /project1/glsl2 ({COOKING_OFF}), "
+     f"/project1/glsl3 ({LIMIT}), /project1/glsl4 ({LIMIT}), /project1/glsl5 ({LIMIT}) "
+     "and 2 more", NOTE + FURTHER)])
+def test_the_client_names_the_ones_not_checked(answers, case_id, shown, note):
+    assert answers(case_id).splitlines()[-1] == f"GLSL COMP(s) not checked: {shown}. {note}"

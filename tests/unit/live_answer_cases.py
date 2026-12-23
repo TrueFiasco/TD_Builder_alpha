@@ -323,10 +323,16 @@ case("cook_errors.older_no_engine_notes", "get_cook_errors", {},
      lacks="engine_notes", twin="cook_errors.listed")
 # Ticket 165: GLSL COMPs whose Info DAT is not there or holds no compile result.
 _GLSL_NOTES = {
-    "glsl_not_checked": ["/project1/glsl1"],
+    "glsl_not_checked": [{"path": "/project1/glsl1", "why": "no compile result to read"}],
     "glsl_note": ("TouchDesigner reports no error for a GLSL COMP whose shader does not "
-                  "compile, and for these no compile result could be read: call "
-                  "get_glsl_status on each.")}
+                  "compile, so each of these may be broken: call get_glsl_status on it.")}
+_GLSL_NOTES_LIMIT = {
+    "glsl_not_checked": _GLSL_NOTES["glsl_not_checked"]
+    + [{"path": "/project1/glsl2", "why": "cooking is switched off"}]
+    + [{"path": f"/project1/glsl{n}", "why": "left for the next call"} for n in range(3, 8)],
+    "glsl_note": _GLSL_NOTES["glsl_note"]
+    + (" Those left for the next call were not read because the compiles before them took "
+       "50 ms: asking again goes further, since a shader that is compiled is read at once.")}
 case("cook_errors.glsl_not_checked", "get_cook_errors", {},
      D({"errors": [], "matched_count": 0, "interface_left_out": 0, "notes": _GLSL_NOTES}))
 case("cook_errors.cut", "get_cook_errors", {},
@@ -346,8 +352,7 @@ case("summary.counted", "get_error_summary", {}, D(SUMMARY))
 case("summary.nothing", "get_error_summary", {"include_interface": True},
      D({"summary": {}, "total_count": 0, "interface_left_out": 0, "notes": {}}))
 case("summary.glsl_not_checked", "get_error_summary", {},
-     D(plus(SUMMARY, notes=plus(SUMMARY["notes"], **dict(
-         _GLSL_NOTES, glsl_not_checked=[f"/project1/glsl{n}" for n in range(1, 8)])))))
+     D(plus(SUMMARY, notes=plus(SUMMARY["notes"], **_GLSL_NOTES_LIMIT))))
 case("summary.older", "get_error_summary", {},
      D(without(SUMMARY, "interface_left_out", "notes")),
      lacks="summary_interface_count", twin="summary.counted")

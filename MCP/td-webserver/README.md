@@ -145,6 +145,18 @@ NO COMPILE RESULT, or as GLSL COMPILE FAILED where TouchDesigner reports a
 compile error for it (a GLSL POP, and a GLSL TOP after a later cook), and a GLSL
 Select POP reads as NO COMPILE RESULT. The client says nothing about that.
 
+A component older than 1.17.0 does not check menu values (see "Menu values"):
+`update_td_node_parameters` and `create_td_node` write a value for a menu as it
+comes, and TouchDesigner makes a word the menu does not list its first entry.
+Where such a component wrote a text or a whole number the client says `This
+webserver component is older than this client (MCP API before 1.17.0) and does not
+check menu values: a word a menu does not list becomes the menu's first entry
+without an error (measured on TouchDesigner 2025.33550; 78 menus keep any word).`
+`{"raw": value}` reaches it as the plain value, which it writes as it always did,
+and it has no `set_menu` for scripts. A component from 1.17.0 on says which rule it
+judges by; one that judges menu values by another rule than the client has (the
+engine's `RULE_VERSION`) is named in the answer, with which of the two to update.
+
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
 `tests/unit/test_bridge_contract.py` checks two things about this section: a version
@@ -238,6 +250,77 @@ carries the compile receipt. A name the node lacks is listed as not set with the
 reason; the node stays, and the call is marked failed. The create step took and
 reported parameters before (1.6.0 on); what is new is the tool argument, the
 count and the receipt.
+
+## Menu values
+
+Since MCP API 1.17.0 `update_td_node_parameters` and `create_td_node` with
+`parameters` judge a value for a menu before they write it. The rule is the one
+the offline build uses: `modules/utils/menu_rule.py` is a copy of
+`MCP/engine/core/menu_rule.py` (a unit test fails when the two differ), and the
+list is TouchDesigner's own at that moment (`par.menuNames`, `par.menuLabels`).
+
+- **A listed word** is written.
+- **A value whose word is certain** is written as that word, and the answer says
+  so (`wavetype: 'Sine' written as 'sin' (the label of that word).`): a word in
+  another case, a whole label, the same letters and digits as one entry, a
+  position no other entry carries as a number, and an old word of the menu when
+  the client's hints name it.
+- **Anything else is not written.** The parameter is listed as not set, with the
+  menu's words and labels, the running build and the likely word. The other
+  parameters of the call are written, and the call counts as failed (partly done).
+  A value refused is judged once more after the other parameters are written,
+  because a list can follow one of them.
+
+Written as before, unjudged: a parameter that is no menu, a text menu (style
+`StrMenu`), a menu without entries, a menu whose words are all numbers, a
+parameter TouchDesigner fills from the machine (the ten names of
+`menu_rule.MACHINE_NAMES`), every mode but constant (an expression, a bind, an
+export), true and false, and `{"raw": value}`, which writes `value` as it is.
+
+Measured on TouchDesigner 2025.33550 (ticket 93): set by script, a word a menu
+does not list becomes the menu's first entry and nothing is raised (1,833 of
+1,833 menus where it can be seen); 78 menus on 47 operators keep any word.
+TouchDesigner's own list does not tell those 78 apart, and it does not know a
+menu's old words. So the client sends **hints** with a write: the rows of a small
+table made from the installed KB (`menu_index.live_hints`), cut down to the
+parameters being written. The body field is `menuHints`, `{operator: {"old":
+{parameter: {old word: current word}}, "machine": [parameter], "any":
+[parameter]}}`, the operator named by its label and family in lower-case letters
+and digits (`moviefileintop`); `menuRaw` lists the names written as `{"raw":
+value}`. Without hints (no KB, a KB whose records carry no marks, another client)
+the component judges by TouchDesigner's list and the machine names alone: an old
+word is then refused, and a menu that keeps any word is held to its list.
+
+Measured with this component on 2025.33550 (23 December 2026): a menu's own
+default that its list lacks is a value the rule accepts, and TouchDesigner then
+holds what a new operator holds (Remap TOP `interp`; GLSL TOP `glslversion`, where
+that is not the first entry), so the answer says the value reads back differently.
+On the Movie File Out TOP the list of `videopixelformat` follows `videocodec`
+inside one script: that is the case the second judgement of a refused value is
+for. A parameter of style `Menu` can have no list at all (`menuNames` is None); it
+is written as before.
+
+The live server reads the KB for this once per process, at the first write that
+carries a text or a number: 2 to 3 s and a peak of about 340 MB that is released
+(measured at full machine load, 23 December 2026); the table it keeps is about
+3 kilobytes with the KB build for 2025.33550 (53 operators) and empty with KB
+0.2.2.
+
+The answer of both tools carries `menuRule` (the number of the component's rule),
+`menuChecked` (how many written values the rule judged) and `menuRepaired`
+(`{name: {"asked", "written", "by"}}`); on `create_td_node` they sit in its
+`parameters` report. The read-back compares with the word written.
+
+A script gets the same rule as `set_menu(op_or_path, name, value)`: it writes the
+word and returns it, and raises `ValueError` with the refusal's words where the
+tool would refuse. It has no hints.
+
+Not known live: a menu the machine fills whose name is neither on the list of ten
+nor marked in the KB is held to what the machine offers at that moment, and six
+hidden `lookup` menus that keep any word are not in the KB, so no hint names them
+(`{"raw": value}` is the way through for both). With a switch of the rule set to
+False (`REFUSE_NUMBER`, `REFUSE_WORD`) a value that would be refused is written as
+given, and the live answer does not say so.
 
 ## Reading parameters
 
@@ -352,8 +435,11 @@ vertex, primitive) with each attribute's name, type (`FLOAT32`, `UINT32`, ...),
 components and whether it is an array, and a sample of values: `sample_count`
 per attribute (5, at most 20) from `sample_start`; a value over 16 numbers is
 cut and named; at most 24 attributes per class are sampled. A TOP answer is
-unchanged; another family is refused, naming it. No new tool: `get_top_info` is
-the read-only tool that says what an operator's output holds without an image.
+unchanged; another family is refused, naming it. No new tool (ticket 41):
+`get_top_info` is the read-only tool that says what an operator's output holds
+without an image, and it already gives the cook age; `capture_op_viewer` renders a
+viewer over two requests and sends an image, and `get_td_node_parameters` is about
+parameters, not output.
 
 Measured on 2025.33550: `points(name, 5, 3)` with start and count given by
 position ignores them and returns every point, so the component passes only

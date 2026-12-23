@@ -26,7 +26,7 @@
   },
 
   "links": {
-    "_comment": "Links are read from every Markdown file in a skill folder (fenced code and inline code are skipped; URLs are skipped). must_stay_inside_skill: a link may not leave the skill folder, because an installed copy of a skill is only that folder (the Agent Skills specification asks for paths relative to the skill root). must_resolve: a link inside the folder must find its file. anchors_match_a_heading (ticket 114, 2026-12-23): a link's #section, to another Markdown file of the folder or within its own file, must name a heading of that file, by the anchor GitHub gives the heading (lower case, punctuation dropped, spaces as hyphens, -1 and -2 for a repeated heading) or an <a id> anchor; otherwise a renamed heading leaves the link pointing at nothing while the file check still passes. The check that a file beside SKILL.md is linked from SKILL.md itself is folder.linked_from_skill_file below; until 2026-12-23 a file reached through another file counted (every_markdown_file_reached, added 2026-12-19 with ticket 20).",
+    "_comment": "Links are read from every Markdown file in a skill folder (fenced code, inline code and HTML comments are skipped; URLs are skipped). must_stay_inside_skill: a link may not leave the skill folder, because an installed copy of a skill is only that folder (the Agent Skills specification asks for paths relative to the skill root). must_resolve: a link inside the folder must find its file, and the file must be one the installer copies (ticket 147: scripts/install_skills.py copies exactly the files skill_lint.skill_files() lists, which leaves out dot files, dot folders, __pycache__, compiled Python and links), or the link breaks in an installed copy. anchors_match_a_heading (ticket 114, 2026-12-23): a link's #section, to another Markdown file of the folder or within its own file, must name a heading of that file, by the anchor GitHub gives the heading (lower case, punctuation dropped, spaces as hyphens, -1 and -2 for a repeated heading) or an <a id> anchor; otherwise a renamed heading leaves the link pointing at nothing while the file check still passes. The check that a file beside SKILL.md is linked from SKILL.md itself is folder.linked_from_skill_file below; until 2026-12-23 a file reached through another file counted (every_markdown_file_reached, added 2026-12-19 with ticket 20).",
     "must_stay_inside_skill": true,
     "must_resolve": true,
     "anchors_match_a_heading": true
@@ -57,13 +57,13 @@
   },
 
   "folder": {
-    "_comment": "Rules for a skill that is a folder: a core SKILL.md and Markdown files beside it, each read with one call (ticket 114, from the guidance restructure plan of 2026-12-23, section 7.1). They only act when the folder holds more than SKILL.md. Each part has its own switch (enabled).",
+    "_comment": "Rules for a skill that is a folder: a core SKILL.md and files beside it, each read with one call (ticket 114, from the guidance restructure plan of 2026-12-23, section 7.1). They only act when the folder holds more than SKILL.md. The files are the ones the installer copies, of any kind (ticket 147, 2026-12-23: until then only .md files were seen, so a .txt, .json, .py or .glsl file passed every rule unnamed and was installed). A map, a link or a heading inside an HTML comment does not count: a renderer hides it, and Claude Code strips block-level comments from CLAUDE.md before the model reads it (its memory page; for a skill file it documents neither way). Each part has its own switch (enabled).",
     "linked_from_skill_file": {
-      "_comment": "Every other Markdown file of the folder is linked from SKILL.md itself. A file reached only through another file may be read in part or not at all: a model reads SKILL.md, and the plan keeps every file one link deep.",
+      "_comment": "Every other file of the folder, of any kind, is linked from SKILL.md itself. A file reached only through another file may be read in part or not at all: a model reads SKILL.md, and the plan keeps every file one link deep.",
       "enabled": true
     },
     "map": {
-      "_comment": "SKILL.md has a table under the heading named here (the map: which file to read for which task). Every other Markdown file of the folder is linked in exactly one row, and that row's first cell (what the task involves) is not empty. This is the place a model always looks to decide which file to read before acting (plan section 5.2). A file with no row fails, and so does a file in two rows; a row whose file is missing fails as link-resolves.",
+      "_comment": "SKILL.md has a table under the heading named here (the map: which file to read for which task). Every other file of the folder, of any kind (a picture or a script too), is linked in exactly one row, and that row's first cell (what the task involves) is not empty. This is the place a model always looks to decide which file to read before acting (plan section 5.2). A file with no row fails, and so does a file in two rows; a row whose file is missing fails as link-resolves.",
       "enabled": true,
       "heading": "Which file to read"
     },

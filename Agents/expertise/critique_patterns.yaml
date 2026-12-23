@@ -194,7 +194,7 @@ approval_thresholds:
     required_criteria:
       - artistic_coherence: 0.6
       - creative_alignment: 0.7
-    overall_threshold: 0.65
+    overall_threshold: 0.75
     blocking_issues: ["vague_mood", "color_mood_conflict", "motion_mood_conflict"]
 
   technical_review:
@@ -202,207 +202,18 @@ approval_thresholds:
     required_criteria:
       - technical_feasibility: 0.7
       - implementation_clarity: 0.6
-    overall_threshold: 0.65
+    overall_threshold: 0.75
     blocking_issues: ["algorithm_mismatch", "performance_unrealistic", "missing_data_flow"]
 
   final_approval:
     description: "Final review before handoff to td_designer"
     required_criteria:
-      - artistic_coherence: 0.9
-      - technical_feasibility: 0.9
-      - implementation_clarity: 0.9
-      - creative_alignment: 0.9
-    overall_threshold: 0.95  # High bar for rigorous testing
+      - artistic_coherence: 0.6
+      - technical_feasibility: 0.6
+      - implementation_clarity: 0.6
+      - creative_alignment: 0.6
+    overall_threshold: 0.75  # the pass mark of critic/config.yaml and build.md
     blocking_issues: ["algorithm_mismatch", "performance_unrealistic", "missing_data_flow", "vague_mood"]
-
-# =============================================================================
-# PREBUILT VS CUSTOM SOLUTION APPROVAL (Critic Role)
-# =============================================================================
-
-prebuilt_solution_approval:
-  description: |
-    Final quality gate before TD Builder begins implementation.
-    Reviews recommendations from TD Designer + Creative/CG Expert.
-
-  review_criteria:
-    solution_appropriateness:
-      weight: 0.30
-      questions:
-        - "Is the chosen approach (prebuilt/custom) justified?"
-        - "Does the fit percentage warrant the choice?"
-        - "Are the tradeoffs acceptable?"
-      thresholds:
-        prebuilt_fit_minimum: 0.70  # 70% fit required to approve prebuilt
-        custom_complexity_justify: "medium"  # Require justification if custom for simple needs
-
-    risk_assessment:
-      weight: 0.25
-      questions:
-        - "What could go wrong with this approach?"
-        - "Is there a fallback if issues arise?"
-        - "Are unknowns identified and mitigated?"
-      risk_factors:
-        prebuilt:
-          - "Version compatibility with TD updates"
-          - "Hidden performance costs"
-          - "Limited customization options"
-        custom:
-          - "Development time estimation accuracy"
-          - "Edge cases not considered"
-          - "Maintenance burden"
-
-    quality_standards:
-      weight: 0.25
-      questions:
-        - "Does solution meet project quality bar?"
-        - "Is maintainability acceptable?"
-        - "Does it align with architectural patterns?"
-
-    timeline_reality:
-      weight: 0.20
-      questions:
-        - "Is the implementation timeline realistic?"
-        - "Are dependencies identified?"
-        - "Is testing plan adequate?"
-
-  approval_decisions:
-    approved:
-      condition: "All criteria pass, no blocking concerns"
-      output: "TD Builder proceeds with implementation"
-      template: |
-        ## APPROVED: {task_name}
-
-        **Approach:** {PREBUILT|CUSTOM|HYBRID}
-        **Component(s):** {component_list}
-
-        ### Critic Assessment
-        - Solution Appropriateness: PASS
-        - Risk Assessment: ACCEPTABLE
-        - Quality Standards: MET
-        - Timeline Reality: CONFIRMED
-
-        ### Implementation Authorization
-        TD Builder may proceed with:
-        {implementation_instructions}
-
-        ### Quality Checkpoints
-        {required_validations}
-
-    conditional:
-      condition: "Approved with specific requirements"
-      output: "TD Builder proceeds with conditions"
-      template: |
-        ## CONDITIONALLY APPROVED: {task_name}
-
-        **Approach:** {PREBUILT|CUSTOM|HYBRID}
-
-        ### Conditions for Proceeding
-        {conditions_list}
-
-        ### Must Address Before Completion
-        {must_address}
-
-        ### Verification Required
-        {verification_steps}
-
-    blocked:
-      condition: "Major concerns prevent approval"
-      output: "Return to design phase"
-      template: |
-        ## BLOCKED: {task_name}
-
-        ### Blocking Concerns
-        {blocking_concerns}
-
-        ### Required Changes
-        {required_changes}
-
-        ### Return To
-        {TD_DESIGNER|CREATIVE_CG_EXPERT} for revision
-
-  common_blocking_issues:
-    prebuilt_solutions:
-      - "Fit percentage below 60%"
-      - "Critical feature missing with no workaround"
-      - "Performance impact unacceptable"
-      - "Integration complexity exceeds custom build effort"
-
-    custom_solutions:
-      - "Requirements unclear for implementation"
-      - "Algorithm not specified"
-      - "No testing strategy defined"
-      - "Scope too large for timeline"
-
-# Feedback templates
-feedback_templates:
-  strength_acknowledgment:
-    format: |
-      **Strengths:**
-      - {strength_1}
-      - {strength_2}
-      - {strength_3}
-    purpose: "Acknowledge what's working well"
-    required: true
-
-  issue_identification:
-    format: |
-      **Issues Requiring Attention:**
-      - [{severity}] {issue_type}: {description}
-        - Symptoms observed: {symptoms}
-        - Suggested fix: {suggestion}
-    purpose: "Clearly identify problems"
-    required_when: "issues found"
-
-  revision_request:
-    format: |
-      **Revision Requested**
-
-      Overall Score: {score}/1.0 (Threshold: {threshold})
-
-      **What to Address:**
-      1. {priority_issue_1}
-      2. {priority_issue_2}
-
-      **Guidance:**
-      {specific_guidance}
-
-      **Expected in Revision:**
-      {clear_requirements}
-    purpose: "Guide revision work"
-    required_when: "score < threshold"
-
-  approval:
-    format: |
-      **Approved for Handoff**
-
-      Overall Score: {score}/1.0
-
-      **Criteria Scores:**
-      - Artistic Coherence: {artistic_coherence}
-      - Technical Feasibility: {technical_feasibility}
-      - Implementation Clarity: {implementation_clarity}
-      - Creative Alignment: {creative_alignment}
-
-      **Ready for:** {next_stage}
-
-      **Notes for Downstream:**
-      {handoff_notes}
-    purpose: "Document approval and guide next stage"
-    required_when: "score >= threshold"
-
-  rejection:
-    format: |
-      **Not Approved - Major Revision Required**
-
-      Overall Score: {score}/1.0 (Threshold: {threshold})
-
-      **Blocking Issues:**
-      {blocking_issues_list}
-
-      **Before Re-submission:**
-      {requirements_for_resubmission}
-    purpose: "Clearly state rejection and requirements"
-    required_when: "blocking issues present"
 
 # Scoring algorithms
 scoring:

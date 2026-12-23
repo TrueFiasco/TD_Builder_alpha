@@ -40,6 +40,7 @@ from pathlib import Path
 import pytest
 
 yaml = pytest.importorskip("yaml", reason="pyyaml is in requirements-light")
+from expertise_files import SUBJECTS, merged  # noqa: E402  (after the yaml skip)
 
 REPO = Path(__file__).resolve().parents[2]
 AGENTS = REPO / "Agents"
@@ -158,8 +159,43 @@ design_patterns:
 
 
 def test_noise_instancing_names_its_channels():
-    doc = yaml.safe_load(_read(EXPERTISE / "td_network_patterns.yaml"))
+    doc = merged("td_network_patterns")  # four files since ticket 130
+    assert "chop_instancing" in doc["design_patterns"], "the pattern moved"
     assert noise_instancing_faults(doc) == []
+
+
+# --- the render pattern's camera (ticket 132) ------------------------------------
+
+def camera_faults(doc: dict) -> list[str]:
+    """A new Camera COMP stands at tz 5 and looks toward the origin; moved to a
+    negative tz without being turned it looks away, and the render is empty
+    (seen on 2025.33550: 0 of 4096 pixels lit at tz -5)."""
+    bad = []
+    for name, pat in ((doc or {}).get("design_patterns") or {}).items():
+        if not isinstance(pat, dict):
+            continue
+        cam = [p for p in pat.get("parameters") or []
+               if isinstance(p, dict) and p.get("operator") == "cameraCOMP"]
+        turned = any(p.get("param") in ("rx", "ry", "lookat") for p in cam)
+        bad += [f"{name}: camera tz {p['value']} looks away from the origin" for p in cam
+                if p.get("param") == "tz" and not turned and float(p.get("value")) < 0]
+    return bad
+
+
+def test_the_camera_check_catches_the_old_entry():
+    old = yaml.safe_load("""
+design_patterns:
+  render_pipeline:
+    parameters:
+      - {operator: cameraCOMP, param: tz, value: "-5", notes: "Move camera back"}
+""")
+    assert len(camera_faults(old)) == 1
+
+
+def test_no_pattern_turns_the_camera_away():
+    doc = merged("td_network_patterns")
+    assert "render_pipeline" in doc["design_patterns"], "the pattern moved"
+    assert camera_faults(doc) == []
 
 
 # --- Lister outputs -------------------------------------------------------------
@@ -218,8 +254,7 @@ def test_texcoord_check_catches_the_old_template():
     assert len(texcoord_faults(old)) == 2
 
 
-@pytest.mark.parametrize("name", ["td_glsl.yaml", "td_glsl_templates.yaml",
-                                  "td_network_patterns.yaml"])
+@pytest.mark.parametrize("name", [*SUBJECTS["td_glsl"], *SUBJECTS["td_network_patterns"]])
 def test_texcoord_carries_the_pop_caveat(name):
     bad = texcoord_faults(_read(EXPERTISE / name))
     assert bad == [], ("TDTexCoord gives no UVs on POP geometry; say so:\n  "

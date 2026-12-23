@@ -11,7 +11,7 @@ Every op you create gets an explicit position the same call. If you create three
 - **Downstream of an existing op** (you just wired its input from `upstream`): `new.nodeX = upstream.nodeX + 150`, `new.nodeY = upstream.nodeY`
 - **Right of a component**: a Base or Geometry COMP is larger, 160 wide and 130 tall (seen on 2025.33550 only), so a node 150 to its right overlaps it. Step 300
 - **Sibling of an existing op** (parallel chain, no connection): `new.nodeX = sibling.nodeX`, `new.nodeY = sibling.nodeY + 150`
-- **First op in an empty container**: start at `(0, 0)`; the next one grows right or down from there
+- **First op in an empty container**: set it to `(0, 0)` on purpose; the next one grows right or down from there. The rule "never (0,0)" means an op left where TouchDesigner drops it, not one you set there
 - **Sidecar ops** (Info DATs, callback DATs, helper Text DATs documenting an op): place ~150 below the op they document — they're not part of the data flow
 - **Ops with docked helpers** (GLSL ops, Script ops): the helpers sit 120 below their op and 160 apart to the right, which is where a row 150 below would go. Put the next row 300 below such an op, and when the op to its right has helpers too, step right 160 for each helper of the left op (a GLSL TOP has three: 480)
 

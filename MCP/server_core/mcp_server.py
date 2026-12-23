@@ -144,6 +144,7 @@ except ImportError as e:
 try:
     from api.network_builder import NetworkBuilder
     from api.validate import build_validation_stack
+    from api.validate import validate_finding as _validate_finding
     from builders.toe_builder import TOEBuilder
 
     # Initialize validation/conversion components via the engine's single
@@ -207,12 +208,25 @@ AVAILABLE_EXPERTS = {
 # not in it (a file the tool can never return reaches no agent).
 EXPERT_PHASES = ("build", "plan", "self_improve")
 
-def _load_expert_expertise(expert_name: str, per_file_cap: int = 16000,
-                           total_cap: int = 48000) -> str:
-    """Load the curated expertise YAMLs an expert declares in its config.yaml
-    `expertise_inputs:` and return them as an appendable prompt block (Round-4 #3 slice).
+# The two limits of _load_expert_expertise, in characters. A file past the first is cut
+# with a "[truncated ...]" line; a file that would take the block past the second is
+# left out with "further expertise omitted". Neither happens to a listed file today:
+# a long file is split by section instead (tickets 118 and 130), and
+# tests/unit/test_expert_prompt_parts.py fails when one would happen again.
+EXPERTISE_FILE_CAP = 16000
+EXPERTISE_TOTAL_CAP = 72000  # 48,000 until ticket 130, which left four files unsent
 
-    Size-capped so a big catalogue cannot blow the prompt; the MCP tools
+
+def _load_expert_expertise(expert_name: str, per_file_cap: int = EXPERTISE_FILE_CAP,
+                           total_cap: int = EXPERTISE_TOTAL_CAP) -> str:
+    """Load the curated expertise YAMLs an expert declares in its config.yaml
+    `expertise_inputs:` and return them as an appendable prompt block (Round-4 #3 slice),
+    in the order the config lists them.
+
+    The block can be far longer than one answer: get_expert_prompt sends a long prompt
+    in parts (ANSWER_MAX_BYTES each, see _expert_prompt_part) that the agent fetches
+    one call at a time, so the limits here guard against a runaway catalogue, not the
+    size of an answer. Since ticket 130 every listed file arrives whole. The MCP tools
     (get_operator_info / find_operator_examples / hybrid_search) remain the source for
     exhaustive operator/param facts."""
     config_path = EXPERTS_DIR / expert_name / "config.yaml"
@@ -738,11 +752,10 @@ def _examples_short(result, tokens, operator: str, display: Optional[str]):
 def _param_known_on(wiki_params, parameter_name: str) -> bool:
     """Whether the operator documents `parameter_name` (or it is a compound
     parent/leaf of a documented one)."""
-    if _find_param_code(wiki_params, parameter_name) is not None:
-        return True
-    parent = _strip_compound_leaf_suffix(parameter_name)
-    if parent and _find_param_code(wiki_params, parent) is not None:
-        return True
+    for name in (parameter_name, _strip_compound_leaf_suffix(parameter_name)):
+        codes, old = _params_meant(wiki_params, name)
+        if codes and not old:
+            return True
     want = parameter_name.lower()
     return any(c.lower().startswith(want)
                and re.fullmatch(r"[xyzwrgbauv]|\d+", c.lower()[len(want):])
@@ -1640,15 +1653,34 @@ def _default_note(p: dict) -> dict:
                             f"{start}{measured}.{where}"}
 
 
+def _params_meant(wiki_params, name: Optional[str]):
+    """(codes, old): the parameters ``name`` can mean, and whether by an old name of theirs.
+
+    A name spelled exactly so wins, a current one before an old one. Only when there is
+    none does case not count. Several codes: the name fits them all (Annotate COMP has
+    `opviewer` and `Opviewer`), and the caller says so instead of taking the first."""
+    if not name:
+        return [], False
+    current = [(c, c) for c in _param_codes_of(wiki_params)]
+    former = [(o, c) for c, p in _param_records(wiki_params) for o in p.get("former_names") or []]
+    for spelled in (str, str.lower):
+        for names, old in ((current, False), (former, True)):
+            codes = list(dict.fromkeys(c for n, c in names if spelled(n) == spelled(name)))
+            if codes:
+                return codes, old
+    return [], False
+
+
 def _find_param_code(wiki_params, code: str):
-    """Exact, case-insensitive lookup of ``code`` in a wiki_parameters dict OR list.
+    """The parameter ``code`` names in a wiki_parameters dict OR list (`_params_meant`).
 
     Returns the same ``param_detail`` dict shape get_parameter_detail serializes today,
-    or None on a miss. Factors the previously-duplicated dict/list branches into one.
+    or None on a miss, for an old name, and for a name that fits several parameters.
     """
-    if not code:
+    codes, old = _params_meant(wiki_params, code)
+    if old or len(codes) != 1:
         return None
-    target = code.lower()
+    [found] = codes
 
     def _detail(found_code, p):
         if isinstance(p, dict):
@@ -1674,22 +1706,15 @@ def _find_param_code(wiki_params, code: str):
         return {"code": found_code, "value": str(p)}
 
     if isinstance(wiki_params, dict):
-        for c, p in wiki_params.items():
-            if c.lower() == target:
-                return _detail(c, p)
-    elif isinstance(wiki_params, list):
-        for p in wiki_params:
-            if isinstance(p, dict):
-                c = p.get("code", p.get("name", ""))
-                if c.lower() == target:
-                    return _detail(c, p)
-    return None
+        return _detail(found, wiki_params[found])
+    return next(_detail(c, p) for c, p in _param_records(wiki_params) if c == found)
 
 
 def _param_records(wiki_params) -> list:
     """(code, record) of a wiki_parameters dict OR list."""
     items = (wiki_params.items() if isinstance(wiki_params, dict) else
-             [(p.get("code"), p) for p in wiki_params or [] if isinstance(p, dict)])
+             [(p.get("code", p.get("name", "")), p) for p in wiki_params or []
+              if isinstance(p, dict)])
     return [(c, p) for c, p in items if isinstance(p, dict)]
 
 
@@ -1707,10 +1732,10 @@ def _starting_values(wiki_params) -> dict:
 
 def _current_param_code(wiki_params, old: Optional[str]) -> Optional[str]:
     """What TouchDesigner calls a parameter it renamed: 'inset' on an Extrude POP is
-    'taper'. None when ``old`` is not a former name on this operator."""
-    want = (old or "").lower()
-    return next((c for c, p in _param_records(wiki_params)
-                 if want in (p.get("former_names") or [])), None)
+    'taper'. None when ``old`` is not a former name on this operator, or one of several
+    parameters."""
+    codes, is_old = _params_meant(wiki_params, old)
+    return codes[0] if is_old and len(codes) == 1 else None
 
 
 def _param_codes_of(wiki_params) -> list:
@@ -1881,7 +1906,7 @@ async def td_build_project(design: Dict, project_name: str = None, output_dir: s
                 "project_name": project_name,
                 "output_file": str(tox_path),
                 "file_size": tox_path.stat().st_size,
-                "operators": len(design.get('operators', [])),
+                "operators": _operator_count(design, True),
                 # wires really written (.n inputs rows + compinputs rows); a declared wire
                 # the builder could not write has already failed the build
                 "connections": builder.wires_written,
@@ -1987,6 +2012,67 @@ def _type_refusal(design: Dict) -> Optional[dict]:
     }
 
 
+def _operator_count(design, as_tox: bool) -> int:
+    """How many operators the design lists, at any depth: the ``operators`` of a build's
+    answer. Ticket 88: the count read two levels, and only the ``operators`` spelling of a
+    container's children, so a deeper design was counted short. A ``containers`` entry is
+    not counted itself (as before), nor is a helper DAT the builder docks."""
+    try:
+        from core import design as design_reader
+        return sum(1 for node in design_reader.read(design, as_tox=as_tox).walk()
+                   if node.kind == "operator")
+    except Exception:  # noqa: BLE001 -- a count never fails a build that wrote its file
+        ops = design.get("operators") if isinstance(design, dict) else None
+        return len(ops) if isinstance(ops, list) else 0
+
+
+_VALIDATE_NOT_LISTED = (
+    "The lists stop where the answer would pass the answer budget of {limit} bytes, "
+    "errors first. total_errors and total_warnings count every finding. Fix the listed "
+    "ones and run td_validate again to see the rest.")
+
+
+def _validate_lists_that_fit(answer: dict) -> dict:
+    """td_validate's answer with its two lists stopped at the answer budget (ticket 150).
+
+    An answer that fits ``ANSWER_MAX_BYTES`` comes back as it is. A longer one keeps
+    ``valid``, the totals and the stage results whole and true, lists the findings that
+    fit, every error before any warning and each list from its start, and says in
+    ``not_listed`` how many more errors and warnings there are. How many fit is measured
+    on the answer itself, so it follows the budget: 400 operators of a type that does not
+    exist answered with 62 KB, where a session reads 24,576 bytes whole and the client
+    cuts the rest in the middle. One finding is shaped by ``api.validate.validate_finding``
+    (``_validate_finding`` here), which the command line uses too.
+
+    What says how the design stands is never cut. It is 352 bytes for 400 errors and 780
+    with the seven stage results, which do not grow with the design. Only a budget set
+    under that (``TD_ANSWER_MAX_BYTES``) has no room for one finding: the lists are then
+    empty, ``not_listed`` counts every finding, and the answer is that fixed part, longer
+    than such a budget. An answer with no finding has nothing to leave out and is never
+    changed."""
+    def size(part) -> int:
+        return len(json.dumps(part))      # ASCII: json.dumps escapes the rest
+
+    limit = ANSWER_MAX_BYTES
+    if size(answer) <= limit or not (answer["errors"] or answer["warnings"]):
+        return answer
+    cut = {**answer, "errors": [], "warnings": [],
+           "not_listed": {"errors": len(answer["errors"]), "warnings": len(answer["warnings"]),
+                          "note": _VALIDATE_NOT_LISTED.format(limit=limit)}}
+    # The room the findings have: the answer without one, its two counts at their longest.
+    room = limit - size(cut)
+    for kind in ("errors", "warnings"):
+        for finding in answer[kind]:
+            room -= size(finding) + 2     # ", " between two
+            if room < 0:
+                break
+            cut[kind].append(finding)
+        cut["not_listed"][kind] = len(answer[kind]) - len(cut[kind])
+        if room < 0:
+            break
+    return cut
+
+
 def _with_table_data(design_like, table_data):
     """(the design with the rows of the tool's ``table_data`` argument in it, None), or
     (None, an ERROR envelope) when one table gets two different sets of rows.
@@ -2055,12 +2141,10 @@ async def _run_build(network_design, design, table_data, project_name, output_di
             else:
                 bridge = ToeBuilderBridge(Path(output_dir))
                 result_path = bridge.build_from_design(network_design, project_name)
-            op_count = len(network_design.get("operators", []))
+            op_count = _operator_count(network_design, mode == "tox")
             # The wires really written (.n inputs rows + compinputs rows), at any depth
             # and in any spelling; a declared wire that is not written fails the build.
             conn_count = bridge.wires_written
-            for container in network_design.get("containers", []):
-                op_count += len(container.get("operators", []))
             if result_path and Path(result_path).exists():
                 # BUG-1 (fail loud): never report SUCCESS with a different extension than the
                 # requested mode. The branch above already picks the builder by mode, so this is
@@ -2674,6 +2758,11 @@ async def list_tools() -> list[Tool]:
                         "type": "boolean",
                         "default": False,
                         "description": "Include detailed validation stages"
+                    },
+                    "table_data": {
+                        "type": "object",
+                        "description": "The table_data you will pass to td_build_project "
+                                       "({table name: rows}), checked as the build reads it"
                     }
                 },
                 "required": ["network"]
@@ -2907,10 +2996,6 @@ async def list_tools() -> list[Tool]:
     return tools
 
 
-# TD parameter modes (the integer stored in a .parm line; see lossless_parser
-# _parse_parameters). 0=constant, 1=expression, 2=export/reference, 3=bind.
-_TD_PARM_MODE = {0: "constant", 1: "expression", 2: "reference", 3: "bind"}
-
 _SEQ_PARAM_RE = re.compile(r"^(\D*?)(\d+)(.*)$")
 
 # toeexpand hang-guard (Round-3 Stream 2). Generous: the MCP client's own ~45s tool-call
@@ -3008,6 +3093,7 @@ def _collapse_seq_params(params, family_threshold: int = 2, keep_per_family: int
 # without a circular import (this module imports ToeBuilderBridge). Re-exported under the
 # original name — tests and the harvest script read `_component_manifest` off this module.
 from core.component_manifest import component_manifest as _component_manifest  # noqa: E402
+from core.component_manifest import saved_parameter as _saved_parameter  # noqa: E402
 
 
 SUMMARY_TREE_DEPTH = 3  # component-tree levels shown when a summary is over budget
@@ -3322,12 +3408,7 @@ def _summarize_td_network(network) -> dict:
         params = []
         for pname, pval in (op.parameters or {}).items():
             if isinstance(pval, ParameterValue):
-                label = _TD_PARM_MODE.get(
-                    pval.td_mode, "expression" if pval.expression else "constant"
-                )
-                value = pval.value if label == "constant" else (
-                    pval.expression if pval.expression is not None else pval.value
-                )
+                label, value = _saved_parameter(pval)
             else:
                 label, value = "constant", pval
             params.append({"name": pname, "value": value, "mode": label})
@@ -4092,8 +4173,9 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             # Find the specific parameter - handle both dict and list formats.
             wiki_params = info.get("wiki_parameters", {})
 
-            # 1) Exact match first (unchanged behavior).
+            # 1) The parameter of that name; a name that fits several is answered below.
             param_detail = _find_param_code(wiki_params, parameter_name)
+            fits, by_old_name = _params_meant(wiki_params, parameter_name)
 
             # 1b) An old name TouchDesigner still accepts: answer with the current one.
             if param_detail is None:
@@ -4111,7 +4193,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             #    colorr/g/b/a) that have no separate KB entry. Retry against the stripped
             #    parent and, on a hit, annotate the response as a heuristic leaf match.
             candidate = None
-            if param_detail is None:
+            if param_detail is None and len(fits) < 2:
                 candidate = _strip_compound_leaf_suffix(parameter_name)
                 if candidate:
                     parent_detail = _find_param_code(wiki_params, candidate)
@@ -4128,6 +4210,15 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                         param_detail = parent_detail
 
             warning = _lifecycle_warning(operator_name, info)
+            if not param_detail and len(fits) > 1:
+                names = ", ".join(f"'{c}'" for c in fits)
+                msg = (f"'{parameter_name}' is an old name of {len(fits)} parameters of "
+                       f"'{operator_name}': {names}. Ask again with one of these names."
+                       if by_old_name else
+                       f"'{parameter_name}' fits {len(fits)} parameters of '{operator_name}' "
+                       f"whose names differ only by case: {names}. Ask again with the exact "
+                       f"spelling of one.")
+                return [TextContent(type="text", text=f"{msg} {warning}".strip())]
             if not param_detail:
                 msg = f"Parameter '{parameter_name}' not found on operator '{operator_name}'"
                 if warning and not _param_codes_of(wiki_params):
@@ -4239,6 +4330,24 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 format_layer = arguments.get("format_layer", "builder")
                 verbose = arguments.get("verbose", False)
 
+                # Ticket 88: the rows of the `table_data` argument, read as the build
+                # reads them (the same merge, the same refusal).
+                if format_layer == "builder":
+                    inner = network_json.get("network_design") \
+                        if isinstance(network_json, dict) else None
+                    merged, refused = _with_table_data(
+                        inner if isinstance(inner, dict) else network_json,
+                        arguments.get("table_data"))
+                    if refused:
+                        return [TextContent(type="text", text=json.dumps({
+                            "valid": False, "total_errors": 1, "total_warnings": 0,
+                            "errors": [{"stage": "schema", "message": refused["message"],
+                                        "severity": "error"}],
+                            "warnings": [],
+                        }))]
+                    network_json = ({**network_json, "network_design": merged}
+                                    if isinstance(inner, dict) else merged)
+
                 # Convert to TDNetwork if needed. 'extended' exists only as the
                 # in-memory TDNetwork hub — there is no Extended JSON (de)serializer,
                 # so refuse it honestly instead of silently parsing as builder.
@@ -4264,10 +4373,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     "valid": report.valid,
                     "total_errors": report.total_errors,
                     "total_warnings": report.total_warnings,
-                    "errors": [{"stage": e.stage, "message": e.message, "severity": e.severity}
-                              for e in report.get_errors()],
-                    "warnings": [{"stage": w.stage, "message": w.message, "severity": w.severity}
-                                for w in report.get_warnings()]
+                    "errors": [_validate_finding(e) for e in report.get_errors()],
+                    "warnings": [_validate_finding(w) for w in report.get_warnings()]
                 }
 
                 if verbose:
@@ -4279,7 +4386,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                             "warnings": len(stage_report.warnings)
                         }
 
-                return [TextContent(type="text", text=json.dumps(result))]
+                return [TextContent(type="text", text=json.dumps(_validate_lists_that_fit(result)))]
             except Exception as e:
                 # A design that cannot be read is an ordinary verdict, one error per fault,
                 # each naming the node and the form to use.

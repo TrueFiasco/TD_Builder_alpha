@@ -32,6 +32,7 @@ from pathlib import Path
 import pytest
 
 yaml = pytest.importorskip("yaml", reason="pyyaml is in requirements-light")
+from expertise_files import merged, paths  # noqa: E402  (after the yaml skip)
 
 REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
@@ -108,8 +109,8 @@ def test_every_operator_reference_in_network_patterns_is_creatable():
     leaving `workflows.particle_system` (prose, self-labelled
     `validated: false`) alone.
     """
-    doc = yaml.safe_load(
-        (EXPERTISE / "td_network_patterns.yaml").read_text(encoding="utf-8"))
+    doc = merged("td_network_patterns")  # four files since ticket 130
+    assert len(doc.get("design_patterns") or {}) >= 15, "the design patterns moved"
     bad = []
     for path, node in _walk(doc.get("design_patterns") or {}, "$.design_patterns"):
         # node spec: {name, type, ...}
@@ -131,7 +132,7 @@ def test_no_phantom_spelling_survives_anywhere_in_network_patterns():
     specific wrong spellings this wave corrected, so they cannot reappear in a
     shape the parser-based test does not model (prose `cause:`/`fix:` guidance
     named `geoCOMP` too, and that teaches the wrong token just as effectively)."""
-    text = (EXPERTISE / "td_network_patterns.yaml").read_text(encoding="utf-8")
+    text = "\n".join(p.read_text(encoding="utf-8") for p in paths("td_network_patterns"))
     wrong = ["sliderCHOP", "buttonCHOP", "choptosopSOP", "geoCOMP",
              "addPOP", "sourcePOP", "forcePOP", "renderPOP",
              # ticket 57: no such parameter / operator (seen on 2025.33550)

@@ -7,7 +7,8 @@ import sys
 from pathlib import Path as PathLib
 sys.path.insert(0, str(PathLib(__file__).parent.parent))
 
-from typing import List, Dict, Any, Set
+from typing import List, Dict, Any, Optional, Set
+from core import input_limits as _input_limits
 from core.models import ValidationError, StageReport, TDNetwork, OperatorFamily
 from core.operator_registry import OperatorRegistry
 from validation.component_source_validator import _norm_identity, component_wire_ends
@@ -100,7 +101,8 @@ class LogicalValidator:
 
                 # Check type compatibility
                 if source_family and target_family:
-                    if not self._are_families_compatible(source_family, target_family):
+                    if (not self._are_families_compatible(source_family, target_family)
+                            and source_family != self._converts_from(target_op)):
                         errors.append(ValidationError(
                             code="INCOMPATIBLE_CONNECTION_TYPES",
                             stage="logical",
@@ -118,6 +120,22 @@ class LogicalValidator:
             errors=errors,
             warnings=warnings
         )
+
+    @staticmethod
+    def _converts_from(target_op: Dict[str, Any]) -> Optional[str]:
+        """The family a conversion operator reads through its first wire, or None for any
+        other operator: a SOP to CHOP takes a SOP. The build turns that wire into the
+        operator's source parameter (``sop``, ``chop``, ...), so it is no wire between
+        two families (ticket 88). The table is the one the build reads
+        (core/input_limits.py); a second wire into such an operator is refused by the
+        shared wire rules before this stage runs."""
+        try:
+            got = _input_limits.limits_for_token(
+                f"{target_op.get('family')}:{target_op.get('type')}")
+            parameter = _input_limits.reference_param(got[0]) if got else None
+        except Exception:  # noqa: BLE001 -- a type that cannot be read converts nothing
+            return None
+        return str(parameter).upper() if parameter else None
 
     def _component_family_error(self, idx, source, target, end_pair, components,
                                 operator_map, root):

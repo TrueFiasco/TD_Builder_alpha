@@ -264,6 +264,84 @@ def test_the_index_imports_only_the_standard_library_and_paths():
     assert names - set(sys.stdlib_module_names) == {"paths"}
 
 
+# --- the hints for the live edit tools (ticket 108; the specification, section 5.3) ---
+# Live, the webserver component judges a value by TouchDesigner's own list. Three things
+# that list cannot say come from the KB, as a small table sent with each write call.
+LAMP_HINTS = {"lamptop": {"old": {"mode": {"mild": "soft"}}, "machine": ["screen"],
+                          "any": ["channel"]}}
+
+
+def test_the_hints_hold_what_touchdesigners_own_list_cannot_say():
+    assert MI.hints_of(_registry()) == LAMP_HINTS
+
+
+@pytest.mark.parametrize("name, key", [("Lamp TOP", "lamptop"),
+                                       ("Movie File In TOP", "moviefileintop"),
+                                       ("Wide-Lamp 2 COMP", "widelamp2comp")])
+def test_a_row_is_filed_under_the_name_in_lower_case_letters_and_digits(name, key):
+    """TouchDesigner's own label and family read the same, so the component finds its row
+    without a KB."""
+    assert MI.hint_key(name) == key
+
+
+def test_the_hints_follow_from_the_records_whatever_the_lists_are_marked():
+    assert MI.hints_of({"operators": _operators()}) == LAMP_HINTS
+    assert MI.hints_of(_registry(menus_digest="0" * 64)) == LAMP_HINTS
+
+
+def test_a_kb_whose_records_carry_no_marks_gives_an_empty_table():
+    plain = [{"name": "Plain TOP", "family": "TOP", "parameters": [_menu("mode", "a", "b")]},
+             {"name": "Bare DAT", "family": "DAT"}]
+    assert MI.hints_of({"operators": plain}) == {}
+    assert MI.hints_of({}) == {}
+
+
+def test_two_records_of_one_name_that_disagree_give_no_hint():
+    operators = _operators()
+    operators[0]["parameters"].append(_menu("channel", "left", "right"))
+    assert MI.hints_of(_registry(operators)) == {
+        "lamptop": {"old": {"mode": {"mild": "soft"}}, "machine": ["screen"]}}
+
+
+def test_the_hints_are_read_at_the_first_call_and_once(kb_file, monkeypatch):
+    kb_file.write_text(json.dumps(_registry()), encoding="utf-8")
+    reads = []
+    monkeypatch.setattr(MI, "json", _Counting(reads))
+    table = MI.live_hints()
+    assert table == LAMP_HINTS
+    assert MI.live_hints() is table and len(reads) == 1
+
+
+def test_a_caller_that_cannot_import_paths_names_the_file(tmp_path, monkeypatch):
+    """The live server has neither the repository root nor the engine on its path."""
+    path = tmp_path / "elsewhere.json"
+    path.write_text(json.dumps(_registry()), encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "paths", None)     # importing it now raises
+    assert MI.live_hints(path) == LAMP_HINTS
+    assert MI.live_hints(str(path)) is MI.live_hints(path)
+
+
+def test_without_a_kb_there_are_no_hints_until_there_is_one(kb_file):
+    assert MI.live_hints() == {}
+    kb_file.write_text(json.dumps(_registry()), encoding="utf-8")
+    assert MI.live_hints() == LAMP_HINTS
+
+
+@pytest.mark.parametrize("text", ["{", "[]", '"text"'])
+def test_a_kb_file_that_cannot_be_read_gives_no_hints_and_is_logged(kb_file, text, caplog):
+    kb_file.write_text(text, encoding="utf-8")
+    assert MI.live_hints() == {}
+    assert "no menu hints" in caplog.text
+
+
+def test_reading_the_hints_keeps_the_table_and_not_the_index(kb_file):
+    """The live server never judges: it keeps the few rows, not the 11 MB of records."""
+    kb_file.write_text(json.dumps(_registry()), encoding="utf-8")
+    kept = MI._installed
+    MI.live_hints()
+    assert MI._installed is kept
+
+
 # --- the installed KB ---------------------------------------------------------------
 @pytest.fixture(scope="module")
 def kb():

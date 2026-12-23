@@ -870,6 +870,26 @@ def test_unsafe_or_duplicate_skill_names_are_skipped(tmp_path):
     assert len(problems) == 3
 
 
+def test_the_installer_copies_exactly_the_files_the_lint_checks(capsys, repo, target):
+    """Ticket 147: one function lists a skill's files for both, so a file the
+    lint never saw cannot reach an installed copy."""
+    src = repo / "Agents" / "alpha-skill"
+    for rel in ("notes.txt", "shader.glsl", "sub/data.json", ".hidden.md", ".cache/x.md",
+                "__pycache__/m.cpython-311.pyc", "m.pyc"):
+        _write(src / rel, "x\n")
+    import skill_lint
+    assert I.skill_files is skill_lint.skill_files
+    expected = skill_lint.skill_files(src)
+    assert expected == ["SKILL.md", "notes.txt", "reference.md", "shader.glsl", "sub/data.json"]
+
+    rc, out = run(capsys, repo, target, "install", "--skill", "alpha-skill")
+    assert rc == 0, out
+    copy = target / "alpha-skill"
+    installed = sorted(p.relative_to(copy).as_posix() for p in copy.rglob("*") if p.is_file())
+    assert installed == expected
+    assert sorted(manifest(target)["skills"]["alpha-skill"]["files"]) == expected
+
+
 # --------------------------------------------------------------------------- the real skills
 
 def test_the_repo_skills_install_with_no_link_left_pointing_out_of_their_folder():

@@ -124,6 +124,29 @@ def test_every_family_is_covered(perf):
     assert {"TOP", "CHOP", "COMP"} <= fams
 
 
+ONE_OF_EACH = {"TOP": "noiseTOP", "CHOP": "lfoCHOP", "SOP": "boxSOP", "DAT": "textDAT",
+               "MAT": "phongMAT", "POP": "gridPOP", "COMP": "baseCOMP"}
+
+
+def test_every_family_is_ranked_and_each_filter_gives_its_own(perf):
+    """Ticket 40's 'every operator family is covered', for all seven (ticket 133): the
+    tree above has TOPs, CHOPs and COMPs only."""
+    assert set(ONE_OF_EACH) == set(cap._COOK_PERF_FAMILIES)
+
+    def tree():
+        root = _Op("/", "baseCOMP")
+        proj = _Op("/project1", "containerCOMP", parent=root)
+        for i, optype in enumerate(ONE_OF_EACH.values()):
+            _Op(f"/project1/{optype}1", optype, cpu=0.1 * (i + 1), parent=proj)
+        return root
+    d = _ok(perf(tree=tree(), path="/project1"))
+    assert {r["family"] for r in d["rows"] if r["path"] != "/project1"} == set(ONE_OF_EACH)
+    for fam, optype in ONE_OF_EACH.items():
+        d = _ok(perf(tree=tree(), path="/project1", family=fam.lower()))
+        assert [r["path"] for r in d["rows"] if r["path"] != "/project1"] == [
+            f"/project1/{optype}1"], fam
+
+
 def test_capped_with_totals_and_the_count_left_out(perf):
     d = _ok(perf(path="/project1", limit=2))
     assert len(d["rows"]) == 2 and d["returned"] == 2

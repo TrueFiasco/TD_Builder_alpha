@@ -40,8 +40,8 @@ def test_every_roster_expert_gets_expertise_injected(server):
 
 # One row per expert whose config once listed its YAMLs under a key the loader never
 # read, so it got none: a body key of the first file must reach the prompt. (The
-# whole-file test below looks for a file's LAST line; this one looks at its content,
-# and also holds for a file that is cut: KNOWN_CUT.)
+# whole-file test below looks for the whole file; this one looks at its content,
+# and would still hold for a file that is cut.)
 @pytest.mark.parametrize("expert,first_yaml,content_key", [
     ("network_builder", "td_network_building.yaml", "build_rules"),
     ("td_glsl_expert", "td_glsl.yaml", "builtin_uniforms"),
@@ -62,14 +62,10 @@ def test_a_cut_expertise_file_still_sends_its_first_keys(server, expert, first_y
 # ---------------------------------------------------------------------------
 
 # (expert, file) pairs whose file is longer than the per-file limit, so its end
-# is cut. This list may only get shorter: a file that has to be added here
+# is cut. Empty since ticket 130 (the last four were split like td_glsl.yaml in
+# ticket 118), and it must stay empty: a file that would have to be added here
 # should be split or shortened instead.
-KNOWN_CUT = {
-    ("critic", "critique_patterns.yaml"),
-    ("critic", "creative_vision.yaml"),
-    ("network_builder", "td_network_patterns.yaml"),
-    ("td_designer", "td_network_patterns.yaml"),
-}
+KNOWN_CUT: set = set()
 
 
 def _declared(server, expert):

@@ -90,7 +90,7 @@ decision_process:
 ```
 
 ### 5. Generate Feedback
-Using templates from critique_patterns.yaml:
+Using templates from critique_prebuilt_and_feedback.yaml:
 
 #### Strengths (always include)
 ```

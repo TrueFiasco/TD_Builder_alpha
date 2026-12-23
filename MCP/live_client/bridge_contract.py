@@ -50,6 +50,11 @@ route is one of the twelve in ``openapi.yaml``, declare the parameter there too 
 rebuild the component (the schema is built into it);
 ``tests/unit/test_bridge_contract.py`` names the row if you forget.
 
+**A name the client itself adds to a request**, made from the arguments and never
+passed by a session (the menu hints of a write), is one entry in the row's ``makes``:
+the name the webserver reads and the function that makes its value. Declare it in
+``openapi.yaml`` like an argument.
+
 **Adding a live tool** is one ``LiveTool`` row and its answer function in
 ``td_live_client.py``, the route in the webserver, and one line in
 ``MCP/live_tool_risk.json`` (the webserver reads that file inside TouchDesigner,
@@ -637,6 +642,31 @@ _ROWS = (
                "an operator has",
         has_example={"is_glsl": True, "shader_pars": ["computedat"]},
         lacks_example={"is_glsl": True}),
+    Capability(
+        key="menu_check", since="1.17.0", kind="says",
+        tools=("update_td_node_parameters", "create_td_node"),
+        shows='a write that set a text or a whole number is answered without "menuRule" '
+              "(create_td_node: in its parameters report)",
+        present=_has_key("menuRule"),
+        sentence=("This webserver component is older than this client (MCP API before "
+                  "1.17.0) and does not check menu values: a word a menu does not list "
+                  "becomes the menu's first entry without an error (measured on "
+                  "TouchDesigner 2025.33550; 78 menus keep any word)."),
+        readme="does not check menu values",
+        has_example={"updated": ["wavetype"], "menuRule": 1},
+        lacks_example={"updated": ["wavetype"]}),
+    Capability(
+        key="menu_rule_current", since="1.17.0", kind="says",
+        tools=("update_td_node_parameters", "create_td_node"),
+        shows='"menuRule" is another number than the rule this client has '
+              "(RULE_VERSION of MCP/engine/core/menu_rule.py), on a write that set a "
+              "text or a whole number, or one refused whole",
+        present=lambda reply, ours=None, **_: reply.get("menuRule") == ours,
+        sentence=("This webserver component judges menu values by rule {theirs} and this "
+                  "client has rule {ours}: update {older}, which has the older one."),
+        readme="judges menu values by another rule",
+        has_example={"menuRule": 1}, lacks_example={"menuRule": 0},
+        context={"ours": 1, "theirs": 0, "older": "the component"}),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})
@@ -737,6 +767,9 @@ class LiveTool:
     exchange: Optional[Callable] = None      # (row, arguments) -> content blocks: a
     #                                          hand-written exchange (more than one request)
     also_sends: Tuple[str, ...] = ()  # names such an exchange adds to what the arguments give
+    # {name the webserver reads: (arguments, sent) -> its value, or SKIP}: names the
+    # client makes itself from the arguments, added after them in this order
+    makes: Mapping = field(default_factory=dict)
 
     def __post_init__(self):
         assert self.risk in RISKS, f"{self.name}: unknown risk class {self.risk!r}"
@@ -787,6 +820,10 @@ def build_request(tool: LiveTool, arguments: Mapping):
             if value is SKIP:
                 continue
         (in_path if arg.in_path else sent)[arg.wire_name] = value
+    for name, make in tool.makes.items():
+        value = make(arguments, sent)
+        if value is not SKIP:
+            sent[name] = value
     if tool.wire_order:
         first = {k: sent[k] for k in tool.wire_order if k in sent}
         sent = {**first, **{k: v for k, v in sent.items() if k not in first}}
@@ -803,7 +840,7 @@ def read_timeout(tool: LiveTool, sent: Mapping) -> float:
 def wire_names(tool: LiveTool) -> Tuple[str, ...]:
     """Every name the tool can put into a query or a body."""
     return tuple(arg.wire_name for arg in tool.args
-                 if arg.wire_name and not arg.in_path) + tool.also_sends
+                 if arg.wire_name and not arg.in_path) + tuple(tool.makes) + tool.also_sends
 
 
 def risk_operations(tools) -> dict:

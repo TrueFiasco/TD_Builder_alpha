@@ -107,19 +107,21 @@ def _sibling(name: str):
     from."""
     if __package__:
         return importlib.import_module(f".{name}", __package__)
-    key = f"td_builder_{name}"
-    mod = sys.modules.get(key)
-    if mod is None:
+    # Alone by file: the folder this file is in, loaded as the package the builder's own
+    # fallback uses, so a sibling keeps its relative imports and exists once.
+    alias = "td_builder_core"
+    if alias not in sys.modules:
+        folder = Path(__file__).resolve().parent
         spec = importlib.util.spec_from_file_location(
-            key, str(Path(__file__).resolve().parent / f"{name}.py"))
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[key] = mod
+            alias, str(folder / "__init__.py"), submodule_search_locations=[str(folder)])
+        pkg = importlib.util.module_from_spec(spec)
+        sys.modules[alias] = pkg
         try:
-            spec.loader.exec_module(mod)
+            spec.loader.exec_module(pkg)
         except BaseException:
-            sys.modules.pop(key, None)
+            sys.modules.pop(alias, None)
             raise
-    return mod
+    return importlib.import_module(f"{alias}.{name}")
 
 
 def row_position(idx: int) -> list:
@@ -177,13 +179,25 @@ def _specs_for(op_type: str, docked_specs: dict):
     return docked_specs.get(op_type) or None
 
 
-def _sets_param(op: dict, param: str) -> bool:
-    """The design gives ``param`` a value (the builder then docks no helper for it)."""
-    for key in ("params", "parameters", "expressions"):
-        got = op.get(key)
-        if isinstance(got, dict) and got.get(param):
-            return True
-    return False
+def _sets_param(op: dict, param: str, listed: Optional[dict] = None) -> bool:
+    """The design gives ``param`` a value (the builder then docks no helper for it), read
+    in the parameters the builder merges for the node (core/design.py): ``params``,
+    ``parameters`` over it, the node's ``expressions`` and ``listed``, its share of the
+    expressions listed apart from their operators."""
+    try:
+        return bool(_sibling("design").merged_params(op, listed).get(param))
+    except ValueError:      # a parameter key that is not an object: the build refuses it
+        return False
+
+
+def _listed(design: dict, root: str) -> dict:
+    """{id(node): {parameter: expression}} of the expressions ``design`` lists apart from
+    their operators (core/design.py); the top level may be called project1 or ``root``."""
+    try:
+        return _sibling("design").listed_expressions(
+            design, (PROJECT_ROOT, str(root).split("/")[0]))[0]
+    except Exception:  # noqa: BLE001 -- lists that cannot be walked set nothing
+        return {}
 
 
 # --------------------------------------------------------------------------------------
@@ -241,13 +255,16 @@ def split_family(node: dict) -> Tuple[str, str]:
     return family.upper(), kind
 
 
-def docked_slots(op: dict, op_type: str, docked_specs: dict) -> List[int]:
+def docked_slots(op: dict, op_type: str, docked_specs: dict,
+                 listed: Optional[dict] = None) -> List[int]:
     """The slots the builder docks helper DATs in for ``op`` (a design that points the
-    operator at its own DAT gets no helper for that role)."""
+    operator at its own DAT gets no helper for that role). ``listed`` is the node's share
+    of the expressions listed apart from their operators."""
     specs = _specs_for(op_type, docked_specs)
     if specs:
         return [slot for slot, spec in enumerate(specs)
-                if not (spec.get("host_param") and _sets_param(op, spec.get("host_param")))]
+                if not (spec.get("host_param")
+                        and _sets_param(op, spec.get("host_param"), listed))]
     if "glsl" in op_type.lower():
         return [INFO_FALLBACK_SLOT]
     return []
@@ -259,16 +276,18 @@ def _tox_placeholder(node: dict) -> bool:
         str(node.get("family") or "").upper() != "COMP"
 
 
-def _footprint(node: dict, as_container: bool, docked_specs: dict, type_of, path: str):
+def _footprint(node: dict, as_container: bool, docked_specs: dict, type_of, path: str,
+               listed: Optional[dict] = None):
     """(tile width, tile height, the last docked slot or -1) of a node in the container
-    at ``path``."""
+    at ``path``. ``listed`` is the whole map of listed expressions."""
     if node.get("palette"):
         return TILE_W, TILE_H, -1
     if as_container:
         return COMP_TILE_W, COMP_TILE_H, -1
     if _tox_placeholder(node):
         return TILE_W, TILE_H, -1
-    slots = docked_slots(node, type_of(node, path) or "", docked_specs)
+    slots = docked_slots(node, type_of(node, path) or "", docked_specs,
+                         (listed or {}).get(id(node)))
     return TILE_W, TILE_H, (max(slots) if slots else -1)
 
 
@@ -312,11 +331,11 @@ def _first(d: dict, keys):
 
 def _ordered_nodes(ops, nested):
     """(name, node, is_container) of a scope in builder order: operators, then containers."""
-    _wires = _sibling("wires")
+    _design = _sibling("design")
     out = []
     for idx, op in enumerate(ops):
         if isinstance(op, dict):
-            out.append((str(op.get("name", f"op{idx}")), op, _wires.is_comp_with_children(op)))
+            out.append((str(op.get("name", f"op{idx}")), op, _design.is_comp_with_children(op)))
     for c in nested:
         if isinstance(c, dict):
             out.append((str(c.get("name", "container")), c, not c.get("palette")))
@@ -325,21 +344,26 @@ def _ordered_nodes(ops, nested):
 
 def auto_positions(design: dict, docked_specs: Optional[dict] = None,
                    type_of: Optional[Callable[[dict, str], str]] = None,
-                   root: str = PROJECT_ROOT) -> Dict[str, Dict[str, list]]:
+                   root: str = PROJECT_ROOT,
+                   listed: Optional[dict] = None) -> Dict[str, Dict[str, list]]:
     """{scope: {name: [x, y]}} for every node of ``design`` that has no position. Scopes are
     as in ``design_layout`` ("" = the top level, "outer/inner" below it). Deterministic: the
     same design always gives the same places, by wiring and list order only.
 
     ``type_of(node, container path)`` gives a node's token (``builder_type`` when left
     out); ``docked_specs`` is the docked_dats KB (``load_docked_specs()`` when left out);
-    ``root`` is the path the top level is written in."""
-    _wires = _sibling("wires")
+    ``root`` is the path the top level is written in; ``listed`` is the map of the
+    expressions the design lists apart from their operators (read here when left out; a
+    caller that regrouped the design passes the map of the design as it was given)."""
+    _design = _sibling("design")
     type_of = type_of or builder_type
     docked_specs = load_docked_specs() if docked_specs is None else docked_specs
     if not isinstance(design, dict):
         return {}
     if isinstance(design.get("network_design"), dict):
         design = design["network_design"]
+    if listed is None:
+        listed = _listed(design, root)
     scopes: Dict[tuple, list] = {}          # scope -> [(name, node, is_container)]
     edges: Dict[tuple, list] = {}           # scope -> [(from name, to name)]
     raw: List[Tuple[tuple, tuple]] = []
@@ -364,7 +388,7 @@ def auto_positions(design: dict, docked_specs: Optional[dict] = None,
                     _first(item, ("src",) + _SOURCE_KEYS) if isinstance(item, dict) else None)
                 wire(_endpoint(src, scope, local), scope + (name,))
             if is_container:
-                inner_ops, inner_conns, inner_nested = _wires.scope_parts(node)
+                inner_ops, inner_conns, inner_nested = _design.children(node)
                 walk(inner_ops, inner_conns, inner_nested, scope + (name,))
 
     walk(design.get("operators") or [], design.get("connections") or [],
@@ -379,20 +403,21 @@ def auto_positions(design: dict, docked_specs: Optional[dict] = None,
     out: Dict[str, Dict[str, list]] = {}
     for scope, nodes in scopes.items():
         placed = _place_scope(nodes, edges.get(scope, []), docked_specs, type_of,
-                              _path(root, scope))
+                              _path(root, scope), listed)
         if placed:
             out["/".join(scope)] = placed
     return out
 
 
-def _place_scope(nodes, edges, docked_specs, type_of, path) -> Dict[str, list]:
+def _place_scope(nodes, edges, docked_specs, type_of, path,
+                 listed: Optional[dict] = None) -> Dict[str, list]:
     """Places for the nodes of one scope (written in the container at ``path``) that have
     no position."""
     fixed, autos, size = [], [], {}
     for name, node, is_container in nodes:
         if name in size:
             continue                              # a second node of the same name
-        size[name] = _footprint(node, is_container, docked_specs, type_of, path)
+        size[name] = _footprint(node, is_container, docked_specs, type_of, path, listed)
         pos = given_position(node)
         if pos is None:
             autos.append(name)
@@ -530,33 +555,14 @@ def _tidy(v):
 
 def uses_parent_form(design) -> bool:
     """A top-level operator of ``design`` names a ``"parent"``: the form only the ``.tox``
-    builder reads (it puts the operator inside that parent)."""
-    if not isinstance(design, dict):
-        return False
-    if isinstance(design.get("network_design"), dict):
-        design = design["network_design"]
-    ops = design.get("operators")
-    return isinstance(ops, list) and any(isinstance(op, dict) and op.get("parent") for op in ops)
+    builder reads (core/design.py)."""
+    return _sibling("design").uses_parent_form(design)
 
 
 def parent_groups(network: dict):
-    """The top-level operators of a design as the ``.tox`` builder groups them:
-    ({parent name: [the operators that name it]}, [the operators that name none],
-    {name: operator} of the second list). A parent is named by the last part of what the
-    operator writes (``"/project1/geo1"`` is ``geo1``)."""
-    parents: Dict[str, list] = {}
-    root, named = [], {}
-    ops = network.get("operators") or []
-    for op in ops if isinstance(ops, list) else []:
-        if not isinstance(op, dict):
-            continue
-        parent = op.get("parent")
-        if parent:
-            parents.setdefault(str(parent).lstrip("/").split("/")[-1], []).append(op)
-        else:
-            root.append(op)
-            named[op.get("name")] = op
-    return parents, root, named
+    """The top-level operators of a design as the ``.tox`` builder groups them
+    (core/design.py)."""
+    return _sibling("design").parent_groups(network)
 
 
 def with_parent_groups(network: dict) -> dict:
@@ -610,8 +616,11 @@ def design_layout(design: dict, type_of: Optional[Callable[[dict, str], str]] = 
     left out). ``as_tox`` reads the design as the ``.tox`` builder does: an operator that
     names a ``"parent"`` sits inside that parent, and the operators are written before
     the containers. ``root`` is the path the top level is written in (the family of a type
-    that names none can come from the name of the container it is in)."""
-    _wires = _sibling("wires")
+    that names none can come from the name of the container it is in).
+
+    The nodes, their order and their levels are the ones core/design.py reads
+    (``read(design).walk()``): what the builder writes, in the order it writes."""
+    _design = _sibling("design")
     type_of = type_of or builder_type
     docked_specs = load_docked_specs() if docked_specs is None else docked_specs
     placed: Dict[str, Dict[str, Tile]] = {}
@@ -619,83 +628,38 @@ def design_layout(design: dict, type_of: Optional[Callable[[dict, str], str]] = 
     def put(scope, name, pos, size, dock=None):
         placed.setdefault(scope, {})[str(name)] = (pos[0], pos[1], size[0], size[1], dock)
 
-    def child_scope(scope, name):
-        return f"{scope}/{name}" if scope else str(name)
-
-    def container(node, scope):
-        name = node.get("name", "container")
-        pos, _ = read_position(node, auto.get(scope, {}).get(str(name), CONTAINER_HOME))
-        if node.get("palette"):
-            put(scope, name, pos, (TILE_W, TILE_H))
-            return
-        put(scope, name, pos, (COMP_TILE_W, COMP_TILE_H))
-        inner = child_scope(scope, name)
-        ops, _, nested = _wires.scope_parts(node)
-        for idx, op in enumerate(ops):
-            if isinstance(op, dict):
-                operator(op, inner, idx)
-        for n in nested:
-            if isinstance(n, dict):
-                container(n, inner)
-
-    def operator(op, scope, idx):
-        name = op.get("name", f"op{idx}")
-        pos, _ = read_position(op, auto.get(scope, {}).get(str(name), row_position(idx)))
-        if _wires.is_comp_with_children(op):
-            container(op, scope)
-            return
-        if op.get("palette"):
-            put(scope, name, pos, (TILE_W, TILE_H))
-            return
-        op_type = type_of(op, _path(root, scope)) or ""
-        if _tox_placeholder(op):
-            put(scope, name, pos, (TILE_W, TILE_H))
-            return                              # written as a base COMP
-        docks(op, name, op_type, scope, pos)
-        put(scope, name, pos, (TILE_W, TILE_H))  # the builder writes the operator after them
-
-    def docks(op, name, op_type, scope, pos):
-        here = placed.setdefault(scope, {})
-        specs = _specs_for(op_type, docked_specs)
-        for slot in docked_slots(op, op_type, docked_specs):
-            child = f"{name}{specs[slot].get('suffix', '')}" if specs else f"{name}_info"
-            if child not in here:               # else the design wrote that DAT itself
-                put(scope, child, docked_position(pos, slot), (TILE_W, TILE_H), str(name))
-
-    def tox_layout():
-        """The order ``ToxBuilder.build_tox`` writes in: each parent some operator names
-        (the operator of that name, or a container made up for it), the other top-level
-        operators, the children inside their parents, then the design's containers."""
-        parents, root_ops, named = parent_groups(design)
-        for parent in parents:
-            home = auto.get("", {}).get(parent, CONTAINER_HOME)
-            pos = read_position(named[parent], home)[0] if parent in named else list(home)
-            put("", parent, pos, (COMP_TILE_W, COMP_TILE_H))
-        for idx, op in enumerate(root_ops):
-            if op.get("name") not in parents:
-                operator(op, "", idx)
-        for parent, children in parents.items():
-            for idx, op in enumerate(children):
-                operator(op, parent, idx)
-        for c in design.get("containers") or []:
-            if isinstance(c, dict):
-                container(c, "")
-
     if not isinstance(design, dict):
         return placed
-    design = design.get("network_design", design) if isinstance(
-        design.get("network_design"), dict) else design
+    design = _design.network_of(design)
+    tree = _design.read(design, as_tox=as_tox, root=root)
     auto = auto_positions(with_parent_groups(design) if as_tox else design,
-                          docked_specs, type_of, root)
-    if as_tox:
-        tox_layout()
-        return placed
-    for c in design.get("containers") or []:
-        if isinstance(c, dict):
-            container(c, "")
-    for idx, op in enumerate(design.get("operators") or []):
-        if isinstance(op, dict):
-            operator(op, "", idx)
+                          docked_specs, type_of, root, tree.listed)
+    for node in tree.walk():
+        op, name, scope = node.raw, node.name, "/".join(node.scope)
+        planned = auto.get(scope, {}).get(name)
+        if node.kind == "parent":               # a container made up for a "parent"
+            put(scope, name, list(planned or CONTAINER_HOME), (COMP_TILE_W, COMP_TILE_H))
+        elif node.parent_form:                  # the operator some "parent" names
+            put(scope, name, read_position(op, planned or CONTAINER_HOME)[0],
+                (COMP_TILE_W, COMP_TILE_H))
+        elif node.is_container:                 # written by the container writer
+            put(scope, name, read_position(op, planned or CONTAINER_HOME)[0],
+                (TILE_W, TILE_H) if op.get("palette") else (COMP_TILE_W, COMP_TILE_H))
+        else:
+            pos, _ = read_position(op, planned or row_position(node.index))
+            if not op.get("palette"):
+                op_type = type_of(op, _path(root, node.scope)) or ""
+                if not _tox_placeholder(op):    # (that one is written as a base COMP)
+                    # the helper DATs the builder docks, written before the operator
+                    here = placed.setdefault(scope, {})
+                    specs = _specs_for(op_type, docked_specs)
+                    for slot in docked_slots(op, op_type, docked_specs, node.listed):
+                        child = (f"{name}{specs[slot].get('suffix', '')}" if specs
+                                 else f"{name}_info")
+                        if child not in here:   # else the design wrote that DAT itself
+                            put(scope, child, docked_position(pos, slot),
+                                (TILE_W, TILE_H), name)
+            put(scope, name, pos, (TILE_W, TILE_H))
     return placed
 
 

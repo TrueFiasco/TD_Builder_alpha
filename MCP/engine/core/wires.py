@@ -41,6 +41,8 @@ from __future__ import annotations
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from . import design as _design
+
 SOURCE_KEYS = ("from", "source")
 TARGET_KEYS = ("to", "target")
 INPUT_KEYS = ("to_input", "target_input", "index", "input_index")
@@ -52,30 +54,20 @@ _ITEM_KEYS = set(("src",) + SOURCE_KEYS + INPUT_KEYS + OUTPUT_KEYS + TEXT_KEYS)
 FORM = '{"from": "noise1", "to": "comp1", "to_input": 1}'
 INPUTS_FORM = '["noise1", "ramp1"] or [{"src": "noise1", "index": 1}]'
 
-# COMP types that hold operators of their own (the builder writes them as containers).
-COMP_TYPES = ("container", "panel", "geo", "geometry", "base", "light", "camera",
-              "null_comp", "window", "widget", "field", "button", "slider", "list")
+# The child rule lives in core/design.py (one reading of a design); the names stay here
+# for the callers that know them.
+COMP_TYPES = _design.COMP_TYPES
+is_comp_with_children = _design.is_comp_with_children
+scope_parts = _design.children
+natural_key = _design.natural_key
+connector_key = _design.connector_key
+_number = _design.whole_number
 
 _IN_SUFFIX = re.compile(r"in(?:put)?(\d*)")
 
 
 def label(src, dst) -> str:
     return f"'{src}' -> '{dst}'"
-
-
-def _number(value) -> Tuple[Optional[int], bool]:
-    """(number, ok): a whole number 0 or more, as an int, a whole float or a digit string."""
-    if value is None:
-        return None, True
-    if isinstance(value, bool):
-        return None, False
-    if isinstance(value, int):
-        return (value, True) if value >= 0 else (None, False)
-    if isinstance(value, float):
-        return (int(value), True) if value.is_integer() and value >= 0 else (None, False)
-    if isinstance(value, str) and value.strip().isdigit():
-        return int(value.strip()), True
-    return None, False
 
 
 def _keys(keys) -> str:
@@ -306,12 +298,17 @@ def input_problem(target: str, optype: str, max_inputs: int, slot: int, w: dict,
 _NAME_TOKEN = re.compile(r"[A-Za-z_][\w./]*")
 
 
-def parameter_names(node: dict) -> set:
+def parameter_names(node: dict, listed: Optional[dict] = None) -> set:
     """Every operator name a node's parameter values mention (plain values, expressions,
-    ``op('...')`` paths, space-separated lists), by its last path segment."""
-    params = node.get("parameters") or node.get("params") or {}
+    ``op('...')`` paths, space-separated lists), by its last path segment. The parameters
+    are the merged set the builder writes (core/design.py): ``params``, ``parameters``,
+    the node's ``expressions`` and ``listed``, its share of the expressions listed apart."""
+    try:
+        params = _design.merged_params(node, listed)
+    except ValueError:      # a parameter key that is not an object: the build refuses it
+        params = {}
     texts = []
-    for v in (params.values() if isinstance(params, dict) else []):
+    for v in params.values():
         if isinstance(v, dict):
             texts.extend(x for k, x in v.items() if k in ("value", "expr", "expression"))
         else:
@@ -327,17 +324,19 @@ def input_note(target: str, optype: str, min_inputs: int, wired: int) -> str:
             f"network is being built.")
 
 
-def layer_mix_note(target: str, node: dict) -> Optional[str]:
+def layer_mix_note(target: str, node: dict, listed: Optional[dict] = None) -> Optional[str]:
     """A Layer Mix TOP without a wire whose Size is left at "firstinput": it shows nothing but
     an error, also when its layers are named by parameter (lay0top), measured in 2025.33070."""
     size = None
-    for key in ("params", "parameters", "expressions"):
-        for k, v in (node[key] if isinstance(node.get(key), dict) else {}).items():
-            if str(k).lower() == "size":
-                if key == "expressions" or (isinstance(v, dict) and (
-                        v.get("expr") or v.get("expression"))):
-                    return None  # only TouchDesigner can say what it is
-                size = v.get("value") if isinstance(v, dict) else v
+    try:
+        params = _design.merged_params(node, listed)
+    except ValueError:
+        params = {}
+    for k, v in params.items():
+        if str(k).lower() == "size":
+            if isinstance(v, dict) and (v.get("expr") or v.get("expression")):
+                return None  # only TouchDesigner can say what it is
+            size = v.get("value") if isinstance(v, dict) else v
     if str(size or "firstinput").replace(" ", "").lower() != "firstinput":
         return None
     return (f"'{target}' (layermixTOP) has no wire, and its size \"firstinput\" (the default) is "
@@ -346,63 +345,11 @@ def layer_mix_note(target: str, node: dict) -> Optional[str]:
             f"layer.")
 
 
-def natural_key(name) -> list:
-    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", str(name))]
-
-
-def connector_key(op: dict) -> tuple:
-    """Where an In / Out op sits among its component's connectors: its constant
-    ``connectorder`` parameter (0 when not set), then its name in natural order."""
-    params = op.get("parameters") or op.get("params") or {}
-    order = params.get("connectorder", 0) if isinstance(params, dict) else 0
-    if isinstance(order, dict):
-        order = order.get("value", 0) if not (order.get("expr") or order.get("expression")) else 0
-    n, ok = _number(order)
-    if not ok:
-        try:
-            n = float(order)
-        except (TypeError, ValueError):
-            n = 0
-    return (n or 0, natural_key(op.get("name", "")))
-
-
-def _short_type(node: dict) -> str:
-    t = str(node.get("type") or "")
-    t = t.split(":", 1)[1] if ":" in t else t
-    for fam in ("TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP"):
-        if t.endswith(fam) and len(t) > len(fam):
-            t = t[:-len(fam)]
-            break
-    return t.lower()
-
-
-def is_comp_with_children(op) -> bool:
-    """A COMP operator listing its own children: the builder writes it as a container,
-    unless it is an external_tox placeholder."""
-    if not isinstance(op, dict):
-        return False
-    op_type = str(op.get("type", "null")).lower()
-    family = op.get("family")
-    has_children = op.get("children", []) or op.get("operators", []) or op.get("network", {})
-    is_comp_type = (op_type in COMP_TYPES or op_type.startswith("comp:")
-                    or (family and str(family).upper() == "COMP"))
-    return bool(is_comp_type and has_children
-                and not (op.get("external_tox") or op.get("externaltox")))
-
-
-def scope_parts(node: dict):
-    """(operators, connections, nested containers) of a container, as the builder reads them."""
-    net = node.get("network", {}) or {}
-    ops = node.get("operators", []) or net.get("operators", []) or node.get("children", [])
-    conns = node.get("connections", []) or net.get("connections", [])
-    nested = node.get("containers", []) or net.get("containers", [])
-    return ops or [], conns or [], nested or []
-
-
 def design_wire_problems(design: dict,
                          component_inputs: Optional[Callable[[dict], Any]] = None,
                          input_limits: Optional[Callable[[dict, Optional[str]], Any]] = None,
-                         notes: Optional[List[str]] = None) -> List[str]:
+                         notes: Optional[List[str]] = None,
+                         listed: Optional[Dict[int, dict]] = None) -> List[str]:
     """Every wire problem in a builder design, at any depth: wires that cannot be read,
     two wires on one input, an input number a component does not have, an input an
     ordinary operator does not have.
@@ -412,10 +359,18 @@ def design_wire_problems(design: dict,
     an ordinary operator, or None when its type is not known (never judged then);
     reference names the parameter a conversion operator's first wire sets (that operator
     then takes one wire though TouchDesigner gives it no input), else None.
-    ``notes``, when given, receives one hint per operator with fewer wires than it needs."""
+    ``notes``, when given, receives one hint per operator with fewer wires than it needs.
+    ``listed`` is the map of the expressions listed apart from their operators
+    (core/design.py ``listed_expressions``; read here when not given): a parameter set that
+    way counts like any other."""
     problems: List[str] = []
     if not isinstance(design, dict):
         return problems
+    if listed is None:
+        try:
+            listed = _design.listed_expressions(design)[0]
+        except Exception:  # noqa: BLE001 -- lists that cannot be walked set nothing
+            listed = {}
     uncounted: set = set()  # names a wire reaches that no input count below includes
     short: List[Tuple[str, str]] = []  # (name, hint) of operators wired below their minimum
 
@@ -488,11 +443,9 @@ def design_wire_problems(design: dict,
                 named = d[1] if len(d) == 2 else None
                 if n is not None:
                     if d[0] in inside:
-                        c_ops = scope_parts(node)[0]
-                        ins = sorted((c for c in c_ops if isinstance(c, dict) and c.get("name")
-                                      and not is_comp_with_children(c)
-                                      and _short_type(c) == "in"), key=connector_key)
-                        io = ([c["name"] for c in ins], True, "")
+                        # the In ops the builder finds, in connector order
+                        ins = _design.connectors(node, listed)[0]
+                        io = ([e["name"] for e in ins], True, "")
                     else:
                         io = component_inputs(node) if component_inputs else None
                     if io is not None:
@@ -536,7 +489,7 @@ def design_wire_problems(design: dict,
             most = max(lim[2], 1) if lim[3] else lim[2]
             over = [(slot, w) for slot, w in placed if slot >= most]
             if over:
-                named = parameter_names(nodes.get(target))
+                named = parameter_names(nodes.get(target), listed.get(id(nodes.get(target))))
                 over = [(slot, w) for slot, w in over
                         if w["from"].rstrip("/").split("/")[-1] not in named]
             if over:
@@ -555,7 +508,7 @@ def design_wire_problems(design: dict,
                 if lim is not None and wired < lim[1]:
                     short.append((name, input_note(shown, lim[0], lim[1], wired)))
                 elif lim is not None and lim[0] == "layermixTOP" and not wired:
-                    hint = layer_mix_note(shown, o)
+                    hint = layer_mix_note(shown, o, listed.get(id(o)))
                     if hint:
                         short.append((name, hint))
         for (comp, in_op), by_src in claims.items():

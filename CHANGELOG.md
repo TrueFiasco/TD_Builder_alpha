@@ -814,6 +814,17 @@
   saved values were dropped (2025.33070: 453, 561 and 217); all are 0 now, and no number,
   switch or menu reads differently. Register a component again to refresh its record. The
   shipped KB does not change.
+- **A bound parameter of a registered component reports its expression once** (ticket 90).
+  TouchDesigner can save up to three texts after a parameter's value: its expression, its
+  binding, and a custom parameter's default binding. `register_component` joined them, so
+  a bound parameter came back as `op('./a').par.X op('./a').par.X`, which is not valid
+  Python. The mode number of the saved line says which texts are there and which mode is
+  in use, and the record now holds one: the binding of a bound parameter, else the first
+  text saved. A line the mode number does not account for is still reported whole. In the
+  palettes of 2025.33070 and 2025.33550 this changes 35 parameters of 4 components (34
+  were doubled, one tripled) and nothing else. The default is still marked as an
+  expression; the record has no field that says "binding", and none was added. Register a
+  component again to refresh its record. The shipped KB does not change.
 - **A nightly replay compare that compared too little is red** (ticket 67). It exited 0
   on `compared 0, skipped 21`. `--compare` now exits 4 when fewer scenarios were
   compared than `--min-compared` (default 1), and the nightly passes 5, the number a

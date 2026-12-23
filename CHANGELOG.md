@@ -600,12 +600,21 @@
       writes the number after the one asked, and this script changes the preference in a
       way this check cannot follow.`); the same new file saved twice in one script
       (`project.save('snap.1.toe') targets …snap.1.toe, which an earlier project.save in
-      this script writes: the file exists by then, …`); a relative path that exists in
-      the folder an earlier save of the script moved the project to; and
+      this script writes: the file exists by then, …`; when the other save sits in a
+      branch, a loop, a function or a handler, or the preference is not known, `…
+      which another project.save in this script may write: the file can exist by then,
+      …`); a relative path that exists in the folder an earlier save of the script
+      moved the project to; and
       `project.save(None)` or `path=None` (`project.save(None) is taken as a save with no
       path, which is not allowed in execute_python_script: it can open TouchDesigner's
       overwrite dialog. Whether TouchDesigner takes None as no path was not measured; it
       is refused to be safe.`).
+    - What a save of the script writes is counted as measured (ticket 15): with the
+      preference on a numbered name writes the next number and not its own, and a
+      numbered save writes `<base>.toe` as well. So `snap.2.toe` and then `snap.1.toe`
+      is allowed with the preference on, and `snap.1.toe` and then `snap.2.toe` is not.
+      Two saves inside one branch, loop or function are not compared with each other:
+      they may be the two arms of an `if`.
     - No refusal names a preference value the script had changed by then. The three
       refusals of 1.15.0 keep their text for the scripts they fitted.
   - `execute_python_script` and `exec_node_method`, a result that raises while it is read

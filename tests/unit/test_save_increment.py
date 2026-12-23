@@ -848,14 +848,91 @@ def test_the_same_new_file_twice_in_one_script_is_refused(td_like, tmp_path, val
     assert 'save_td_project(mode="increment")' in r["error"] and "dialog" in r["error"]
 
 
-def test_a_later_save_that_would_land_on_an_earlier_one_s_file_is_refused(td_like, tmp_path):
-    """Preference on: ``snap.2.toe`` may be written by the first save, and the second,
-    asked for ``snap.1.toe``, writes the number after it."""
+def test_with_the_preference_on_a_numbered_save_writes_the_next_number_not_its_own(
+        td_like, tmp_path):
+    """Measured (ticket 15): asked for ``snap.2.toe`` TouchDesigner writes ``snap.3.toe``
+    and no ``snap.2.toe``. So a second save asked for ``snap.1.toe`` lands on a free
+    ``snap.2.toe``: refusing it would say something that is not true."""
     script = "project.save('<dir>/snap.2.toe')\nproject.save('<dir>/snap.1.toe')\n"
     r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=2))
+    assert r["success"] is True, r.get("error")
+    assert len(proj.calls) == 2
+    assert (tmp_path / "snap.3.toe").exists() and (tmp_path / "snap.2.toe").exists()
+
+
+def test_with_the_preference_on_a_save_named_after_the_file_an_earlier_one_wrote_is_refused(
+        td_like, tmp_path):
+    """The first save, asked for ``snap.1.toe``, writes ``snap.2.toe``; the second names
+    that file. A save that names a file which is there is refused whatever the
+    preference, as for a file on disk."""
+    script = "project.save('<dir>/snap.1.toe')\nproject.save('<dir>/snap.2.toe')\n"
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=2))
     assert r["success"] is False and proj.calls == []
-    assert "would land on" in r["error"] and "snap.2.toe" in r["error"]
-    assert "an earlier project.save in this script writes" in r["error"]
+    assert "targets " in r["error"] and "snap.2.toe, which an earlier project.save in this script writes: the file exists by then" in r["error"]
+    assert "already exists" not in r["error"]
+
+
+@pytest.mark.parametrize("value", [0, 2])
+def test_the_unnumbered_file_a_numbered_save_writes_counts_as_written(td_like, tmp_path, value):
+    """Measured (ticket 15): every numbered save writes ``<base>.toe`` as well."""
+    script = "project.save('<dir>/snap.1.toe')\nproject.save('<dir>/snap.toe')\n"
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=value))
+    assert r["success"] is False and proj.calls == []
+    assert "snap.toe, which an earlier project.save in this script writes" in r["error"]
+
+
+@pytest.mark.parametrize("value, second", [(0, "snap.1.toe"), (2, "snap.2.toe"), (2, "snap.1.toe")])
+def test_the_two_arms_of_a_branch_are_not_compared_with_each_other(
+        td_like, tmp_path, value, second):
+    """Only one of them runs. Saying "an earlier save writes it" would not be true."""
+    script = (f"if len('a') == 1:\n    project.save('<dir>/snap.1.toe')\n"
+              f"else:\n    project.save('<dir>/{second}')\n")
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=value))
+    assert r["success"] is True, r.get("error")
+    assert len(proj.calls) == 1
+
+
+@pytest.mark.parametrize("first", [
+    "if len('a') == 2:\n    project.save('<dir>/snap.1.toe')",                 # a branch not taken
+    "for _ in ():\n    project.save('<dir>/snap.1.toe')",                      # a loop
+    "def snap():\n    project.save('<dir>/snap.1.toe')",                       # a function not called
+    "try:\n    project.save('<dir>/snap.1.toe')\nexcept Exception:\n    pass",  # may have stopped short
+])
+def test_a_file_a_save_may_have_written_is_said_as_may(td_like, tmp_path, first):
+    """A save in a branch, a loop, a function, or a ``try`` body with a handler may not
+    have run when the next one does. The refusal says "may write", not "writes"."""
+    script = first + "\nproject.save('<dir>/snap.1.toe')\n"
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
+    assert r["success"] is False and proj.calls == []
+    assert ("snap.1.toe, which another project.save in this script may write: the file "
+            "can exist by then, which can open TouchDesigner's overwrite dialog.") in r["error"]
+    assert "an earlier project.save in this script writes" not in r["error"]
+    assert 'save_td_project(mode="increment")' in r["error"]
+
+
+def test_a_handler_s_save_onto_the_file_the_body_asked_for_is_refused_as_may(td_like, tmp_path):
+    script = ("try:\n    project.save('<dir>/snap.1.toe')\n"
+              "except Exception:\n    project.save('<dir>/snap.1.toe')\n")
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
+    assert r["success"] is False and proj.calls == []
+    assert "which another project.save in this script may write" in r["error"]
+
+
+def test_two_handlers_are_not_compared_with_each_other(td_like, tmp_path):
+    script = ("try:\n    op('/nothing')\n"
+              "except KeyError:\n    project.save('<dir>/snap.1.toe')\n"
+              "except Exception:\n    project.save('<dir>/snap.1.toe')\n")
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
+    assert r["success"] is True, r.get("error")
+
+
+def test_a_save_under_a_preference_that_is_not_known_may_write_either_file(td_like, tmp_path):
+    """The preference cannot be read: the first save writes ``snap.1.toe`` or
+    ``snap.2.toe``. A second save asked for ``snap.2.toe`` may land on it."""
+    script = "project.save('<dir>/snap.1.toe')\nproject.save('<dir>/snap.2.toe')\n"
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(fail_read=True))
+    assert r["success"] is False and proj.calls == []
+    assert "snap.2.toe, which another project.save in this script may write" in r["error"]
 
 
 @pytest.mark.parametrize("value", [0, 2])

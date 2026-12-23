@@ -696,6 +696,12 @@ _PREFERENCE_CHANGERS = frozenset({"load", "resetToDefaults", "__setitem__", "upd
 _NOT_FOLLOWED = ("not_followed", None)
 _TRY = (ast.Try,) + ((ast.TryStar,) if hasattr(ast, "TryStar") else ())
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+# What may run its inside not at all, more than once, or later: a save in there is
+# not known to have run by the time the next statement does.
+_MAY_NOT_RUN = _FUNCTIONS + (
+	ast.If, ast.For, ast.AsyncFor, ast.While, ast.ClassDef, ast.IfExp, ast.BoolOp,
+	ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp,
+) + ((ast.Match,) if hasattr(ast, "Match") else ())
 
 
 def _is_project_save(node) -> bool:
@@ -769,20 +775,26 @@ def _file_key(path: str) -> str:
 	return os.path.normcase(os.path.abspath(path))
 
 
-def _save_refusal(asked: str, written: str, index: int, on_disk: bool, preference) -> str:
+def _save_refusal(asked: str, written: str, index: int, held: str, preference) -> str:
 	"""The refusal for ``project.save(asked)`` landing on ``written``: the file named
-	(``index`` 0) or the next number, which is on disk or written by an earlier save
-	of the same script."""
-	there = "already exists" if on_disk else "an earlier project.save in this script writes"
+	(``index`` 0) or the next number. ``held`` says why the file counts as there:
+	"disk" (it exists), "sure" (an earlier save of the script writes it) or "maybe"
+	(another save of the script may)."""
+	there = {
+		"disk": "already exists",
+		"sure": "an earlier project.save in this script writes",
+		"maybe": "another project.save in this script may write",
+	}[held]
 	if index == 0:
-		if on_disk:
+		if held == "disk":
 			return (
 				f"project.save({asked!r}) targets a file that already exists, "
 				"which can open TouchDesigner's overwrite dialog. " + _SAVE_ADVICE
 			)
+		by_then = "the file exists by then" if held == "sure" else "the file can exist by then"
 		return (
-			f"project.save({asked!r}) targets {written}, which {there}: the file "
-			"exists by then, which can open TouchDesigner's overwrite dialog. " + _SAVE_ADVICE
+			f"project.save({asked!r}) targets {written}, which {there}: {by_then}, "
+			"which can open TouchDesigner's overwrite dialog. " + _SAVE_ADVICE
 		)
 	source, value = preference
 	if source == "not_followed":
@@ -809,8 +821,9 @@ class _ScriptSaves:
 	script's ``project.save`` calls in the order the script runs them and gives the
 	refusal for the first one that can raise TouchDesigner's overwrite dialog:
 	a save with no path, and a save whose path, written out as a text (first argument
-	or ``path=``), lands on a file that exists. "Lands on" is the file named and,
+	or ``path=``), lands on a file that is there. "Lands on" is the file named and,
 	while the Increment Filename preference is on, the next number up (ticket 64).
+	"Is there" is: on disk now, or written by another save of the same script.
 
 	What it follows through the script (ticket 79, code review of 2026-12-23,
 	findings 17 and 19):
@@ -823,9 +836,18 @@ class _ScriptSaves:
 	  be followed: from there on the preference counts as on, and the refusal names
 	  no value. A save inside a function is judged the same way when the script
 	  changes the preference anywhere.
-	* The files the earlier saves of the script write: a later save that lands on one
-	  of them is refused.
-	* The project folder, which moves with each save, for a later relative path.
+	* The files the other saves of the script write. With the preference off a save
+	  writes the name asked; with it on, a numbered name writes the NEXT number and
+	  not the one asked; a numbered save writes ``<base>.toe`` as well, either way
+	  (ticket 15, measured). A save at the top level, or in a
+	  ``try`` or ``with`` body there, has run by the time the next one does, so its
+	  file "is written". A save in a branch, a loop, a function or a handler, a save
+	  in a ``try`` body as seen from its handlers and from after it, and a save under
+	  a preference that is not known "may write" its file. Two saves inside one
+	  branch, loop or function are not compared with each other: they may be the two
+	  arms of an ``if``.
+	* The project folder, which moves with each save at those top levels, for a
+	  later relative path.
 
 	``project.save(None)`` is refused as a save with no path. That TouchDesigner
 	takes None as no path is NOT measured: if it does, the measurement is the save
@@ -840,7 +862,8 @@ class _ScriptSaves:
 		self.script_changes_preference = _changes_preference(tree)
 		self.preference = None      # read when the first save needs it
 		self.folder = None          # the project folder once a save moved it
-		self.written = set()
+		self.written = set()        # by saves that have run by now
+		self.may_be_written = set()
 		self.refusal = None
 
 	def check(self) -> Optional[str]:
@@ -864,42 +887,65 @@ class _ScriptSaves:
 			else:
 				self._other(statement)
 
+	def _apart(self, statements) -> set:
+		"""A block that may not run, or not to its end: read in order, and the files
+		its saves write are handed back instead of counted as written."""
+		before = set(self.written)
+		self._block(statements)
+		new = self.written - before
+		self.written = before
+		return new
+
 	def _try(self, statement) -> None:
 		"""The body and ``else`` run in order. A handler or ``finally`` runs after
 		however much of the body ran, so once anything in the statement changes the
-		preference they are judged without a value."""
+		preference they are judged without a value. With handlers, the body may have
+		stopped anywhere and only one of ``else`` and the handlers runs: what each
+		writes may be written."""
 		changes = any(
 			_changes_preference(part)
 			for part in (*statement.body, *statement.handlers, *statement.orelse)
 		)
-		self._block(statement.body)
-		self._block(statement.orelse)
-		for handler in statement.handlers:
-			if changes:
-				self.preference = _NOT_FOLLOWED
-			self._block(handler.body)
+		if not statement.handlers:
+			self._block(statement.body)
+			self._block(statement.orelse)
+		else:
+			self.may_be_written |= self._apart(statement.body)
+			arms = [self._apart(statement.orelse)]
+			for handler in statement.handlers:
+				if changes:
+					self.preference = _NOT_FOLLOWED
+				arms.append(self._apart(handler.body))
+			self.may_be_written.update(*arms)
 		if changes:
 			self.preference = _NOT_FOLLOWED
 		self._block(statement.finalbody)
 
 	def _other(self, node) -> None:
-		"""A statement whose inside is not followed. Its saves are judged with the
-		preference as it stands; without a value when the statement changes the
-		preference, or holds a function while the script changes it anywhere."""
+		"""Any other statement. Its saves are judged with the preference as it
+		stands; without a value when the statement changes the preference, or holds a
+		function while the script changes it anywhere. A plain statement has run by
+		the time the next one does. A branch, a loop or a function may not have:
+		what its saves write may be written, and they are not compared with each
+		other."""
+		inside = list(ast.walk(node))
 		preference = None
 		if _changes_preference(node):
 			self.preference = preference = _NOT_FOLLOWED
 		elif self.script_changes_preference and any(
-			isinstance(sub, _FUNCTIONS) for sub in ast.walk(node)
+			isinstance(sub, _FUNCTIONS) for sub in inside
 		):
 			preference = _NOT_FOLLOWED
-		for sub in ast.walk(node):
+		aside = [] if any(isinstance(sub, _MAY_NOT_RUN) for sub in inside) else None
+		for sub in inside:
 			if self.refusal:
 				return
 			if _is_project_save(sub):
-				self._judge(sub, preference)
+				self._judge(sub, preference, aside)
+		if aside:
+			self.may_be_written.update(aside)
 
-	def _judge(self, call: ast.Call, preference=None) -> None:
+	def _judge(self, call: ast.Call, preference=None, aside=None) -> None:
 		first = call.args[0] if call.args else next(
 			(k.value for k in call.keywords if k.arg == "path"), None)
 		if first is None:
@@ -935,16 +981,34 @@ class _ScriptSaves:
 				self.preference = ("read", _increment_preference_on()[1])
 			preference = self.preference
 		source, value = preference
-		increment_on = True
-		if source != "not_followed" and isinstance(value, (int, float)):
-			increment_on = value != 0
+		known = source != "not_followed" and isinstance(value, (int, float))
+		increment_on = value != 0 if known else True
 		files = _files_a_script_save_writes(path, increment_on)
 		for index, written in enumerate(files):
-			on_disk = os.path.exists(written)
-			if on_disk or _file_key(written) in self.written:
-				self.refusal = _save_refusal(first.value, written, index, on_disk, preference)
+			key = _file_key(written)
+			held = (
+				"disk" if os.path.exists(written)
+				else "sure" if key in self.written
+				else "maybe" if key in self.may_be_written
+				else None
+			)
+			if held:
+				self.refusal = _save_refusal(first.value, written, index, held, preference)
 				return
-		self.written.update(_file_key(written) for written in files)
+		# What this save writes (ticket 15, measured). A numbered name: the next
+		# number and not the one asked while the preference is on, and <base>.toe
+		# either way. Preference not known: any of them.
+		folder, name = os.path.split(path)
+		base, number = _split_numbered(name)
+		if number is not None:
+			if known and increment_on:
+				files = files[1:]
+			files.append(os.path.join(folder, f"{base}.toe"))
+		keys = [_file_key(written) for written in files]
+		if aside is not None:
+			aside.extend(keys)
+			return
+		(self.written if known else self.may_be_written).update(keys)
 		self.folder = os.path.dirname(path) or self.folder
 
 

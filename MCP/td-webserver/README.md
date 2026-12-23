@@ -452,10 +452,23 @@ each save against the disk as it was then):
   `resetToDefaults()`): from there on the preference counts as on, so the next
   number is checked too, and the refusal names no value. A save inside a function
   is judged the same way when the script changes the preference anywhere.
-- **The same new file twice.** The files an earlier save of the script writes
-  count as existing for the later ones: `project.save('snap.1.toe')` twice is
-  refused, two saves to two free names are not. A relative path after a save to
-  another folder is read from that folder, where the project then is.
+- **The same new file twice.** The files the other saves of the script write
+  count as there: `project.save('snap.1.toe')` twice is refused, two saves to two
+  free names are not. What a save writes is what was measured (ticket 15): with
+  the preference off the name asked; with it on, a numbered name writes the next
+  number and not its own, so `snap.2.toe` and then `snap.1.toe` is allowed (it
+  writes `snap.3.toe`, then `snap.2.toe`), and `snap.1.toe` and then `snap.2.toe`
+  is refused (the second names the file the first wrote). A numbered save writes
+  `<base>.toe` too, either way. A relative path after a save to another folder is
+  read from that folder, where the project then is.
+- **"Writes" and "may write".** A save at the top level of the script (or of a
+  `try` or `with` body there) has run by the time the next one does: the refusal
+  says `an earlier project.save in this script writes` the file. A save in a
+  branch, a loop, a function or a handler, a save in a `try` body seen from its
+  handlers and from after it, and a save under a preference that is not known may
+  not have run, or may have written another name: the refusal says `another
+  project.save in this script may write` it. Two saves inside one branch, loop or
+  function are not compared with each other: they may be the two arms of an `if`.
 - **`project.save(None)`** and `path=None` are refused as a save with no path.
   That TouchDesigner takes `None` as no path is **not measured**: if it does, the
   measurement is the save this guard exists to stop.

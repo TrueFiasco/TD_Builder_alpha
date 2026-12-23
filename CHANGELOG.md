@@ -792,7 +792,10 @@
   `find_similar_networks`, named before, takes an example's id and no words. Three tools the
   skill never named have one line each: `capture_op_viewer` in `live.md`, `expand_toe_file` in
   `offline.md`, `get_td_class_details` in `python.md`. New tests hold both sentences, and
-  compare every argument the skill passes to a tool with the tool's own list.
+  compare every argument the skill passes to a tool with the tool's own list. One new row in
+  `errors-and-symptoms.md`: an operator that loads as a Base COMP at (0, 0) has a type
+  TouchDesigner does not know, and only the component it was loaded into says so (measured
+  live for ticket 87, pull request 168).
 - **Two sentences on what a saved file holds** (ticket 138; guidance text only). The analysis
   skill said that every parameter in a file is a choice someone made, and
   `docs/TOE_FORMAT_LEARNINGS.md` that TouchDesigner writes no parameter at its default. Both

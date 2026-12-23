@@ -55,13 +55,19 @@ def _build(tmp_path, kind, where, operators):
 
 
 def _build_and_warnings(tmp_path, kind, where, operators):
-    """(the folder the operators are written in, the build's warnings), of a .tox or a
-    .toe, at the top level or inside a component. The design is copied: the builder must
-    not get the test's own."""
+    folder, builder = _built(tmp_path, kind, where, operators)
+    return folder, builder.build_warnings
+
+
+def _built(tmp_path, kind, where, operators, **more):
+    """(the folder the operators are written in, the builder), of a .tox or a .toe, at the
+    top level or inside a component. ``more`` are keys of the design. The design is
+    copied: the builder must not get the test's own."""
     operators = copy.deepcopy(operators)
     design = {"operators": operators, "connections": []} if where == "top" else \
         {"operators": [], "connections": [],
          "containers": [{"name": "box", "operators": operators, "connections": []}]}
+    design.update(more)
     if kind == "tox":
         builder = ToxBuilder(str(tmp_path), verbose=False)
         builder.build_tox(design, "t")
@@ -70,7 +76,7 @@ def _build_and_warnings(tmp_path, kind, where, operators):
         builder = ToeBuilderBridge(tmp_path, verbose=False)
         builder.build_from_design(design, "t")
         root = tmp_path / "t.toe.dir" / "project1"
-    return root if where == "top" else root / "box", builder.build_warnings
+    return root if where == "top" else root / "box", builder
 
 
 def _host(token, **extra):
@@ -255,3 +261,71 @@ def test_an_empty_link_with_no_dat_to_name_stays_empty(tmp_path):
     for order, operators in (("before", [other, host]), ("after", [host, other])):
         folder = _build(tmp_path / order, "tox", "top", operators)
         assert _links(folder, "callbacks") == ['callbacks 0 ""'], order
+
+
+# ---------------------------------------------------------------------------------------
+# The design's own DAT has no text, or the build links its text files (ticket 167)
+# ---------------------------------------------------------------------------------------
+
+def _written(folder, name):
+    return {f.name: f.read_bytes() for f in folder.glob(f"{name}.*")}
+
+
+@pytest.mark.parametrize("where", ["top", "inside"])
+@pytest.mark.parametrize("kind", ["tox", "toe"])
+@pytest.mark.parametrize("token, spec", ROLES)
+def test_an_own_dat_without_text_holds_the_helpers_default_text(tmp_path, token, spec, kind,
+                                                                where):
+    """The text TouchDesigner puts in a new one, whichever of the two is listed first, and
+    the build says so. It was that text when listed last and nothing when listed first."""
+    name, content = f"cb{spec['suffix']}", ".text" if spec["dat"] == "text" else ".table"
+    host, own = _host(token), {"name": name, "type": spec["dat"], "family": "DAT"}
+    alone = _build(tmp_path / "alone", kind, where, [host])
+    built = {}
+    for order, operators in (("before", [own, host]), ("after", [host, own])):
+        folder, builder = _built(tmp_path / order, kind, where, operators)
+        built[order] = _written(folder, name)
+        assert sum(f"'{name}'" in line for line in builder.adjusted()) == 1, order
+        assert not [w for w in builder.build_warnings if name in w]
+        assert _links(folder, spec["host_param"]) == [f"{spec['host_param']} 0 {name}"]
+    assert built["before"] == built["after"]
+    assert built["before"][name + content] == (alone / (name + content)).read_bytes()
+
+
+@pytest.mark.parametrize("text", [None, CODE], ids=["no text", "its own text"])
+@pytest.mark.parametrize("token, spec", ROLES)
+def test_a_linked_build_leaves_no_stub_file_of_a_replaced_helper(tmp_path, token, spec, text):
+    """With "standalone": false the builder writes a helper's text in a file beside the
+    project. The design's own DAT is no helper of the builder's: no file is made for it."""
+    name = f"cb{spec['suffix']}"
+    host, own = _host(token), {"name": name, "type": spec["dat"], "family": "DAT"}
+    if text is not None:
+        own = _own(name, spec["dat"])
+    built = {}
+    for order, operators in (("before", [own, host]), ("after", [host, own])):
+        out = tmp_path / order
+        folder, _ = _built(out, "tox", "top", operators, standalone=False)
+        built[order] = _written(folder, name)
+        assert not [f for f in out.rglob("*") if f.is_file() and f.stem == name
+                    and ".tox.dir" not in f.as_posix()], order
+    assert built["before"] == built["after"]
+
+
+@pytest.mark.parametrize("standalone", [True, False])
+@pytest.mark.parametrize("order", ["before", "after"])
+@pytest.mark.parametrize("form", ["field", "parameter"])
+def test_an_own_dat_that_names_a_file_keeps_that_file(tmp_path, form, order, standalone):
+    """A DAT whose text is in a file is not a DAT without text."""
+    (tmp_path / "mine.py").write_text(CODE, encoding="utf-8")
+    own = {"name": "cb_callbacks", "type": "text", "family": "DAT",
+           **({"file": "mine.py"} if form == "field" else {"parameters": {"file": "mine.py"}})}
+    host = _host(CHOP)
+    folder, builder = _built(tmp_path, "tox", "top", [own, host] if order == "before"
+                             else [host, own], standalone=standalone)
+    assert (tmp_path / "mine.py").read_text(encoding="utf-8") == CODE
+    if standalone:
+        assert _text(folder / "cb_callbacks.text").replace("\r\n", "\n") == CODE
+    else:
+        assert any(ln.startswith("file 0 ") and "mine.py" in ln
+                   for ln in _parm(folder, "cb_callbacks"))
+    assert not [line for line in builder.adjusted() if "default text" in line]

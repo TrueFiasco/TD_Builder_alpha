@@ -190,7 +190,8 @@ def test_a_sop_wired_into_a_chop_to_sop_is_its_input_and_no_source():
     """CHOP to SOP is the one conversion operator with an input: the SOP it changes."""
     ops = [_op("g", "SOP", "grid"), _shape(), _shape("CHOP", "noise", name="wave"),
            _op("n", "CHOP", "noise"), _op("n2", "CHOP", "noise"),
-           _op("s", "SOP", "chopto", parameters={"chop": "n"})]
+           # in full: without the knowledge base "chopto" alone is the CHOP to TOP
+           _op("s", "SOP", "SOP:chopto", parameters={"chop": "n"})]
     for src, count in (("g", 0), ("shape", 0), ("n", 0), ("n2", 1), ("wave", 1), ("wave/out1", 1)):
         got = _problems({"operators": ops, "connections": [_wire(src, "s")]})
         assert len(got) == count, (src, got)

@@ -1184,3 +1184,174 @@ def test_a_dat_whose_text_cannot_be_read_is_not_called_empty(monkeypatch):
     parent.add(source)
     d = _status(monkeypatch, top)
     assert "empty" not in d["shader_sources"][0] and d["ok"] is True
+
+
+# ---- ticket 135, finding 47: only the stage the operator's Mode uses is judged ----
+#
+# Code review of 2026-12-23, range 8. A GLSL TOP and a GLSL Multi TOP have a pixel DAT
+# (with a vertex DAT) and a compute DAT, and use one of the two by their Mode
+# parameter (``vertexpixel`` or ``compute``: the menu's words on 2025.33550). Since
+# MCP API 1.16.0 a shader DAT that is gone or empty counts as a missing shader, and
+# the status read every parameter that names a DAT: a TOP in pixel mode whose compute
+# DAT was deleted read ``ok: false``, though its shader compiled.
+
+COMPUTE_COMPILED_LOG = "\n=============\nCompute Shader Compile Results:\n\nCompiled Successfully\n"
+PIXEL_FAILED_LOG = (
+    "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\n"
+    "Pixel Shader Compile Results:\nERROR: /project1/glsl1_pixel:7: 'x' : undeclared identifier\n"
+    "ERROR: 1 compilation errors.  No code generated.\n")
+_TWO_STAGES = ["glslTOP", "glslmultiTOP"]
+_STAGE_TEXT = {
+    "pixeldat": "out vec4 fragColor;\nvoid main(){ fragColor = vec4(1.0); }\n",
+    "computedat": "layout (local_size_x = 8, local_size_y = 8) in;\nvoid main(){}\n",
+}
+
+
+def _two_stage_top(optype, mode, *, info_text, pixel="there", compute="there"):
+    """A GLSL TOP with a pixel and a compute DAT parameter. Each DAT is "there",
+    "empty", "gone" (the parameter names a DAT that is not there) or "unset".
+    ``mode`` None: the operator has no Mode parameter."""
+    parent = FakeParent(info_text=info_text)
+    top = FakeOp("/project1/glsl1", optype, parent=parent)
+    parent.add(top)
+    for par_name, state in (("pixeldat", pixel), ("computedat", compute)):
+        name = "glsl1_" + par_name[:-3]
+        dat = None
+        if state in ("there", "empty"):
+            dat = FakeOp(f"/project1/{name}", "textDAT", parent=parent,
+                         text=_STAGE_TEXT[par_name] if state == "there" else "")
+            parent.add(dat)
+        setattr(top.par, par_name, FakePar("" if state == "unset" else name, target=dat))
+    top.par.vertexdat = FakePar("")
+    if mode is not None:
+        top.par.mode = FakePar(mode)
+    return top
+
+
+def _pars_of(status):
+    return [source["par"] for source in status["shader_sources"]]
+
+
+@pytest.mark.parametrize("optype", _TWO_STAGES)
+@pytest.mark.parametrize("compute", ["gone", "empty"])
+def test_a_compute_dat_a_top_in_pixel_mode_does_not_use_is_not_a_missing_shader(
+        monkeypatch, optype, compute):
+    top = _two_stage_top(optype, "vertexpixel", info_text=COMPILED_LOG, compute=compute)
+    d = _status(monkeypatch, top)
+    assert d["ok"] is True, "a DAT of a stage that is not in use counted as a missing shader"
+    assert d["compiled"] is True and d["compile_failed"] is False
+    assert _pars_of(d) == ["pixeldat"]
+    assert d["shader_pars"] == ["pixeldat", "vertexdat"]
+    assert d["unused_shader_pars"] == ["computedat"]
+
+
+@pytest.mark.parametrize("optype", _TWO_STAGES)
+def test_a_compile_error_in_pixel_mode_is_a_compile_error_whatever_the_compute_dat(
+        monkeypatch, optype):
+    """The second half of the finding: the pixel shader has a syntax error and the
+    compute DAT is gone. That read as a missing shader naming the compute DAT."""
+    top = _two_stage_top(optype, "vertexpixel", info_text=PIXEL_FAILED_LOG, compute="gone")
+    d = _status(monkeypatch, top)
+    assert d["compile_failed"] is True and d["ok"] is False
+    assert _pars_of(d) == ["pixeldat"] and d["shader_sources"][0]["dat"] == "/project1/glsl1_pixel"
+
+
+@pytest.mark.parametrize("optype", _TWO_STAGES)
+@pytest.mark.parametrize("pixel", ["gone", "empty", "unset"])
+def test_a_pixel_dat_a_top_in_compute_mode_does_not_use_is_not_a_missing_shader(
+        monkeypatch, optype, pixel):
+    top = _two_stage_top(optype, "compute", info_text=COMPUTE_COMPILED_LOG, pixel=pixel)
+    d = _status(monkeypatch, top)
+    assert d["ok"] is True and d["compiled"] is True
+    assert _pars_of(d) == ["computedat"]
+    assert d["shader_pars"] == ["computedat"]
+    assert d["unused_shader_pars"] == ["pixeldat", "vertexdat"]
+
+
+@pytest.mark.parametrize("mode, par_name, kept", [
+    ("vertexpixel", "pixel", "pixeldat"), ("compute", "compute", "computedat")])
+@pytest.mark.parametrize("state", ["gone", "empty"])
+def test_the_dat_of_the_stage_in_use_still_counts(monkeypatch, mode, par_name, kept, state):
+    top = _two_stage_top("glslTOP", mode, info_text="", **{par_name: state})
+    d = _status(monkeypatch, top)
+    assert d["ok"] is False
+    assert _pars_of(d) == [kept]
+    gap = d["shader_sources"][0]
+    assert gap["dat"] is None if state == "gone" else gap["empty"] is True
+
+
+def test_no_dat_named_for_the_stage_in_use_is_no_shader_though_the_other_stage_has_one(
+        monkeypatch):
+    """Pixel mode, the pixel DAT parameter cleared, the compute DAT in place: nothing
+    names a shader for the stage that runs."""
+    top = _two_stage_top("glslTOP", "vertexpixel", info_text="", pixel="unset")
+    d = _status(monkeypatch, top)
+    assert d["shader_sources"] == [] and d["ok"] is False
+    assert d["shader_pars"] == ["pixeldat", "vertexdat"]
+    assert d["unused_shader_pars"] == ["computedat"]
+
+
+@pytest.mark.parametrize("mode", [None, "", "somethingelse"])
+def test_without_a_mode_this_check_knows_every_stage_is_judged_as_before(monkeypatch, mode):
+    """No Mode parameter (a stand-in, another build) or a word this check does not
+    know: nothing is left out, so a DAT that is gone is still said."""
+    top = _two_stage_top("glslTOP", mode, info_text=COMPILED_LOG, compute="gone")
+    d = _status(monkeypatch, top)
+    assert d["ok"] is False
+    assert _pars_of(d) == ["pixeldat", "computedat"]
+    assert d["shader_pars"] == ["pixeldat", "vertexdat", "computedat"]
+    assert d["unused_shader_pars"] == []
+
+
+def test_the_older_names_of_the_pixel_stage_go_with_it(monkeypatch):
+    """A GLSL TOP answers ``pdat`` and ``vdat`` for the same two DATs (measured
+    2026-07-14). In compute mode all four names are the stage not in use."""
+    top = _two_stage_top("glslTOP", "compute", info_text=COMPUTE_COMPILED_LOG, pixel="gone")
+    top.par.pdat = top.par.pixeldat
+    top.par.vdat = top.par.vertexdat
+    d = _status(monkeypatch, top)
+    assert d["ok"] is True and _pars_of(d) == ["computedat"]
+    assert d["unused_shader_pars"] == ["pixeldat", "vertexdat", "pdat", "vdat"]
+
+
+@pytest.mark.parametrize("optype, par_name", [("glslPOP", "computedat"), ("glslMAT", "pdat")])
+def test_an_operator_with_one_kind_of_stage_has_no_unused_parameter(monkeypatch, optype, par_name):
+    """A Mode parameter on an operator that has not both kinds of stage decides
+    nothing here."""
+    op_, _ = _glsl_op(optype, par_name, info_text=COMPILED_LOG)
+    op_.par.mode = FakePar("compute")
+    d = _status(monkeypatch, op_)
+    assert d["unused_shader_pars"] == [] and _pars_of(d) == [par_name] and d["ok"] is True
+
+
+def test_a_mode_that_cannot_be_read_leaves_nothing_out(monkeypatch):
+    class Raises:
+        val = property(lambda self: (_ for _ in ()).throw(RuntimeError("no value")))
+
+        def eval(self):
+            raise RuntimeError("no value")
+
+    top = _two_stage_top("glslTOP", None, info_text=COMPILED_LOG, compute="gone")
+    top.par.mode = Raises()
+    d = _status(monkeypatch, top)
+    assert d["unused_shader_pars"] == [] and d["ok"] is False
+
+
+def test_the_receipt_after_an_edit_judges_the_same_stage(monkeypatch):
+    top = _two_stage_top("glslTOP", "vertexpixel", info_text=COMPILED_LOG, compute="gone")
+    mod = _load_service(monkeypatch, {top.path: top})
+    receipt = mod.GlslStatusService().receipt_for_mutation(top, {"resolutionw": 4})
+    assert receipt["ok"] is True and receipt["compiled"] is True
+    assert [s["par"] for s in receipt["shader_sources"]] == ["pixeldat"]
+    assert receipt["shader_pars"] == ["pixeldat", "vertexdat"]
+    assert receipt["unused_shader_pars"] == ["computedat"]
+
+
+def test_a_shader_file_still_finds_the_top_through_the_stage_not_in_use(monkeypatch):
+    """The file_path form looks for every GLSL operator a DAT is named by, whatever its
+    Mode: an edit of the compute shader's file is checked on the TOP that names it."""
+    top = _two_stage_top("glslTOP", "vertexpixel", info_text=COMPILED_LOG)
+    compute = top.parent().op("glsl1_compute")
+    assert compute is not None
+    mod = _load_service(monkeypatch, {top.path: top})
+    assert mod.GlslStatusService()._op_references_dats(top, {compute.path}) is True

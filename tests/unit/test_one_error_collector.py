@@ -394,7 +394,7 @@ GLSL1_STATUS = {
     "compiler_errors": ["ERROR: 0:3: 'vTexCoord' : undeclared identifier", "Compile Failed"],
     "shader_sources": [{"par": "pixeldat", "dat": "/project1/glsl1_pixel",
                         "dat_name": "glsl1_pixel", "file": "shaders/pixel.glsl"}],
-    "shader_pars": ["pixeldat"],
+    "shader_pars": ["pixeldat"], "unused_shader_pars": [],
 }
 
 
@@ -425,6 +425,7 @@ def test_glsl_status_of_an_operator_that_is_no_shader(glsl_service, net):
         "ok": False, "compiled": False, "compile_failed": False,
         "errors": ["Not enough sources specified. (/project1/null1)"], "warnings": [],
         "compiler_log": "", "compiler_errors": [], "shader_sources": [], "shader_pars": [],
+        "unused_shader_pars": [],
     })
     assert net.op("/project1/null1").cooked == 0
     clean = glsl_service.get_glsl_status("/project1/noise1")["data"]

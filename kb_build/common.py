@@ -373,6 +373,36 @@ _GLSL_TOP_INPUTS = (
     "uTDOutputInfo are provided, do not declare them. With mode='compute' write the "
     "output with TDImageStoreOutput() and read it with TDImageLoadOutput().")
 
+# --- tickets 42 to 47: texts several notes share. "T43 F18" is a ticket's evidence row. ---
+_LOOP_STEPS = (  # T43 F18, 33550 only
+    "The loop steps once in each frame in which something cooks its end. With nothing "
+    "rendering, viewing or reading it, it stands still and reports nothing; several forced "
+    "cooks in one frame add no step.")
+_COMBINE_ORDER = (  # T43 F23, 33550 only
+    "A new one already has one Combine block on 2025.33550. Its scope fields look disabled until an "
+    "operation is chosen, but values written before that are kept and used, so the order "
+    "of setting them does not matter.")
+
+# Every component has the Extensions page; the notes go on those that usually carry one.
+_EXTENSION_COMPS = ("Base COMP", "Container COMP", "Geometry COMP", "Widget COMP")
+_EXTENSION_RULES = {  # T46, 33550 only
+    "ext0object":  # F4, F5
+        "Keep this parameter in constant mode, holding the text "
+        "op('./MyExt').module.MyExt(me). In expression mode the extension fails to build "
+        "and only the component's scriptErrors() says so: extensions is [None], errors() "
+        "and warnings() are empty (seen on a Base COMP).",
+    "reinitextensions":  # F6, F11, F12, F13
+        "Rarely needed: an extension is made again by itself when its DAT's text or any "
+        "extension parameter changes. It is first made when it is first used, not when "
+        "ext0object is set. A pulse acts inside the same script; it makes a new object, so "
+        "everything kept on self is lost, and runs the DAT's module again (seen on a Base "
+        "COMP).",
+    "iop0op":  # F27
+        "The path starts beside the component, not inside it: write './name' for an "
+        "operator inside. iop.Shortcut and ipar.Shortcut work only from inside the "
+        "component; from outside use its internalOPs and internalPars (seen on a Base COMP).",
+}
+
 # Grounded param write-rules the wiki param text omits but a builder MUST know.
 # Applied to the registry param descriptions (-> staged operators.json ->
 # get_operator_info / get_parameter_detail) and surfaced verbatim in the
@@ -384,7 +414,9 @@ PARAM_RULES: dict[tuple[str, str, str], str] = {
     ("POP", "GLSL POP", "outputattrs"):
         "WRITE RULE: to write an attribute in the shader (e.g. P[id] = ...), that "
         "attribute must be selected here — set outputattrs='P' to write P[id]; "
-        "otherwise the shader fails to compile with \"'P' : undeclared identifier\".",
+        "otherwise the shader fails to compile with \"'P' : undeclared identifier\". "
+        "An attribute made on the Create Attributes page can be written without being "
+        "listed here.",  # last sentence: T43 F28, 33550 only
     ("POP", "GLSL Advanced POP", "ptoutputattrs"):
         "WRITE RULE: to write a point attribute in the shader (e.g. P[id] = ...), "
         "it must be selected here; otherwise the shader fails to compile with "
@@ -448,6 +480,158 @@ PARAM_RULES: dict[tuple[str, str, str], str] = {
     ("DAT", "Panel Execute DAT", "fromop"):
         _fromop_rule("Not the panel this DAT watches: that is panels."),
     ("DAT", "Execute DAT", "fromop"): _fromop_rule("This DAT watches no operator."),
+    # --- ticket 42, instancing. Seen live on 2025.33550 alone, as are tickets 43 to 46
+    # below; the KB's own text also says the four kinds of source (F11). ---
+    ("COMP", "Geometry COMP", "instanceop"):  # T42 F8, F11
+        "Correction: not only a CHOP or DAT. Takes a CHOP (one instance per sample), a DAT (per "
+        "data row), a TOP (per pixel), or "
+        "a SOP or POP (per point). Left empty with instancing on, one copy is drawn and "
+        "nothing is reported.",
+    ("COMP", "Geometry COMP", "instancetx"):  # T42 F4, F6, F7
+        "Names a field of the source: a CHOP's channel, a DAT's header word, r g b a of a "
+        "TOP, P(0) P(1) P(2) of a SOP or POP. With the translate fields blank every instance "
+        "sits at the origin, with no warning. A name the source lacks (case counts) gives a "
+        "warning on this COMP and the value 0.",
+    ("COMP", "Geometry COMP", "instancefirstrow"):  # T42 F9
+        "With 'values' the header row counts as data and its words stop working as field "
+        "names.",
+    ("COMP", "Geometry COMP", "instancecountmode"):  # T42 F15
+        "With 'oplength' every source this COMP points at must have the same length, "
+        "instanceop included even when no field reads it. Otherwise the COMP errors and "
+        "draws nothing.",
+    ("COMP", "Geometry COMP", "numinstances"):  # T42 F13
+        "Below the length of the data the first ones are drawn. Above it the COMP errors and "
+        "draws nothing at all.",
+    ("COMP", "Geometry COMP", "instancecolormode"):  # T42 F18
+        "The material's own colour still multiplies the result, with 'replace' too (seen with "
+        "a Constant MAT).",
+    ("CHOP", "LFO CHOP", "timeslice"):  # T42 F17
+        "A new LFO CHOP is time-sliced although the default listed here is off, so it gives "
+        "one sample: used for instancing, one instance. For instance data use a Pattern CHOP.",
+    ("CHOP", "Noise CHOP", "channelname"):  # T42 F17
+        "A new Noise CHOP gives one channel, chan1, 10 seconds long (600 samples at 60 fps). "
+        "For instance positions name three channels here (tx ty tz).",
+    # --- ticket 43, POPs, 33550 only ---
+    ("POP", "Sphere POP", "texture"):  # T43 F3
+        "The default puts Tex on the vertices, so the points have none. A new Grid or "
+        "Rectangle POP has Tex on its points.",
+    ("POP", "Point Generator POP", "createpointprim"):  # T43 F3, F4
+        "On by default: each point is its own point primitive. Points without a primitive "
+        "are not drawn, and nothing says so.",
+    ("POP", "Particle POP", "birthrate"):  # T43 F15
+        "The input's points are where particles start, not how many are born: 100 points at "
+        "the defaults (10 per second, life 10 s) level off at 100 particles.",
+    ("POP", "Particle POP", "maxparticles"):  # T43 F16
+        "A hard limit without a warning: when it is reached, new particles are born only as "
+        "old ones die.",
+    ("POP", "Particle POP", "initializepulse"):  # T43 F17
+        "A new Particle POP runs at once, without a pulse. After Initialize it holds 0 points "
+        "and waits for startpulse.",
+    ("POP", "Feedback POP", "initializepulse"):  # T43 F17
+        "A new Feedback POP runs at once, without a pulse. After Initialize its output is its "
+        "input, and it waits for startpulse.",
+    ("POP", "Force Radial POP", "radial"):  # T43 F19
+        "On by default with radialstrength 1, so a new Force Radial POP already pushes "
+        "particles away from its position.",
+    ("POP", "Force Radial POP", "globforcemult"):  # T43 F19
+        "0 by default, so globforcex, globforcey and globforcez do nothing until it is "
+        "raised.",
+    ("POP", "Force Radial POP", "windspeedmult"):  # T43 F19
+        "0 by default, so the wind speed does nothing until it is raised.",
+    ("POP", "Attribute POP", "notificationifexists"):  # T43 F22
+        "In a feedback or particle loop the new attribute comes back round the loop and "
+        "warns every frame. 'ignore' stops the warning; with overrideifexists on (the "
+        "default) the value is still set.",
+    ("POP", "Math Mix POP", "comb0oper"): _COMBINE_ORDER,
+    ("POP", "Math Combine POP", "comb0oper"): _COMBINE_ORDER,
+    ("POP", "GLSL POP", "initoutputattrs"):  # T43 F26
+        "When off, an attribute the shader does not write keeps what its buffer held (the "
+        "previous cook's values), with no warning.",
+    ("POP", "GLSL POP", "const0value"):  # T43 F29
+        "Changing it recompiles the shader: about 10 to 100 ms, against 0.1 ms for a value "
+        "on the Vectors page. Use the Vectors page for a value that moves.",
+    ("POP", "GLSL Copy POP", "ptcomputedat"):  # T43 F31
+        "A new one docks <name>_ptCompute, <name>_vertCompute, <name>_primCompute and "
+        "<name>_info. A separate Text DAT works here too: TDCopyIndex() still counts the "
+        "copies.",
+    ("POP", "Rectangle POP", "sizeu"):  # T43 F33
+        "Its old name sizex still sets it from a script on 2025.33550.",
+    # --- ticket 44, materials and lights, 33550 only ---
+    ("MAT", "PBR MAT", "normalmap"):  # T44 F13, F14; a Phong MAT was not tried
+        "Without tangents (T) on the geometry the Render TOP, not this MAT, shows a warning, "
+        "and a SOP rendered black. For a POP, a Normal POP with its Tangents Action (tang) at "
+        "'alwayscompute' adds them. Without a normal map no tangents are needed.",
+    ("COMP", "Environment Light COMP", "envlightmap"):  # T44 F10
+        "With no map here the light adds nothing at all (seen with a PBR MAT).",
+    ("COMP", "Light COMP", "attenuated"):  # T44 F4
+        "As made, a point light does not dim with distance (seen live). This toggle is off by "
+        "default in the KB data; turning it on was not tried.",
+    ("MAT", "GLSL MAT", "vec0name"):  # T44 F25, F26
+        "Declare it in the shader too (uniform vec4 uColor;), or the compile fails with "
+        "'uColor' : undeclared identifier. A uniform declared in the shader and named on no "
+        "page gives a warning on this MAT and an undefined value, not 0.",
+    ("MAT", "GLSL MAT", "sampler0name"):  # T44 F25
+        "Declare it in the shader too (uniform sampler2D ...;), or the compile fails with "
+        "undeclared identifier.",
+    # --- ticket 45, Timer CHOP, 33550 only ---
+    ("CHOP", "Timer CHOP", "initialize"):  # T45 F5, F6
+        "onInitialize and then onReady run on the same frame. If onInitialize returns a "
+        "number above 0 it is called again that many frames later; until it returns 0, "
+        "initializing is 1, ready is 0 and onReady waits.",
+    ("CHOP", "Timer CHOP", "start"):  # T45 F7, F8, F17
+        "From done, or while still initializing, it initializes first and waits out any "
+        "onInitialize retries; on the frame onInitialize returns 0 the order is onInitialize, "
+        "onStart, onSegmentEnter, onReady, then onTimerPulse (with a delay, onTimerPulse comes "
+        "at the end of the delay). From ready it does not call onInitialize, so a "
+        "reset placed there does not run, unless a parameter changed since the last "
+        "Initialize (with deferpars off). "
+        "While running it restarts from 0, and the run it cut off gets no onSegmentExit and "
+        "no onDone.",
+    ("CHOP", "Timer CHOP", "callbacks"):  # T45 F9, F12
+        "One run without a delay: onStart at fraction 0; whileTimerActive from the next frame "
+        "on, once per elapsed frame (twice in one cook after a dropped frame); on the last "
+        "frame whileTimerActive with fraction 1.0 and the cycle index already advanced, then "
+        "onCycle, onSegmentExit and onDone. A 30-frame timer is done 30 frames after Start.",
+    ("CHOP", "Timer CHOP", "delay"):  # T45 F11
+        "During the delay running is 1, timer_active is 0 and whileTimerActive is not called.",
+    ("CHOP", "Timer CHOP", "outtimerpulse"):  # T45 F10: the KB text is wrong
+        "Correction: not at the end of the length. On 2025.33550 timer_pulse and onTimerPulse "
+        "come when counting begins: on the Start frame, or at the end of the delay, once for "
+        "each segment. For the end use onDone or the done channel.",
+    ("CHOP", "Timer CHOP", "outcycle"):  # T45 F16: the KB text is wrong
+        "Correction: for a timer that does not cycle, jumping to Done leaves cycles at 0 on "
+        "2025.33550; a normal finish gives 1.",
+    ("CHOP", "Timer CHOP", "gotodone"):  # T45 F16
+        "On a timer that does not cycle: whileTimerActive runs once with fraction 1.0, then "
+        "onSegmentExit and onDone with interrupt True; onCycle does not run. A cycling timer "
+        "was not tried.",
+    ("CHOP", "Timer CHOP", "cycle"):  # T45 F13
+        "At each wrap whileTimerActive runs with the new cycle index and fraction 0, then "
+        "onCycle, then onCycleStart. onCycleStart is never called for the first cycle.",
+    ("CHOP", "Timer CHOP", "cycleendalert"):  # T45 F14
+        "In onCycleEndAlert, alertDone is True only for the alert before done.",
+    ("CHOP", "Timer CHOP", "ondone"):  # T45 F15
+        "'reinit' initializes on the next frame and then waits for Start. 'restart' "
+        "initializes and starts on the next frame, so a 10-frame timer loops every 11 frames.",
+    ("CHOP", "Timer CHOP", "deferpars"):  # T45 F18
+        "When off, changing the length during a run keeps the elapsed frames, so the fraction "
+        "jumps, and calls onInitialize although the run goes on.",
+    ("CHOP", "Timer CHOP", "play"):  # T45 F19
+        "While off, the fraction and the timer, cumulative, playing and master counts hold, "
+        "running and timer_active stay 1, and only the running count (runningFrames) keeps "
+        "rising.",
+    ("CHOP", "Timer CHOP", "channelcolumns"):  # T45 F23
+        "A column named here is read from its channel: segment.custom gives 0.0 for it. A "
+        "column not named here is in segment.custom[name] as text ('3').",
+    ("CHOP", "Timer CHOP", "segmethod"):  # T45 F24
+        "With 'parallel' each channel name ends in the segment's index (timer_fraction0, "
+        "ready1), plus one plain running channel.",
+    ("CHOP", "Timer CHOP", "lengthtype"):  # T45 F25
+        "With 'infinite' timer_fraction stays 0 while timer_frames counts up. Only gotodone "
+        "ends the timer, and the fraction is still 0 then.",
+    # --- ticket 46, extensions, 33550 only ---
+    **{("COMP", comp, code): rule
+       for comp in _EXTENSION_COMPS for code, rule in _EXTENSION_RULES.items()},
 }
 
 # Op-level summary notes (appended to the operator summary): live-behavior facts
@@ -455,7 +639,7 @@ PARAM_RULES: dict[tuple[str, str, str], str] = {
 OP_SUMMARY_NOTES: dict[tuple[str, str], str] = {
     ("COMP", "Geometry COMP"):
         "NOTE: a live-created Geometry COMP ships with a default torus1 child "
-        "(render flag ON) that renders/instances alongside your geometry — destroy "
+        "(a Torus POP on 2025.33550; render flag ON) that renders/instances alongside your geometry — destroy "
         "it after live-create. Offline-built .tox geos have no torus1. "  # PROB-017
         "POPs made by script inside it start with render and display off: turn render on "
         "for the output POP, or the render stays empty with no error.",  # C4 4, 33550 only
@@ -476,12 +660,18 @@ OP_SUMMARY_NOTES: dict[tuple[str, str], str] = {
         "cost of a Math CHOP doing the same sum, up to about 175 times with a conditional. "
         "Use a Math or Function CHOP where one does the job.",  # C4 24
     ("CHOP", "Timer CHOP"):
-        "NOTE: segments can come from a table (segdat); with deferpars on, parameter "
-        "changes wait for the next Initialize. ondone picks what happens at the end: "
-        "donothing, reinit, restart or restartnoinit. Its callbacks DAT has onInitialize "
-        "(return a number above 0 to be called again that many frames later), onStart, "
-        "whileTimerActive, onDone and others. Chain timers by pulsing the next one's "
-        "start.",  # C4 25
+        "NOTE: a new timer is already ready before any pulse, is time-sliced (one sample), "
+        "and runs to done with nothing viewing or reading it. Segments can come from a table "
+        "(segdat); with deferpars on, parameter changes wait for the next Initialize. ondone "
+        "picks what happens at the end: donothing, reinit, restart or restartnoinit. Its "
+        "callbacks DAT has onInitialize, onStart, whileTimerActive, onDone and others; which "
+        "ones run, and when, is in the notes on initialize, start, callbacks and gotodone. "
+        "Chain timers by pulsing the next one's start, or with a rise from 0 to 1 on the "
+        "second input. In Python fraction, runningSeconds, runningFrames, cumulativeSeconds, "
+        "playingSeconds, masterSeconds, masterFraction, segment, segments, cycle and timecode "
+        "are values, lastCycle() is a method, and there is no state member. "
+        "goTo(fraction=0.5) acts inside the same script and runs no callbacks.",
+        # C4 25; T45 F3, F4, F20, F21, F26, F27, 33550 only
     ("CHOP", "Feedback CHOP"):
         "NOTE: on its first cook it has no channels, so seed the loop.",  # C4 19
     ("TOP", "GLSL TOP"): _GLSL_TOP_INPUTS,
@@ -489,8 +679,17 @@ OP_SUMMARY_NOTES: dict[tuple[str, str], str] = {
     ("MAT", "GLSL MAT"):
         "NOTE: these built-ins need no declaration: uTDMats[], uTDCamInfos[], uTDLights[], "
         "uTDEnvLights[], TDCameraIndex(), TDCheckDiscard(), TDFog(), TDDither(), "
-        "TDLightingPBR(), TDEnvLightingPBR().",  # C4 7; lights and PBR: the wiki guide only
-    ("MAT", "PBR MAT"): "NOTE: " + _OUTPUTSHADER_DIALOG,
+        "TDLightingPBR(), TDEnvLightingPBR(). "  # C4 7; T44 F24 compiled the last two
+        "On POP geometry TDTexCoord(0) gives no texture coordinates: the texture reads one "
+        "constant value, with no warning. Declare Tex (float3) on the Attributes page and "
+        "read TDTexAttrib_Tex(0), which works on a SOP too. A new one docks <name>_vertex, "
+        "<name>_pixel and <name>_info.",  # T44 F23, F27, 33550 only
+    ("MAT", "PBR MAT"):  # T44 F1, F2, F3, 33550 only
+        "NOTE: the default metallic of 1 is a metal, which shows mostly what it reflects: "
+        "under a point light alone it renders almost black (0.08 grey), with no warning. Set "
+        "metallic to 0 for a non-metal, or add an Environment Light COMP with a map. At 0 it "
+        "is still about a third as bright as a Phong MAT under the same light. "
+        + _OUTPUTSHADER_DIALOG,
     ("MAT", "Phong MAT"): "NOTE: " + _OUTPUTSHADER_DIALOG,
     ("TOP", "Script TOP"):
         "NOTE: copyNumpyArray() from outside onCook fails unless the TOP is locked, or "
@@ -501,6 +700,33 @@ OP_SUMMARY_NOTES: dict[tuple[str, str], str] = {
         "invisible to op(), .children and a plain findChildren(): "
         "findChildren(includeUtility=True) finds it, and destroy() works. create() did not "
         "keep the name asked for ('ann' became 'annotate1'), so read the name back.",
+    # --- tickets 42 to 47, 33550 only ---
+    ("POP", "Delete POP"):  # T43 F11
+        "NOTE: to delete points by value, attr0inattr='P(0)', attr0func='lt' and attr0value 0 "
+        "delete the points with x below 0. A new one has one such block.",
+    ("POP", "Particle POP"):  # T43 F14, F18
+        "NOTE: before any force POP its output already has P, PartVel and PartForce (float3), "
+        "PartId (uint), PartAge, PartLifeSpan, PartDrag and PartMass (float). " + _LOOP_STEPS,
+    ("POP", "Feedback POP"):  # T43 F18, F21
+        "NOTE: " + _LOOP_STEPS + " An attribute added inside a running loop appears on the "
+        "next frame; one removed stays, with its last values, until startpulse or "
+        "initializepulse.",
+    ("POP", "GLSL POP"):  # T43 F25, F27
+        "NOTE: a new one docks <name>_compute, a stub that writes nothing, and <name>_info. "
+        "Make new attributes on the Create Attributes page. Declaring an attribute's storage "
+        "buffer by hand (layout(std430) buffer ...) compiles with no warning, but no "
+        "attribute appears and the writes are lost.",
+    ("MAT", "Point Sprite MAT"):  # T43 F5
+        "NOTE: it also draws the point primitives of a POP, sized by pointsize and by the "
+        "POP's PointScale attribute (pointscaleattrib). A Constant MAT draws them too, at a "
+        "fixed size.",
+    ("MAT", "Depth MAT"):  # T44 F17
+        "NOTE: it hides only what is drawn after it. Give its Geometry COMP a larger "
+        "drawpriority than the others (larger draws earlier); at equal priority what is "
+        "behind it still shows.",
+    ("TOP", "Render TOP"):  # T44 F22
+        "NOTE: it has no tone mapping or exposure parameter: grade the picture after it, with "
+        "TOPs.",
 }
 
 # Registry python_class corrections. First two live-verified 2026-07-02
@@ -532,6 +758,17 @@ SUMMARY_FIXES: list[tuple[str, str]] = [
     # Script SOP phrases the same drift with parentheses
     ("methods: cook() ,", "methods: onCook() ,"),
     ("The cook() method", "The onCook() method"),
+    # T44 F8, 33550 only: the Material SOP wins, not the COMP's material.
+    ("will override material attributes assigned to geometry using the Material SOP .",
+     "does not override a material assigned to geometry using the Material SOP : the "
+     "Material SOP wins, so one part of a mesh can carry its own."),
+    # T44 F7, 33550 only: no material is needed (Render TOP, then Geometry COMP).
+    ("The Geometry object needs to have a Material assigned to it.",
+     "A Geometry object with no Material assigned is drawn with a built-in lit white one, "
+     "with no warning."),
+    ("Every Geometry component needs a Material ( MAT ) operator to apply to the surface.",
+     "A Geometry component takes a Material ( MAT ) operator to apply to the surface (with "
+     "none it is drawn with a built-in lit white one)."),
 ]
 
 
@@ -874,6 +1111,8 @@ def build_vector_db(rows: list[dict], out_dir: Path,
     from sentence_transformers import SentenceTransformer
 
     model = SentenceTransformer(model_id)
+    import chunking                      # here, not at the top: chunking imports this module
+    chunking.check_window(model, model_id)   # before the old vector_db is deleted
     texts = [r["text"] for r in rows]
     embs = _encode(model, texts, normalize=normalize)
 

@@ -1,4 +1,4 @@
-"""The checked TouchDesigner facts of ticket 05 reach what an agent reads.
+"""The checked TouchDesigner facts of tickets 05 and 42 to 47 reach what an agent reads.
 
 HERMETIC: the notes and recipes are read from kb_build/, the names they use are
 checked against the tracked measurement of the build the KB follows
@@ -30,6 +30,7 @@ for p in (str(REPO / "kb_build"), str(REPO / "MCP" / "server_core")):
 import common as C  # noqa: E402
 import corrections  # noqa: E402
 import ingest_concepts  # noqa: E402
+import ingest_python  # noqa: E402
 import ingest_recipes  # noqa: E402
 
 CENSUS = REPO / "eval" / "ground_truth" / "td_census.json"
@@ -146,7 +147,19 @@ def test_a_rule_is_in_the_parameters_answer(ask, fam, name, code):
     ("Phong MAT", ["Never pulse outputshader from a script"]),
     ("Script TOP", ["copyNumpyArray()", "locked", "modoutsidecook"]),
     ("Annotate COMP", ["nodeWidth", "findChildren(includeUtility=True)"]),
-    ("Geometry COMP", ["torus1", "render and display off"]),
+    ("Geometry COMP", ["torus1", "a Torus POP on 2025.33550", "render and display off"]),
+    # tickets 42 to 47
+    ("Timer CHOP", ["already ready before any pulse", "second input", "lastCycle() is a method",
+                    "goTo(fraction=0.5) acts inside the same script"]),
+    ("GLSL MAT", ["TDTexCoord(0) gives no texture coordinates", "TDTexAttrib_Tex(0)", "<name>_vertex"]),
+    ("PBR MAT", ["almost black", "Set metallic to 0 for a non-metal", "a third as bright as a Phong MAT"]),
+    ("Delete POP", ["attr0func='lt'", "x below 0"]),
+    ("Particle POP", ["PartVel and PartForce (float3)", "stands still and reports nothing"]),
+    ("Feedback POP", ["stands still and reports nothing", "one removed stays"]),
+    ("GLSL POP", ["a stub that writes nothing", "no attribute appears and the writes are lost"]),
+    ("Point Sprite MAT", ["point primitives of a POP", "PointScale"]),
+    ("Depth MAT", ["hides only what is drawn after it", "larger draws earlier"]),
+    ("Render TOP", ["no tone mapping or exposure parameter"]),
 ])
 def test_the_operator_facts(ask, name, parts):
     summary = ask("get_operator_info", operator_name=name)["summary"]
@@ -172,6 +185,62 @@ def test_the_operator_facts(ask, name, parts):
     ("Parameter Execute DAT", "fromop", "that is op. fromop and executeloc affect Tscript only"),
     ("Panel Execute DAT", "fromop", "that is panels. fromop and executeloc affect Tscript only"),
     ("Execute DAT", "fromop", "fromop and executeloc affect Tscript only"),
+    # ticket 42
+    ("Geometry COMP", "instanceop", "Correction: not only a CHOP or DAT."),
+    ("Geometry COMP", "instanceop", "one copy is drawn and nothing is reported"),
+    ("Geometry COMP", "instancetx", "sits at the origin, with no warning"),
+    ("Geometry COMP", "instancefirstrow", "the header row counts as data"),
+    ("Geometry COMP", "instancecountmode", "must have the same length"),
+    ("Geometry COMP", "numinstances", "Above it the COMP errors and draws nothing"),
+    ("Geometry COMP", "instancecolormode", "with 'replace' too (seen with a Constant MAT)"),
+    ("LFO CHOP", "timeslice", "it gives one sample"),
+    ("Noise CHOP", "channelname", "10 seconds long (600 samples at 60 fps)"),
+    # ticket 43
+    ("GLSL POP", "outputattrs", "Create Attributes page can be written without being listed here"),
+    ("GLSL POP", "initoutputattrs", "keeps what its buffer held"),
+    ("GLSL POP", "const0value", "recompiles the shader"),
+    ("GLSL Copy POP", "ptcomputedat", "TDCopyIndex() still counts"),
+    ("Sphere POP", "texture", "puts Tex on the vertices"),
+    ("Point Generator POP", "createpointprim", "its own point primitive"),
+    ("Particle POP", "birthrate", "where particles start, not how many are born"),
+    ("Particle POP", "maxparticles", "A hard limit without a warning"),
+    ("Particle POP", "initializepulse", "holds 0 points and waits for startpulse"),
+    ("Feedback POP", "initializepulse", "its output is its input"),
+    ("Force Radial POP", "radial", "already pushes particles away"),
+    ("Force Radial POP", "globforcemult", "0 by default"),
+    ("Force Radial POP", "windspeedmult", "0 by default"),
+    ("Attribute POP", "notificationifexists", "warns every frame"),
+    ("Math Mix POP", "comb0oper", "the order of setting them does not matter"),
+    ("Math Combine POP", "comb0oper", "the order of setting them does not matter"),
+    ("Rectangle POP", "sizeu", "old name sizex still sets it from a script on 2025.33550"),
+    # ticket 44
+    ("PBR MAT", "normalmap", "the Render TOP, not this MAT, shows a warning"),
+    ("Environment Light COMP", "envlightmap", "adds nothing at all (seen with a PBR MAT)"),
+    ("Light COMP", "attenuated", "turning it on was not tried"),
+    ("GLSL MAT", "vec0name", "an undefined value, not 0"),
+    ("GLSL MAT", "sampler0name", "Declare it in the shader too"),
+    # ticket 45
+    ("Timer CHOP", "initialize", "called again that many frames later"),
+    ("Timer CHOP", "start", "on the frame onInitialize returns 0 the order is"),
+    ("Timer CHOP", "start", "From ready it does not call onInitialize, so a reset placed there"),
+    ("Timer CHOP", "callbacks", "once per elapsed frame"),
+    ("Timer CHOP", "delay", "whileTimerActive is not called"),
+    ("Timer CHOP", "outtimerpulse", "not at the end of the length"),
+    ("Timer CHOP", "outcycle", "leaves cycles at 0"),
+    ("Timer CHOP", "gotodone", "On a timer that does not cycle"),
+    ("Timer CHOP", "cycle", "onCycleStart is never called for the first cycle"),
+    ("Timer CHOP", "cycleendalert", "alertDone is True only"),
+    ("Timer CHOP", "ondone", "loops every 11 frames"),
+    ("Timer CHOP", "deferpars", "calls onInitialize although the run goes on"),
+    ("Timer CHOP", "play", "only the running count"),
+    ("Timer CHOP", "channelcolumns", "segment.custom gives 0.0"),
+    ("Timer CHOP", "segmethod", "ends in the segment's index"),
+    ("Timer CHOP", "lengthtype", "Only gotodone ends the timer"),
+    # ticket 46
+    *((comp, code, part) for comp in ("Base COMP", "Container COMP", "Geometry COMP", "Widget COMP")
+      for code, part in [("ext0object", "Keep this parameter in constant mode"),
+                         ("reinitextensions", "everything kept on self is lost"),
+                         ("iop0op", "write './name' for an operator inside")]),
 ])
 def test_the_parameter_facts(ask, name, code, part):
     assert part in ask("get_parameter_detail", operator_name=name, parameter_name=code)["description"]
@@ -180,6 +249,45 @@ def test_the_parameter_facts(ask, name, code, part):
 def test_the_delete_pop_is_not_blamed_for_stale_reads():
     """Ticket 43 F9: its counts are right in the same script; the POP to CHOP lags."""
     assert "stale" not in C.OP_SUMMARY_NOTES.get(("POP", "Delete POP"), "")
+
+
+@pytest.mark.parametrize("fam, name, wiki, right", [  # ticket 44 F7, F8
+    ("SOP", "Material SOP",
+     "Note: The Material parameter in Object Components will override material attributes "
+     "assigned to geometry using the Material SOP .", "the Material SOP wins"),
+    ("TOP", "Render TOP", "The Geometry object needs to have a Material assigned to it.",
+     "drawn with a built-in lit white one"),
+    ("COMP", "Geometry COMP",
+     "Every Geometry component needs a Material ( MAT ) operator to apply to the surface.",
+     "with none it is drawn with a built-in lit white one"),
+])
+def test_a_wrong_sentence_about_materials_is_replaced(fam, name, wiki, right):
+    ops = [{"family": fam, "name": name, "summary": wiki}]
+    C.enrich_param_rules(ops)
+    assert right in ops[0]["summary"]
+    assert not re.search(r"\bneeds\b|will override", ops[0]["summary"])
+
+
+def test_the_corpus_callback_that_never_fires_is_corrected():
+    """Ticket 46 F25: TouchDesigner does not call an extension's onParValueChange."""
+    corpus = {"onParValueChange": {"description": "Fires when Extension parameter changes.",
+                                   "signature": "onParValueChange(par, prev)"},
+              "onPulse": {"description": "Fires on a pulse."}}
+    rows = {r["meta"]["callback"]: r["text"] for r in ingest_python.callback_rows(corpus)}
+    assert "Fires when" not in rows["onParValueChange"]
+    assert "Parameter Execute DAT inside the component" in rows["onParValueChange"]
+    assert rows["onPulse"] == "Callback onPulse: Fires on a pulse."
+    with pytest.raises(ValueError, match="onParValueChange"):
+        ingest_python.callback_rows({"onPulse": {}})
+
+
+def test_an_empty_callback_corpus(monkeypatch):
+    """It gives no rows, as before; while a correction waits for its callback it stops the
+    build, or the correction would be dropped without a word."""
+    with pytest.raises(ValueError, match="onParValueChange"):
+        ingest_python.callback_rows({})
+    monkeypatch.setattr(ingest_python, "CALLBACK_FIXES", {})
+    assert ingest_python.callback_rows({}) == []
 
 
 # --- recipes and concepts: the row's text is what search embeds and indexes --------
@@ -196,6 +304,39 @@ def test_the_delete_pop_is_not_blamed_for_stale_reads():
      ["TD_VERTEX_SHADER", "TD_PIXEL_SHADER", "both vdat and pdat"]),
     ("pop_motion_math_combine", "Move POP points without a shader",
      ["'abs'", "'sign'", "'ifelse'", "_StepSeconds"]),
+    # tickets 42 to 47
+    ("instance_sources", "What can drive instancing",
+     ["header words", "r g b a", "'P(0)'", "all sources must then have the same length"]),
+    ("instance_from_top", "Drive instances from a TOP", ["format='rgba32float'", "clamps to 0 to 1"]),
+    ("instance_textures", "Give each instance its own texture", ["instancetexs", "instancetexindex"]),
+    ("instance_custom_data_glsl", "Send custom per-instance data",
+     ["instance0customx", "TDInstanceCustomAttrib0()", "TDInstanceID()"]),
+    ("particle_pop_system", "Particle system with a Particle POP",
+     ["targetpop", "notificationifexists='ignore'", "only while something cooks the Null"]),
+    ("feedback_pop_loop", "Move points step by step", ["targetpop", "0.01 per frame"]),
+    ("render_pop_points", "Render the points of a POP",
+     ["points without any draw nothing", "surftype='points'", "PointScale"]),
+    ("lit_pbr_scene", "Light a scene with PBR materials", ["envlightmap", "Even at metallic 0", "dimmer"]),
+    ("black_render_causes", "Black or empty render", ["No light", "Render flag off", "no primitives"]),
+    ("texture_a_pop", "Put a texture on a POP",
+     ["Tex need not move to the vertices", "tang='alwayscompute'", "TDTexAttrib_Tex(0)"]),
+    ("additive_blending", "Additive blending on a material", ["turn blending on", "destblend='one'"]),
+    ("cast_shadows", "Cast shadows in a Render TOP", ["shadowtype='hard2d'", "shadowcasters"]),
+    ("glsl_material_pbr", "Write a GLSL Material (GLSL MAT) with PBR lighting",
+     ["TD_NUM_LIGHTS", "TD_NUM_ENV_LIGHTS", "camInverse[3].xyz"]),
+    ("render_pop_in_geometry", "Render a POP in a Geometry COMP", ["There is no Material POP"]),
+    ("timed_sequence_table", "A timed sequence from a table",
+     ["segmethod='serial'", "channelcolumns", "onTimerPulse at the end of that delay"]),
+    ("extension_component", "A component driven by an extension",
+     ["op('./MyExt').module.MyExt(me)", "Parameter Execute DAT", "scriptErrors()"]),
+    ("list_ui_which_component", "List or table UI", ["loadTox(app.paletteFolder", "loadTox gives a Base COMP", "no extension"]),
+    ("lister_data", "Feed rows to a Lister",
+     ["inside the loaded Base COMP", "Rawdata", "onGetRawData(info)", "case counts", "justify CENTERLEFT or CENTER"]),
+    ("lister_sort_filter_select", "Sort, filter and select in a Lister",
+     ["inside the loaded Base COMP", "column numbers from 0", "A column name does nothing",
+      "float not tried"]),
+    ("lister_callbacks_and_edits", "Lister callbacks", ["inside the loaded Base COMP", "Advancedcallbacks", "Autosyncinputtable"]),
+    ("tree_lister", "Show a table as a tree", ["lowercase path column", "on the inner treeLister Container COMP", "OpenToPath(path)"]),
 ])
 def test_a_recipe_becomes_a_searchable_row(rid, job, parts):
     row = {r["id"]: r for r in ingest_recipes.build(None)}[f"recipe:{rid}"]
@@ -221,6 +362,10 @@ def test_concept_notes_are_in_the_concepts_row(monkeypatch, tmp_path):
     assert "nothing pulls does not cook" in rows["Cook"]
     assert "about 2x in an Expression CHOP" in rows["Optimized Python Expressions"]
     assert "~ to exclude" in rows["Pattern Matching"]
+    assert "raises no error and picks the first entry" in rows["Parameter"]
+    assert "more than four extensions" in rows["Extensions"]
+    assert "./internalCallbacks" in rows["lister COMP"] and "Sizablecols" in rows["lister COMP"]
+    assert "ExpandAll() raised KeyError" in rows["Palette:treeLister"]
 
 
 def test_a_concept_note_without_its_concept_stops_the_build(monkeypatch, tmp_path):

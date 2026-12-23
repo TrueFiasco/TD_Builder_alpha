@@ -66,7 +66,7 @@ MCP/server_core/output/
 # and is extracted into KB/ on the user's machine. Keep the generated artifacts
 # out of git so a clone never carries ~180 MB. The small KB files that DO ship
 # in git — KB/README.md, KB/manifest.json, KB/wiki_supplemental/,
-# KB/docked_dats.json — are intentionally NOT listed here.
+# KB/docked_dats.json, KB/guide_stubs.json — are intentionally NOT listed here.
 KB/operators.json
 KB/knowledge_graph_enhanced.gpickle
 KB/docked_contents.json

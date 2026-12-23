@@ -67,6 +67,9 @@ class UnifiedGraphQuery:
         # Also load enriched wiki (with ground truth params)
         self.enriched_wiki = {}
         self.enriched_loaded = False
+        # The wiki pages of operators.json's `concepts` list, as stored: the offline
+        # server reads them through get_operator_info (guide_pages.py, ticket 56).
+        self.guide_records: List[Dict] = []
 
         # B04 cross-op indices — built from td_graphrag.json when present, ELSE
         # rebuilt from operators.json (_build_indices_from_enriched) so dropping the
@@ -202,6 +205,8 @@ class UnifiedGraphQuery:
                             self.enriched_wiki[name.lower()]['lifecycle'] = op['lifecycle']
                             self.enriched_wiki[name.lower()]['successor'] = op.get('successor')
 
+                self.guide_records = [c for c in (enriched_data.get('concepts') or [])
+                                      if isinstance(c, dict)]
                 self.enriched_loaded = True
                 enrichment_meta = enriched_data.get('metadata', {}).get('enrichment', {})
                 print(f"    [OK] Enriched wiki loaded: {len(self.enriched_wiki)} operators, +{enrichment_meta.get('params_added', 0)} params from ground truth")

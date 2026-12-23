@@ -101,7 +101,7 @@ contents list from `scripts/vector_db_release.json`) via `actions/cache`,
 keyed `kb-v1-${{ hashFiles('scripts/vector_db_release.json') }}` — the pinned
 sha256 lives in that file, so publishing a new KB release rotates the key
 automatically. Never cache the whole `KB/` directory: tracked KB files
-(`palette_components.json`, `docked_dats.json`, `manifest.json`) must come
+(`palette_components.json`, `docked_dats.json`, `guide_stubs.json`, `manifest.json`) must come
 from the checkout, or a stale cache could shadow a committed registry change.
 
 On cache miss, `python scripts/fetch_vector_db.py` downloads the public

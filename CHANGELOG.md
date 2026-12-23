@@ -3,6 +3,53 @@
 ## Unreleased
 
 ### Changed
+- **KB build: guide and page text reaches search** (ticket 73; build code only, takes
+  effect at the next KB rebuild, no KB was built here). Five faults ticket 56's count found:
+  - *Authoring guides are split, not cut.* Every section of the ten `Write a …` guides was
+    cut at 1,200 characters, so 60,492 of 151,844 characters were in no index (a search
+    could not find `TDInstanceCustomAttrib`), and 55 of the 133 chunks were still longer
+    than the embedding model reads (256 tokens; the rest of a chunk is ignored without a
+    word). A section is now one chunk when the model reads it whole, with the id and text
+    it had; a longer one becomes parts `guide:<guide>:s<i>`, `…:s<i>:p2`, … split at
+    paragraph, list-item, table-row or code-line borders, each starting
+    `GUIDE: <guide> — <section> (part 2 of 5).` The size is counted with the model's own
+    tokenizer (`kb_build/chunking.py`); the build stops if that cannot be loaded, or if the
+    model reads another length. On the real guides: 133 chunks become 291, none over the
+    limit; 63 keep id and text.
+  - *The HTML guides are parsed whole.* The old parse lost every line after a fourth-level
+    heading, indexed each page's table of contents as a section and appended the wiki's
+    glossary tooltips to the last section. `kb_build/wiki_html.py` replaces it.
+  - *Wiki pages keep lists, code and tables.* The page records in `operators.json` →
+    `concepts` kept 56 % of the article (164 of 7,002 list items, 31 of 844 code blocks).
+    The build now reads each page again from the wiki HTML of the build corpus
+    (`kb_build/wiki_pages.py`; nothing is downloaded) and stores list items, code blocks
+    and table rows as plain text, without the tooltip text the old parse had copied in.
+    Three things the wiki's templates put at the end of a page are left out too: the box
+    that links every page of a category (the same 3,000 characters on each of 133 palette
+    pages), the "TouchDesigner Build:" picker, and the wiki's own error messages (three
+    stored pages held a failed-request message in place of their text).
+    676 of 711 records are read again and 7 second copies follow them; the other 28 (no
+    page file, or a numbered file that is another page in this corpus) keep their old text
+    and are counted in the build output and in `metadata.concept_pages`.
+  - *Palette pages carry their own names.* 131 pages were named `COMP` and 14
+    `TouchDesigner Documentation`, from the styled page `<title>`. A record that shares
+    its name with another takes its page's first heading (`Palette:bitwigNote`, `CHOP`).
+  - *Every page with real text has a search entry.* The concept entries are one-line stubs
+    a model wrote once from an older page list; 159 page names had none. Such a page now
+    gets `CONCEPT: <page> — <its first sentences>` from its own text (no model is called):
+    247 new entries on the current corpus. Redirects, empty pages, bare category listings,
+    wiki talk and system pages and second copies get none, and the build prints the count
+    of each. The stub text of every page's entry now comes out of one function,
+    `ingest_concepts.page_stub` (page record in, stub out): the stub the stubs file holds,
+    else the page's first sentences. Ticket 56's written stubs plug in there, looked up
+    by the record's `file`.
+  - *`sources.lock.json` names what was read.* `ingest_operators` and `ingest_build` no
+    longer pin `KB/operators.json`, which neither opens; the lock names the registry the
+    build loaded, and now also the page files it read again.
+
+  Not changed: how a page is returned to an agent (ticket 56), the stub entries, and every
+  other section's chunks. The next rebuild moves `chunk_count`, the `guides` and `concepts`
+  counts of `KB/manifest.json` and `collection_count` in `eval/baseline.json`.
 - **One reader for what TouchDesigner reports as wrong** (ticket 61; webserver component
   MCP API 1.15.0, rebuilt `mcp_webserver_base.tox`; swap the component as for 1.6.0
   below). `get_td_node_errors`, `get_cook_errors`, `get_error_summary`,
@@ -29,6 +76,14 @@
   never failed, so `continue-on-error` is gone. It is still not a required check: a pull
   request that does not touch those files never runs it. A new test fails when any
   workflow hides a failure this way.
+- **The component parser is checked against the installed palette again**
+  (defect-remediation ticket 23; tests only). `tests/engine/test_real_palette_parse.py`
+  had the folder of build 2025.32820 written into it, so all five tests skipped
+  everywhere once that build was replaced. It now uses the palette of the installed
+  TouchDesigner whose file tools the repo uses, and two expectations that had gone stale
+  unseen are corrected against the shipped files. It also records a fault it found, as an
+  expected failure: the parser reads an on/off switch as a number and drops its saved
+  value.
 - **A `.toe` build embeds its shader text by default** (ticket 72; behaviour change, owner
   ruling 2026-12-23: "Embed by default"). A `.toe` built with no `standalone` key is now
   one self-contained file, as a `.tox` already was: its docked shader, script and table
@@ -48,6 +103,14 @@
   `warnings` that the `shaders/` folder there is no longer used; it does not delete it.
   Links stay relative, never absolute (ticket 17). The `td_build_project` description, the
   skill's error table and the GLSL expert prompts say the same.
+- **The KB's menu lists are guarded** (menu-token ticket 12). `scripts/census_guard.py`
+  checked which operators the KB holds and nothing about their menus, so a KB in which a
+  whole family had lost its lists passed every test. It now also pins, for each family,
+  the menus, the menus without a list, the words in those lists, the parameters of
+  unknown type and the text fields that offer words. It fails when words and labels do
+  not pair up, and when a default is not on its own list, except for twelve known ones; a
+  repaired one has to leave that list. The change that publishes a KB rebuild updates the
+  numbers, as it does the operator counts. `--self-test` covers twelve changes (was six).
 - **Edits are named once, and a refused wire says what TouchDesigner kept** (tickets 58
   and 62; MCP API 1.13.1, rebuilt `mcp_webserver_base.tox`). The edit record
   `get_mutation_status` reports (`last_mutation.tool`) now uses the tool's name, as the
@@ -136,6 +199,18 @@
   build. The old Delete POP note, which blamed that operator for stale reads, is gone:
   its counts are right at once, and it is the POP to CHOP's default `downloadtype` that
   shows the previous values until it cooks again (ticket 43); the note is there now.
+- **More checked facts in the KB build's inputs** (tickets 42 to 47; read by the next
+  rebuild). Instancing, POPs and particles, materials and lights, the Timer CHOP,
+  component extensions, and the palette's Lister and TreeLister: 7 new operator notes and
+  4 longer ones, 56 new parameter notes and 1 longer one, 19 new recipes and 3 longer
+  ones, and 4 notes on concepts. Most were seen on 2025.33550 alone; the code comments
+  give each one's evidence row. Six KB texts that were wrong are corrected: instancing
+  takes a TOP, SOP or POP and not only a CHOP or DAT, the Material SOP wins over the
+  Geometry COMP's `material` and not the reverse, a render does not need a material (said
+  on the Render TOP and the Geometry COMP), the Timer CHOP's `timer_pulse` comes when
+  counting begins and not at the end, jumping to Done does not advance `cycles` on a timer
+  that does not cycle, and TouchDesigner does not call an extension's `onParValueChange`
+  by itself.
 - **The KB build reads its expertise text from the tracked files** (ticket 53).
   `td_network_patterns.yaml` and `palette_semantic_catalog.yaml` now come from
   `Agents/expertise/` of the checkout the build runs from, not from the untracked June 2026
@@ -305,6 +380,31 @@
   expert prompts match.
 
 ### Added
+- **The KB's guide pages reach the agent** (ticket 56; owner ruling 2026-12-23: "stub by
+  default", the whole page on request). The KB holds about 700 wiki pages (Extensions,
+  Custom Parameters, the palette components, Python modules, the GLSL guides) that no tool
+  returned: a search hit gave a one-line definition and a `[hydrate: …]` pointer no tool
+  followed. `get_operator_info` now reads them, with no new tool. A page name gives the
+  page's stub (what it covers, when to read it, the names it holds), whether it is useful
+  for building networks, its outline with the size of each section, and the exact calls
+  for one section (`section=N`) or the whole page (`compact=false`, in parts of whole
+  sections when it is long, `part=k`). An operator name still wins; `guide:<page>` reads
+  the page of that name (`guide:Particle`), an operator answer whose name is also a page
+  carries `guide_page` with that call, and a name the KB knows only from example networks
+  (`CHOP`, `OSC`, `MIDI`) gives the page. A miss lists close page names in
+  `guide_suggestions`. A `hybrid_search` hit on a page shows the stub and a `read` field
+  with the call (a guide section's hit names its section); ticket 05's checked notes stay.
+  The three GLSL guides come whole from `KB/wiki_supplemental/`. The stubs are a new
+  tracked file, `KB/guide_stubs.json`: 714 pages, written in own words for this ticket
+  from the stored text and checked against it, each with `use`, `when`, the raw file it
+  was written about (`source`, in the offline help the KB build reads) and that file's
+  sha256. A stub is served whatever the hashes say; `scripts/check_guide_stubs.py` fails
+  when a stub shares 8 words in a row with its page or any string looks like machine or
+  personal data, and lists the stubs whose source has changed, for a person to rewrite.
+  A numbered help file (`index_27.htm`) gets only the stub of the page it holds, since
+  every copy of the help numbers them afresh. Default answers are 0.4 to 3 KB; the
+  longest page comes in 6 parts, each under 24 KB. Guide code:
+  `MCP/server_core/guide_pages.py`.
 - **The live edit tools check for new errors themselves.** After `create_td_node`,
   `update_td_node_parameters`, `delete_td_node`, `wire_td_node`, `exec_node_method` and
   `execute_python_script`, the client reads the errors and warnings of the edited
@@ -435,6 +535,50 @@
     nothing or as a word was set to 0 and the odd value written back. It is left alone.
   - Four test assertions that an earlier clean-up had weakened are back, and one test
     calls every live tool with a failed result and expects a tool error.
+- **`td_validate` reads a node's type and level the way the build does** (ticket 65).
+  The layout planner decides where a node with no position goes and how much room the
+  helper DATs docked under it need, and `td_validate` reads the same plan to name
+  overlaps before a build. It read a node by its own rule, not the builder's, in three
+  places:
+  - *A GLSL type without a family* (`"glsl_top"`, `"glsltop"`, `"glslTop"`, `"glsl"`,
+    `"glslmulti"`, alone or inside a container). The builder's alias table makes it a
+    GLSL TOP with three helper DATs; the planner counted one. Two such operators wired in
+    a row were built 320 apart with `g1_info` on top of `g2_compute`, and `td_validate`
+    said nothing. They are now built 480 apart with no overlap. The same held for a
+    family the builder takes from the container's name (a `timer` inside `audio_in` is a
+    Timer CHOP with a docked callbacks DAT): the next node now starts 160 on, not 150.
+  - *With `KB/docked_dats.json` missing* the builder fell back to a built-in table (the
+    GLSL TOP) and the planner to nothing. There is one loader and one fallback now.
+  - *A `.tox` design that uses `"parent"`.* The `.tox` builder puts such an operator
+    inside the parent it names; `td_validate` read it at the top level and reported an
+    overlap between nodes on different levels. It now reads such a design the way the
+    `.tox` builder groups it, unless the design says `"meta": {"mode": "toe"}`.
+
+  The builder's operator-token rule (alias table, grounded KB tokens, family rules)
+  moved, unchanged, to `MCP/engine/core/op_types.py`; the builder and the planner call
+  that one function (`node_layout.builder_type`), and the planner looks helper DATs up
+  by the exact token, as the builder does. The docked-DAT loader and its built-in table
+  are `node_layout.load_docked_specs`, which the builder calls too. The tiles of
+  `/project1`, `/perform` and a `.tox` root come from `node_layout` (same numbers), so
+  no tile number is written in the builder sources. Engine modules loaded by file (the
+  builder's fallback when another `core` package is on the path) now share one module
+  per name, and `node_layout` no longer fails there on a relative import.
+
+  Also fixed: a parameter value that starts and ends with a double quote but is more
+  than one quoted token, such as the expression `"a" + "b"`, was written as it was. It
+  ended at its second quote and the rest broke the `.parm` line, which drops the
+  parameters after it. It is now wrapped and its quotes escaped, the form TouchDesigner
+  saves (`"\"a\" + \"b\""`); one quoted token (`"tx ty tz"`) is written as before.
+
+  What changes for a design: only the places of nodes that have no `"position"`, in a
+  design with a family-less GLSL or container-named type, and the `td_validate` overlap
+  advisory of a `"parent"`-form design. A design that gives every position builds the
+  same bytes. Measured on 1,195 designs (every design the tests build or validate, the
+  replay traces, one design per operator from Track A): 1,183 give the same validator
+  answer and the same files as before; the 12 that differ are the cases above.
+  Still open: a `.toe` build does not read `"parent"` (it writes the operator at the top
+  level and says nothing), and an expression listed at design level that sets a docked
+  DAT's parameter is not yet seen by the planner; both belong to ticket 59.
 - **A nightly replay compare that compared too little is red** (ticket 67). It exited 0
   on `compared 0, skipped 21`. `--compare` now exits 4 when fewer scenarios were
   compared than `--min-compared` (default 1), and the nightly passes 5, the number a

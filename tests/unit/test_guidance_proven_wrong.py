@@ -40,6 +40,7 @@ from pathlib import Path
 import pytest
 
 yaml = pytest.importorskip("yaml", reason="pyyaml is in requirements-light")
+from expertise_files import SUBJECTS, merged  # noqa: E402  (after the yaml skip)
 
 REPO = Path(__file__).resolve().parents[2]
 AGENTS = REPO / "Agents"
@@ -158,7 +159,8 @@ design_patterns:
 
 
 def test_noise_instancing_names_its_channels():
-    doc = yaml.safe_load(_read(EXPERTISE / "td_network_patterns.yaml"))
+    doc = merged("td_network_patterns")  # four files since ticket 130
+    assert "chop_instancing" in doc["design_patterns"], "the pattern moved"
     assert noise_instancing_faults(doc) == []
 
 
@@ -218,8 +220,7 @@ def test_texcoord_check_catches_the_old_template():
     assert len(texcoord_faults(old)) == 2
 
 
-@pytest.mark.parametrize("name", ["td_glsl.yaml", "td_glsl_templates.yaml",
-                                  "td_network_patterns.yaml"])
+@pytest.mark.parametrize("name", [*SUBJECTS["td_glsl"], *SUBJECTS["td_network_patterns"]])
 def test_texcoord_carries_the_pop_caveat(name):
     bad = texcoord_faults(_read(EXPERTISE / name))
     assert bad == [], ("TDTexCoord gives no UVs on POP geometry; say so:\n  "

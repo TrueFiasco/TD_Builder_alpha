@@ -1,7 +1,7 @@
 """get_expert_prompt answers fit the answer budget; big prompts come in parts.
 
 Every expert/phase prompt (phase .md + the curated expertise appended to it)
-measured 41-77 KB; one at 59 KB was spilled to a file by the client in a long
+measured 41-77 KB (14-98 KB since ticket 130); one at 59 KB was spilled to a file by the client in a long
 real-world build and never read. Each answer must now be under 24 KB, say how
 to get the next part, and the parts together must be the whole prompt — the
 curated expertise still reaches the expert (Round-4 #3), just in pieces.
@@ -69,7 +69,10 @@ def test_part_one_lists_where_each_expertise_file_starts():
 
 def _parts(expert, phase="build"):
     first = _call({"expert_name": expert, "phase": phase})
-    n = int(_HEADER.match(first.split("\n", 1)[0]).group(4))
+    head = _HEADER.match(first.split("\n", 1)[0])
+    if head is None:  # under the answer budget: one answer, no header
+        return [first]
+    n = int(head.group(4))
     return [first.split("\n", 1)[1]] + [
         _call({"expert_name": expert, "phase": phase, "part": k}).split("\n", 1)[1]
         for k in range(2, n + 1)]
@@ -103,6 +106,71 @@ def test_the_glsl_expert_gets_its_templates_last():
     for name in ("td_glsl.yaml", "td_problems.yaml"):
         assert (GLSL_EXPERTISE / name).read_text(encoding="utf-8") in before, (
             f"{name} no longer arrives whole before the last part")
+
+
+def _listed(expert):
+    yaml = pytest.importorskip("yaml")
+    cfg = yaml.safe_load((srv.EXPERTS_DIR / expert / "config.yaml").read_text(encoding="utf-8"))
+    return [REPO / item["path"] for item in cfg.get("expertise_inputs") or []]
+
+
+@pytest.mark.parametrize("expert", sorted(srv.AVAILABLE_EXPERTS))
+def test_every_listed_expertise_file_arrives_whole_across_the_parts(expert):
+    """Ticket 130: no file is cut at 16,000 characters and none is left out by the
+    loader's total limit. The hermetic twin of tests/engine/test_expert_expertise.py."""
+    joined = "".join(_parts(expert))
+    lost = [p.name for p in _listed(expert)
+            if f"### {p.name} - " not in joined or p.read_text(encoding="utf-8") not in joined]
+    assert lost == [], f"{expert} does not receive these whole: {lost}"
+
+
+# The parts of every expert's prompt, per phase, as ticket 130 left them. A change here
+# is a change in what an agent must fetch: make it on purpose, in the same diff as the
+# file that causes it.
+PARTS = {
+    "critic": {"plan": 3, "build": 3, "self_improve": 3},
+    "network_builder": {"plan": 4, "build": 4, "self_improve": 3},
+    "td_designer": {"plan": 4, "build": 5, "self_improve": 3},
+    "td_glsl_expert": {"plan": 2, "build": 3, "self_improve": 2},
+    "td_python_expert": {"plan": 2, "build": 2, "self_improve": 2},
+    "ui_expert": {"plan": 1, "build": 1, "self_improve": 1},
+}
+
+
+def test_the_part_counts_are_the_recorded_ones():
+    if srv.ANSWER_MAX_BYTES != BUDGET:
+        pytest.skip("TD_ANSWER_MAX_BYTES changes the part size")
+    assert set(PARTS) == set(srv.AVAILABLE_EXPERTS)
+    got = {e: {ph: len(_parts(e, ph)) for ph in srv.EXPERT_PHASES} for e in PARTS}
+    assert got == PARTS
+
+
+def _block_sizes(expert):
+    """(file, characters it takes in the expertise block), as the loader builds it."""
+    yaml = pytest.importorskip("yaml")
+    cfg = yaml.safe_load((srv.EXPERTS_DIR / expert / "config.yaml").read_text(encoding="utf-8"))
+    out = []
+    for item in cfg.get("expertise_inputs") or []:
+        text = (REPO / item["path"]).read_text(encoding="utf-8")
+        out.append((Path(item["path"]).name, len(text),
+                    len(f"### {Path(item['path']).name} - {item.get('purpose', '')}\n{text}")))
+    return out
+
+
+@pytest.mark.parametrize("expert", sorted(srv.AVAILABLE_EXPERTS))
+def test_the_listed_files_fit_the_loaders_limits(expert):
+    """Nothing is cut and nothing is "omitted to fit context": every listed file is under
+    the per-file limit, and together they are under the total (ticket 130)."""
+    sizes = _block_sizes(expert)
+    long = [f"{name} ({chars})" for name, chars, _ in sizes if chars > srv.EXPERTISE_FILE_CAP]
+    assert long == [], f"split these by section: {long}"
+    total = sum(block for *_, block in sizes)
+    assert total <= srv.EXPERTISE_TOTAL_CAP, (
+        f"{expert}'s files take {total} characters; the loader sends "
+        f"{srv.EXPERTISE_TOTAL_CAP} and leaves the rest out")
+    for phase in srv.EXPERT_PHASES:
+        text = srv.load_expert_prompt(expert, phase)
+        assert "further expertise omitted" not in text and "[truncated to" not in text
 
 
 def test_part_out_of_range_is_an_error_naming_the_count():

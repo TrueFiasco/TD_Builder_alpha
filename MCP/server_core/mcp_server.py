@@ -207,12 +207,25 @@ AVAILABLE_EXPERTS = {
 # not in it (a file the tool can never return reaches no agent).
 EXPERT_PHASES = ("build", "plan", "self_improve")
 
-def _load_expert_expertise(expert_name: str, per_file_cap: int = 16000,
-                           total_cap: int = 48000) -> str:
-    """Load the curated expertise YAMLs an expert declares in its config.yaml
-    `expertise_inputs:` and return them as an appendable prompt block (Round-4 #3 slice).
+# The two limits of _load_expert_expertise, in characters. A file past the first is cut
+# with a "[truncated ...]" line; a file that would take the block past the second is
+# left out with "further expertise omitted". Neither happens to a listed file today:
+# a long file is split by section instead (tickets 118 and 130), and
+# tests/unit/test_expert_prompt_parts.py fails when one would happen again.
+EXPERTISE_FILE_CAP = 16000
+EXPERTISE_TOTAL_CAP = 72000  # 48,000 until ticket 130, which left four files unsent
 
-    Size-capped so a big catalogue cannot blow the prompt; the MCP tools
+
+def _load_expert_expertise(expert_name: str, per_file_cap: int = EXPERTISE_FILE_CAP,
+                           total_cap: int = EXPERTISE_TOTAL_CAP) -> str:
+    """Load the curated expertise YAMLs an expert declares in its config.yaml
+    `expertise_inputs:` and return them as an appendable prompt block (Round-4 #3 slice),
+    in the order the config lists them.
+
+    The block can be far longer than one answer: get_expert_prompt sends a long prompt
+    in parts (ANSWER_MAX_BYTES each, see _expert_prompt_part) that the agent fetches
+    one call at a time, so the limits here guard against a runaway catalogue, not the
+    size of an answer. Since ticket 130 every listed file arrives whole. The MCP tools
     (get_operator_info / find_operator_examples / hybrid_search) remain the source for
     exhaustive operator/param facts."""
     config_path = EXPERTS_DIR / expert_name / "config.yaml"

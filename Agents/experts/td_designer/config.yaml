@@ -4,13 +4,23 @@ created: '2025-12-16'
 description: Translates high-level goals into correct TouchDesigner network architectures
 # Every file listed here must reach the expert (tests/engine/test_expert_expertise.py).
 # Operator facts come from the KB tools; Python and GLSL work goes to their own experts.
+# _load_expert_expertise injects (size-capped, 16,000 characters a file) into
+# get_expert_prompt, in this order: what prevents failures first, the design
+# patterns (examples) last. td_network_patterns.yaml is four files since ticket
+# 130 so that each arrives whole.
 expertise_inputs:
 - path: Agents/expertise/td_problems.yaml
   purpose: Known problems and pitfalls to avoid
-- path: Agents/expertise/td_network_patterns.yaml
-  purpose: Pattern templates for common TD workflows
 - path: Agents/expertise/td_parameters.yaml
   purpose: Parameter usage patterns by operator/family
+- path: Agents/expertise/td_network_patterns.yaml
+  purpose: Workflow pattern templates, anti-patterns, co-occurrence and topology
+- path: Agents/expertise/td_design_patterns_operators.yaml
+  purpose: Design patterns, single operators (instancing, Analyze/Noise/Math CHOP, Noise/Composite TOP)
+- path: Agents/expertise/td_design_patterns_systems.yaml
+  purpose: Design patterns, systems (feedback loop, audio reactive, CHOP instancing, render pipeline, control panel, data viz)
+- path: Agents/expertise/td_design_patterns_scripting.yaml
+  purpose: Design patterns, data and scripting (DAT to CHOP, GLSL, Python, referencing, Select CHOP)
 validation_sources:
 # Ground truth now comes from the MCP tools (get_operator_info / get_parameter_detail / hybrid_search),
 # not from static operator_ground_truth/*.json files.
@@ -19,6 +29,12 @@ validation_sources:
 expertise_outputs:
 - path: Agents/expertise/td_network_patterns.yaml
   purpose: Update patterns with new discoveries
+- path: Agents/expertise/td_design_patterns_operators.yaml
+  purpose: Update design patterns with new discoveries
+- path: Agents/expertise/td_design_patterns_systems.yaml
+  purpose: Update design patterns with new discoveries
+- path: Agents/expertise/td_design_patterns_scripting.yaml
+  purpose: Update design patterns with new discoveries
 - path: Agents/expertise/td_problems.yaml
   purpose: Log new problems and pitfalls
 event_log: Agents/history/expertise_events.jsonl

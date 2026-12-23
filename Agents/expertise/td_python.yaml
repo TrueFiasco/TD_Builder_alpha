@@ -66,6 +66,7 @@ referencing:
       description: "Root operator (/)"
       example: "root.par.fps"
 
+    # iop: seen on TouchDesigner 2025.33550 only (ticket 57)
     - name: "iop"
       description: "Internal operator shortcut: set iop0shortcut and iop0op ('./kid', a path from the component's own network) on the component; works only inside it"
       example: "iop.Kid.par.const1value; ipar.Kid.const1value reads the same parameter"
@@ -296,7 +297,7 @@ callbacks:
 
 # Extensions
 extensions:
-  # Basic extension pattern
+  # Basic extension pattern (the capital in par.Speed: seen on TouchDesigner 2025.33550 only (ticket 57))
   basic_pattern:
     description: "Add custom methods and properties to COMP"
     template: |
@@ -326,7 +327,8 @@ extensions:
       - "The same promoted name in two extensions: the lower block wins; the other is still reached through .ext.<its class>"
       - "ext.MyClass searches upward: every operator inside the component reaches it, the component's own parent does not"
 
-  # Where state lives, and what an expression follows
+  # Where state lives, and what an expression follows; seen on TouchDesigner 2025.33550
+  # only (tickets 46, 57 and 120)
   state:
     - "Everything on self is lost at every re-init (extension code edit, extension parameter change, pulse); a copy starts new too"
     - "StorageManager(self, ownerComp, storedItems), from TDStoreTools, keeps its items across a re-init and a copy, in the component's storage under '<ClassName>Stored'. An item with property: True is a promoted member; with dependable: True an expression that reads it updates"
@@ -343,6 +345,7 @@ extensions:
 
   # Common extension patterns
   patterns:
+    # listener.extensions: seen on TouchDesigner 2025.33550 only (ticket 57)
     - name: "Event broadcasting"
       description: "Notify other components of events"
       code: |

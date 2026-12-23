@@ -82,6 +82,15 @@ written outside the repository: it holds machine values) and a new corrections f
 descriptions and operator summaries are Derivative's: they are read from the installed
 TouchDesigner and never go into the tracked file.
 
+**Declared defaults** (ticket 158). Most come from a capture made with TouchDesigner 2025.31760 in
+December 2025. `gen_corrections.py` compares every default the KB lists with the measurement and
+writes the measured one into the corrections where they differ (`defaults`, edit 20). The build
+also stops when a menu's default is not one of its words (`corrections.check_defaults`), unless
+TouchDesigner itself declares it off the list, as Geometry COMP does with `instancerottoorder`:
+the corrections name those too. That check cannot see a default that is a word of the menu and
+still the wrong one; only the comparison can. Neither covers an operator the measurement lacks,
+or a parameter without a default in the KB.
+
 **What the KB says about its menu lists** (ticket 95), for a check of menu values that is not
 built yet. Today only `machine_menu` is read, by the server's answers. In the `metadata` of
 `operators.json`:

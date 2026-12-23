@@ -921,6 +921,20 @@
       "file_dir": null
     }
   ],
+  "COMP:gltfin": [
+    {
+      "suffix": "_callbacks",
+      "dat": "text",
+      "role": "callbacks",
+      "host_param": "callbacks",
+      "flags": "viewer 1 showDocked off",
+      "language": "python",
+      "extension": "languageext",
+      "file_dir": "scripts",
+      "file_ext": "py",
+      "stub": "\"\"\"\nglTF In COMP Callbacks\n\nme - this DAT\n\"\"\"\n\nfrom typing import List\n\ndef onImport(comp: gltfinCOMP, allOps: List[OP], newOps: List[OP]):\n\t\"\"\"\n\tCalled when a glTF file is imported.\n\t\n\tArgs:\n\t\tcomp: The glTF In COMP\n\t\tallOps: A list of all the OPs imported from the glTF file\n\t\tnewOps: The list of all OPs newly created from this import\n\t\"\"\"\n\n\tfor c in allOps:\n\t\t#if c.OPType == 'importselectSOP':\n\t\t#\tc.par.comptang = True\n\t\tpass\n\n\treturn\n"
+    }
+  ],
   "COMP:list": [
     {
       "suffix": "_callbacks",
@@ -1148,6 +1162,20 @@
       "child_param": "op",
       "flags": "viewer 1",
       "file_dir": null
+    }
+  ],
+  "POP:script": [
+    {
+      "suffix": "_callbacks",
+      "dat": "text",
+      "role": "callbacks",
+      "host_param": "callbacks",
+      "flags": "viewer 1",
+      "language": "python",
+      "extension": "languageext",
+      "file_dir": "scripts",
+      "file_ext": "py",
+      "stub": "\"\"\"\nScript POP Callbacks\n\nme - this DAT\n\nscriptOp - the OP which is cooking\n\"\"\"\n\n# press 'Setup Parameters' in the OP to call this function to re-create \n# the parameters\ndef onSetupParameters(scriptOp: scriptPOP):\n\t\"\"\"\n\tCalled to setup custom parameters for the Script POP.\n\t\"\"\"\n\tpage = scriptOp.appendCustomPage('Custom')\n\tp = page.appendFloat('Value', label='Value')\n\treturn\n\ndef onPulse(par: Par):\n\t\"\"\"\n\tCalled when a custom pulse parameter is pushed.\n\t\n\tArgs:\n\t\tpar: The parameter that was pulsed\n\t\"\"\"\n\treturn\n\ndef onCook(scriptOp: scriptPOP):\n\t\"\"\"\n\tCalled when the Script POP needs to cook.\n\n\t\"\"\"\n\t# Create the geometry staging data object\n\tstagingData = scriptPOP.createGeometryStagingData()\n\t\n\t# Create the position point attribute\n\tstagingData.createPointAttrib(name=\"P\")\n\t# Add one position value at a time\n\tstagingData.appendPointAttribValue(\"P\", (0,0,0))\n\t# Add multiple position values\n\tstagingData.appendPointAttribValues(\"P\", [(1,1,0), (0,1,0)])\n\n\t#inputPoints = scriptOp.inputs[0].points(\"P\", delayed=False)\n\t#stagingData.appendPointAttribValues(\"P\", inputPoints)\n\n\t# Create the color point attribute\n\tstagingData.createVertAttrib(name=\"Color\", numComps=4, numMatCols=1, arrSize=0, type=AttribDataType.FLOAT32, qualifier=AttribQualifier.COLOR, defaultValue=(0,0,1,1))\n\t# Append two color attribute values. Missing values will be set to the default value\n\tstagingData.appendVertAttribValues(\"Color\", [(0,1,0,1),(1,0,0,1)] )\n\n\t# Append a triangle primitive with the point indices\n\tstagingData.appendPrimTriangle(0, 1, 2)\n\t\n\t# Allocate and upload the staged data to the GPU\n\tscriptOp.buildGeometry(stagingData)\n\treturn\n\ndef onGetCookLevel(scriptOp: scriptPOP) -> CookLevel:\n\t\"\"\"\n\tSets the scriptOp's cook level, the conditions necessary to cause a cook.\n\n\tReturn one of the following:\n\t\tCookLevel.AUTOMATIC - inputs changed and output being used. \n\t\t\t\t\t\t\t TD default behavior.\n\t\tCookLevel.ON_CHANGE - inputs changed, output used or not.\n\t\tCookLevel.WHEN_USED - every frame when output is being used\n\t\tCookLevel.ALWAYS - every frame\n\t\"\"\"\n\n\treturn CookLevel.AUTOMATIC\n"
     }
   ]
 }

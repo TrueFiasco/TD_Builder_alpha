@@ -56,13 +56,14 @@ parameters:
         common: ["add", "over", "multiply", "screen"]
         note: "Labelled 'Operation'; there is no 'operation' parameter. The default is multiply, not over."
 
-# Names that agents guess and TouchDesigner does not have (each checked live)
+# Names that agents guess and TouchDesigner does not have (each read on a new operator on
+# 2025.33550 through par and pars(): ticket 132)
 wrong_names:
   "Noise CHOP / Noise TOP roughness, amplitude": "rough, amp"
   "Math CHOP offset": "preoff (before gain) or postoff (after gain)"
   "Filter CHOP filter": "type (default gauss; no lowpass word); cutofflog does not exist, cutoff does"
   "Composite TOP operation": "operand"
-  "Noise TOP / GLSL TOP resolution": "outputresolution ('custom') with resolutionw, resolutionh"
+  "Noise TOP / GLSL TOP resolution": "outputresolution ('custom') with resolutionw, resolutionh; resolution is only their parameter group (parGroup.resolution), par.resolution does not exist"
   "Analyze CHOP threshold": "none; Analyze CHOP has no threshold"
 
 # Expression patterns (Python parameter expressions; each evaluated live)

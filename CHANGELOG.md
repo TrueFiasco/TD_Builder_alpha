@@ -1126,6 +1126,102 @@
     KB 0.2.2 carries no such record, so on it nothing would be refused.
   - On the staged KB for 2025.33550 the rule writes no wrong entry for 86,297 spelled labels
     (482 refused), and for 27,561 position numbers it writes 25,800 and refuses 1,761.
+- **Live bridge, MCP API 1.18.0: the folder a script's relative save is read in, and the
+  GLSL stage in use** (ticket 135: findings 46 and 47 of the code review of range 8, both
+  of which came in with 1.16.0; rebuilt `mcp_webserver_base.tox`, swap or reload the
+  component as the README says). What a 1.16.0 or 1.17.0 component does differently is
+  said with each part.
+  - `execute_python_script`, the save guard. Since 1.16.0 it kept one folder for a later
+    relative path: the folder of the last `project.save` it had read. A save in a `try`
+    body or a handler moved that folder for good, though such a save may not have run,
+    and a save in a branch, a loop or a function did not count for it at all. It now
+    keeps every folder the project can be in. A save that has run by the time the next
+    statement does moves the project to its folder. A save that may not have run (in a
+    `try` body that has a handler, a handler, an `else`, a branch, a loop or a function)
+    leaves two: the folder the project was in, and its own. A `finally` is read after
+    however much of its `try` body ran. A relative path is read in each folder, and a
+    file that is there in either refuses the save.
+    - **Refused again** (1.15.0 refused it; 1.16.0 and 1.17.0 let it through):
+      `try: risky(); project.save('C:/other/a.toe')` / `except: pass` /
+      `project.save('b.toe')` with a `b.toe` in the project's folder. When `risky()`
+      raises, the project has not moved and the last save lands on that file, which can
+      raise TouchDesigner's overwrite dialog and block the bridge. The same with the
+      first save in a handler, or in the body of a `try` / `finally`.
+    - **Refused now** (1.15.0, 1.16.0 and 1.17.0 let it through): the first save in a
+      branch, a loop or a function, and a `b.toe` in the folder of that save; and a
+      later save onto a file such a relative save may have written in either folder.
+    - The refusal names the file when the path was read in more than one folder:
+      `project.save('b.toe') can land on <file>, which already exists: an earlier
+      project.save in this script moves the project to another folder only if it runs,
+      and a relative path is read in the folder the project is in by then. That can open
+      TouchDesigner's overwrite dialog.` Every other refusal reads as before.
+    - **Allowed again since 1.16.0, and not listed in that entry:** a relative path
+      after a save at the top level of the script to another folder.
+      `project.save('C:/other/a.toe')` and then `project.save('b.toe')` with a `b.toe`
+      in the folder the project was in before: 1.15.0 read `b.toe` there and refused.
+      Since 1.16.0 it is read in `C:/other`, where the project is by then, and is
+      refused when `C:/other/b.toe` exists. It stays allowed, because TouchDesigner
+      does read it there: measured on 2025.33550, a save to another folder and then
+      `project.save('zz_second.1.toe')` in one script wrote both files of the second save
+      into the other folder and none into the one the project had left.
+    - The review's 99,220 script cases against its model of what a script's saves land
+      on, run again: 0 where a dialog is possible and the script is let through (1.16.0:
+      1,573, of which 1.15.0 refused 415). No case 1.16.0 refused goes through. 603
+      more cases without a dialog in the model are refused than by 1.16.0: a path read
+      in a folder the project is only in when a save ran that, in that run, did not.
+    A component older than 1.18.0 lets the first class through, and the client cannot
+    tell from a reply: swap the component.
+  - `get_glsl_status` and the GLSL receipt after an edit. A GLSL TOP and a GLSL Multi
+    TOP have a pixel DAT (with a vertex DAT) and a compute DAT and run one kind of stage
+    by their Mode parameter. Since 1.16.0 a shader DAT that is gone or empty is a
+    missing shader, and the status read every parameter that names a DAT, whatever the
+    Mode: a TOP in pixel mode whose compute DAT had been deleted read `ok: false` and
+    MISSING SHADER though its shader compiled (1.15.0: OK), and with a syntax error in
+    its pixel shader it read MISSING SHADER naming the compute DAT, the compile error
+    below. Only an edited network meets this; a built file carries a stub in both DATs.
+    The status now reads only the DATs of the stage in use (`mode` `vertexpixel`:
+    without `computedat`; `compute`: without `pixeldat`, `vertexdat` and their older
+    names `pdat`, `vdat`). What is left out is in neither `shader_sources` nor
+    `shader_pars` and is named in the new `unused_shader_pars`. Such a TOP reads GLSL
+    COMPILE OK when its shader compiled and GLSL COMPILE FAILED, with the pixel DAT as
+    the source to edit, when it did not. The DAT of the stage in use counts as before,
+    and so does every DAT of an operator without a Mode or with a Mode the check does
+    not know. The `file_path` form still finds a TOP through the DAT of either stage.
+  - With a component older than 1.18.0 `get_glsl_status` gives the same answers: the
+    client reads which stage was compiled from the Info DAT text of the status
+    (TouchDesigner heads each stage it compiled) and leaves the DATs of the other stage
+    out. An Info DAT text that names no stage, or both, leaves nothing out. A receipt
+    after an edit carries no Info DAT text, so there the DAT of a stage not in use is
+    still named as missing; the client then adds `This webserver component is older
+    than MCP API 1.18.0 and reads the shader DAT of every stage. A GLSL TOP runs its
+    pixel stage or its compute stage (parameter Mode) and does not use the DAT of the
+    other: if the DAT named here is of the stage that does not run, it is not what is
+    wrong. get_glsl_status tells which stage was compiled.`
+  - Recorded answers: 11 change and 24 are new, 14 of them from the live run below. Nine
+    answers about measured GLSL TOPs and Multi TOPs in pixel mode with a compile error or
+    a missing pixel DAT no longer list the compute DAT as a source to edit; two receipts
+    made of such measured statuses gain the sentence above. An answer about any other operator is the same
+    byte for byte.
+  - No change to the menu rule (`RULE_VERSION` stays 1). Ticket 108's live run had
+    shown that a menu's own default which its list lacks is accepted and that
+    TouchDesigner then holds another word (Remap TOP `interp`; GLSL TOP `glslversion`).
+    That stays: the own default is never refused (owner's ruling), writing it by script
+    is how TouchDesigner sets the parameter back to what a new operator holds, and the
+    answer names the word held under "read back differently". A `Menu` parameter with
+    no list at all (one on the Movie File Out TOP) is written as before. Both now have
+    a test on a stand-in.
+  - Measured with this component on TouchDesigner 2025.33550, as a second copy beside the
+    installed 1.15.0 (23 December 2026); the 13 GLSL replies are kept as test data:
+    - GLSL TOPs in both modes and a GLSL Multi TOP read as described above, from 1.18.0
+      and, through the client, from 1.15.0.
+    - A healthy GLSL COMP reads GLSL COMPILE OK. One with a syntax error reads GLSL
+      COMPILE FAILED, and TouchDesigner gives that operator no error and no warning.
+    - A GLSL MAT whose stages compile and whose link fails holds "Compiled Successfully"
+      twice and then the link's `ERROR:` in its Info DAT; it reads GLSL COMPILE FAILED.
+    - A component's own custom menu keeps no word its list lacks (ticket 159): it goes to
+      its first entry without an error, so refusing such a word, since 1.17.0, is right.
+    - `changeType` through `exec_node_method` is refused by TouchDesigner (`Invalid
+      operator type`), also on the component above a bridge: no rule was needed.
 - **Live bridge, MCP API 1.17.0: the live edit tools refuse and repair menu values**
   (ticket 108, menu check slice 6; rebuilt `mcp_webserver_base.tox`, swap or reload the
   component as the README says). `update_td_node_parameters` and `create_td_node` with
@@ -1373,7 +1469,8 @@
     - **Allowed again** (1.15.0 refused it, with a sentence that was not true for it): a
       script that sets `ui.preferences['general.inc'] = 0`, saves `show.3.toe` beside an
       existing `show.4.toe` and puts the value back. That save writes exactly the name
-      asked.
+      asked. (A second class was allowed again by this change and is listed with MCP API
+      1.18.0: a relative path after a save at the top level to another folder.)
     - **Refused now:** a script that sets the preference to 1 and then saves, while the
       preference read 0 before (`… while TouchDesigner's Increment Filename preference is
       on (the script sets it to 1 before this save) a save writes the number after the

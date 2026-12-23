@@ -16,6 +16,8 @@ woven into the surrounding tools so a failure is hard to miss:
   `op.warnings()` too, and PROMOTE a GLSL compile-failure warning to an **error**
   (listed first) — so "any errors?" after a shader edit no longer answers 0.
   They list a Python callback that raised too: [python.md](python.md#script-operators).
+  **Not for a GLSL COMP:** one that does not compile has no error and no warning, so these
+  three call it clean. Call `get_glsl_status` on it (seen on 2025.33550 only).
 - `update_td_node_parameters` auto-appends the compile status to its receipt when the
   edit touched a GLSL op (or a shader-source DAT) — you don't have to remember to check.
 
@@ -26,7 +28,7 @@ recompiles on its next cook, and no mutation receipt exists for a file edit. Cal
 GLSL op fed by a DAT synced to that file, force-cooks them (so the recompile actually
 happens), and reports each one's status in one call.
 
-**Without the tool** (it does the same): after ANY edit to a GLSL TOP or GLSL POP, read its Info DAT (`op('<node>_info').text`) for errors and warnings in the same pass, and read `op('<node>').warnings()` separately. The script is under [Checking a GLSL compile by hand](#checking-a-glsl-compile-by-hand). The Info DAT is the source of truth for compile status.
+**Without the tool** (it does the same): after ANY edit to a GLSL TOP, GLSL POP or GLSL COMP, read its Info DAT (`op('<node>_info').text`) for errors and warnings in the same pass, and read `op('<node>').warnings()` separately. The script is under [Checking a GLSL compile by hand](#checking-a-glsl-compile-by-hand). The Info DAT is the source of truth for compile status.
 
 - `ERROR:` / `Compile Failed`: fatal, the shader is not running. Fix it before anything else.
 - `WARNING:`: not fatal, but read them (an unassigned uniform, a deprecated feature, type narrowing) and surface them to the user even when there are no errors.

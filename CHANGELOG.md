@@ -915,6 +915,9 @@
   (`TOP_MUST_NOT_MISS`) out of part 1 of it and fails when either side changes alone, or
   when the list grows and the skill does not. `SKILL.md` and the experts table are
   unchanged. No model run has compared the skill with and without the section.
+  `glsl.md` also says that a GLSL COMP which does not compile shows no error and no
+  warning, so only `get_glsl_status` and its Info DAT know it (measured for ticket 135 on
+  TouchDesigner 2025.33550; ticket 165 is to teach the error tools).
 - **Two sentences of the how-to skill agree with the rule and the tool they speak of** (ticket
   146, from the code review of 2026-12-23; guidance text and tests only). `layout.md` says how
   "start at `(0, 0)`" goes with the always-on "never (0,0)": the rule means an operator left

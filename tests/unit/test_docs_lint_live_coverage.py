@@ -37,11 +37,14 @@ def _load():
 docs_lint = _load()
 REAL_RULES = json.loads(_RULES.read_text(encoding="utf-8"))
 
+VERSION = "1.2.0"
+
 PAGE = """# What is tested
 
 | Kind | Run |
 |---|---|
 | Live edits | The acceptance probes P10 and P16–P21. The live eval scenarios (s15–s17). |
+| The webserver | MCP API 1.2.0 ran as a second copy. |
 
 ## When this page changes
 
@@ -69,8 +72,14 @@ def rules():
 
 
 def _repo(tmp_path: Path, rules: dict, *, page: str = PAGE, more_probes: str = "",
-          scenarios=(1, 15, 16, 17), live=(15, 16, 17), pointers: str | None = None) -> Path:
+          scenarios=(1, 15, 16, 17), live=(15, 16, 17), pointers: str | None = None,
+          version_line: str | None = f'MCP_API_VERSION = "{VERSION}"\n') -> Path:
     lc = rules["live_coverage"]
+    if version_line is not None:
+        vf = tmp_path / lc["webserver_version_file"]
+        vf.parent.mkdir(parents=True, exist_ok=True)
+        vf.write_text(f'"""Version."""\n\n{version_line}\n\ndef get_mcp_api_version():\n'
+                      "    return MCP_API_VERSION\n", encoding="utf-8")
     (tmp_path / lc["page"]).parent.mkdir(parents=True, exist_ok=True)
     (tmp_path / lc["page"]).write_text(page, encoding="utf-8")
     for rel in lc["pointer_files"]:
@@ -147,6 +156,41 @@ def test_a_parse_that_finds_too_few_live_probes_fails(tmp_path, rules):
     rules["live_coverage"]["live_fixture"] = "renamed_fixture"
     findings = _run(rules, _repo(tmp_path, rules))
     assert len(findings) == 1 and "found 0 live probe(s)" in findings[0][4]
+
+
+# ---------------------------------------------------------------------------
+# Ticket 129: the page names the webserver version of the branch
+# ---------------------------------------------------------------------------
+def test_a_new_webserver_version_the_page_does_not_name_fails(tmp_path, rules):
+    repo = _repo(tmp_path, rules, version_line='MCP_API_VERSION = "1.3.0"')
+    findings = _run(rules, repo)
+    assert len(findings) == 1
+    sev, rel, _, rid, msg = findings[0]
+    assert (sev, rid, rel) == ("error", "live-coverage-named", rules["live_coverage"]["page"])
+    assert "MCP API 1.3.0" in msg and rules["live_coverage"]["webserver_version_file"] in msg
+
+
+def test_a_longer_version_on_the_page_does_not_name_it(tmp_path, rules):
+    for named in ("MCP API 1.2.01", "MCP API 1.2.0.1", "MCP API 11.2.0"):
+        page = PAGE.replace("MCP API 1.2.0", named)
+        assert len(_run(rules, _repo(tmp_path, rules, page=page))) == 1, named
+
+
+def test_the_version_at_the_end_of_a_sentence_counts(tmp_path, rules):
+    page = PAGE.replace("MCP API 1.2.0 ran as a second copy.", "It ran MCP API 1.2.0.")
+    assert _run(rules, _repo(tmp_path, rules, page=page)) == []
+
+
+def test_a_version_file_without_its_line_fails(tmp_path, rules):
+    findings = _run(rules, _repo(tmp_path, rules, version_line="VERSION = '1.2.0'"))
+    assert len(findings) == 1
+    assert findings[0][1] == rules["live_coverage"]["webserver_version_file"]
+    assert "no webserver version found" in findings[0][4]
+
+
+def test_a_missing_version_file_fails(tmp_path, rules):
+    findings = _run(rules, _repo(tmp_path, rules, version_line=None))
+    assert len(findings) == 1 and "no webserver version found" in findings[0][4]
 
 
 def test_this_repo_names_every_live_check():

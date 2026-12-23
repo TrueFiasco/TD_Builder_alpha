@@ -15,7 +15,8 @@ packaging/docs-truth pass (c9f8c0d) fixed by hand:
     scripts/docs_lint_rules.json without touching this script;
   * live coverage named -- every live acceptance probe and every live eval
     scenario is named on docs/WHAT_IS_TESTED.md, whose rule says a pull
-    request that adds live coverage updates it (tickets 49 and 63).
+    request that adds live coverage updates it (tickets 49 and 63), and so
+    is the webserver component's version on the branch (ticket 129).
 
 Stdlib-only (runs before any pip install), cross-platform, line-scoped
 patterns only. Exit 0 = clean (warns allowed), exit 1 = at least one
@@ -378,6 +379,24 @@ def check_live_coverage(rules: dict, findings: list[Finding], repo: Path = REPO)
         if num not in named_scenarios:
             findings.append((sev, f"{lc['scenario_dir']}/{stem}.json", 0, rid,
                              f"live eval scenario s{num:02d} is not named on {page_rel}: {rule}"))
+
+    # Ticket 129: the page had stopped at a webserver version older than main's.
+    vrel = lc.get("webserver_version_file")
+    if vrel:
+        vpath = repo / vrel
+        found = (re.search(lc["webserver_version_regex"], _read(vpath), re.M)
+                 if vpath.is_file() else None)
+        if not found:
+            # Guards against a silent pass: no version read, nothing checked.
+            findings.append((sev, vrel, 0, rid,
+                             "no webserver version found: the file or its version line changed"))
+        else:
+            version = found.group(1)
+            if not re.search(rf"\bMCP API {re.escape(version)}(?![.\d]*\d)", text):
+                findings.append((sev, page_rel, 0, rid,
+                                 f"the webserver component on this branch is MCP API {version} "
+                                 f"({vrel}), and {page_rel} does not name it: say where it ran "
+                                 "live, or that it did not"))
 
 
 # ---------------------------------------------------------------------------

@@ -17,8 +17,8 @@ MCP/
 ## Registering the servers
 
 Both servers are plain stdio servers launched with a Python interpreter. Register **`td-builder`**
-always, and **`td-builder-live`** only when you'll have TouchDesigner open (it carries 19 extra
-tool schemas).
+always, and **`td-builder-live`** only when you'll have TouchDesigner open (its 24 live tools
+take room in every session).
 
 Use `claude_desktop_config.json` (template below — replace `<RELEASE_ROOT>` with this folder's path):
 

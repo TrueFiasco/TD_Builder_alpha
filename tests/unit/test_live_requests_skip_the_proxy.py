@@ -34,6 +34,9 @@ class _StandIn:
         seen = self.seen = []
 
         class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.do_POST()
+
             def do_POST(self):
                 body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 seen.append((self.headers.get("Authorization"), body.decode("utf-8")))
@@ -137,19 +140,48 @@ def test_token_and_script_reach_touchdesigner_and_not_the_proxy(sender, touchdes
     assert "print('hello')" in body
 
 
+def test_the_acceptance_test_asks_touchdesigner_and_not_the_proxy(touchdesigner, proxy, monkeypatch):
+    """The live acceptance test sends the real token with a client of its own."""
+    acceptance = _load("t201_acceptance", "tests/acceptance/test_live_auth.py", monkeypatch,
+                       touchdesigner.url)
+    acceptance.test_correct_token_accepted(True, acceptance._expected_token())
+
+    assert proxy.seen == [], "the proxy received the request"
+    assert touchdesigner.seen == [(f"Bearer {TOKEN}", "")]
+
+
+def _senders(files: dict) -> dict:
+    """{name: rules the proxy out} for each file that writes the token header and holds
+    a library that can send it. A test that only hands such a header to a function
+    (``test_live_auth_unit.py``) sends nothing."""
+    header = re.compile(r"""Authorization["']\]?\s*[,:=]\s*f?["']Bearer """)
+    library = re.compile(r"\b(?:httpx|urllib\.request|urllib3|aiohttp|http\.client|websockets?|socket"
+                         r"|requests\.(?:get|post|patch|delete|request|Session))\b")
+    direct = re.compile(r"ProxyHandler\(\{\}\)|trust_env=False")
+    return {name: bool(direct.search(text)) and "urllib.request.urlopen(" not in text
+            for name, text in files.items() if header.search(text) and library.search(text)}
+
+
+def test_what_counts_as_a_sender():
+    header = 'headers={"Authorization": f"Bearer {token}"}\n'
+    assert _senders({
+        "asks.py": "import httpx\nhttpx.Client()\n" + header,
+        "asks_directly.py": "import httpx\nhttpx.Client(trust_env=False)\n" + header,
+        "asks_with_urllib.py": "import urllib.request\n" + header,
+        "hands_it_on.py": "token_from_request(" + header + ")",
+        "sends_no_token.py": "import httpx\nhttpx.Client()\n",
+    }) == {"asks.py": False, "asks_directly.py": True, "asks_with_urllib.py": False}
+
+
 def test_every_file_that_sends_the_token_rules_the_proxy_out():
-    """A new script that sends the token has to say so too."""
+    """A new script or test that sends the token has to say so too. This file is the one
+    exception: it holds the stand-ins and, just above, made-up senders."""
     tracked = subprocess.run(["git", "ls-files", "*.py"], cwd=ROOT, capture_output=True, text=True)
     if tracked.returncode:
         pytest.skip("not a git checkout")
-    sends = re.compile(r"""Authorization["']\]?\s*[,:=]\s*f?["']Bearer """)
-    direct = re.compile(r"ProxyHandler\(\{\}\)|trust_env=False")
-    senders = {}
-    for name in tracked.stdout.splitlines():
-        if name.startswith("tests/") or "/tests/" in name:
-            continue
-        text = (ROOT / name).read_text(encoding="utf-8", errors="replace")
-        if sends.search(text):
-            senders[name] = bool(direct.search(text)) and "urllib.request.urlopen(" not in text
-    assert "MCP/live_client/td_live_client.py" in senders and len(senders) >= 4, senders
+    here = Path(__file__).resolve().relative_to(ROOT).as_posix()
+    senders = _senders({name: (ROOT / name).read_text(encoding="utf-8", errors="replace")
+                        for name in tracked.stdout.splitlines() if name != here})
+    assert {"MCP/live_client/td_live_client.py", "tests/acceptance/test_live_auth.py"} <= set(senders)
+    assert len(senders) >= 5, senders
     assert [name for name, ok in senders.items() if not ok] == []

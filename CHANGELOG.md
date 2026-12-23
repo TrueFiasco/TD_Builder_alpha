@@ -526,6 +526,27 @@
   - Recorded live answers: 14 changed (`check.before_timeout`, `every.*.no_answer_in_time`
     and `every.*.connection_lost` of the five tools, `status_line.create_td_node.read_error`,
     and the byte count in two `request_too_large`), four added.
+- **Four more live reads keep the answer limit, and small faults of the live client** (tickets
+  199 and 201, the client's parts; no component change).
+  - `get_td_node_errors`, `get_python_exceptions`, `capture_network_layout` and
+    `get_td_module_help` answered with everything TouchDesigner sent. Now the middle is cut at
+    `TD_ANSWER_MAX_BYTES` (24 KB) as in the other live answers, and the note says which
+    argument of that tool gives less. For node errors it also gives the number of errors,
+    warnings and unchecked GLSL COMPs, which could fall into the cut. The help tool's text no
+    longer says "no cap". An answer that fits is unchanged.
+  - The error check around an edit says so when the project has more operators at the top
+    level than TouchDesigner lists (200): how many were not checked, and how to read them. It
+    said nothing. A problem in one that was not listed before the edit is marked as perhaps
+    older.
+  - The class name of `get_td_class_details` is quoted in the address: a `?` or a `/` in it
+    asked for something else.
+  - `MCP/README.md` said 19 live tools; there are 24. The docs lint did not see it, since the
+    number stood at the end of a line and "tool" on the next; it now reads across the break.
+  - The live acceptance test connects directly, like the client (ticket 182), and the test
+    that looks for further places that send the token reads `tests/` too.
+  - Recorded live answers: `class.name_needs_quoting` changed (the address), `help.long_whole`
+    became `help.long_cut`, five added (`node_errors.long_cut`, `node_errors.long_cut_one_node`,
+    `exceptions.long_cut`, `layout.long_cut`, `layout.long_cut_deep`).
 - **The guard on KB notes checks menu words written bare** (ticket 131; a test and the build's
   README, no note changes). A menu word without quotes passed however it was misspelt. Now a
   bare word one letter from a menu word of five letters or more is reported, and so is any
@@ -2379,8 +2400,8 @@
   0.2.2 on 925 designs, plain and verbose (the 919 of ticket 144 and six long ones): the
   1,837 answers under the budget are unchanged, and the 13 over it now take 24,339 to
   24,526 bytes, each list the start of the former one. The tool's description is
-  unchanged: the answer says so when it happens. A design that cannot be read keeps its
-  own stop at 50 sentences.
+  unchanged: the answer says so when it happens. A design that cannot be read kept a
+  stop of its own here, at 50 sentences; ticket 169 took it out (its own entry says how).
   The command line (`Tools/offline Builder tools/td_validate.py --json`) shaped a finding
   itself and gave no `location`. The tool and the command line now use one function,
   `validate_finding` in `MCP/engine/api/validate.py`. The command line lists every finding:

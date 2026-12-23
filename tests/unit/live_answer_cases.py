@@ -405,6 +405,11 @@ case("layout.overlapping", "capture_network_layout", {"comp_path": "/project1"},
      D(plus(LAYOUT, nodes=_OVERLAP_NODES[:2], node_count=2, connections=[])))
 case("layout.overlapping_docked", "capture_network_layout", {"comp_path": "/project1"},
      D(plus(LAYOUT, nodes=_OVERLAP_NODES, node_count=4, connections=[])))
+_MANY_NODES = [plus(LAYOUT["nodes"][0], name=f"noise{i}", path=f"/project1/noise{i}", x=i * 200)
+               for i in range(60)]
+for _name, _asked in (("layout.long_cut", {}), ("layout.long_cut_deep", {"depth": 3})):
+    case(_name, "capture_network_layout", {"comp_path": "/project1", **_asked},
+         D(plus(LAYOUT, nodes=_MANY_NODES, node_count=60)), answer_max_bytes=SMALL)
 case("layout.older_no_output_indexes", "capture_network_layout", {"comp_path": "/project1"},
      D(plus(LAYOUT, connections=[{"from_path": "/project1/noise1",
                                   "to_path": "/project1/level1", "to_input": 0}])),
@@ -432,6 +437,9 @@ case("exceptions.none_with_interface_count", "get_python_exceptions", {"limit": 
      D({"exceptions": [], "total_count": 0, "interface_left_out": 4}))
 case("exceptions.none", "get_python_exceptions", {"include_interface": True, "limit": None},
      D({"exceptions": [], "total_count": 0, "interface_left_out": 0}))
+case("exceptions.long_cut", "get_python_exceptions", {},
+     D(plus(EXCEPTIONS, exceptions=EXCEPTIONS["exceptions"] * 10, total_count=33)),
+     answer_max_bytes=SMALL)
 case("exceptions.older", "get_python_exceptions", {}, D(without(EXCEPTIONS, "interface_left_out")))
 
 
@@ -1510,9 +1518,15 @@ case("node_errors.recurse_true", "get_td_node_errors",
      {"node_path": "/project1", "recurse": True}, D(NODE_ERRORS))
 case("node_errors.recurse_none", "get_td_node_errors",
      {"node_path": "/project1", "recurse": None}, D(NODE_ERRORS))
-case("node_errors.long_whole", "get_td_node_errors", {"node_path": "/project1"},
-     D(plus(NODE_ERRORS, errors=[{"nodePath": f"/project1/op{i}", "message": "m" * 100}
-                                 for i in range(60)])))
+_MANY_ERRORS = plus(NODE_ERRORS, errors=[{"nodePath": f"/project1/op{i}", "message": "m" * 100}
+                                         for i in range(60)])
+case("node_errors.long_whole", "get_td_node_errors", {"node_path": "/project1"}, D(_MANY_ERRORS))
+_MANY_ERRORS = plus(_MANY_ERRORS, errorCount=60, glslNotChecked=[
+    {"path": "/project1/glsl2", "why": "cooking is switched off"}])
+case("node_errors.long_cut", "get_td_node_errors", {"node_path": "/project1"}, D(_MANY_ERRORS),
+     answer_max_bytes=SMALL)
+case("node_errors.long_cut_one_node", "get_td_node_errors",
+     {"node_path": "/project1/glsl1", "recurse": False}, D(_MANY_ERRORS), answer_max_bytes=SMALL)
 
 CLASSES = {"classes": [{"name": "OP", "description": "Base class"},
                        {"name": "noiseTOP", "description": "Noise"}], "count": 2}
@@ -1565,7 +1579,7 @@ case("help.full_any_case", "get_td_module_help", {"target": "td.OP", "mode": " F
      D({"helpText": "Help on class OP ...\n" + "line\n" * 30}))
 case("help.no_text", "get_td_module_help", {"target": "td.nothing", "mode": None},
      D({"moduleName": "td.nothing"}))
-case("help.long_whole", "get_td_module_help", {"target": "td", "mode": "full"},
+case("help.long_cut", "get_td_module_help", {"target": "td", "mode": "full"},
      D({"helpText": LONG * 6}), answer_max_bytes=SMALL)
 case("help.mode_not_text", "get_td_module_help", {"target": "td.OP", "mode": 5})
 

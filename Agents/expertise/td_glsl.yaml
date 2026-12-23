@@ -41,7 +41,7 @@ builtin_uniforms:
       type: "struct[]"
       description: "INPUT texture metadata (resolution, aspect ratio)"
       usage: "uTD2DInfos[0].res.zw  // width, height of input 0"
-      res_layout: "res = vec4(1/w, 1/h, w, h) -- RESOLUTION is .zw (.z=width, .w=height); .xy is the inverse/texel size (1/w, 1/h). Verified live."
+      res_layout: "res = vec4(1/w, 1/h, w, h) -- RESOLUTION is .zw (.z=width, .w=height); .xy is the inverse/texel size (1/w, 1/h). Read back from a pixel on 2025.33550 (ticket 132)."
       context: "GLSL TOP"
       critical_warning: "This is for INPUT textures, NOT output resolution!"
 
@@ -185,7 +185,7 @@ anti_patterns:
       vec2 outRes = uTDOutputInfo.res.zw;  // CORRECT: .zw = output width,height
       vec2 inRes  = uTD2DInfos[0].res.zw;  // CORRECT: .zw = input 0 width,height
     explanation: |
-      - res = vec4(1/w, 1/h, w, h): RESOLUTION is .zw; the inverse/texel size is .xy (verified live)
+      - res = vec4(1/w, 1/h, w, h): RESOLUTION is .zw; the inverse/texel size is .xy (read back from a pixel on 2025.33550)
       - uTD2DInfos[i] is for INPUT textures; uTDOutputInfo is for the OUTPUT texture
       - Most shaders want the OUTPUT resolution (uTDOutputInfo.res.zw) for normalization
 
@@ -199,7 +199,9 @@ anti_patterns:
       out vec4 fragColor;
       void main() {
         vec2 uv = vUV.st;  // TD provides vUV directly
-    explanation: "TouchDesigner uses different conventions than Shadertoy"
+        fragColor = TDOutputSwizzle(vec4(uv, 0.0, 1.0));
+      }
+    explanation: "TouchDesigner uses different conventions than Shadertoy (good_code compiled on 2025.33550, ticket 132)"
 
   GLSL-004:
     name: "Using uTD2DInfos without inputs"
@@ -215,11 +217,17 @@ anti_patterns:
     name: "Using GLSL reserved word as variable name"
     severity: "medium"
     bad_code: |
-      float active = step(0.5, noise);  // ERROR: 'active' is reserved
-      float input = texture(...).r;     // ERROR: 'input' is reserved
+      float active = step(0.5, noise);  // ERROR: 'active' : Reserved word.
+      float input = texture(...).r;     // ERROR: 'input' : Reserved word.
     good_code: |
-      float isActive = step(0.5, noise);  // Use prefix
-      float inputVal = texture(...).r;    // Use suffix
+      // a GLSL TOP with one input wired; compiled on 2025.33550 (ticket 132)
+      out vec4 fragColor;
+      void main() {
+        float noise = texture(sTD2DInputs[0], vUV.st).r;
+        float isActive = step(0.5, noise);  // Use prefix
+        float inputVal = texture(sTD2DInputs[0], vUV.st).g;  // Use suffix
+        fragColor = TDOutputSwizzle(vec4(isActive, inputVal, 0.0, 1.0));
+      }
     explanation: "GLSL has many reserved words. Use prefixes like 'is', 'has', 'my' or suffixes like 'Val', 'Data'"
 
   # BUG-004 FIX: New anti-pattern for redeclaring auto-provided uniforms
@@ -269,7 +277,7 @@ problems:
       status: "validated"
     - id: "GLSL-TOP-RESOLUTION-WRONG"
       description: "Two traps: (a) .res.xy is the INVERSE (1/w,1/h), not the resolution; (b) uTD2DInfos is INPUT info, not OUTPUT. Either gives wrong values."
-      fix: "Use uTDOutputInfo.res.zw for the OUTPUT resolution. res = vec4(1/w,1/h,w,h) so resolution is .zw (verified live)."
+      fix: "Use uTDOutputInfo.res.zw for the OUTPUT resolution. res = vec4(1/w,1/h,w,h) so resolution is .zw (read back from a pixel on 2025.33550)."
       prevention: |
         - uTDOutputInfo.res.zw = OUTPUT resolution (what you usually want for viz shaders)
         - uTD2DInfos[N].res.zw = INPUT N resolution (for reading input dimensions)

@@ -139,6 +139,7 @@ design_patterns:
       - name: "chop_source"
         type: "noiseCHOP"
         notes: "A new Noise CHOP has one channel, chan1; channelname below makes tx, ty, tz"
+        # chan1: seen on TouchDesigner 2025.33550 (ticket 57); the KB (2025.33070) gives the same default
       - name: "geo1"
         type: "geometryCOMP"
         children:
@@ -207,8 +208,8 @@ design_patterns:
         value: "1080"
       - operator: "cameraCOMP"
         param: "tz"
-        value: "-5"
-        notes: "Move camera back"
+        value: "5"
+        notes: "Where a new Camera COMP stands, looking toward the origin; at tz -5 it looks away and the render is empty (seen on 2025.33550, ticket 132)"
     common_errors:
       - error: "Black render"
         cause: "No light or light not referenced"

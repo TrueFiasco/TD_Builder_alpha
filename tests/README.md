@@ -19,7 +19,7 @@ py -3.11 -m pytest tests\acceptance tests\measure -q     # 54 checks
   TouchDesigner altogether, set `TD_API_URL=http://127.0.0.1:9`.
 - A pull request that adds or removes a live check updates
   [`docs/WHAT_IS_TESTED.md`](../docs/WHAT_IS_TESTED.md) in the same pull request. The docs lint
-  fails when a live probe is not named there.
+  fails when a live probe, or the webserver component's version on the branch, is not named there.
 - The first KB-dependent test loads the knowledge base (about half a minute).
 
 ## Layout

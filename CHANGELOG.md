@@ -3,6 +3,22 @@
 ## Unreleased
 
 ### Changed
+- **How-to skill: the Python lines that waited for the split** (ticket 120, the skill half
+  of ticket 46 and part of ticket 05; guidance text only). `Agents/td-builder-howto/python.md`
+  gains two sections and a title that names them. *Extensions*: an extension that failed to
+  build shows only in the component's `scriptErrors()`, while `errors()` and `warnings()`
+  stay empty. The two causes are named, `ext0object` in expression mode and an exception in
+  `__init__`, with the check to make after setting one up (`comp.extensions` holds a `None`
+  for a block that did not build). *Time and name patterns in a script*:
+  `absTime.stepSeconds` is the real time since the last frame, `absTime.step` counts frames
+  and a component's time object has no `step`; `tdu.match` is not the matcher of a CHOP's
+  pattern parameter, and a pattern written for the wrong one gives a wrong set of channels
+  with no error. Every line comes from a check in TouchDesigner 2025.33550 (rows F5 and F22
+  of ticket 46's evidence, rows 11 and 23 of ticket 04's) and says that it was seen on that
+  build only. The KB already holds the two extension facts: the note on `ext0object` and
+  the recipe "A component driven by an extension". The file grows from 1,595 to 3,325
+  characters. `SKILL.md`, the always-on rules, the experts and `td_python.yaml` are
+  unchanged, and no Timer line is added (the owner's answer of 23 December).
 - **The GLSL expert receives its whole expertise** (ticket 118, the old ticket 55;
   expertise data, the expert's config and tests; no skill text, no KB build input). The
   expert loader cuts each expertise file at 16,000 characters, and

@@ -1,4 +1,4 @@
-# Python callbacks and Execute DATs
+# Python: callbacks, Execute DATs, extensions, time in a script
 
 Part of `td-builder-howto`. [SKILL.md](SKILL.md) says when to read this file.
 
@@ -26,3 +26,33 @@ and While Off switched off. Switch on the one your callback needs.
 Pulse/callback effects are not visible until the **next frame** — verify with a separate
 call/read, not inline in the same script that fired the pulse. Exception: a
 `reinitextensions` pulse acts at once (seen on 2025.33550 only).
+
+### Extensions
+
+An extension that failed to build says nothing where you would look: `errors()` and
+`warnings()` on the component stay empty and its promoted members are missing
+(`AttributeError`). The traceback is only in the **component's** `scriptErrors()`. Two
+causes, both seen on a Base COMP (2025.33550 only):
+
+- **`ext0object` in expression mode.** Keep the parameter in constant mode, holding the
+  object expression as its text, for example `op('./MyExt').module.MyExt(me)`. In
+  expression mode the build fails with a `SyntaxError`. Setting the mode back to constant
+  repairs it without a pulse.
+- **An exception in `__init__`.** The class DAT's own `scriptErrors()` is empty too.
+  Correcting the DAT's text repairs it without a pulse.
+
+After setting up or editing an extension, read `comp.extensions` and the component's
+`scriptErrors()` in a later call: a `None` in the list is a block that is empty or did
+not build.
+
+### Time and name patterns in a script
+
+- **The time step.** For the seconds since the last frame use `absTime.stepSeconds`. It is
+  the real gap, so a dropped frame doubles it; `1/me.time.rate` is only the nominal one.
+  `absTime.step` counts frames, and a component's time object (`me.time`) has no `step`
+  (seen on 2025.33550 only).
+- **`tdu.match` does not predict a CHOP's pattern parameter.** They are two matchers. In
+  `tdu.match`, `[0-2]` is a set of characters (`chan[0-2]` gave `chan0` and `chan2`) and
+  `^` excludes; in a CHOP parameter `[0-2]` is the numbers 0 1 2, `~` excludes and `^`
+  does not. A pattern written for the wrong one gives a wrong set of channels and no
+  error, so try a channel pattern on the CHOP itself (seen on 2025.33550 only).

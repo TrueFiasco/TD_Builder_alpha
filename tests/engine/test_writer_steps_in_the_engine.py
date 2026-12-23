@@ -514,13 +514,17 @@ def test_the_links_of_a_glsl_top_with_uniforms_are_taken_out():
     # a link the design sets to the name of a DAT is the design's own and is written
     named = dict(glsl, parameters={"computedat": "my_compute", "seed": 1})
     assert _given(named) == {"computedat": "my_compute", "seed": 1}
-    # an empty link stays the design's own when a node written before the operator has the
-    # helper's name: the build docks no helper over it
+    # the design's own DAT of the helper's name is linked, before the operator or after it
+    # (ticket 160)
     dat = {"name": "g1_compute", "type": "text", "family": "DAT"}
-    parts, nodes = _settled(dat, glsl)
+    for ops in ((dat, glsl), (glsl, dat)):
+        parts, nodes = _settled(*ops)
+        assert "computedat" not in design_parts.writer_params(nodes["g1"], parts)
+    # an empty link stays the design's own when a node written before the operator has the
+    # helper's name and is no DAT: the build docks no helper over it
+    chop = {"name": "g1_compute", "type": "constant", "family": "CHOP"}
+    parts, nodes = _settled(chop, glsl)
     assert "computedat" in design_parts.writer_params(nodes["g1"], parts)
-    parts, nodes = _settled(glsl, dat)
-    assert "computedat" not in design_parts.writer_params(nodes["g1"], parts)
     # without uniforms the GLSL TOP is written like any operator
     plain = {k: v for k, v in glsl.items() if k != "uniforms"}
     assert _given(plain) == glsl["parameters"]

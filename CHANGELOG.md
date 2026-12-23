@@ -2331,8 +2331,11 @@
   before it, and without `callbacks` set, the build reported success and wrote no link, so
   the operator never ran that code. Both orders now write the same parameter file, for
   every helper with a link parameter (callbacks, shader, rules and table DATs), in a
-  `.toe` and a `.tox`, inside a component as well. A link the design sets is kept, and an
-  operator of that name that is no DAT is not linked when it comes first.
+  `.toe` and a `.tox`, inside a component as well. A link the design sets is kept (an
+  empty value counts as not set), and an operator of that name that is no DAT is not
+  linked when it comes first. The engine's own reading of what the build writes
+  (`design_parts.writer_params`) follows the same rule, and the row about this fault is
+  gone from `docs/KNOWN_ISSUES.md`.
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

@@ -624,8 +624,9 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
     ``linked``  the link parameters the build pointed at a helper DAT. Left out, they are
                 worked out as the build does it: each link parameter of the operator's
                 helpers that the design leaves empty, unless a node of the design that is
-                written before the operator already has the helper's name (the build
-                docks no helper over it and leaves the link as the design gave it).
+                written before the operator has the helper's name and is no DAT (the
+                build docks no helper over it and leaves the link as the design gave it;
+                a DAT there is the design's own helper and is linked, ticket 160).
 
     Quiet: this refuses nothing and warns of nothing. Where the build stops on a step (a
     custom value it refuses, a list field given twice) the parameters come back as that
@@ -682,7 +683,8 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
                 docked = dict(_layout.docked_children(raw, name, token, specs, node.listed,
                                                       parts.beside(raw)))
                 level = parts.design.scopes().get(node.scope) or []
-                before = {n.name for n in level[:level.index(node)]} if node in level else set()
+                before = {n.name for n in level[:level.index(node)]
+                          if not written_token(n).startswith("DAT:")} if node in level else set()
                 linked = [spec["host_param"] for slot, spec in enumerate(specs.get(token) or [])
                           if spec.get("host_param") and not given.get(spec["host_param"])
                           and docked.get(slot) not in before]

@@ -1,11 +1,11 @@
 """Which parameters of an operator name a file or a folder (ticket 128).
 
 ``file_parameters.json`` beside this file holds, per build token (``TOP:moviefilein``),
-the codes of the parameters TouchDesigner 2025.33550 gives the style File or Folder, each
-with its style. kb_build/gen_file_parameters.py writes it from a measurement of that
-build; the KB keeps no style, so the list ships with the engine and the build needs no
-knowledge base to say which files a built file names. Style FileSave (a file the
-operator writes) is not in it.
+the codes of the parameters TouchDesigner 2025.33550 gives the style File, Folder or
+FileSave, each with its style. kb_build/gen_file_parameters.py writes it from a
+measurement of that build. The list ships with the engine, so the build needs no knowledge
+base to say which files a built file names; the KB build reads the same file. Style
+FileSave (a file the operator writes) is passed over here: nothing has to carry it.
 
   ``style(token, code)``   "File", "Folder" or None.
   ``named(style, value, default=None)``

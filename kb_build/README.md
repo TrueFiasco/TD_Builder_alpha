@@ -34,6 +34,7 @@ py -3.11 eval/run_eval.py --backend enhanced --repeats 5 \
 | `corrections.py` | — | applies `corrections_data/kb_<build>.json` to the registry in `Identity.__init__` |
 | `gen_corrections.py` | — | regenerates that file from the approved edit list and the measurement (`--check`); for a later build also from what it changed (`--previous-measured`) |
 | `gen_starting_values.py` | — | makes `corrections_data/starting-values-<build>.json` from the measurement of new operators (`--check`) |
+| `gen_file_parameters.py` | — | makes the engine's list of parameters that take a file or a folder, `MCP/engine/core/file_parameters.json`, from the measurement (`--check`) |
 | `machine_menus.py` | — | drops the values of menus TouchDesigner fills from the machine (addresses, fonts, devices, screens) and marks them `machine_menu`; used by both of the above |
 | `td_stubs.py` / `opsnippets.py` | — | read Python facts and OPSnippets examples from the installed TouchDesigner |
 | `wiki_html.py` | — | one parse for every wiki page the build reads: paragraphs, list items, table rows and code blocks as plain text; the table of contents, edit links, glossary tooltips, the box that links a category's pages, the build picker and the wiki's own error messages are not text |
@@ -134,6 +135,17 @@ is no value for another machine or another operator; it prints no value. A param
 device and window operators was not measured: there, no `starts_at` says nothing. The build stops
 when the file is missing, is for another TouchDesigner build, or names a parameter the registry
 lacks or one TouchDesigner fills from the machine.
+
+**Parameters that take a file or a folder** (ticket 139). Such a parameter has the type `string`,
+like any text, and beside it `file_style`, TouchDesigner's own style word: `File`, `Folder` or
+`FileSave` (a file the operator writes). `get_parameter_detail` and the short `get_operator_info`
+say it in words. The styles come from the one list the builder reads as well,
+`MCP/engine/core/file_parameters.json`, made by `gen_file_parameters.py` from the measurement. The
+build stops when the list is missing, is for another TouchDesigner build, or names a parameter the
+registry lacks; a test compares the KB in use with the list. An operator that was not measured (a
+deprecated one, such as Font SOP) has no mark, which says nothing about it. Four operators write
+their `file` although TouchDesigner gives it the style `File`: MIDI Out CHOP, glTF Out COMP, File
+Out POP and Alembic Out POP. They are listed as measured, so their answers say "takes a file".
 
 **Checked facts.** A fact about one operator goes in `common.OP_SUMMARY_NOTES` (read with
 `get_operator_info`) or, for one parameter, `common.PARAM_RULES` (`get_parameter_detail`);

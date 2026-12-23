@@ -330,12 +330,15 @@ def _first(d: dict, keys):
 
 
 def _ordered_nodes(ops, nested):
-    """(name, node, is_container) of a scope in builder order: operators, then containers."""
+    """(name, node, is_container) of a scope in builder order: operators, then containers.
+    A node that gives no name has the one its writer gives it: ``container`` for a
+    component with children, ``op<index>`` for any other operator."""
     _design = _sibling("design")
     out = []
     for idx, op in enumerate(ops):
         if isinstance(op, dict):
-            out.append((str(op.get("name", f"op{idx}")), op, _design.is_comp_with_children(op)))
+            comp = _design.is_comp_with_children(op)
+            out.append((str(op.get("name", "container" if comp else f"op{idx}")), op, comp))
     for c in nested:
         if isinstance(c, dict):
             out.append((str(c.get("name", "container")), c, not c.get("palette")))

@@ -1,0 +1,94 @@
+"""The design corpus scripts (``scripts/design_corpus``) still do their job.
+
+They are run by hand before and after a change to how a design is read or built, so
+nothing else would notice them rot. Collecting is checked without a build; one snapshot is
+taken in a process of its own (it changes the working directory) and compared.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPTS = REPO / "scripts" / "design_corpus"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+import collect  # noqa: E402
+import compare  # noqa: E402
+import corpus_recorder  # noqa: E402
+import handwritten  # noqa: E402
+
+
+def test_the_handwritten_designs_are_json_and_distinct():
+    designs = handwritten.designs()
+    ids = {corpus_recorder.row(d, label)["id"] for label, d in designs.items()}
+    assert len(designs) >= 100 and len(ids) == len(designs)
+
+
+def test_a_design_is_added_once(tmp_path):
+    corpus = tmp_path / "corpus.jsonl"
+    design = {"operators": [{"name": "a", "type": "TOP:null"}]}
+    assert collect.add(corpus, [("one", None, design), ("two", "p", dict(design))]) == 1
+    assert collect.add(corpus, [("three", None, design)]) == 0
+    row = json.loads(corpus.read_text(encoding="utf-8"))
+    assert row["source"] == "one" and row["design"] == design
+    assert corpus_recorder.read_ids(corpus) == {row["id"]}
+
+
+def test_a_design_that_is_not_json_is_left_out(tmp_path):
+    assert collect.add(tmp_path / "c.jsonl", [("x", None, {"operators": [{1, 2}]})]) == 0
+
+
+def test_the_traces_give_designs():
+    rows = list(collect.rows_from_traces(REPO))
+    assert rows and all(isinstance(design, dict) for _source, _name, design in rows)
+    assert {source.rsplit(":", 1)[1] for source, _n, _d in rows} <= {"validate", "build"}
+
+
+def test_compare_names_what_changed():
+    built = {"files": {"p/a.n": "1"}, "wires_written": 0}
+    before = {"k": {"validate": {"valid": True}, "toe": built, "tox": built}}
+    after = {"k": {"validate": {"valid": False, "design_error": ["no"]}, "tox": built,
+                   "toe": {"files": {"p/a.n": "1", "p/a/x.n": "2"}, "wires_written": 0}}}
+    assert compare.compare(before, before) == {}
+    differing = compare.compare(before, after)
+    assert set(differing["k"]) == {"validate", "toe"}
+    assert any("/files/p/a/x.n: added" in line for line in differing["k"]["toe"])
+    assert compare.verdict_changes(before, after) == {("validate", "valid", "refused"): ["k"]}
+    refused = {"k": dict(after["k"], toe={"exception": "ValueError: no", "files": {}})}
+    assert ("toe", "built", "refused") in compare.verdict_changes(before, refused)
+
+
+@pytest.mark.requires_kb
+def test_a_snapshot_is_the_same_twice_and_shows_a_build(tmp_path):
+    corpus = tmp_path / "corpus.jsonl"
+    kid = {"name": "x", "type": "TOP:null"}
+    collect.add(corpus, [
+        ("plain", None, {"operators": [{"name": "a", "type": "TOP:null"}, kid],
+                         "connections": [{"from": "a", "to": "x"}]}),
+        ("component", None, {"operators": [{"name": "c", "type": "baseCOMP",
+                                            "operators": [kid]}]}),
+        ("refused", None, {"operators": [{"name": "a"}]})])
+    snaps = []
+    for name in ("one", "two"):
+        out = tmp_path / f"{name}.json"
+        done = subprocess.run(
+            [sys.executable, str(SCRIPTS / "snapshot.py"), str(corpus), str(out),
+             "--work", str(tmp_path / f"work_{name}")],
+            capture_output=True, text=True, timeout=600)
+        assert done.returncode == 0, done.stderr[-2000:]
+        snaps.append(json.loads(out.read_text(encoding="utf-8")))
+    assert compare.compare(snaps[0], snaps[1]) == {}
+    by_source = {json.loads(line)["source"]: json.loads(line)["id"]
+                 for line in corpus.read_text(encoding="utf-8").splitlines()}
+    plain, comp = snaps[0][by_source["plain"]], snaps[0][by_source["component"]]
+    assert plain["validate"]["valid"] is True and plain["toe"]["wires_written"] == 1
+    assert any(path.endswith("project1/c/x.n") for path in comp["toe"]["files"])
+    assert any(path.endswith("/x.n") and "/c/" in path for path in comp["tox"]["files"])
+    assert not any("work_one" in json.dumps(entry) for entry in snaps[0].values())
+    assert compare.validate_verdict(snaps[0][by_source["refused"]]["validate"]) == "refused"

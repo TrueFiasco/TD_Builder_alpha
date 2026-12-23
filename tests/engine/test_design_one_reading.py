@@ -419,6 +419,18 @@ DESIGNS = {
          "network": {"operators": [_top("a")]}},
         {"name": "c3", "type": "COMP:geo", "children": [
             {"name": "s", "type": "sphere", "family": "SOP"}]}]},
+    # ticket 74: the type spellings whose children the build dropped and td_validate
+    # did not look at (the lower-case form is refused at the top level for giving no
+    # family, so it is nested here)
+    "a component operator, the family as a suffix": {"operators": [
+        {"name": "c1", "type": "baseCOMP", "operators": [_top("a")]},
+        {"name": "c2", "type": "containerCOMP", "network": {"operators": [_top("a")]}},
+        {"name": "c3", "type": "geometryCOMP", "children": [
+            {"name": "s", "type": "sphere", "family": "SOP"}]},
+        {"name": "c4", "type": "geoCOMP", "operators": [
+            {"name": "deep", "type": "baseCOMP", "children": [_top("d")]},
+            {"name": "low", "type": "basecomp", "operators": [_top("e")]},
+            {"name": "mixed", "type": "containerComp", "network": {"operators": [_top("f")]}}]}]},
     "three levels": {"operators": [_top("a"), {"name": "c", "type": "base", "family": "COMP",
                                                "operators": [_top("b"), _top("b2"), {
                                                    "name": "deep", "type": "container",

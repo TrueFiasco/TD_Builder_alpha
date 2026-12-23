@@ -276,6 +276,12 @@ def component_input(comp: str, tox: str, in_names: List[str], index_authority: b
     return name, None
 
 
+def no_in_ops(comp: str, lbl: str) -> str:
+    """A wire that names no input, into a component the design defines with no In ops."""
+    return (f"Cannot wire {lbl} into component '{comp}': '{comp}' contains no In operators, "
+            f"so it has no inputs. Add an In op inside '{comp}' and wire to it.")
+
+
 def input_problem(target: str, optype: str, max_inputs: int, slot: int, w: dict,
                   more: int = 0, reference: Optional[str] = None) -> str:
     """A wire to an input an ordinary operator does not have."""
@@ -351,8 +357,9 @@ def design_wire_problems(design: dict,
                          notes: Optional[List[str]] = None,
                          listed: Optional[Dict[int, dict]] = None) -> List[str]:
     """Every wire problem in a builder design, at any depth: wires that cannot be read,
-    two wires on one input, an input number a component does not have, an input an
-    ordinary operator does not have.
+    two wires on one input, an input number a component does not have, a wire into a
+    component the design defines with no In ops, an input an ordinary operator does not
+    have.
     ``component_inputs(node)`` -> (In op names in connector order, index authority, tox)
     for a palette / external_tox node, or None when its In ops are not known here.
     ``input_limits(node, scope name)`` -> (OPType, minimum, maximum inputs, reference) of
@@ -398,6 +405,8 @@ def design_wire_problems(design: dict,
         nested_ids = {id(c) for c in nested}
         inside = {n for n, o in nodes.items()
                   if not o.get("palette") and (is_comp_with_children(o) or id(o) in nested_ids)}
+        defined = set(inside)   # ... whose children the design lists on the node itself
+        no_inputs: set = set()  # components already told they have no In ops
         if top:
             for o in ops:  # the "parent" form: named parents are containers too
                 if o.get("parent"):
@@ -454,6 +463,14 @@ def design_wire_problems(design: dict,
                         if problem:
                             problems.append(problem)
                             continue
+                elif (len(d) == 1 and d[0] in defined and s[0] != d[0]
+                        and not _design.connectors(node, listed)[0]):
+                    # The build finds this when it writes the component; said here, in
+                    # its words, td_validate says it too, at any depth.
+                    if d[0] not in no_inputs:
+                        no_inputs.add(d[0])
+                        problems.append(no_in_ops(d[0], w["label"]))
+                    continue
                 if named:  # an In op takes one wire
                     claims.setdefault((d[0], named), {}).setdefault(w["from"], w)
                 continue

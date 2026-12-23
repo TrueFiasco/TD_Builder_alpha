@@ -1,0 +1,88 @@
+# Design corpus: compare what td_validate answers and the builders write, before and after a change
+
+Use this for any change to how a design is read or built: the builder, the `.tox` builder,
+`td_validate`, or a module they share (`core/design.py`, `core/wires.py`, `core/node_layout.py`,
+`core/op_types.py`). It runs many designs through `td_validate`, a `.toe` build and a `.tox` build with
+the code before the change and the code after it, and names every design whose answer or files differ.
+A refactor should show none. A fix should show the designs it is meant to change and no others.
+
+It was written for tickets 65, 59 and 74 (the one design reader). No TouchDesigner program runs and no
+model is called.
+
+## The three steps
+
+Keep the corpus and the snapshots outside the repository (a scratch folder): they are working files.
+
+**1. Collect the designs**, once, from the commit you start from:
+
+```
+py -3.11 scripts/design_corpus/collect.py <scratch>/corpus.jsonl --tests --track-a <scratch>/stage
+```
+
+- always: the designs in the replay traces and the hand-written ones in `handwritten.py`;
+- `--tests`: every design the engine, unit and agent-eval tests build or validate (the tests run with
+  the recorder, about ten minutes);
+- `--track-a`: one design for each operator of the ground truth, the ones the Track A gate builds.
+
+On 23 December 2026 this gave 1,595 designs: 816 from the tests, 669 from Track A, 107 written by
+hand, 3 from the traces (most trace designs are also built by a test). When your change adds tests,
+run `collect.py --tests` again on your branch into the same file: a design already there is not
+added twice. (A design that holds a temporary path, such as a test's own `.tox` file, is a new design
+on every run: about 25 of them. Both snapshots answer them alike.)
+
+**2. Take a snapshot with the code before the change and one with the code after:**
+
+```
+py -3.11 scripts/design_corpus/snapshot.py <scratch>/corpus.jsonl <scratch>/before.json --repo <checkout of the base commit>
+py -3.11 scripts/design_corpus/snapshot.py <scratch>/corpus.jsonl <scratch>/after.json
+```
+
+`--repo` runs another checkout's code, so you do not switch branches here. An export is enough:
+`git archive <commit> | tar -x -C <scratch>/base`, then copy the KB files into `<scratch>/base/KB`
+(copies, never a directory junction). A build that writes a parameter reads `KB/operators.json`, so
+both checkouts need the KB.
+
+**3. Compare:**
+
+```
+py -3.11 scripts/design_corpus/compare.py <scratch>/before.json <scratch>/after.json <scratch>/corpus.jsonl
+```
+
+It prints the count of identical designs, each design that differs with every value that changed, and
+the verdicts that moved: designs `td_validate` now refuses or now passes, designs a build now refuses
+or now builds. Put the counts and each intended difference in the pull request.
+
+## What a snapshot holds
+
+It runs `td_validate`'s converter and stages and the two builder classes. It does not run the type
+check `td_build_project` makes before a build (`mcp_server._unknown_types`), which refuses an unknown
+type or a missing family: a design the snapshot shows as built can still be one the tool refuses.
+
+For each design: the full `td_validate` answer (valid or not, every error and warning with its stage, or
+the sentence the design is refused with), and for each of the two builds the sha256 of every file
+written, the warnings, the adjusted lines, the wire count, where every node was placed, the sentence a
+refused build stops with, and whether the build changed the design it was given.
+
+## The Track A gate, before and after
+
+`eval/build_gate/track_a_offline.py` writes its working files under the main checkout. To run it twice
+without touching the tree:
+
+```
+py -3.11 scripts/design_corpus/track_a.py run <scratch>/stage_before --all     (in the base checkout)
+py -3.11 scripts/design_corpus/track_a.py run <scratch>/stage_after --all
+```
+
+and compare the two result files record by record. In an export without `.git` set `TRACK_A_GT` to the
+ground truth folder of the main checkout, or every record reads `no_tox_capture`.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `collect.py` | builds the corpus file from the tests, the traces, the hand-written designs and Track A |
+| `corpus_recorder.py` | the pytest plugin `collect.py --tests` runs the tests with |
+| `handwritten.py` | designs for shapes no test builds; add one when a change meets such a shape |
+| `snapshot.py` | runs a corpus through `td_validate` and both builders |
+| `compare.py` | names what differs between two snapshots |
+| `track_a.py` | Track A's designs, and Track A with its working files outside the tree |

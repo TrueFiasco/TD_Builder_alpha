@@ -132,8 +132,9 @@ class RequestTooLarge(Exception):
     """A request body over the limit; raised before anything is sent."""
 
 
-def _check_request_size(body) -> None:
-    size = len(json.dumps(body).encode("utf-8"))
+def _check_request_size(body: bytes) -> None:
+    """``body`` as it goes out, so what is counted is what TouchDesigner receives."""
+    size = len(body)
     limit = _max_request_bytes()
     if size > limit:
         raise RequestTooLarge(
@@ -176,13 +177,18 @@ class TDClient:
     async def get(self, endpoint: str, params: dict = None) -> httpx.Response:
         return _answered(await self._client.get(endpoint, params=params))
 
+    async def _send_body(self, method: str, endpoint: str, body) -> httpx.Response:
+        # httpx makes the bytes (how it writes text differs between its versions), then
+        # they are counted, then those same bytes are sent.
+        request = self._client.build_request(method, endpoint, json=body)
+        _check_request_size(request.content)
+        return _answered(await self._client.send(request))
+
     async def post(self, endpoint: str, json: dict = None) -> httpx.Response:
-        _check_request_size(json)
-        return _answered(await self._client.post(endpoint, json=json))
+        return await self._send_body("POST", endpoint, json)
 
     async def patch(self, endpoint: str, json: dict = None) -> httpx.Response:
-        _check_request_size(json)
-        return _answered(await self._client.patch(endpoint, json=json))
+        return await self._send_body("PATCH", endpoint, json)
 
     async def delete(self, endpoint: str, params: dict = None) -> httpx.Response:
         return _answered(await self._client.delete(endpoint, params=params))
@@ -320,8 +326,31 @@ def _script_note(script: bool, verdict: Optional[str], script_id: Optional[str] 
             "`get_mutation_status` before running it again.")
 
 
+def _edit_note(edit: Optional[str], verdict: Optional[str]) -> str:
+    """After an edit or a save without an answer (ticket 194): TouchDesigner has the
+    request and may still act on it, so a second one could do it twice. ``edit`` is the
+    word for it, None for a tool that writes nothing. ``get_mutation_status`` has an edit
+    under ``last_mutation`` and a save under ``last_snapshot``. Nothing after
+    TouchDesigner closed or crashed, as for a script."""
+    if not edit or verdict in ("closed", "gone"):
+        return ""
+    field = "last_snapshot" if edit == "save" else "last_mutation"
+    return (f" The {edit} may still be carried out, or may have been already. Do not send it "
+            "again before you know: once TouchDesigner answers, `get_mutation_status` tells "
+            f"whether it was (`{field}`).")
+
+
+def _edit_word(row: LiveTool) -> Optional[str]:
+    """What ``_edit_note`` calls this tool's request; None for a read, and for a script
+    or a method, which have their own sentence (``_script_note``)."""
+    if row.risk == "READ_ONLY" or row.script:
+        return None
+    return "save" if row.risk == "WRITE_CHECKPOINT" else "edit"
+
+
 def _exception_message(exc: BaseException, read_timeout: float = 20.0, script: bool = False,
-                       diagnosis=None, script_id: Optional[str] = None) -> str:
+                       diagnosis=None, script_id: Optional[str] = None,
+                       edit: Optional[str] = None) -> str:
     """Turn an exception from a live call into a sentence that says what to do.
 
     Never returns an empty or bare ``Error:`` line: httpx timeouts carry an empty
@@ -334,6 +363,7 @@ def _exception_message(exc: BaseException, read_timeout: float = 20.0, script: b
     name = type(exc).__name__
     verdict = getattr(diagnosis, "verdict", None)
     said = getattr(diagnosis, "sentence", "") or ""
+    may_still_run = _script_note(script, verdict, script_id) or _edit_note(edit, verdict)
     if isinstance(exc, httpx.ConnectError):
         text = _connection_error_message()
         return f"{text}\n\n{said}" if said else text
@@ -359,17 +389,18 @@ def _exception_message(exc: BaseException, read_timeout: float = 20.0, script: b
             f"Error ({name}): TouchDesigner accepted the connection but did not answer "
             f"in {secs} s. {reason} Do not retry in a loop."
         )
-        return text + _script_note(script, verdict, script_id)
+        return text + may_still_run
     detail = str(exc).strip()
     if said and _stall_stage(exc) == "lost":
         lost = f"Error ({name}): the connection to TouchDesigner was lost during the call"
         lost += f" ({detail})." if detail else "."
-        return f"{lost} {said} Do not retry in a loop." + _script_note(script, verdict, script_id)
+        return f"{lost} {said} Do not retry in a loop." + may_still_run
     return f"Error ({name}): {detail}" if detail else f"Error ({name}): no further detail from the exception."
 
 
 async def _failure_message(exc: BaseException, read_timeout: float = 20.0,
-                           script: bool = False, script_id: Optional[str] = None) -> str:
+                           script: bool = False, script_id: Optional[str] = None,
+                           edit: Optional[str] = None) -> str:
     """The one place a failed live call is explained. When TouchDesigner refused,
     timed out or dropped the connection, run the stall check off the event loop
     (the server keeps serving) and name the reason. A failing check gives the old
@@ -382,7 +413,7 @@ async def _failure_message(exc: BaseException, read_timeout: float = 20.0,
         except Exception:
             diagnosis = None
     return _exception_message(exc, read_timeout=read_timeout, script=script, diagnosis=diagnosis,
-                              script_id=script_id)
+                              script_id=script_id, edit=edit)
 
 
 def _status_message(response: httpx.Response) -> str:
@@ -2217,6 +2248,71 @@ def _written(sent: dict, argument: str, names) -> list:
             if isinstance(name, str) and name in values and name not in raw]
 
 
+# =============================================================================
+# VALUES GIVEN AS AN OBJECT (ticket 190)
+# =============================================================================
+# The component reads a missing ``expr`` as an empty text: it writes that over the
+# expression the parameter had, compares the parameter with the same empty text and
+# answers "read back as asked". A constant without a value takes the parameter out of
+# its expression before it fails. So an object that does not say what to write is
+# refused here, before anything is sent. What get_td_node_parameters gives under
+# ``_expressions`` passes as it is: other keys beside the one that counts are left alone.
+
+# Per mode: the keys the component reads, the first one that is there counts, and the
+# form a refusal shows. An export has no text: the component sets the mode alone.
+_VALUE_MODES = {
+    "expression": (("expr",), '{"mode": "expression", "expr": "<text>"}'),
+    "bind": (("bindExpr", "expr"), '{"mode": "bind", "bindExpr": "<text>"}'),
+    "constant": (("val", "value"), '{"mode": "constant", "val": <value>}'),
+}
+_VALUE_FORMS = ", ".join(form for _keys, form in _VALUE_MODES.values()) + ' or {"raw": <value>}'
+_VALUE_FAULTS_SHOWN = 10        # wrong objects listed in a refusal; the rest are counted
+_VALUE_SHOWN_CHARS = 200
+
+
+def _value_fault(value) -> Optional[str]:
+    """The right form for an object that does not say what to write; None for one that
+    does, and for a value that is no object."""
+    if not isinstance(value, dict):
+        return None
+    mode = str(value.get("mode")).lower()       # the component takes any case
+    if mode == "export":
+        return None
+    if mode not in _VALUE_MODES:
+        return f"an object is {_VALUE_FORMS}"
+    keys, form = _VALUE_MODES[mode]
+    given = next((value[key] for key in keys if key in value), None)
+    if mode == "constant":
+        right = given is not None and not isinstance(given, dict)
+    else:
+        right = isinstance(given, str)          # an empty text counts: its key is there
+    return None if right else f"the form for mode {mode} is {form}"
+
+
+def _refuses_wrong_objects(tool: str, argument: str):
+    """The ``refuse`` of a tool that writes parameters: every wrong object is named."""
+    def refuse(arguments: dict) -> Optional[str]:
+        values = _plain_values(arguments.get(argument))[0]      # as they would go out
+        if not isinstance(values, dict):
+            return None
+        lines = []
+        for name, value in values.items():
+            fault = _value_fault(value)
+            if fault:
+                got = json.dumps(value, ensure_ascii=False, default=repr)
+                if len(got) > _VALUE_SHOWN_CHARS:
+                    got = got[:_VALUE_SHOWN_CHARS - 3] + "..."
+                lines.append(f"  - {name}: {fault}; got {got}")
+        if not lines:
+            return None
+        more = len(lines) - _VALUE_FAULTS_SHOWN
+        if more > 0:
+            lines[_VALUE_FAULTS_SHOWN:] = [f"  ... and {more} more"]
+        return "\n".join([f"{tool} was not run: a value given as an object does not say what "
+                          "to write.", *lines, "Nothing was sent to TouchDesigner."])
+    return refuse
+
+
 def _create_parameters(value, arguments: dict):
     if not isinstance(value, dict):
         return bridge_contract.Refusal(
@@ -3202,7 +3298,7 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
                 "description": (
                     "Optional starting parameters, name: value, set in the same call "
                     "and the same undo step (the same values update_td_node_parameters "
-                    "takes, menu tokens included)"
+                    "takes, menu tokens, expressions and binds included)"
                 )
             }, to_wire=_create_parameters),
         ),
@@ -3212,6 +3308,7 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
         aliases={"name": "node_name", "properties": "parameters"},
         hints={"position": "use nodeX and nodeY"},
         answer=_answer_create_td_node,
+        refuse=_refuses_wrong_objects("create_td_node", "parameters"),
         read_timeout=60.0,
     ),
     LiveTool(
@@ -3231,6 +3328,9 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             "written as the word (the reply says so); any other value is NOT written and "
             "comes back as not set, with the menu's words. {\"raw\": value} writes a "
             "value unchecked. "
+            "To drive a parameter instead of setting it: {\"mode\": \"expression\", \"expr\": "
+            "\"...\"} or {\"mode\": \"bind\", \"bindExpr\": \"...\"}; back to a plain value: "
+            "{\"mode\": \"constant\", \"val\": ...}. "
             "Refused on the TD Builder webserver component this tool talks through and "
             "anything inside it (nothing is changed; reading them works).",
         args=(
@@ -3248,6 +3348,7 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
         error_check=_update_scope,
         hints={"parameters": "the argument is `properties` (a JSON object of name: value)"},
         answer=_answer_update_td_node_parameters,
+        refuse=_refuses_wrong_objects("update_td_node_parameters", "properties"),
         refused=_update_refused,
     ),
     LiveTool(
@@ -3616,7 +3717,7 @@ async def _run_tool(row: LiveTool, arguments: dict):
             return _fail(said or f"{row.failed}: {_why(data)}")
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=read_timeout, script=row.script,
-                                            script_id=script_id))
+                                            script_id=script_id, edit=_edit_word(row)))
 
 
 def _handler(row: LiveTool):
@@ -3655,7 +3756,10 @@ _ARGUMENT_HINTS = {row.name: dict(row.hints) for row in LIVE_TOOLS if row.hints}
 # After an edit that reached TouchDesigner, the client reads the errors and warnings
 # of the edited component and reports only those that were not there just before
 # the edit. Two read requests (one before, one after); results land a frame later,
-# so the read after is its own request. Renames and deletes read the whole project,
+# so the read after is its own request. When the read before gets no answer in time the
+# edit is not sent (ticket 194): TouchDesigner would run it later, with nobody waiting
+# for the answer. Any other fault of that read lets the edit go ahead, and the answer
+# says that nothing was checked. Renames and deletes read the whole project,
 # leaving out TouchDesigner's own /ui and /sys (about 32,000 operators of its own
 # interface: reading them costs a frame each time). Measured on TouchDesigner
 # 2025.33550: under 0.2 ms inside TouchDesigner for a 400-node component.
@@ -3791,6 +3895,18 @@ async def _error_check_after(scope: str, renames: bool, before) -> str:
     return "\n".join(lines + notes)
 
 
+async def _not_sent_message(tool_name: str, exc: httpx.TimeoutException) -> str:
+    """The answer for an edit held back because the read before it got no answer in time."""
+    why = await _failure_message(exc, read_timeout=ERROR_CHECK_TIMEOUT)
+    return (
+        f"{tool_name} was not sent, so nothing was changed: TouchDesigner did not answer the "
+        f"read of the errors before the edit in time.\n\n{why}\n\nSend it again once "
+        "TouchDesigner answers (`get_td_info`). Where every answer takes longer than "
+        f"{ERROR_CHECK_TIMEOUT:g} s, {ERROR_CHECK_ENV}=0 in this server's environment sends "
+        "edits without that read."
+    )
+
+
 def _unknown_argument_text(tool_name: str, key: str, known: list) -> str:
     hint = _ARGUMENT_HINTS.get(tool_name, {}).get(key)
     if hint:
@@ -3880,8 +3996,15 @@ async def call_live_tool(tool_name: str, arguments: dict):
     plan = _error_check_plan(tool_name, args) if _error_check_on() else None
     before = None
     if plan is not None:
+        # What the tool itself refuses is refused before the check reads anything.
+        row = _ROWS_BY_NAME[tool_name]
+        refusal = row.refuse(args) if row.refuse is not None else None
+        if refusal:
+            return _fail(refusal)
         try:
             before, _missing = await _scan_errors(plan[0])
+        except httpx.TimeoutException as exc:
+            return _fail(await _not_sent_message(tool_name, exc))
         except Exception as exc:  # noqa: BLE001 - the edit goes ahead; the answer says why
             before = exc
     token = _LAST_STATUS.set(None)

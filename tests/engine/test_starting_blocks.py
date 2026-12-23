@@ -305,9 +305,36 @@ def test_no_starting_list_where_the_fields_cannot_be_told(td_type, params):
     assert item_lists.starting(td_type, params, {"pt": 2}, {}) == (None, [])
 
 
-def test_a_starting_layer_does_not_depend_on_the_settings():
-    assert item_lists.starting("TOP:layermix", {"Size": "outputres", "operand": "over"},
-                               {"lay": 1}, {})[1] == [("lay0top", ""), ("lay0bypass", "off")]
+LAYER = [("lay0top", ""), ("lay0bypass", "off")]
+
+
+@pytest.mark.parametrize("params", [
+    {},
+    {"size": "outputres", "operand": "over"},
+    {"enablet": False, "enableopac": "off", "enablecrop": 0},
+    {"scalemode": "off", "prefit": "fill", "extend": "hold"},
+], ids=repr)
+def test_a_starting_layer_where_no_setting_gives_a_layer_more_fields(params):
+    assert item_lists.starting("TOP:layermix", params, {"lay": 1}, {})[1] == LAYER
+
+
+@pytest.mark.parametrize("params", [
+    *({name: True} for name in ("enablecrop", "enablejust", "enabler", "enablet", "enablep",
+                                "enableopac", "enablebright", "enablelevels")),
+    {"scalemode": "uniform"}, {"scalemode": "xy"},
+    {"prefit": "prefitperlayer"}, {"extend": "extperlayer"}, {"operand": "opperlayer"},
+    {"enablet": {"expr": "me.digits"}},          # only TouchDesigner knows
+    {"operand": {"expr": "'over'"}},
+    {"operand": 0},                              # a number: the menu's first word is per layer
+    {"operand": "Per Layer"},                    # a label: cannot be judged
+    {"Enable Translate": True},                  # a setting given by its label
+], ids=repr)
+def test_no_starting_layer_where_a_setting_gives_a_layer_more_fields(params):
+    """TouchDesigner's own saved example (layermixTOP.tox of 2025.33550, saved by build
+    2025.33450) lists a layer's scale, translate and opacity fields in the .cparm when
+    those settings are on. The builder holds the two fields every layer has, and writes no
+    list it cannot write whole."""
+    assert item_lists.starting("TOP:layermix", params, {"lay": 1}, {}) == (None, [])
 
 
 # --------------------------------------------------------------------------------------
@@ -463,6 +490,20 @@ def test_where_the_fields_cannot_be_told_the_file_is_as_before(tmp_path, monkeyp
     _use(monkeypatch, tmp_path / "kb", KB)
     b, top = _build(tmp_path / "now", copy.deepcopy(design), tox)
     assert not (top / "line1.cparm").exists() and _items(top, "line1") == {}
+    _use(monkeypatch, tmp_path / "kb_old", _without_the_fields(KB))
+    was_b, was = _build(tmp_path / "before", copy.deepcopy(design), tox)
+    assert _files(top.parent) == _files(was.parent)
+    assert b.build_warnings == was_b.build_warnings
+
+
+@pytest.mark.requires_kb
+@BOTH
+def test_a_layer_mix_with_a_per_layer_setting_is_built_as_before(tmp_path, monkeypatch, tox):
+    design = {"operators": [_node("mix1", "TOP:layermix",
+                                  parameters={"size": "outputres", "enablet": True})]}
+    _use(monkeypatch, tmp_path / "kb", KB)
+    b, top = _build(tmp_path / "now", copy.deepcopy(design), tox)
+    assert not (top / "mix1.cparm").exists() and _items(top, "mix1") == {}
     _use(monkeypatch, tmp_path / "kb_old", _without_the_fields(KB))
     was_b, was = _build(tmp_path / "before", copy.deepcopy(design), tox)
     assert _files(top.parent) == _files(was.parent)

@@ -221,6 +221,9 @@ def _node(name, kind, **more):
 
 
 BOTH = pytest.mark.parametrize("tox", [True, False], ids=["tox", "toe"])
+# Ticket 100: a Lag CHOP's `snap`, which the file's build number would start elsewhere, is
+# written by the operator's own writer when a design leaves it out, before this pass runs.
+SNAP = {"snap": "0 on"}
 
 
 # --------------------------------------------------------------------------------------
@@ -533,7 +536,7 @@ DESIGN = {"operators": [
 @BOTH
 def test_a_left_out_parameter_is_written_with_its_starting_value(tmp_path, kb, tox):
     b, top = _build(tmp_path, copy.deepcopy(DESIGN), tox)
-    assert _parm(top, "lag1") == {"timeslice": "0 on"}
+    assert _parm(top, "lag1") == {"timeslice": "0 on", **SNAP}
     assert _parm(top, "cam1") == {"tz": "0 5.0"}
     assert _parm(top, "text1") == {"language": "0 text"}
     assert _parm(top, "exec1") == {"language": "0 python"}
@@ -593,10 +596,11 @@ def test_nodes_the_build_makes_itself_are_not_touched(tmp_path, kb, tox):
     assert _parm(top, "ramp1")["dat"] == "0 ramp1_keys"
     assert "zz_probe" not in _parm(top.parent, top.name)
     if tox:
-        assert _parm(top, "made_up") == {} and _parm(top, "made_up/lag1") == {"timeslice": "0 on"}
+        assert _parm(top, "made_up") == {}
+        assert _parm(top, "made_up/lag1") == {"timeslice": "0 on", **SNAP}
     else:
         assert "zz_probe" not in _parm(top.parent, "perform")
-        assert _parm(top, "lag1") == {"timeslice": "0 on"}
+        assert _parm(top, "lag1") == {"timeslice": "0 on", **SNAP}
     assert b.starting_values == 2
 
 
@@ -615,11 +619,11 @@ def test_every_depth_and_every_writer(tmp_path, kb, tox):
             _node("cam2", "COMP:cam", operators=[_node("text1", "DAT:text")])]}]}
     b, top = _build(tmp_path, design, tox)
     assert _parm(top, "cam1") == {"tz": "0 5.0"}
-    assert _parm(top, "cam1/lag1") == {"timeslice": "0 on"}
+    assert _parm(top, "cam1/lag1") == {"timeslice": "0 on", **SNAP}
     assert _parm(top, "pars1")["bgcolorr"] == f"49 0.0 {UI_RED}"
     assert _parm(top, "pars1/exec1" if tox else "exec1") == {"language": "0 python"}
     assert _parm(top, "box") == {"zz_probe": "0 1"}          # a design's own container
-    assert _parm(top, "box/lag2") == {"timeslice": "0 on"}
+    assert _parm(top, "box/lag2") == {"timeslice": "0 on", **SNAP}
     assert _parm(top, "box/cam2") == {"tz": "0 5.0"}
     assert _parm(top, "box/cam2/text1") == {"language": "0 text"}
     assert b.starting_values == 12
@@ -672,7 +676,8 @@ def test_a_writer_called_alone_writes_none(tmp_path, kb):
     b = ToxBuilder(str(tmp_path), verbose=False)
     b.project_dir = tmp_path
     b._write_operator(_node("lag1", "CHOP:lag"), "p", 0)
-    assert _lines(tmp_path / "p" / "lag1.parm") == [] and b.starting_values == 0
+    # ticket 100's line is the writer's own (SNAP); the pass writes nothing
+    assert _lines(tmp_path / "p" / "lag1.parm") == ["snap 0 on"] and b.starting_values == 0
 
 
 # --------------------------------------------------------------------------------------
@@ -738,7 +743,7 @@ def test_a_name_the_design_reader_refuses_is_a_parameter_left_out(tmp_path, kb, 
     """The reader takes no label with a space in it: the build says the value was left out,
     and what is left out starts where a new operator starts."""
     b, top = _build(tmp_path, {"operators": [_lag(parameters={"Time Slice": False})]}, tox)
-    assert _parm(top, "lag1") == {"timeslice": "0 on"}
+    assert _parm(top, "lag1") == {"timeslice": "0 on", **SNAP}
     assert b.starting_values == 1
     assert any("'Time Slice'" in w and "left out" in w for w in b.build_warnings)
 
@@ -750,7 +755,7 @@ def test_an_expression_listed_apart_from_its_operator_counts_as_set(tmp_path, kb
         {"operator": "lag1", "param": "timeslice", "expression": "me.digits"},
         {"parameter": "cam1/tz", "expression": "absTime.seconds"}]}
     b, top = _build(tmp_path, design, tox)
-    assert _parm(top, "lag1") == {"timeslice": "49 0 me.digits"}
+    assert _parm(top, "lag1") == {"timeslice": "49 0 me.digits", **SNAP}
     assert _parm(top, "cam1") == {"tz": "49 0 absTime.seconds"}
     assert b.starting_values == 0
 

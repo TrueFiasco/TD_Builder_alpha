@@ -3,6 +3,38 @@
 ## Unreleased
 
 ### Changed
+- **A built file writes the parameters its build number would otherwise start elsewhere**
+  (ticket 100; behaviour change for parameters a design leaves out). TouchDesigner fills a
+  parameter a file leaves out the way the build named in the file's `.build` did, and every
+  built `.toe` and `.tox` says `build 2025.31760`. TouchDesigner 2025.33550 then started 12
+  parameters of 8 operators at that older build's value, not at the declared default. A
+  design that sets one still wins. Now:
+  - **7 are written with the declared default whenever the design leaves them out**:
+    - Web Server DAT `minprotocol` `tls12` (was `tls10`);
+    - Lag CHOP `snap` on (was off);
+    - Extrude POP `axis` `z` (was `normal`);
+    - SOP to POP `polygons` `fiveandmoretoclosedlinestrip` (was `ignore`);
+    - Alembic In POP `indexunit` `seconds` (was `fraction`), `loadtype` `nextframe` (was
+      `immediate`) and `sampleratemode` `filefps` (was `custom`).
+  - **2, new in 2025.33550, are written only when the KB in use lists them on that
+    operator**: Sphere POP `legacyorient` off (was on) and Point File In POP `splatformat`
+    `auto` (was `none`). KB 0.2.2 describes 2025.33070 and does not list them, so with it
+    there is no line. A user with a KB newer than their TouchDesigner gets a "Skipping
+    unrecognized parameter" warning on each built Sphere POP and Point File In POP, the
+    general price of a KB newer than the program.
+  - **3 cannot be written**: Texture Map POP `outsidenearfaru`, `outsidenearfarv` and
+    `outsidenearfarw` (declared -1) start at 0. Under the older number, 2025.33550 sets them
+    to 0 after loading whatever the file says, a value the design gives included. A design
+    that sets one gets one warning in the build's answer that TouchDesigner will not keep it
+    from this file and that it has to be set after loading.
+
+  The number itself stays 2025.31760, now written from one place for both builders. It is
+  not raised to the KB's or the newest build: TouchDesigner 2025.33070 opens a file that
+  says 2025.33550 only after a "File load version conflict" dialog ("Proceed with load?",
+  OK or Cancel) that holds the load until someone answers it. A script's `loadTox()` of
+  such a `.tox` stops on the same dialog. That dialog is why the number must never be
+  newer than the TouchDesigner that opens the file. A comment at the number lists what
+  to measure before it is ever raised.
 - **The Python expert's extension patterns** (ticket 120, the expertise half of ticket 46;
   expertise data only, no skill text, no KB build input). `Agents/expertise/td_python.yaml`
   gains what a live check on TouchDesigner 2025.33550 found about extensions and the KB

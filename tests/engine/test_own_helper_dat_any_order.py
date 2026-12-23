@@ -5,6 +5,10 @@ A design may bring its own DAT for an operator's helper and name it by the conve
 named it. Listed before, the build kept the DAT, said SUCCESS and wrote no link, so the
 operator never ran the code. The cases go over every helper role of the docking table that
 has a link parameter, so a role that joins the table is covered as well.
+
+An operator of a helper's name that is no DAT is never linked, in either order, and the
+build says that the helper is missing (ticket 167). No file of a helper the design's own
+node replaces stays in the built folder.
 """
 import copy
 import json
@@ -47,19 +51,26 @@ CHOP = "CHOP:script"
 
 
 def _build(tmp_path, kind, where, operators):
-    """The folder the operators are written in, of a .tox or a .toe, at the top level or
-    inside a component. The design is copied: the builder must not get the test's own."""
+    return _build_and_warnings(tmp_path, kind, where, operators)[0]
+
+
+def _build_and_warnings(tmp_path, kind, where, operators):
+    """(the folder the operators are written in, the build's warnings), of a .tox or a
+    .toe, at the top level or inside a component. The design is copied: the builder must
+    not get the test's own."""
     operators = copy.deepcopy(operators)
     design = {"operators": operators, "connections": []} if where == "top" else \
         {"operators": [], "connections": [],
          "containers": [{"name": "box", "operators": operators, "connections": []}]}
     if kind == "tox":
-        ToxBuilder(str(tmp_path), verbose=False).build_tox(design, "t")
+        builder = ToxBuilder(str(tmp_path), verbose=False)
+        builder.build_tox(design, "t")
         root = tmp_path / "t.tox.dir" / "t"
     else:
-        ToeBuilderBridge(tmp_path, verbose=False).build_from_design(design, "t")
+        builder = ToeBuilderBridge(tmp_path, verbose=False)
+        builder.build_from_design(design, "t")
         root = tmp_path / "t.toe.dir" / "project1"
-    return root if where == "top" else root / "box"
+    return root if where == "top" else root / "box", builder.build_warnings
 
 
 def _host(token, **extra):
@@ -123,3 +134,95 @@ def test_an_operator_of_that_name_that_is_no_dat_is_not_linked(tmp_path):
                     [{"name": "cb_callbacks", "type": "constant", "family": "CHOP"}, _host(CHOP)])
     assert _links(folder, "callbacks") == []
     assert (folder / "cb_callbacks.n").read_text(encoding="utf-8").startswith("CHOP:constant")
+
+
+# ---------------------------------------------------------------------------------------
+# The name is taken by a node that cannot be the helper (ticket 167)
+# ---------------------------------------------------------------------------------------
+
+NO_DAT = {"chop": {"type": "constant", "family": "CHOP"},
+          "component": {"type": "base", "family": "COMP"},
+          "component with children": {"type": "base", "family": "COMP", "operators": [
+              {"name": "in_it", "type": "null", "family": "TOP"}]}}
+
+
+def _files(folder, name):
+    return sorted(f.name for f in folder.glob(f"{name}.*"))
+
+
+@pytest.mark.parametrize("where", ["top", "inside"])
+@pytest.mark.parametrize("kind", ["tox", "toe"])
+@pytest.mark.parametrize("token, spec", ROLES)
+def test_a_node_that_is_no_dat_is_never_linked(tmp_path, token, spec, kind, where):
+    name, param = f"cb{spec['suffix']}", spec["host_param"]
+    host, other = _host(token), {"name": name, **NO_DAT["chop"]}
+    built = {}
+    for order, operators in (("before", [other, host]), ("after", [host, other])):
+        folder, warnings = _build_and_warnings(tmp_path / order, kind, where, operators)
+        assert _links(folder, param) == [], order
+        assert _files(folder, name) == [f"{name}.n", f"{name}.parm"], order
+        assert (folder / f"{name}.n").read_text(encoding="utf-8").startswith("CHOP:constant")
+        about = [w for w in warnings if f"'{name}'" in w]
+        assert len(about) == 1, warnings
+        assert "'cb'" in about[0] and param in about[0] and "CHOP:constant" in about[0]
+        built[order] = (_parm(folder), about)
+    assert built["before"] == built["after"]
+
+
+@pytest.mark.parametrize("what", list(NO_DAT))
+@pytest.mark.parametrize("order", ["before", "after"])
+def test_a_component_of_the_helpers_name_is_not_linked_either(tmp_path, what, order):
+    host, other = _host(CHOP), {"name": "cb_callbacks", **copy.deepcopy(NO_DAT[what])}
+    folder, warnings = _build_and_warnings(
+        tmp_path, "tox", "top", [other, host] if order == "before" else [host, other])
+    assert _links(folder, "callbacks") == []
+    assert not (folder / "cb_callbacks.text").exists()
+    assert sum("'cb_callbacks'" in w for w in warnings) == 1, warnings
+
+
+@pytest.mark.parametrize("order", ["before", "after"])
+def test_a_missing_info_dat_is_named_too(tmp_path, order):
+    """The Info DAT has no link parameter: it is where a GLSL error is read."""
+    host, other = _host("TOP:glsl"), {"name": "cb_info", "type": "null", "family": "TOP"}
+    folder, warnings = _build_and_warnings(
+        tmp_path, "tox", "top", [other, host] if order == "before" else [host, other])
+    assert (folder / "cb_info.n").read_text(encoding="utf-8").startswith("TOP:null")
+    about = [w for w in warnings if "'cb_info'" in w]
+    assert len(about) == 1 and "Info DAT" in about[0], warnings
+    assert _links(folder, "pixeldat") == ["pixeldat 0 cb_pixel"]
+
+
+@pytest.mark.parametrize("dat, token, param, suffix", [
+    ("table", CHOP, "callbacks", "_callbacks"), ("text", "TOP:convolve", "dat", None)])
+def test_a_dat_of_the_other_kind_is_linked_and_no_file_is_left(tmp_path, dat, token, param,
+                                                               suffix):
+    """A Table DAT where the helper is a Text DAT, and the other way round."""
+    if suffix is None:
+        suffix, = [p.values[1]["suffix"] for p in ROLES if p.values[0] == token]
+    name = f"cb{suffix}"
+    host, own = _host(token), _own(name, dat)
+    for order, operators in (("before", [own, host]), ("after", [host, own])):
+        folder, warnings = _build_and_warnings(tmp_path / order, "tox", "top", operators)
+        assert _links(folder, param) == [f"{param} 0 {name}"], order
+        assert _files(folder, name) == [f"{name}.n", f"{name}.parm", f"{name}.{dat}"], order
+        assert not [w for w in warnings if name in w]
+
+
+@pytest.mark.parametrize("own_dat", [None, "before", "after"])
+@pytest.mark.parametrize("token, spec", ROLES)
+def test_an_empty_link_is_written_as_one_line(tmp_path, token, spec, own_dat):
+    """An empty value counts as not set: the link alone is written, not the empty value
+    on a line before it."""
+    name, param = f"cb{spec['suffix']}", spec["host_param"]
+    host, own = _host(token, parameters={param: ""}), _own(name, spec["dat"])
+    operators = {None: [host], "before": [own, host], "after": [host, own]}[own_dat]
+    folder = _build(tmp_path, "tox", "top", operators)
+    assert _links(folder, param) == [f"{param} 0 {name}"]
+
+
+def test_an_empty_link_with_no_dat_to_name_stays_empty(tmp_path):
+    host = _host(CHOP, parameters={"callbacks": ""})
+    other = {"name": "cb_callbacks", **NO_DAT["chop"]}
+    for order, operators in (("before", [other, host]), ("after", [host, other])):
+        folder = _build(tmp_path / order, "tox", "top", operators)
+        assert _links(folder, "callbacks") == ['callbacks 0 ""'], order

@@ -409,6 +409,16 @@ def resolve(op_type: str, container_path: str = "", explicit_family: str = None,
     explicit family). Falls back to the legacy derivation when the op isn't grounded
     (e.g. operators.json predates re-grounding, or a brand-new op).
 
+    The KB is asked twice (ticket 87). First with the family the design names: the
+    ``family`` field, the prefix of ``"CHOP:noise"``, or the suffix of TouchDesigner's own
+    type name (``"noiseCHOP"``). When the design names none, the rules below place the type
+    (the alias table, the container's name, TOP by default), and the KB is asked again
+    with the family they chose: for the word they give, then for the design's own word.
+    The alias table is written by hand, and a word in it that is not the KB's
+    (``"camera"`` -> ``COMP:camera``, the KB says ``COMP:cam``; ``"audiooscillator"`` ->
+    ``CHOP:audioosc``, the KB says ``CHOP:audioosci``) is a token TouchDesigner makes no
+    such operator from.
+
     ``container_path`` is the path the node is written in (its last part is the name the
     family may be guessed from). ``log`` receives the builder's progress lines;
     ``on_default(op_type, internal_name)`` is called when nothing names a family and TOP is
@@ -418,12 +428,48 @@ def resolve(op_type: str, container_path: str = "", explicit_family: str = None,
     if grounded:
         log(f"  _map_op_type: grounded '{op_type}'/{explicit_family} -> {grounded}")
         return grounded
-    return resolve_raw(op_type, container_path, explicit_family, log, on_default)
+    placed = resolve_raw(op_type, container_path, explicit_family, log, on_default)
+    grounded = grounded_token(placed)
+    if not grounded and ":" not in str(op_type):
+        # the design's own word; one with a prefix that is no family ("XYZ:noise") stays
+        # the made-up type it is, for the type check to refuse
+        grounded = grounded_token(op_type, placed.split(":", 1)[0])
+    if grounded and grounded != placed:
+        log(f"  _map_op_type: grounded {placed} -> {grounded}")
+        return grounded
+    return placed
+
+
+def family_suffix(op_type: str):
+    """(FAMILY, the rest) of a type that carries its family as a suffix, in any case:
+    TouchDesigner's own type names do (``geometryCOMP``, ``audiospectrumCHOP``). (None,
+    the type) when it ends in no family, or is a family and nothing else."""
+    text = str(op_type)
+    upper = text.upper()
+    for family in FAMILIES:
+        if upper.endswith(family) and len(text) > len(family):
+            return family, text[:-len(family)]
+    return None, text
+
+
+def named_twice(word: str, family: str):
+    """The word before the family ending of a type that names its family twice
+    (``"buttonCOMP"`` with ``"family": "COMP"``, or the rest of ``"COMP:buttonCOMP"``):
+    ``"button"``. None when ``word`` does not end in ``family``, or is that family and
+    nothing else. A separator before the ending goes with it (``"button_comp"``)."""
+    fam, stem = family_suffix(word)
+    stem = stem.rstrip(" _")
+    return stem if fam == str(family).upper() and stem else None
 
 
 def grounded_token(op_type: str, explicit_family: str = None):
     """Look up the live-real build token for (family, op_type) in the grounding index.
     Returns None when not grounded (index empty or op absent).
+
+    The family is the ``family`` field, else the prefix of ``"CHOP:noise"``, else the
+    suffix of TouchDesigner's own type name (``"noiseCHOP"``, ticket 87): the three
+    spellings of one operator give one token. A type that names no family in any of the
+    three ways is not looked up here; the alias table places it (``resolve_raw``).
 
     This is the BUILD-TIME half of the grounding override: it rewrites the emitted
     .n token to the captured live token per op. The validation-side half —
@@ -438,7 +484,13 @@ def grounded_token(op_type: str, explicit_family: str = None):
     if not fam and ":" in op_type:
         fam = op_type.split(":", 1)[0].upper()
     if not fam:
-        return None
+        # TouchDesigner's own type name: the family is its suffix. Without this the
+        # suffix was cut off further down and the rest written as the token, which for
+        # 69 of the KB's 647 operators is not the word TouchDesigner uses
+        # ("geometryCOMP" -> COMP:geometry, the KB says COMP:geo).
+        fam, t = family_suffix(t)
+        if not fam:
+            return None
     key = alnum(t)
     hit = idx.get((fam, key))
     if hit:
@@ -469,12 +521,26 @@ def resolve_raw(op_type: str, container_path: str, explicit_family: str = None,
     for family in families:
         if op_type.upper().startswith(f"{family}:"):
             # Already formatted, just normalize case: "chop:noise" -> "CHOP:noise"
-            result = f"{family}:{op_type[len(family)+1:]}"
+            rest = op_type[len(family)+1:]
+            # "COMP:buttonCOMP" names its family twice: the type is "button"
+            result = f"{family}:{named_twice(rest, family) or rest}"
             log(f"  _map_op_type: already formatted -> {result}")
             return result
 
     op_lower = op_type.lower()
     op_normalized_lower = op_type_normalized.lower()
+
+    # A type that names its family twice ("buttonCOMP" with "family": "COMP") is the
+    # word before the ending, as "buttonCOMP" alone is further down. Without this the
+    # steps below wrote the word as given (COMP:buttonCOMP) for every operator the KB
+    # has no build token for, and TouchDesigner loads a Base COMP from that. An alias
+    # the table holds with its family ("null_chop", "midiinCHOP") is looked up whole.
+    if explicit_family and not ({op_type, op_lower, op_normalized_lower} & OP_TYPE_MAP.keys()):
+        stem = named_twice(op_type, explicit_family)
+        if stem:
+            result = f"{explicit_family.upper()}:{stem}"
+            log(f"  _map_op_type: family named twice -> {result}")
+            return result
 
     # PRIORITY 1: Explicit family OVERRIDES OP_TYPE_MAP for ambiguous operators
     # This fixes: {"type": "noise", "family": "CHOP"} -> CHOP:noise (not TOP:noise)
@@ -539,12 +605,12 @@ def resolve_raw(op_type: str, container_path: str, explicit_family: str = None,
     # Pattern: {operatorName}{FAMILY} -> FAMILY:{operatorName}
     for family in families:
         if op_type.upper().endswith(family):
-            base_type = op_type[:-len(family)]
+            base_type = op_type[:-len(family)].rstrip(" _")
             if base_type:
                 return f"{family}:{base_type}"
         # Also check lowercase suffix (e.g., "noiseChop")
         if op_lower.endswith(family.lower()):
-            base_type = op_type[:-len(family)]
+            base_type = op_type[:-len(family)].rstrip(" _")
             if base_type:
                 return f"{family}:{base_type}"
 

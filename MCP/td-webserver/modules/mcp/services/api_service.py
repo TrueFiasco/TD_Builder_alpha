@@ -183,16 +183,35 @@ def _bridge_refusal(path, action: str, around: bool = False) -> Optional[Result]
 	)
 
 
-def _child_named(parent, name: str):
-	"""The child of ``parent`` named exactly ``name``, or None. Compares names, so
-	wildcard characters in ``name`` match nothing but themselves (``parent.op()``
-	would treat them as a pattern)."""
+def _cleaned_name(name: str) -> Optional[str]:
+	"""The name TouchDesigner gives a node asked for as ``name`` when that differs
+	(``tdu.legalName``: a character a name cannot hold becomes ``_``, so ``noise 1``
+	is created as ``noise_1``). None when the name stays as asked, or when it cannot
+	be worked out."""
 	try:
-		for child in getattr(parent, "children", None) or []:
-			if getattr(child, "name", None) == name:
-				return child
+		cleaned = tdu.legalName(name)
+	except Exception:  # noqa: BLE001 — no such helper: only the exact name is compared
+		return None
+	return cleaned if isinstance(cleaned, str) and cleaned and cleaned != name else None
+
+
+def _child_named(parent, name: str):
+	"""The child of ``parent`` a node asked for as ``name`` would collide with, or
+	None: the child named exactly ``name``, else the child that carries the name
+	TouchDesigner would clean ``name`` to (ticket 68: a retry of ``noise 1`` after a
+	timeout found no ``noise 1``, and made ``noise_2`` beside the first ``noise_1``).
+	Compares names, so wildcard characters in ``name`` match nothing but themselves
+	(``parent.op()`` would treat them as a pattern)."""
+	try:
+		children = list(getattr(parent, "children", None) or [])
 	except Exception:  # noqa: BLE001 — a parent that cannot list: leave it to create()
 		return None
+	for wanted in (name, _cleaned_name(name)):
+		if wanted is None:
+			continue
+		for child in children:
+			if getattr(child, "name", None) == wanted:
+				return child
 	return None
 
 
@@ -550,8 +569,9 @@ def _increment_preference_off(report: dict):
 	value read, also when the save raises. Fills ``report``: ``before``,
 	``switched_off``, ``restored`` (None when nothing was switched), and
 	``read_error`` / ``switch_error`` / ``restore_error`` when one of those failed.
-	Never raises on its own account: a preference that cannot be read or set leaves
-	the save as it was, and the read-back after the save still catches a bumped number.
+	Never raises on its own account: a preference that cannot be read or set, or that
+	reads as something that is not a number, leaves the save as it was, and the
+	read-back after the save still catches a bumped number.
 	"""
 	report.update({"before": None, "switched_off": False, "restored": None})
 	prefs = None
@@ -560,6 +580,14 @@ def _increment_preference_off(report: dict):
 		report["before"] = prefs[_INCREMENT_PREF]
 	except Exception as e:  # noqa: BLE001
 		report["read_error"] = str(e) or type(e).__name__
+		prefs = None
+	if prefs is not None and not isinstance(report["before"], (int, float)):
+		# Ticket 68: nothing, or a word. Not a value this code understands, so it is
+		# neither switched nor written back; the read-back after the save still
+		# catches a bumped number.
+		report["read_error"] = (
+			f"the preference reads {report['before']!r}, which is not a number; it was left alone"
+		)
 		prefs = None
 	if prefs is not None and report["before"] != 0:
 		try:
@@ -2114,12 +2142,19 @@ class TouchDesignerApiService(IApiService):
 		with contextlib.suppress(Exception):
 			docked = [str(getattr(d, "name", "")) for d in (getattr(taken, "docked", None) or [])]
 		helpers = f", with docked {', '.join(docked)}" if docked else ""
+		there = str(getattr(taken, "name", node_name))
+		# Ticket 68: the name asked is not a legal node name, and the name
+		# TouchDesigner would give instead is the one that is taken.
+		cleaned = (
+			f"TouchDesigner would name a node asked for as `{node_name}` `{there}` "
+			"(a character a node name cannot hold becomes `_`). "
+		) if there != node_name else ""
 		return error_result(
-			f"A node named `{node_name}` already exists at {path} ({op_type}{helpers}). "
+			f"{cleaned}A node named `{there}` already exists at {path} ({op_type}{helpers}). "
 			"Nothing was created. Use it (get_td_node_parameters / "
 			f"update_td_node_parameters on {path}), or choose another name. If an earlier "
 			"create_td_node call timed out, this may be the node it made.",
-			{"existing": {"name": str(getattr(taken, "name", node_name)), "type": op_type,
+			{"existing": {"name": there, "type": op_type,
 						  "path": path, "docked": docked}},
 		)
 
@@ -2519,7 +2554,10 @@ class TouchDesignerApiService(IApiService):
 					# top-level statements write into. Side effect: scripts lose implicit
 					# access to this module's own globals; td/tdu are injected into local_vars.
 					exec(code, local_vars)
-				except Exception as caught:
+				except BaseException as caught:  # noqa: BLE001
+					# Ticket 68: SystemExit (sys.exit(), exit(), quit()) and
+					# KeyboardInterrupt are not Exceptions. They left this handler,
+					# so the request got no answer and the session stayed unmarked.
 					exec_error = caught
 			if exec_error is not None:
 				# R1: the script may have mutated the graph before raising — flag
@@ -2531,7 +2569,16 @@ class TouchDesignerApiService(IApiService):
 				# it is the only field guaranteed to reach the client on an error path.
 				partial_stdout = stdout_capture.getvalue()
 				partial_stderr = stderr_capture.getvalue()
-				message = f"Script execution failed: {str(exec_error)}"
+				if isinstance(exec_error, Exception):
+					message = f"Script execution failed: {str(exec_error)}"
+				else:
+					message = (
+						f"Script execution failed: the script raised {exec_error!r}"
+						+ (" (sys.exit(), exit() or quit())"
+						   if isinstance(exec_error, SystemExit) else "")
+						+ ". That only stopped the script: TouchDesigner was not closed "
+						"and the connection still works."
+					)
 				message += undo_steps.failure_note(undo_report)
 				self._keep_script_result(
 					script_id, script, started, time.perf_counter() - clock, "error",

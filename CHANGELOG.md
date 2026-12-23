@@ -902,6 +902,22 @@
   `new_operator_starts_at`. A value that names an operator a built file may not hold says so.
   Where the KB has no such field both answers stay as they were: for the 65 device and window
   operators that were not measured, and for the whole of KB 0.2.2. No tool description changes.
+- **The KB says which parameters take a file or a folder** (ticket 139; build code, data and two
+  lookup answers; takes effect with the next KB rebuild, no KB is rebuilt or published here).
+  Movie File In TOP `file` had the type "string" like any text, so an agent had to guess from the
+  name that the rule about assets applies. The KB build now writes TouchDesigner's own style word
+  beside the type, as `file_style`, on 113 parameters of 100 operators: 103 `File`, 5 `Folder`, 5
+  `FileSave`. The type itself does not change, so nothing that reads it does either.
+  - `get_parameter_detail` says it in `file_note`, and the short `get_operator_info` lists the
+    parameters in `file_parameters`: "takes a file", "takes a folder", or "names a file the
+    operator writes". With a KB that lacks the field (0.2.2) both answer as before.
+  - One list for the builder and the KB: the build reads `MCP/engine/core/file_parameters.json`
+    (ticket 128) and stops when it is missing, is for another TouchDesigner build, or names a
+    parameter the registry lacks. A test compares the KB in use with it.
+  - That list gains the five `FileSave` parameters under their own style word. The builder passes
+    them over, so `files_needed` does not change. Four operators write their `file` although
+    TouchDesigner gives it the style `File` (MIDI Out CHOP, glTF Out COMP, File Out POP, Alembic
+    Out POP): they stay as measured and say "takes a file".
 - **The documents no longer say the live bridge cannot be kept to this machine.**
   Three places said the Web Server DAT binds every interface and cannot be
   restricted. Measured on TouchDesigner 2025.33070: left blank, its Local Address
@@ -1803,6 +1819,43 @@
   have in that family at all (`particlesgpu` -> `COMP:particlesGpu`, `audioosc`,
   `blend_top`, `level_chop` and others). The build tool refuses a design that uses one,
   so nothing is lost silently.
+- **A design inside a wrapper is read whole by both tools, or refused by both** (ticket 151;
+  behaviour change). `td_build_project` takes a design as `network_design`, and the
+  builders also took one out of a `{"network_design": {...}}` object around it.
+  `td_validate` did not: it looked for operators on the wrapper, found none, and judged
+  only the operator types inside. A wire the build refuses, rows given twice or two
+  operators of one name were valid there. In any other key, the likely one being
+  `network` (the name of `td_validate`'s own argument), both tools passed the design and
+  the build answered SUCCESS with an empty project. So did a call that gave no design at
+  all (code review of 23 December 2026, finding 57).
+  - *A design in `network_design`* gets the answer the design itself gets, from both
+    tools, however often it is wrapped. That holds for the unknown-parameter check too: a
+    name under a top-level operator's `params` is looked up inside the wrapper as it is
+    outside it.
+  - *The `table_data` argument* reaches the design inside the wrapper. The rows were put
+    on the wrapper, where no builder looks: the build answered SUCCESS and the Table DAT
+    was empty.
+  - *Refused by both tools, in one sentence and before a file is written:* a design in a
+    key neither tool reads (the sentence names the key); an object with none of
+    `operators`, `containers` and `connections`; an operator list, wires, `table_data` or
+    `expressions` beside `network_design`, which the build left out without a word; and a
+    `network_design` that is no object, which ended in an internal error.
+  - *`td_build_project` with no design* is refused and names what the call holds instead.
+    A background build is refused at once, not after it started.
+  - `{"operators": []}` is an empty design that is meant, and stays valid.
+
+  What is inside the wrapper is the design: a `meta`, `project` or `standalone` beside it
+  is not read (the build never read one there). The rule is in `core/design.py`, and both
+  builders, `td_validate`, `td_convert` and the layout planner ask it.
+  `docs/KNOWN_ISSUES.md` loses the row "A design inside a wrapper".
+
+  Measured on 6,188 designs (the test suite's, the reviews', 381 hand-written, 50 of
+  them for this ticket), each through `td_validate`, the type check and both builders
+  before and after: 110 moved, all of them wrapped or with nothing to build. No built
+  file changed. 18 move from built to refused, each a shape written for this ticket that
+  lost its design or a part of it; 5 of the reviews' designs do so in `td_build_project`,
+  for a top-level operator with no family, which it refuses without the wrapper too. The
+  110 designs in a sound wrapper get the answer of the design inside, letter for letter.
 - **One reader for a design** (ticket 59, stages 1 and 2). A design can hold a node's
   children under `operators`, `network.operators`, `children` or the `"parent"` form, and
   its parameters under `params`, `parameters`, `expressions` or a list of expressions
@@ -2064,10 +2117,9 @@
   TouchDesigner. `docs/KNOWN_ISSUES.md` loses the row "Four component wire rules only the
   build applies".
   Not in this change, and older than it: a design wrapped as `{"network_design": {...}}`
-  is read whole by the build, while `td_validate` judges only its operator types, so a
-  wire rule, rows given twice or two operators of one name are valid there and refused
-  by the build. Found by this change's corpus comparison (three of the review's
-  designs); `docs/KNOWN_ISSUES.md` has a row for it now.
+  was read whole by the build, while `td_validate` judged only its operator types. Found
+  by this change's corpus comparison (three of the review's designs); ticket 151 (its
+  entry follows ticket 87's) closes it.
 
   Measured on 3,872 designs (the test suite's, the two reviews', 255 hand-written), each
   through `td_validate` and both builders before and after: 388 moved. Before, 70
@@ -2170,6 +2222,18 @@
   Still open: a `.toe` build does not read `"parent"` (it writes the operator at the top
   level and says nothing), and an expression listed at design level that sets a docked
   DAT's parameter is not yet seen by the planner; both belong to ticket 59.
+- **`td_validate`'s answer for a design that cannot be read stops at the answer budget and
+  says so** (ticket 169; finding 60 of the review of pull requests 210 and 213). That
+  answer had a stop of its own: 50 sentences, whatever their size, and no word about the
+  rest. 80 wrong wires into a component with 24 In ops answered with 32,415 bytes, where a
+  session reads 24,576 whole, and left 30 of the 80 out unsaid. It now goes through the
+  stop every other answer has: the sentences that fit, and `not_listed` for the rest. An
+  answer that fits lists every sentence, also past 50.
+  A sentence about a component's connectors names the first eight In or Out ops and says
+  how many more there are, in `td_validate` and in the build (`MCP/engine/core/wires.py`).
+  No component of the shipped palette has more than six. The design above now answers with
+  24,384 bytes, 62 sentences and "18 more". The 1,850 answers of ticket 150's 925 designs
+  (130 of them for a design that cannot be read) are byte for byte the same.
 - **`td_build_project` judges an operator type as `td_validate` does** (ticket 84).
   The build tool had a type check of its own in front of the builder. It walked a design
   by its own rule, so the two tools gave two answers for one design, in both directions:

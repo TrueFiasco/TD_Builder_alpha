@@ -115,8 +115,6 @@ def _nested(params):
         "a container inside a container":
             {"containers": [{"name": "box", "containers": [
                 {"name": "inner", "params": params, "operators": [_noise()]}]}]},
-        "the top level of a design wrapped in network_design":
-            {"network_design": {"operators": [_noise(params=params)]}},
     }
 
 
@@ -176,6 +174,20 @@ def test_a_made_up_name_under_params_at_the_top_level_is_an_error():
     assert _semantic({"operators": [_noise(params={"nosuchpar": 1, "seed": 2})]}) == [
         ("UNKNOWN_PARAMETER", "operators[0].parameters.nosuchpar",
          "Parameter 'nosuchpar' does not exist for TOP:noise")]
+
+
+def test_a_design_in_network_design_is_the_design_itself():
+    """Ticket 151: the wrapper is not a level of the design. The operators inside it are
+    top-level operators for td_validate as they are for the build, so a name under their
+    ``params`` is looked up as it is without the wrapper. (Ticket 83 had listed this
+    place among those below the top level, where td_validate then read only types.)"""
+    for params in ({"nosuchpar": 1, "seed": 2}, {"oldseed": 1}, {"seed": 2}):
+        plain = {"operators": [_noise(params=params)]}
+        for wrapped in ({"network_design": plain}, {"network_design": {"network_design": plain}}):
+            assert _semantic(wrapped) == _semantic(plain)
+            assert _converter().from_builder(wrapped).nested_operators == []
+    assert _codes({"network_design": {"operators": [_noise(params={"nosuchpar": 1})]}}) \
+        == ["UNKNOWN_PARAMETER"]
 
 
 def test_a_renamed_name_under_params_at_the_top_level_is_a_warning():

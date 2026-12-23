@@ -19,8 +19,8 @@ the expanded folder the builder writes.
 snapshot needs no branch switching here. The KB has to be in that checkout's ``KB/``: a
 build that writes a parameter reads ``KB/operators.json``.
 
-Paths below the work folder are written as ``<OUT>``, so two snapshots do not differ by
-where they were made.
+Paths below the work folder are written as ``<OUT>``, and the builder's own temporary
+folders as ``<TMP>``, so two snapshots do not differ by where or when they were made.
 """
 import argparse
 import copy
@@ -28,6 +28,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -36,14 +37,17 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 PARTS = ("validate", "toe", "tox")
+# A folder the builder makes to read an external .tox: its name is random.
+_RANDOM_FOLDER = re.compile(r"td_extmanifest_[A-Za-z0-9_]+")
 
 
 def _without_out(value, forms):
-    """``value`` with every spelling of the output folder replaced by ``<OUT>``."""
+    """``value`` with every spelling of the output folder replaced by ``<OUT>`` and the
+    random part of a temporary folder's name by ``<TMP>``."""
     if isinstance(value, str):
         for form in forms:
             value = value.replace(form, "<OUT>")
-        return value
+        return _RANDOM_FOLDER.sub("td_extmanifest_<TMP>", value)
     if isinstance(value, list):
         return [_without_out(v, forms) for v in value]
     if isinstance(value, dict):

@@ -24,10 +24,11 @@ py -3.11 scripts/design_corpus/collect.py <scratch>/corpus.jsonl --tests --track
   the recorder, about ten minutes);
 - `--track-a`: one design for each operator of the ground truth, the ones the Track A gate builds.
 
-On 23 December 2026 this gave 1,463 designs: 684 from the tests, 669 from Track A, 107 written by
+On 23 December 2026 this gave 1,595 designs: 816 from the tests, 669 from Track A, 107 written by
 hand, 3 from the traces (most trace designs are also built by a test). When your change adds tests,
 run `collect.py --tests` again on your branch into the same file: a design already there is not
-added twice.
+added twice. (A design that holds a temporary path, such as a test's own `.tox` file, is a new design
+on every run: about 25 of them. Both snapshots answer them alike.)
 
 **2. Take a snapshot with the code before the change and one with the code after:**
 

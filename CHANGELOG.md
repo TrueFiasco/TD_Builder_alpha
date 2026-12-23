@@ -569,14 +569,15 @@
   **The comparison scripts are in the repository now** (`scripts/design_corpus/`, with a
   README): collect the designs of the tests, the replay traces and Track A, run each
   through `td_validate` and both builders with the code before a change and after it,
-  and name every design that differs. For this change, on 1,463 designs (the 1,195 of
-  ticket 59 and 268 added for the spellings and the gaps): 1,308 identical; 144 have
-  their children now, each a design that uses one of the 19 spellings; 7 are the wire
-  into a component with no In ops; 4 the unnamed component. Of the 1,195 earlier designs
-  one differs, an existing test of that wire: not valid before or after, in the build's
-  sentence now. The answers of `td_validate` that moved from valid are all among the
-  added designs: that wire (5 designs the build refused already) and a made-up operator
-  type inside a `baseCOMP` (1 design, an error now that the children are read).
+  and name every design that differs. For this change, on 1,595 designs (the 1,195 of
+  ticket 59, 132 from a new recording of the tests, 268 added for the spellings and the gaps):
+  1,438 identical; 145 have their children now, each a design that uses one of the 19
+  spellings; 7 are the wire into a component with no In ops; 5 the unnamed component.
+  Among the designs `main` already had, three differ: an existing test of that wire
+  (not valid before or after, in the build's sentence now) and two existing tests of an
+  unnamed component. The answers of `td_validate` that moved from valid are all among
+  the designs added here: that wire (5 designs the build refused already) and a made-up
+  operator type inside a `baseCOMP` (1 design, an error now that the children are read).
 - **One reader for a design** (ticket 59, stages 1 and 2). A design can hold a node's
   children under `operators`, `network.operators`, `children` or the `"parent"` form, and
   its parameters under `params`, `parameters`, `expressions` or a list of expressions

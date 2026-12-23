@@ -3,7 +3,7 @@
 MCP/engine/api/validate.py::build_validation_stack is THE one place the
 OperatorRegistry -> FormatConverter -> ValidationPipeline trio is wired
 (consumers: mcp_server.py, eval/agent_eval/score.py,
-eval/build_gate/track_a_offline.py, api/network_builder.py, cli/td_validate.py).
+eval/build_gate/track_a_offline.py, cli/td_validate.py, cli/td_build.py).
 Two contracts a refactor could silently break, both proven behaviorally in
 fresh subprocesses:
 

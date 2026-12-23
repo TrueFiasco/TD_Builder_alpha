@@ -175,8 +175,8 @@ def main() -> int:
 
     # builder JSON -> toc/dir -> toe
     # FIX: Use original lossless network (with raw_files), not rebuilt_network from builder JSON
-    # The builder JSON doesn't have lossless_data, so rebuilt_network would use BASIC mode
-    # and lose .network/.gnode/.panel files
+    # The builder JSON has no lossless_data, so TOEBuilder refuses it (and it lacks the
+    # .network/.gnode/.panel files)
     print(f"[5/5] build + toecollapse")
     rebuilt_project = out_dir / f"{base}.rebuilt.{mode}"
     rebuilt_toc = TOEBuilder(network, verbose=False).build(rebuilt_project, mode=mode)

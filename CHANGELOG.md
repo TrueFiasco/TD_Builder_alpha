@@ -3,6 +3,35 @@
 ## Unreleased
 
 ### Changed
+- **The parameter writer's steps are engine modules that a check of a design can read**
+  (ticket 104, menu check slice 2; a move: no built file and no `td_validate` answer
+  changes, and nothing judges a value yet). A check of a design's menu values (tickets 106
+  and 107) must judge a value if and only if the build writes it as a menu value. That
+  holds only when both run the same code, so the steps left the builder as they were:
+  - `MCP/engine/core/param_values.py`: how one value is read (plain, `{"value": ...}`,
+    `{"expr": ...}`, td_convert's form) and when a plain text is taken for an expression.
+  - `MCP/engine/core/param_names.py`: the name a parameter is written under (the alias
+    table, the KB's names and labels, the sibling rule), and the two rules that take names
+    out of a DAT's and a list operator's parameters. `param_name_resolver.py` keeps its
+    public names and asks this module; the KB is still parsed once.
+  - `MCP/engine/core/menu_values.py`: the walk `_param_lines` held (which parameters leave
+    as a resolution, a vector or a numbered list, which name is left out, which run on an
+    expression), and `menu_step(node, parts)`: every (name as given, name as written,
+    value) that reaches the menu step.
+  - `design_parts.writer_params(node, parts)`: the dictionary the writer gets for a node.
+    Out of it are what the build writes another way: every parameter of a palette
+    component, `subcompname` of an external component, a DAT's file link, a component's
+    custom values, list items, and a GLSL TOP's shader links. In it are the values the build
+    sets itself (`attribscope` on a SOP to CHOP, `outputattrs` on a GLSL POP). All four
+    calls of `_param_lines` take their dictionary from it.
+  - `resolve_menu_value` and both value maps are untouched.
+  - Proof: 6,196 designs (`scripts/design_corpus`, 39 of them new and hand-written
+    for this move) snapshotted before and after: no built file, no warning and no
+    `td_validate` answer differs. Over the same designs a test watches `resolve_menu_value`
+    in both builders: 25,325 nodes, 53,508 values, each one yielded by `menu_step`
+    under the same name and in the same order. The 38 values a check of the design alone
+    does not see are the sources a build gives a conversion operator from its first wire,
+    each an expression.
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"
@@ -511,6 +540,29 @@
   `warnings` that the `shaders/` folder there is no longer used; it does not delete it.
   Links stay relative, never absolute (ticket 17). The `td_build_project` description, the
   skill's error table and the GLSL expert prompts say the same.
+- **The offline command line builds with the build `td_build_project` runs** (ticket 111;
+  behaviour change for `Tools/offline Builder tools/td_build.py`; the tool's answers and files
+  do not change). The command had a writer of its own that checked nothing and read a design
+  shape no other part of TD Builder reads: a design in the tool's shape gave "0 operators ...
+  Success!", and a parameter or a wire it could not take was left out without a word. Now one
+  design gives the same files, the same refusal and the same answer on both roads:
+  - it reads the design `td_build_project` and `td_validate.py` take, and prints the tool's
+    answer as JSON on stdout (`--verbose` puts the builder's log on stderr);
+  - it writes the packed `.toe` or `.tox`; the `toecollapse` step by hand is only needed when
+    that program is not found, and then the exit code is 1 and the command says so;
+  - **the old shape with `"nodes"` is refused** with a message that shows the one to write.
+    Nothing documented it, and `td_validate.py` read it as an empty design;
+  - `--format canonical` (it built an empty project) and `--no-validate` (the checks are the
+    build's own now) are gone; `--format lossless` works as before;
+  - exit codes: 0 built, 1 not built, 2 the command could not start. The launcher passes them on;
+    it ended with 0 whatever happened.
+
+  The build functions moved from `MCP/server_core/mcp_server.py` to
+  `MCP/server_core/design_build.py`, which needs neither the server nor the `mcp` package. The
+  command's own writer is gone: `api/network_builder.py` is in `quarantine/`, and the half of
+  `TOEBuilder` that wrote new projects is deleted (it now refuses a network that was not
+  parsed from a file). The notes on "BASIC mode" in the README, the demo walkthrough, the known
+  issues and the how-to skill's `offline.md` described that writer and are corrected.
 - **The KB's menu lists are guarded** (menu-token ticket 12). `scripts/census_guard.py`
   checked which operators the KB holds and nothing about their menus, so a KB in which a
   whole family had lost its lists passed every test. It now also pins, for each family,
@@ -2332,6 +2384,14 @@
   callbacks DAT in TouchDesigner too, but its text has not been read, so a built one
   still has none. A test goes over all 61 operators of the KB with a `callbacks`
   parameter and holds the reason for each of the eight without an entry.
+- **A design's own helper DAT is linked wherever it stands in the list** (ticket 160). A
+  design may bring its own DAT for an operator's code and name it by the convention, such
+  as `script1_callbacks` for `script1`. Listed after the operator it was linked; listed
+  before it, and without `callbacks` set, the build reported success and wrote no link, so
+  the operator never ran that code. Both orders now write the same parameter file, for
+  every helper with a link parameter (callbacks, shader, rules and table DATs), in a
+  `.toe` and a `.tox`, inside a component as well. A link the design sets is kept, and an
+  operator of that name that is no DAT is not linked when it comes first.
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

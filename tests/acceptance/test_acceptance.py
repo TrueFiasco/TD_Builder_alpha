@@ -11,8 +11,8 @@ See tests/README.md for the gate overview. Scoring rules:
   - Live-TD tools with TouchDesigner not running: a clear "not running"
     message is a PASS (graceful fallback); if TD is up they must return real
     data.
-  - Known limitations (find_similar_networks may be []; BASIC-mode build
-    warnings) count as PASS when they return without error.
+  - Known limitations (find_similar_networks may be []) count as PASS when
+    they return without error.
 """
 from __future__ import annotations
 
@@ -276,8 +276,8 @@ def test_p13_build_offline(probe):
     r = probe.call("td_build_project", {"design": BUILD_DESIGN,
                                         "project_name": "smoke_build",
                                         "mode": "tox"})
-    # BASIC-mode parameter warnings are a documented limitation -> still PASS
-    # as long as it produced output without an error envelope.
+    # Warnings in the answer still PASS, as long as it produced output without an
+    # error envelope.
     if not r.ok:
         # A real .tox needs TD's toecollapse ("headless yes, TD-free no").
         # On a machine WITHOUT the binary (hosted CI) the only acceptable

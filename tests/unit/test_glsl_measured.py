@@ -312,3 +312,20 @@ def test_an_older_component_does_not_say_which_dat_is_empty(answers):
     assert answers("glsl.measured_older_mat_dat_emptied").startswith(NO_RESULT + ": ")
     assert answers("glsl.measured_older_pop_dat_emptied").startswith(FAILED + ": ")
     assert answers("glsl.measured_older_select_pop").startswith(NO_RESULT + ": ")
+
+
+def test_what_an_older_component_leaves_out_has_its_contract_row(answers, measured):
+    """A component older than MCP API 1.16.0 marks no shader DAT as empty and does
+    not list the shader DAT parameters an operator has. No sentence says so in an
+    answer, so it is a row of its own and a clause of the README's paragraph."""
+    contract = sys.modules["bridge_contract"]
+    row = contract.CAPABILITIES["glsl_empty_dat"]
+    assert (row.kind, row.since) == ("leaves_out", "1.16.0")
+    assert "get_glsl_status" in row.tools
+    for name, reply in measured["mcp_api_1_16_0"].items():
+        assert contract.has("glsl_empty_dat", reply), name
+    for name, reply in measured["mcp_api_1_15_0"].items():
+        assert not contract.has("glsl_empty_dat", reply), name
+    readme = " ".join(open(os.path.join(
+        _REPO_ROOT, "MCP", "td-webserver", "README.md"), encoding="utf-8").read().split())
+    assert row.readme and " ".join(row.readme.split()) in readme

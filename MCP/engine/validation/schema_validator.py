@@ -21,6 +21,31 @@ except ImportError:
 from core.models import ValidationError, StageReport
 
 
+def _in_order(schema_errors, document) -> List['JSONSchemaError']:
+    """The library's errors in one order for one document: by the place, in the order the
+    document gives its parts (what holds a fault before what is inside it), then by the rule
+    that is broken, then by the text. The library checks the names under
+    ``additionalProperties`` (an operator's parameters) as a set, so its own order follows
+    Python's hash seed: two answers for one design differed, and the answer budget cut
+    another finding from run to run (ticket 162)."""
+    positions: Dict[int, Dict[str, int]] = {}    # id(an object of the document) -> its keys
+
+    def place(err):
+        steps, here = [], document
+        for step in err.absolute_path:
+            if isinstance(here, dict):
+                keys = positions.get(id(here))
+                if keys is None:
+                    keys = positions[id(here)] = {key: i for i, key in enumerate(here)}
+                steps.append(keys[step])
+            else:
+                steps.append(step)
+            here = here[step]
+        return steps
+
+    return sorted(schema_errors, key=lambda err: (place(err), str(err.validator), err.message))
+
+
 class SchemaValidator:
     """
     Stage 1: JSON Schema Validation.
@@ -164,7 +189,7 @@ class SchemaValidator:
                 raise Exception("Validator not initialized")
 
             # Validate
-            schema_errors = list(self.validator.iter_errors(network_dict))
+            schema_errors = _in_order(self.validator.iter_errors(network_dict), network_dict)
 
             for err in schema_errors:
                 # Convert jsonschema error to ValidationError

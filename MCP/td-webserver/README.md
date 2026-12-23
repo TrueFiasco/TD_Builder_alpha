@@ -197,8 +197,11 @@ A component older than 1.20.0 never comes back from a value that leads back to i
 twice (see "How much of a result is read"): a script whose last line is an extension
 with two helper objects that hold a reference to it hangs TouchDesigner. It also reads
 a generator without an end for ever, and evaluates every parameter of every operator in
-a list that a script or a method returns. Nothing in the client says so: swap the
-component, and until then end a script with a text, a number or a list of names.
+a list that a script or a method returns. An edit deletes a parameter's expression when
+the new text comes under another key than `expr` (see "Expressions, binds and
+constants"). Nothing in the client says so: swap the component, and until
+then end a script with a text, a number or a list of names, and write an expression as
+`{"mode": "expression", "expr": "..."}`.
 
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
@@ -293,6 +296,33 @@ carries the compile receipt. A name the node lacks is listed as not set with the
 reason; the node stays, and the call is marked failed. The create step took and
 reported parameters before (1.6.0 on); what is new is the tool argument, the
 count and the receipt.
+
+## Expressions, binds and constants
+
+`update_td_node_parameters`, and `create_td_node` with `parameters`, take for each
+parameter a plain value or one of these objects:
+
+- `{"mode": "expression", "expr": "<text>"}`
+- `{"mode": "bind", "bindExpr": "<text>"}` (`expr` is another spelling)
+- `{"mode": "constant", "val": <value>}` (`value` is another spelling)
+- `{"mode": "export"}`: the mode alone; the source of an export is set in an Export DAT
+- `{"raw": <value>}`: the value as it is, for a menu (see "Menu values") or for a custom
+  parameter that holds a Python object
+
+Since MCP API 1.20.0 the object is read whole before the parameter is touched. One that is
+none of these is not written: the parameter is listed as not set, the reason shows the right
+form, and its mode, text and value stay as they were. That goes for a text under another key
+(`"expression"`, `"value"`, `"bind"`), a mode without its text, a text without its mode, and
+a constant that is missing, null or itself an object. An older component took a missing text
+for an empty one. TouchDesigner deletes the expression when it is given an empty text
+(measured on 2025.33550: the text is gone and the mode is constant), and the answer still
+said that the value had been read back as asked. An empty text under its own key
+(`"expr": ""`) is written as before, and the answer says what the parameter holds then.
+
+When TouchDesigner refuses a write, the parameter gets back the mode and the text it had;
+an older component left it in the new mode. What `_expressions` gives (see "Reading
+parameters") can be sent back as it is: `eval_error`, `exportOP` and `exportSource` are not
+looked at.
 
 ## Menu values
 

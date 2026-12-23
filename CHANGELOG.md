@@ -1234,6 +1234,14 @@
       module with one function gave 77,331 characters, and an exception an empty object). A
       Python object that has a `name` is shown by its attributes like any other.
     - Numbers, texts, lists and dicts come out as before.
+  - **An expression edit in the wrong form no longer deletes the expression** (ticket 190).
+    `{"mode": "expression", "expression": "me.time.frame"}` deleted the parameter's
+    expression, and the answer said that the value had been read back as asked: a text under
+    another key than `expr` counted as an empty one. An object that is not understood is now
+    refused before the parameter is touched, and the reason shows the right form. The same goes
+    for a bind and a constant, a mode without its text and a text without its mode. When
+    TouchDesigner itself refuses a write, the parameter gets back the mode and the text it had.
+    What `get_td_node_parameters` gives under `_expressions` can be sent back as it is.
 - **Live bridge, MCP API 1.19.0: a GLSL COMP that does not compile is an error in the error
   tools, and a compiler error keeps the lines that name what is wrong** (ticket 165; rebuilt
   `mcp_webserver_base.tox`, swap or reload the component as the README says).

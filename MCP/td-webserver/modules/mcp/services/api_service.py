@@ -441,30 +441,110 @@ def _same_value(asked, got) -> bool:
 	return str(asked) == str(got)
 
 
-def _read_back(target, asked):
-	"""``(same, value)`` for a parameter (or node attribute) just written.
+# --- what a write asks for (ticket 190, MCP API 1.20.0) -----------------------------
+# A parameter is written with a plain value, with ``{"raw": value}``, or with an object
+# that names the mode and holds the text or the value for it: the member of the parameter
+# it goes to, and the keys it may stand under.
+_MODE_WRITES = {
+	"EXPRESSION": ("expr", ("expr",)),
+	"BIND": ("bindExpr", ("bindExpr", "expr")),
+	"CONSTANT": ("val", ("val", "value")),
+}
 
-	A ``{"mode": ...}`` write is checked by its mode and expression text; a plain
-	value by ``par.val``; ``{"raw": value}`` as the value inside.
-	"""
-	if _is_raw(asked):
-		asked = asked["raw"]
-	if isinstance(asked, dict) and "mode" in asked:
-		mode = getattr(getattr(target, "mode", None), "name", None) or str(getattr(target, "mode", ""))
-		want = str(asked["mode"]).upper()
-		got = {"mode": mode.rsplit(".", 1)[-1].lower()}
-		same = got["mode"].upper() == want
-		key = {"EXPRESSION": "expr", "BIND": "bindExpr"}.get(want)
-		if key:
-			got[key] = _plain(getattr(target, key, None))
-			asked_text = asked.get(key, asked.get("expr", ""))
-			same = same and str(got[key]) == str(asked_text)
-		elif want == "CONSTANT":
-			got["val"] = _plain(getattr(target, "val", None))
-			same = same and _same_value(asked.get("val", asked.get("value")), got["val"])
-		return same, got
-	got = _plain(getattr(target, "val", target))
-	return _same_value(asked, got), got
+
+def _asked_write(value) -> tuple:
+	"""``(mode, member, content)``: what one write asks for. The mode is None for a value
+	written as it is, the member None for a mode alone (``export``).
+
+	Read whole before the parameter is touched, by the write and by the check after it. An
+	object that is none of the forms raises ValueError with the form it was meant as: a
+	missing text is not an empty one, which would delete the parameter's expression, and
+	TouchDesigner writes the text of any object into a text parameter without a word
+	(measured on 2025.33550)."""
+	if _is_raw(value):
+		return None, "val", value["raw"]
+	if not isinstance(value, dict):
+		return None, "val", value
+	mode = str(value.get("mode") or "").upper()
+	if mode == "EXPORT":
+		# W6.1 — par.mode = EXPORT is settable, but par.bindMaster is read-only in TD. The
+		# source of an EXPORT-mode parameter is wired by an Export DAT operator (rows from
+		# source-op.par to target-op.par), so only the mode can be set here.
+		if value.get("bindMaster"):
+			raise ValueError(
+				"EXPORT mode source binding cannot be set via par.bindMaster "
+				"(read-only in TD). Wire the source via an Export DAT "
+				"(rows: <source_op> <source_par> <target_op> <target_par>), "
+				"or use mode='bind' with bindExpr for the modern equivalent."
+			)
+		return mode, None, None
+	if mode and mode not in _MODE_WRITES:
+		raise ValueError(
+			f"unsupported mode: {mode!r}; "
+			"must be 'constant', 'expression', 'bind', or 'export'. Nothing was changed."
+		)
+	if mode:
+		member, keys = _MODE_WRITES[mode]
+		content = next((value[key] for key in keys if key in value), None)
+		if isinstance(content, str) or (
+			mode == "CONSTANT" and content is not None and not isinstance(content, dict)
+		):
+			return mode, member, content
+	raise ValueError(_right_form(mode, value))
+
+
+def _right_form(mode: str, value: dict) -> str:
+	"""Why an object is refused as a parameter's value, with the form to send instead. It
+	holds the caller's own text or value when there is no doubt which one that is."""
+	if not mode:
+		meant = {"expr": "EXPRESSION", "expression": "EXPRESSION", "bindExpr": "BIND",
+				 "bind": "BIND", "val": "CONSTANT", "value": "CONSTANT"}
+		kinds = {meant[key] for key in value if key in meant}
+		mode = kinds.pop() if len(kinds) == 1 else ""
+	member, keys = _MODE_WRITES.get(mode, ("expr", ("expr",)))
+	given = [v for key, v in value.items() if key != "mode" and v is not None]
+	mine = given[0] if len(given) == 1 and mode else None
+	if mode == "CONSTANT" and isinstance(mine, dict):
+		return (
+			"an object is not a value a parameter can hold; a custom parameter that holds "
+			f"Python objects takes {json.dumps({'raw': mine}, default=str)}. Nothing was changed."
+		)
+	if mine is None or isinstance(mine, (dict, list)):
+		shown = "<value>" if mode == "CONSTANT" else '"<text>"'
+	else:
+		shown = json.dumps(mine if mode == "CONSTANT" else str(mine), default=str)
+	form = f'{{"mode": "{(mode or "EXPRESSION").lower()}", "{member}": {shown}}}'
+	got = ", ".join(f'"{key}"' for key in value) or "nothing"
+	if mode:
+		needs = f'a {mode.lower()} is written as {form}'
+	else:
+		needs = (
+			f'a parameter takes a plain value, {form}, {{"mode": "bind", "bindExpr": '
+			'"<text>"} or {"mode": "constant", "val": <value>}'
+		)
+	return f"{needs}; the object sent has {got}. Nothing was changed."
+
+
+def _mode_word(par) -> str:
+	"""``expression``: the parameter's mode now, in lower case."""
+	mode = getattr(par, "mode", None)
+	return str(getattr(mode, "name", None) or mode or "").rsplit(".", 1)[-1].lower()
+
+
+def _read_back(target, asked):
+	"""``(same, value)`` for a parameter just written: a mode by its name and its text or
+	value, anything else by ``par.val``."""
+	mode, member, content = _asked_write(asked)
+	if mode is None:
+		got = _plain(getattr(target, "val", target))
+		return _same_value(content, got), got
+	got = {"mode": _mode_word(target)}
+	same = got["mode"] == mode.lower()
+	if member is not None:
+		got[member] = _plain(getattr(target, member, None))
+		same = same and (
+			_same_value(content, got[member]) if member == "val" else str(got[member]) == content)
+	return same, got
 
 
 # --- menu values (ticket 108, MCP API 1.17.0) --------------------------------------
@@ -541,11 +621,10 @@ def _menu_value(name, value, menus):
 	a name the call marks raw, for ``{"raw": ...}``, and for every other mode."""
 	if name in menus.raw:
 		return False, None
-	if isinstance(value, dict):
-		if "mode" in value and str(value["mode"]).upper() == "CONSTANT":
-			return True, value.get("val", value.get("value"))
+	if _is_raw(value):
 		return False, None
-	return True, value
+	mode, _member, content = _asked_write(value)
+	return (True, content) if mode in (None, "CONSTANT") else (False, None)
 
 
 def _menu_of(node, par, name, menus):
@@ -3240,13 +3319,14 @@ class TouchDesignerApiService(IApiService):
 
 		W6.1 (B33) — accept dict-shape values for mode-aware parameter writes:
 
-		  {"mode": "constant",   "val": <scalar>}     # explicit constant assignment
+		  {"mode": "constant",   "val": <scalar>}     # explicit constant assignment (or "value")
 		  {"mode": "expression", "expr": "<text>"}    # Python expression (e.g. "absTime.frame * 0.1")
 		  {"mode": "bind",       "bindExpr": "<text>"}  # bind expression (or "expr" as alias)
-		  {"mode": "export",     "bindMaster": "/op/path:par_name"}  # bind to another op's Par
+		  {"mode": "export"}                          # the mode alone; the source is an Export DAT's
 
-		Scalar values (anything not a dict-with-mode) pass through to par.val
-		unchanged — backwards-compatible with pre-W6.1 callers.
+		Any other object is refused before the parameter is touched, with the right form
+		in the reason (``_asked_write``, ticket 190). Everything that is no object passes
+		through to par.val unchanged — backwards-compatible with pre-W6.1 callers.
 
 		Round-trip-compatible with Wave 3 B23's _expressions sidecar: the read
 		side emits {mode: 'expression', expr: '...', eval_error?: '...'} and
@@ -3262,47 +3342,40 @@ class TouchDesignerApiService(IApiService):
 		Raises ValueError for unsupported modes or malformed `bindMaster`.
 		TD raises its own exceptions when a param doesn't support the requested
 		mode (e.g. menu-int params can't take expressions) — those propagate
-		up to update_node's failed[] list.
+		up to update_node's failed[] list, with the mode and the texts put back.
 
 		``{"raw": value}`` (MCP API 1.17.0) is the value itself, written as it is.
 		"""
-		if _is_raw(value):
-			value = value["raw"]
-		if isinstance(value, dict) and "mode" in value:
-			ParMode = type(par.mode)
-			mode_name = str(value["mode"]).upper()
-			if mode_name == "EXPRESSION":
-				par.mode = ParMode.EXPRESSION
-				par.expr = value.get("expr", "")
-			elif mode_name == "CONSTANT":
-				par.mode = ParMode.CONSTANT
-				par.val = value.get("val", value.get("value"))
-			elif mode_name == "BIND":
-				par.mode = ParMode.BIND
-				par.bindExpr = value.get("bindExpr", value.get("expr", ""))
-			elif mode_name == "EXPORT":
-				# W6.1 — par.mode = EXPORT is settable, but par.bindMaster is
-				# read-only in TD. The source for an EXPORT-mode param must be
-				# wired via an Export DAT operator (rows mapping source-op.par
-				# to target-op.par). We can set the mode flag here; the source
-				# is the caller's responsibility. If the caller supplied
-				# `bindMaster` expecting us to wire it, raise an actionable error.
-				if value.get("bindMaster"):
-					raise ValueError(
-						"EXPORT mode source binding cannot be set via par.bindMaster "
-						"(read-only in TD). Wire the source via an Export DAT "
-						"(rows: <source_op> <source_par> <target_op> <target_par>), "
-						"or use mode='bind' with bindExpr for the modern equivalent."
-					)
-				par.mode = ParMode.EXPORT
-			else:
-				raise ValueError(
-					f"unsupported mode: {mode_name!r}; "
-					f"must be 'constant', 'expression', 'bind', or 'export'"
-				)
+		mode, member, content = _asked_write(value)
+		if mode is None:
+			par.val = content
 			return
-		# Scalar path — existing behavior, unchanged.
-		par.val = value
+		before = par.mode
+		texts = {name: getattr(par, name, None) for name in ("expr", "bindExpr")}
+		try:
+			par.mode = getattr(type(before), mode)
+			if member is not None:
+				setattr(par, member, content)
+		except Exception as refused:
+			stuck = self._put_back(par, before, texts)
+			if stuck:
+				raise ValueError(f"{refused} {stuck}") from refused
+			raise
+
+	@staticmethod
+	def _put_back(par, mode, texts) -> str:
+		"""Give a parameter back the mode and the texts it had before a write that failed.
+		Writing a text can change the mode, so the mode comes last. Says in words what
+		could not be put back, else ``""``."""
+		try:
+			for name, text in texts.items():
+				if text is not None and getattr(par, name, None) != text:
+					setattr(par, name, text)
+			if par.mode != mode:
+				par.mode = mode
+			return ""
+		except Exception as stuck:  # noqa: BLE001
+			return f"And its mode is now {_mode_word(par)}: the one before could not be put back ({stuck})."
 
 	def _write_properties(self, node, properties, menus=None) -> tuple:
 		"""Write ``{name: value}`` onto a node's parameters (or plain attributes).
@@ -3348,6 +3421,7 @@ class TouchDesignerApiService(IApiService):
 			if hasattr(node.par, prop_name):
 				par = getattr(node.par, prop_name)
 				if hasattr(par, "val"):
+					_asked_write(prop_value)  # raises for an object that is none of the forms
 					verdict, plain, refusal = _menu_verdict(node, par, prop_name, prop_value, menus)
 					if refusal is not None:
 						if again is not None:
@@ -3374,6 +3448,10 @@ class TouchDesignerApiService(IApiService):
 					return
 			elif hasattr(node, prop_name):
 				prop = getattr(node, prop_name)
+				if isinstance(prop_value, dict):
+					raise ValueError(
+						f"`{prop_name}` is no parameter but an attribute of the node, and takes a "
+						"plain value, not an object. Nothing was changed.")
 				if isinstance(prop, (int, float, str)):
 					setattr(node, prop_name, prop_value)
 					updated.append(prop_name)

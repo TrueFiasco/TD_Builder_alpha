@@ -759,6 +759,13 @@ _ROWS = (
         shows="nothing the client says: an older component gives an operator inside a list "
               "with every one of its parameters, each evaluated for it",
         readme="evaluates every parameter of every operator in a list"),
+    Capability(
+        key="mode_writes_read_first", since="1.20.0", kind="cannot_tell",
+        tools=("update_td_node_parameters", "create_td_node"),
+        shows='nothing: an older component takes {"mode": "expression", "expression": ...} for '
+              'an empty expression, deletes the one that is there and says that the value was '
+              'read back as asked',
+        readme="deletes a parameter's expression when the new text comes under another key"),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

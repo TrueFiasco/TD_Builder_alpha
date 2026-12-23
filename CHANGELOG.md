@@ -2566,6 +2566,26 @@
     only built files that differ are those of 28 of the 33 designs written for this
     change. 41 designs are refused now for two sources: 39 made at random, 2 written for
     it.
+- **A wire is written for the operators of its own level only** (ticket 173). The builder
+  kept every wire under the name of the container right above it, so operators that share
+  their name and their container's name were one place. In a `.toe` and a `.tox`, all of
+  it answered with SUCCESS unless said otherwise:
+  - `a/t` and `x/a/t` were each written with the wires of both, and an operator with no
+    wire was written with the wires of an operator of its name at the top level (`t`
+    wired, `a/t` not).
+  - In a `.tox` named like a component inside it (`shape`), a wire from that component
+    was written as `out1` instead of `shape/out1`; in a `.toe`, one from a component
+    named `project1`.
+  - With a component `b` in `a` and another in `x/a`, a wire from `b` was refused by the
+    build ("more than one component in the design is reachable by that name") and valid
+    for `td_validate`. The `b` of the wire's own level is taken now, always; `b` where
+    that level has none is refused as before.
+  - Of two palette or `external_tox` components with one name, the first gave its In and
+    Out ops to both, or the second lost its wires. A palette or `external_tox` component
+    inside a component listed under `"operators"` was not known at all: a wire from it
+    was written without its Out op, and TouchDesigner drops such a wire.
+  - Every wire is kept by its path below the project now. A refusal by the build names a
+    component by that path (`x/a/b`, not `a/b`), as `td_validate` does.
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

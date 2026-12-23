@@ -117,6 +117,10 @@ CASES = {
     "the project is named like a component wired into another": (
         "b", _top([_box("b"), _through("d"), _op("t")], [("b", "d"), ("d", "t")]),
         {"d": [("in1", "b/out1")], "t": [(0, "d/out1")]}),
+    "a slash in the project's name": (
+        "x/b", _top([_box("b"), _op("t"), _comp("x", [_box("b"), _op("t")], [("b", "t")])],
+                    [("b", "t")]),
+        {"t": [(0, "b/out1")], "x/t": [(0, "b/out1")]}),
     "b in a, and b in x/a": (
         "p", _top([_comp("a", [_box("b"), _op("t")], [("b", "t")]),
                    _comp("x", [_comp("a", [_through("b"), _op("n", "noise"), _op("t")],
@@ -282,6 +286,19 @@ def test_an_operator_of_a_loaded_components_name_is_an_operator(tmp_path, loaded
                    _comp("x", [_comp("a", [_op("f", "noise"), _op("t")], [("f", "t")])])])
     assert _wires(_write(tmp_path / "out", design, mode)) == {
         "a/t": [(0, "f/oneOut")], "x/a/t": [(0, "f")]}
+
+
+@BOTH
+def test_the_advice_of_a_refusal_can_be_written_where_the_wire_is(tmp_path, loaded, mode):
+    """The source is named by its whole path; what to write instead is a source of that
+    level, and the build takes it."""
+    def design(source):
+        return _top([_comp("x", [_comp("a", [loaded("f", "one"), _op("t")], [(source, "t")])])])
+    with pytest.raises(ValueError, match="component 'x/a/f'") as said:
+        _write(tmp_path / "out", design("f/nosuch"), mode)
+    advice = re.search(r'Use "from": "([^"]*)"', str(said.value))[1]
+    assert _wires(_write(tmp_path / "out2", design(advice), mode)) == {
+        "x/a/t": [(0, "f/oneOut")]}
 
 
 @BOTH

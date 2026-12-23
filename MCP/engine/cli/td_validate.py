@@ -20,7 +20,7 @@ from pathlib import Path
 UNIFIED_SYSTEM_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(UNIFIED_SYSTEM_ROOT))
 
-from api.validate import build_validation_stack
+from api.validate import build_validation_stack, validate_finding
 
 
 def main():
@@ -123,22 +123,11 @@ Exit codes:
             "valid": report.valid,
             "total_errors": report.total_errors,
             "total_warnings": report.total_warnings,
-            "errors": [
-                {
-                    "stage": e.stage,
-                    "message": e.message,
-                    "severity": e.severity
-                }
-                for e in report.get_errors()
-            ],
-            "warnings": [
-                {
-                    "stage": w.stage,
-                    "message": w.message,
-                    "severity": w.severity
-                }
-                for w in report.get_warnings()
-            ]
+            # One shape for a finding here and in the td_validate tool (ticket 150):
+            # stage, message, severity, and the location when the validator has one.
+            # Every finding is listed: no answer budget cuts a terminal or a file.
+            "errors": [validate_finding(e) for e in report.get_errors()],
+            "warnings": [validate_finding(w) for w in report.get_warnings()]
         }
 
         if args.verbose:

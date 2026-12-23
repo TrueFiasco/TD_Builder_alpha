@@ -28,9 +28,88 @@
   counts any entry that is not a token, a code or a style word (none); the KB keeps no
   style (ticket 139 adds one). Style FileSave, a file the operator writes, is left out; File Out POP
   and Alembic Out POP give their `file` the style File and are listed as measured. A design
-  with no such parameter gets the answer it got before, byte for byte: of the 1,761 designs
-  of the design corpus, the 70 that changed differ in `files_needed` alone, and each sets a
+  with no such parameter gets the answer it got before, byte for byte: of the 2,006 designs
+  of the design corpus, the 72 that changed differ in `files_needed` alone, and each sets a
   file parameter. The corpus snapshot now records `files_needed`.
+- **The parameter writer's steps are engine modules that a check of a design can read**
+  (ticket 104, menu check slice 2; a move: no built file and no `td_validate` answer
+  changes, and nothing judges a value yet). A check of a design's menu values (tickets 106
+  and 107) must judge a value if and only if the build writes it as a menu value. That
+  holds only when both run the same code, so the steps left the builder as they were:
+  - `MCP/engine/core/param_values.py`: how one value is read (plain, `{"value": ...}`,
+    `{"expr": ...}`, td_convert's form) and when a plain text is taken for an expression.
+  - `MCP/engine/core/param_names.py`: the name a parameter is written under (the alias
+    table, the KB's names and labels, the sibling rule), and the two rules that take names
+    out of a DAT's and a list operator's parameters. `param_name_resolver.py` keeps its
+    public names and asks this module; the KB is still parsed once.
+  - `MCP/engine/core/menu_values.py`: the walk `_param_lines` held (which parameters leave
+    as a resolution, a vector or a numbered list, which name is left out, which run on an
+    expression), and `menu_step(node, parts)`: every (name as given, name as written,
+    value) that reaches the menu step.
+  - `design_parts.writer_params(node, parts)`: the dictionary the writer gets for a node.
+    Out of it are what the build writes another way: every parameter of a palette
+    component, `subcompname` of an external component, a DAT's file link, a component's
+    custom values, list items, and a GLSL TOP's shader links. In it are the values the build
+    sets itself (`attribscope` on a SOP to CHOP, `outputattrs` on a GLSL POP). All four
+    calls of `_param_lines` take their dictionary from it.
+  - `resolve_menu_value` and both value maps are untouched.
+  - Proof: 6,196 designs (`scripts/design_corpus`, 39 of them new and hand-written
+    for this move) snapshotted before and after: no built file, no warning and no
+    `td_validate` answer differs. Over the same designs a test watches `resolve_menu_value`
+    in both builders: 25,325 nodes, 53,508 values, each one yielded by `menu_step`
+    under the same name and in the same order. The 38 values a check of the design alone
+    does not see are the sources a build gives a conversion operator from its first wire,
+    each an expression.
+- **Expert prompts send a design or a shader to another expert only where the skill's
+  table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
+  Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"
+  and `td_glsl_expert` for a new GLSL POP or compute shader or a question `glsl.md` does
+  not answer, not for a small pixel shader. Three places in the prompts said otherwise and
+  win once a prompt is loaded; they now say what the rows say. In
+  `Agents/experts/td_designer/build.md` the GLSL rule no longer loads the GLSL expert for
+  every request that has a word such as `shader`: a small pixel shader starts from the
+  `glsl_templates` the designer already receives or from a KB example. Its build rule is
+  now "every design is validated and ends in a `td_build_project` call", with
+  `network_builder` from ten operators and the designer itself building a smaller one; the
+  two sentences that gave `docs/NON_NEGOTIABLES.md` as the source for "every design goes
+  to `network_builder`" are corrected, since that file names `td_validate` and
+  `td_build_project` and no expert. In `Agents/experts/network_builder/build.md` the check
+  "reject a design whose GLSL did not come from the GLSL expert" becomes: a GLSL POP or
+  compute shader is checked against the GLSL expert's rules, and a small pixel shader is
+  not rejected for where it came from. Two more lines said the same and are reworded: the
+  output line of `td_designer/plan.md` and the hand-off line of `ui_expert/build.md`.
+  `tests/unit/test_expert_prompts_fit_the_skill_rows.py` holds each place against the two
+  rows, reading the number and the GLSL condition from `SKILL.md`. No model run has
+  compared the two wordings: nothing is claimed about cost or quality. The part counts of
+  every expert's prompt are unchanged (`td_designer` build 5, `network_builder` build 4).
+  One sentence of the designer's prompt was wrong about the build and is corrected with
+  it: a `table_data` key that names no operator does not leave the table empty. Since
+  ticket 78 such a design is refused and no file is written, and since ticket 88
+  `td_validate` reads the rows of its own `table_data` argument the same way. The prompt
+  now quotes the sentence both tools give for its own WRONG example;
+  `tests/unit/test_designer_prompt_table_data_key.py` reads that example out of the
+  prompt, asks the engine, and holds the quote to the answer.
+- **Expertise: every "checked live" sentence has a record** (ticket 132; guidance text and
+  tests only). Run on TouchDesigner 2025.33550 in a scratch container and recorded in the
+  pull request:
+  - `td_glsl.yaml`: the GLSL-003 and GLSL-005 good examples are now whole shaders, both
+    compiled; the reserved-word lines give TouchDesigner's words; the `res` layout, read back
+    from a pixel, says so instead of "verified live".
+  - The GLSL expert's `build.md`: the claim that a page uniform declared again in a GLSL POP's
+    source fails now holds for a sampler only (a `float` or `vec3` compiled); the aspect cell
+    reads `res.z/res.w` and the resolution cell `res.zw`; the data-family heading says which
+    build it was seen on; the checklist names `TDOutputSwizzle()`, so part 1 of the build
+    prompt holds every fact a GLSL TOP shader must not miss.
+  - `td_parameters.yaml`: the wrong names say how they were read; `resolution` is only a
+    parameter group.
+  - The render pattern's camera stands at `tz 5`, where a new Camera COMP stands; at `tz -5`
+    the render was empty.
+  - The critic's `final_approval` passes at 0.75 with each criterion at 0.6, the numbers of its
+    config (it said 0.95 and 0.9).
+  - Ticket 57's corrections carry "seen on 2025.33550 only" marks.
+  - New tests: PR 166's GLSL facts and ticket 132's, each held by its words; part 1 of the
+    GLSL build prompt; no design pattern turns the camera away; the critic's pass marks for
+    all three review types. No prompt part count changed.
 - **How-to skill: a `.tox` that names a newer build, loaded by a script** (ticket 126, from
   ticket 100's measurement; guidance text only). Rule 3 in
   `Agents/td-builder-howto/live.md`, which holds the rule on dialogs a script opens, gains
@@ -466,9 +545,10 @@
   the same. Measured with KB 0.2.2 on 919 designs, plain and verbose (the corpus of
   `scripts/design_corpus/` without the designs from the tests, and four invalid ones made
   for this): each of the 1,838 answers is the former answer once `location` is taken out,
-  and 734 of them gained one. The places make the answer longer, and `td_validate` does not
-  cut its answer: forty unknown types in four components take 6,205 bytes (4,285 before),
-  and such an answer stays under the 24,576-byte answer budget up to 159 errors (233 before).
+  and 734 of them gained one. The places make the answer longer: forty unknown types in
+  four components take 6,205 bytes (4,285 before), and such an answer stays under the
+  24,576-byte answer budget up to 159 errors (233 before). A longer list stops at the
+  budget (ticket 150, under Fixed).
 - **A `.toe` build embeds its shader text by default** (ticket 72; behaviour change, owner
   ruling 2026-12-23: "Embed by default"). A `.toe` built with no `standalone` key is now
   one self-contained file, as a `.tox` already was: its docked shader, script and table
@@ -488,6 +568,29 @@
   `warnings` that the `shaders/` folder there is no longer used; it does not delete it.
   Links stay relative, never absolute (ticket 17). The `td_build_project` description, the
   skill's error table and the GLSL expert prompts say the same.
+- **The offline command line builds with the build `td_build_project` runs** (ticket 111;
+  behaviour change for `Tools/offline Builder tools/td_build.py`; the tool's answers and files
+  do not change). The command had a writer of its own that checked nothing and read a design
+  shape no other part of TD Builder reads: a design in the tool's shape gave "0 operators ...
+  Success!", and a parameter or a wire it could not take was left out without a word. Now one
+  design gives the same files, the same refusal and the same answer on both roads:
+  - it reads the design `td_build_project` and `td_validate.py` take, and prints the tool's
+    answer as JSON on stdout (`--verbose` puts the builder's log on stderr);
+  - it writes the packed `.toe` or `.tox`; the `toecollapse` step by hand is only needed when
+    that program is not found, and then the exit code is 1 and the command says so;
+  - **the old shape with `"nodes"` is refused** with a message that shows the one to write.
+    Nothing documented it, and `td_validate.py` read it as an empty design;
+  - `--format canonical` (it built an empty project) and `--no-validate` (the checks are the
+    build's own now) are gone; `--format lossless` works as before;
+  - exit codes: 0 built, 1 not built, 2 the command could not start. The launcher passes them on;
+    it ended with 0 whatever happened.
+
+  The build functions moved from `MCP/server_core/mcp_server.py` to
+  `MCP/server_core/design_build.py`, which needs neither the server nor the `mcp` package. The
+  command's own writer is gone: `api/network_builder.py` is in `quarantine/`, and the half of
+  `TOEBuilder` that wrote new projects is deleted (it now refuses a network that was not
+  parsed from a file). The notes on "BASIC mode" in the README, the demo walkthrough, the known
+  issues and the how-to skill's `offline.md` described that writer and are corrected.
 - **The KB's menu lists are guarded** (menu-token ticket 12). `scripts/census_guard.py`
   checked which operators the KB holds and nothing about their menus, so a KB in which a
   whole family had lost its lists passed every test. It now also pins, for each family,
@@ -732,6 +835,18 @@
   tab, a slash, a repeat, a number or an unsorted order, so a copy that treated one of these
   differently passed the test and gave another digest on a real KB. A second example holds
   them, and both copies are tested against one file, `tests/menus_digest_example.py`.
+- **25 declared defaults in the KB are the ones TouchDesigner has today** (ticket 158; build
+  code and data only, takes effect at the KB build after build three). They came from a
+  capture made with 2025.31760; 2025.33070 and 2025.33550 both declare another. 11 are menus:
+  `matattr0qualifier` on Attribute, GLSL, GLSL Advanced and GLSL Copy POP, `normal` and
+  `texture` on Circle POP, `pulseinpolarity` and `pulseoutpolarity` on Ouster TOP, `format`
+  on Screen Grab TOP, `polygons` on SOP to POP, `primattrclass` on Topology POP. The other 14:
+  `matattr0numrows` and `matattr0numcols` on the same four POPs, `lidarport`, `imuport` and
+  `nmeaignorevalidchar` on Ouster TOP, `rate` on MIDI In CHOP, `rootfolder` on Folder DAT and
+  `attribscope` on POP to CHOP. The generator of the corrections now compares every default
+  the KB lists with the measurement, and the build stops when a menu's default is not one of
+  its words. 18 menus whose default TouchDesigner itself keeps off the list
+  (`instancerottoorder` on Geometry COMP) are named in the data and pass.
 - **The KB says what is known about its menu lists** (ticket 95; build code and data only,
   takes effect at the next KB rebuild, no KB was built here). For a check of menu values that
   is still to come; nothing reads the new fields yet.
@@ -934,7 +1049,9 @@
   cheaper: the model now fetches more expert text. All three GLSL POP trials read the third
   part of the GLSL expert's prompt; the GLSL TOP trials stopped at the first or fetched
   none. Five side files were called for by no task, so nothing is known about them.
-  `docs/WHAT_IS_TESTED.md` records the run.
+  `docs/WHAT_IS_TESTED.md` records the run. Afterwards (ticket 149) its six GLSL builds
+  were loaded in TouchDesigner 2025.33550 and all compile, and none of the 59 stored
+  builds of this run and of round 2 names an operator by a word the KB does not have.
 - **The KB's guide pages reach the agent** (ticket 56; owner ruling 2026-12-23: "stub by
   default", the whole page on request). The KB holds about 700 wiki pages (Extensions,
   Custom Parameters, the palette components, Python modules, the GLSL guides) that no tool
@@ -1933,6 +2050,28 @@
   design's form and says the type sentence once that is gone, while the tool says the
   type first; and `td_validate` refuses an operator with no `"name"`, which the build
   writes as `op0`.
+- **`td_validate` stops a very long list of findings at the answer budget, and its command
+  line says where too** (ticket 150; the offline server's answer and the command line; the
+  validator is unchanged). The tool listed every finding: 400 operators of a type that does
+  not exist answered with 61,886 bytes, where a session reads 24,576 whole and the client
+  cuts the rest in the middle. A longer answer now lists the findings that fit the budget,
+  every error before any warning and each list from its start, and a new field
+  `not_listed` says how many more errors and warnings there are, and that fixing the listed
+  ones and validating again shows the rest. `valid`, `total_errors`, `total_warnings` and
+  the stage results of `"verbose": true` stay whole and true, so a cut list never makes a
+  design look valid. That part is never cut: it is 352 bytes for 400 errors and 780 with
+  the seven stage results, which do not grow with the design. How many findings fit is
+  measured against `ANSWER_MAX_BYTES`; no count is typed in. **An answer that fit before
+  is byte for byte the same**, and an answer with no finding is never changed. Measured with KB
+  0.2.2 on 925 designs, plain and verbose (the 919 of ticket 144 and six long ones): the
+  1,837 answers under the budget are unchanged, and the 13 over it now take 24,339 to
+  24,526 bytes, each list the start of the former one. The tool's description is
+  unchanged: the answer says so when it happens. A design that cannot be read keeps its
+  own stop at 50 sentences.
+  The command line (`Tools/offline Builder tools/td_validate.py --json`) shaped a finding
+  itself and gave no `location`. The tool and the command line now use one function,
+  `validate_finding` in `MCP/engine/api/validate.py`. The command line lists every finding:
+  it writes to a terminal or a file.
 - **A guide page no longer hides the operator a name stands for, and a bad stub file no
   longer breaks the lookup** (ticket 85; review of pull request 146, findings 24 and 25).
   `get_operator_info` answered a name the KB knows only from example networks with the
@@ -2227,6 +2366,24 @@
   (248 of those exports lose an unused text), and 2,063 expressions lose a second text
   or the end of their constant. The skill `td-network-analysis` says what the value of a
   `reference` is and where its driver is named. `mode='full'` is unchanged.
+- **A built Script POP and glTF In COMP come with their callbacks DAT** (ticket 103).
+  Made in TouchDesigner, both have a Text DAT docked below them that their `callbacks`
+  parameter names. The builder's table (`KB/docked_dats.json`) had no entry for them, so
+  a Script POP built offline had nowhere to put its code. Both join the table, with the
+  text TouchDesigner 2025.33550 gives a new one (read live, compared by checksum). Code
+  in a design's `callbacks` field goes in that DAT, and a design that names its own DAT
+  gets no second one. `get_operator_info` now lists the DAT for both. Art-Net DAT has a
+  callbacks DAT in TouchDesigner too, but its text has not been read, so a built one
+  still has none. A test goes over all 61 operators of the KB with a `callbacks`
+  parameter and holds the reason for each of the eight without an entry.
+- **A design's own helper DAT is linked wherever it stands in the list** (ticket 160). A
+  design may bring its own DAT for an operator's code and name it by the convention, such
+  as `script1_callbacks` for `script1`. Listed after the operator it was linked; listed
+  before it, and without `callbacks` set, the build reported success and wrote no link, so
+  the operator never ran that code. Both orders now write the same parameter file, for
+  every helper with a link parameter (callbacks, shader, rules and table DATs), in a
+  `.toe` and a `.tox`, inside a component as well. A link the design sets is kept, and an
+  operator of that name that is no DAT is not linked when it comes first.
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

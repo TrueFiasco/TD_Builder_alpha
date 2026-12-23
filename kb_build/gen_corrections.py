@@ -52,6 +52,11 @@ What a later build changed (--previous-measured), and the menus; for
  19  old menu words TouchDesigner still accepts, and the word
      each becomes (--menu-words, tried live)                  -> former_words
 
+Ticket 158 (23 Dec 2026):
+ 20  the declared default of a parameter whose record has
+     another (from the capture of December 2025), and of a
+     fixed menu whose own list lacks it                       -> defaults
+
 And two marks on single menus, for a check of menu values (ticket 95):
      a menu TouchDesigner fills from the machine whose record
      in the KB lists no values (machine_menus.UNLISTED)       -> machine_menus
@@ -74,6 +79,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -359,6 +365,45 @@ def menu_lists(meas: dict, after: dict[str, set], listed_words: dict[str, set]
     return fixed, text
 
 
+def _same(a, b) -> bool:
+    """Two defaults alike, a number by its value: float32 noise is no difference."""
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return math.isclose(a, b, rel_tol=1e-6, abs_tol=1e-9)
+    return a == b
+
+
+def measured_defaults(meas: dict, records: dict[str, list], after: dict[str, set],
+                      updates: dict[str, dict], notes: list[str]) -> dict[str, dict]:
+    """Edit 20: {KB name: {code: the default TouchDesigner declares}} where a record the KB
+    lists has another default (``updates``, edit 17, counted in), and for a fixed menu whose
+    own list lacks its default, so that corrections.check_defaults knows it is the measured
+    one. A record without a default stays without. A menu TouchDesigner fills from the
+    machine, and a value with a machine's shape, are left out."""
+    out: dict[str, dict] = {}
+    left_out = set()
+    for name, m in sorted(meas.items()):
+        for rec in records.get(name, []):
+            c = rec["code"]
+            spec = m["pars"].get(c)
+            have = updates.get(name, {}).get(c, {}).get("default", rec.get("default"))
+            if (spec is None or c not in after.get(name, set()) or have is None
+                    or spec.get("default") is None or _machine_menu(c, spec)
+                    or c in machine_menus.UNLISTED.get(name, ())):
+                continue
+            default, words = spec["default"], spec.get("menuNames")
+            off_list = spec.get("style") == "Menu" and bool(words) and default not in words
+            if _same(have, default) and not off_list:
+                continue
+            if machine_menus.machine_shape(default):
+                left_out.add(f"{name}.{c}")
+                continue
+            out.setdefault(name, {})[c] = default
+    if left_out:
+        notes.append(f"{len(left_out)} measured defaults look like machine values and are left "
+                     f"out: {', '.join(sorted(left_out))}")
+    return out
+
+
 def former_words(tried: dict, meas: dict) -> tuple[dict[str, dict], dict[str, list[str]]]:
     """(edit 19: {KB name: {code: {old word: the word it becomes}}}, {KB name: [codes
     of menus that keep any word]}) from the words tried live
@@ -545,6 +590,14 @@ def generate(edits: dict, measured: dict, measured_new: dict, tokens: str, kb: d
     for name, menus in text.items():
         op(name)["text_menus"] = menus
 
+    # Edit 20: the declared defaults the KB has otherwise.
+    records = {name: o.get("parameters", []) + [
+                   r for key in ("add", "group_records") for r in ops.get(name, {}).get(key, [])]
+               + list(ops.get(name, {}).get("rename", {}).values()) for name, o in kb_ops.items()}
+    updates = {name: o.get("update", {}) for name, o in ops.items()}
+    for name, codes in measured_defaults(meas, records, after, updates, notes).items():
+        op(name)["defaults"] = dict(sorted(codes.items()))
+
     # Edit 19: old menu words TouchDesigner still accepts.
     any_word: dict[str, list[str]] = {}
     if tried_words is not None:
@@ -634,6 +687,8 @@ def generate(edits: dict, measured: dict, measured_new: dict, tokens: str, kb: d
                 "text_menus": "edit 18: the same for a text menu the KB lists words for",
                 "former_words": "edit 19: old words of a menu TouchDesigner still accepts "
                                 "(code -> {old word: the word it becomes})",
+                "defaults": "edit 20: the default TouchDesigner declares, where the KB had "
+                            "another or the menu's own list lacks it (code -> default)",
                 "machine_menus": "menus filled from the machine whose record in the KB "
                                  "lists no values (operator -> codes)",
                 "keeps_any_word": "menus that keep a word that is not on their list "

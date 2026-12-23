@@ -103,9 +103,9 @@ If design contains `dattoCHOP` or `choptodatDAT`:
 ### GLSL Validation (BUG-010)
 
 If design contains GLSL shaders:
-- [ ] Verify shader code came from `td_glsl_expert` (not ad-hoc)
+- [ ] A GLSL POP or compute shader: check it against the `td_glsl_expert` rules. If they are not in context, load `get_expert_prompt(expert_name="td_glsl_expert", phase="build")` first; where the shader breaks a rule, fix it or return the design
 - [ ] Verify standalone shaders use `uTDOutputInfo` (not `uTD2DInfos`)
-- [ ] If GLSL appears without td_glsl_expert call, **reject and request expert review**
+- [ ] A small pixel shader is not rejected for where it came from: it gets the check above. Load the GLSL expert for it only for a question the `td-builder-howto` skill's `glsl.md` does not answer
 
 ---
 

@@ -197,6 +197,35 @@ Formerly `MCP/engine/schemas/lossless_v2.schema.json`.
 - **Disposal trigger:** delete outright if a tagged release ships the lossless layer with
   a different validation story (or a decision to have none).
 
+### offline_writer_2026_12/ (quarantined 2026-12-23, TDMCP comparison ticket 111)
+
+`network_builder.py` — formerly `MCP/engine/api/network_builder.py`. Absence pin:
+`tests/engine/test_import_isolation.py::test_the_offline_writer_is_absent_from_the_live_tree`.
+
+- **What:** `NetworkBuilder`, a Python class to put a network together call by call
+  (`add_operator`, `connect`, `set_parameter`, `auto_layout`, `validate`) and write it with
+  `build_toe` / `build_tox`.
+- **Why quarantined:** its one caller was the offline command line
+  (`MCP/engine/cli/td_build.py`), which filled it from a design shape no other part of TD
+  Builder read (`nodes`) and checked nothing: a design in the tool's shape was reported as
+  "0 operators ... Success!", and a parameter or a wire the class could not take was left
+  out. The owner ruled on 2026-12-23 that the command line goes through the build
+  `td_build_project` runs (`MCP/server_core/design_build.py`). Nothing else used the class.
+- **What was deleted with it, not moved:** the half of `TOEBuilder`
+  (`MCP/engine/builders/toe_builder.py`) that wrote a new project from operators and
+  connections: `_build_basic`, `_write_basic_metadata`, `_write_basic_operator`,
+  `_generate_binary_text`, `_generate_binary_table`, the `.toc` it made, and
+  `build_toe_from_json` with its own command line. It was part of a file that stays, for the
+  byte-for-byte half; its text is in git at `9098e6b5`. So `build_toe` / `build_tox` in this copy
+  would now stop with `TOEBuilder`'s refusal.
+- **Knowledge salvaged:** none needed. The tool's builder writes these files with the KB's
+  names, menus and starting values.
+- **Revival condition:** a wish for a Python interface to build a network call by call. It would
+  collect a design (`{"operators": [...], "connections": [...]}`) and hand it to
+  `design_build.run_build`, never write files itself.
+- **Disposal trigger:** deletable outright at the owner's convenience — nothing depends on this
+  copy.
+
 ### guidance_2026_12/ (quarantined 2026-12-18, TDMCP comparison tickets 24 and 25)
 
 Twelve guidance files that no agent could ever receive: eight expertise files that no

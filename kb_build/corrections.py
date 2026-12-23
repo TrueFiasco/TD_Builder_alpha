@@ -20,7 +20,9 @@ the whole registry, whichever source listed them, and marks the parameter.
 Then it checks every menu list of an operator the measurement covers against
 the measurement (check_menus) and raises on any difference, so a build whose
 menu words did not all come from TouchDesigner fails. menu_record() writes that
-down for the registry's metadata.
+down for the registry's metadata. check_defaults() does the same for a menu's
+default: a word of the menu, or the one TouchDesigner declares although its own
+list lacks it.
 
 The value a new operator starts with, where it is not the declared default, is
 data of its own (starting_values_path, made by gen_starting_values.py); load()
@@ -272,8 +274,8 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
                              "groups", "group_members", "group_members_refreshed", "stale_members",
                              "types", "limits", "former_names", "menu_blocks", "new_operators",
                              "descriptions", "machine_menus", "updated", "menu_words",
-                             "menu_words_filled", "typed_menu", "former_words", "any_word",
-                             STARTS_AT)}
+                             "menu_words_filled", "typed_menu", "former_words", "defaults",
+                             "any_word", STARTS_AT)}
     by_key = {(o.get("family"), o.get("name")): o for o in operators}
 
     def find(fam: str, name: str, why: str) -> dict:
@@ -463,6 +465,16 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
                         counts["menu_words" if p.get("menuNames") else "menu_words_filled"] += 1
                         p["menuNames"], p["menuLabels"] = list(words), list(labels)
 
+        # Edit 20: the default TouchDesigner declares, where the KB had another.
+        for code, value in c.get("defaults", {}).items():
+            hits = [p for p in params if p.get("code") == code]
+            if not hits:
+                raise CorrectionError(f"{name}: default for {code}: not in the registry")
+            for p in hits:
+                if "default" not in p or p["default"] != value:
+                    p["default"] = value
+                    counts["defaults"] += 1
+
         # Edit 19: old menu words TouchDesigner still accepts, and what each becomes.
         for code, pairs in c.get("former_words", {}).items():
             hits = [p for p in params if p.get("code") == code]
@@ -572,6 +584,11 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
         more = f" (and {len(findings) - 20} more)" if len(findings) > 20 else ""
         raise CorrectionError(f"{len(findings)} menu lists differ from what TouchDesigner "
                               f"{_tail(td_build)} offers: " + "; ".join(findings[:20]) + more)
+    findings = check_defaults(operators, data)
+    if findings:
+        more = f" (and {len(findings) - 20} more)" if len(findings) > 20 else ""
+        raise CorrectionError(f"{len(findings)} menus have a default that is not among their "
+                              f"words: " + "; ".join(findings[:20]) + more)
     return counts, retired
 
 
@@ -617,6 +634,30 @@ def check_menus(operators: list[dict], data: dict, measured: dict[str, set[str]]
             elif w and (have != w[0] or (p.get("menuLabels") or []) != w[1]):
                 findings.append(f"{o['name']}.{code} lists other words or labels than "
                                 f"TouchDesigner offers")
+    return findings
+
+
+def check_defaults(operators: list[dict], data: dict) -> list[str]:
+    """The default of every fixed menu that lists words, on any operator, must be one of
+    them, or the one TouchDesigner was measured to declare off its own list (edit 20; a new
+    operator's own record, edit 7). One finding per parameter. A default that is a word of the
+    menu and still the wrong one is not seen here: gen_corrections.py compares each with the
+    measurement."""
+    declared = {(name, code): value for name, c in data.get("operators", {}).items()
+                for code, value in c.get("defaults", {}).items()}
+    declared.update({(name, p["code"]): p["default"]
+                     for name, n in data.get("new_operators", {}).items()
+                     for p in n["parameters"] if "default" in p})
+    findings: list[str] = []
+    for o in operators:
+        for p in o.get("parameters") or []:
+            default, words = p.get("default"), p.get("menuNames")
+            if (p.get("type") != "menu" or not words or default is None
+                    or p.get(machine_menus.MARK) or default in words):
+                continue
+            key = (o.get("name"), p.get("code"))
+            if key not in declared or declared[key] != default:
+                findings.append(f"{key[0]}.{key[1]} has the default {default!r}")
     return findings
 
 
@@ -667,6 +708,7 @@ def summary_line(counts: dict[str, int]) -> str:
         f"  edit 18 menu lists taken from the measurement: {c['menu_words']} replaced, "
         f"{c['menu_words_filled']} filled, {c['typed_menu']} typed menu",
         f"  edit 19 old menu words still accepted: {c['former_words']}",
+        f"  edit 20 defaults taken from the measurement: {c['defaults']}",
         f"  menus TouchDesigner fills from the machine, values dropped: {c['machine_menus']}",
         f"  menus that keep any word, marked: {c['any_word']}",
         f"  parameters that start elsewhere than their default: {c[STARTS_AT]}",

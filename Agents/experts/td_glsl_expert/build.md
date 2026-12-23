@@ -124,8 +124,8 @@ execution:
 
 | Uniform | Standalone | Connected |
 |---------|------------|-----------|
-| Resolution | `uTDOutputInfo.res` | `uTD2DInfos[0].res` |
-| Aspect ratio | `uTDOutputInfo.res.z/uTDOutputInfo.res.w` | `uTD2DInfos[0].res.zw` |
+| Resolution | `uTDOutputInfo.res.zw` | `uTD2DInfos[0].res.zw` |
+| Aspect ratio | `uTDOutputInfo.res.z/uTDOutputInfo.res.w` | `uTD2DInfos[0].res.z/uTD2DInfos[0].res.w` |
 
 **WRONG (standalone shader):**
 ```glsl
@@ -141,7 +141,7 @@ float aspect = uTDOutputInfo.res.z / uTDOutputInfo.res.w;
 
 **Rule:** If shader has NO texture inputs, use `uTDOutputInfo`. If shader samples inputs, use `uTD2DInfos[N]`.
 
-## How each GLSL op family receives data (verified live)
+## How each GLSL op family receives data (seen on 2025.33550; reading a POP buffer from a TOP not compiled)
 The way data reaches the shader differs by family. You write the matching sampler/buffer call in the shader; if the design needs a Samplers/Buffers link the builder can wire that page.
 
 | Read… | from a GLSL **TOP** | from a GLSL **POP** |
@@ -158,6 +158,7 @@ The way data reaches the shader differs by family. You write the matching sample
 - [ ] No #version line; no declaration of TD built-ins (`vUV`, `sTD2DInputs`); a GLSL TOP pixel shader has its own `out vec4 fragColor;` line (TD does not declare it).
 - [ ] Inputs sampled via `texture(sTD2DInputs[i], vUV.st)` — no `TDTexture2D`; a GLSL MAT positions with `TDWorldToProj(TDDeform(TDPos()))`, not a hand-built matrix product.
 - [ ] **Standalone check**: No inputs? Use uTDOutputInfo, NOT uTD2DInfos.
+- [ ] A GLSL TOP writes its colour through `TDOutputSwizzle()` (`fragColor = TDOutputSwizzle(color);`): a one- or two-channel pixel format then gets its channels where TouchDesigner reads them (wiki: Write a GLSL TOP).
 - [ ] Sampler indices documented; no implicit bindings.
 - [ ] If building artifacts, validation passes before .toe/.tox; otherwise supply shader + exact usage instructions.
 
@@ -315,7 +316,7 @@ vec4 in the `uniforms` array goes to the Vectors page instead — both feed the 
   Colour: `g.par.color0name = 'uTint'; g.par.color0rgbr = 0.3` (etc.).
 
 > A uniform declared in source but **not** assigned on a page reads silently as `0` — only
-> `op('glsl1').warnings()` reports it (not the info DAT). Always declare in source **and**
+> `op('glsl1').warnings()` reports it (not the info DAT; seen on 2025.33550). Always declare in source **and**
 > assign on a page. (The GLSL POP is the opposite — its pages auto-declare; see below.)
 
 ---
@@ -408,9 +409,12 @@ on the page). On a POP:
 > **GLSL POP — declare uniforms in source OR via UI page, never both.**
 > The Sampler / Vectors / Constants / Create Attributes pages on the GLSL POP
 > auto-inject `uniform ...;` declarations in front of your source at compile
-> time. Redeclaring the same name in your source produces a compile error
-> ("redefinition of 'xxx'") that's confusing because the second declaration
-> in the file is *yours* but the first is invisible.
+> time. A Samplers-page sampler that your source declares again fails with
+> `'sTex' : redefinition` (for a sampler named `sTex`), which is confusing
+> because the second declaration in the file is *yours* but the first is
+> invisible. A Vectors-page `float` or `vec3` declared again in the source
+> compiled without an error (both seen on 2025.33550); do not count on it, and
+> declare each uniform once.
 
 Decision rule:
 - **Uniforms added via UI pages**: leave them OUT of your source — TD injects them.

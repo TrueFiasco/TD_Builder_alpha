@@ -164,6 +164,7 @@ widget_catalog:
     use_case: "Option selection, preset switching"
 
   # --- COMPLEX ---
+  # The Lister's outputs and size: seen on TouchDesigner 2025.33550 only (ticket 57)
   lister:
     palette_name: "lister"
     category: "complex"

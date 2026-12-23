@@ -1,0 +1,398 @@
+"""The build ``td_build_project`` runs: a design in, the file and the tool's answer out.
+
+Two callers, one build. The MCP server's tool calls it (``mcp_server.py``, the synchronous
+and the async road), and so does the offline command line (``MCP/engine/cli/td_build.py``),
+which had a writer of its own until ticket 111 and reported designs it had not read as
+built. It lives beside the server and not in it because the command line has to run where
+the server cannot: without the ``mcp`` package and without the search modules the server
+loads. Nothing here needs a running server; what the two callers hold (the validation
+stack) is passed in.
+
+The order every caller keeps: ``type_refusal`` first, on the design as given, then
+``run_build``. ``run_build`` picks the builder by mode:
+
+    toe    ToeBuilderBridge.build_from_design
+    tox    ToxBuilder.build_tox (directly for a ``network_design``, through
+           ``td_build_project`` for a simple ``design``)
+"""
+import sys
+import time
+from pathlib import Path
+from typing import Dict, Optional
+
+_MCP_ROOT = str(Path(__file__).resolve().parents[1])  # MCP/, for feedback_classify
+if _MCP_ROOT not in sys.path:
+    sys.path.insert(0, _MCP_ROOT)
+import feedback_classify  # noqa: E402
+
+# META_AGENTIC_TOOL builders -- the live .tox/.toe build path. td_build_project
+# and run_build (both modes) depend on exactly these two imports, so the flag
+# gating them must not be coupled to any other module's importability.
+try:
+    from meta_agentic.execution.tox_builder import ToxBuilder
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+    EXPERT_WORKFLOW_ENABLED = True
+except ImportError as e:
+    EXPERT_WORKFLOW_ENABLED = False
+    print(f"WARNING: META_AGENTIC_TOOL not available: {e}", file=sys.stderr)
+
+
+# Slips in our own code, never a way to refuse an input: their text alone ("0" for a
+# KeyError) says nothing to a caller.
+_OUR_FAULTS = (LookupError, TypeError, AttributeError, AssertionError, NameError,
+               ArithmeticError, RecursionError)
+
+
+def what_failed(tool: str, exc: BaseException) -> str:
+    """What to tell the caller about an exception. The traceback goes to the server
+    log only: it is long and names local folders.
+
+    The builder and the converter refuse a design with an exception that explains
+    itself, so its own words are the answer. A slip in our code says so and where."""
+    import traceback
+    print(f"{tool} failed:\n{''.join(traceback.format_exception(exc))}", file=sys.stderr)
+    said = str(exc).strip()
+    if said and not isinstance(exc, _OUR_FAULTS):
+        return said
+    where = traceback.extract_tb(exc.__traceback__)
+    at = f" at {Path(where[-1].filename).name}:{where[-1].lineno}" if where else ""
+    return (f"{feedback_classify.INTERNAL_ERROR}{tool}: {type(exc).__name__}: {said or '(no message)'}"
+            f"{at}. This is a fault in TD Builder that this input triggered: check the "
+            f"shape of the arguments, or report it. The server log has the details.")
+
+
+async def td_build_project(design: Dict, project_name: str = None, output_dir: str = None) -> Dict:
+    """
+    Build a TouchDesigner .tox file from a network design specification.
+
+    Uses META_AGENTIC_TOOL's ToxBuilder with validated operator mappings.
+
+    Args:
+        design: Network design dict with:
+            - operators: list of {name, type, position, parameters}
+            - connections: list of {from, to}
+            An operator may instead carry a 'palette' field naming a registered
+            pre-built component (KB/palette_components.json) — it becomes an
+            external-tox placeholder that loads from the user's own TD install.
+            Unregistered .tox files: `external_tox: <path>`. The file is
+            manifest-parsed at build time; a bare `{"from"/"to": "comp"}` wire
+            auto-resolves only when the component has exactly ONE inner out/in
+            op — otherwise name the inner op explicitly (`"comp/<outOp>"`);
+            a component is never itself a data source. A wired comp whose .tox
+            is missing/unreadable at build time fails the build with the reason.
+        project_name: Optional project name (auto-generated if not provided)
+        output_dir: Optional output directory (defaults to mcp_server/output)
+
+    Returns:
+        Dict with status, file path, and build details
+
+    Example design:
+        {
+            "operators": [
+                {"name": "noise1", "type": "noiseTOP", "position": [0, 0], "parameters": {"type": "random"}},
+                {"name": "level1", "type": "levelTOP", "position": [200, 0], "parameters": {"opacity": 0.8}}
+            ],
+            "connections": [{"from": "noise1", "to": "level1"}]
+        }
+    """
+    if not EXPERT_WORKFLOW_ENABLED:
+        return {
+            "status": "ERROR",
+            "message": "META_AGENTIC_TOOL not available - ToxBuilder cannot be used"
+        }
+
+    try:
+        # Generate project name if not provided
+        if not project_name:
+            project_name = f"td_project_{int(time.time()) % 10000}"
+
+        # Set output directory
+        if not output_dir:
+            output_dir = str(Path(__file__).parent / "output")
+
+        Path(output_dir).mkdir(parents=True, exist_ok=True)
+
+        print(f"Building project: {project_name}", file=sys.stderr)
+
+        # Ensure design has required structure
+        if not isinstance(design, dict):
+            return {
+                "status": "ERROR",
+                "message": "design must be a dictionary with 'operators' and 'connections'"
+            }
+
+        # Palette components are per-OPERATOR fields ({"name": ..., "palette": "bloom"}),
+        # not a design-level key. Single-sourced via reject_design_level_palette so
+        # this simple route and the advanced run_build route stay identical.
+        perr = reject_design_level_palette(design)
+        if perr:
+            return perr
+
+        if 'operators' not in design:
+            design['operators'] = []
+        if 'connections' not in design:
+            design['connections'] = []
+        if 'project' not in design:
+            design['project'] = project_name
+
+        # Build using ToxBuilder (for non-palette builds)
+        builder = ToxBuilder(output_dir, verbose=True)
+        tox_path = builder.build_tox(design, project_name)
+
+        if tox_path and tox_path.exists():
+            result = {
+                "status": "SUCCESS",
+                "project_name": project_name,
+                "output_file": str(tox_path),
+                "file_size": tox_path.stat().st_size,
+                "operators": operator_count(design, True),
+                # wires really written (.n inputs rows + compinputs rows); a declared wire
+                # the builder could not write has already failed the build
+                "connections": builder.wires_written,
+                # Ticket 72: self-contained, or every file that must travel with it
+                "files_needed": builder.files_needed(),
+            }
+            # A5: loud non-fatal drops (palette parameter values) reach the caller
+            if builder.build_warnings:
+                result["warnings"] = list(builder.build_warnings)
+            adjusted = builder.adjusted()
+            if adjusted:
+                result["adjusted"] = adjusted
+            # Ticket 101: how many parameters the design left out were written with the
+            # value a new operator starts with (said only when the KB in use holds such
+            # values, so every other answer keeps its text)
+            if builder.starting_values:
+                result["starting_values_written"] = builder.starting_values
+            return result
+        else:
+            return {
+                "status": "ERROR",
+                "message": "ToxBuilder did not produce output file"
+            }
+
+    except Exception as e:
+        return {"status": "ERROR", "message": what_failed("td_build_project", e)}
+
+
+def reject_design_level_palette(design_like) -> Optional[Dict]:
+    """Design-level `palette` key is the old, invalid form — `palette` is a
+    per-OPERATOR field. Return the identical ERROR envelope for either build route
+    (single source, so the simple and advanced paths can't drift), else None.
+    Top-level only, matching the simple path; per-operator `palette` inside
+    operators/containers stays valid."""
+    if isinstance(design_like, dict) and 'palette' in design_like:
+        return {
+            "status": "ERROR",
+            "message": ("'palette' is a per-operator field, not a design-level key. "
+                        "Use {\"operators\": [{\"name\": \"glow\", \"palette\": \"bloom\"}], ...} — "
+                        "names come from KB/palette_components.json (277 registered components)."),
+        }
+    return None
+
+
+_GIVE_THE_FAMILY = ("Give the family: \"TOP:noise\", \"noiseTOP\", or \"type\": \"noise\" "
+                    "with \"family\": \"TOP\". ")
+
+
+def type_refusal(design: Dict, converter, validator) -> Optional[dict]:
+    """The ERROR envelope for the operator types of a design that td_validate refuses, or
+    None when it refuses none.
+
+    Ticket 84: one judgement of an operator type for both tools. The tool asks what
+    td_validate asks: the nodes the build writes (core/design.py), each with the type the
+    design states or, when it states no family, the token the builder writes for it
+    (core/op_types.py), judged by the semantic stage's own rule. So td_build_project
+    refuses a type exactly when td_validate does, and ``message`` is td_validate's
+    sentences, each of the semantic stage's with the place it points at. A type with no
+    family is refused at the top level; inside a component the builder places it, and it
+    is refused when the operator it becomes does not exist.
+    """
+    try:
+        found = validator.type_findings(converter, design)
+    except Exception:  # noqa: BLE001 -- a fault of the check itself: the builder names what it cannot write
+        import traceback
+        print(f"td_build_project type check failed:\n{traceback.format_exc()}", file=sys.stderr)
+        return None
+    if not found:
+        return None
+    sentences = [f["message"] if f["location"] is None else f"{f['message']} ({f['location']})."
+                 for f in found]
+    shown = sentences[:20] + ([f"({len(sentences) - 20} more.)"] if len(sentences) > 20 else [])
+    unknown = sorted({f["type"] for f in found if f["type"]})
+    placed = list(dict.fromkeys(
+        f"'{f['stated']}' names no family, so the builder would write {f['type']} for it. "
+        for f in found if f["placed"]))
+    no_family = bool(placed) or any(f["location"] is None for f in found)
+    return {
+        "status": "ERROR",
+        "message": " ".join(shown),
+        **({"unknown_types": unknown} if unknown else {}),
+        "hint": ("".join(placed[:5]) + (_GIVE_THE_FAMILY if no_family else "")
+                 + "Use query_graph(command='family') or hybrid_search to look up valid "
+                   "types. td_validate gives the same answer before a build."),
+    }
+
+
+def operator_count(design, as_tox: bool) -> int:
+    """How many operators the design lists, at any depth: the ``operators`` of a build's
+    answer. Ticket 88: the count read two levels, and only the ``operators`` spelling of a
+    container's children, so a deeper design was counted short. A ``containers`` entry is
+    not counted itself (as before), nor is a helper DAT the builder docks."""
+    try:
+        from core import design as design_reader
+        return sum(1 for node in design_reader.read(design, as_tox=as_tox).walk()
+                   if node.kind == "operator")
+    except Exception:  # noqa: BLE001 -- a count never fails a build that wrote its file
+        ops = design.get("operators") if isinstance(design, dict) else None
+        return len(ops) if isinstance(ops, list) else 0
+
+
+def with_table_data(design_like, table_data):
+    """(the design with the rows of the tool's ``table_data`` argument in it, None), or
+    (None, an ERROR envelope) when one table gets two different sets of rows.
+
+    ``table_data`` is an argument of td_build_project beside ``design`` and
+    ``network_design``, and a design may carry a ``table_data`` of its own. Ticket 78:
+    beside ``network_design`` the argument never reached the builder and the Table DAT
+    was built empty; beside ``design`` it replaced the design's own entries. Now both are
+    kept, on either route. The design passed in is not written to."""
+    if not table_data or not isinstance(design_like, dict):
+        return design_like, None
+    own = design_like.get("table_data")
+    if isinstance(own, dict) and own and isinstance(table_data, dict):
+        def rows(value):
+            return [[str(c) for c in (r if isinstance(r, list) else [r])]
+                    for r in (value if isinstance(value, list) else [value])]
+        clash = sorted(n for n in table_data if n in own and rows(own[n]) != rows(table_data[n]))
+        if clash:
+            return None, {
+                "status": "ERROR",
+                "message": (f"'{clash[0]}' gets its rows twice, from the \"table_data\" "
+                            f"argument and from \"table_data\" in the design, and they "
+                            f"differ. Give the rows once."),
+            }
+        table_data = {**own, **table_data}
+    out = dict(design_like)
+    out["table_data"] = table_data
+    return out, None
+
+
+async def run_build(network_design, design, table_data, project_name, output_dir, mode) -> dict:
+    """Build a .tox/.toe and return the result envelope dict (callers run B08 pre-validation
+    first). network_design -> ToeBuilderBridge advanced path; otherwise the simple
+    td_build_project() path. Same envelopes the tool returned before the refactor."""
+    # BUG-1: a flat simple `design` requesting mode="toe" must reach ToeBuilderBridge, which
+    # honors mode. The simple td_build_project() fallback below is tox-only and silently drops
+    # `mode` -> a .toe request produced a .tox. Promote it to the advanced path (build_from_design
+    # accepts a flat design).
+    if not network_design and mode == "toe" and design:
+        network_design = dict(design)
+    # Ticket 78: the rows of the `table_data` argument go into whichever design is built,
+    # so network.get("table_data") sees them on every route.
+    if network_design:
+        network_design, terr = with_table_data(network_design, table_data)
+    else:
+        design, terr = with_table_data(design, table_data)
+    if terr:
+        return terr
+    # Single guard path (W4a): reject a design-level `palette` key on EITHER route
+    # (advanced network_design, simple design, or a promoted design) with the one
+    # shared envelope, before any builder runs. The simple td_build_project() path
+    # calls the same helper, so the two routes can't drift.
+    perr = reject_design_level_palette(network_design or design)
+    if perr:
+        return perr
+    if network_design and EXPERT_WORKFLOW_ENABLED:
+        try:
+            if not output_dir:
+                output_dir = str(Path(__file__).parent / "output")
+            Path(output_dir).mkdir(parents=True, exist_ok=True)
+            if not project_name:
+                project_name = f"td_project_{int(time.time()) % 10000}"
+            if mode == "tox":
+                bridge = ToxBuilder(output_dir, verbose=True)
+                result_path = bridge.build_tox(network_design, project_name)
+            else:
+                bridge = ToeBuilderBridge(Path(output_dir))
+                result_path = bridge.build_from_design(network_design, project_name)
+            op_count = operator_count(network_design, mode == "tox")
+            # The wires really written (.n inputs rows + compinputs rows), at any depth
+            # and in any spelling; a declared wire that is not written fails the build.
+            conn_count = bridge.wires_written
+            if result_path and Path(result_path).exists():
+                # BUG-1 (fail loud): never report SUCCESS with a different extension than the
+                # requested mode. The branch above already picks the builder by mode, so this is
+                # a belt-and-suspenders guard against a silent .tox-for-.toe (or vice versa).
+                expected_ext = ".toe" if mode == "toe" else ".tox"
+                if Path(result_path).suffix != expected_ext:
+                    return {
+                        "status": "ERROR",
+                        "builder": "ToeBuilderBridge",
+                        "message": (f"Builder produced {Path(result_path).suffix} but "
+                                    f"mode={mode!r} requires {expected_ext}"),
+                        "output_file": str(result_path),
+                    }
+                return {
+                    "status": "SUCCESS",
+                    "builder": "ToeBuilderBridge",
+                    "output_file": str(result_path),
+                    "file_size": Path(result_path).stat().st_size,
+                    "operators": op_count,
+                    "connections": conn_count,
+                    # Ticket 72: self-contained, or every file that must travel with it
+                    "files_needed": bridge.files_needed(),
+                    # A5: loud non-fatal drops (palette parameter values)
+                    **({"warnings": list(bridge.build_warnings)}
+                       if bridge.build_warnings else {}),
+                    **({"adjusted": bridge.adjusted()} if bridge.adjusted() else {}),
+                    "features_used": {
+                        "containers": len(network_design.get("containers", [])) > 0,
+                        "palette": any(
+                            item.get("palette")
+                            for item in (network_design.get("operators", [])
+                                         + network_design.get("containers", []))
+                        ) or any(
+                            op.get("palette")
+                            for container in network_design.get("containers", [])
+                            for op in container.get("operators", [])
+                        ),
+                        "external_tox": any(
+                            op.get("external_tox") or op.get("externaltox")
+                            for op in (network_design.get("operators", [])
+                                       + [op for container in network_design.get("containers", [])
+                                          for op in container.get("operators", [])])
+                        ),
+                    },
+                    # Ticket 101: how many parameters the design left out were written
+                    # with the value a new operator starts with (said only when the KB
+                    # in use holds such values, so every other answer keeps its text)
+                    **({"starting_values_written": bridge.starting_values}
+                       if bridge.starting_values else {}),
+                }
+            return {
+                "status": "ERROR",
+                "builder": "ToeBuilderBridge",
+                "message": "Build completed but file was not created",
+                "attempted_path": str(result_path) if result_path else None,
+            }
+        except Exception as e:
+            return {
+                "status": "ERROR",
+                "builder": "ToeBuilderBridge",
+                "message": what_failed("td_build_project", e),
+            }
+
+    # Simple design path (the rows of `table_data` are in `design` already)
+    result = await td_build_project(design, project_name, output_dir)
+    # BUG-1 (fail loud): mode="toe" only reaches here in the degenerate case where promotion
+    # above was skipped (falsy `design`). td_build_project is tox-only, so a SUCCESS here for a
+    # .toe request would be a silent .tox — convert it to an explicit error instead.
+    if mode == "toe" and result.get("status") == "SUCCESS" \
+            and not str(result.get("output_file", "")).endswith(".toe"):
+        return {
+            "status": "ERROR",
+            "message": ("mode='toe' requested but the simple builder produced a .tox — "
+                        "provide a design with operators."),
+            "output_file": result.get("output_file", ""),
+        }
+    return result

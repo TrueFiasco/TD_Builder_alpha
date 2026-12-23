@@ -19,7 +19,8 @@ from typing import Dict, List, Any, Optional
 import yaml
 import logging
 
-from .param_name_resolver import resolve_param_name, resolve_menu_value, kb_lists_parameter
+from .param_name_resolver import (resolve_param_name, resolve_menu_value, kb_lists_parameter,
+                                  kb_parameter_default)
 from .output_guard import OutputGuard
 from . import working_folder
 
@@ -277,6 +278,8 @@ _LAYOUT = _import_engine_core("node_layout", "auto_positions")
 _PARTS = _import_engine_core("design_parts", "settle")
 # Where a new operator starts on a parameter the design leaves out (ticket 101).
 _STARTS = _import_engine_core("starting_values", "write")
+# Which parameters name a file or a folder, measured on 2025.33550 (ticket 128).
+_FILES = _import_engine_core("file_parameters", "style")
 # The parameter writer's steps (ticket 104): how a value is read, the name a parameter is
 # written under, and which values reach the menu step. A check of a design's menu values
 # reads the same three modules, so it judges what the build writes.
@@ -960,6 +963,7 @@ class ToeBuilderBridge:
         # the wires it takes with it.
         self._raise_on_lost_parts()
         self._raise_on_unwritten_wires()
+        self._say_what_is_unchecked()
         comps = getattr(self, "external_components", None)
         if not comps:
             return
@@ -1225,8 +1229,8 @@ end
             param_name, param_value = entry.given, entry.value
             # Handle resolution specially
             if entry.kind == _MENU.RESOLUTION:
-                lines.append(_parm_line("resolutionw", 0, param_value[0]))
-                lines.append(_parm_line("resolutionh", 0, param_value[1]))
+                lines.append(_parm_line("resolutionw", 0, _VALUES.plain(param_value[0])))
+                lines.append(_parm_line("resolutionh", 0, _VALUES.plain(param_value[1])))
                 continue
 
             # Handle vector parameter expansion: t, r, s, p, pivot -> tx/ty/tz, rx/ry/rz, etc.
@@ -1240,6 +1244,8 @@ end
                             lines.append(_parm_line(comp_name, 49, comp_value, expr))
                         elif auto and isinstance(comp_value, str) and _is_expression(comp_value):
                             lines.append(_parm_line(comp_name, 49, 0, comp_value))
+                        elif _VALUES.is_raw(param_value[i]):
+                            lines.append(_parm_line(comp_name, 0, comp_value))
                         else:
                             td_value = self._format_param_value(comp_value)
                             lines.append(_parm_line(comp_name, 0, td_value))
@@ -1250,11 +1256,14 @@ end
                 base_name = entry.names[0]
                 for i, val in enumerate(param_value):
                     indexed_name = f"{base_name}{i+1}"
+                    raw = _VALUES.is_raw(val)
                     val, expr, auto = self._value_and_expr(name, indexed_name, val)
                     if expr:
                         lines.append(_parm_line(indexed_name, 49, val, expr))
                     elif auto and isinstance(val, str) and _is_expression(val):
                         lines.append(_parm_line(indexed_name, 49, 0, val))
+                    elif raw:
+                        lines.append(_parm_line(indexed_name, 0, val))
                     else:
                         td_value = self._format_param_value(val)
                         lines.append(_parm_line(indexed_name, 0, td_value))
@@ -1277,7 +1286,9 @@ end
             # fail-soft returned "invalid", so this menu-resolve branch always ran); it was
             # quarantined in W3a. Name resolution is done above by resolve_param_name against
             # the shipped KB — the single source of truth. See quarantine/README.md.
-            td_value = resolve_menu_value(td_param_name, param_value)
+            # {"raw": X} is written as it is and never gets there (ticket 105).
+            td_value = (param_value if entry.kind == _MENU.RAW
+                        else resolve_menu_value(td_param_name, param_value))
 
             expression = entry.expression
             if expression:
@@ -1286,6 +1297,7 @@ end
             else:
                 # Mode 0 = constant
                 lines.append(_parm_line(td_param_name, 0, td_value))
+                self._note_named_file(name, td_type, td_param_name, td_value)
             if isinstance(param_value, (list, tuple)) and not expression:
                 self._warn(f"'{name}': '{param_name}' was given a list, which the builder cannot "
                            f"split for this parameter; it was written as the text "
@@ -1377,7 +1389,7 @@ end
             for pkey in list(params.keys()):
                 if pkey.lower() == "subcompname":
                     external_raw_lines.append(
-                        _parm_line("subcompname", 0, str(params.pop(pkey))))
+                        _parm_line("subcompname", 0, str(_VALUES.plain(params.pop(pkey)))))
                     break
             comp_path = f"{container_path}/{name}".replace("project1/", "")
             self.external_components.append(
@@ -1696,27 +1708,66 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # and the ones a warning already names (_report_unused_files leaves those out).
         self._unused_files = []
         self._files_spoken_for = set()
+        # Ticket 128: what the design's own constants name in a parameter of style File
+        # or Folder, {path: (style, not relative, [the operator and parameter, ...])}.
+        self._named_files = {}
+
+    def _note_named_file(self, name: str, td_type: str, code: str, value, style=None):
+        """Ticket 128: record a constant the design gives a File or Folder parameter.
+        Called with the design's own values only: an expression, a parameter the design
+        leaves out (and so ticket 101's starting values) and the lines the builder writes
+        itself (a DAT's file link, an external_tox) never come here. A built-in
+        parameter's style is the measured list's, and its declared default (the KB's) is
+        not a file of the design; a custom parameter passes the style it was declared
+        with."""
+        default = None
+        if style is None:
+            style = _FILES.style(td_type, code)
+            default = kb_parameter_default(td_type, code) if style else None
+        found = _FILES.named(style, value, default)
+        if found is None:
+            return
+        path, absolute = found
+        owners = self._named_files.setdefault(path, (style, absolute, []))[2]
+        if f"{name} {code}" not in owners:
+            owners.append(f"{name} {code}")
 
     def files_needed(self) -> str:
         """Ticket 72, for the build answer: what must travel with the built file. A
         standalone build (the default) needs nothing beyond component files the design
-        loads by path; a linked build ("standalone": false) lists every file it links."""
+        loads by path; a linked build ("standalone": false) lists every file it links.
+        Ticket 128: and every file or folder a parameter of the design names (Movie File
+        In TOP `file`, Folder DAT `rootfolder`), a path that is not relative apart; one
+        that ticket 72 already lists is not named twice."""
         art = self._artifact or "the built file"
         linked = sorted(set(self._linked_files))
         comps = sorted({str(c.get("tox")) for c in self.external_components
                         if not str(c.get("tox", "")).startswith("palette:")})
-        if not linked and not comps:
+        listed = set(linked) | {c.replace("\\", "/") for c in comps}
+        named = {p: e for p, e in sorted(self._named_files.items()) if p not in listed}
+        if not linked and not comps and not named:
             return (f"none: {art} is self-contained (shader, script and table text "
                     f"embedded, no file linked)")
+        where = (f"beside {art}" if art.endswith(".toe")
+                 else f"beside the .toe that loads {art}")
         parts = []
         if linked:
             folders = sorted({p.split("/")[0] + "/" if "/" in p else p for p in linked})
-            where = (f"beside {art}" if art.endswith(".toe")
-                     else f"beside the .toe that loads {art}")
             parts.append(f"{', '.join(repr(f) for f in folders)} {where}, holding the "
                          f"{len(linked)} file(s) it links by relative path: {', '.join(linked)}")
         if comps:
             parts.append(f"the component file(s) it loads by path: {', '.join(comps)}")
+        for absolute, how in ((False, f"by relative path, {where}"),
+                              (True, "by a path that is not relative, which a copy of the "
+                                     "project on another machine does not find (copy them "
+                                     "into the project folder and name them by relative "
+                                     "path)")):
+            items = [(f"the folder '{p}'" if style == "Folder" else f"'{p}'")
+                     + f" ({', '.join(owners)})"
+                     for p, (style, absl, owners) in named.items() if absl is absolute]
+            if items:
+                parts.append(f"the {len(items)} file(s) and folder(s) its parameters name "
+                             f"{how}: {', '.join(items)}")
         return "; ".join(parts)
 
     def _report_unused_files(self):
@@ -1754,7 +1805,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             return None  # nothing to link (or an expression form)
         path = op.get("file") or taken.get("file")
         rel = _checked_relative_file(name, path, self.output_dir)
-        sync = _truthy(op.get("sync")) or _truthy(taken.get("syncfile", False))
+        sync = _truthy(op.get("sync")) or _truthy(_VALUES.plain(taken.get("syncfile", False)))
         return {"path": rel, "sync": sync}
 
     def _apply_file_link(self, op: dict, name: str, link: dict, script, parm_lines: list,
@@ -2527,6 +2578,15 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         parts = getattr(self, "_parts", None)
         return parts.given.get(id(op)) if parts is not None else None
 
+    def _say_what_is_unchecked(self):
+        """One warning that names every parameter the design gave as {"raw": ...}, written
+        as it is with no check (ticket 105; the owner's ruling S4 of 23 December 2026)."""
+        parts = getattr(self, "_parts", None)
+        said = parts and _MENU.unchecked_sentence(
+            _MENU.written_unchecked(parts, resolve=resolve_param_name))
+        if said:
+            self._warn(said)
+
     def _raise_on_lost_parts(self):
         """The build's own check (ticket 78), after the last file is written and before
         the answer: every operator of the design is in the working folder with its
@@ -3056,6 +3116,17 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             self._warn(_CUSTOM_PARS.no_effect_message(name, td_type))
             return None, params, []
         lines = [_parm_line(code, mode, value, expr) for code, mode, value, expr in entries]
+        # Ticket 128: a custom parameter declared with style file or folder names a file
+        # with the value the design gives it, else with the default the design declares;
+        # an expression names none known before it runs.
+        for p in pars:
+            style = {"file": "File", "folder": "Folder"}.get(p["style"])
+            if style is None:
+                continue
+            given = [(value, expr) for code, _mode, value, expr in entries if code == p["name"]]
+            value, expr = given[0] if given else (p["defaults"][0][1], None)
+            if expr is None:
+                self._note_named_file(name, td_type, p["name"], value, style)
         return (pars, pages), rest, lines
 
     def _write_custom_parameters(self, comp_path: str, pars: list, pages: list):

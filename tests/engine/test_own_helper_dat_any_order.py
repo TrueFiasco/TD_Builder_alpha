@@ -109,9 +109,7 @@ def test_the_own_dat_is_linked_in_both_orders(tmp_path, token, spec, kind, where
     own = _own(name, spec["dat"])
     after = _build(tmp_path / "after", kind, where, [host, own])
     before = _build(tmp_path / "before", kind, where, [own, host])
-    # (an empty value is still written, on a line before the link's)
-    assert _links(after, param)[-1] == f"{param} 0 {name}"
-    assert given == "empty" or len(_links(after, param)) == 1
+    assert _links(after, param) == [f"{param} 0 {name}"]
     assert _parm(before) == _parm(after)
     # it stays the design's own: its content, and not docked by the builder
     content = ".text" if spec["dat"] == "text" else ".table"

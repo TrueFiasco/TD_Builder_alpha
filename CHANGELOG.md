@@ -2536,10 +2536,18 @@
   the operator never ran that code. Both orders now write the same parameter file, for
   every helper with a link parameter (callbacks, shader, rules and table DATs), in a
   `.toe` and a `.tox`, inside a component as well. A link the design sets is kept (an
-  empty value counts as not set), and an operator of that name that is no DAT is not
-  linked when it comes first. The engine's own reading of what the build writes
+  empty value counts as not set). The engine's own reading of what the build writes
   (`design_parts.writer_params`) follows the same rule, and the row about this fault is
   gone from `docs/KNOWN_ISSUES.md`.
+- **An operator that is no DAT is never linked as a helper** (ticket 167). A Constant CHOP
+  named `script1_callbacks`, listed after `script1`, was written into its `callbacks`
+  parameter, and the `.text` file of the helper it replaced stayed in the built folder.
+  Now neither happens, in either order, and the build's `warnings` say that `script1` has
+  no Text DAT for `callbacks` because the name is taken, and by what. The same warning
+  names a missing Info DAT. A design's own DAT of the other kind (a Table DAT where the
+  helper is a Text DAT) is linked as before, and the helper's file no longer stays beside
+  it. An empty link value in the design is written as one line, the link, and no longer as
+  an empty line before it.
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

@@ -3,14 +3,72 @@
 ## Unreleased
 
 ### Changed
-- **The guard on KB notes checks the names and menu words inside the texts** (review of 23
-  December, findings 11 and 12; build inputs and tests only). Until now a wrong menu word or
-  a misspelt parameter in a note passed. Now every operator a note or recipe is keyed to,
-  every parameter written as `name='word'`, quoted or bare, and every quoted menu word is
-  checked against what TouchDesigner 2025.33550 has; a word that only looks like a name is on
-  a short list with its reason. All notes and recipes so far pass unchanged. And a KB build
-  refuses to start from a registry that already holds the build's notes (a published
-  `KB/operators.json`): a removed note would stay in it, a reworded one appear twice.
+- **KB build: a page's search entry holds its written stub and the call that reads it**
+  (ticket 56, after ticket 73; build code only, takes effect at the next KB rebuild, no KB
+  was built here). `kb_build/ingest_concepts.page_stub` takes the stub of the tracked
+  `KB/guide_stubs.json` first (source `guide_stub`; never shortened), looked up by the
+  record's `file` with the server's own rule, so an entry and the page's answer carry the
+  same stub. The entry ends in `[read: get_operator_info(operator_name='guide:<page>')]`
+  in place of `[hydrate: operators.json#concepts]`; a term that is no page, a redirect and
+  an empty page point nowhere. The lock (`sources.lock.json`) names `KB/guide_stubs.json`.
+  On the real inputs, read again as the second build reads them: 790 concept rows, same ids
+  in the same order; every text changes at its end, and 652 take a written stub (405 stub
+  terms that are a page, all 247 page entries). Every call resolves on the server.
+  - *One stub rule for every file.* A stub is used only for the page whose title it names
+    (a second copy's "(file)" suffix aside), at build and at answer time. A help copy can
+    put another page in a file: in the build's copy `Palette-webSvg.htm` holds the
+    Palette:SVG page, and now takes that page's stub, not the one written for webSvg. The
+    rule that a named file kept its stub whatever its title is gone; on today's KB no stub
+    moves.
+  - *A search hit of a rebuilt KB* keeps the text the build wrote; its call becomes the
+    `read` field, so a hit has one shape on today's KB and on a rebuilt one.
+- **KB build: guide and page text reaches search** (ticket 73; build code only, takes
+  effect at the next KB rebuild, no KB was built here). Five faults ticket 56's count found:
+  - *Authoring guides are split, not cut.* Every section of the ten `Write a …` guides was
+    cut at 1,200 characters, so 60,492 of 151,844 characters were in no index (a search
+    could not find `TDInstanceCustomAttrib`), and 55 of the 133 chunks were still longer
+    than the embedding model reads (256 tokens; the rest of a chunk is ignored without a
+    word). A section is now one chunk when the model reads it whole, with the id and text
+    it had; a longer one becomes parts `guide:<guide>:s<i>`, `…:s<i>:p2`, … split at
+    paragraph, list-item, table-row or code-line borders, each starting
+    `GUIDE: <guide> — <section> (part 2 of 5).` The size is counted with the model's own
+    tokenizer (`kb_build/chunking.py`); the build stops if that cannot be loaded, or if the
+    model reads another length. On the real guides: 133 chunks become 291, none over the
+    limit; 63 keep id and text.
+  - *The HTML guides are parsed whole.* The old parse lost every line after a fourth-level
+    heading, indexed each page's table of contents as a section and appended the wiki's
+    glossary tooltips to the last section. `kb_build/wiki_html.py` replaces it.
+  - *Wiki pages keep lists, code and tables.* The page records in `operators.json` →
+    `concepts` kept 56 % of the article (164 of 7,002 list items, 31 of 844 code blocks).
+    The build now reads each page again from the wiki HTML of the build corpus
+    (`kb_build/wiki_pages.py`; nothing is downloaded) and stores list items, code blocks
+    and table rows as plain text, without the tooltip text the old parse had copied in.
+    Three things the wiki's templates put at the end of a page are left out too: the box
+    that links every page of a category (the same 3,000 characters on each of 133 palette
+    pages), the "TouchDesigner Build:" picker, and the wiki's own error messages (three
+    stored pages held a failed-request message in place of their text).
+    676 of 711 records are read again and 7 second copies follow them; the other 28 (no
+    page file, or a numbered file that is another page in this corpus) keep their old text
+    and are counted in the build output and in `metadata.concept_pages`.
+  - *Palette pages carry their own names.* 131 pages were named `COMP` and 14
+    `TouchDesigner Documentation`, from the styled page `<title>`. A record that shares
+    its name with another takes its page's first heading (`Palette:bitwigNote`, `CHOP`).
+  - *Every page with real text has a search entry.* The concept entries are one-line stubs
+    a model wrote once from an older page list; 159 page names had none. Such a page now
+    gets `CONCEPT: <page> — <its first sentences>` from its own text (no model is called):
+    247 new entries on the current corpus. Redirects, empty pages, bare category listings,
+    wiki talk and system pages and second copies get none, and the build prints the count
+    of each. The stub text of every page's entry now comes out of one function,
+    `ingest_concepts.page_stub` (page record in, stub out): the stub the stubs file holds,
+    else the page's first sentences. Ticket 56's written stubs plug in there, looked up
+    by the record's `file`.
+  - *`sources.lock.json` names what was read.* `ingest_operators` and `ingest_build` no
+    longer pin `KB/operators.json`, which neither opens; the lock names the registry the
+    build loaded, and now also the page files it read again.
+
+  Not changed: how a page is returned to an agent (ticket 56), the stub entries, and every
+  other section's chunks. The next rebuild moves `chunk_count`, the `guides` and `concepts`
+  counts of `KB/manifest.json` and `collection_count` in `eval/baseline.json`.
 - **One reader for what TouchDesigner reports as wrong** (ticket 61; webserver component
   MCP API 1.15.0, rebuilt `mcp_webserver_base.tox`; swap the component as for 1.6.0
   below). `get_td_node_errors`, `get_cook_errors`, `get_error_summary`,
@@ -30,6 +88,14 @@
   by the same rule as the error tools; on 2025.33550 a walk from the root left them out
   already (measured: 847 operators both ways), so its answers are the same there.
   `GLSL COMPILE FAILED` and `GLSL COMPILE OK` read as before.
+- **The guard on KB notes checks the names and menu words inside the texts** (review of 23
+  December, findings 11 and 12; build inputs and tests only). Until now a wrong menu word or
+  a misspelt parameter in a note passed. Now every operator a note or recipe is keyed to,
+  every parameter written as `name='word'`, quoted or bare, and every quoted menu word is
+  checked against what TouchDesigner 2025.33550 has; a word that only looks like a name is on
+  a short list with its reason. All notes and recipes so far pass unchanged. And a KB build
+  refuses to start from a registry that already holds the build's notes (a published
+  `KB/operators.json`): a removed note would stay in it, a reworded one appear twice.
 - **A failing search test on a pull request now shows red** (defect-remediation ticket
   27). The `retrieval-pr` job runs the search tests on pull requests that touch the
   search code or the KB. It was on trial: it showed green whatever the tests did. The
@@ -37,6 +103,14 @@
   never failed, so `continue-on-error` is gone. It is still not a required check: a pull
   request that does not touch those files never runs it. A new test fails when any
   workflow hides a failure this way.
+- **The component parser is checked against the installed palette again**
+  (defect-remediation ticket 23; tests only). `tests/engine/test_real_palette_parse.py`
+  had the folder of build 2025.32820 written into it, so all five tests skipped
+  everywhere once that build was replaced. It now uses the palette of the installed
+  TouchDesigner whose file tools the repo uses, and two expectations that had gone stale
+  unseen are corrected against the shipped files. It also records a fault it found, as an
+  expected failure: the parser reads an on/off switch as a number and drops its saved
+  value (fixed since, ticket 75).
 - **A `.toe` build embeds its shader text by default** (ticket 72; behaviour change, owner
   ruling 2026-12-23: "Embed by default"). A `.toe` built with no `standalone` key is now
   one self-contained file, as a `.tox` already was: its docked shader, script and table
@@ -56,6 +130,14 @@
   `warnings` that the `shaders/` folder there is no longer used; it does not delete it.
   Links stay relative, never absolute (ticket 17). The `td_build_project` description, the
   skill's error table and the GLSL expert prompts say the same.
+- **The KB's menu lists are guarded** (menu-token ticket 12). `scripts/census_guard.py`
+  checked which operators the KB holds and nothing about their menus, so a KB in which a
+  whole family had lost its lists passed every test. It now also pins, for each family,
+  the menus, the menus without a list, the words in those lists, the parameters of
+  unknown type and the text fields that offer words. It fails when words and labels do
+  not pair up, and when a default is not on its own list, except for twelve known ones; a
+  repaired one has to leave that list. The change that publishes a KB rebuild updates the
+  numbers, as it does the operator counts. `--self-test` covers twelve changes (was six).
 - **Edits are named once, and a refused wire says what TouchDesigner kept** (tickets 58
   and 62; MCP API 1.13.1, rebuilt `mcp_webserver_base.tox`). The edit record
   `get_mutation_status` reports (`last_mutation.tool`) now uses the tool's name, as the
@@ -480,6 +562,112 @@
     nothing or as a word was set to 0 and the odd value written back. It is left alone.
   - Four test assertions that an earlier clean-up had weakened are back, and one test
     calls every live tool with a failed result and expects a tool error.
+- **One reader for a design** (ticket 59, stages 1 and 2). A design can hold a node's
+  children under `operators`, `network.operators`, `children` or the `"parent"` form, and
+  its parameters under `params`, `parameters`, `expressions` or a list of expressions
+  kept apart. The builder, `td_validate` and six checks each read those spellings with
+  their own code, so a check could pass a design the build refused, or warn about an
+  operator the build never writes. `MCP/engine/core/design.py` now reads a design once:
+  the nodes the builder writes at every depth, one merged set of parameters per node,
+  the operator token the builder writes, and a component's In and Out ops in connector
+  order. The `.toe` builder, the `.tox` builder, `td_validate`, the item-list,
+  custom-parameter, uniform, input-count and wire checks and the layout planner read
+  through it. On 1,195 designs (the engine tests' designs, the replay traces' and all 669
+  of Track A) the `td_validate` answer and every built file are the same byte for byte,
+  except seven designs where a difference is the fix. What changes for a design:
+  - *Operator types are checked at every depth.* `td_validate` looked up the type of a
+    top-level operator only; a made-up type inside a container or a component is now an
+    error too, named by its path.
+  - *A wire that repeats a reference.* The wire rules take a wire into an operator
+    without inputs as the reference it repeats (a Render TOP wired from the geometry it
+    also names). They did so for `"parameters": {"geometry": "geo1"}` and not for the same
+    reference written as an expression (the operator's `expressions`, or an expression
+    listed apart), which `td_validate` and the build refused with "takes no inputs". Both
+    spellings now get one answer.
+  - *Input counts go by the type the builder writes.* `td_validate` asked with the family
+    the design states, so an operator whose type names no family was never judged: two
+    `glsl_mat` operators wired together inside a component passed `td_validate` and were
+    refused by the build. `td_validate` now gives the build's refusal, and its hint about
+    missing input wires names the operator the builder writes.
+  - *A conversion operator's first wire* (a SOP wired into a SOP to CHOP) is taken as its
+    source parameter by `td_validate` also when the expertise file cannot be read; the
+    builder had built-in defaults for that case and `td_validate` had none.
+  - *A component's In and Out ops are ordered by one rule*: `connectorder` from the
+    merged parameters, then the name. `connectorder` under `params` beside a `parameters`
+    that does not set it was read as not set, so a numbered wire into the component was
+    counted to the wrong In op by `td_validate` and by the build.
+  - *Point and layer lists are checked on the operators the builder writes.* A node with
+    both `operators` and `children` got warnings for the list the builder ignores, and so
+    did the `children` of an operator that is not a component. A setting switched on by
+    an expression listed apart now counts.
+  - *Custom parameter values under `params`* are checked by `td_validate`; it read
+    `parameters` only, and the build refused the same value.
+  - *Docked helper DATs.* The layout planner leaves out a helper when the merged
+    parameters set the parameter it stands for, which is the builder's own question. It
+    disagreed with the build when an expression listed apart set `pixeldat` (room kept
+    for a helper that is not written) and when `parameters` emptied a value `params` gave
+    (no room for a helper that is written).
+  - *A `.tox` build of a design whose `operators` holds something that is not an object*
+    stops with a sentence that names the list, where it raised an `AttributeError`.
+
+  Not in this change: the unknown-parameter-name check still reads `params` on top-level
+  operators only. Pointed at `parameters` as it is, it would refuse 639 of the 669 Track A
+  designs for parameters that exist in TouchDesigner and are missing from the KB's
+  parameter lists (`pageindex` and 208 others), so it waits for those lists to come from
+  measurement. The menu-value check (stage 3 of the ticket) waits for its own ticket.
+- **`td_validate` reads a node's type and level the way the build does** (ticket 65).
+  The layout planner decides where a node with no position goes and how much room the
+  helper DATs docked under it need, and `td_validate` reads the same plan to name
+  overlaps before a build. It read a node by its own rule, not the builder's, in three
+  places:
+  - *A GLSL type without a family* (`"glsl_top"`, `"glsltop"`, `"glslTop"`, `"glsl"`,
+    `"glslmulti"`, alone or inside a container). The builder's alias table makes it a
+    GLSL TOP with three helper DATs; the planner counted one. Two such operators wired in
+    a row were built 320 apart with `g1_info` on top of `g2_compute`, and `td_validate`
+    said nothing. They are now built 480 apart with no overlap. The same held for a
+    family the builder takes from the container's name (a `timer` inside `audio_in` is a
+    Timer CHOP with a docked callbacks DAT): the next node now starts 160 on, not 150.
+  - *With `KB/docked_dats.json` missing* the builder fell back to a built-in table (the
+    GLSL TOP) and the planner to nothing. There is one loader and one fallback now.
+  - *A `.tox` design that uses `"parent"`.* The `.tox` builder puts such an operator
+    inside the parent it names; `td_validate` read it at the top level and reported an
+    overlap between nodes on different levels. It now reads such a design the way the
+    `.tox` builder groups it, unless the design says `"meta": {"mode": "toe"}`.
+
+  The builder's operator-token rule (alias table, grounded KB tokens, family rules)
+  moved, unchanged, to `MCP/engine/core/op_types.py`; the builder and the planner call
+  that one function (`node_layout.builder_type`), and the planner looks helper DATs up
+  by the exact token, as the builder does. The docked-DAT loader and its built-in table
+  are `node_layout.load_docked_specs`, which the builder calls too. The tiles of
+  `/project1`, `/perform` and a `.tox` root come from `node_layout` (same numbers), so
+  no tile number is written in the builder sources. Engine modules loaded by file (the
+  builder's fallback when another `core` package is on the path) now share one module
+  per name, and `node_layout` no longer fails there on a relative import.
+
+  Also fixed: a parameter value that starts and ends with a double quote but is more
+  than one quoted token, such as the expression `"a" + "b"`, was written as it was. It
+  ended at its second quote and the rest broke the `.parm` line, which drops the
+  parameters after it. It is now wrapped and its quotes escaped, the form TouchDesigner
+  saves (`"\"a\" + \"b\""`); one quoted token (`"tx ty tz"`) is written as before.
+
+  What changes for a design: only the places of nodes that have no `"position"`, in a
+  design with a family-less GLSL or container-named type, and the `td_validate` overlap
+  advisory of a `"parent"`-form design. A design that gives every position builds the
+  same bytes. Measured on 1,195 designs (every design the tests build or validate, the
+  replay traces, one design per operator from Track A): 1,183 give the same validator
+  answer and the same files as before; the 12 that differ are the cases above.
+  Still open: a `.toe` build does not read `"parent"` (it writes the operator at the top
+  level and says nothing), and an expression listed at design level that sets a docked
+  DAT's parameter is not yet seen by the planner; both belong to ticket 59.
+- **A registered component's on/off switches keep their saved values** (ticket 75).
+  `register_component` read a switch as a number from 0 to 1, so a saved `on` or `off` was
+  dropped with a warning, and a switch without a saved value came back as `0` or `1`. A
+  switch now has its own type (`"type_class": "toggle"`) and its default is `on` or `off`,
+  the words TouchDesigner saves; one set by an expression keeps the expression. In the
+  palettes of 2025.33070 and 2025.33550 the lost values go from 225 to 0, and no other
+  kind of parameter reads differently. A component you registered earlier keeps its old
+  record until you register it again. The shipped KB does not change: the palette harvest
+  does not use this parser.
 - **A nightly replay compare that compared too little is red** (ticket 67). It exited 0
   on `compared 0, skipped 21`. `--compare` now exits 4 when fewer scenarios were
   compared than `--min-compared` (default 1), and the nightly passes 5, the number a

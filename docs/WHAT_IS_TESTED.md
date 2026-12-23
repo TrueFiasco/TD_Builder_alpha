@@ -25,7 +25,7 @@ decide how far to rely on it. Every line comes from the test suite, the CI lanes
 | System | What has run there | What has never run there |
 |---|---|---|
 | Windows, GitHub `windows-latest` runner | Every pull request and push: the hermetic lane (engine and unit tests without the knowledge base) and the engine-kb lane (the same tests with it). Nightly: the chroma guard, the acceptance and smoke gate, the retrieval tests and eval, the agent eval's scorer tests and its replay lane. Weekly: a fresh install from nothing (run once so far, see below). Pull requests that touch search: the retrieval-pr lane. | TouchDesigner. A hosted runner cannot have it, so every test that needs it skips there. |
-| Windows, the maintainer's machine | Everything that needs TouchDesigner (the build gate, the live acceptance probes, the live checks of the webserver component, the census and parameter measurements), and the agent eval's model lane. | — |
+| Windows, the maintainer's machine | Everything that needs TouchDesigner (the build gate, the live acceptance probes, the live checks of the webserver component, the census and parameter measurements, the component parser against the palette TouchDesigner ships), and the agent eval's model lane. | — |
 | Linux, GitHub `ubuntu-latest` runner | Every pull request and push: the docs lint, the skill lint and the hermetic lane (engine and unit tests without the knowledge base). | The servers with the knowledge base, the acceptance gate, a fresh install, anything with TouchDesigner. |
 | macOS | Nothing. | No CI lane runs on macOS and no run is recorded. The macOS paths in the setup pages have never been run. |
 

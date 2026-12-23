@@ -16,11 +16,14 @@ replaces a stored record of the same name. Works on today's KB and on a rebuilt
 one whose records carry better names.
 
 Stubs: keyed by the record's file, and each names the raw file it was written
-about (``source``). A numbered file (``index_27.htm``) is numbered afresh by every
-copy of the offline help, so its stub is used only for the page it names; a
-rebuilt record found under its source file's name finds its stub that way. A
-stub whose page text has changed since is still served as it is: the answer
-never says so. scripts/check_guide_stubs.py lists those for a person to rewrite.
+about (``source``). A stub is used only for the page whose title it names: a copy
+of the offline help numbers its ``index_NN.htm`` files afresh, and a file can come
+to hold another page (``Palette-webSvg.htm`` holds the Palette:SVG page in the
+build's copy). A rebuilt record found under its source file's name finds its stub
+that way. A stub whose page text has changed since is still served as it is: the
+answer never says so. scripts/check_guide_stubs.py lists those for a person to
+rewrite. The KB build (kb_build/ingest_concepts.py) picks a page's stub with this
+module's rules, so a search entry and the page's answer carry the same stub.
 """
 from __future__ import annotations
 
@@ -46,7 +49,6 @@ MD_GUIDES = (("Write_a_GLSL_TOP", "Write a GLSL TOP"),
              ("Write_a_GLSL_Material", "Write a GLSL Material"))
 NO_TEXT = ("empty", "redirect")          # kinds that hold no text: never pointed to
 _EDIT = re.compile(r"\s*\[ edit \]\s*$")
-_NUMBERED = re.compile(r"index(_\d+)?\.htm$", re.I)    # numbered afresh by every help copy
 _FALLBACK_STUB_CHARS = 300
 
 
@@ -59,6 +61,7 @@ class Page:
     sections: List[Tuple[str, str]]           # (title, text), in page order
     text_sha256: str
     names: List[str] = field(default_factory=list)   # other names it answers to
+    title: str = ""                           # the page's own name, without a "(file)" suffix
 
     @property
     def chars(self) -> int:
@@ -144,6 +147,13 @@ def _md_sections(text: str) -> List[Tuple[str, str]]:
     return out + [(t, "".join(b).strip()) for t, b in secs]
 
 
+def stub_title(name: str, key: str) -> str:
+    """The title a stub was written for: its ``page`` without the "(file)" suffix that
+    tells a second copy of a page from the first (``OpenEXR (OpenEXR)``)."""
+    suffix = f" ({Path(key).stem})"
+    return name[: -len(suffix)] if name.endswith(suffix) else name
+
+
 def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -161,7 +171,7 @@ class GuidePages:
                 continue
             if e.get("source"):
                 self._by_source.setdefault(Path(str(e["source"])).name.casefold(), []).append(key)
-            self._by_page.setdefault(_bare(str(e.get("page") or "")), []).append(key)
+            self._by_page.setdefault(_bare(stub_title(str(e.get("page") or ""), key)), []).append(key)
         self.pages: List[Page] = []
         self._by: Dict[str, Page] = {}
         md_names = set()
@@ -171,7 +181,7 @@ class GuidePages:
                 continue
             text = path.read_text(encoding="utf-8")
             self._add(Page(f"{stem}.md", title, "authoring guide (markdown)", "wiki_supplemental",
-                           _md_sections(text), _sha(text), [stem.replace("_", " ")]))
+                           _md_sections(text), _sha(text), [stem.replace("_", " ")], title))
             md_names.add(_norm(title))
 
         recs = [r for r in (records or []) if isinstance(r, dict)]
@@ -195,6 +205,7 @@ class GuidePages:
                     page = "TouchDesigner Documentation"
             if _norm(page) in md_names:
                 continue                          # the markdown guide holds the whole guide
+            title = page
             if _norm(page) in used:
                 page = f"{page} ({Path(file).stem})"
             used.add(_norm(page))
@@ -203,7 +214,7 @@ class GuidePages:
             kind = _kind(page, file, text)
             names = [n for n in {stem, name} if n and _norm(n) != _norm(page)
                      and n not in ("COMP", "TouchDesigner Documentation") and counts.get(n, 0) <= 1]
-            p = Page(file, page, kind, "operators.json", secs, _sha(text), names)
+            p = Page(file, page, kind, "operators.json", secs, _sha(text), names, title)
             self._add(p)
             if kind == "palette component page" and page.startswith("Palette:"):
                 palette_bare.setdefault(_norm(page[len("Palette:"):]), []).append(p)
@@ -254,18 +265,19 @@ class GuidePages:
     def match(self, page: Page) -> Tuple[Optional[str], dict]:
         """(stub key, entry) for ``page``, or (None, {}).
 
-        The stub under the page's own file, if it is about this page: a numbered file
-        must hold the page the stub names, a named file is its page whatever its title.
-        Else a stub whose source file the page's record is named after, then the one
-        stub that names this page. Never a stub written about another page."""
-        numbered = bool(_NUMBERED.match(Path(page.key).name))
-        same = lambda k: _bare(str(self.stubs[k].get("page") or "")) == _bare(page.page)
-        if page.key in self.stubs and (not numbered or same(page.key)):
+        Only a stub written for this page's title: the one under the page's own file,
+        else one whose source file the page's record is named after, else the one stub
+        that names this page. A file that holds another page than its stub was written
+        about (a renumbered ``index_NN.htm``, a file that now holds another page) never
+        gets that stub. The KB build follows the same rule."""
+        want = _bare(page.title or page.page)
+        same = lambda k: _bare(stub_title(str(self.stubs[k].get("page") or ""), k)) == want
+        if page.key in self.stubs and same(page.key):
             return page.key, self.stubs[page.key]
         for k in self._by_source.get(Path(page.key).name.casefold(), []):
-            if not numbered or same(k):
+            if same(k):
                 return k, self.stubs[k]
-        named = self._by_page.get(_bare(page.page), [])
+        named = self._by_page.get(want, [])
         if len(named) == 1:
             return named[0], self.stubs[named[0]]
         return None, {}
@@ -299,17 +311,33 @@ def call(page: Page, **args) -> str:
     return f"get_operator_info(operator_name={GUIDE_PREFIX + page.page!r}{extra})"
 
 
+def read_suffix(page: Page) -> str:
+    """How a search entry built for this page ends (kb_build/ingest_concepts.py): the call."""
+    return f" [read: {call(page)}]"
+
+
 # --- hybrid_search hits ------------------------------------------------------------
-_HYDRATE = " [hydrate: operators.json#concepts]"
+_HYDRATE = " [hydrate: operators.json#concepts]"           # today's KB: a pointer no tool follows
+_READ = re.compile(r"\s*\[read: (get_operator_info\(.*\))\]\s*$")  # a rebuilt KB: the call
 
 
 def rewrite_hit(hit: dict, pages: GuidePages) -> None:
     """A search hit on a page: the page's stub and the call that reads it, in place of
-    the old one-line definition and the pointer no tool followed. In place."""
+    the old one-line definition and the pointer no tool followed. In place.
+
+    A hit of a rebuilt KB already holds its stub and ends in the call: its text is
+    left as the build wrote it and the call becomes the ``read`` field, so a hit has
+    one shape on both KBs. A hit that has its ``read`` field is left alone."""
+    if "read" in hit:
+        return
     meta = hit.get("metadata") if isinstance(hit.get("metadata"), dict) else {}
     content = hit.get("content") if isinstance(hit.get("content"), str) else None
     kind = meta.get("type")
-    if kind == "concept":
+    m = _READ.search(content) if content is not None else None
+    if kind == "concept" and m:
+        hit["content"] = content[:m.start()]
+        hit["read"] = m.group(1)
+    elif kind == "concept":
         term = str(meta.get("term") or "")
         page = pages.resolve(term)
         if content is not None:

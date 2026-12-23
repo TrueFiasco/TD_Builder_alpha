@@ -19,6 +19,8 @@ import json
 import math
 import re
 
+from . import design as _design
+
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _ENTRY_KEYS = ("name", "value", "expr", "expression", "type")
 _VALUE_KEYS = ("value", "expr", "expression", "type")
@@ -244,33 +246,24 @@ def no_effect_message(op_name, op_type) -> str:
             f"(e.g. \"vec0name\", \"vec0valuex\").")
 
 
-def design_uniform_findings(builder_json):
+def design_uniform_findings(builder_json, as_tox: bool = False):
     """td_validate's half: [(severity, message)] for every operator in a builder-shape
-    design that carries `uniforms`, at any depth (flat `operators`, `containers`, a nested
-    `network` block, `children` -- the shapes the builder reads). "error" = the builder
-    would refuse the build with this same message; "warning" = `uniforms` has no effect."""
+    design that carries `uniforms`, at any depth. "error" = the builder would refuse the
+    build with this same message; "warning" = `uniforms` has no effect. The nodes are the
+    ones the builder writes, each judged by the token it writes (core/design.py; ``as_tox``
+    reads the ``"parent"`` form as the .tox builder does)."""
     findings = []
-
-    def walk(nodes):
-        for node in nodes or []:
-            if not isinstance(node, dict):
-                continue
-            if "uniforms" in node:
-                name = str(node.get("name") or node.get("path") or "?")
-                uniforms = node.get("uniforms")
-                host = None if node.get("palette") else uniform_host(node.get("type"),
-                                                                    node.get("family"))
-                if host:
-                    findings.extend(("error", p) for p in check_uniforms(uniforms, name)[1])
-                elif has_uniforms(uniforms):
-                    label = (f"palette '{node['palette']}'" if node.get("palette")
-                             else f"{node.get('family') or ''}:{node.get('type') or ''}".strip(":"))
-                    findings.append(("warning", no_effect_message(name, label)))
-            inner = node.get("network") or {}
-            walk(node.get("operators") or inner.get("operators") or node.get("children"))
-            walk(node.get("containers") or inner.get("containers"))
-
-    if isinstance(builder_json, dict):
-        walk(builder_json.get("operators"))
-        walk(builder_json.get("containers"))
+    for node in _design.read(builder_json, as_tox=as_tox).in_design_order():
+        raw = node.raw
+        if "uniforms" not in raw:
+            continue
+        name = str(raw.get("name") or raw.get("path") or "?")
+        uniforms = raw.get("uniforms")
+        host = None if raw.get("palette") else uniform_host(node.token)
+        if host:
+            findings.extend(("error", p) for p in check_uniforms(uniforms, name)[1])
+        elif has_uniforms(uniforms):
+            label = (f"palette '{raw['palette']}'" if raw.get("palette")
+                     else f"{raw.get('family') or ''}:{raw.get('type') or ''}".strip(":"))
+            findings.append(("warning", no_effect_message(name, label)))
     return findings

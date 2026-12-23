@@ -1,6 +1,6 @@
 # Does the model read the files the skill's map names? (ticket 123)
 
-23 December 2026. Twelve trials of the skill arm with experts: s02, s04, s06 and s07, three each, on the how-to skill as a core with eight files beside it. Model claude-sonnet-4-6, Claude Code 2.1.354, on the maintainer's Claude subscription. Cost by the CLI's own estimate: **$7.35**. The owner approved twelve trials on 23 December, with a stop at 8 dollars.
+23 December 2026. Twelve trials of the skill arm with experts: s02, s04, s06 and s07, three each, on the how-to skill as a core with eight files beside it. Model claude-sonnet-4-6, Claude Code 2.1.354, on the maintainer's Claude subscription. Cost by the CLI's own estimate: **$7.35**. The owner approved twelve trials on 23 December, at an estimate of about 5 to 7 dollars. The stop at 8 dollars was set by the orchestrating session, not by the owner. The run ended above the approved estimate and below that stop.
 
 ## The answers
 

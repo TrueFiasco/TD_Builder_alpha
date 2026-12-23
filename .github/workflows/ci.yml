@@ -154,12 +154,12 @@ jobs:
       # (+36 pre-existing drift, +107 W3, incl. 14 requires_kb guard tests);
       # 999 with ticket 106's 275 (added to the floor, not re-measured);
       # 1114 with ticket 104's 115 (added the same way);
-      # 1177 with ticket 105's 63 (added the same way).
+      # 1179 with ticket 105's 65 (added the same way).
       - name: Collection floor (engine+unit, silent-shrink guard)
         shell: bash
         run: |
           n=$(python -m pytest tests/engine tests/unit --co -q | grep -c "::" || true)
-          echo "engine+unit tests collected: $n (floor 1177)"
-          test "$n" -ge 1177
+          echo "engine+unit tests collected: $n (floor 1179)"
+          test "$n" -ge 1179
       - name: Engine + unit tests (KB present; TD-binary tests self-skip)
         run: python -m pytest tests/engine tests/unit -q

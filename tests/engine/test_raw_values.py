@@ -357,6 +357,19 @@ def test_a_raw_link_of_a_glsl_top(tmp_path, uniforms):
 
 
 @kb
+@pytest.mark.parametrize("own_first", [True, False])
+def test_a_raw_empty_link_is_not_linked_to_the_designs_own_dat(tmp_path, own_first):
+    """The design's DAT of the helper's name is linked when the link is left out (ticket
+    160), not when the design asks for an empty one."""
+    own = op("g1_compute", "text", "DAT", text=FRAG)
+    for i, (params, line) in enumerate((({}, "computedat 0 g1_compute"),
+                                        ({"computedat": raw("")}, 'computedat 0 ""'))):
+        host = op("g1", "glsl", "TOP", parameters=params)
+        _b, lines = build(tmp_path / str(i), {"operators": [own, host] if own_first else [host, own]})
+        assert [x for x in lines["g1"] if x.startswith("computedat")] == [line]
+
+
+@kb
 def test_an_external_components_inner_component(tmp_path):
     b, lines = build(tmp_path, {"operators": [
         {"name": "c1", "external_tox": "comps/x.tox", "parameters": {"subcompname": raw("in")}}]})

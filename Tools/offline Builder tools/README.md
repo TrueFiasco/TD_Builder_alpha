@@ -14,6 +14,20 @@ Each script bootstraps the engine import path and calls into `MCP/engine/cli/`. 
 with `python` as shown above — the install is deps-only (`pyproject.toml` has `packages = []`), so
 **no console commands are installed**.
 
+**What `td_validate.py` answers.** Without `--json` a report to read; with `--json` the answer of
+the `td_validate` tool: `valid`, `total_errors`, `total_warnings`, `errors` and `warnings`, every
+finding listed. The exit codes:
+
+| Code | Means | With `--json` the output holds |
+|---|---|---|
+| 0 | The design is valid (it may have warnings) | The answer, `valid` true |
+| 1 | The design has errors | The answer, `valid` false |
+| 2 | The command could not check it: a file that is missing or not JSON, no knowledge base, wrong arguments | Nothing; the reason is on the error channel |
+
+A design that is refused before its checks (an operator without a type, a value no build reads, a
+wrapper no build reads) has errors like any other with `--json`: code 1. Without `--json` it is one
+sentence on the error channel and code 2.
+
 **What `td_build.py` reads and answers.** It takes the design `td_build_project` and
 `td_validate.py` take (`{"operators": [...], "connections": [...], "containers": [...]}`), so check
 it with `td_validate.py` first. It writes the packed `.toe` or `.tox`, with the unpacked folder

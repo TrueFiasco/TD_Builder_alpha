@@ -2293,6 +2293,20 @@
   itself and gave no `location`. The tool and the command line now use one function,
   `validate_finding` in `MCP/engine/api/validate.py`. The command line lists every finding:
   it writes to a terminal or a file.
+- **`td_validate.py --json` answers with JSON when a design is refused before its checks**
+  (ticket 181; the command line only). For an operator without a type, a value no build
+  reads or a wrapper no build reads it printed one sentence on the error channel and
+  nothing on the output, so a script that reads the output got nothing. It now prints what
+  the `td_validate` tool answers, `valid` false and one error per sentence, and ends with 1
+  like any other design with errors. 2 stays for a command that could not check: a file
+  that is missing or not JSON, no knowledge base. Without `--json` the sentence and its
+  code 2 are as they were.
+  - The launcher in `Tools/offline Builder tools` handed no exit code on and ended with 0
+    whatever the verdict was, with and without `--json`. It ends with the command's code.
+  - A design whose `meta` is no object is checked, as the tool checks it. The command line
+    stopped on it with "Validation failed".
+  - The answer has one function for the tool and the command line
+    (`api/validate.py::refused_answer`); the tool's answers do not change.
 - **`td_validate` lists its messages in one order** (ticket 162; the tool and its command
   line). The JSON schema library checks an operator's parameter names as a set, so a design
   with two parameter values it cannot take, such as `{"x": 1}` twice on one operator, got

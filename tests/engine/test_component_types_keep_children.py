@@ -210,7 +210,7 @@ def test_a_wire_inside_the_component_is_judged(kind, family):
     """Two wires on one input, inside the component: the shared wire check walks into a
     component by the same rule, so it now says so (it never looked inside before)."""
     design = {"operators": [_comp(kind, family, kids=[_top("x"), _top("y"), _top("n")],
-                                  connections=[{"from": "x", "to": "n"},
+                                  connections=[{"from": "x", "to": "n", "to_input": 0},
                                                {"from": "y", "to": "n", "to_input": 0}])]}
     problems = wires.design_wire_problems(design)
     assert len(problems) == 1 and "'c/n'" in problems[0], problems

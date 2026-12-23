@@ -16,7 +16,8 @@ The spellings, and the rule for each:
       its nested containers likewise (``"connections"`` / ``"containers"``, on the node or
       under ``"network"``).
   a component with children                               ``is_comp_with_children``
-      an operator of a component type (or of family COMP) that lists children is
+      an operator that is a component (``is_comp_type``: the token the builder writes
+      for it is ``COMP:...``, however the design spells the type) and lists children is
       written as a container, with those children inside it; an ``external_tox``
       placeholder is not.
   the ``"parent"`` form                                           ``parent_groups``
@@ -48,7 +49,9 @@ from . import op_types as _op_types
 # The container the top level of a design is written in, in a .toe.
 PROJECT_ROOT = "project1"
 
-# COMP types that hold operators of their own (the builder writes them as containers).
+# Type names the builder has always written as a container when the node lists children,
+# whatever family the token resolver finds for them ("window" with no family resolves to
+# a TOP). Every other spelling of a component is found by its token (``is_comp_type``).
 COMP_TYPES = ("container", "panel", "geo", "geometry", "base", "light", "camera",
               "null_comp", "window", "widget", "field", "button", "slider", "list")
 
@@ -80,18 +83,39 @@ def children(node: dict) -> Tuple[list, list, list]:
     return ops or [], conns or [], nested or []
 
 
-def is_comp_with_children(op) -> bool:
-    """A COMP operator listing its own children: the builder writes it as a container,
-    unless it is an external_tox placeholder."""
+def is_comp_type(op) -> bool:
+    """The operator is a component: the token the builder writes for it is ``COMP:...``.
+
+    The token resolver (``core/op_types.resolve``) reads every spelling a design can use:
+    ``"base"`` with ``"family": "COMP"``, ``"COMP:base"``, ``"baseCOMP"``, ``"basecomp"``,
+    an alias such as ``"geometry"``. The names in ``COMP_TYPES`` and a stated family COMP
+    count too, whatever token they get. The container the node is written in plays no
+    part: the resolver guesses a family from it only for a type nothing else places, and
+    never guesses COMP."""
     if not isinstance(op, dict):
         return False
-    op_type = str(op.get("type", "null")).lower()
+    kind = op.get("type", "null")
     family = op.get("family")
+    lowered = str(kind).lower()
+    if (lowered in COMP_TYPES or lowered.startswith("comp:")
+            or (family and str(family).upper() == "COMP")):
+        return True
+    try:
+        return _op_types.resolve(kind, "", family).startswith("COMP:")
+    except Exception:  # noqa: BLE001 -- a type that is not text; the build names it
+        return False
+
+
+def is_comp_with_children(op) -> bool:
+    """A component (``is_comp_type``) that lists children of its own: the builder writes
+    it as a container, with the children inside it, unless it is an external_tox
+    placeholder. An operator that is not a component is written alone, and what it lists
+    under a child key is not written."""
+    if not isinstance(op, dict):
+        return False
     has_children = op.get("children", []) or op.get("operators", []) or op.get("network", {})
-    is_comp_type = (op_type in COMP_TYPES or op_type.startswith("comp:")
-                    or (family and str(family).upper() == "COMP"))
-    return bool(is_comp_type and has_children
-                and not (op.get("external_tox") or op.get("externaltox")))
+    return bool(has_children and not (op.get("external_tox") or op.get("externaltox"))
+                and is_comp_type(op))
 
 
 # --------------------------------------------------------------------------------------

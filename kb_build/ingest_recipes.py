@@ -400,7 +400,7 @@ RECIPES = [
         "ops": ["Light COMP", "Geometry COMP", "Phong MAT", "Render TOP"],
         "hydrate": "get_parameter_detail('Light COMP', 'shadowtype')",
     },
-    {   # T45 F22, F23, F30
+    {   # T45 F22, F23
         "id": "timed_sequence_table",
         "title": "A timed sequence from a table",
         "text": "RECIPE — A timed sequence from a table. Chain: Table DAT -> Timer CHOP (segdat). The "

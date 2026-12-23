@@ -208,11 +208,11 @@ approval_thresholds:
   final_approval:
     description: "Final review before handoff to td_designer"
     required_criteria:
-      - artistic_coherence: 0.9
-      - technical_feasibility: 0.9
-      - implementation_clarity: 0.9
-      - creative_alignment: 0.9
-    overall_threshold: 0.95  # High bar for rigorous testing
+      - artistic_coherence: 0.6
+      - technical_feasibility: 0.6
+      - implementation_clarity: 0.6
+      - creative_alignment: 0.6
+    overall_threshold: 0.75  # the pass mark of critic/config.yaml and build.md
     blocking_issues: ["algorithm_mismatch", "performance_unrealistic", "missing_data_flow", "vague_mood"]
 
 # Scoring algorithms

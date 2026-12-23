@@ -3,6 +3,27 @@
 ## Unreleased
 
 ### Changed
+- **Expertise: every "checked live" sentence has a record** (ticket 132; guidance text and
+  tests only). Run on TouchDesigner 2025.33550 in a scratch container and recorded in the
+  pull request:
+  - `td_glsl.yaml`: the GLSL-003 and GLSL-005 good examples are now whole shaders, both
+    compiled; the reserved-word lines give TouchDesigner's words; the `res` layout, read back
+    from a pixel, says so instead of "verified live".
+  - The GLSL expert's `build.md`: the claim that a page uniform declared again in a GLSL POP's
+    source fails now holds for a sampler only (a `float` or `vec3` compiled); the aspect cell
+    reads `res.z/res.w` and the resolution cell `res.zw`; the data-family heading says which
+    build it was seen on; the checklist names `TDOutputSwizzle()`, so part 1 of the build
+    prompt holds every fact a GLSL TOP shader must not miss.
+  - `td_parameters.yaml`: the wrong names say how they were read; `resolution` is only a
+    parameter group.
+  - The render pattern's camera stands at `tz 5`, where a new Camera COMP stands; at `tz -5`
+    the render was empty.
+  - The critic's `final_approval` passes at 0.75 with each criterion at 0.6, the numbers of its
+    config (it said 0.95 and 0.9).
+  - Ticket 57's corrections carry "seen on 2025.33550 only" marks.
+  - New tests: PR 166's GLSL facts and ticket 132's, each held by its words; part 1 of the
+    GLSL build prompt; no design pattern turns the camera away; the critic's pass marks for
+    all three review types. No prompt part count changed.
 - **How-to skill: a `.tox` that names a newer build, loaded by a script** (ticket 126, from
   ticket 100's measurement; guidance text only). Rule 3 in
   `Agents/td-builder-howto/live.md`, which holds the rule on dialogs a script opens, gains

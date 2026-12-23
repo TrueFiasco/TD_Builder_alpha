@@ -106,7 +106,7 @@ first 1,500 characters of each page. I sampled 20 of them, and none met the crit
 - 2 or 3 name key items;
 - 6 are the same generic "COMP" sentence on palette pages.
 
-159 pages had no stub at all. So every page got a new one.
+158 pages had no stub at all (first counted as 159). So every page got a new one.
 
 ### Who wrote them
 
@@ -262,16 +262,12 @@ All ten are useful.
 
 ## 8. What waits
 
-**For ticket 73's merge.** Add a hook in `kb_build/ingest_concepts.py` that reads
-`KB/guide_stubs.json`. It will:
-
-- write each concept chunk's definition from the page's stub, which gives every page with text a
-  search entry;
-- put the real call in place of `[hydrate: operators.json#concepts]`;
-- keep ticket 05's notes.
-
-This goes on top of `origin/main` once ticket 73's pull request has merged. Until then the
-server rewrites the hits at answer time, and it will keep doing so on a rebuilt KB.
+**Done after ticket 73's merge: the build hook.** `kb_build/ingest_concepts.py` reads
+`KB/guide_stubs.json` (and the lock names it). A page's entry takes its stub first, picked by
+the server's own rule (`guide_pages.GuidePages.match`), and ends in the call that reads the page
+in place of `[hydrate: operators.json#concepts]`; a term that is no page points nowhere. Ticket
+05's notes stay. The server still rewrites hits of today's KB at answer time; a hit of a rebuilt
+KB keeps the text the build wrote and its call becomes the `read` field.
 
 **For the second KB build.**
 
@@ -284,10 +280,13 @@ server rewrites the hits at answer time, and it will keep doing so on a rebuilt 
 - **New pages.** A page new to the KB opens with its first words until it has a stub.
 - **Renamed and renumbered records.** Today's records were parsed from an earlier copy of the
   offline help than the one the build now reads. That copy numbered its `index_NN.htm` files
-  differently: today's `index_26.htm` is `index_27.htm` there. A numbered file gets only a stub
-  that names the page it holds. Otherwise the lookup tries a stub whose `source` is the record's
-  file, then the one stub that names the page. A stub never lands on another page. A named file
-  (`Binding.htm`) keeps its stub even if the rebuilt record's title changes.
+  differently: today's `index_26.htm` is `index_27.htm` there. A file can also come to hold
+  another page: in that copy `Palette-webSvg.htm` holds the Palette:SVG page. So a stub is used
+  only for the page whose title it names, for every file. The lookup tries the stub under the
+  page's own file, then a stub whose `source` is the record's file, then the one stub that names
+  the page. A stub never lands on another page. A page whose title changed opens with its first
+  words until a stub is written for the new title (`scripts/check_guide_stubs.py --strict`
+  lists it).
 - **The five missing authoring guides.** The C++ and Shared Memory guides are not in the
   `concepts` list today. They reach the agent only once the build stores them.
 

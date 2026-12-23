@@ -97,6 +97,10 @@ sentences; the build prints how many pages it gave none (redirects, empty pages,
 category listings, wiki talk and system pages, second copies). The stub text of every
 page's entry, written or made from the page, comes out of one function,
 `ingest_concepts.page_stub` (page record in, stub out): a new source of stubs goes there.
+Its first source is the stub ticket 56 wrote for the page (the tracked `KB/guide_stubs.json`,
+in the lock), used only for the page whose title it names (the server's rule,
+`MCP/server_core/guide_pages.py`); a written stub is never shortened. A page's entry ends in
+the call that reads it, `[read: get_operator_info(operator_name='guide:<page>')]`.
 The record's `file` is the key to file such data under: every record has one, no two share
 one, and no rename touches it. Each section's `INPUTS` lists only the files that section
 opens itself: what the Identity read is pinned by `build_kb`.

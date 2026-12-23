@@ -101,7 +101,7 @@ where it goes. `palette_semantic_catalog.yaml` stays: the KB build reads it.
   quarantined to `quarantine/deadweight_2026_07/lossless_writer.py` with its `.parm`-quoting
   revival hazard in the manifest; the emptied `writers/` package was removed.**
 - **Redundant import-time `sys.path.insert(...)`** in ~8–10 engine modules (e.g.
-  `MCP/engine/builders/toe_builder.py:14`, `api/network_builder.py:9`). `bootstrap.setup()` already covers
+  `MCP/engine/builders/toe_builder.py`). `bootstrap.setup()` already covers
   the repo root / `MCP/engine` / `MCP/server_core`. **Deferred from Round 1** because several of these
   modules also run **standalone** (the self-insert is load-bearing then), and removing them safely needs
   the full import gate (which requires the KB). → **Decide per-module: keep / convert to `bootstrap.setup()`.**

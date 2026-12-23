@@ -2835,10 +2835,6 @@ async def list_tools() -> list[Tool]:
     return tools
 
 
-# TD parameter modes (the integer stored in a .parm line; see lossless_parser
-# _parse_parameters). 0=constant, 1=expression, 2=export/reference, 3=bind.
-_TD_PARM_MODE = {0: "constant", 1: "expression", 2: "reference", 3: "bind"}
-
 _SEQ_PARAM_RE = re.compile(r"^(\D*?)(\d+)(.*)$")
 
 # toeexpand hang-guard (Round-3 Stream 2). Generous: the MCP client's own ~45s tool-call
@@ -2936,6 +2932,7 @@ def _collapse_seq_params(params, family_threshold: int = 2, keep_per_family: int
 # without a circular import (this module imports ToeBuilderBridge). Re-exported under the
 # original name — tests and the harvest script read `_component_manifest` off this module.
 from core.component_manifest import component_manifest as _component_manifest  # noqa: E402
+from core.component_manifest import saved_parameter as _saved_parameter  # noqa: E402
 
 
 SUMMARY_TREE_DEPTH = 3  # component-tree levels shown when a summary is over budget
@@ -3250,12 +3247,7 @@ def _summarize_td_network(network) -> dict:
         params = []
         for pname, pval in (op.parameters or {}).items():
             if isinstance(pval, ParameterValue):
-                label = _TD_PARM_MODE.get(
-                    pval.td_mode, "expression" if pval.expression else "constant"
-                )
-                value = pval.value if label == "constant" else (
-                    pval.expression if pval.expression is not None else pval.value
-                )
+                label, value = _saved_parameter(pval)
             else:
                 label, value = "constant", pval
             params.append({"name": pname, "value": value, "mode": label})

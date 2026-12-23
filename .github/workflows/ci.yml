@@ -103,7 +103,7 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         env:
-          EVAL_TESTS_FLOOR: "245"
+          EVAL_TESTS_FLOOR: "249"
         run: |
           python -m pytest eval/agent_eval/tests -q | tee agent_eval_tests.log
           # The summary is pytest's last line; an earlier "N passed" is not it.

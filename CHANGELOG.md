@@ -704,6 +704,20 @@
   - `docs/CI.md` and `docs/WHAT_IS_TESTED.md` name the step and its floor, and the
     Lane R exit list names 4. The floors table's last row, cut off by a blank line,
     is back in the table.
+- **Agent eval: a trial gets only the environment it needs, and its server two minutes to
+  start** (ticket 80; code review 2026-12-23, finding 20). The runner dropped the desktop
+  app's variables by name, and about fifteen others still arrived, as did any key another
+  program keeps in the environment. It now keeps a fixed list (`TRIAL_ENV_KEPT`) and drops
+  the rest; `preflight.py` prints what it leaves out. A free check found that the fifteen
+  had not changed what a model was sent.
+  - One trial of the second A/B round ran without a single tool: Claude Code gives a tool
+    server 30 seconds to start. A trial now sets `MCP_TIMEOUT` to 120 seconds.
+  - A trial whose server is missing is an ERROR also when the model calls one of our tools
+    by name. Claude Code's own "No such tool available" counted as proof of a server, and
+    the trial was booked as the model's FAIL.
+  - `reports/ticket31-ab-round-2.md` is the round's report; `reports/ticket80-eval-follow-ups.md`
+    holds the s02 brightness decision and two scenario drafts (a compiled shader, a live
+    build). `EVAL_TESTS_FLOOR` goes from 245 to 249.
 - **The skill installer stays inside the skill folders it manages** (ticket 69,
   `scripts/install_skills.py`). A damaged manifest could steer a delete out of them:
   a file entry `"../x"` deleted a file beside the skill folder, and an absolute entry

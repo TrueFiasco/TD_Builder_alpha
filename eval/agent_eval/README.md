@@ -541,6 +541,15 @@ Before tagging any post-remediation release:
   the 24-tool `live_tool_inventory_hash`, ticket 32) both times, and with the
   drift allowed compared 6 before and 5 after (s18 now not compared), 0
   regressions.
+- **A trial's environment is a fixed list; two minutes for the server to start**
+  (ticket 80, 2026-12-23). `TRIAL_ENV_KEPT` replaces the list of names to drop;
+  `TRIAL_ENV_SET` holds what every trial gets (auto-memory off, `MCP_TIMEOUT`,
+  no CLI update). Claude Code's own "No such tool available" is no longer
+  connection evidence (R-3). Checked free with the stand-in API: the requests
+  of a trial are the same from the app and from a freshly started program, and
+  a server made to need 35 seconds now connects. All 48 stored trials of the
+  second A/B round score as before. The replay lane, traces, `baseline.json`
+  and the identity block are unchanged.
 - **Auto-memory off; the skill arm; the uptake record** (2026-12-18): a trial's
   real request, sent to a local stand-in API (CLI 2.1.283, fake key, no model),
   showed every arm's first message carrying the maintainer's `MEMORY.md` for

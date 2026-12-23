@@ -902,6 +902,22 @@
   `new_operator_starts_at`. A value that names an operator a built file may not hold says so.
   Where the KB has no such field both answers stay as they were: for the 65 device and window
   operators that were not measured, and for the whole of KB 0.2.2. No tool description changes.
+- **The KB says which parameters take a file or a folder** (ticket 139; build code, data and two
+  lookup answers; takes effect with the next KB rebuild, no KB is rebuilt or published here).
+  Movie File In TOP `file` had the type "string" like any text, so an agent had to guess from the
+  name that the rule about assets applies. The KB build now writes TouchDesigner's own style word
+  beside the type, as `file_style`, on 113 parameters of 100 operators: 103 `File`, 5 `Folder`, 5
+  `FileSave`. The type itself does not change, so nothing that reads it does either.
+  - `get_parameter_detail` says it in `file_note`, and the short `get_operator_info` lists the
+    parameters in `file_parameters`: "takes a file", "takes a folder", or "names a file the
+    operator writes". With a KB that lacks the field (0.2.2) both answer as before.
+  - One list for the builder and the KB: the build reads `MCP/engine/core/file_parameters.json`
+    (ticket 128) and stops when it is missing, is for another TouchDesigner build, or names a
+    parameter the registry lacks. A test compares the KB in use with it.
+  - That list gains the five `FileSave` parameters under their own style word. The builder passes
+    them over, so `files_needed` does not change. Four operators write their `file` although
+    TouchDesigner gives it the style `File` (MIDI Out CHOP, glTF Out COMP, File Out POP, Alembic
+    Out POP): they stay as measured and say "takes a file".
 - **The documents no longer say the live bridge cannot be kept to this machine.**
   Three places said the Web Server DAT binds every interface and cannot be
   restricted. Measured on TouchDesigner 2025.33070: left blank, its Local Address

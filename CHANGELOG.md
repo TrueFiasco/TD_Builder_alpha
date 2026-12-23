@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Changed
+- **The KB's menu lists are guarded** (menu-token ticket 12). `scripts/census_guard.py`
+  checked which operators the KB holds and nothing about their menus, so a KB in which a
+  whole family had lost its lists passed every test. It now also pins, for each family,
+  the menus, the menus without a list, the words in those lists, the parameters of
+  unknown type and the text fields that offer words. It fails when words and labels do
+  not pair up, and when a default is not on its own list, except for twelve known ones; a
+  repaired one has to leave that list. The change that publishes a KB rebuild updates the
+  numbers, as it does the operator counts. `--self-test` covers twelve changes (was six).
 - **A `.toe` build embeds its shader text by default** (ticket 72; behaviour change, owner
   ruling 2026-12-23: "Embed by default"). A `.toe` built with no `standalone` key is now
   one self-contained file, as a `.tox` already was: its docked shader, script and table

@@ -10,7 +10,6 @@ import difflib
 import importlib
 import importlib.util
 import math
-import shutil
 import subprocess
 import re
 import json
@@ -21,6 +20,7 @@ import logging
 
 from .param_name_resolver import resolve_param_name, resolve_menu_value
 from .output_guard import OutputGuard
+from . import working_folder
 
 logger = logging.getLogger(__name__)
 
@@ -965,6 +965,17 @@ class ToeBuilderBridge:
         return OutputGuard(self.output_dir, artifact or self._artifact or "(unnamed)",
                            self._warn, self.log)
 
+    def _fresh_working_folder(self, artifact: str) -> Path:
+        """The empty working folder `<artifact>.dir` this build writes into ("clock.toe" ->
+        clock.toe.dir). The previous build's folder and `<artifact>.toc` are removed first;
+        one that stays refused (a sync tool holding it) stops the build with a message that
+        names it (working_folder.WorkingFolderLocked), before anything else is written."""
+        folder = self.output_dir / f"{artifact}.dir"
+        working_folder.clear(folder, artifact)
+        working_folder.clear(self.output_dir / f"{artifact}.toc", artifact)
+        folder.mkdir(parents=True)
+        return folder
+
     def _warn(self, w: str):
         """Record (and log) a loud non-fatal finding for the build-result `warnings`."""
         self.build_warnings.append(w)
@@ -1113,10 +1124,7 @@ class ToeBuilderBridge:
 
         # Setup directories
         self.output_dir.mkdir(parents=True, exist_ok=True)
-        self.project_dir = self.output_dir / f"{project_name}.toe.dir"
-        if self.project_dir.exists():
-            shutil.rmtree(self.project_dir)
-        self.project_dir.mkdir(parents=True)
+        self.project_dir = self._fresh_working_folder(self._artifact)
         self.toc_entries = []
 
         # Build connection map

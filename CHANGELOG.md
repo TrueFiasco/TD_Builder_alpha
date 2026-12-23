@@ -331,6 +331,19 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **A rebuild into a OneDrive folder works** (ticket 71). Every build leaves its
+  working folder `<name>.toe.dir` / `<name>.tox.dir` and its `.toc` beside the output
+  (the agent-eval scorer and the builder tests read them; that stays as it was), and the
+  next build with the same name removes them first. OneDrive marks the folders it syncs
+  read-only, and Windows refused to remove them: the second build stopped with a bare
+  `[WinError 5] Access is denied` on `clock.toe.dir\perform`. The read-only mark is now
+  cleared on what is removed, and a file another program holds is tried again for up
+  to 3 s. Still refused after that, the build stops before it writes anything with a
+  message that names the folder and the file inside it, says a sync tool such as
+  OneDrive may be holding it, and suggests an output folder outside the synced one;
+  the previous `.toe` / `.tox` and its `.toc` are as they were. The old `.toc` is now
+  removed with the old folder at the start of a build, rather than written over at the
+  end.
 - **Every live tool call answers about 0.4 s sooner.** Each call builds a new HTTP
   client, and httpx loaded the whole certificate bundle for each one: about 450 ms on
   Windows, although TouchDesigner is reached over plain HTTP. The clients now share one

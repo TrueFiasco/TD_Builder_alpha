@@ -827,6 +827,16 @@
   through `td_build_project`" now says it is about `.toe`/`.tox` files: on the
   live server it read as forbidding scripts. Session primers and the two builder
   expert prompts match.
+- **The how-to skill says when two of the experts are worth fetching** (ticket 148, from the
+  twelve trials of ticket 123; guidance text and one test). `td_glsl_expert`: before a new
+  GLSL POP or compute shader, or if `glsl.md` does not answer, and not for a small pixel
+  shader (it said "before writing or fixing a shader"). `network_builder`: before building ten
+  or more operators (it said "more than a few"). In the trials the first was fetched beside
+  `glsl.md` in 5 of 6 shader tasks, the second for designs of three to five operators. This is
+  a proposal that no trial has tested, and nothing is claimed about its effect on cost.
+  `offline.md` gains one line: a parameter a design leaves out starts where a new operator
+  starts, if the KB in use records that, with the two answer fields that say so
+  (`new_operator_starts_at`, `default_note`). A test holds both names against the server's code.
 - **Two sentences of the how-to skill agree with the rule and the tool they speak of** (ticket
   146, from the code review of 2026-12-23; guidance text and tests only). `layout.md` says how
   "start at `(0, 0)`" goes with the always-on "never (0,0)": the rule means an operator left

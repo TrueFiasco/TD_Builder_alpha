@@ -253,15 +253,16 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
     specs = _specs_for(op_type, docked_specs)
     if not specs:
         return [(INFO_FALLBACK_SLOT, f"{name}_info")] if "glsl" in op_type.lower() else []
-    parts, values = _sibling("design_parts"), _sibling("param_values")
+    parts, design = _sibling("design_parts"), _sibling("design")
+    values = _sibling("param_values")
     try:
-        params = _sibling("design").merged_params(op, listed)
+        params = design.merged_params(op, listed)
     except ValueError:      # a parameter key that is not an object: the build refuses it
         params = {}
     has_pixel = any(s.get("role") == "pixel" for s in specs)
     out = []
     for slot, spec in enumerate(specs):
-        given = params.get(spec.get("host_param")) if spec.get("host_param") else None
+        given = design.value_of(params, spec["host_param"]) if spec.get("host_param") else None
         link = values.plain(given)
         carries = spec.get("dat") in ("text", "table") and parts.is_text(
             parts.docked_text(op, spec.get("role", ""), allow_generic=not has_pixel)[1])

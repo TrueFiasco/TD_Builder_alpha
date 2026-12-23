@@ -34,6 +34,7 @@ from pathlib import Path as _Path
 
 sys.path.insert(0, str(_Path(__file__).parent.parent))
 
+from core import kb_operators as _kb_operators  # noqa: E402
 from core.models import StageReport, TDNetwork, ValidationError  # noqa: E402
 
 _OP_FAMILIES = ("CHOP", "TOP", "SOP", "DAT", "COMP", "MAT", "POP")
@@ -77,25 +78,25 @@ class GroundingValidator:
     # -- index build -------------------------------------------------------
     def _load(self, path: _Path) -> None:
         try:
-            data = json.loads(_Path(path).read_text(encoding="utf-8"))
+            entries = _kb_operators.entries(path)
         except (OSError, ValueError):
             # No KB (e.g. KB-free lane) → empty indexes → grounding is a silent no-op.
             return
-        for o in data.get("operators", []):
-            if o.get("type") != "operator":
+        for o in entries:
+            if o.type != "operator":
                 continue
-            name = o.get("name") or ""
-            fam = (o.get("family") or "").upper()
+            name = o.name or ""
+            fam = (o.family or "").upper()
             if fam not in _OP_FAMILIES or not name:
                 continue
             base = name[: -len(fam)].strip() if name.upper().endswith(fam) else name
             name_alias = _alnum(base)
 
             aliases = {name_alias}
-            bt = o.get("build_token")
+            bt = o.build_token
             if bt and ":" in bt:
                 aliases.add(_alnum(bt.split(":", 1)[1]))
-            cls = o.get("python_class") or ""
+            cls = o.python_class or ""
             if cls.endswith("_Class"):
                 cls_base = cls[: -len("_Class")]
                 if cls_base.upper().endswith(fam):

@@ -25,16 +25,27 @@ And one that keeps a new line true (ticket 148):
   7. offline.md names two answer fields that say where a new operator starts; both must
      be fields the server's answers really have.
 
+And two for the sentences of ticket 188:
+
+  8. live.md gives the form in which a node tool sets an expression and a bind; the webserver
+     component must write the text of both (under another key it writes an empty one).
+  9. live.md says never to end a script with an extension object; python.md may not send the
+     reader to do it with ``comp.extensions``, a list of them.
+
 Hermetic: reads files, and the two servers' own tool lists (no KB, no TouchDesigner).
 """
 from __future__ import annotations
 
 import asyncio
+import enum
+import json
 import re
 import sys
+import types
 from pathlib import Path
 
 import pytest
+from live_fakes import load_webserver_module
 
 yaml = pytest.importorskip("yaml", reason="pyyaml is in requirements-light")
 
@@ -280,3 +291,28 @@ def test_offline_names_the_starting_value_fields_the_server_gives(tool_arguments
     server = _read(SERVER)
     missing = [f for f in sorted(fields) if f'"{f}"' not in server]
     assert missing == [], f"no answer of the server has these fields: {missing}"
+
+
+# --- 8. and 9. sentences that keep a user's work safe (ticket 188) --------------
+
+def test_live_gives_the_expression_and_bind_form_the_component_writes():
+    api = load_webserver_module(
+        str(REPO / "MCP" / "td-webserver" / "modules" / "mcp" / "services" / "api_service.py"),
+        "api_service_skill_forms")
+    modes = enum.Enum("Modes", "CONSTANT EXPRESSION BIND EXPORT")
+    forms = [json.loads(m) for m in
+             re.findall(r'`(\{"mode": [^`]*\})`', _read(SKILL_DIR / "live.md"))]
+    assert [f["mode"] for f in forms] == ["expression", "bind"], forms
+    for form, attribute in zip(forms, ("expr", "bindExpr")):
+        par = types.SimpleNamespace(mode=modes.CONSTANT, expr="the old text",
+                                    bindExpr="the old text", val=0)
+        api.TouchDesignerApiService._apply_property(None, par, form)
+        assert par.mode.name.lower() == form["mode"]
+        text = [v for k, v in form.items() if k != "mode"]
+        assert text and [getattr(par, attribute)] == text, f"{form} wrote {vars(par)}"
+
+
+def test_no_file_of_the_skill_asks_for_the_extension_objects_themselves():
+    bare = [f"{f.name}: {line.strip()}" for f in sorted(SKILL_DIR.glob("*.md"))
+            for line in _read(f).splitlines() if re.search(r"`[\w.()'/]*\.extensions`", line)]
+    assert bare == [], f"a script that ends with this can hang TouchDesigner: {bare}"

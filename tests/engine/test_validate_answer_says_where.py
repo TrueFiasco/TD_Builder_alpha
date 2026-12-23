@@ -27,12 +27,17 @@ Ticket 169. The answer for a design that cannot be read kept a stop of its own, 
 sentences: 80 wrong wires into a component with 24 In ops answered with 32,415 bytes and
 left 30 of them out without a word. It now stops where every other answer does.
 
+Ticket 181. For a design refused before its checks the command line printed no JSON with
+``--json``, only a sentence on the error channel. It now prints the tool's answer.
+
 No KB is needed: the tool runs here on a registry of four operator types.
 """
 import asyncio
 import copy
 import importlib
 import json
+import runpy
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -505,3 +510,129 @@ def test_the_command_line_lists_every_finding(tool, tmp_path, monkeypatch, capsy
     """It writes to a terminal or a file, which no answer budget cuts."""
     said, _code = tool.command_line(_wrong(400), tmp_path, monkeypatch, capsys)
     assert len(said["errors"]) == 400 and "not_listed" not in said
+
+
+# ---------------------------------------------------------------------------
+# The command line on a design that is refused before its checks (ticket 181)
+# ---------------------------------------------------------------------------
+REFUSED = {
+    "an operator without a family": {"operators": [{"name": "n1"}, {"name": "n2"}]},
+    "a value no build reads":
+        {"operators": [_op("n1", params={"period": {"x": 1}, "amp": {"x": 2}})]},
+    "a design inside a key no build reads": {"network": {"operators": [_op("n1")]}},
+    "a part of the design beside its wrapper":
+        {"network_design": {"operators": [_op("n1")]}, "operators": [_op("n2")]},
+    "no object at all": [1],
+}
+
+
+def _run(tool, monkeypatch, capsys, path, *flags):
+    """(what goes to the output, what goes to the error channel, the exit code)"""
+    cli = importlib.import_module("cli.td_validate")
+    monkeypatch.setattr(cli, "build_validation_stack",
+                        lambda: (None, tool.converter, tool.pipeline))
+    monkeypatch.setattr(sys, "argv", ["td_validate.py", str(path), *flags])
+    capsys.readouterr()
+    code = cli.main()
+    return (*capsys.readouterr(), code)
+
+
+def _file(tmp_path, text):
+    path = tmp_path / "design.json"
+    path.write_text(text if isinstance(text, str) else json.dumps(text), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("flags", [(), ("--verbose",)], ids=["", "verbose"])
+@pytest.mark.parametrize("name", list(REFUSED))
+def test_the_command_line_answers_a_refused_design_as_the_tool_does(
+        tool, name, flags, tmp_path, monkeypatch, capsys):
+    out, err, code = _run(tool, monkeypatch, capsys, _file(tmp_path, REFUSED[name]),
+                          "--json", *flags)
+    answer = tool.validate(REFUSED[name], verbose=bool(flags))
+    assert answer["valid"] is False and answer["errors"]
+    assert json.loads(out) == answer
+    assert (err, code) == ("", 1)
+
+
+def test_the_command_line_lists_every_refusal(tool, tmp_path, monkeypatch, capsys):
+    """The tool's answer stops at its budget (ticket 169), a file or a terminal does not."""
+    design = _into_a_mixer(400, 24)
+    out, _err, code = _run(tool, monkeypatch, capsys, _file(tmp_path, design), "--json")
+    said = json.loads(out)
+    assert [e["message"] for e in said["errors"]] == _said_of(tool, design)
+    assert said["total_errors"] == 400 and "not_listed" not in said and code == 1
+
+
+@pytest.mark.parametrize("name", list(REFUSED))
+def test_without_json_a_refused_design_is_said_as_before(
+        tool, name, tmp_path, monkeypatch, capsys):
+    out, err, code = _run(tool, monkeypatch, capsys, _file(tmp_path, REFUSED[name]))
+    said = " ".join(_said_of(tool, REFUSED[name]))
+    assert (out, err, code) == ("", f"Error: Failed to convert network: {said}\n", 2)
+
+
+@pytest.mark.parametrize("flags", [(), ("--json",)], ids=["", "json"])
+def test_a_file_that_cannot_be_read_is_no_verdict(tool, flags, tmp_path, monkeypatch, capsys):
+    for path, said in ((_file(tmp_path, '{"operators": ['), "Invalid JSON"),
+                       (tmp_path / "nowhere.json", "File not found")):
+        out, err, code = _run(tool, monkeypatch, capsys, path, *flags)
+        assert out == "" and err.startswith(f"Error: {said}: ") and code == 2
+
+
+def test_a_fault_of_the_command_itself_is_no_verdict(tool, tmp_path, monkeypatch, capsys):
+    """Only a refusal lists its problems; anything else that goes wrong is said as such."""
+    def breaks(_design):
+        raise RuntimeError("no such luck")
+    monkeypatch.setattr(tool.converter, "from_builder", breaks)
+    out, err, code = _run(tool, monkeypatch, capsys, _file(tmp_path, DESIGNS["valid"]), "--json")
+    assert (out, err, code) == ("", "Error: Failed to convert network: no such luck\n", 2)
+
+
+@pytest.mark.parametrize("meta", [None, "text", ["a"]], ids=["null", "text", "list"])
+def test_a_meta_that_is_no_object_is_checked_as_the_tool_checks_it(
+        tool, meta, tmp_path, monkeypatch, capsys):
+    design = {**DESIGNS["an unknown parameter at the top level"], "meta": meta}
+    out, err, code = _run(tool, monkeypatch, capsys, _file(tmp_path, design), "--json")
+    assert json.loads(out) == tool.validate(design) and (err, code) == ("", 1)
+
+
+@pytest.mark.parametrize("design,expected", [
+    (DESIGNS["valid"], 0), (REFUSED["an operator without a family"], 1), ("no JSON", 2)],
+    ids=["valid", "refused", "no JSON"])
+def test_the_launcher_hands_the_exit_code_on(
+        tool, design, expected, tmp_path, monkeypatch, capsys):
+    """``Tools/offline Builder tools/td_validate.py`` is the way to run it. It dropped the
+    code: every design, valid or not, ended with 0."""
+    cli = importlib.import_module("cli.td_validate")
+    monkeypatch.setattr(cli, "build_validation_stack",
+                        lambda: (None, tool.converter, tool.pipeline))
+    monkeypatch.setattr(sys, "argv", ["td_validate.py", str(_file(tmp_path, design)), "--json"])
+    with pytest.raises(SystemExit) as ended:
+        runpy.run_path(str(_REPO_ROOT / "Tools/offline Builder tools/td_validate.py"),
+                       run_name="__main__")
+    assert ended.value.code == expected
+
+
+@pytest.mark.parametrize("launcher,options,design,expected", [
+    pytest.param("td_validate.py", ["--json"], DESIGNS["valid"], 0,
+                 marks=pytest.mark.requires_kb, id="validate, valid"),
+    pytest.param("td_validate.py", ["--json"], REFUSED["an operator without a family"], 1,
+                 marks=pytest.mark.requires_kb, id="validate, refused"),
+    pytest.param("td_validate.py", ["--json"], "no JSON", 2, id="validate, no JSON"),
+    pytest.param("td_convert.py", ["-f", "builder", "-t", "canonical"], DESIGNS["valid"], 0,
+                 marks=pytest.mark.requires_kb, id="convert, valid"),
+    pytest.param("td_convert.py", ["-f", "builder", "-t", "canonical"],
+                 REFUSED["an operator without a family"], 2,
+                 marks=pytest.mark.requires_kb, id="convert, refused"),
+    pytest.param("td_convert.py", ["-f", "builder", "-t", "canonical"], "no JSON", 2,
+                 id="convert, no JSON")])
+def test_a_launcher_as_a_user_starts_it_ends_with_the_command_s_code(
+        launcher, options, design, expected, tmp_path):
+    done = subprocess.run(
+        [sys.executable, str(_REPO_ROOT / "Tools/offline Builder tools" / launcher),
+         str(_file(tmp_path, design)), *options],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
+    assert done.returncode == expected, (done.stdout, done.stderr)
+    assert bool(done.stdout.strip()) == (expected != 2)
+    assert ("Error: " in done.stderr) == (expected == 2)

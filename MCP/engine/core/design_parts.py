@@ -636,7 +636,7 @@ def _takes_default_text(host, own, spec: dict, host_params: dict, table_data) ->
     and has no text from anywhere: the build gives it the text TouchDesigner puts in a
     new one, as in a helper it makes itself. Not when the design sets the link itself (it
     then names a DAT of its own), nor for a DAT of another kind or one that names a file."""
-    if not spec.get("stub") or host_params.get(spec.get("host_param")):
+    if not spec.get("stub") or _design.value_of(host_params, spec.get("host_param")):
         return False
     if own is host or own.is_container or written_token(own) != f"DAT:{spec['dat']}":
         return False
@@ -695,7 +695,7 @@ def _adapted(tree, specs: dict) -> list:
             for spec in _helper_specs(node, specs):
                 role, link_par = spec.get("role", ""), spec.get("host_param")
                 field, text = docked_text(one, role, generic)
-                link = _values.plain(params.get(link_par)) if link_par else None
+                link = _values.plain(_design.value_of(params, link_par)) if link_par else None
                 beside = scopes.get(node.scope, {})
                 if is_text(text):
                     named = text.strip() if isinstance(text, str) else None
@@ -737,7 +737,7 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         wrong = table_data_problem(tree.network.get("table_data"))
         parts.problems.extend([wrong] if wrong else [])
         parts.problems.extend(_unread_problems(tree))
-        parts.problems.extend(_raw_problems(tree))
+        parts.problems.extend(_value_problems(tree))
         helpers = _settle_texts(parts, specs)
         parts.problems.extend(_name_problems(tree, helpers))
         if not _design.truthy(tree.network.get("standalone", True)):
@@ -747,17 +747,62 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
     return parts
 
 
-def _raw_problems(tree) -> List[str]:
-    """One sentence for each value that uses ``raw`` in another way than ``{"raw": X}``
-    with one text or one number (core/param_values.py, ticket 105), also as a component of
-    a list. Said here, so that the build refuses it before it writes anything."""
+def _value_problems(tree) -> List[str]:
+    """One sentence for each parameter value no build reads (core/param_values.py), also as
+    a component of a list. Said here, so that td_validate says it whichever key the value
+    stands under (ticket 166) and the build refuses it before it writes anything.
+
+    ``raw`` in another way than ``{"raw": X}`` is wrong on every node (ticket 105). For the
+    rest a value is left alone where the build does not write the parameter from it: a
+    palette component (its parameters are dropped with a warning), and what has a rule and
+    a sentence of its own (a component's custom parameters, the items of a list operator
+    whose list has a fault)."""
+    from . import custom_pars, item_lists, menu_values, param_names
     said = []
     for node in tree.walk():
-        for pname, value in (node.params_or_none() or {}).items():
-            for one in value if isinstance(value, (list, tuple)) else [value]:
-                problem = _values.raw_problem(node.name, pname, one)
-                if problem:
-                    said.append(problem)
+        params = node.params_or_none() or {}
+        rest = {}
+        for pname, value in params.items():
+            each = value if isinstance(value, (list, tuple)) else [value]
+            wrong = [p for p in (_values.raw_problem(node.name, pname, x) for x in each) if p]
+            said += wrong
+            if not wrong:
+                rest[pname] = value
+        if node.is_palette:
+            continue
+        if not any(isinstance(v, (dict, list, tuple)) for v in rest.values()):
+            continue
+        own = custom_pars.declared_names(node.raw)
+        token = written_token(node)
+        renamed, twice = param_names.item_list_names(token, rest)
+        items = []
+        if not twice:
+            _cparm, left, items, faults, _warnings = item_lists.take(token, renamed, node.name)
+            rest, items = ((left, items) if not faults else
+                           ({k: v for k, v in renamed.items()
+                             if not item_lists.is_item(token, str(k))}, []))
+        for pname, value in [(k, v) for k, v in rest.items() if k not in own] + list(items):
+            try:
+                value, expr, _promote = _values.value_and_expr(node.name, pname, value)
+            except ValueError as e:
+                said.append(str(e))
+                continue
+            if expr or not isinstance(value, (list, tuple)) \
+                    or not any(isinstance(x, dict) for x in value):
+                continue
+            names = menu_values.component_names(pname, value)
+            if names is None:
+                said.append(
+                    f"'{node.name}': parameter '{pname}' is a list with an object in it: "
+                    f"{str(value)[:80]}. The build does not split a list for this parameter. "
+                    f"Give each component as a parameter under its own name (tx, ty), with "
+                    f"its own value or {{\"expr\": \"absTime.seconds\"}}.")
+                continue
+            for name, one in zip(names, value):
+                try:
+                    _values.value_and_expr(node.name, name, one)
+                except ValueError as e:
+                    said.append(str(e))
     return said
 
 
@@ -798,7 +843,7 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
             role = spec.get("role", "")
             field, text = docked_text(node.raw, role, allow_generic=generic)
             link_par = spec.get("host_param")
-            given = params.get(link_par) if link_par else None
+            given = _design.value_of(params, link_par) if link_par else None
             link = _values.plain(given)
             usual = f"{node.name}{spec.get('suffix', '')}"
             beside = scopes.get(node.scope, {})
@@ -1023,8 +1068,8 @@ def _settle_files(parts: Parts, specs: dict) -> None:
     for node in tree.in_design_order():     # the same names in a .toe and in a .tox
         for spec in _helper_specs(node, specs):
             suffix = spec.get("suffix", "")
-            link = _values.plain((node.params_or_none() or {}).get(spec.get("host_param"))) \
-                if spec.get("host_param") else None
+            link = _values.plain(_design.value_of(node.params_or_none() or {},
+                                                  spec.get("host_param")))
             child = parts.docked_as.get((id(node.raw), suffix)) or f"{node.name}{suffix}"
             if child in beside.get(node.scope, {}) or (link and link != child):
                 continue              # the design's own DAT: no helper is made
@@ -1253,16 +1298,17 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
     if own:
         params.update(own)
     host = glsl_uniforms.uniform_host(token)
-    if token == "CHOP:sopto" and "attribscope" not in params and "attscope" not in params:
+    named = {str(k).lower() for k in params}
+    if token == "CHOP:sopto" and not named & {"attribscope", "attscope"}:
         params["attribscope"] = "P"
-    if host == "POP" and "outputattrs" not in params:
+    if host == "POP" and "outputattrs" not in named:
         params["outputattrs"] = "P"
     wired = set(_linked(node, parts, token, given) if linked is None else linked)
     if host == "TOP":
         uniforms, problems = glsl_uniforms.check_uniforms(raw.get("uniforms"), name)
         if uniforms and not problems:
             wired |= {"pixeldat", "shader_dat"}
-    return {k: v for k, v in params.items() if k not in wired}
+    return {k: v for k, v in params.items() if str(k).lower() not in wired}
 
 
 def _linked(node, parts: Parts, token: str, given: dict) -> List[str]:
@@ -1273,5 +1319,5 @@ def _linked(node, parts: Parts, token: str, given: dict) -> List[str]:
     docked = dict(_layout.docked_children(node.raw, node.name, token, specs, node.listed,
                                           parts.beside(node.raw)))
     return [spec["host_param"] for slot, spec in enumerate(specs[token])
-            if spec.get("host_param") and not given.get(spec["host_param"])
+            if spec.get("host_param") and not _design.value_of(given, spec["host_param"])
             and not parts.no_dat_beside(node.raw, docked.get(slot))]

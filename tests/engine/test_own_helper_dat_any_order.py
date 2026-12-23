@@ -284,7 +284,13 @@ def test_an_empty_link_with_no_dat_to_name_stays_empty(tmp_path):
 # ---------------------------------------------------------------------------------------
 
 def _written(folder, name):
-    return {f.name: f.read_bytes() for f in folder.glob(f"{name}.*")}
+    """{file: content} of one node, without the place of its tile: that follows the order
+    of the list by design."""
+    got = {f.name: f.read_bytes() for f in folder.glob(f"{name}.*")}
+    node = got[f"{name}.n"].splitlines()
+    got[f"{name}.n"] = [line for line in node if not line.startswith(b"tile ")]
+    assert len(got[f"{name}.n"]) == len(node) - 1
+    return got
 
 
 @pytest.mark.parametrize("where", ["top", "inside"])

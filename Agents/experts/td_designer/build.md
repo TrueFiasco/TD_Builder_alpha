@@ -759,7 +759,13 @@ The keys in `table_data` MUST **exactly match** the Table DAT operator `name` fi
 }
 ```
 
-**Why this matters**: The builder uses `table_data` keys to look up which operator to populate. If the key doesn't match, the table stays empty.
+**Why this matters**: The builder uses `table_data` keys to look up which operator to populate. A key that matches no operator is refused, and no file is written. For the WRONG design above, `td_validate` and `td_build_project` both answer:
+
+```
+"table_data" gives rows for 'configTable', and the design has no operator of that name: no build writes them. Name a Table DAT of the design, e.g. {"name": "configTable", "type": "table", "family": "DAT"}.
+```
+
+Here the fix is the key, not a second table: write `config_table`.
 
 **RULE 3 - HEADER ROW FORMAT (BUG FIX - MANDATORY)**:
 

@@ -25,6 +25,13 @@
   rows, reading the number and the GLSL condition from `SKILL.md`. No model run has
   compared the two wordings: nothing is claimed about cost or quality. The part counts of
   every expert's prompt are unchanged (`td_designer` build 5, `network_builder` build 4).
+  One sentence of the designer's prompt was wrong about the build and is corrected with
+  it: a `table_data` key that names no operator does not leave the table empty. Since
+  ticket 78 such a design is refused and no file is written, and since ticket 88
+  `td_validate` reads the rows of its own `table_data` argument the same way. The prompt
+  now quotes the sentence both tools give for its own WRONG example;
+  `tests/unit/test_designer_prompt_table_data_key.py` reads that example out of the
+  prompt, asks the engine, and holds the quote to the answer.
 - **How-to skill: a `.tox` that names a newer build, loaded by a script** (ticket 126, from
   ticket 100's measurement; guidance text only). Rule 3 in
   `Agents/td-builder-howto/live.md`, which holds the rule on dialogs a script opens, gains

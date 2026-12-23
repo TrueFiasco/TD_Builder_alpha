@@ -204,9 +204,28 @@ def build(idn: C.Identity, td_root=None) -> list[dict]:
             "python_pattern", C.STORE_PYTHON, {"name": nm, "pattern": nm, "source": "authored"}))
 
     # --- callback ---
-    cb = yaml.safe_load((C.HAIKU / "python_callbacks_semantics.yaml").read_text(encoding="utf-8")) or {}
+    rows += callback_rows(
+        yaml.safe_load((C.HAIKU / "python_callbacks_semantics.yaml").read_text(encoding="utf-8")) or {})
+    return rows
+
+
+# A callback description the corpus has wrong, replaced (seen on 2025.33550 alone).
+CALLBACK_FIXES: dict[str, str] = {
+    "onParValueChange":  # ticket 46 F25; it said "Fires when Extension parameter changes"
+        "TouchDesigner does not call this on an extension by itself. Put a Parameter Execute "
+        "DAT inside the component and have its onValueChange() call the extension's method.",
+}
+
+
+def callback_rows(cb: dict) -> list[dict]:
+    """One row per callback of the corpus, with CALLBACK_FIXES applied."""
+    unknown = sorted(set(CALLBACK_FIXES) - set(cb))
+    if unknown:
+        raise ValueError(f"CALLBACK_FIXES names callbacks the corpus does not hold: "
+                         f"{', '.join(unknown)}")
+    rows: list[dict] = []
     for nm, body in cb.items():
-        desc = " ".join(str((body or {}).get("description") or "").split())
+        desc = CALLBACK_FIXES.get(nm) or " ".join(str((body or {}).get("description") or "").split())
         sig = str((body or {}).get("signature") or "").strip()
         text = f"Callback {nm}{('('+sig+')') if sig and '(' not in sig else (' ' + sig if sig else '')}: {desc}"
         rows.append(C.make_row(

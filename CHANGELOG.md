@@ -183,6 +183,18 @@
   build. The old Delete POP note, which blamed that operator for stale reads, is gone:
   its counts are right at once, and it is the POP to CHOP's default `downloadtype` that
   shows the previous values until it cooks again (ticket 43); the note is there now.
+- **More checked facts in the KB build's inputs** (tickets 42 to 47; read by the next
+  rebuild). Instancing, POPs and particles, materials and lights, the Timer CHOP,
+  component extensions, and the palette's Lister and TreeLister: 7 new operator notes and
+  4 longer ones, 56 new parameter notes and 1 longer one, 19 new recipes and 3 longer
+  ones, and 4 notes on concepts. Most were seen on 2025.33550 alone; the code comments
+  give each one's evidence row. Six KB texts that were wrong are corrected: instancing
+  takes a TOP, SOP or POP and not only a CHOP or DAT, the Material SOP wins over the
+  Geometry COMP's `material` and not the reverse, a render does not need a material (said
+  on the Render TOP and the Geometry COMP), the Timer CHOP's `timer_pulse` comes when
+  counting begins and not at the end, jumping to Done does not advance `cycles` on a timer
+  that does not cycle, and TouchDesigner does not call an extension's `onParValueChange`
+  by itself.
 - **The KB build reads its expertise text from the tracked files** (ticket 53).
   `td_network_patterns.yaml` and `palette_semantic_catalog.yaml` now come from
   `Agents/expertise/` of the checkout the build runs from, not from the untracked June 2026
@@ -352,6 +364,31 @@
   expert prompts match.
 
 ### Added
+- **The KB's guide pages reach the agent** (ticket 56; owner ruling 2026-12-23: "stub by
+  default", the whole page on request). The KB holds about 700 wiki pages (Extensions,
+  Custom Parameters, the palette components, Python modules, the GLSL guides) that no tool
+  returned: a search hit gave a one-line definition and a `[hydrate: …]` pointer no tool
+  followed. `get_operator_info` now reads them, with no new tool. A page name gives the
+  page's stub (what it covers, when to read it, the names it holds), whether it is useful
+  for building networks, its outline with the size of each section, and the exact calls
+  for one section (`section=N`) or the whole page (`compact=false`, in parts of whole
+  sections when it is long, `part=k`). An operator name still wins; `guide:<page>` reads
+  the page of that name (`guide:Particle`), an operator answer whose name is also a page
+  carries `guide_page` with that call, and a name the KB knows only from example networks
+  (`CHOP`, `OSC`, `MIDI`) gives the page. A miss lists close page names in
+  `guide_suggestions`. A `hybrid_search` hit on a page shows the stub and a `read` field
+  with the call (a guide section's hit names its section); ticket 05's checked notes stay.
+  The three GLSL guides come whole from `KB/wiki_supplemental/`. The stubs are a new
+  tracked file, `KB/guide_stubs.json`: 714 pages, written in own words for this ticket
+  from the stored text and checked against it, each with `use`, `when`, the raw file it
+  was written about (`source`, in the offline help the KB build reads) and that file's
+  sha256. A stub is served whatever the hashes say; `scripts/check_guide_stubs.py` fails
+  when a stub shares 8 words in a row with its page or any string looks like machine or
+  personal data, and lists the stubs whose source has changed, for a person to rewrite.
+  A numbered help file (`index_27.htm`) gets only the stub of the page it holds, since
+  every copy of the help numbers them afresh. Default answers are 0.4 to 3 KB; the
+  longest page comes in 6 parts, each under 24 KB. Guide code:
+  `MCP/server_core/guide_pages.py`.
 - **The live edit tools check for new errors themselves.** After `create_td_node`,
   `update_td_node_parameters`, `delete_td_node`, `wire_td_node`, `exec_node_method` and
   `execute_python_script`, the client reads the errors and warnings of the edited

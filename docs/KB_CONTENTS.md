@@ -14,6 +14,7 @@ lean. `KB/README.md` is the short, in-folder version of this document.
 | `sources.lock.json` | Build provenance (pinned source revisions) | in the bundle |
 | `wiki_supplemental/` | Hand-authored how-to guides (`Write_a_GLSL_TOP.md`, `Write_GLSL_POPs.md`, `Write_a_GLSL_Material.md`) | **in git** (committed — small markdown) |
 | `docked_dats.json` | Per-op docked-DAT specs used by the builder | **in git** (committed) |
+| `guide_stubs.json` | Own-words stub, use and "read when" for each guide page, keyed by page file; read by `get_operator_info` for the guide pages (ticket 56); checked by `scripts/check_guide_stubs.py` | **in git** (committed) |
 | `sources/` | Snippet/palette source captures (KB-rebuild inputs only) | **NOT shipped** — dev-only; rebuild from the dev repo if needed |
 | `manifest.json` | KB bundle metadata (sections, chunk histogram, retrieval stack) | **in git** (committed) |
 | `kb_receipt.json` | Load-time trust receipt (sha256 of the pickled artifacts; see below) | written locally by fetch/build — never committed |

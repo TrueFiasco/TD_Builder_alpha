@@ -5,7 +5,7 @@ Executing as **TD GLSL Expert**. Task: produce validated GLSL artifacts (shader 
 
 ## Inputs
 - Plan: {{execution_plan}}
-- Expertise: td_glsl.yaml + problems/parameters (appended below); operator facts come from the KB tools
+- Expertise, appended below in this order: td_glsl.yaml (rules, built-ins, known problems), td_problems.yaml, td_parameters.yaml, td_glsl_templates.yaml (templates); operator facts come from the KB tools
 - Constraints: TD version, target (TOP/MAT/SOP/POP/compute), performance notes
 
 ## Execution Rules

@@ -55,6 +55,7 @@ def test_every_part_fits_and_parts_rebuild_the_prompt(expert, phase):
         assert len(text.encode("utf-8")) < BUDGET, (k, len(text))
         head, rest = text.split("\n", 1)
         assert _HEADER.match(head).group(3) == str(k)
+        assert _HEADER.match(head).group(4) == str(n), (k, head)  # every header says how many
         bodies.append(rest)
     assert "".join(bodies) == whole
 
@@ -64,6 +65,41 @@ def test_part_one_lists_where_each_expertise_file_starts():
     head = first.split("\n", 1)[0]
     # td_designer's config declares expertise YAMLs; the header names them.
     assert ".yaml" in head
+
+
+def _parts(expert, phase="build"):
+    first = _call({"expert_name": expert, "phase": phase})
+    n = int(_HEADER.match(first.split("\n", 1)[0]).group(4))
+    return [first.split("\n", 1)[1]] + [
+        _call({"expert_name": expert, "phase": phase, "part": k}).split("\n", 1)[1]
+        for k in range(2, n + 1)]
+
+
+GLSL_EXPERTISE = REPO / "Agents" / "expertise"
+
+
+def test_the_glsl_expert_receives_both_glsl_files_whole():
+    """Ticket 118: td_glsl.yaml was cut at 16,000 of its 29,088 characters; it is now
+    two files, and every line of both reaches the expert across the parts."""
+    joined = "".join(_parts("td_glsl_expert"))
+    for name in ("td_glsl.yaml", "td_glsl_templates.yaml"):
+        text = (GLSL_EXPERTISE / name).read_text(encoding="utf-8")
+        assert f"### {name} - " in joined and text in joined, name
+
+
+def test_the_glsl_expert_gets_its_templates_last():
+    """The prompt is build.md, then the expertise files in config order, cut into parts.
+    The rules, the known problems and the parameter advice come before the templates,
+    so a model that stops before the last part still has them (whether models read a
+    last part is unmeasured: ticket 118). If this fails, the parts before the last no
+    longer hold them: shorten build.md or the expertise, or move the templates."""
+    parts = _parts("td_glsl_expert")
+    templates = (GLSL_EXPERTISE / "td_glsl_templates.yaml").read_text(encoding="utf-8")
+    assert len(parts) >= 2
+    assert parts[-1] in templates, "the last part holds more than templates"
+    before = "".join(parts[:-1])
+    for name in ("td_glsl.yaml", "td_problems.yaml", "td_parameters.yaml"):
+        assert (GLSL_EXPERTISE / name).read_text(encoding="utf-8") in before, name
 
 
 def test_part_out_of_range_is_an_error_naming_the_count():

@@ -211,6 +211,26 @@ def test_the_stub_file_is_an_input_and_the_lock_names_it(tmp_path):
     assert len(rec) == 1 and rec[0].get("sha256") and not rec[0].get("missing")
 
 
+# --- ticket 85: a stub file of the wrong shape stops the build ---------------------------
+# The server goes on without stubs when the file is of the wrong shape; the build must
+# not, or it writes every page's lead in place of its stub and the lock names the file.
+@pytest.mark.parametrize("content", ['["x"]', '"pages"', "7", '{"pages": "none"}',
+                                     '{"pages": 7}', '{"pages": {"Extensions.htm": "a text"}}'])
+def test_a_stub_file_of_the_wrong_shape_stops_the_build(content, tmp_path, monkeypatch):
+    stubs = tmp_path / "guide_stubs.json"
+    stubs.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(IC, "GUIDE_STUBS", stubs)
+    with pytest.raises(ValueError, match="guide_stubs.json"):
+        IC.GuideIndex.load([_rec("Extensions", "Extensions.htm")])
+
+
+def test_a_stub_file_with_no_stubs_lets_the_build_run(tmp_path, monkeypatch):
+    stubs = tmp_path / "guide_stubs.json"
+    stubs.write_text('{"pages": {}}', encoding="utf-8")
+    monkeypatch.setattr(IC, "GUIDE_STUBS", stubs)
+    assert IC.GuideIndex.load([_rec("Extensions", "Extensions.htm")]).pages.stubs == {}
+
+
 # --- the real records, read again from the build's help copy ------------------------------
 @pytest.mark.requires_kb
 def test_no_real_page_gets_a_stub_written_about_another_page():

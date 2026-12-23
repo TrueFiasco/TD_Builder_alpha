@@ -1,0 +1,813 @@
+{
+ "tools": [
+  {
+   "name": "capture_top_output",
+   "description": "Capture a TOP operator's rendered output as an image. Returns base64-encoded JPEG/PNG. Requires TouchDesigner running with WebServer DAT.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "operator_path": {
+      "type": "string",
+      "description": "Path to TOP operator (e.g., /project1/moviefilein1)"
+     },
+     "resolution": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 1
+       },
+       {
+        "type": "string",
+        "enum": [
+         "original",
+         "256",
+         "512",
+         "1024"
+        ]
+       }
+      ],
+      "default": "original",
+      "description": "Output size: a whole number (longest side in pixels, aspect kept, never enlarged beyond the TOP's own size) or \"original\". The strings \"256\"/\"512\"/\"1024\" still work. The answer states the delivered and the original size."
+     },
+     "format": {
+      "type": "string",
+      "enum": [
+       "jpeg",
+       "png"
+      ],
+      "default": "jpeg",
+      "description": "Image format"
+     },
+     "quality": {
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 1.0,
+      "default": 0.85,
+      "description": "JPEG quality (ignored for PNG)"
+     }
+    },
+    "required": [
+     "operator_path"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": null,
+    "idempotentHint": null
+   }
+  },
+  {
+   "name": "get_top_info",
+   "description": "Get metadata about a TOP operator (resolution, aspect, pixel format, GPU memory, cook time) without capturing. On a POP: point, primitive and vertex counts, bounds, every attribute with its type and components, and a capped sample of values, read from the POP itself (fresh right after a change, unlike a POP to CHOP). The cook time says how many frames ago the operator last cooked; an operator nothing views or uses stops cooking and keeps an old cook time.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "operator_path": {
+      "type": "string",
+      "description": "Path to a TOP or POP operator"
+     },
+     "sample_count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 20,
+      "default": 5,
+      "description": "POP only: values per attribute (at most 20)"
+     },
+     "sample_start": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0,
+      "description": "POP only: first point (vertex, primitive) sampled"
+     }
+    },
+    "required": [
+     "operator_path"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": null,
+    "idempotentHint": null
+   }
+  },
+  {
+   "name": "get_cook_performance",
+   "description": "What a component costs to run: the operators under path ranked by their own cook time (CPU + GPU, or sort by one), each with CPU and GPU ms, its share of the frame and how many frames ago it last cooked (an operator that stopped cooking keeps old numbers). Capped and paged (limit, offset) with the totals and the count left out; the components directly under path are listed with what cooked inside each, to read a large project one branch at a time. Read-only: nothing cooks.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "default": "/",
+      "description": "Branch to read (a component); \"/\" = the whole project without TouchDesigner's /ui and /sys"
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100,
+      "default": 20
+     },
+     "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0
+     },
+     "sort": {
+      "type": "string",
+      "enum": [
+       "total",
+       "cpu",
+       "gpu"
+      ],
+      "default": "total"
+     },
+     "family": {
+      "type": "string",
+      "enum": [
+       "TOP",
+       "CHOP",
+       "SOP",
+       "DAT",
+       "MAT",
+       "COMP",
+       "POP"
+      ]
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": null,
+    "idempotentHint": null
+   }
+  },
+  {
+   "name": "get_cook_errors",
+   "description": "Get the current cook errors of the project (TouchDesigner's own /ui and /sys are left out and counted unless include_interface=true). Errors indicate operators that failed to cook. A failed Python callback (Script CHOP/DAT onCook, Execute DAT) is listed with its traceback, the DAT that holds it and the operator it is docked to; TouchDesigner shows it nowhere else.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "source_filter": {
+      "type": "string",
+      "description": "Filter errors by source operator path"
+     },
+     "severity_filter": {
+      "type": "string",
+      "enum": [
+       "info",
+       "warning",
+       "error",
+       "fatal"
+      ],
+      "description": "Filter by severity level"
+     },
+     "limit": {
+      "type": "integer",
+      "default": 100,
+      "description": "Maximum number of errors to return"
+     },
+     "include_interface": {
+      "type": "boolean",
+      "default": false,
+      "description": "Also list errors in TouchDesigner's own interface (/ui, /sys); by default they are left out and counted"
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": null,
+    "idempotentHint": null
+   }
+  },
+  {
+   "name": "get_error_summary",
+   "description": "Count the project's errors by severity (info, warning, error, fatal), failed Python callbacks included. TouchDesigner's own /ui and /sys are left out and counted unless include_interface=true.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "include_interface": {
+      "type": "boolean",
+      "default": false,
+      "description": "Also count errors in TouchDesigner's own interface (/ui, /sys); by default they are left out and counted"
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": null,
+    "idempotentHint": null
+   }
+  },
+  {
+   "name": "capture_network_layout",
+   "description": "Get network layout data showing operators and connections within a COMP. Returns node positions and connection graph: each wire with its output and input index; wires into or out of the COMP are flagged, not left out. Lists nodes that sit on top of each other, docked DATs included.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "comp_path": {
+      "type": "string",
+      "description": "Path to COMP (e.g., /project1)"
+     },
+     "depth": {
+      "type": "integer",
+      "default": 1,
+      "description": "How deep to search for children"
+     }
+    },
+    "required": [
+     "comp_path"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": null,
+    "idempotentHint": null
+   }
+  },
+  {
+   "name": "get_python_exceptions",
+   "description": "Get Python exceptions in the project: failed callbacks first (traceback, the DAT that holds it, the operator it is docked to), then Python errors from Error DATs and errors(). TouchDesigner's own /ui and /sys are left out and counted unless include_interface=true.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "limit": {
+      "type": "integer",
+      "default": 50,
+      "description": "Maximum number of exceptions to return"
+     },
+     "include_interface": {
+      "type": "boolean",
+      "default": false,
+      "description": "Also list exceptions in TouchDesigner's own interface (/ui, /sys); by default they are left out and counted"
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": null,
+    "idempotentHint": null
+   }
+  },
+  {
+   "name": "capture_op_viewer",
+   "description": "Universal operator viewer - captures any operator type (TOP, CHOP, SOP, DAT, MAT, COMP, POP). Returns a rendered image for visual ops (POP/SOP images carry a point/prim-count + bounds sidecar), text for DATs, channel data for CHOPs. POP/SOP/MAT/COMP captures take ~0.1s (two-phase render).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "operator_path": {
+      "type": "string",
+      "description": "Path to ANY operator"
+     },
+     "resolution": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Longest side in pixels. A TOP comes back at its own size unless a smaller size is asked for (aspect kept, never enlarged; the answer names the original size). Other operators render a square viewer of this size, 512 when omitted."
+     },
+     "format": {
+      "type": "string",
+      "enum": [
+       "jpeg",
+       "png"
+      ],
+      "default": "jpeg"
+     },
+     "quality": {
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 1.0,
+      "default": 0.85
+     }
+    },
+    "required": [
+     "operator_path"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": null,
+    "idempotentHint": null
+   }
+  },
+  {
+   "name": "get_glsl_status",
+   "description": "Whether a GLSL op (glslTOP, glslmultiTOP, glslPOP, glslMAT) compiled. A failed compile can leave the op's errors() empty, so get_td_node_errors is not enough after a shader edit. The op is cooked first, so an edit just made is compiled. The compile log is read from the op's Info DAT (a docked one or <name>_info; with none, a temporary one is made and removed) and the op's warnings are checked. The answer gives the verdict, the compiler's ERROR lines, the op's errors and warnings and, when it is not OK, the DAT holding each shader stage and the file that DAT syncs to. Pass file_path after editing a shader file on disk: every GLSL op fed by a DAT synced to it is checked. It does not read uniform values.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "node_path": {
+      "type": "string",
+      "description": "Path to the GLSL operator to check (e.g. /project1/glsl1)"
+     },
+     "file_path": {
+      "type": "string",
+      "description": "Alternative: a shader file on disk — checks every GLSL op fed by a DAT synced to it"
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": null,
+    "idempotentHint": null
+   }
+  },
+  {
+   "name": "get_td_info",
+   "description": "The live server's identity and health call (there is no get_server_info here; that one is on the offline td-builder server): TouchDesigner version, MCP API version, which project file is open, its save number, whether it has unsaved changes, and the timeline (frame, rate, playing or paused) with the cook rate. After a timeout, call it once: it says why TouchDesigner does not answer.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": null,
+    "idempotentHint": null
+   }
+  },
+  {
+   "name": "get_td_nodes",
+   "description": "List nodes under a parent path in TouchDesigner, each with its wired inputs (in: 0←ramp1, 1←noise1(out 1); a source in another COMP by its path). Direct children; with pattern, the whole tree below. op_type and family keep one type or family.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "parent_path": {
+      "type": "string",
+      "description": "Parent path to list nodes from (e.g., /project1)"
+     },
+     "pattern": {
+      "type": "string",
+      "description": "Optional filter pattern"
+     },
+     "op_type": {
+      "type": "string",
+      "description": "Keep one operator type, TouchDesigner's name (glslTOP, noiseCHOP)"
+     },
+     "family": {
+      "type": "string",
+      "enum": [
+       "TOP",
+       "CHOP",
+       "SOP",
+       "DAT",
+       "MAT",
+       "COMP",
+       "POP"
+      ],
+      "description": "Keep one family"
+     },
+     "include_properties": {
+      "type": "boolean",
+      "default": false
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Maximum number of nodes to return (default 200 server-side; response is count-flagged when truncated)"
+     }
+    },
+    "required": [
+     "parent_path"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": null,
+    "idempotentHint": null
+   }
+  },
+  {
+   "name": "get_td_node_parameters",
+   "description": "Get the parameters of a node: each value, and in _expressions what drives a parameter not set by hand (an expression's expr, a bind's bindExpr, an export's exportOP and exportSource channel or cell). pattern keeps matching names (TouchDesigner wildcards, case-sensitive, several separated by spaces or commas); limit and offset page the list. An answer over the answer limit is cut between whole parameters and says the offset of the next ones.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "node_path": {
+      "type": "string",
+      "description": "Full path to node"
+     },
+     "pattern": {
+      "type": "string",
+      "description": "Optional: parameter names to keep, e.g. \"t* rot*\" or \"amp,period\""
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Optional: most parameters to return"
+     },
+     "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Optional: first parameter to return, counted from 0 (the nextOffset of a cut answer)"
+     }
+    },
+    "required": [
+     "node_path"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": null,
+    "idempotentHint": null
+   }
+  },
+  {
+   "name": "create_td_node",
+   "description": "Create a new operator under a parent path in running TouchDesigner. GLSL-family ops (glslTOP/glslPOP/glslMAT) ship with docked sidecars TD creates automatically — the reply names the shader DAT(s) to write code into, the <name>_info DAT where compile errors land, and the pre-wired shader-source pars; use those, do not create your own. Pass nodeX/nodeY to place the node at creation (docked helpers move with it); the reply states the position the node really has. Pass parameters to set starting values in the same call; they are read back like update_td_node_parameters, and a name the node lacks is listed as not set (the node stays). A node_name that already exists in the parent (any type) is refused: nothing is created and the reply names the node there, its type and path; use it or choose another name (a retry after a timeout is told the first attempt made it).\n\nAfter the edit the tool checks for new errors and warnings: in the edited component, or in the whole project for a rename or delete. It adds only problems that were not there before the edit; nothing is added when there is nothing new. A node that nothing uses shows its errors only once it cooks.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "parent_path": {
+      "type": "string",
+      "description": "Parent path where node will be created"
+     },
+     "node_type": {
+      "type": "string",
+      "description": "Type of node to create (e.g., 'noiseTOP', 'mathCHOP')"
+     },
+     "node_name": {
+      "type": "string",
+      "description": "Optional name for the new node"
+     },
+     "nodeX": {
+      "type": "integer",
+      "description": "Optional network-editor X position, set at creation"
+     },
+     "nodeY": {
+      "type": "integer",
+      "description": "Optional network-editor Y position, set at creation"
+     },
+     "parameters": {
+      "type": "object",
+      "description": "Optional starting parameters, name: value, set in the same call and the same undo step (the same values update_td_node_parameters takes, menu tokens included)"
+     }
+    },
+    "required": [
+     "parent_path",
+     "node_type"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false
+   }
+  },
+  {
+   "name": "update_td_node_parameters",
+   "description": "Update parameters of an existing node in running TouchDesigner. Note: a watching Parameter Execute DAT WILL fire onValueChange on these writes — callbacks are a value diff at the frame boundary, source-blind (rewriting an unchanged value fires nothing). To fire a pulse par's onPulse, run op('/path').par.<x>.pulse() via execute_python_script (exec_node_method cannot resolve dotted par paths). GLSL-affecting writes get a compile-status receipt; if the checked GLSL op has no Info DAT, a persistent <name>_info is created and docked to it; on a GLSL POP it also names any outputattrs entry its output does not have. Refused on the TD Builder webserver component this tool talks through and anything inside it (nothing is changed; reading them works).\n\nAfter the edit the tool checks for new errors and warnings: in the edited component, or in the whole project for a rename or delete. It adds only problems that were not there before the edit; nothing is added when there is nothing new. A node that nothing uses shows its errors only once it cooks.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "node_path": {
+      "type": "string",
+      "description": "Full path to node"
+     },
+     "properties": {
+      "type": "object",
+      "description": "Parameter name-value pairs to update"
+     }
+    },
+    "required": [
+     "node_path",
+     "properties"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false
+   }
+  },
+  {
+   "name": "delete_td_node",
+   "description": "Delete an operator from running TouchDesigner. Refused for the TD Builder webserver component this tool talks through, anything inside it, and a component that contains it: deleting it cuts the live connection.\n\nAfter the edit the tool checks for new errors and warnings: in the edited component, or in the whole project for a rename or delete. It adds only problems that were not there before the edit; nothing is added when there is nothing new. A node that nothing uses shows its errors only once it cooks.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "node_path": {
+      "type": "string",
+      "description": "Full path to node to delete"
+     }
+    },
+    "required": [
+     "node_path"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false
+   }
+  },
+  {
+   "name": "wire_td_node",
+   "description": "Connect or disconnect ONE input of a node in running TouchDesigner, as one undo step. connect: output_index of source_path into input_index of node_path (a wire already there is replaced); a component works at either end. disconnect: removes the wire into input_index. The answer lists the node's inputs read back. Several wires: one execute_python_script.\n\nAfter the edit the tool checks for new errors and warnings: in the edited component, or in the whole project for a rename or delete. It adds only problems that were not there before the edit; nothing is added when there is nothing new. A node that nothing uses shows its errors only once it cooks.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "node_path": {
+      "type": "string",
+      "description": "Path of the node whose input is wired"
+     },
+     "input_index": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0
+     },
+     "source_path": {
+      "type": "string",
+      "description": "connect: path of the source, or the name of a node beside node_path"
+     },
+     "output_index": {
+      "type": "integer",
+      "minimum": 0,
+      "default": 0
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "connect",
+       "disconnect"
+      ],
+      "default": "connect"
+     }
+    },
+    "required": [
+     "node_path"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false
+   }
+  },
+  {
+   "name": "execute_python_script",
+   "description": "Execute arbitrary Python script in TouchDesigner. Returns result, stdout, and stderr.\nAn answer over 24 KB (TD_ANSWER_MAX_BYTES) is cut in the middle: print counts or samples, or write long output to a file and read the part you need.\n\nIF THE CALL TIMES OUT OR IS CUT OFF: TouchDesigner still finishes the script, and its result is kept. Do not run it again: call get_mutation_status(script_id=\"last\") (or the id the timeout message names) to collect the result and printed output.\n\nPERFORMANCE: prefer bulk DAT-read methods over cell-by-cell iteration.\n  Table DAT: op('/path').rows()    -> nested list of all rows\n  Text DAT:  op('/path').text      -> full text\nMeasured (Wave 4 B31, 1000x24 float table):\n  - rows()                  : ~0.75 ms  (recommended)\n  - cell-by-cell 1000x24    : ~11 ms    (15x slower)\nThe 1000-row case is fine in isolation, but if you're chaining many such reads\nin one script the total can compound — bulk is always safer.\n\nAVAILABLE GLOBALS (Wave 3 B16): op, ops, td, tdu, project, root, absTime, app, ui, iop, ipar, ext, mod, families, monitors, licenses, sysinfo, result. `me` and `parent` are sentinels in this context (scripts run outside any node) and raise a clear RuntimeError on access pointing you to op('/abs/path').\n\nSAVING: never ui.* (messageBox/chooseFile/chooseFolder/…), and never project.save() with no path or onto an existing file: a dialog opened by a script blocks every later request until someone clicks it (no timeout rescue). Both save forms are refused. To save work, use the save_td_project tool with mode=\"increment\" (next free numbered file, reports the file really written); a save to a new path that does not exist yet is allowed.\n\nEXECUTE DAT CALLBACKS: onValueChange fires for scripted par.val= writes from this tool, bind-driven changes, and UI edits alike — a value diff at the frame boundary, source-blind; rewriting an unchanged value fires nothing. onPulse fires on par.pulse(). On the Execute DAT: op='.' is itself, '..' is its parent; empty op/pars scope matches nothing and fails SILENTLY — a callback that never fires is a scope bug, not a source filter. The pulse-enable toggle is named 'onpulse', not 'pulse'. Pulse/callback effects are not visible until the next frame — verify with a separate call.\n\nAfter the edit the tool checks for new errors and warnings: in the edited component, or in the whole project for a rename or delete. It adds only problems that were not there before the edit; nothing is added when there is nothing new. A node that nothing uses shows its errors only once it cooks.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "script": {
+      "type": "string",
+      "description": "Python script to execute. Prefer bulk DAT-read methods (rows(), text) over cell-by-cell iteration for tables ≥ 500 rows."
+     },
+     "check_path": {
+      "type": "string",
+      "description": "The component the script changes, e.g. /project1/comp. The error check after the script reads only there. Without it the whole project is checked (TouchDesigner's own /ui and /sys left out)."
+     }
+    },
+    "required": [
+     "script"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false
+   }
+  },
+  {
+   "name": "exec_node_method",
+   "description": "Call a method on a node in TouchDesigner.\n\nAfter the edit the tool checks for new errors and warnings: in the edited component, or in the whole project for a rename or delete. It adds only problems that were not there before the edit; nothing is added when there is nothing new. A node that nothing uses shows its errors only once it cooks.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "node_path": {
+      "type": "string",
+      "description": "Full path to node"
+     },
+     "method": {
+      "type": "string",
+      "description": "Method name to call"
+     },
+     "args": {
+      "type": "array",
+      "description": "Positional arguments"
+     },
+     "kwargs": {
+      "type": "object",
+      "description": "Keyword arguments"
+     }
+    },
+    "required": [
+     "node_path",
+     "method"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false
+   }
+  },
+  {
+   "name": "get_td_node_errors",
+   "description": "Check node and descendant errors and warnings. A failed Python callback is included (isCallbackError, with the traceback and dockedTo); asked for a Script CHOP or DAT, its docked callbacks DAT is read too.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "node_path": {
+      "type": "string",
+      "description": "Path to node to check"
+     },
+     "recurse": {
+      "type": "boolean",
+      "default": true,
+      "description": "Include descendant errors"
+     }
+    },
+    "required": [
+     "node_path"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": null,
+    "idempotentHint": null
+   }
+  },
+  {
+   "name": "get_td_classes",
+   "description": "List TouchDesigner Python classes from the `td` module. Use `mode='summary'` to get just category counts (~150 tokens) or `mode='names'` for a sorted name list (~1-2k tokens) instead of the default full dump (~50k tokens).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "mode": {
+      "type": "string",
+      "enum": [
+       "full",
+       "summary",
+       "names"
+      ],
+      "description": "Response detail level. Default 'full' returns every class with its docstring. 'summary' returns category counts. 'names' returns a sorted name list with no descriptions.",
+      "default": "full"
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": null,
+    "idempotentHint": null
+   }
+  },
+  {
+   "name": "get_td_class_details",
+   "description": "Get details of a specific TouchDesigner Python class. Default `mode='own'`: the members the class defines itself plus the chain of classes it inherits from (e.g. containerCOMP -> PanelCOMP -> COMP -> OP). `mode='chain'` lists every member by name under the class that defines it; `mode='full'` returns every member with its description (about 80 KB for containerCOMP, cut at the answer limit). Ask for a base class by name (e.g. 'OP') to read its members once.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "class_name": {
+      "type": "string",
+      "description": "Name of the class (e.g., 'OP', 'CHOP', 'TOP')"
+     },
+     "mode": {
+      "type": "string",
+      "enum": [
+       "own",
+       "chain",
+       "full"
+      ],
+      "default": "own",
+      "description": "own: the class's own members and its inheritance chain. chain: every member, names only, grouped by defining class. full: every member with its description."
+     }
+    },
+    "required": [
+     "class_name"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": null,
+    "idempotentHint": null
+   }
+  },
+  {
+   "name": "get_td_module_help",
+   "description": "Get Python help() for a module or class. Default `mode='summary'` returns ~1-3 KB overview (type + first docstring line + first 20 public attributes). Pass `mode='full'` for the complete pydoc text. No cap on full mode; narrow the target (e.g. 'td.OP' rather than bare 'td' which measures ~35 MB).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "target": {
+      "type": "string",
+      "description": "Module or class to get help for (e.g., 'td', 'td.OP', 'td.tdu')"
+     },
+     "mode": {
+      "type": "string",
+      "enum": [
+       "summary",
+       "full"
+      ],
+      "default": "summary",
+      "description": "Response detail. 'summary' (default) gives a short overview; 'full' returns the complete pydoc text with no cap. For bare 'td', use summary (full would be ~35 MB)."
+     }
+    },
+    "required": [
+     "target"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": null,
+    "idempotentHint": null
+   }
+  },
+  {
+   "name": "save_td_project",
+   "description": "Save the running project, never through a dialog. Two modes.\n\nmode=\"checkpoint\" (default): a pure filesystem copy of the last-saved .toe to the project's Backup/ folder (falls back to ~/.td_builder/restore_points/). Never rebinds the project; safe to call unattended before a risky edit batch. CAPTURES LAST-MANUAL-SAVE STATE ONLY, not unsaved in-memory edits; the returned `source_mtime` tells you how stale the snapshot is.\n\nmode=\"increment\": saves the project WITH unsaved work to the next free numbered file beside it (<name>.<N>.toe, N above every number on disk), and the open project MOVES to that file. Refused for an untitled project, a missing folder, or a target that exists. TouchDesigner's Increment Filename preference is off for the save (else it writes N+1) and put back after. TouchDesigner also writes the unnumbered <name>.toe on every numbered save (it then holds this save); the reply says so. Reports the file really written (read back from the project) and warns, without blocking, about components with cooking off, large operator storage and the webserver component being saved in the project. Use this, not project.save() in a script, to save work.\n\nFRESH-CHECKPOINT RECIPE (before a risky exec batch): save with mode=\"increment\", or ask the artist to save (Ctrl+S) and call save_td_project; VERIFY that `source_mtime` advanced, else re-ask.\n\nOn timeout/recovery, poll get_mutation_status. Rolling back to a snapshot restores that saved state and loses EVERY API mutation since it — surface that (source_mtime + seq delta) before recommending it.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "mode": {
+      "type": "string",
+      "enum": [
+       "checkpoint",
+       "increment"
+      ],
+      "default": "checkpoint",
+      "description": "checkpoint: copy the last-saved file (default). increment: save unsaved work to the next numbered file; the project moves to it."
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true
+   }
+  },
+  {
+   "name": "get_mutation_status",
+   "description": "Report what has committed since the server started — the post-timeout recovery surface. Returns the last committed mutation seq, the last mutation, whether the session is dirty since the last explicit checkpoint, and both the explicit (save_td_project) and implicit (pre-mutation) snapshot metadata incl. how stale each is. RETRY it after a client timeout: it queues behind TD's busy main thread and answers once TD is free. Atomic mutators (create/update/delete): seq advanced => committed, unchanged => not. Exec tools cannot self-distinguish partial success — on a TIMEOUT *or* an in-band script/method ERROR the graph may be half-mutated even when seq did not advance (the failure shows as last_mutation.outcome='error' with api_dirty_since_snapshot=true). Treat rollback as the default posture in both cases, disclosing what would be lost first.\n\nCOLLECT A SCRIPT RESULT: after execute_python_script timed out or was cut off, do not run the script again. Pass script_id (the id from the timeout message, or \"last\" for the newest script) to get its result and printed output; the answer starts with the script's first words, so check it is yours. With script_id the call waits up to 120 s for a script that is still running. The last 8 scripts since TouchDesigner started are kept; very long output keeps its start and end. Without script_id the answer only names the last script (last_script) and the kept ids.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "script_id": {
+      "type": "string",
+      "description": "Collect a kept script result: the id from a script timeout message, an id from kept_script_ids, or \"last\" for the newest script."
+     }
+    },
+    "required": []
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": null,
+    "idempotentHint": null
+   }
+  }
+ ],
+ "handlers": [
+  "capture_network_layout",
+  "capture_op_viewer",
+  "capture_top_output",
+  "create_td_node",
+  "delete_td_node",
+  "exec_node_method",
+  "execute_python_script",
+  "get_cook_errors",
+  "get_cook_performance",
+  "get_error_summary",
+  "get_glsl_status",
+  "get_mutation_status",
+  "get_python_exceptions",
+  "get_td_class_details",
+  "get_td_classes",
+  "get_td_info",
+  "get_td_module_help",
+  "get_td_node_errors",
+  "get_td_node_parameters",
+  "get_td_nodes",
+  "get_top_info",
+  "save_td_project",
+  "update_td_node_parameters",
+  "wire_td_node"
+ ],
+ "argument_aliases": {
+  "create_td_node": {
+   "name": "node_name",
+   "properties": "parameters"
+  }
+ },
+ "argument_hints": {
+  "create_td_node": {
+   "position": "use nodeX and nodeY"
+  },
+  "update_td_node_parameters": {
+   "parameters": "the argument is `properties` (a JSON object of name: value)"
+  }
+ },
+ "error_check_tools": [
+  "create_td_node",
+  "delete_td_node",
+  "exec_node_method",
+  "execute_python_script",
+  "update_td_node_parameters",
+  "wire_td_node"
+ ]
+}

@@ -46,8 +46,8 @@ SHIPPED_KB = MAIN / "KB"
 # shipped operators.json corrected to live TD — build_token added, common-prefix
 # param codes fixed (commonrenamefrom->renamefrom), Write_a_*/Anatomy_of_* wiki
 # PAGES dropped from the operator set, dup display-names removed. Staged (never
-# committed). When present it is the authoritative registry base; else the shipped
-# operators.json, which Identity refuses when it already holds the build's notes.
+# committed). When present it is the authoritative registry base; else the build starts
+# from the base registry the last build left in the KB folder (base_registry.py).
 REGROUNDED = MAIN / "New KB build" / "Output" / "build_gate" / "operators.regrounded.json"
 
 HAIKU = RES / "haiku_output"
@@ -963,10 +963,11 @@ class Identity:
     """
 
     def __init__(self):
-        # Prefer the build-gate's regrounded registry (live-TD corrected); fall back
-        # to the shipped operators.json, unless an earlier build left its notes there.
-        self.source_path = REGROUNDED if REGROUNDED.exists() else (SHIPPED_KB / "operators.json")
-        oj = json.loads(self.source_path.read_text(encoding="utf-8"))
+        # Prefer the build-gate's regrounded registry (live-TD corrected), else the base
+        # registry in the KB folder. Never one an earlier build wrote: load() raises.
+        import base_registry
+        self.source_path = REGROUNDED if REGROUNDED.exists() else base_registry.find(SHIPPED_KB)
+        oj = base_registry.load(self.source_path)
         self.raw: dict = oj                       # full dict (classes/concepts/metadata) for emit
         self.operators: list[dict] = oj["operators"]
         self.classes: list = oj.get("classes", [])

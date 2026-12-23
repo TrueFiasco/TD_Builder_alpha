@@ -95,6 +95,11 @@ def test_the_longest_pages_come_whole_in_parts(pages):
         assert ["".join(got[n]) for n in sorted(got)] == [t for _, t in p.sections], p.page
 
 
+def _shell(info):
+    """An answer with no documentation: the graph knows the name from example networks."""
+    return info is not None and info.get("has_wiki_docs") is False and info.get("has_enriched") is False
+
+
 def test_an_operator_name_that_is_also_a_page_says_so(kg, pages):
     pointed = 0
     for p in pages.pages:
@@ -104,12 +109,64 @@ def test_an_operator_name_that_is_also_a_page_says_so(kg, pages):
         if info is None:
             continue
         d = _ask(operator_name=p.page)
-        if info.get("has_wiki_docs") is False and info.get("has_enriched") is False:
+        if _shell(info) and len(kg.documented_without_spaces(p.page)) != 1:
             assert d.get("page") == p.page, p.page        # no documentation: the page answers
         else:
             assert "guide:" in d["guide_page"], p.page    # the operator answers, and points
             pointed += 1
     assert pointed >= 20
+
+
+# Ticket 85. The names the no-documentation rule answers with a page alone on this KB:
+# the graph knows them only from example networks, a page answers to them, and no
+# documented operator has the name without its spaces. Keyed as the page index keys them
+# (lower case, letters and digits only). A KB rebuild that moves a name in or out fails
+# here: look at each name that moved, then write the new list.
+PAGE_ALONE = sorted("""
+    3d ableton channel chop comp dat dmx flex frame generator h import link mat midi mqtt
+    multitouch oakd op osc pane pargroup pipe polygon pop renderstream sample socket sop
+    spline sync tag tog top tuio viewer vst wire
+""".split())
+
+
+@pytest.fixture(scope="module")
+def reached(kg, pages):
+    """(name, the graph's answer) for every page name the no-documentation rule reaches:
+    no operator answers it, or the graph knows it only from example networks."""
+    out = []
+    for key in pages.lookup_names():
+        with contextlib.redirect_stdout(io.StringIO()):
+            info = kg.get_operator_info(key)
+        if info is None or _shell(info):
+            out.append((key, info))
+    return out
+
+
+def test_the_names_the_no_documentation_rule_answers_with_a_page_alone(reached):
+    alone = []
+    for key, info in reached:
+        if _shell(info):
+            d = _ask(operator_name=key)
+            if "page" in d and "operators" not in d:
+                alone.append(key)
+    assert sorted(alone) == PAGE_ALONE
+
+
+def test_no_operators_name_without_spaces_is_answered_by_a_page_alone(kg, pages, reached):
+    joined = 0
+    for key, info in reached:
+        ops = kg.documented_without_spaces(key)
+        if not ops:
+            continue
+        joined += 1
+        d = _ask(operator_name=key)
+        if len(ops) == 1:
+            assert d["name"] == ops[0], key                   # the operator answers ...
+            if pages.clash(key) is not None:
+                assert "guide:" in d["guide_page"], key       # ... and names the page
+        else:
+            assert d["operators"] == [f"get_operator_info(operator_name={n!r})" for n in ops], key
+    assert joined >= 4          # chromakey, opticalflow, pointgenerator, pointtransform
 
 
 def test_particle_is_the_sop_and_points_to_the_page():

@@ -8,7 +8,8 @@ MCP/
 ├── live_server.py     # LIVE launcher    → live_client/td_live_client (register as "td-builder-live")
 ├── server_core/       # the offline server brain: mcp_server.py + KB search stack + config/ + meta_agentic/{execution}
 ├── engine/            # the TouchDesigner-file engine (parser, 7-stage validator, format converter, builder)
-├── live_client/       # td_live_client.py — HTTP client + the 24 live-TD tools
+├── live_client/       # td_live_client.py — HTTP client + the 24 live-TD tools (one row each);
+│                      # bridge_contract.py — what a tool row is, what an older webserver component lacks
 ├── td-webserver/      # the TouchDesigner-side asset: mcp_webserver_base.tox + handlers (WebServer DAT on :9981)
 └── COMM_LAYER.md      # the HTTP protocol between the live tools and TouchDesigner
 ```

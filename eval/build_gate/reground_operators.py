@@ -2,6 +2,8 @@
 r"""
 PHASE 1 — re-ground operators.json from the live-TD capture (the SOURCE fix).
 
+Reads the registry the KB was built from (operators.base.json.xz in the KB folder; see
+kb_build/base_registry.py), never the one its build wrote.
 Produces a corrected operators.json staged to Output/build_gate/operators.regrounded.json
 (never committed; handed to the KB-rebuild session for release) + REGROUND_DIFF.md.
 
@@ -24,6 +26,8 @@ from pathlib import Path
 _THIS = Path(__file__).resolve()
 sys.path.insert(0, str(_THIS.parent))
 import gate_common as gc  # noqa: E402
+sys.path.insert(0, str(_THIS.parents[2] / "kb_build"))
+import base_registry  # noqa: E402
 
 TOKEN_OVERRIDES = {"Art-Net DAT": "DAT:artnet"}   # GT captured the hyphen; live create = artnetDAT
 
@@ -34,7 +38,12 @@ def is_wiki_page(name: str) -> bool:
 
 
 def main():
-    src = json.loads(gc.kb_operators_json().read_text(encoding="utf-8"))
+    # The KB's own operators.json is a build's output. Start from the registry that build
+    # started from, or stop before the file below is replaced.
+    try:
+        src = base_registry.load(base_registry.find(gc.kb_operators_json().parent))
+    except base_registry.CorrectionError as e:
+        sys.exit(f"REGROUND REFUSED -- {e}. Nothing was written.")
     ops = src.get("operators", [])
     cmap = gc.CanonicalMap.load().operators
     pdefs = gc.get_param_defaults()

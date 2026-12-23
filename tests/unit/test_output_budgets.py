@@ -380,7 +380,7 @@ def test_hydrate_collapse_still_caps_when_over_after_collapse():
 # ---------------------------------------------------------------------------
 def test_live_tools_all_annotated():
     tools = live.TD_LIVE_TOOLS
-    assert len(tools) == 24  # W-A2 added get_glsl_status; ticket 39 wire_td_node; ticket 40 get_cook_performance
+    assert tools and len(tools) == len(live.LIVE_TOOLS)   # one row per tool (ticket 60)
     assert all(t.annotations is not None for t in tools), \
         [t.name for t in tools if t.annotations is None]
 

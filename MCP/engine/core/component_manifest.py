@@ -100,6 +100,28 @@ def _parm_effective_constant(raw: str, first_field_only: bool = False) -> str:
     return raw
 
 
+# The mode number of a .parm line says which texts follow the constant, in this order:
+# the expression, the binding, and a custom parameter's default binding. Counted on every
+# saved line of the 2025.33070 and 2025.33550 palettes: the bits give the number of texts
+# on all but 103 of 457,000 lines each, and those 103 are lines parm_quoted_fields splits
+# in the wrong place (text that goes on right after a closing quote).
+_PARM_TEXT_BITS = (0x10, 0x200, 0x200000)
+_PARM_BINDING_BIT = 0x200
+
+
+def _parm_driving_text(texts, td_mode) -> str:
+    """The one text that drives a parameter, from the texts saved after its constant
+    (ticket 90: joined, a bound parameter read "X X", which is no Python). The binding
+    when the parameter is bound (last two mode bits 3), else the first text saved. When
+    the mode number does not account for the texts, nothing is dropped: all, joined."""
+    bits = [b for b in _PARM_TEXT_BITS if (td_mode or 0) & b]
+    if len(texts) < 2 or len(texts) != len(bits):
+        return " ".join(texts)
+    if td_mode & 3 == 3 and _PARM_BINDING_BIT in bits:
+        return texts[bits.index(_PARM_BINDING_BIT)]
+    return texts[0]
+
+
 def _engine_imports():
     """Lazy-import the engine-rooted dependencies (parsers/, paths).
 
@@ -340,11 +362,13 @@ def manifest_from_tox(tox_path, timeout_s: int = EXTERNAL_MANIFEST_TIMEOUT_S) ->
                         raw, first_field_only=True)
                     # AM4: a field after the constant is the par's expression
                     # (or bind) text; the constant is only TD's last cached
-                    # value. Presence of that field decides, not the mode bits
-                    # (their meaning is unconfirmed).
+                    # value. Presence of that field decides, not the mode in use;
+                    # the mode number only picks one text out of several.
                     fields = parm_quoted_fields(raw)
                     if len(fields) >= 2:
-                        parm_expressions[pname] = " ".join(f for f, _q in fields[1:])
+                        parm_expressions[pname] = _parm_driving_text(
+                            [f for f, _q in fields[1:]],
+                            getattr(pval, "td_mode", None))
                 # indexed/dict component values: omitted (conservative)
 
         return {

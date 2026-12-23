@@ -593,15 +593,20 @@ def _guide_section(gp, page, section, part) -> str:
     return json.dumps(out, ensure_ascii=False)
 
 
-def _guide_answer(gp, page, arguments: dict) -> str:
-    """The answer for a guide page: default, one section, or the whole page in parts."""
+def _guide_answer(gp, page, arguments: dict, operators=()) -> str:
+    """The answer for a guide page: default, one section, or the whole page in parts.
+    ``operators``: the documented operators the name asked also names (ticket 85); the
+    default answer gives the call of each."""
     if arguments.get("section") is not None:
         return _guide_section(gp, page, arguments["section"], arguments.get("part", 1))
     if arguments.get("compact", True) is False:
         out = _paged_answer(_guide_whole(gp, page), "get_operator_info", _guide_whole_args(page),
                             arguments.get("part", 1), list_key="sections")
         return out if isinstance(out, str) else json.dumps(out, ensure_ascii=False)
-    return json.dumps(_guide_default(gp, page), ensure_ascii=False)
+    out = _guide_default(gp, page)
+    if operators:
+        out["operators"] = [f"get_operator_info(operator_name={n!r})" for n in operators]
+    return json.dumps(out, ensure_ascii=False)
 
 
 def _guide_pointer(gp, operator_name: str) -> Optional[str]:
@@ -3565,13 +3570,22 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
 
             # A page answers a name no operator answers, and a name the graph knows
             # only from example networks (an answer with no documentation: 'CHOP',
-            # 'OSC'), when the page has text.
+            # 'OSC'), when the page has text. Not alone where the name is a documented
+            # operator's written without its spaces (ticket 85): 'chromakey' is Chroma
+            # Key TOP, whose answer names the page; a name of several operators
+            # ('leapmotion') answers with the page and the call of each.
             shell = (info is not None and info.get("has_wiki_docs") is False
                      and info.get("has_enriched") is False)
             if gp is not None and (info is None or shell):
                 page = gp.resolve(operator_name)
                 if page is not None and (info is None or page.kind not in guide_pages.NO_TEXT):
-                    return [TextContent(type="text", text=_guide_answer(gp, page, arguments))]
+                    joined = getattr(knowledge_graph, "documented_without_spaces", None)
+                    ops = joined(operator_name) if joined else []
+                    if len(ops) == 1:
+                        info = knowledge_graph.get_operator_info(ops[0])
+                    else:
+                        return [TextContent(type="text", text=_guide_answer(
+                            gp, page, arguments, operators=ops))]
 
             # On a KB miss, return an explicit, self-describing not-found object instead of
             # the literal JSON `null` (which every downstream json.dumps(info) would emit).

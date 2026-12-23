@@ -117,6 +117,11 @@ node cannot have, gives no answer to a script that raises `SystemExit`, and list
 every line of an error of several lines as its own entry in `get_glsl_status`.
 Nothing in the client says so: swap the component.
 
+Each clause above has a row in `MCP/live_client/bridge_contract.py`: the version, what
+in a reply shows the gap, and the sentence the client says (or that it says nothing).
+A new sentence here about an older component needs its row there;
+`tests/unit/test_bridge_contract.py` fails until it has one.
+
 ## Request size limit
 
 Since MCP API 1.11.0 the component refuses a request whose body is over 8 MiB

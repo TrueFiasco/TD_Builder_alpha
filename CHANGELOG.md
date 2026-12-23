@@ -83,6 +83,40 @@
   over its own result changes nothing (one `copy_of` field flipped), and a record read
   again from its own page drops a `copy_of` an earlier pass left. With today's folder the
   711 page records come out as they did, the seven copies among them.
+- **Each live tool is declared once, and what an older webserver component lacks is one
+  table** (ticket 60; the live client, and the schema file inside the webserver
+  component; MCP API stays 1.15.0).
+  A live tool was written in three places in `td_live_client.py`: its schema in the tool
+  list, its handler, and the argument names the handler passed to the webserver. It is
+  now one row of `LIVE_TOOLS` (name, description, arguments, risk class, route, answer
+  function), and one runner does the exchange with TouchDesigner for 23 of the 24 tools
+  (`capture_op_viewer` takes several requests and keeps its own). Adding an argument is
+  one line in the tool's row. Every "this component is older" check, with its version and
+  its sentence, is one row of `CAPABILITIES` in the new
+  `MCP/live_client/bridge_contract.py` (49 rows, MCP API 1.5.0 to 1.15.0); the checks
+  still read the reply, never the version number. **No tool name, description, schema or
+  answer changed.** Before the client was touched, 736 calls were recorded with the
+  requests they send (every tool, every older-component case, the refusals and the
+  failures); the recording is the same after every commit
+  (`tests/fixtures/live_answers/`, checked by
+  `tests/unit/test_live_answers_recorded.py`, re-made with
+  `py -3.11 tests/unit/record_live_answers.py`). New tests in
+  `tests/unit/test_bridge_contract.py`: a reply without a row's field gives exactly that
+  row's sentence and a reply with it gives none; every version paragraph of the webserver
+  README has a row; `MCP/live_tool_risk.json` agrees with the rows (the hard-coded 24 in
+  two tests is gone); every row's route is one the webserver registers; `openapi.yaml`
+  declares what a row sends and carries the component's version. That last check found
+  the schema file behind the code in five places, corrected here: `create_node` gains
+  `parameters`, `get_node_errors` gains `recurse`, the class-list and module-help routes
+  gain `mode`, and `info.version` says 1.15.0 (it said 1.6.0). The webserver passes every
+  parameter to its handler whatever the schema declares, so no route answers differently;
+  `mcp_webserver_base.tox` was rebuilt because it carries the schema. A project gets the
+  corrected file with its next component swap; there is no reason to swap for this alone.
+  Checked on TouchDesigner 2025.33550: all 24 tools through the client as it was and
+  through the new one, against the rebuilt component on its own port (29 calls each).
+  Both sent the same requests, and each, given the other's raw replies, gave the other's
+  answer byte for byte. Against the installed 1.14.0 component the new client's 21 calls
+  carried no "older component" sentence.
 - **One reader for what TouchDesigner reports as wrong** (ticket 61; webserver component
   MCP API 1.15.0, rebuilt `mcp_webserver_base.tox`; swap the component as for 1.6.0
   below). `get_td_node_errors`, `get_cook_errors`, `get_error_summary`,
@@ -110,6 +144,14 @@
   a short list with its reason. All notes and recipes so far pass unchanged. And a KB build
   refuses to start from a registry that already holds the build's notes (a published
   `KB/operators.json`): a removed note would stay in it, a reworded one appear twice.
+- **A KB build can start from the KB of an earlier build** (ticket 77; build only). A build
+  writes its notes and corrections into the registry it reads, so over an earlier build's
+  output a removed note stayed, a reworded one was there twice, and the corrections of the
+  last TouchDesigner build showed under the new ones. Each build now keeps the registry it
+  started from beside its output (`operators.base.json.xz`, 1.3 MB; nothing else reads it),
+  and the next build and `reground_operators.py` start from that. A registry a build wrote is
+  refused before anything is written; the regrounding used to replace the only copy of the
+  right one. A release after 0.2.2 must contain the new file (`kb_build/README.md`).
 - **A failing search test on a pull request now shows red** (defect-remediation ticket
   27). The `retrieval-pr` job runs the search tests on pull requests that touch the
   search code or the KB. It was on trial: it showed green whatever the tests did. The
@@ -252,6 +294,13 @@
   counting begins and not at the end, jumping to Done does not advance `cycles` on a timer
   that does not cycle, and TouchDesigner does not call an extension's `onParValueChange`
   by itself.
+- **The Lister and TreeLister notes fit what the embedding model reads** (ticket 82; build
+  inputs only, read by the next rebuild). With its stub and its call the Lister's search
+  entry was 285 word pieces long and the TreeLister's 347; the model reads 254 of a text and
+  ignores the rest without a word. They are 253 and 254 now. No fact is lost: six parameter
+  names that left the Lister note are in the Lister recipes, and what the TreeLister note
+  said about JSON and the input modes is a new recipe, `tree_lister_json`. A test counts
+  every concept entry that has a note, and every recipe, with the model's own tokenizer.
 - **The KB build reads its expertise text from the tracked files** (ticket 53).
   `td_network_patterns.yaml` and `palette_semantic_catalog.yaml` now come from
   `Agents/expertise/` of the checkout the build runs from, not from the untracked June 2026
@@ -545,6 +594,11 @@
   while TouchDesigner's Increment Filename preference is on (it is 1) a save writes the
   number after the one asked.` and names `save_td_project(mode="increment")`, as the
   other two do.
+- **`get_mutation_status` named the wrong version to an older component** (ticket 60).
+  Asked for a kept script result, a webserver component that keeps none answered "that
+  needs MCP API 1.10.0 or newer". Script results arrived with 1.14.0, so a project on
+  1.10.0 to 1.13.0 was told a version it already had. The sentence now says 1.14.0. The
+  new table test found it: a row's sentence may name only its row's version.
 - **Smaller faults of the live tools, each with its test** (ticket 68; MCP API 1.15.0).
   - `create_td_node`: the review expected TouchDesigner to clean a name such as
     `noise 1` to `noise_1`, so that a call sent again after a timeout would make a
@@ -807,6 +861,27 @@
   Still open: a `.toe` build does not read `"parent"` (it writes the operator at the top
   level and says nothing), and an expression listed at design level that sets a docked
   DAT's parameter is not yet seen by the planner; both belong to ticket 59.
+- **A guide page no longer hides the operator a name stands for, and a bad stub file no
+  longer breaks the lookup** (ticket 85; review of pull request 146, findings 24 and 25).
+  `get_operator_info` answered a name the KB knows only from example networks with the
+  page of that name alone: `chromakey`, `opticalflow`, `pointgenerator` and
+  `pointtransform` gave a palette component page and no word of Chroma Key TOP, Optical
+  Flow TOP, Point Generator POP or Point Transform TOP. A name that is a documented
+  operator's name or TouchDesigner type written without its spaces now answers with that
+  operator, whose `guide_page` names the page (seven names on KB 0.2.2, with `artnet`,
+  `cubemap` and `nvidiaflow`); a name of several operators (`leapmotion`, `oculusrift`)
+  answers with the page and an `operators` list holding the call of each. A build token
+  does not count: `comp` is still the COMP page, not Composite TOP (`TOP:comp`). The 38
+  names still answered by a page alone are listed in `tests/unit/test_guide_pages_kb.py`,
+  so a KB rebuild that moves one fails there; KB build two moves none. A
+  `KB/guide_stubs.json` that is valid JSON of another shape (a list, a text, a number,
+  `{"pages": 7}`) broke every `get_operator_info` and `hybrid_search` call, and an entry
+  that is not an object broke its page. Such a file now counts as missing: operators
+  answer, every page answers with its first words and one line on stderr names the file;
+  a bad entry counts as no stub for its page alone. The KB build stops on such a file, as
+  on a missing one. Four stubs shared a run of eight words with the page text the KB build
+  now reads (pull request 143) and are reworded: `Palette:convolve`, `Palette:mesh` (which
+  no longer says its shapes are not listed), `Render Flag` and `SRT`.
 - **A registered component's on/off switches keep their saved values** (ticket 75).
   `register_component` read a switch as a number from 0 to 1, so a saved `on` or `off` was
   dropped with a warning, and a switch without a saved value came back as `0` or `1`. A
@@ -828,6 +903,17 @@
   saved values were dropped (2025.33070: 453, 561 and 217); all are 0 now, and no number,
   switch or menu reads differently. Register a component again to refresh its record. The
   shipped KB does not change.
+- **A bound parameter of a registered component reports its expression once** (ticket 90).
+  TouchDesigner can save up to three texts after a parameter's value: its expression, its
+  binding, and a custom parameter's default binding. `register_component` joined them, so
+  a bound parameter came back as `op('./a').par.X op('./a').par.X`, which is not valid
+  Python. The mode number of the saved line says which texts are there and which mode is
+  in use, and the record now holds one: the binding of a bound parameter, else the first
+  text saved. A line the mode number does not account for is still reported whole. In the
+  palettes of 2025.33070 and 2025.33550 this changes 35 parameters of 4 components (34
+  were doubled, one tripled) and nothing else. The default is still marked as an
+  expression; the record has no field that says "binding", and none was added. Register a
+  component again to refresh its record. The shipped KB does not change.
 - **A nightly replay compare that compared too little is red** (ticket 67). It exited 0
   on `compared 0, skipped 21`. `--compare` now exits 4 when fewer scenarios were
   compared than `--min-compared` (default 1), and the nightly passes 5, the number a

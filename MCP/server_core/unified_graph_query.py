@@ -435,6 +435,26 @@ class UnifiedGraphQuery:
         k = self._lookup_doc_key(table, operator_name)
         return table.get(k) if k else None
 
+    def documented_without_spaces(self, name: str) -> List[str]:
+        """The documented operators that ``name`` is written without its spaces and its
+        family: their name ('chromakey' is Chroma Key TOP) or the stem of their
+        TouchDesigner type ('flex' is Nvidia Flex TOP, type flexTOP). Display names, in
+        family order ('leapmotion': Leap Motion CHOP, Leap Motion TOP). A build token is
+        no such name: 'comp' is not Composite TOP, whose token is TOP:comp."""
+        c = _compact_op_key(name)
+        if not c:
+            return []
+        idx = self._doc_alias_index()
+        out: List[str] = []
+        for fam in _FAMILIES:
+            k = idx.get(c + fam.lower())
+            info = self._doc_entry(k) if k else {}
+            if (info.get('family') or '').upper() == fam:
+                n = info.get('operator_name') or k
+                if n not in out:
+                    out.append(n)
+        return out
+
     # --- one name resolution for every lookup that takes an operator name ------
     def _doc_entry(self, key: str) -> Dict:
         return (getattr(self, 'enriched_wiki', {}).get(key)

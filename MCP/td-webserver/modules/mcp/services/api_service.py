@@ -24,26 +24,17 @@ from typing import Any, Optional, Protocol
 
 import td
 import tdu  # B16 — expose tdu helpers (Color, Position, Vector, Dependency, ...) to user scripts
-from utils.glsl import (
-    is_compile_failure_message,
-    is_glsl_family,
-    is_glsl_specific_compile_message,
-)
 from utils.logging import log_message
 from utils.result import error_result, success_result
 from utils.serialization import safe_serialize
 from utils.td_errors import (
 	ENGINE_BLIND_NOTE,
+	KINDS as FINDING_KINDS,
+	collect as collect_findings,
 	component_path,
-	engine_message,
-	engine_status,
-	find_engine_comps,
-	is_engine_comp,
-	is_interface_path,
-	repeats_script_error,
+	glsl_failure_text,
+	project_roots,
 	script_error_text,
-	script_errors,
-	split_messages,
 )
 from utils import follow as follow_editor
 from utils import undo as undo_steps
@@ -134,16 +125,11 @@ def _project_roots() -> list:
 	children without TouchDesigner's own /ui and /sys and without the webserver
 	component (ticket 50, read only with Follow Agent on)."""
 	bridge = _bridge_component_path()
-	roots = []
 	try:
-		for o in td.op("/").children:
-			path = str(getattr(o, "path", ""))
-			if is_interface_path(path) or (bridge and path == bridge):
-				continue
-			roots.append(o)
+		return [o for o in project_roots(td.op("/"))
+				if not (bridge and str(getattr(o, "path", "")) == bridge)]
 	except Exception:  # noqa: BLE001
 		return []
-	return roots
 
 
 def _bridge_component_path() -> Optional[str]:
@@ -1796,9 +1782,14 @@ class TouchDesignerApiService(IApiService):
 		return success_result(node_info)
 
 	def get_node_errors(self, node_path: str, recurse: bool = True) -> Result:
-		"""Collect error messages for the specified node, optionally including descendants.
+		"""The errors and warnings at ``node_path``, and below it with ``recurse``.
 
-		B17 — `recurse` was previously hardcoded True; the caller's flag was discarded.
+		A view over ``utils.td_errors.collect`` (ticket 61), which reads them. Asked for
+		a path, this tool answers for all of it, TouchDesigner's own /ui and /sys
+		included when the path holds them. ``errors`` lists GLSL compile failures first
+		(TouchDesigner reports them as warnings; they are errors here so they cannot be
+		missed), then Engine COMPs, failed Python callbacks and the entries of
+		errors(); ``warnings`` holds the rest of warnings().
 		"""
 
 		node = td.op(node_path)
@@ -1806,132 +1797,41 @@ class TouchDesignerApiService(IApiService):
 		if node is None or not node.valid:
 			return error_result(f"Node not found at path: {node_path}")
 
-		# Use TouchDesigner's built-in errors() method
-		all_errors = []
-		if hasattr(node, "errors") and callable(node.errors):
-			try:
-				# errors(recurse=...) returns a string with newline-separated error messages
-				error_output = node.errors(recurse=recurse)
-				# One entry per error, its lines kept together: an expression error
-				# spans several lines and only the last ends with "(node_path)".
-				for message, error_node_path in split_messages(error_output or ""):
-					src = node if error_node_path is None else td.op(error_node_path)
-					# An identity test: an operator's truth value is TouchDesigner's
-					# to define (ticket 62), so a node testing false keeps its name.
-					if src is not None and src.valid:
-						who = {"nodePath": src.path, "nodeName": src.name, "opType": src.OPType}
-					else:
-						who = {"nodePath": error_node_path, "nodeName": "", "opType": ""}
-					all_errors.append({**who, "message": message})
-			except Exception as e:
-				log_message(
-					f"Error getting errors from node {node_path}: {str(e)}",
-					LogLevel.WARNING,
-				)
-
-		# W-A1 — also surface node.warnings(). A broken GLSL op reports EMPTY
-		# errors() while its failure lives only in warnings() + the Info DAT, so a
-		# tool that asks "any errors?" must not ignore warnings. Any warning that
-		# reads as a GLSL compile failure is PROMOTED to an error and listed FIRST
-		# so it cannot be missed. One warnings(recurse=...) call (cheap; not a
-		# per-op walk); attribution to a specific op is best-effort via the
-		# "(path)" suffix, but the compile banner is self-identifying regardless.
-		warnings_list: list[dict[str, Any]] = []
-		compile_failures: list[dict[str, Any]] = []
-		warning_output = ""
-		if hasattr(node, "warnings") and callable(node.warnings):
-			try:
-				warning_output = node.warnings(recurse=recurse) or ""
-			except Exception as e:  # noqa: BLE001
-				log_message(
-					f"Error getting warnings from node {node_path}: {str(e)}",
-					LogLevel.WARNING,
-				)
-		for message, candidate in split_messages(warning_output):
-			w_path, w_name, w_type = node.path, node.name, node.OPType
-			op_is_glsl = is_glsl_family(node)
-			if candidate is not None:
-				warn_node = td.op(candidate)
-				if warn_node is not None and warn_node.valid:
-					w_path, w_name, w_type = (
-						warn_node.path,
-						warn_node.name,
-						warn_node.OPType,
-					)
-					op_is_glsl = is_glsl_family(warn_node)
-			promote = is_glsl_specific_compile_message(message) or (
-				op_is_glsl and is_compile_failure_message(message)
+		collected = collect_findings(node, td, recurse=recurse, include_interface=True)
+		for source, why in collected["unread"].items():
+			log_message(
+				f"Error getting {source} from node {node_path}: {why}",
+				LogLevel.WARNING,
 			)
-			if promote:
-				compile_failures.append(
-					{
-						"nodePath": w_path,
-						"nodeName": w_name,
-						"opType": w_type,
-						"message": f"GLSL COMPILE FAILURE: {message}",
-						"severity": "error",
-						"isGlslCompileFailure": True,
-					}
-				)
-			else:
-				warnings_list.append(
-					{
-						"nodePath": w_path,
-						"nodeName": w_name,
-						"opType": w_type,
-						"message": message,
-						"severity": "warning",
-					}
-				)
 
-		# Engine COMPs: the loaded component runs in another process, so its
-		# operators' errors are not in errors()/warnings(). What TouchDesigner
-		# offers here is the docked Info CHOP's error channels.
-		engine_errors: list[dict[str, Any]] = []
-		engine_paths: list[str] = []
-		engines = find_engine_comps(node, td) if recurse else (
-			[node] if is_engine_comp(node) else []
-		)
-		for eng in engines:
-			status = engine_status(eng)
-			engine_paths.append(status["path"])
-			if status["raised"]:
-				engine_errors.append(
-					{
-						"nodePath": status["path"],
-						"nodeName": str(getattr(eng, "name", "")),
-						"opType": "engineCOMP",
-						"message": engine_message(status),
-						"severity": "error",
-					}
-				)
+		def at(finding: dict) -> dict:
+			return {"nodePath": finding["path"], "nodeName": finding["name"],
+					"opType": finding["op_type"]}
 
-		# Failed Python callbacks: errors()/warnings() stay empty for them; the
-		# traceback is only in scriptErrors() of the callbacks DAT. Asked for a
-		# Script CHOP, the DATs docked to it are read too. One entry each, and a
-		# copy of the same failure elsewhere is dropped.
-		callback_errors: list[dict[str, Any]] = []
-		scripts = script_errors(node, td, recurse=recurse)
-		for entry in scripts:
-			callback_errors.append(
-				{
-					"nodePath": entry["dat"],
-					"nodeName": entry["dat"].rsplit("/", 1)[-1],
-					"opType": entry["type"],
-					"dockedTo": entry["docked_to"],
-					"message": script_error_text(entry),
-					"severity": "error",
-					"isCallbackError": True,
-				}
-			)
-		if scripts:
-			all_errors = [e for e in all_errors if not repeats_script_error(
-				e["nodePath"], e["message"], scripts)]
-			warnings_list = [w for w in warnings_list if not repeats_script_error(
-				w["nodePath"], w["message"], scripts)]
+		# A warning that names an operator which is gone is put at the node asked for.
+		asked = {"nodePath": node.path, "nodeName": node.name, "opType": node.OPType}
 
-		# Promoted compile failures are errors and listed first.
-		errors_out = compile_failures + engine_errors + callback_errors + all_errors
+		by_kind: dict[str, list[dict[str, Any]]] = {kind: [] for kind in FINDING_KINDS}
+		for f in collected["findings"]:
+			if f["kind"] == "error":
+				entry = {**at(f), "message": f["message"]}
+			elif f["kind"] == "warning":
+				entry = {**(at(f) if f["found"] else asked), "message": f["message"],
+						 "severity": "warning"}
+			elif f["kind"] == "glsl_compile":
+				entry = {**(at(f) if f["found"] else asked),
+						 "message": glsl_failure_text(f["message"]),
+						 "severity": "error", "isGlslCompileFailure": True}
+			elif f["kind"] == "engine":
+				entry = {**at(f), "message": f["message"], "severity": "error"}
+			else:  # a failed Python callback
+				entry = {**at(f), "dockedTo": f["docked_to"], "message": script_error_text(f),
+						 "severity": "error", "isCallbackError": True}
+			by_kind[f["kind"]].append(entry)
+
+		errors_out = (by_kind["glsl_compile"] + by_kind["engine"] + by_kind["script"]
+					  + by_kind["error"])
+		warnings_list = by_kind["warning"]
 		data = {
 			"nodePath": node.path,
 			"nodeName": node.name,
@@ -1942,10 +1842,12 @@ class TouchDesignerApiService(IApiService):
 			"warningCount": len(warnings_list),
 			"hasWarnings": bool(warnings_list),
 			"warnings": warnings_list,
-			"glslCompileFailureCount": len(compile_failures),
+			"glslCompileFailureCount": len(by_kind["glsl_compile"]),
 		}
-		if engine_paths:
-			data["engineComps"] = engine_paths
+		# Engine COMPs: the loaded component runs in another process, so the errors of
+		# its operators are not visible here; the answer says so.
+		if collected["engine_comps"]:
+			data["engineComps"] = collected["engine_comps"]
 			data["engineNote"] = ENGINE_BLIND_NOTE
 		return success_result(data)
 

@@ -1,5 +1,11 @@
-"""Shared helpers for the live error tools (get_cook_errors, get_error_summary,
-get_td_node_errors).
+"""What TouchDesigner reports as wrong, read in one place (ticket 61).
+
+``collect`` reads the errors, warnings, GLSL compile failures, Engine COMP problems
+and failed Python callbacks at or under an operator and gives one record per
+finding, all of one shape. The live error tools are views over it:
+get_td_node_errors (api_service), get_cook_errors / get_error_summary /
+get_python_exceptions (error_monitor, which adds the rows of Error DATs) and
+get_glsl_status (glsl_status, which adds the compiler's log).
 
 Like ``utils.glsl`` this imports nothing from ``td``: it takes operators as
 arguments and only reads documented attributes, so the unit tests can drive it
@@ -30,6 +36,12 @@ with plain stand-ins.
 """
 
 from typing import Any, Dict, List, Optional, Tuple
+
+from utils.glsl import (
+	is_compile_failure_message,
+	is_glsl_family,
+	is_glsl_specific_compile_message,
+)
 
 # TouchDesigner's own interface networks: not part of what the user builds.
 INTERFACE_ROOTS = ("/ui", "/sys")
@@ -88,6 +100,29 @@ def is_interface_path(path: Any) -> bool:
 	"""True for TouchDesigner's own interface: ``/ui``, ``/sys`` and below."""
 	p = str(path or "")
 	return any(p == root or p.startswith(root + "/") for root in INTERFACE_ROOTS)
+
+
+def project_roots(root: Any) -> List[Any]:
+	"""The operators at the top of the project: the children of ``root`` without
+	TouchDesigner's own interface. Never raises."""
+	try:
+		return [o for o in (getattr(root, "children", None) or [])
+				if not is_interface_path(getattr(o, "path", ""))]
+	except Exception:  # noqa: BLE001
+		return []
+
+
+def project_ops(root: Any) -> List[Any]:
+	"""Every operator of the project under ``root``. /ui and /sys (about 32,000
+	operators of TouchDesigner's own interface) are not walked at all. Raises what
+	``findChildren`` raises."""
+	found: List[Any] = []
+	for top in project_roots(root):
+		found.append(top)
+		walk = getattr(top, "findChildren", None)   # only a component has it
+		if callable(walk):
+			found.extend(walk())
+	return found
 
 
 def component_path(host: Any) -> Optional[str]:
@@ -236,15 +271,204 @@ def script_error_text(entry: Dict[str, Any]) -> str:
 def repeats_script_error(source: Any, message: Any, entries: List[Dict[str, Any]]) -> bool:
 	"""True when an Error DAT row (or another record) at ``source`` says what a
 	failed callback in ``entries`` already says: same DAT or docked operator, and
-	the row holds the traceback's exception line or is part of the traceback."""
+	the row holds the traceback's exception line or is part of the traceback.
+	``entries`` are ``script_errors`` entries or ``collect`` findings of kind
+	``script``."""
 	text = " ".join(str(message or "").split())
 	if not text:
 		return False
 	for entry in entries:
-		if str(source or "") not in (entry.get("dat"), entry.get("docked_to")):
+		if str(source or "") not in (entry.get("dat", entry.get("path")), entry.get("docked_to")):
 			continue
 		full = " ".join(str(entry.get("message") or "").split())
 		tail = last_line(entry.get("message"))
 		if (tail and tail in text) or text in full:
 			return True
 	return False
+
+
+# --- the collector -------------------------------------------------------------------
+
+# The kinds of a finding. ``glsl_compile`` is a WARNING of TouchDesigner's that says a
+# shader did not compile (errors() stays empty for it); ``engine`` is an error channel
+# of an Engine COMP's docked Info CHOP; ``script`` is a failed Python callback.
+KINDS = ("error", "warning", "glsl_compile", "engine", "script")
+
+_GLSL_FAILURE_PREFIX = "GLSL COMPILE FAILURE: "
+
+
+def glsl_failure_text(message: Any) -> str:
+	"""How the error tools write a finding of kind ``glsl_compile``."""
+	return f"{_GLSL_FAILURE_PREFIX}{message}"
+
+
+def finding_text(finding: Dict[str, Any]) -> str:
+	"""A finding as TouchDesigner wrote it: its lines, then the path it named in
+	brackets."""
+	message, named = str(finding.get("message") or ""), finding.get("named")
+	if not named:
+		return message
+	return f"{message} ({named})" if message else f"({named})"
+
+
+def _resolve(td_module: Any, path: str) -> Any:
+	"""The operator at ``path`` if it is there and valid, else None. The test is an
+	identity test: an operator's truth value is TouchDesigner's to define
+	(ticket 62)."""
+	try:
+		found = td_module.op(path)
+	except Exception:  # noqa: BLE001
+		return None
+	if found is None or not getattr(found, "valid", False):
+		return None
+	return found
+
+
+def _read(scope: Any, method: str, recurse: bool, unread: Dict[str, str], source: str) -> str:
+	fn = getattr(scope, method, None)
+	if not callable(fn):
+		return ""
+	try:
+		return str(fn(recurse=recurse) or "")
+	except Exception as e:  # noqa: BLE001 - one source failing must not hide the others
+		unread[source] = str(e) or type(e).__name__
+		return ""
+
+
+def _op_findings(text: str, scope: Any, td_module: Any, warnings: bool) -> List[Dict[str, Any]]:
+	"""One finding per entry of ``errors()`` / ``warnings()``. An entry with no path
+	is put at ``scope``; one that names an operator which is gone keeps the path, with
+	no name and type."""
+	found: List[Dict[str, Any]] = []
+	for message, named in split_messages(text):
+		where = scope if named is None else _resolve(td_module, named)
+		kind = "error"
+		if warnings:
+			# The banner names itself ("The GLSL Shader has compile errors ..."); any
+			# other compile-failure text counts on a GLSL operator only.
+			glsl_op = is_glsl_family(where if where is not None else scope)
+			failed = is_glsl_specific_compile_message(message) or (
+				glsl_op and is_compile_failure_message(message))
+			kind = "glsl_compile" if failed else "warning"
+		found.append({
+			"kind": kind,
+			"path": str(getattr(where, "path", "")) if where is not None else str(named),
+			"named": named,
+			"found": where is not None,
+			"name": str(getattr(where, "name", "") or "") if where is not None else "",
+			"op_type": str(getattr(where, "OPType", "") or "") if where is not None else "",
+			"message": message,
+			"docked_to": None,
+		})
+	return found
+
+
+def collect(
+	scope: Any,
+	td_module: Any,
+	recurse: bool = True,
+	include_interface: bool = False,
+	kinds: Tuple[str, ...] = KINDS,
+) -> Dict[str, Any]:
+	"""Everything TouchDesigner reports as wrong at ``scope``, and below it with
+	``recurse``. Only the sources of the ``kinds`` asked for are read. Never raises.
+
+	Returns::
+
+	    {"findings": [...],       # in this order: errors(), warnings() (a compile
+	                              # failure where the warning stood), Engine COMPs,
+	                              # failed callbacks
+	     "left_out": [...],       # findings in TouchDesigner's own interface (/ui,
+	                              # /sys); they are in "findings" instead with
+	                              # include_interface=True
+	     "read": {"errors": n, "warnings": n, "script": n},   # entries each source
+	                              # held, before any was dropped or left out
+	     "engine_comps": [...],   # every Engine COMP in scope, by path
+	     "engine_unread": [...],  # those whose state could not be read
+	     "unread": {source: why}} # a source that raised: "errors", "warnings"
+
+	One finding, whatever its kind::
+
+	    {"kind":      one of KINDS,
+	     "path":      the operator it is at,
+	     "named":     the path as TouchDesigner's text named it; None when the text
+	                  named none (the finding is then put at ``scope``) and for
+	                  kind "engine",
+	     "found":     False when the operator named is not there any more,
+	     "name", "op_type":  of that operator; "" when it is not there,
+	     "message":   the whole finding; its lines are kept together, joined with
+	                  newlines. For "script" the traceback; for "glsl_compile"
+	                  TouchDesigner's warning as it is (``glsl_failure_text`` adds
+	                  the tools' prefix),
+	     "docked_to": for "script", the operator the callbacks DAT is docked to
+	                  (the Script CHOP of a script1_callbacks); else None}
+
+	With failed callbacks read, an error or warning that only repeats one of them
+	(the exception line again, at the DAT or at the operator it is docked to) is
+	dropped: the callback's finding carries the whole traceback.
+	"""
+	wanted = set(kinds)
+	unread: Dict[str, str] = {}
+	read = {"errors": 0, "warnings": 0, "script": 0}
+	found: List[Dict[str, Any]] = []
+
+	if "error" in wanted:
+		entries = _op_findings(_read(scope, "errors", recurse, unread, "errors"),
+							   scope, td_module, warnings=False)
+		read["errors"] = len(entries)
+		found.extend(entries)
+
+	if wanted & {"warning", "glsl_compile"}:
+		entries = _op_findings(_read(scope, "warnings", recurse, unread, "warnings"),
+							   scope, td_module, warnings=True)
+		read["warnings"] = len(entries)
+		found.extend(e for e in entries if e["kind"] in wanted)
+
+	# Engine COMPs: the loaded component runs in another process, so its operators'
+	# errors are not in errors()/warnings(). What TouchDesigner offers here is the
+	# docked Info CHOP's error channels.
+	engine_comps: List[str] = []
+	engine_unread: List[str] = []
+	if "engine" in wanted:
+		engines = find_engine_comps(scope, td_module) if recurse else (
+			[scope] if is_engine_comp(scope) else [])
+		for engine in engines:
+			status = engine_status(engine)
+			engine_comps.append(status["path"])
+			if status["raised"]:
+				found.append({
+					"kind": "engine", "path": status["path"], "named": None, "found": True,
+					"name": str(getattr(engine, "name", "") or ""), "op_type": "engineCOMP",
+					"message": engine_message(status), "docked_to": None,
+				})
+			elif not status["status_read"]:
+				engine_unread.append(status["path"])
+
+	# Failed Python callbacks: errors()/warnings() stay empty for them; the traceback
+	# is only in scriptErrors() of the callbacks DAT. Asked for a Script CHOP, the
+	# DATs docked to it are read too.
+	if "script" in wanted:
+		scripts = [{
+			"kind": "script", "path": entry["dat"], "named": entry["dat"], "found": True,
+			"name": entry["dat"].rsplit("/", 1)[-1], "op_type": entry["type"],
+			"message": entry["message"], "docked_to": entry["docked_to"],
+		} for entry in script_errors(scope, td_module, recurse=recurse)]
+		read["script"] = len(scripts)
+		if scripts:
+			found = [f for f in found if f["kind"] not in ("error", "warning")
+					 or not repeats_script_error(f["path"], f["message"], scripts)]
+		found.extend(scripts)
+
+	left_out: List[Dict[str, Any]] = []
+	if not include_interface:
+		left_out = [f for f in found if is_interface_path(f["path"])]
+		if left_out:
+			found = [f for f in found if not is_interface_path(f["path"])]
+	return {
+		"findings": found,
+		"left_out": left_out,
+		"read": read,
+		"engine_comps": engine_comps,
+		"engine_unread": engine_unread,
+		"unread": unread,
+	}

@@ -609,9 +609,9 @@ def _glsl_status_note(gs) -> str:
     if gs.get("compile_failed"):
         lines = [f"\n\n❌ GLSL COMPILE FAILED on `{node}` after this edit:"]
         for ln in (gs.get("compiler_errors") or [])[:10]:
-            lines.append(f"  - {ln}")
+            lines.append(_bullet(ln))
         for ln in (gs.get("warnings") or [])[:10]:
-            lines.append(f"  - {ln}")
+            lines.append(_bullet(ln))
         # Point at what to edit: the DAT holding each shader stage, and the
         # on-disk file feeding it when the DAT is file-synced.
         lines.extend(_shader_source_lines(gs.get("shader_sources")))
@@ -1389,6 +1389,13 @@ def _shader_source_lines(sources) -> list:
     return lines
 
 
+def _bullet(entry) -> str:
+    """One list entry. Since MCP API 1.15.0 an error of several lines is ONE entry
+    (an older component sends each line as its own): its lines stay under one
+    bullet."""
+    return "  - " + str(entry).replace("\n", "\n    ")
+
+
 def _glsl_status_lines(s: dict) -> list:
     """One GLSL op's status, the same for node_path and file_path: the compile
     verdict apart from the op's other errors, then the lines behind it."""
@@ -1404,7 +1411,7 @@ def _glsl_status_lines(s: dict) -> list:
         items = s.get(key) or []
         if items:
             lines.append(f"**{title}:**")
-            lines.extend(f"  - {ln}" for ln in items[:20])
+            lines.extend(_bullet(ln) for ln in items[:20])
             if len(items) > 20:
                 lines.append(f"  … and {len(items) - 20} more")
     if not s.get("ok"):

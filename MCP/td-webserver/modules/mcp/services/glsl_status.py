@@ -1,7 +1,9 @@
 """GLSL compile-status service (W-A2 + the W-A3 receipt helper).
 
 ``get_glsl_status(node_path)`` returns ``{ok, errors, warnings, compiler_log,
-compiler_errors, ...}`` for a GLSL-family op. The compiler log is the shader's
+compiler_errors, ...}`` for a GLSL-family op. ``errors`` and ``warnings`` are the
+op's own findings as ``utils.td_errors.collect`` reads them (ticket 61), one entry
+each, written as TouchDesigner wrote them. The compiler log is the shader's
 Info DAT text — the source of truth for GLSL compile output (``op.errors()`` is
 empty on a hard compile failure; see ``utils.glsl``). We prefer an existing
 docked/sibling ``<name>_info`` Info DAT. When none exists, the READ path creates
@@ -38,6 +40,7 @@ from utils.glsl import (
 )
 from utils.logging import log_message
 from utils.result import error_result, success_result
+from utils.td_errors import collect, finding_text, project_ops
 from utils.types import LogLevel, Result
 
 _TEMP_INFO_NAME = "temp_glsl_info_capture"
@@ -88,8 +91,13 @@ class GlslStatusService:
         # .text write it is annotating.
         if is_glsl:
             self._safe_cook(node)
-        errors = self._lines(self._safe_call(node, "errors"))
-        warnings = self._lines(self._safe_call(node, "warnings"))
+        # The op's own errors() and warnings(), nothing below it: one entry per
+        # finding (an error of several lines stays together), as TouchDesigner
+        # wrote it. The compile-failure banner is a warning and stays among them.
+        own = collect(node, td, recurse=False, include_interface=True,
+                      kinds=("error", "warning", "glsl_compile"))["findings"]
+        errors = [finding_text(f) for f in own if f["kind"] == "error"]
+        warnings = [finding_text(f) for f in own if f["kind"] != "error"]
 
         if is_glsl:
             compiler_log = self._read_compiler_log(node, persist_info=persist_info)
@@ -101,7 +109,7 @@ class GlslStatusService:
             shader_sources = []
 
         compile_failed = bool(compiler_errors) or any(
-            is_compile_failure_message(w) for w in warnings
+            is_compile_failure_message(line) for w in warnings for line in w.splitlines()
         )
         ok = not compile_failed and not errors
 
@@ -200,12 +208,14 @@ class GlslStatusService:
     _NO_CONSUMER_MEMO_MAX = 256
 
     def _capped_project_ops(self, root: Any, lane: str) -> list:
-        """All project ops via the recursive ``root.findChildren()``, truncated at
-        ``_PROJECT_SCAN_CAP``. A cap hit is LOGGED — past the cap either lane
-        silently misses (a shader DAT / a cross-container consumer), and that
-        must at least be visible. Raises whatever findChildren raises; each
-        caller keeps its own degrade story (error_result vs no-receipt)."""
-        found = list(root.findChildren())
+        """All project ops, truncated at ``_PROJECT_SCAN_CAP``. TouchDesigner's own
+        interface (/ui, /sys: about 32,000 ops, which used up the cap on their
+        own) is not walked: ``utils.td_errors.project_ops``. A cap hit is LOGGED —
+        past the cap either lane silently misses (a shader DAT / a cross-container
+        consumer), and that must at least be visible. Raises whatever findChildren
+        raises; each caller keeps its own degrade story (error_result vs
+        no-receipt)."""
+        found = project_ops(root)
         if len(found) > self._PROJECT_SCAN_CAP:
             log_message(
                 f"GLSL {lane} project scan hit its {self._PROJECT_SCAN_CAP}-op cap "
@@ -582,23 +592,6 @@ class GlslStatusService:
             op_obj.cook(force=True)
         except Exception:
             pass
-
-    @staticmethod
-    def _safe_call(node: Any, method: str) -> str:
-        """Call node.errors()/warnings() defensively, returning '' on any failure."""
-        try:
-            fn = getattr(node, method, None)
-            if callable(fn):
-                return fn() or ""
-        except Exception:
-            pass
-        return ""
-
-    @staticmethod
-    def _lines(text: Any) -> list:
-        if not text:
-            return []
-        return [ln.strip() for ln in str(text).splitlines() if ln.strip()]
 
 
 _ATTR_LISTS = {"point": "pointAttributes", "vert": "vertAttributes", "prim": "primAttributes"}

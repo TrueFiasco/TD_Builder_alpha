@@ -441,16 +441,23 @@ class _TDProject(_Project):
         self.pref_during_save = []
 
     def save(self, *args, **kwargs):
-        self.calls.append(args)
+        path = args[0] if args else kwargs["path"]
+        self.calls.append((path,))
         self.pref_during_save.append(dict.get(self.prefs, "general.inc"))
-        path = args[0]
-        head, n, ext = path.rsplit(".", 2)
-        with open(head + ".toe", "wb") as f:
-            f.write(b"rewritten by TouchDesigner")
+        if not os.path.isabs(path):
+            path = os.path.join(self.folder, path)
+        bump = dict.get(self.prefs, "general.inc") not in (0, None)
+        base, n = api._split_numbered(os.path.basename(path))
+        folder = os.path.dirname(path)
+        unnumbered = os.path.join(folder, f"{base}.toe")
+        if n is not None or bump:
+            with open(unnumbered, "wb") as f:
+                f.write(b"rewritten by TouchDesigner")
         if self.raises:
             raise RuntimeError("disk full")
-        if dict.get(self.prefs, "general.inc") not in (0, None):
-            path = f"{head}.{int(n) + 1}.{ext}"
+        if bump:
+            # Measured (ticket 15): x.2.toe lands on x.3.toe; x.toe also writes x.1.toe.
+            path = os.path.join(folder, f"{base}.{(n or 0) + 1}.toe")
         with open(path, "wb") as f:
             f.write(b"saved")
         self.folder, self.name = os.path.dirname(path), os.path.basename(path)
@@ -583,3 +590,86 @@ def test_client_says_an_older_component_leaves_the_preference_on(monkeypatch):
     text, _ = _save(monkeypatch, {"mode": "increment"}, dict(_INC, unnumbered_path="C:/p/show.toe"))
     assert "older" in text.lower() and "1.10.0" in text and "Increment Filename" in text
     assert "Also rewritten by TouchDesigner" in text and "show.toe" in text
+
+
+# ---- ticket 64: the script guard checks the file TouchDesigner really writes ------
+#
+# Code review of 2026-12-20, finding 2. The guard looked only at the file named. With
+# the Increment Filename preference at 1 or 2 TouchDesigner writes the number after the
+# one asked (ticket 15), so ``project.save('show.3.toe')`` beside an existing
+# ``show.4.toe`` passed the guard and landed on ``show.4.toe``: the overwrite dialog,
+# which blocks every later request until someone clicks it. The keyword form
+# ``project.save(path=...)`` skipped the check entirely. Never run live: the failing
+# case IS that dialog.
+
+def _script_save(td_like, tmp_path, script, files, prefs=None):
+    svc, proj = td_like(name="other.toe", files=dict({"other.toe": b"open"}, **files), prefs=prefs)
+    return svc.exec_python_script(script.replace("<dir>", str(tmp_path).replace("\\", "/"))), proj
+
+
+@pytest.mark.parametrize("script", [
+    "project.save('<dir>/show.3.toe')",          # positional, absolute
+    "project.save('show.3.toe')",                # positional, relative to the project folder
+    "project.save(path='<dir>/show.3.toe')",     # keyword
+    "td.project.save(path='show.3.toe')",
+])
+def test_script_save_that_would_land_on_the_next_number_is_refused(td_like, tmp_path, script):
+    r, proj = _script_save(td_like, tmp_path, script, {"show.4.toe": b"the user's show.4"})
+    assert r["success"] is False, "the guard let a save land on an existing file"
+    assert proj.calls == []
+    assert (tmp_path / "show.4.toe").read_bytes() == b"the user's show.4"
+    assert "show.4.toe" in r["error"] and "already exists" in r["error"]
+    assert "Increment Filename" in r["error"]
+    assert 'save_td_project(mode="increment")' in r["error"]
+    assert "dialog" in r["error"]
+
+
+def test_an_unnumbered_script_save_also_writes_number_one(td_like, tmp_path):
+    """Measured (ticket 15): with the preference on, a save to ``x.toe`` writes
+    ``x.toe`` and ``x.1.toe``."""
+    r, proj = _script_save(td_like, tmp_path, "project.save('<dir>/show.toe')",
+                           {"show.1.toe": b"the user's show.1"})
+    assert r["success"] is False and proj.calls == []
+    assert "show.1.toe" in r["error"] and 'save_td_project(mode="increment")' in r["error"]
+    assert (tmp_path / "show.1.toe").read_bytes() == b"the user's show.1"
+
+
+@pytest.mark.parametrize("script", [
+    "project.save(path='<dir>/taken.toe')",
+    "project.save(path='taken.toe')",
+    "project.save(path='<dir>/taken.toe', saveExternalToxs=True)",
+])
+def test_the_keyword_form_onto_an_existing_file_is_refused(td_like, tmp_path, script):
+    r, proj = _script_save(td_like, tmp_path, script, {"taken.toe": b"taken"}, prefs=_Prefs(value=0))
+    assert r["success"] is False and proj.calls == []
+    assert "already exists" in r["error"]
+    assert 'save_td_project(mode="increment")' in r["error"]
+    assert (tmp_path / "taken.toe").read_bytes() == b"taken"
+
+
+def test_a_save_with_only_other_keywords_has_no_path(td_like, tmp_path):
+    r, proj = _script_save(td_like, tmp_path, "project.save(saveExternalToxs=True)", {})
+    assert r["success"] is False and proj.calls == []
+    assert "no path" in r["error"] and 'save_td_project(mode="increment")' in r["error"]
+
+
+def test_with_the_preference_off_only_the_named_file_counts(td_like, tmp_path):
+    r, proj = _script_save(td_like, tmp_path, "project.save('<dir>/show.3.toe')",
+                           {"show.4.toe": b"the user's show.4"}, prefs=_Prefs(value=0))
+    assert r["success"] is True, r.get("error")
+    assert proj.name == "show.3.toe"
+    assert (tmp_path / "show.4.toe").read_bytes() == b"the user's show.4"
+
+
+def test_a_preference_that_cannot_be_read_counts_as_on(td_like, tmp_path):
+    r, proj = _script_save(td_like, tmp_path, "project.save('<dir>/show.3.toe')",
+                           {"show.4.toe": b"the user's show.4"}, prefs=_Prefs(fail_read=True))
+    assert r["success"] is False and proj.calls == []
+    assert "show.4.toe" in r["error"]
+
+
+def test_a_script_save_with_both_numbers_free_goes_through(td_like, tmp_path):
+    r, proj = _script_save(td_like, tmp_path, "project.save(path='<dir>/show.3.toe')", {})
+    assert r["success"] is True, r.get("error")
+    assert proj.calls == [(str(tmp_path).replace("\\", "/") + "/show.3.toe",)]
+    assert proj.name == "show.4.toe"      # the preference is on: TouchDesigner's own bump

@@ -199,6 +199,15 @@ class FakeParent(FakeOp):
         op_obj._parent = self
         return op_obj
 
+    @property
+    def children(self):
+        # The project scan starts here (utils.td_errors.project_ops): the root's
+        # direct children, then findChildren() on each one that is a component.
+        # Counted with the walks, so root.findChildren_calls is "scans of the
+        # project started at this root".
+        self.findChildren_calls += 1
+        return list(self._children.values())
+
     def findChildren(self, depth=None):
         # Live TD semantics: no-arg findChildren() is FULLY RECURSIVE; depth=1
         # returns direct children only (the bounded sibling scan calls it so).

@@ -557,3 +557,21 @@ def test_rows_given_twice_by_the_argument_and_a_wrapped_design_are_refused(
     said, files = _build(server, tmp_path, design, "toe", table_data={"t": [["b"]]})
     assert said["status"] == "ERROR" and said["message"] == verdict["errors"][0]["message"]
     assert files == {}
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("label", ["an empty object", "a wrapper with nothing in it",
+                                   "a key no tool reads", "a made-up type in such a key"])
+def test_the_command_line_refuses_in_the_words_of_the_tool(server, tmp_path, label):
+    """The offline command line asks ``type_refusal`` and then ``run_build`` (ticket 111)."""
+    import design_build
+    design = {"an empty object": {}, "a wrapper with nothing in it": {"network_design": {}},
+              "a key no tool reads": {"network": {"operators": [_table()]}},
+              "a made-up type in such a key": {"network": {"operators": [
+                  {"name": "x", "type": "TOP:zzmade"}]}}}[label]
+    tool = json.loads(asyncio.run(server.call_tool("td_build_project", {
+        "design": copy.deepcopy(design), "project_name": "p", "output_dir": str(tmp_path)}))[0].text)
+    line = design_build.type_refusal(design, server._converter, server._validator) or asyncio.run(
+        design_build.run_build(None, copy.deepcopy(design), None, "p", str(tmp_path), "tox"))
+    assert tool["status"] == "ERROR" and line == {k: tool[k] for k in line}, (tool, line)
+    assert list(tmp_path.iterdir()) == []

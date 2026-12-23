@@ -872,6 +872,9 @@ def designs() -> dict:
     out["writer/a design DAT of the helper's name before the GLSL TOP"] = {"operators": [
         op("g1_compute", "text", "DAT", text="void main(){}\n"),
         shader(parameters={"computedat": "", "outputresolution": "custom"})]}
+    out["writer/an operator of the helper's name that is no DAT, before the GLSL TOP"] = {
+        "operators": [op("g1_compute", "null", "TOP"),
+                      shader(parameters={"computedat": "", "outputresolution": "custom"})]}
     box = op("box1", "box", "SOP")
     out["writer/SOP to CHOP, source from its wire"] = {
         "operators": [box, op("s1", "sopto", "CHOP")],
@@ -924,6 +927,61 @@ def designs() -> dict:
     out["writer/a value that is null"] = {"operators": [
         op("n1", "noise", "TOP", parameters={"period": None, "type": "sparse"})]}
     out.update(_component_wire_shapes())
+    out.update(_raw_values())
+    return out
+
+
+def _raw_values():
+    """Ticket 105: ``{"raw": X}``, at each place a parameter value is read, and the shapes
+    that are refused."""
+    def op(name, kind, family, **kw):
+        return {"name": name, "type": kind, "family": family, **kw}
+
+    def raw(value):
+        return {"raw": value}
+
+    pars = [{"name": "Mode", "type": "menu", "menuNames": ["a", "b"], "menuLabels": ["A", "B"]},
+            {"name": "Speed", "type": "float"}, {"name": "Tint", "type": "rgb"}]
+    out = {}
+    out["raw/a menu word, beside the same word without the form"] = {"operators": [
+        op("l1", "lfo", "CHOP", parameters={"wavetype": raw("Sine")}),
+        op("l2", "lfo", "CHOP", parameters={"wavetype": "Sine"})]}
+    out["raw/a label for the name, a text like an expression, a number"] = {"operators": [
+        op("c1", "composite", "TOP", parameters={"Operation": raw("Hard Light")}),
+        op("n1", "noise", "TOP", parameters={"period": raw("me.digits"), "seed": raw(3)})]}
+    out["raw/under params"] = {"operators": [
+        op("n1", "noise", "TOP", params={"type": raw("Sparse"), "period": 2})]}
+    out["raw/components of a list"] = {"operators": [
+        op("n1", "noise", "TOP", parameters={"t": [raw("Over"), 2, 3],
+                                              "resolution": [raw(64), 32]}),
+        op("m1", "math", "CHOP", parameters={"fromrange": [raw(0), 1]})]}
+    out["raw/a component's own parameters"] = {"operators": [
+        op("b1", "base", "COMP", customPars=pars,
+           parameters={"Mode": raw("zz"), "Speed": raw(2), "Tint": [raw(1), 0, 0]})]}
+    out["raw/a container and the parent form"] = {"operators": [
+        {"name": "k1", "type": "container", "parameters": {"align": raw("Left to Right")}},
+        op("n1", "null", "TOP", parent="k1", parameters={"cookalways": raw("on")})]}
+    out["raw/the order of two In operators"] = {
+        "operators": [op("s1", "noise", "TOP"), op("s2", "ramp", "TOP"),
+                      op("b1", "base", "COMP", operators=[
+                          op("in1", "in", "TOP", parameters={"connectorder": raw(2)}),
+                          op("in2", "in", "TOP", parameters={"connectorder": 1})])],
+        "connections": [{"from": "s1", "to": "b1", "to_input": 0},
+                        {"from": "s2", "to": "b1", "to_input": 1}]}
+    out["raw/list items and their count"] = {"operators": [
+        op("l1", "line", "POP", parameters={"pt": raw(3), "pt0posx": raw(4)})]}
+    out["raw/the DAT a GLSL TOP links, and the text for it"] = {"operators": [
+        _glsl("g1", parameters={"pixeldat": raw("my_px")})]}
+    out["raw/a GLSL TOP with uniforms and an empty link"] = {"operators": [
+        op("g1", "glsl", "TOP", uniforms={"uA": 1}, parameters={"computedat": raw("")})]}
+    out["raw/a DAT's file"] = {"operators": [
+        op("d1", "text", "DAT", parameters={"file": raw("a.txt"), "syncfile": raw(1)})]}
+    out["raw/nine and more places"] = {"operators": [
+        op(f"n{i}", "noise", "TOP", parameters={"period": raw(i)}) for i in range(1, 12)]}
+    for label, value in (("a truth value", raw(True)), ("a list", raw([1, 2])),
+                         ("beside another key", {"raw": 1, "value": 2})):
+        out[f"raw/refused: {label}"] = {"operators": [
+            op("n1", "noise", "TOP", parameters={"period": value})]}
     return out
 
 

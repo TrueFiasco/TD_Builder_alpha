@@ -56,6 +56,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import design as _design
 from . import node_layout as _layout
 from . import op_types as _op_types
+from . import param_values as _values
 
 # The seven families in the order the sentences name them.
 FAMILY_ORDER = ("CHOP", "TOP", "SOP", "MAT", "DAT", "COMP", "POP")
@@ -420,10 +421,25 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         parts.problems.extend(_form_problems(tree))
         parts.problems.extend(_same_name_problems(tree))
         parts.problems.extend(_unread_problems(tree))
+        parts.problems.extend(_raw_problems(tree))
         _settle_texts(parts, _layout.load_docked_specs() if specs is None else specs)
     except Exception:  # noqa: BLE001 -- a design no reader can walk; the build names it
         pass
     return parts
+
+
+def _raw_problems(tree) -> List[str]:
+    """One sentence for each value that uses ``raw`` in another way than ``{"raw": X}``
+    with one text or one number (core/param_values.py, ticket 105), also as a component of
+    a list. Said here, so that the build refuses it before it writes anything."""
+    said = []
+    for node in tree.walk():
+        for pname, value in (node.params_or_none() or {}).items():
+            for one in value if isinstance(value, (list, tuple)) else [value]:
+                problem = _values.raw_problem(node.name, pname, one)
+                if problem:
+                    said.append(problem)
+    return said
 
 
 def _settle_texts(parts: Parts, specs: dict) -> None:
@@ -468,10 +484,11 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                     f"\"{field}\" as a list: no build writes it. Give it as one string.")
                 continue
             link_par = spec.get("host_param")
-            link = params.get(link_par) if link_par else None
+            given = params.get(link_par) if link_par else None
+            link = _values.plain(given)
             what = (f"'{node.name}' carries the text of its {role or 'helper'} DAT in "
                     f"\"{field}\"")
-            if link and not plain_name(link):
+            if (link or _values.is_raw(given)) and not plain_name(link):
                 shown = f"'{link}'" if isinstance(link, str) else "an expression"
                 parts.problems.append(
                     f"{what} and sets \"{link_par}\" to {shown}, which is not the name "
@@ -709,9 +726,10 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
                 gives: a conversion operator's source, taken from its first wire.
     ``linked``  the link parameters the build pointed at a helper DAT. Left out, they are
                 worked out as the build does it: each link parameter of the operator's
-                helpers that the design leaves empty, unless a node of the design that is
-                written before the operator already has the helper's name (the build
-                docks no helper over it and leaves the link as the design gave it).
+                helpers that the design leaves empty, also when the design's own DAT has
+                the helper's name, wherever it stands (ticket 160). Not when an operator
+                that is no DAT has the name and is written first: the build docks no
+                helper over it and leaves the link as the design gave it.
 
     Quiet: this refuses nothing and warns of nothing. Where the build stops on a step (a
     custom value it refuses, a list field given twice) the parameters come back as that
@@ -768,7 +786,8 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
                 docked = dict(_layout.docked_children(raw, name, token, specs, node.listed,
                                                       parts.beside(raw)))
                 level = parts.design.scopes().get(node.scope) or []
-                before = {n.name for n in level[:level.index(node)]} if node in level else set()
+                before = {n.name for n in (level[:level.index(node)] if node in level else ())
+                          if not written_token(n).startswith("DAT:")}
                 linked = [spec["host_param"] for slot, spec in enumerate(specs.get(token) or [])
                           if spec.get("host_param") and not given.get(spec["host_param"])
                           and docked.get(slot) not in before]

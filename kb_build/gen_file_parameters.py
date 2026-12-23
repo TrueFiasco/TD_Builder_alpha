@@ -16,8 +16,9 @@ It is a data file of the engine, because the builder at run time does not read
 
 Per build token (the token the builder writes, ``TOP:moviefilein``), each parameter
 code with its style. Nothing else: no value, no default, no menu entry, no label.
-TouchDesigner gives four writers the style File (``file`` of MIDI Out CHOP, glTF Out
-COMP, File Out POP and Alembic Out POP); they are in the list as measured.
+The style is the measured one but for WRITES below: four operators write the file their
+``file`` names although TouchDesigner gives it the style File, and the list says FileSave
+(ticket 180). A new measurement one of them does not fit any more is refused, by name.
 
 The source is the measurement scripts/measure_td_parameters.py made on TouchDesigner
 2025.33550 (18 December 2026): the parameters of the operators the KB knows (a file that
@@ -48,6 +49,15 @@ import gen_corrections
 OUT = corrections.FILE_PARAMETERS
 STYLES = corrections.FILE_STYLES
 FAMILIES = ("CHOP", "TOP", "SOP", "DAT", "COMP", "MAT", "POP")
+# Measured as File, and FileSave in the list: {(token, code): what TouchDesigner's own help
+# says the parameter names}. Found by reading the help of every parameter of the style File
+# (2025.33550); the Out operators that have the style FileSave are not here.
+WRITES = {
+    ("CHOP:midiout", "file"): "the MIDI file it puts out",
+    ("COMP:gltfout", "file"): "the glTF file it exports",
+    ("POP:alembicout", "file"): "the file it saves",
+    ("POP:fileout", "file"): "the file it saves",
+}
 ABOUT = {
     "what": "The parameters TouchDesigner gives the style File, Folder or FileSave: a "
             "parameter that names a file or a folder on disk. Per build token, each code "
@@ -56,6 +66,8 @@ ABOUT = {
             "files a built file names (ticket 128), the KB build to say which parameters "
             "take one (ticket 139).",
     "FileSave": "a file the operator writes: the builder passes it over",
+    "not as measured": "FileSave here and File in TouchDesigner, because the operator "
+                       "writes the file: " + ", ".join(f"{t} {c}" for t, c in WRITES),
 }
 TOKEN = re.compile(r"^(CHOP|TOP|SOP|DAT|COMP|MAT|POP):[a-z0-9]+$")
 CODE = re.compile(r"^[a-z][a-z0-9]*$")
@@ -95,7 +107,8 @@ def _codes(pars: dict) -> dict:
 
 def generate(measured: dict, measured_new: dict, tokens_new: dict, kb: dict) -> dict:
     """The tracked file. Raises ValueError for an operator with such a parameter whose
-    token cannot be found, or two operators on one token."""
+    token cannot be found, for two operators on one token, and for an exception (WRITES)
+    the measurement does not bear out any more."""
     tokens = kb_tokens(kb)
     out, missing = {}, []
 
@@ -123,6 +136,13 @@ def generate(measured: dict, measured_new: dict, tokens_new: dict, kb: dict) -> 
                 missing.append(optype)
     if missing:
         raise ValueError(f"no build token for {', '.join(missing)}")
+    for token, code in WRITES:
+        style = out.get(token, {}).get(code)
+        if style != "File":
+            raise ValueError(f"{token} {code}: " + (
+                f"TouchDesigner gives it the style {style} now" if style else
+                "the measurement does not list it") + "; look at it again in WRITES")
+        out[token][code] = "FileSave"
     return {"_about": ABOUT, "td_build": measured["td_build"],
             "operators": dict(sorted(out.items()))}
 

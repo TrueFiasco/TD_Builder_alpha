@@ -1965,6 +1965,18 @@
   Still open: a `.toe` build does not read `"parent"` (it writes the operator at the top
   level and says nothing), and an expression listed at design level that sets a docked
   DAT's parameter is not yet seen by the planner; both belong to ticket 59.
+- **`td_validate`'s answer for a design that cannot be read stops at the answer budget and
+  says so** (ticket 169; finding 60 of the review of pull requests 210 and 213). That
+  answer had a stop of its own: 50 sentences, whatever their size, and no word about the
+  rest. 80 wrong wires into a component with 24 In ops answered with 32,415 bytes, where a
+  session reads 24,576 whole, and left 30 of the 80 out unsaid. It now goes through the
+  stop every other answer has: the sentences that fit, and `not_listed` for the rest. An
+  answer that fits lists every sentence, also past 50.
+  A sentence about a component's connectors names the first eight In or Out ops and says
+  how many more there are, in `td_validate` and in the build (`MCP/engine/core/wires.py`).
+  No component of the shipped palette has more than six. The design above now answers with
+  24,384 bytes, 62 sentences and "18 more". The 1,850 answers of ticket 150's 925 designs
+  (130 of them for a design that cannot be read) are byte for byte the same.
 - **`td_build_project` judges an operator type as `td_validate` does** (ticket 84).
   The build tool had a type check of its own in front of the builder. It walked a design
   by its own rule, so the two tools gave two answers for one design, in both directions:

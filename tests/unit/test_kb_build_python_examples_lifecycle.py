@@ -180,7 +180,9 @@ def _haiku(tmp_path, monkeypatch, patterns=None):
     (h / "python_patterns_semantics.yaml").write_text(
         patterns or 'store_fetch:\n  description: "Store values."\n  code: "me.store(1, 2)"\n',
         encoding="utf-8")
-    (h / "python_callbacks_semantics.yaml").write_text("{}\n", encoding="utf-8")
+    # The build stops if a callback it corrects is not in the corpus.
+    (h / "python_callbacks_semantics.yaml").write_text(
+        "".join(f"{nm}: {{description: Fires.}}\n" for nm in ingest_python.CALLBACK_FIXES), encoding="utf-8")
     monkeypatch.setattr(C, "HAIKU", h)
 
 

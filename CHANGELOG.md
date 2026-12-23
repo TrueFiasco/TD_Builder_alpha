@@ -497,6 +497,25 @@
   no KB, but ran only in the nightly KB job, so a pull request that removed a
   trial-isolation guard passed CI. The hermetic lane now runs `eval/agent_eval/tests`
   with a pass floor.
+- **Ticket 67's review follow-ups** (code review 2026-12-23, range 2):
+  - A scenario recorded below 5/5 that is not a gate scenario no longer counts as
+    compared: a FAIL there cannot turn the run red. Before, five such scenarios all
+    failing exited 0 with "compared 5". A gate scenario still counts at any pass rate,
+    and its FAIL is now red in the compare as well as in the sweep. Tonight's five
+    are at 5/5 and are gates, so the nightly's number stays five. If ticket 32's
+    re-capture records s18 at 4/5, it stays out.
+  - New hard identity field `setting_sources`. A model-lane compare against the
+    committed baseline, captured with the maintainer's user settings loaded, is now
+    refused instead of passing unremarked. No baseline was re-stamped.
+  - The pull-request step's floor is read from pytest's summary line, not from the
+    first "N passed" in the log. It is now `EVAL_TESTS_FLOOR`, 245, and
+    `tests/unit/test_ci_eval_steps.py` fails unless it equals the harness tests
+    collected without the new `requires_toecollapse` marker. That file runs in the
+    plain hermetic step, so removing the eval step no longer passes its own pull
+    request. It also runs both agent-eval steps' shell text with each outcome.
+  - `docs/CI.md` and `docs/WHAT_IS_TESTED.md` name the step and its floor, and the
+    Lane R exit list names 4. The floors table's last row, cut off by a blank line,
+    is back in the table.
 - **The skill installer stays inside the skill folders it manages** (ticket 69,
   `scripts/install_skills.py`). A damaged manifest could steer a delete out of them:
   a file entry `"../x"` deleted a file beside the skill folder, and an absolute entry

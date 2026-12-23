@@ -8,8 +8,9 @@ The artifacts these tests score are built with the real ToxBuilder; it needs
 no fetched KB for them (checked 2026-12-23: the whole folder passes with no
 KB/operators.json), so they run on CI's hermetic (KB-free) lane on every pull
 request, and again in the nightly kb-full lane (ticket 67). The
-artifact-collapse tests (guarded by _require_toecollapse) need TD's
-toecollapse binary and self-skip on TD-free machines like hosted runners.
+artifact-collapse tests need TD's
+toecollapse binary: they carry the requires_toecollapse marker and skip on
+TD-free machines like hosted runners (conftest.py).
 """
 
 from __future__ import annotations
@@ -76,25 +77,11 @@ def _run(lines):
 # ---------------------------------------------------------------------------
 # A minimal real build, so artifact assertions have something on disk
 # ---------------------------------------------------------------------------
-def _require_toecollapse():
-    """Skip-guard for the tests whose assertions need the COLLAPSED artifact.
-
-    The builders' collapse step shells out to TD's toecollapse
-    (paths.resolve_td_tool); on a TD-free machine (hosted CI) build_tox logs
-    the miss and returns None — the expanded .dir lands, the .tox/.toe never
-    does. Same self-skip idiom as tests/retrieval_user/
-    test_register_component_server.py (and the TD-free branch of acceptance
-    test_p13_build_offline). Callers of _build_lfo_chain that assert
-    collapse-independent failure classes (writes_confined, validate.PASS,
-    kb_lookup_any) stay unguarded on purpose.
-    """
-    root = str(AGENT_EVAL_DIR.parents[1])
-    if root not in sys.path:
-        sys.path.insert(0, root)
-    from paths import resolve_td_tool
-    if resolve_td_tool("toecollapse") is None:
-        pytest.skip("toecollapse not installed — TD-free environment; "
-                    "artifact-collapse self-tests need a real TD")
+# The tests whose assertions need the COLLAPSED artifact carry
+# @pytest.mark.requires_toecollapse (conftest.py skips them without TD's
+# toecollapse). Callers of _build_lfo_chain that assert collapse-independent
+# failure classes (writes_confined, validate.PASS, kb_lookup_any) stay
+# unmarked on purpose.
 
 
 def _build_lfo_chain(work: Path):
@@ -167,8 +154,8 @@ def test_r3_init_event_is_positive_evidence(tmp_path):
     assert res.error is None
 
 
+@pytest.mark.requires_toecollapse   # asserts PASS -> needs the collapsed .tox on disk
 def test_r3_successful_tool_result_is_evidence(tmp_path):
-    _require_toecollapse()   # asserts PASS -> needs the collapsed .tox on disk
     work = tmp_path / "work"
     work.mkdir()
     design = _build_lfo_chain(work)
@@ -495,10 +482,10 @@ def test_bug6_absent_ignores_staged_fixture_in_assets(tmp_path):
     assert res.verdict == "PASS", res.to_json()  # fixture under assets/ doesn't count
 
 
+@pytest.mark.requires_toecollapse   # renames the collapsed .tox -> needs it to exist
 def test_bug3_tox_wearing_toe_name_fails_the_toe_assertion(tmp_path):
     # s12's regression target: a component NAMED *.toe (the "mode dropped ->
     # silent .tox" defect) must FAIL, not pass on extension trust.
-    _require_toecollapse()   # renames the collapsed .tox -> needs it to exist
     import shutil
     work = tmp_path / "work"
     work.mkdir()
@@ -522,8 +509,8 @@ def test_bug3_tox_wearing_toe_name_fails_the_toe_assertion(tmp_path):
     assert any("in disguise" in f["detail"] for f in res.failures), res.failures
 
 
+@pytest.mark.requires_toecollapse   # is_project() inspects the collapsed .toe
 def test_bug3_real_toe_is_recognized_as_project(tmp_path):
-    _require_toecollapse()   # is_project() inspects the collapsed .toe
     work = tmp_path / "work"
     work.mkdir()
     _build_noise_null(work, "tile_mini", mode="toe")
@@ -1040,8 +1027,8 @@ def test_work_file_re_neither_place_fails_naming_both(tmp_path):
     assert "*_pixel.text" in fails[0]["detail"], fails
 
 
+@pytest.mark.requires_toecollapse
 def test_work_file_re_real_standalone_build(tmp_path):
-    _require_toecollapse()
     for p in (str(AGENT_EVAL_DIR.parents[1]),
               str(AGENT_EVAL_DIR.parents[1] / "MCP" / "server_core"),
               str(AGENT_EVAL_DIR.parents[1] / "MCP" / "engine")):
@@ -1055,10 +1042,10 @@ def test_work_file_re_real_standalone_build(tmp_path):
     assert _wf_score(tmp_path) == []
 
 
+@pytest.mark.requires_toecollapse
 def test_work_file_re_real_default_toe_build(tmp_path):
     # Ticket 72: a .toe embeds its shaders by default, so a scenario globbing
     # **/shaders/*_pixel.glsl must find the text inside the expanded .toe.dir.
-    _require_toecollapse()
     for p in (str(AGENT_EVAL_DIR.parents[1]),
               str(AGENT_EVAL_DIR.parents[1] / "MCP" / "server_core"),
               str(AGENT_EVAL_DIR.parents[1] / "MCP" / "engine")):

@@ -15,6 +15,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 AGENT_EVAL_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(AGENT_EVAL_DIR))
@@ -244,3 +245,93 @@ def test_compare_model_lane_guidance_hash_still_refuses(tmp_path):
     rc = R.compare_against(args, sweep)
     assert rc == 3, \
         "guidance_hash is a model-lane fact and must still refuse there"
+
+
+# ---------------------------------------------------------------------------
+# setting_sources (code review 2026-12-23, range 2): from pull request 139 no
+# arm loads the maintainer's user settings (`--setting-sources project`). The
+# committed baseline and A/B round 1 ran the guided arm without the flag, so
+# with the user's hooks and plugins. A model-lane compare across that change
+# is refused, like any other drift in what produced the numbers.
+# ---------------------------------------------------------------------------
+def _model_ident(**fields):
+    ident = {f: "v" for f in identity.AGENT_IDENTITY_FIELDS}
+    ident.update(fields)
+    return {k: v for k, v in ident.items() if v is not None}
+
+
+def _model_compare(tmp_path, prior_ident, cur_ident, *, allow=False):
+    path = tmp_path / "baseline.json"
+    path.write_text(json.dumps({"identity": prior_ident,
+                                "scenarios": {"s09": {"pass_rate": 1.0}}}),
+                    encoding="utf-8")
+    args = argparse.Namespace(compare=str(path), allow_identity_drift=allow)
+    sweep = {"lane": "model", "identity": cur_ident, "results": {
+        "s09": [S.ScoreResult(scenario_id="s09", lane="model", verdict="PASS")]}}
+    return R.compare_against(args, sweep)
+
+
+def test_setting_sources_is_a_hard_identity_field():
+    assert "setting_sources" in identity.AGENT_IDENTITY_FIELDS
+
+
+def test_build_identity_stamps_the_trial_setting_sources_on_the_model_lane(monkeypatch):
+    fake = SimpleNamespace(server_version=lambda: "0", tool_names=lambda: ["a"],
+                           live_tool_names=lambda: ["b"])
+    monkeypatch.setitem(sys.modules, "inproc", fake)
+    monkeypatch.setattr(identity, "cli_version", lambda cli="claude": "2.1.354")
+    cfg = {"scenario_set_version": "v", "cli": "claude"}
+    model = R.build_identity(cfg, "model", "claude-x")
+    cmd = R.model_cli_command("claude", "claude-x", Path("C:/t/mcp.eval.json"),
+                              {"id": "sx"}, live=False, guided=True)
+    assert model["setting_sources"] == cmd[cmd.index("--setting-sources") + 1] == "project"
+    assert R.build_identity(cfg, "replay", None)["setting_sources"] is None
+
+
+def test_a_model_baseline_from_before_the_change_is_refused(tmp_path, capsys):
+    """A model-lane identity without the field predates it: its guided and
+    bare trials loaded the CLI's default sources, the user's among them."""
+    prior = _model_ident(setting_sources=None)
+    rc = _model_compare(tmp_path, prior, _model_ident(setting_sources="project"))
+    err = capsys.readouterr().err
+    assert rc == 3, err
+    assert "setting_sources: prior='user,project,local' current='project'" in err, err
+    assert _model_compare(tmp_path, prior, _model_ident(setting_sources="project"),
+                          allow=True) == 0
+    assert "NON-COMPARABLE" in capsys.readouterr().err
+
+
+def test_a_skill_arm_baseline_from_before_the_change_loaded_project_settings_only(
+        tmp_path):
+    """The skill arm passed --setting-sources project from its first day."""
+    prior = _model_ident(setting_sources=None, skills_hash="h")
+    cur = _model_ident(setting_sources="project", skills_hash="h")
+    assert _model_compare(tmp_path, prior, cur) == 0
+
+
+def test_two_model_runs_after_the_change_compare(tmp_path):
+    same = _model_ident(setting_sources="project")
+    assert _model_compare(tmp_path, same, dict(same)) == 0
+
+
+def test_the_replay_compare_is_not_refused_on_setting_sources(tmp_path, capsys):
+    """Replay starts no CLI, so the field is None there: the nightly compares
+    against the committed (pre-change, model-lane) baseline as before."""
+    prior = _model_ident(setting_sources=None)
+    sweep_ident = dict(prior, model_id=None, cli_version=None, setting_sources=None)
+    path = tmp_path / "baseline.json"
+    path.write_text(json.dumps({"identity": prior,
+                                "scenarios": {"s09": {"pass_rate": 1.0}}}),
+                    encoding="utf-8")
+    args = argparse.Namespace(compare=str(path), allow_identity_drift=False)
+    sweep = {"lane": "replay", "identity": sweep_ident, "results": {
+        "s09": [S.ScoreResult(scenario_id="s09", lane="replay", verdict="PASS")]}}
+    assert R.compare_against(args, sweep) == 0, capsys.readouterr().err
+
+
+def test_the_committed_baseline_reads_as_loaded_with_user_settings():
+    """The committed baseline is a model-lane capture from before the field."""
+    prior = json.loads(R.BASELINE_PATH.read_text(encoding="utf-8"))["identity"]
+    assert prior.get("model_id") and "setting_sources" not in prior
+    assert identity.with_known_setting_sources(prior)["setting_sources"] == \
+        identity.CLI_DEFAULT_SETTING_SOURCES == "user,project,local"

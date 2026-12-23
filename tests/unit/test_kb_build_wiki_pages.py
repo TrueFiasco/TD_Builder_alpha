@@ -213,8 +213,7 @@ def test_every_page_with_text_and_no_stub_gets_an_entry(wiki, concepts):
     # a page shorter than the lead is in the entry whole, list items and all
     assert row["text"] == ("CONCEPT: Palette:bitwigNote — The bitwigNote COMP reads notes. "
                            "- Channel sets the channel. - Note sets the note. "
-                           "op('bitwigNote1').par.Channel = 2 # indented Par | Meaning Note | pitch "
-                           "[hydrate: operators.json#concepts]")
+                           "op('bitwigNote1').par.Channel = 2 # indented Par | Meaning Note | pitch")
     assert row["meta"]["term"] == "Palette:bitwigNote"
     assert row["meta"]["type"] == "concept" and row["meta"]["__source_store"] == C.STORE_CONCEPT
     assert row["meta"]["entry_source"] == "wiki_page"
@@ -247,7 +246,7 @@ def test_a_redirect_written_as_wiki_text_is_a_redirect_too():
 def test_an_entry_is_a_short_lead_cut_at_a_sentence(concepts):
     long = ("First sentence of the page. " + "Second sentence is here. " * 20).strip()
     rows, _ = ingest_concepts.page_rows([_rec("Long Page", "Long_Page.htm", long)], {}, {}, words)
-    lead = rows[0]["text"][len("CONCEPT: Long Page — "):-len(" [hydrate: operators.json#concepts]")]
+    lead = rows[0]["text"][len("CONCEPT: Long Page — "):]           # no stub file: no pointer
     assert lead.startswith("First sentence of the page. Second sentence is here.")
     assert lead.endswith("here.") and len(lead) <= ingest_concepts.LEAD_CHARS
 
@@ -255,7 +254,7 @@ def test_an_entry_is_a_short_lead_cut_at_a_sentence(concepts):
 def test_a_lead_with_no_sentence_end_is_cut_at_a_word(concepts):
     rows, _ = ingest_concepts.page_rows(
         [_rec("Wordy", "Wordy.htm", " ".join(["word"] * 200))], {}, {}, words)
-    lead = rows[0]["text"][len("CONCEPT: Wordy — "):-len(" [hydrate: operators.json#concepts]")]
+    lead = rows[0]["text"][len("CONCEPT: Wordy — "):]
     assert lead.endswith("word…") and len(lead) <= ingest_concepts.LEAD_CHARS + 1
 
 
@@ -272,7 +271,7 @@ def test_related_operators_are_named_like_on_a_stub_entry():
         [_rec("Instancing", "Instancing.htm", "Drawing many copies.")], {},
         {C._norm("Instancing"): ["Geometry COMP", "Copy SOP"]}, words)
     assert rows[0]["text"] == ("CONCEPT: Instancing — Drawing many copies. Related operators: "
-                               "Geometry COMP, Copy SOP. [hydrate: operators.json#concepts]")
+                               "Geometry COMP, Copy SOP.")
 
 
 def test_build_adds_page_entries_after_the_stub_entries(tmp_path, monkeypatch, wiki, concepts):
@@ -282,6 +281,7 @@ def test_build_adds_page_entries_after_the_stub_entries(tmp_path, monkeypatch, w
         "Instance: A copy of geometry drawn many times.\n"
         "camSchnappr COMP: Projector calibration tool.\n", encoding="utf-8")
     monkeypatch.setattr(C, "HAIKU", haiku)
+    _no_written_stubs(tmp_path, monkeypatch)
     # the checked notes of ticket 05 need their terms in the stub file: not this test's subject
     monkeypatch.setattr(ingest_concepts, "CONCEPT_NOTES", {}, raising=False)
     wiki_pages.refresh(concepts, wiki)
@@ -289,8 +289,8 @@ def test_build_adds_page_entries_after_the_stub_entries(tmp_path, monkeypatch, w
     rows = ingest_concepts.build(idn, count=words)
     ids = [r["id"] for r in rows]
     assert ids[:2] == ["concept:instance", "concept:camschnappr_comp"]
-    assert rows[0]["text"] == ("CONCEPT: Instance — A copy of geometry drawn many times. "
-                               "[hydrate: operators.json#concepts]")
+    assert rows[0]["text"] == ("CONCEPT: Instance — A copy of geometry drawn many times."
+                               + _read("Instance"))
     assert "entry_source" not in rows[0]["meta"]              # stub entries are unchanged
     assert set(ids[2:]) == {"concept:chop", "concept:keyboard_ui", "concept:palette_bitwignote",
                             "concept:palette_movieplayer", "concept:top"}
@@ -300,7 +300,18 @@ def test_build_adds_page_entries_after_the_stub_entries(tmp_path, monkeypatch, w
 # ---------------------------------------------------------------------------
 # the ONE function a page's stub text comes from (page in, stub out)
 # ---------------------------------------------------------------------------
-HYDRATE = " [hydrate: operators.json#concepts]"
+def _read(page: str) -> str:
+    """The end of the entry of a page: the call that reads it (ticket 56)."""
+    return f" [read: get_operator_info(operator_name='guide:{page}')]"
+
+
+def _no_written_stubs(tmp_path, monkeypatch):
+    """An empty KB/guide_stubs.json: the written stubs are tests/unit/test_kb_build_guide_stubs.py's."""
+    stubs = tmp_path / "guide_stubs.json"
+    stubs.write_text('{"pages": {}}', encoding="utf-8")
+    monkeypatch.setattr(ingest_concepts, "GUIDE_STUBS", stubs)
+
+
 STUBS_YAML = ("Instance: A copy of geometry drawn many times.\n"
               "camSchnappr COMP: Projector calibration tool.\n"
               ".tog: A geometry file.\n")
@@ -311,6 +322,7 @@ def _built(tmp_path, monkeypatch, concepts, stubs_yaml=STUBS_YAML):
     haiku.mkdir()
     (haiku / "concept_semantic_descriptions.yaml").write_text(stubs_yaml, encoding="utf-8")
     monkeypatch.setattr(C, "HAIKU", haiku)
+    _no_written_stubs(tmp_path, monkeypatch)
     monkeypatch.setattr(ingest_concepts, "CONCEPT_NOTES", {}, raising=False)
     idn = types.SimpleNamespace(operators=[], concepts=concepts)
     return {r["id"]: r for r in ingest_concepts.build(idn, count=words)}
@@ -333,7 +345,7 @@ def test_every_page_entry_takes_its_stub_from_that_one_function(tmp_path, monkey
     keeps its own text."""
     asked = []
 
-    def plugged(rec, existing=None):
+    def plugged(rec, existing=None, guide=None):
         asked.append((rec["file"], existing))
         return f"Stub for {rec['file']}.", "plugged"
 
@@ -342,14 +354,15 @@ def test_every_page_entry_takes_its_stub_from_that_one_function(tmp_path, monkey
     by_id = _built(tmp_path, monkeypatch, concepts)
 
     # a page with a stub: same id, same spelling of its name, the text from the one function
-    assert by_id["concept:instance"]["text"] == f"CONCEPT: Instance — Stub for Instance.htm.{HYDRATE}"
+    assert by_id["concept:instance"]["text"] == (
+        f"CONCEPT: Instance — Stub for Instance.htm.{_read('Instance')}")
     assert by_id["concept:camschnappr_comp"]["text"] == (
-        f"CONCEPT: camSchnappr COMP — Stub for Palette-camSchnappr.htm.{HYDRATE}")
+        f"CONCEPT: camSchnappr COMP — Stub for Palette-camSchnappr.htm.{_read('camSchnappr COMP')}")
     # a page with none
-    assert by_id["concept:chop"]["text"] == f"CONCEPT: CHOP — Stub for CHOP.htm.{HYDRATE}"
+    assert by_id["concept:chop"]["text"] == f"CONCEPT: CHOP — Stub for CHOP.htm.{_read('CHOP')}"
     assert by_id["concept:chop"]["meta"]["entry_source"] == "plugged"
     # a term that is no page is not a page's stub
-    assert by_id["concept:tog"]["text"] == f"CONCEPT: .tog — A geometry file.{HYDRATE}"
+    assert by_id["concept:tog"]["text"] == "CONCEPT: .tog — A geometry file."    # and no pointer
 
     assert ("Instance.htm", "A copy of geometry drawn many times.") in asked
     assert ("CHOP.htm", None) in asked
@@ -361,7 +374,7 @@ def test_every_page_entry_takes_its_stub_from_that_one_function(tmp_path, monkey
 def test_a_stub_two_records_share_goes_to_the_one_with_text(tmp_path, monkeypatch):
     asked = []
 
-    def plugged(rec, existing=None):
+    def plugged(rec, existing=None, guide=None):
         asked.append((rec["file"], existing))
         return existing or "none", "plugged"
 
@@ -377,7 +390,7 @@ def test_only_the_lead_made_from_the_page_is_shortened_to_fit(monkeypatch):
     may be shortened. A stub from anywhere else is a written text: never cut here."""
     monkeypatch.setattr(chunking, "EMBED_TEXT_TOKENS", 12)
     written = "one two three four five six seven eight nine ten eleven twelve."
-    monkeypatch.setattr(ingest_concepts, "page_stub", lambda rec, existing=None: (written, "plugged"))
+    monkeypatch.setattr(ingest_concepts, "page_stub", lambda rec, existing=None, guide=None: (written, "plugged"))
     rows, _ = ingest_concepts.page_rows([_rec("Page", "Page.htm", "Some text of the page.")],
                                         {}, {}, words)
     assert written in rows[0]["text"]

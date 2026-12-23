@@ -60,8 +60,8 @@ before either writes anything.
 
 **What a publish must keep:** `operators.base.json.xz` goes into the release zip and into
 `contents` of `scripts/vector_db_release.json`; `fetch_vector_db.py` then refuses a zip without
-it. A KB built before ticket 77 has none: 0.2.2, and the builds for 2025.33550 of 23 December
-2026. While the registry it was built from still exists, add it, before zipping, with
+it. A KB built before ticket 77 has none: 0.2.2, and the first two builds for 2025.33550 (23
+December 2026). While the registry it was built from still exists, add it, before zipping, with
 `py -3.11 kb_build/base_registry.py <KB folder>`; the command checks it against the KB's
 `sources.lock.json`.
 
@@ -86,6 +86,11 @@ TouchDesigner and never go into the tracked file.
 how operators fit together goes in `ingest_recipes.RECIPES`; a note on a concept goes in
 `ingest_concepts.CONCEPT_NOTES`. Names must match the KB's exactly: an unknown operator or
 parameter is dropped without a word, and `tests/unit/test_kb_checked_facts.py` fails on one.
+The same test checks the parameters and menu words inside the texts against the census
+build's: `name='word'`, a quoted word, and a bare word that has a digit or an underscore or is
+one letter from a parameter. A word that only looks like a name goes in its `NOT_NAMES` list.
+The build adds notes and never removes one, so it refuses to start from a registry that
+already holds some (a published `KB/operators.json`): a removed note would stay in it.
 
 **Expertise text comes from the tracked files.** The two expertise files the build
 reads, `td_network_patterns.yaml` (`ingest_recipes`: the `pattern` rows) and
@@ -120,6 +125,10 @@ sentences; the build prints how many pages it gave none (redirects, empty pages,
 category listings, wiki talk and system pages, second copies). The stub text of every
 page's entry, written or made from the page, comes out of one function,
 `ingest_concepts.page_stub` (page record in, stub out): a new source of stubs goes there.
+Its first source is the stub ticket 56 wrote for the page (the tracked `KB/guide_stubs.json`,
+in the lock), used only for the page whose title it names (the server's rule,
+`MCP/server_core/guide_pages.py`); a written stub is never shortened. A page's entry ends in
+the call that reads it, `[read: get_operator_info(operator_name='guide:<page>')]`.
 The record's `file` is the key to file such data under: every record has one, no two share
 one, and no rename touches it. Each section's `INPUTS` lists only the files that section
 opens itself: what the Identity read is pinned by `build_kb`.

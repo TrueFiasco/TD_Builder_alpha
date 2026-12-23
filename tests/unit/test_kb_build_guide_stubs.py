@@ -1,0 +1,236 @@
+"""The KB build writes ticket 56's page stubs into the concept entries (ticket 56, hook).
+
+HERMETIC: made-up page records, a made-up stub file in a temporary folder and a
+made-up token count. No KB, no corpus, no ML deps, no model. One check at the
+end reads the real KB and the build's help copy when they are on this machine.
+
+WHY.
+  * The search entry of a page held a one-line definition a model wrote once,
+    or the first sentences of the page, while the tracked KB/guide_stubs.json
+    holds a stub in own words for 714 pages. The build now takes that stub first.
+  * The entry ended in `[hydrate: operators.json#concepts]`, a pointer no tool
+    followed. It now ends in the call that reads the page.
+  * A help copy numbers its `index_NN.htm` files afresh and a file can come to
+    hold another page (`Palette-webSvg.htm` holds the Palette:SVG page in the
+    build's copy). A stub is only ever written into the entry of the page whose
+    title it names: the build and the server share one rule for that.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+for p in (str(REPO), str(REPO / "kb_build")):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import build_kb  # noqa: E402
+import chunking  # noqa: E402
+import common as C  # noqa: E402
+import ingest_concepts as IC  # noqa: E402
+
+G = IC._guide_pages()
+
+
+def words(text: str) -> int:
+    return len(text.split())
+
+
+def _rec(name, file, text="Some text of the page."):
+    return {"name": name, "type": "concept", "file": file,
+            "sections": [{"title": "Main Content", "content": text}],
+            "full_content": text, "related_operators": [], "related_concepts": []}
+
+
+def _entry(page, stub, source=None):
+    e = {"page": page, "use": "useful", "when": "w", "stub": stub}
+    if source:
+        e["source"] = source
+    return e
+
+
+def _read(page):
+    return f" [read: get_operator_info(operator_name='guide:{page}')]"
+
+
+def _index(concepts, pages):
+    return IC.GuideIndex(concepts, {"pages": pages})
+
+
+def _built(tmp_path, monkeypatch, concepts, pages, yaml_text=""):
+    haiku = tmp_path / "haiku_output"
+    haiku.mkdir()
+    (haiku / "concept_semantic_descriptions.yaml").write_text(yaml_text, encoding="utf-8")
+    stubs = tmp_path / "guide_stubs.json"
+    stubs.write_text(json.dumps({"pages": pages}), encoding="utf-8")
+    monkeypatch.setattr(C, "HAIKU", haiku)
+    monkeypatch.setattr(IC, "GUIDE_STUBS", stubs)
+    monkeypatch.setattr(IC, "CONCEPT_NOTES", {}, raising=False)
+    idn = types.SimpleNamespace(operators=[], concepts=concepts)
+    return {r["id"]: r for r in IC.build(idn, count=words)}
+
+
+# --- the source: the written stub first ------------------------------------------
+def test_a_page_with_a_written_stub_takes_it_before_any_other_source():
+    rec = _rec("Extensions", "Extensions.htm", "Extensions are Python classes. More text.")
+    guide = _index([rec], {"Extensions.htm": _entry("Extensions", "Python classes on a COMP.")})
+    assert IC.page_stub(rec, "A model's line.", guide) == ("Python classes on a COMP.", IC.STUB_GUIDE)
+    assert IC.STUB_GUIDE not in (IC.STUB_WRITTEN, IC.STUB_FROM_PAGE)
+    # no stub for the page: the two sources it had
+    other = _index([rec], {})
+    assert IC.page_stub(rec, "A model's line.", other) == ("A model's line.", IC.STUB_WRITTEN)
+    assert IC.page_stub(rec, None, other)[1] == IC.STUB_FROM_PAGE
+
+
+def test_a_written_stub_is_never_shortened_to_fit(monkeypatch):
+    monkeypatch.setattr(chunking, "EMBED_TEXT_TOKENS", 12)
+    stub = "one two three four five six seven eight nine ten eleven twelve."
+    rec = _rec("Page", "Page.htm")
+    rows, _ = IC.page_rows([rec], {}, {}, words, _index([rec], {"Page.htm": _entry("Page", stub)}))
+    assert rows[0]["text"] == f"CONCEPT: Page — {stub}{_read('Page')}"
+    assert rows[0]["meta"]["entry_source"] == IC.STUB_GUIDE
+
+
+def test_a_stub_term_that_is_a_page_takes_the_written_stub(tmp_path, monkeypatch):
+    recs = [_rec("Instance", "Instance.htm", "An instance is a copy.")]
+    by_id = _built(tmp_path, monkeypatch, recs,
+                   {"Instance.htm": _entry("Instance", "Instancing: one geometry drawn many times.")},
+                   "Instance: A model's line.\n.tog: A geometry file.\n")
+    assert by_id["concept:instance"]["text"] == (
+        f"CONCEPT: Instance — Instancing: one geometry drawn many times.{_read('Instance')}")
+    # a term that is no page keeps its own text and points nowhere
+    assert by_id["concept:tog"]["text"] == "CONCEPT: .tog — A geometry file."
+
+
+# --- never the stub of another page -----------------------------------------------
+def test_a_numbered_file_holding_another_page_gets_only_the_stub_that_names_it():
+    # the stub file knows index_27 as alpha; this help copy's index_27 holds beta
+    rec = _rec("COMP", "index_27.htm", "The beta COMP does beta things.")
+    pages = {"index_27.htm": _entry("Palette:alpha", "alpha stub."),
+             "index_26.htm": _entry("Palette:beta", "beta stub.", source="index_31.htm")}
+    assert IC.page_stub(rec, None, _index([rec], pages)) == ("beta stub.", IC.STUB_GUIDE)
+    alone = {"index_27.htm": pages["index_27.htm"]}
+    assert IC.page_stub(rec, None, _index([rec], alone))[1] == IC.STUB_FROM_PAGE
+
+
+def test_a_file_that_now_holds_another_page_drops_the_stub_of_its_old_page():
+    """The build's help copy: Palette-webSvg.htm holds the Palette:SVG page."""
+    recs = [_rec("Palette:SVG", "Palette-SVG.htm", "The SVG COMP draws vector files."),
+            _rec("Palette:SVG", "Palette-webSvg.htm", "The SVG COMP draws vector files.")]
+    pages = {"Palette-SVG.htm": _entry("Palette:SVG", "SVG stub."),
+             "Palette-webSvg.htm": _entry("Palette:webSvg", "webSvg stub.")}
+    guide = _index(recs, pages)
+    assert [IC.page_stub(r, None, guide)[0] for r in recs] == ["SVG stub.", "SVG stub."]
+
+
+def test_a_palette_page_finds_its_stub_under_COMP_and_under_its_own_name():
+    """Today's records name every palette page COMP; the rebuild names it Palette:<name>."""
+    pages = {"Palette-lister.htm": _entry("Palette:lister", "lister stub.")}
+    for name in ("COMP", "Palette:lister"):
+        rec = _rec(name, "Palette-lister.htm", "The lister COMP shows rows.")
+        guide = _index([rec], pages)
+        assert IC.page_stub(rec, None, guide) == ("lister stub.", IC.STUB_GUIDE), name
+        assert guide.pointer(rec) == _read("Palette:lister"), name
+
+
+def test_a_second_copy_of_a_page_keeps_the_stub_written_for_it():
+    recs = [_rec("OpenEXR", "EXR.htm", "OpenEXR is a file format."),
+            _rec("OpenEXR", "OpenEXR.htm", "OpenEXR is a file format.")]
+    pages = {"EXR.htm": _entry("OpenEXR", "EXR stub."),
+             "OpenEXR.htm": _entry("OpenEXR (OpenEXR)", "OpenEXR stub.")}
+    guide = _index(recs, pages)
+    assert [IC.page_stub(r, None, guide)[0] for r in recs] == ["EXR stub.", "OpenEXR stub."]
+    assert guide.pointer(recs[1]) == _read("OpenEXR (OpenEXR)")
+
+
+def test_no_entry_holds_a_stub_written_about_another_page(tmp_path, monkeypatch):
+    """Every entry that took a written stub took one whose page is the record's title."""
+    recs = [_rec("Palette:beta", "index_27.htm", "The beta COMP does beta things."),
+            _rec("Palette:SVG", "Palette-webSvg.htm", "The SVG COMP draws vector files."),
+            _rec("Parameter Binding", "Binding.htm", "Binding ties two parameters."),
+            _rec("Palette:lister", "Palette-lister.htm", "The lister COMP shows rows.")]
+    pages = {"index_27.htm": _entry("Palette:alpha", "alpha stub."),
+             "Palette-webSvg.htm": _entry("Palette:webSvg", "webSvg stub."),
+             "Binding.htm": _entry("Binding", "binding stub."),
+             "Palette-lister.htm": _entry("Palette:lister", "lister stub.")}
+    guide = _index(recs, pages)
+    rows, _ = IC.page_rows(recs, {}, {}, words, guide)
+    took = {r["meta"]["term"]: r["text"] for r in rows if r["meta"]["entry_source"] == IC.STUB_GUIDE}
+    assert list(took) == ["Palette:lister"]
+    for r in rows:
+        assert not any(f"{s} stub." in r["text"] for s in ("alpha", "webSvg", "binding")), r["text"]
+
+
+# --- the pointer: the call that reads the page -------------------------------------
+def test_every_page_entry_ends_with_the_call_the_server_answers(tmp_path, monkeypatch):
+    recs = [_rec("COMP", "Palette-lister.htm", "The lister COMP shows rows."),
+            _rec("Instance", "Instance.htm", "An instance is a copy."),
+            _rec("Keyboard UI", "Keyboard_UI.htm", "All characters are accepted."),
+            _rec("Old Name", "Old_Name.htm", "Redirect to:")]
+    by_id = _built(tmp_path, monkeypatch, recs, {}, "Instance: A copy of geometry.\nOld Name: Was renamed.\n")
+    server = G.GuidePages(recs, {}, None)
+    for rid, row in by_id.items():
+        assert "hydrate" not in row["text"], row["text"]
+    pointed = {rid: row["text"] for rid, row in by_id.items() if "[read: " in row["text"]}
+    assert set(pointed) == {"concept:instance", "concept:keyboard_ui", "concept:comp"}
+    for text in pointed.values():
+        name = text.rsplit("operator_name='guide:", 1)[1].split("'")[0]
+        assert server.resolve(name) is not None and server.resolve(name).kind not in G.NO_TEXT
+    # a redirect is never pointed to
+    assert by_id["concept:old_name"]["text"] == "CONCEPT: Old Name — Was renamed."
+
+
+def test_ids_and_order_do_not_depend_on_the_stub_file(tmp_path, monkeypatch):
+    recs = [_rec("Instance", "Instance.htm", "An instance is a copy."),
+            _rec("Keyboard UI", "Keyboard_UI.htm", "All characters are accepted.")]
+    yaml_text = "Instance: A copy of geometry.\n.tog: A geometry file.\n"
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    plain = _built(tmp_path / "a", monkeypatch, copy.deepcopy(recs), {}, yaml_text)
+    stubbed = _built(tmp_path / "b", monkeypatch, copy.deepcopy(recs),
+                     {"Instance.htm": _entry("Instance", "i stub."),
+                      "Keyboard_UI.htm": _entry("Keyboard UI", "k stub.")}, yaml_text)
+    assert list(plain) == list(stubbed) == ["concept:instance", "concept:tog", "concept:keyboard_ui"]
+
+
+# --- the lock names the stub file -------------------------------------------------------
+def test_the_stub_file_is_an_input_and_the_lock_names_it(tmp_path):
+    stubs = C.REPO / "KB" / "guide_stubs.json"
+    assert IC.GUIDE_STUBS == stubs
+    assert stubs in IC.INPUTS
+    assert build_kb._lock_path(stubs) == "KB/guide_stubs.json"
+    build_kb.write_sources_lock(list(IC.INPUTS), tmp_path, "099.2025.33550")
+    lock = json.loads((tmp_path / "sources.lock.json").read_text(encoding="utf-8"))
+    rec = [r for r in lock["inputs"] if r["path"] == "KB/guide_stubs.json"]
+    assert len(rec) == 1 and rec[0].get("sha256") and not rec[0].get("missing")
+
+
+# --- the real records, read again from the build's help copy ------------------------------
+@pytest.mark.requires_kb
+def test_no_real_page_gets_a_stub_written_about_another_page():
+    reg = Path(C.SHIPPED_KB) / "operators.json"
+    if not reg.is_file() or not Path(C.WIKI_DOCS).is_dir():
+        pytest.skip("needs the main tree's KB and the build's help copy")
+    import wiki_pages
+    concepts = json.loads(reg.read_text(encoding="utf-8"))["concepts"]
+    wiki_pages.refresh(concepts, C.WIKI_DOCS)
+    guide = IC.GuideIndex.load(concepts)
+    took = 0
+    for rec in concepts:
+        stub, source = IC.page_stub(rec, None, guide)
+        if source != IC.STUB_GUIDE:
+            continue
+        took += 1
+        page = guide.page(rec)
+        written_for = G.stub_title(str(guide.entry(rec).get("page") or ""), guide.match(rec)[0])
+        assert G._bare(written_for) == G._bare(page.title), (rec["file"], rec["name"], written_for)
+        # the record's own name after the re-read is the file's first heading
+        if rec.get("text_source"):
+            assert G._bare(written_for) == G._bare(rec["name"]), (rec["file"], rec["name"], written_for)
+    assert took > 600

@@ -108,13 +108,6 @@ def test_changecolor_multiword_page_recovered():
     assert "Change Color" in pages
 
 
-def _switch_warnings(sk) -> list[str]:
-    """Saved on/off values the parser dropped (see the xfail at the end)."""
-    return [w for w in sk["parse_warnings"]
-            if "saved value 'on' is not a number" in w
-            or "saved value 'off' is not a number" in w]
-
-
 @needs_palette
 def test_graphplot_leaves_out_two_defaults_and_says_so():
     sk = _parse("Tools/graphPlot.tox")
@@ -126,7 +119,7 @@ def test_graphplot_leaves_out_two_defaults_and_says_so():
     #   Viewrangey: its second component runs on an expression, so the numbers in
     #     the file are not the pair a user sees (AM4).
     assert len(sk["custom_parameters"]) >= 90
-    warns = [w for w in sk["parse_warnings"] if w not in _switch_warnings(sk)]
+    warns = sk["parse_warnings"]
     assert len(warns) == 2, warns
     assert "Rangeoctavesy" in warns[0]
     assert "Viewrangey2" in warns[1] and "expression" in warns[1]
@@ -137,14 +130,13 @@ def test_graphplot_leaves_out_two_defaults_and_says_so():
 
 
 @needs_palette
-@pytest.mark.xfail(strict=True, reason=(
-    "the .cparm parser has no switch type: it reads a switch as a number from 0 to 1 "
-    "and drops its saved 'on' or 'off'. Fix in kb_build/user_components.py, then "
-    "delete this mark and _switch_warnings"))
-@pytest.mark.parametrize("rel, name", [("Tools/graphPlot.tox", "Sopvectors"),
-                                       ("Tools/moviePlayer.tox", "Internalaudio")])
-def test_a_switch_keeps_its_saved_value(rel, name):
+@pytest.mark.parametrize("rel, name, value", [
+    ("Tools/graphPlot.tox", "Sopvectors", "off"),
+    ("Tools/moviePlayer.tox", "Internalaudio", "on"),        # defined off, saved on
+])
+def test_a_switch_keeps_its_saved_value(rel, name, value):
     sk = _parse(rel)
     by = {p["name"]: p for p in sk["custom_parameters"]}
-    assert _switch_warnings(sk) == []
-    assert "default" in by[name]
+    assert by[name]["type_class"] == "toggle"
+    assert by[name]["default"] == value
+    assert not [w for w in sk["parse_warnings"] if "is not a number" in w]

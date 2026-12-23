@@ -802,6 +802,19 @@ def enrich_param_rules(operators: list[dict]) -> int:
     return applied
 
 
+def notes_held(operators: list[dict]) -> int:
+    """How many of the build's own notes and rules ``operators`` already hold."""
+    held = 0
+    for o in operators:
+        key = (o.get("family"), o.get("name"))
+        note = OP_SUMMARY_NOTES.get(key)
+        held += bool(note) and note in (o.get("summary") or "")
+        for p in o.get("parameters") or []:
+            rule = PARAM_RULES.get((*key, p.get("code")))
+            held += bool(rule) and rule in (p.get("description") or "")
+    return held
+
+
 # Populated python_class values that are live-verified WRONG (board GT5).
 #
 # Every entry below was arbitrated by INSTANTIATING the operator in TouchDesigner
@@ -960,6 +973,16 @@ class Identity:
         self.classes: list = oj.get("classes", [])
         self.concepts: list = oj.get("concepts", [])
 
+        # enrich_param_rules only adds. Over a registry an earlier build wrote, a note
+        # removed since would stay and a reworded one would be there twice.
+        import corrections
+        held = notes_held(self.operators)
+        if held:
+            raise corrections.CorrectionError(
+                f"{self.source_path} already holds {held} of the build's own notes: an "
+                f"earlier build wrote it, and a note removed or reworded since would stay in "
+                f"it. Start from the regrounded registry without them: {REGROUNDED}")
+
         # Ground null-default tuplet headers to their value-bearing components
         # (mutates self.operators AND self.raw, since raw["operators"] is the same
         # list) so BOTH the parameter_group chunks and the emitted operators.json
@@ -969,7 +992,6 @@ class Identity:
         # corrections.py): after the tuplets, so a corrected group keeps its
         # measured members; before the rules, docked DATs and class backfill,
         # which then see the corrected names and the new operators.
-        import corrections
         data, measured, helpdoc = load_corrections()
         gt = json.loads(operator_types_path().read_text(encoding="utf-8"))
         pages = {(fam, _norm(e.get("name"))): e.get("name")

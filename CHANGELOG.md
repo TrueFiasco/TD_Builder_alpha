@@ -3,6 +3,22 @@
 ## Unreleased
 
 ### Changed
+- **One reader for what TouchDesigner reports as wrong** (ticket 61; webserver component
+  MCP API 1.15.0, rebuilt `mcp_webserver_base.tox`; swap the component as for 1.6.0
+  below). `get_td_node_errors`, `get_cook_errors`, `get_error_summary`,
+  `get_python_exceptions` and `get_glsl_status` read errors, warnings, GLSL compile
+  failures, Engine COMP problems and failed Python callbacks through one function
+  (`collect` in the component's `utils/td_errors.py`), which gives every finding the same
+  fields. The rule that makes a compile-failure warning an error, the Engine COMP read
+  and the callback read each existed two or three times. The tools answer as before
+  (their answers on one test network were written down first and still hold), with two
+  changes: `get_glsl_status` gives an error or warning of several lines as **one** entry
+  of `errors` / `warnings` (it was one entry per line, and only the last line named the
+  operator), and `get_glsl_status(file_path=…)` and the compile receipt after an edit no
+  longer walk TouchDesigner's own `/ui` and `/sys` when they look for the operators a
+  shader feeds (those 32,000 operators used up the scan's limit of 8,000; "scanned N
+  ops" in the not-found answer now counts the project only). `GLSL COMPILE FAILED` and
+  `GLSL COMPILE OK` read as before.
 - **A `.toe` build embeds its shader text by default** (ticket 72; behaviour change, owner
   ruling 2026-12-23: "Embed by default"). A `.toe` built with no `standalone` key is now
   one self-contained file, as a `.tox` already was: its docked shader, script and table
@@ -350,6 +366,42 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **A script's `project.save` is checked against the file TouchDesigner really writes**
+  (ticket 64; webserver component MCP API 1.15.0). `execute_python_script` refuses a
+  `project.save()` that could open TouchDesigner's overwrite dialog, which stops every
+  later request until someone clicks it. It only looked at the file named. With the
+  Increment Filename preference on (TouchDesigner's default) a save to `show.3.toe`
+  writes `show.4.toe`, so a script could still land on a file that exists; and the
+  keyword form `project.save(path='…')` was not checked at all. The guard now checks the
+  next number up as well while the preference is on or cannot be read, reads `path=`,
+  and treats a save with only other keywords as a save with no path. The new refusal
+  reads `project.save('show.3.toe') would land on …show.4.toe, which already exists:
+  while TouchDesigner's Increment Filename preference is on (it is 1) a save writes the
+  number after the one asked.` and names `save_td_project(mode="increment")`, as the
+  other two do.
+- **Smaller faults of the live tools, each with its test** (ticket 68; MCP API 1.15.0).
+  - `create_td_node`: sent again after a timeout with a name TouchDesigner cleans
+    (`noise 1` is created as `noise_1`), it found no node named `noise 1` and made
+    `noise_2`. The check now also looks for the cleaned name, and the refusal starts
+    ``TouchDesigner would name a node asked for as `noise 1` `noise_1` ``.
+  - `get_td_node_parameters`: one parameter too large for a page (a long expression)
+    gave an empty page whose "call again with offset=N" named the same offset for ever.
+    A long expression is shortened like a long value, an entry that still cannot fit is
+    replaced by `[this value is too large for one answer (N bytes as JSON); read it with
+    a script]`, and a page always holds at least one entry.
+  - `execute_python_script`: a script that raised `SystemExit` (`sys.exit()`, `exit()`,
+    `quit()`) or `KeyboardInterrupt` got no answer at all. It now gets `Script execution
+    failed: the script raised SystemExit(3) (sys.exit(), exit() or quit()). That only
+    stopped the script: TouchDesigner was not closed and the connection still works.`,
+    with what it printed before.
+  - `exec_node_method` and `get_td_class_details`: an answer cut at the answer limit now
+    says `The JSON above is cut in the middle, so it does not parse: read it as text.`
+    A cut method result no longer advises to "print less"; it says to call the method in
+    a script and return only the part needed.
+  - `save_td_project(mode="increment")`: an Increment Filename preference that reads as
+    nothing or as a word was set to 0 and the odd value written back. It is left alone.
+  - Four test assertions that an earlier clean-up had weakened are back, and one test
+    calls every live tool with a failed result and expects a tool error.
 - **The skill installer stays inside the skill folders it manages** (ticket 69,
   `scripts/install_skills.py`). A damaged manifest could steer a delete out of them:
   a file entry `"../x"` deleted a file beside the skill folder, and an absolute entry

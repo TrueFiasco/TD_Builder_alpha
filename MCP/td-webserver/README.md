@@ -109,6 +109,14 @@ toggle"): drag the new `.tox` in to get it.
 A component older than 1.14.0 keeps no script results: a script that outlived the
 client's wait cannot be collected with `get_mutation_status(script_id=…)`, and the
 client says so in one line.
+A component older than 1.15.0 checks a script's `project.save(path)` against the
+file named only (not the next number, which TouchDesigner writes while its
+Increment Filename preference is on, and not the `path=` form), makes a second
+node when a `create_td_node` whose name it cleans (`noise 1` becomes `noise_1`)
+is sent again, gives no answer to a script that raises `SystemExit`, lists every
+line of an error of several lines as its own entry in `get_glsl_status`, and walks
+`/ui` and `/sys` when `get_glsl_status` looks for a shader file. Nothing in the
+client says so: swap the component.
 
 ## Request size limit
 
@@ -349,6 +357,21 @@ names it if it is not the one asked. A component older than 1.10.0 leaves the
 preference on, so the number can be one higher than asked; the client says so
 after each save.
 
+A preference that reads as nothing or as a word (not a number) is left alone
+since MCP API 1.15.0: it is not switched off for the save and not written back.
+
+**`project.save()` in a script** (`execute_python_script`) is a different path:
+the script's own save runs with the preference as it is. The script tool refuses
+a `project.save()` with no path, and one whose path, given as a plain text
+(first argument or `path=`), would land on a file that exists; both can open
+TouchDesigner's overwrite dialog, which stops every later request until someone
+clicks it. Since MCP API 1.15.0 "would land on" follows the preference: while it
+is on (or cannot be read) the next number up is checked too, so
+`project.save('show.3.toe')` is refused when `show.4.toe` exists, and an
+unnumbered `show.toe` when `show.1.toe` exists. The refusal names
+`save_td_project(mode="increment")`. It is a deterrent, not a sandbox: a path
+that is computed, or a save called through another name, is not seen.
+
 ## Collecting a script that outlived the wait
 
 Since MCP API 1.14.0 the component keeps the result, printed output and error of
@@ -363,6 +386,20 @@ timeout message names the id, so a script that finished after the client stopped
 waiting is collected instead of run again. The records live in memory and go when
 the component reloads.
 
+## One reader for errors
+
+Since MCP API 1.15.0 one function, `collect` in `modules/utils/td_errors.py`, reads
+what TouchDesigner reports at or under an operator: `errors()`, `warnings()`, GLSL
+compile failures (TouchDesigner reports them as a warning), the Info CHOP docked to
+an Engine COMP, and failed Python callbacks (`scriptErrors()`). Every finding has
+the same fields (`kind`, `path`, `named`, `found`, `name`, `op_type`, `message`,
+`docked_to`), an error of several lines is one finding, and findings in `/ui` and
+`/sys` are handed back apart unless the caller asks for them. `get_td_node_errors`,
+`get_cook_errors`, `get_error_summary`, `get_python_exceptions` and
+`get_glsl_status` are views over it; their answers are as before, except that
+`get_glsl_status` now gives an error of several lines as one entry and no longer
+walks `/ui` and `/sys` when it looks for the operators fed by a shader file.
+
 ## Creating a node with a name that is taken
 
 Since MCP API 1.10.0 `create_td_node` with a `node_name` that a child of the
@@ -372,6 +409,12 @@ it or choose another name. A retry after a timeout is therefore told that the
 first attempt made the node, instead of making a second one. Scripts are not
 affected: `create()` in a script still adds a number. A component older than
 1.10.0 adds the number (`noise1` -> `noise2`); the client says so.
+
+Since MCP API 1.15.0 the check also knows the name TouchDesigner would give: a
+character a node name cannot hold becomes `_` (`tdu.legalName`), so `noise 1` is
+created as `noise_1`, and a second `create_td_node` for `noise 1` is told that
+`noise_1` is there. Before, the retry found no node named `noise 1` and made
+`noise_2`.
 
 ## The node tools leave this component alone
 

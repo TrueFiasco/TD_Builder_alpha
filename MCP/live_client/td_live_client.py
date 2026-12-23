@@ -660,7 +660,7 @@ def _missing_output_attrs_note(gs: dict) -> str:
 
 
 # =============================================================================
-# VISUAL FEEDBACK TOOLS (8 tools)
+# VISUAL FEEDBACK TOOLS (9 tools)
 # =============================================================================
 
 async def capture_top_output(arguments: dict) -> Sequence[Union[TextContent, ImageContent]]:
@@ -1489,7 +1489,7 @@ async def get_glsl_status(arguments: dict) -> Sequence[TextContent]:
 
 
 # =============================================================================
-# CORE TD CRUD TOOLS (14 tools, incl. the D3/W6a session tools)
+# CORE TD CRUD TOOLS (15 tools, incl. the D3/W6a session tools)
 # =============================================================================
 
 def _project_rows(project) -> str:
@@ -2640,7 +2640,7 @@ DESTRUCTIVE = ToolAnnotations(
 )
 
 TD_LIVE_TOOLS: List[Tool] = [
-    # Visual Feedback Tools (8)
+    # Visual Feedback Tools (9)
     Tool(
         annotations=READ_ONLY,
         name="capture_top_output",
@@ -2883,7 +2883,7 @@ TD_LIVE_TOOLS: List[Tool] = [
         }
     ),
 
-    # Core TD CRUD Tools (14, incl. the D3/W6a session tools)
+    # Core TD CRUD Tools (15, incl. the D3/W6a session tools)
     Tool(
         annotations=READ_ONLY,
         name="get_td_info",

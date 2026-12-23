@@ -1,0 +1,319 @@
+"""Hand-written designs for the design corpus (``collect.py`` adds them).
+
+They exercise what a reader of a design has to get right: every child spelling, every
+parameter spelling, every way to spell a type, nesting, the "parent" form, docked DATs,
+palette components, external .tox references and file links, with and without positions,
+and the shapes td_validate and the build once read differently. Add a design here when a
+fix or a refactor meets a shape no test builds.
+"""
+
+FRAG = "out vec4 fragColor;\nvoid main(){ fragColor = vec4(1.0); }\n"
+
+
+def _null(name, family="TOP", **kw):
+    return {"name": name, "type": "null", "family": family, **kw}
+
+
+def _glsl(name, **kw):
+    return {"name": name, "type": "glsl", "family": "TOP", "shader": FRAG, **kw}
+
+
+def designs() -> dict:
+    """{label: design}, the label saying what the design is there for."""
+    out = {}
+    # --- child spellings -------------------------------------------------------------
+    inner = [{"name": "noise1", "type": "noise", "family": "TOP", "parameters": {"period": 2}},
+             _null("out1")]
+    wires = [{"from": "noise1", "to": "out1"}]
+    out["children/container.operators"] = {"containers": [
+        {"name": "c1", "operators": inner, "connections": wires}]}
+    out["children/container.network"] = {"containers": [
+        {"name": "c1", "network": {"operators": inner, "connections": wires}}]}
+    out["children/container.children"] = {"containers": [
+        {"name": "c1", "children": inner, "connections": wires}]}
+    out["children/comp.operators"] = {"operators": [
+        {"name": "c1", "type": "base", "family": "COMP", "operators": inner, "connections": wires}]}
+    out["children/comp.children"] = {"operators": [
+        {"name": "c1", "type": "container", "family": "COMP", "children": inner,
+         "connections": wires}]}
+    out["children/comp.network"] = {"operators": [
+        {"name": "c1", "type": "geo", "family": "COMP",
+         "network": {"operators": inner, "connections": wires}}]}
+    out["children/parent form"] = {"operators": [
+        {"name": "c1", "type": "base", "family": "COMP"},
+        dict(inner[0], parent="c1"), dict(inner[1], parent="c1")], "connections": wires}
+    out["children/parent form implicit"] = {"operators": [
+        dict(inner[0], parent="made_up"), dict(inner[1], parent="/p/made_up")],
+        "connections": wires}
+    out["children/parent form with positions"] = {"operators": [
+        _null("a", position=[0, 0]), {"name": "geo1", "type": "geo", "family": "COMP",
+                                      "position": [300, 0]},
+        {"name": "in1", "type": "in", "family": "SOP", "parent": "geo1", "position": [0, 0]}]}
+    out["children/operators and children both"] = {"operators": [
+        {"name": "c1", "type": "base", "family": "COMP", "operators": [_null("a")],
+         "children": [_null("b")]}]}
+    out["children/nested three deep"] = {"containers": [
+        {"name": "outer", "operators": [_null("x"), _glsl("g0")],
+         "containers": [{"name": "inner", "operators": [_glsl("g1"), _glsl("g2")],
+                         "connections": [{"from": "g1", "to": "g2"}],
+                         "containers": [{"name": "deep", "children": [
+                             {"name": "n", "type": "noise", "family": "CHOP",
+                              "params": {"period": 3}}]}]},
+                        {"name": "inner2", "operators": [_null("y")]}]}],
+        "operators": [_null("a"), _glsl("b", position=[100, 40])]}
+    out["children/comp in comp"] = {"operators": [
+        {"name": "outer", "type": "base", "family": "COMP", "operators": [
+            {"name": "mid", "type": "container", "family": "COMP", "children": [
+                {"name": "in1", "type": "in", "family": "TOP"},
+                {"name": "lvl", "type": "level", "family": "TOP", "parameters": {"opacity": 0.5}},
+                {"name": "out1", "type": "out", "family": "TOP"}],
+             "connections": [{"from": "in1", "to": "lvl"}, {"from": "lvl", "to": "out1"}]},
+            {"name": "n1", "type": "noise", "family": "TOP"},
+            {"name": "out1", "type": "out", "family": "TOP"}],
+         "connections": [{"from": "n1", "to": "mid/in1"}, {"from": "mid/out1", "to": "out1"}]},
+        _null("after")], "connections": [{"from": "outer/out1", "to": "after"}]}
+    # --- parameter spellings ---------------------------------------------------------
+    for key in ("parameters", "params"):
+        out[f"params/{key}"] = {"operators": [
+            {"name": "n1", "type": "noise", "family": "TOP", key: {"period": 4, "amp": 0.5}}]}
+    out["params/expressions dict"] = {"operators": [
+        {"name": "n1", "type": "noise", "family": "TOP", "parameters": {"period": 4},
+         "expressions": {"period": "absTime.seconds", "amp": "me.digits"}}]}
+    out["params/expressions list on op"] = {"operators": [
+        {"name": "n1", "type": "noise", "family": "TOP",
+         "expressions": [{"param": "period", "expression": "me.digits"}]}]}
+    out["params/listed at design level"] = {"operators": [
+        {"name": "n1", "type": "noise", "family": "TOP", "parameters": {"period": 3}}],
+        "expressions": [{"operator": "n1", "param": "period", "expression": "me.digits"},
+                        {"parameter": "n1/amp", "expression": "absTime.seconds"}]}
+    out["params/listed on container"] = {"containers": [
+        {"name": "viz", "operators": [{"name": "level1", "type": "level", "family": "TOP"}],
+         "expressions": [{"operator": "level1", "param": "opacity",
+                          "expression": "op('ctl')['v']"}]}],
+        "expressions": {"viz/level1/brightness1": "absTime.seconds"}}
+    out["params/all four at once"] = {"operators": [
+        {"name": "n1", "type": "noise", "family": "TOP", "params": {"period": 1, "amp": 0.1},
+         "parameters": {"period": 2, "harmon": 3}, "expressions": {"amp": "me.digits"}}],
+        "expressions": [{"operator": "n1", "param": "harmon", "expression": "me.digits + 1"}]}
+    out["params/value objects"] = {"operators": [
+        {"name": "n1", "type": "noise", "family": "TOP", "parameters": {
+            "period": {"value": 5, "mode": "constant"},
+            "amp": {"expr": "me.digits", "value": 2},
+            "offset": {"value": "absTime.seconds", "mode": "expression"},
+            "t": [1, {"expr": "me.digits"}, "op('a')['x']"], "resolution": [320, 240]}}]}
+    out["params/menu words"] = {"operators": [
+        {"name": "comp1", "type": "composite", "family": "TOP",
+         "parameters": {"operand": "multiply"}},
+        {"name": "comp2", "type": "comp", "family": "TOP", "parameters": {"operand": "over"}},
+        {"name": "m1", "type": "math", "family": "CHOP", "parameters": {"chopop": "Add"}}]}
+    out["params/labels and unknown names"] = {"operators": [
+        {"name": "n1", "type": "noise", "family": "TOP",
+         "parameters": {"Period": 4, "nosuchparam": 1, "Not A Label": 2}}]}
+    out["params/nested parameters spelling"] = {"containers": [
+        {"name": "c1", "type": "geometry", "family": "COMP",
+         "parameters": {"instancing": True, "instanceop": "grid1", "nosuchparam": 3},
+         "operators": [{"name": "s1", "type": "sphere", "family": "SOP",
+                        "parameters": {"rad": [1, 2, 3], "nosuchparam": 1},
+                        "params": {"type": "poly"}}]}]}
+    # --- types -----------------------------------------------------------------------
+    out["types/every spelling"] = {"operators": [
+        {"name": "a", "type": "TOP:noise"}, {"name": "b", "type": "noiseTOP"},
+        {"name": "c", "type": "noise", "family": "top"}, {"name": "d", "type": "Noise", "family": "CHOP"},
+        {"name": "e", "type": "pointgenerator", "family": "POP"},
+        {"name": "f", "type": "geometry", "family": "COMP"},
+        {"name": "g", "type": "Audio Device In", "family": "CHOP"},
+        {"name": "h", "type": "composite", "family": "TOP"}]}
+    for spelling in ("glsl_top", "glslTOP", "glsltop", "glslTop", "glsl", "TOP:glsl",
+                     "glslmulti", "glsl_mat", "glslPOP"):
+        out[f"types/no family {spelling}"] = {"operators": [
+            {"name": "g1", "type": spelling}, {"name": "g2", "type": spelling}],
+            "connections": [{"from": "g1", "to": "g2"}]}
+        out[f"types/no family nested {spelling}"] = {"operators": [
+            {"name": "c1", "type": "base", "family": "COMP", "operators": [
+                {"name": "g1", "type": spelling}, {"name": "g2", "type": spelling}],
+             "connections": [{"from": "g1", "to": "g2"}]}]}
+    out["types/glsl with family"] = {"operators": [_glsl("g1"), _glsl("g2")],
+                                     "connections": [{"from": "g1", "to": "g2"}]}
+    out["types/glsl 150 apart"] = {"operators": [_glsl("g1", position=[0, 0]),
+                                                 _glsl("g2", position=[150, 0])]}
+    out["types/audio container infers CHOP"] = {"containers": [
+        {"name": "audio_in", "operators": [{"name": "a", "type": "timer"},
+                                           {"name": "b", "type": "limit"}]}]}
+    # --- docked DATs -----------------------------------------------------------------
+    out["docked/glsl top with uniforms"] = {"operators": [
+        _glsl("g1", uniforms={"uTime": {"expr": "absTime.seconds"}, "uCol": [1, 0.5, 0, 1]},
+              parameters={"outputresolution": "custom", "resolutionw": 640})]}
+    out["docked/glsl points at its own dat"] = {"operators": [
+        {"name": "mine", "type": "text", "family": "DAT", "text": FRAG, "position": [0, -200]},
+        _glsl("g1", parameters={"pixeldat": "mine"}, position=[0, 0]),
+        _glsl("g2", position=[150, 0])]}
+    out["docked/design writes the helper itself"] = {"operators": [
+        {"name": "g1_pixel", "type": "text", "family": "DAT", "text": FRAG}, _glsl("g1")]}
+    out["docked/glsl pop"] = {"operators": [
+        {"name": "grid1", "type": "grid", "family": "POP"},
+        {"name": "p1", "type": "glsl", "family": "POP", "compute_shader": "void main(){}\n",
+         "uniforms": [{"name": "uAmp", "type": "float", "value": 0.5}]}],
+        "connections": [{"from": "grid1", "to": "p1"}]}
+    out["docked/glsl mat"] = {"operators": [
+        {"name": "m1", "type": "glsl", "family": "MAT", "vertex_shader": "void main(){}\n",
+         "pixel_shader": FRAG}]}
+    out["docked/chop execute and script"] = {"operators": [
+        {"name": "t1", "type": "timer", "family": "CHOP", "callbacks": "def onDone(*a):\n\treturn\n"},
+        {"name": "s1", "type": "script", "family": "CHOP"},
+        {"name": "r1", "type": "ramp", "family": "TOP"}]}
+    out["docked/standalone toe"] = {"standalone": True, "operators": [_glsl("g1")]}
+    out["docked/linked tox"] = {"standalone": False, "operators": [_glsl("g1")]}
+    # --- file links ------------------------------------------------------------------
+    out["files/dat file sync"] = {"operators": [
+        {"name": "d1", "type": "text", "family": "DAT", "file": "scripts/d1.py", "sync": True,
+         "text": "print('hi')\n"},
+        {"name": "d2", "type": "table", "family": "DAT", "file": "data/t.tsv",
+         "rows": [["a", "b"], [1, 2]]},
+        {"name": "d3", "type": "text", "family": "DAT",
+         "parameters": {"file": "scripts/d3.txt", "syncfile": True}}]}
+    out["files/refused path"] = {"operators": [
+        {"name": "d1", "type": "text", "family": "DAT", "file": "../outside.py"}]}
+    out["files/table data"] = {"operators": [{"name": "t1", "type": "table", "family": "DAT"}],
+                               "table_data": {"t1": [["k", "v"], ["a", "1"]]}}
+    # --- components ------------------------------------------------------------------
+    out["components/palette op"] = {"operators": [
+        {"name": "n1", "type": "noise", "family": "TOP"},
+        {"name": "fx", "palette": "bloom", "parameters": {"Threshold": 0.5}},
+        _null("o1")], "connections": [{"from": "n1", "to": "fx"}, {"from": "fx", "to": "o1"}]}
+    out["components/palette container"] = {"containers": [
+        {"name": "audio", "palette": "audioAnalysis"}],
+        "operators": [{"name": "n", "type": "null", "family": "CHOP"}],
+        "connections": [{"from": "audio", "to": "n"}]}
+    out["components/unknown palette"] = {"operators": [{"name": "fx", "palette": "noSuchThing"}]}
+    out["components/external tox"] = {"operators": [
+        {"name": "comp1", "external_tox": "comps/thing.tox",
+         "parameters": {"subcompname": "inner"}},
+        {"name": "list1", "type": "list", "family": "COMP", "externaltox": "comps/list.tox"}]}
+    out["components/custom pars"] = {"operators": [
+        {"name": "c1", "type": "base", "family": "COMP",
+         "customPars": [{"name": "Speed", "type": "float", "default": 1.0, "page": "Controls"}],
+         "parameters": {"Speed": 2.5}}]}
+    # --- wires -----------------------------------------------------------------------
+    out["wires/in and out order"] = {"operators": [
+        {"name": "B", "type": "base", "family": "COMP", "operators": [
+            {"name": "in10", "type": "in", "family": "TOP"},
+            {"name": "in2", "type": "in", "family": "TOP"},
+            {"name": "zin", "type": "in", "family": "TOP", "parameters": {"connectorder": -1}},
+            {"name": "out1", "type": "out", "family": "TOP"}]},
+        _null("s1"), _null("s2"), _null("s3")],
+        "connections": [{"from": "s1", "to": "B", "to_input": 0},
+                        {"from": "s2", "to": "B", "to_input": 1},
+                        {"from": "s3", "to": "B/in10"}]}
+    out["wires/inputs lists and numbers"] = {"operators": [
+        _null("a"), _null("b"),
+        {"name": "c", "type": "composite", "family": "TOP", "inputs": ["a", None, "b"]},
+        {"name": "d", "type": "composite", "family": "TOP",
+         "inputs": [{"src": "a", "index": 1}]}],
+        "connections": [{"source": "b", "target": "d", "target_input": 0}]}
+    out["wires/too many inputs"] = {"operators": [
+        _null("a"), _null("b"), _null("c")],
+        "connections": [{"from": "a", "to": "c"}, {"from": "b", "to": "c"}]}
+    out["wires/reference named in expressions"] = {"operators": [
+        {"name": "geo1", "type": "geo", "family": "COMP"},
+        {"name": "cam1", "type": "cam", "family": "COMP"},
+        {"name": "r1", "type": "render", "family": "TOP",
+         "expressions": {"geometry": "op('geo1')"}}],
+        "connections": [{"from": "geo1", "to": "r1"}]}
+    out["wires/conversion op"] = {"operators": [
+        {"name": "s1", "type": "sphere", "family": "SOP"},
+        {"name": "c1", "type": "sopto", "family": "CHOP"}],
+        "connections": [{"from": "s1", "to": "c1"}]}
+    # --- item lists / POPs -----------------------------------------------------------
+    out["items/point pop nested"] = {"containers": [{"name": "c", "operators": [
+        {"name": "pt", "type": "point", "family": "POP",
+         "parameters": {"pt0pos": [0, 0, 0], "pt1pos": [1, 1, 1]}}],
+        "children": [{"name": "ignored", "type": "null", "family": "POP"}]}]}
+    # --- odd shapes ------------------------------------------------------------------
+    out["odd/not objects"] = {"operators": [7, "x", {"name": "a", "type": "null", "family": "TOP"}],
+                              "containers": [None]}
+    out["odd/unread keys"] = {"operators": [
+        {"name": "a", "type": "null", "family": "TOP", "paramters": {"x": 1}, "custom": 1}]}
+    out["odd/positions"] = {"operators": [
+        _null("a", position={"x": 10, "y": 20}), _null("b", position={"tile": [30, 40, 130, 90]}),
+        _null("c", position="left"), _null("d", position=["100", "50"]),
+        _null("e", position={"tile": None, "viewport": [0, 0, 1]})]}
+    out["odd/duplicate names"] = {"operators": [_null("a"), _null("a")]}
+    out["odd/network_design wrapper"] = {"network_design": {"operators": [_null("a")]}}
+    out["odd/flags"] = {"operators": [
+        {"name": "geo1", "type": "geo", "family": "COMP",
+         "flags": {"render": True, "display": True}, "operators": [
+             {"name": "s", "type": "sphere", "family": "SOP",
+              "flags": {"render": True, "display": True}}]}]}
+    out["odd/meta tox mode"] = {"meta": {"mode": "tox", "project_name": "widget"},
+                                "operators": [_null("a"), _null("b", parent="g")]}
+    # --- component types (ticket 74) --------------------------------------------------
+    # every way to say "a component" the token resolver reads, each with a child under
+    # each of the three child keys
+    for spelling, family in (("base", "COMP"), ("COMP:base", None), ("base", None),
+                             ("baseCOMP", None), ("basecomp", None), ("baseComp", None),
+                             ("containerCOMP", None), ("geometryCOMP", None),
+                             ("geoCOMP", None), ("cameraCOMP", None), ("nullCOMP", None),
+                             ("replicatorCOMP", None), ("particlesgpu", None)):
+        def comp(name, key, kids=None, **kw):
+            kids = kids or [_null("inside")]
+            node = {"name": name, "type": spelling, **kw}
+            if family:
+                node["family"] = family
+            node[key] = {"operators": kids} if key == "network" else kids
+            return node
+        tag = f"{spelling}+{family}" if family else spelling
+        out[f"comp types/{tag} child keys"] = {"operators": [
+            _null("a"), comp("c1", "operators"), comp("c2", "network"), comp("c3", "children")]}
+        out[f"comp types/{tag} wired and nested"] = {
+            "operators": [
+                _null("a"),
+                comp("c", "operators", kids=[
+                    {"name": "in1", "type": "in", "family": "TOP"},
+                    comp("deep", "children", kids=[
+                        {"name": "n", "type": "noise", "family": "TOP",
+                         "parameters": {"period": 2}}]),
+                    {"name": "out1", "type": "out", "family": "TOP"}],
+                    connections=[{"from": "in1", "to": "out1"}]),
+                _null("z")],
+            "containers": [{"name": "box", "operators": [comp("c", "network")]}],
+            "connections": [{"from": "a", "to": "c"}, {"from": "c", "to": "z"}]}
+    # --- a wire into a component with no In ops ---------------------------------------
+    no_in = {"name": "c", "type": "base", "family": "COMP", "operators": [_null("x")]}
+    wire = [{"from": "a", "to": "c"}]
+    out["comp wires/no In ops, top level"] = {"operators": [_null("a"), no_in],
+                                              "connections": wire}
+    out["comp wires/no In ops, in a container"] = {"containers": [
+        {"name": "box", "operators": [_null("a"), no_in], "connections": wire}]}
+    out["comp wires/no In ops, in a component"] = {"operators": [
+        {"name": "box", "type": "base", "family": "COMP", "operators": [_null("a"), no_in],
+         "connections": wire}]}
+    out["comp wires/no In ops, numbered"] = {"containers": [
+        {"name": "box", "operators": [_null("a"), no_in],
+         "connections": [{"from": "a", "to": "c", "to_input": 0}]}]}
+    out["comp wires/names an In op that is not there"] = {"containers": [
+        {"name": "box", "operators": [_null("a"), {
+            "name": "c", "type": "base", "family": "COMP",
+            "operators": [{"name": "in1", "type": "in", "family": "TOP"}]}],
+         "connections": [{"from": "a", "to": "c/in9"}]}]}
+    # --- a component with no name, no family -------------------------------------------
+    out["comp odd/no name"] = {"operators": [
+        _null("a"), _null("b"),
+        {"type": "base", "family": "COMP", "operators": [_null("x")]}, _null("d")]}
+    out["comp odd/no name, in a container"] = {"containers": [{"name": "box", "operators": [
+        _null("a"), {"type": "base", "family": "COMP", "operators": [_null("x")]}]}]}
+    out["comp odd/no family, type container"] = {"operators": [
+        {"name": "c", "type": "container", "network": {"operators": [_null("x")]}}]}
+    out["comp odd/no family, nested"] = {"containers": [{"name": "box", "operators": [
+        {"name": "c", "type": "container", "children": [_null("x")]}]}]}
+    # --- a wire that repeats a reference ------------------------------------------------
+    out["wires/render names its geometry and is wired from it"] = {"operators": [
+        {"name": "geo1", "type": "geo", "family": "COMP"},
+        {"name": "cam1", "type": "camera", "family": "COMP"},
+        {"name": "r", "type": "render", "family": "TOP",
+         "parameters": {"geometry": "geo1", "camera": "cam1"}}],
+        "connections": [{"from": "geo1", "to": "r"}]}
+    out["wires/chopto names its chop and is wired from it"] = {"operators": [
+        {"name": "ch", "type": "noise", "family": "CHOP"},
+        {"name": "t", "type": "chopto", "family": "TOP", "parameters": {"chop": "ch"}}],
+        "connections": [{"from": "ch", "to": "t"}]}
+    return out

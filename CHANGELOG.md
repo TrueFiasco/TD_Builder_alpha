@@ -34,6 +34,21 @@
     under the same name and in the same order. The 38 values a check of the design alone
     does not see are the sources a build gives a conversion operator from its first wire,
     each an expression.
+- **The engine reads the KB's operator list once** (ticket 178; no table and no answer
+  changes). Four modules take a table of their own out of `KB/operators.json` (36 MB): the
+  operator registry, the grounding check of `td_validate`, the index of build tokens and
+  the index of input limits. Each parsed the whole file for it, and every further registry
+  and grounding check parsed it again: twice when the server starts, twice more at the
+  first design, and some 400 times in one run of the tests.
+  - `MCP/engine/core/kb_operators.py` reads the list once for a process and keeps the texts
+    the four need, a tenth of the file, as tuples that no reader can change. The parsed
+    file is let go as before. A file that changed on disk is read again.
+  - A process needs 1.7 s of processor time for the four tables instead of 6.9 s, and
+    0.2 s for a further checker instead of 3.2 s (measured on a busy computer).
+  - The whole parsed file, which the parameter names come from (`param_names.load_kb`),
+    is still a reading of its own.
+  - Proof: the four tables of the KB in use (669 operators, 21,400 parameters) before and
+    after, with every text and in the same order, are the same byte for byte.
 - **A design may give a parameter value as `{"raw": X}`: X is written as it is** (ticket 105,
   menu check slice 3). No map, no repair and no judgement touches X, and it is never taken
   for an expression; the parameter's name is resolved like any other. The build names every
@@ -51,6 +66,22 @@
     the file as given. What TouchDesigner shows for it after loading is not measured; set
     by script, such a menu falls to its first entry (ticket 159).
   - `td_convert` keeps the form. A component of a list may use it.
+- **`td_validate` reads a parameter value the way the build does** (ticket 166). At the top
+  level of a design it refused every value written as an object under `params`,
+  `{"expr": "me.digits"}` included, with a message that printed a piece of the schema. The
+  build takes that form, and under `parameters` the same value was valid, as was an object
+  no build reads.
+  - Each form the build reads is valid under both keys: the plain value, `{"expr"}`,
+    `{"expression"}`, `{"value"}` with or without `"mode"`, `{"raw"}`, and a list of them.
+  - An object no build reads (`{"x": 1}`, `{"value": None}`) is refused under both keys and
+    at any depth, by `td_validate` and the build with one sentence, before anything is
+    written. Every such value of a design is named, not only the first.
+  - Two objects the build wrote into the file as their own Python text: a component of
+    `resolution` is now read like one of any other list (`[{"expr": "me.par.w"}, 32]`
+    writes the expression), and an object in a list for a parameter the build does not
+    split is refused with a sentence that says how to write it.
+  - Unchanged: an unknown parameter name is reported under `params` at the top level only
+    (the owner's ruling of 23 December 2026).
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"
@@ -582,8 +613,8 @@
   File or Folder with its style, 108 parameters on 96 operators, and nothing else.
   `kb_build/gen_file_parameters.py` writes it from the measurement of 18 December 2026 and
   counts any entry that is not a token, a code or a style word (none); the KB keeps no
-  style (ticket 139 adds one). Style FileSave, a file the operator writes, is left out; File Out POP
-  and Alembic Out POP give their `file` the style File and are listed as measured. A design
+  style (ticket 139 adds one). Style FileSave, a file the operator writes, is not listed in the
+  answer; ticket 180 adds four writers TouchDesigner gives the style File. A design
   with no such parameter gets the answer it got before, byte for byte: of the 2,006 designs
   of the design corpus, the 72 that changed differ in `files_needed` alone, and each sets a
   file parameter. The corpus snapshot now records `files_needed`.
@@ -906,8 +937,8 @@
   lookup answers; takes effect with the next KB rebuild, no KB is rebuilt or published here).
   Movie File In TOP `file` had the type "string" like any text, so an agent had to guess from the
   name that the rule about assets applies. The KB build now writes TouchDesigner's own style word
-  beside the type, as `file_style`, on 113 parameters of 100 operators: 103 `File`, 5 `Folder`, 5
-  `FileSave`. The type itself does not change, so nothing that reads it does either.
+  beside the type, as `file_style`, on 113 parameters of 100 operators: 99 `File`, 5 `Folder`, 9
+  `FileSave` (four of them by ticket 180, below). The type itself does not change, so nothing that reads it does either.
   - `get_parameter_detail` says it in `file_note`, and the short `get_operator_info` lists the
     parameters in `file_parameters`: "takes a file", "takes a folder", or "names a file the
     operator writes". With a KB that lacks the field (0.2.2) both answer as before.
@@ -915,9 +946,16 @@
     (ticket 128) and stops when it is missing, is for another TouchDesigner build, or names a
     parameter the registry lacks. A test compares the KB in use with it.
   - That list gains the five `FileSave` parameters under their own style word. The builder passes
-    them over, so `files_needed` does not change. Four operators write their `file` although
-    TouchDesigner gives it the style `File` (MIDI Out CHOP, glTF Out COMP, File Out POP, Alembic
-    Out POP): they stay as measured and say "takes a file".
+    them over, so `files_needed` does not change.
+- **Four operators that write their file are not said to take one** (ticket 180). MIDI Out CHOP,
+  glTF Out COMP, File Out POP and Alembic Out POP write the file their `file` names, but
+  TouchDesigner gives it the style `File`, not `FileSave`. So `td_build_project` listed that file
+  under `files_needed` as one to carry with the project, and the lookup would have said "takes a
+  file". `kb_build/gen_file_parameters.py` now holds the four as exceptions, each with its reason,
+  and lists them as `FileSave`; it refuses a new measurement that one of them no longer fits. The
+  help of all 103 `File` parameters was read for more of the kind: none.
+  A `file:///C:/...` address (Web Render TOP `url`) counted as a web address, so the answer said
+  "self-contained"; it is listed as a file outside the project now.
 - **The documents no longer say the live bridge cannot be kept to this machine.**
   Three places said the Web Server DAT binds every interface and cannot be
   restricted. Measured on TouchDesigner 2025.33070: left blank, its Local Address
@@ -1077,8 +1115,9 @@
     the component (`./back` on a Slider COMP) or a component of TouchDesigner's own
     (`op.TDTox...`, `/sys/...`); an expression that reads an extension (`me.EncloseOPs` on
     an Annotate COMP); the link to a helper DAT (`callbacks`: the docking table writes it
-    with the DAT); a field of a sequence block (the points of a Line POP, ticket 102); a
-    parameter marked `machine_menu`; a value equal to the declared default. A palette
+    with the DAT); a field of a sequence block (the points of a Line POP: TouchDesigner
+    makes the block itself once the operator may cook, ticket 102); a parameter marked
+    `machine_menu`; a value equal to the declared default. A palette
     component and an `external_tox` placeholder get none, and neither does a node the build
     makes itself (the root, a helper DAT).
   - *On the values of the KB half* (199 on 135 operators, measured on TouchDesigner
@@ -1427,6 +1466,14 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **The live tools never send the bridge token through a proxy** (ticket 182). With a proxy
+  set in the environment (`HTTP_PROXY`, `ALL_PROXY`) or switched on in the Windows settings,
+  each live call went to that proxy first, in plain text, with the token and the script in
+  it, even for TouchDesigner on the same machine. The live client and the three scripts that
+  talk to a running TouchDesigner now always connect directly. If your machine had a proxy
+  set while you used the live tools, make a new token: delete `~/.td_builder/api_token`
+  (and clear `TD_API_TOKEN` if you set it), then restart TouchDesigner and the client.
+  A TouchDesigner that was reached only through a proxy needs an SSH tunnel now.
 - **The skill lint sees every file of a skill folder, and installs nothing it did not see**
   (ticket 147, code review of 23 December 2026, finding 52; lint, installer and tests, no
   guidance text). The folder rules of ticket 114 read `.md` files only, so a `.txt`,
@@ -2186,6 +2233,41 @@
   Still open: a `.toe` build does not read `"parent"` (it writes the operator at the top
   level and says nothing), and an expression listed at design level that sets a docked
   DAT's parameter is not yet seen by the planner; both belong to ticket 59.
+- **Every operator a build writes has its type judged; `"flags"` that is no object is
+  refused; the alias table names no operator TouchDesigner lacks** (tickets 143 and 145;
+  behaviour change). Since ticket 84 the build asks `td_validate`'s own judgement of a
+  type, and that judgement left out nodes the builder still wrote. Both tools refuse
+  these now, in one sentence that starts with the node's place in the design
+  (`operators[0].operators[2] ('x')`), before a file is written:
+  - *A nested operator with no `"type"`*, or with a family and no type. Both tools built
+    it as a Null CHOP nobody asked for; at the top level it has always been refused.
+  - *A family that is none, or an empty type,* on a nested operator or a `containers`
+    entry: the file said `TOPS:noise`, or `TOP:`. An entry that leaves `"type"` out is a
+    Container COMP, as before.
+  - *A made-up type on a top-level operator that has no name* (written as `op1`), and any
+    made-up type inside a component when `meta.root_comp` was `null`, a number or a list.
+    Such a `root_comp` reads as `project1` now; `td_validate` ended in a Python error on
+    it for a right design too.
+  - *A `.tox` design whose `"parent"` is no component:* an In SOP some operator names as
+    its parent was written as `COMP:inSOP`.
+  - *`"flags"` as a list, a text or a number.* `td_validate` ended in a Python error, or
+    passed it below the top level; the build ended in an internal error with part of its
+    folder on disk. The form is `"flags": {"viewer": true}`. `"flags": null` means no
+    flags to both tools.
+
+  The first four are refusals `td_build_project` made before ticket 84, or never made.
+  *The alias table* (`core/op_types.py`) loses 16 words for operators that do not exist
+  (`blend_top`, `level_chop`, `particlesgpu`, ...): both tools refuse them as before, by
+  name. `audioosc` is the Audio Oscillator CHOP (`CHOP:audioosci`) and builds. A test
+  walks the table against the KB, and another reads every design the repository holds and
+  fails when a node of one that builds carries a type the KB does not know.
+
+  Measured on 6,303 designs (the test suite's, the reviews', the hand-written ones with
+  115 new shapes for this), through `td_validate`, the type check and both builders before
+  and after. Of the designs that existed, 11 no longer build: 3 for a nested operator with
+  no type, 6 for a type on an operator with no name, 1 for a `containers` entry with an
+  empty type, 1 for the parent. Of 116 different designs that models sent in stored runs,
+  none. The built files differ only for the words the alias table lost or corrected.
 - **`td_validate`'s answer for a design that cannot be read stops at the answer budget and
   says so** (ticket 169; finding 60 of the review of pull requests 210 and 213). That
   answer had a stop of its own: 50 sentences, whatever their size, and no word about the
@@ -2616,6 +2698,36 @@
   callbacks DAT in TouchDesigner too, but its text has not been read, so a built one
   still has none. A test goes over all 61 operators of the KB with a `callbacks`
   parameter and holds the reason for each of the eight without an entry.
+- **A parameter named in another letter case keeps the design's value** (ticket 156). A Web
+  Server DAT with `"MinProtocol": "tls13"` was built with two lines, `MinProtocol 0 tls13`
+  and the builder's own `minprotocol 0 tls12`, and no warning. TouchDesigner 2025.33550 does
+  not read a built-in parameter under another letter case at all (seen on a SOP to POP), so
+  the design's value was lost, with the second line or without it. The build found an
+  operator's parameter list by a name made from its type word, which misses 261 operators of
+  KB 0.2.2 ("Web Server DAT", "Alembic In POP"); on those any such name went into the file as
+  given.
+  - *Now* the list is found by the operator's build token, for every operator of the KB. A
+    name that is one of its parameters but for the letter case is written under the
+    parameter's own name, once, with the design's value, and the build's `adjusted` lines
+    say so (`web1: MinProtocol written as minprotocol`). So are the five parameters new in
+    2025.33550 that the builder has measured itself and KB 0.2.2 does not list. A name
+    spelled exactly is never changed (Annotate COMP has `opviewer` and `Opviewer`; the
+    second was written as another `opviewer` line), a name that fits two is written as
+    given, and a component's own custom parameter keeps its capital letter beside a
+    built-in one of the same name.
+  - *The builder's own values* no longer replace a design's: a name it looks for itself is
+    found in any letter case (`attribscope` on a SOP to CHOP, `outputattrs` on a GLSL POP,
+    the links `pixeldat`, `computedat` and `callbacks`, and `connectorder`, which decides
+    the In op a wire reaches). `"Callbacks": "my_dat"` on a Script CHOP was built pointing
+    at an empty helper DAT.
+  - *No built file holds a parameter twice.* Of two values for one parameter (`Period` and
+    `period`, or `t` and `tx`) the last is written and a warning names both; a value and its
+    expression under two spellings are one line that holds both, and an empty link beside
+    the helper DAT the build docks is one line. The Texture Map POP warning about
+    values TouchDesigner will not keep now sees a name in any letter case.
+  - *Not changed:* a name that matches no parameter is still written as given, and
+    `td_validate` still reports a name in another letter case under `params` of a top-level
+    operator.
 - **A design's own helper DAT is linked wherever it stands in the list** (ticket 160). A
   design may bring its own DAT for an operator's code and name it by the convention, such
   as `script1_callbacks` for `script1`. Listed after the operator it was linked; listed
@@ -2638,6 +2750,30 @@
   TouchDesigner gives a new one, and an `adjusted` line says so; it held that text when
   listed last and nothing when listed first. An empty link value in the design is written
   as one line, the link, and no longer as an empty line before it.
+- **A conversion operator wired from a component reads that component** (ticket 168, review
+  finding 58). The build turns the first wire into a conversion operator (`sopto`, `topto`
+  and `datto` CHOP, `chopto` TOP, SOP and DAT, `sopto` DAT) into its source parameter. It
+  kept only the last part of the source's path: a wire from `shape`, or from
+  `shape/out1`, gave `op('out1')`, which is another operator at that level or none. The
+  build answered SUCCESS, and inside a component `td_validate` called the design valid.
+  - The parameter gets the path the operator sees the source by, `op('shape/out1')`, at
+    any depth, in a `.toe` and a `.tox`. A source above the operator keeps its way up
+    (`op('../b')`).
+  - `td_validate` calls such a wire valid at the top level too, when the Out op is of the
+    family the operator reads. It refused it there ("Cannot connect SOP to CHOP").
+  - A wire and a source parameter that name two operators (`b` wired in, `"sop": "b2"`)
+    are refused by both tools in one sentence. The parameter won before and the wire was
+    lost without a word. With the same operator in both it builds as before. An
+    expression is judged only when it is `op('...')`; a SOP wired into a CHOP to SOP is
+    that operator's real input and is no second source.
+  - The rules are in `MCP/engine/core/wires.py` (`seen_from`, `source_named`,
+    `two_sources`), where both tools ask.
+  - Measured on 3,096 designs, each through `td_validate` and both builders before and
+    after: all 1,431 of the corpus with a conversion operator or a wire from a component,
+    every fourth of the rest, and the 42 hand-written ones for conversion operators. The
+    only built files that differ are those of 28 of the 33 designs written for this
+    change. 41 designs are refused now for two sources: 39 made at random, 2 written for
+    it.
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

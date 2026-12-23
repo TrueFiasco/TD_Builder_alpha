@@ -36,6 +36,7 @@ RESOLUTION = "resolution"    # ``resolution: [w, h]`` -> resolutionw, resolution
 VECTOR = "vector"            # ``t: [1, 2, 3]`` -> tx, ty, tz
 INDEXED = "indexed"          # ``fromrange: [0, 1]`` -> fromrange1, fromrange2
 NO_LABEL = "no_label"        # a name with a space that is no label: left out, with a warning
+TWICE = "twice"              # given again further on: left out, with a warning
 
 # Vector parameter expansion: t, r, s, p, pivot -> tx/ty/tz, rx/ry/rz, etc.
 VECTOR_PARAMS = {
@@ -75,8 +76,8 @@ class Entry(NamedTuple):
 
     ``kind``        which way it goes (``STEP`` ...; ``RAW``: past the menu step)
     ``given``       its name as the design gives it
-    ``written``     the name it is written under (``STEP``, ``RAW``; for ``NO_LABEL`` the
-                    name that was refused), else ""
+    ``written``     the name it is written under (``STEP``, ``RAW``, ``TWICE``; for
+                    ``NO_LABEL`` the name that was refused), else ""
     ``value``       its value, read (``param_values.value_and_expr``). ``STEP``: what the
                     menu step gets, which beside an expression is the constant written
                     with it (0 unless the design gives one)
@@ -92,9 +93,58 @@ class Entry(NamedTuple):
     names: tuple = ()
 
 
+def split_list(param_name, value) -> Optional[tuple]:
+    """How the build splits a list given for a parameter: (``RESOLUTION``, ``VECTOR`` or
+    ``INDEXED``, the names it goes by as ``Entry.names`` has them). None for a value that is
+    no list, and for a list the build writes as one text."""
+    if not isinstance(value, (list, tuple)):
+        return None
+    lower = str(param_name).lower()
+    if lower == "resolution":
+        return RESOLUTION, ("resolutionw", "resolutionh")
+    if lower in VECTOR_PARAMS and len(value) > 1:
+        return VECTOR, tuple(VECTOR_PARAMS[lower])
+    if lower in INDEXED_PARAMS:
+        return INDEXED, (INDEXED_PARAMS[lower],)
+    return None
+
+
+def component_names(param_name, value) -> Optional[tuple]:
+    """The name each component of a list is written under, or None (``split_list``). A
+    vector has as many as TouchDesigner gives it: a component beyond them is not written."""
+    split = split_list(param_name, value)
+    if split is None:
+        return None
+    kind, names = split
+    return tuple(f"{names[0]}{i + 1}" for i in range(len(value))) if kind == INDEXED else names
+
+
 def entries(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
             strict: bool = True) -> Iterator[Entry]:
-    """Each parameter of ``params`` on its way into the file, in the order written.
+    """Each parameter of ``params`` on its way into the file, in the order written, and no
+    parameter twice (ticket 156): when several names of the design are the same one
+    ("Period" and "period"), the last is written (``STEP`` or ``RAW``) and the others are
+    ``TWICE``. The last is this builder's rule; which of two equal lines TouchDesigner reads
+    has not been measured, so a file never holds two. A value and, under the other name, an
+    expression without one are no two values: the value is written beside the expression, as
+    ``design.merged_params`` keeps it under one name. The other arguments, and what
+    ``strict`` does, are ``_walk``'s."""
+    walked = list(_walk(params, td_type, op_type, owner, resolve=resolve, strict=strict))
+    last = {entry.written: i for i, entry in enumerate(walked) if entry.kind in (STEP, RAW)}
+    for i, entry in enumerate(walked):
+        kept = last.get(entry.written, i) if entry.kind in (STEP, RAW) else i
+        if kept == i:
+            yield entry
+        elif (entry.kind == STEP and not entry.expression
+              and walked[kept].expression and walked[kept].value == 0):
+            walked[kept] = walked[kept]._replace(value=entry.value)
+        else:
+            yield entry._replace(kind=TWICE)
+
+
+def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
+          strict: bool = True) -> Iterator[Entry]:
+    """Each parameter of ``params``, one after the other, as the design gives it.
 
     ``td_type`` is the operator's token (``"TOP:noise"``), ``op_type`` its type as the
     design gives it, ``owner`` its name (for the message of a value that is no value).
@@ -122,23 +172,9 @@ def entries(params: dict, td_type: str, op_type: str, owner: str, *, resolve=Non
             if strict:
                 raise
             continue
-        lower = param_name.lower()
-        # Handle resolution specially
-        if lower == "resolution" and isinstance(param_value, (list, tuple)):
-            yield Entry(RESOLUTION, param_name, "", param_value, inline_expression,
-                        ("resolutionw", "resolutionh"))
-            continue
-
-        if lower in VECTOR_PARAMS and isinstance(param_value, (list, tuple)) \
-                and len(param_value) > 1:
-            yield Entry(VECTOR, param_name, "", param_value, inline_expression,
-                        tuple(VECTOR_PARAMS[lower]))
-            continue
-
-        # Handle indexed params like fromrange: [0, 1] -> fromrange1: 0, fromrange2: 1
-        if lower in INDEXED_PARAMS and isinstance(param_value, (list, tuple)):
-            yield Entry(INDEXED, param_name, "", param_value, inline_expression,
-                        (INDEXED_PARAMS[lower],))
+        split = split_list(param_name, param_value)
+        if split is not None:
+            yield Entry(split[0], param_name, "", param_value, inline_expression, split[1])
             continue
 
         # The name it is written under: the KB-derived resolver, then the sibling rule
@@ -171,8 +207,8 @@ def written_unchecked(parts, *, resolve=None) -> List[str]:
     """Every parameter the design gives as ``{"raw": X}`` and a build writes, as
     ``operator.parameter`` with the name the design gives it, in the design's order. A list
     with such a component counts once. Not named, because not written from the value: the
-    parameters of a palette component, the link of a DAT that names its file, and a name
-    that is no parameter."""
+    parameters of a palette component, the link of a DAT that names its file, a name that
+    is no parameter, and a value given again further on."""
     names = []
     for node in parts.design.walk():
         if node.is_palette and not node.parent_form:
@@ -190,7 +226,7 @@ def written_unchecked(parts, *, resolve=None) -> List[str]:
         if isinstance(op_type, str):
             out |= {e.given for e in entries(_parts.writer_params(node, parts), token, op_type,
                                              node.name, resolve=resolve, strict=False)
-                    if e.kind == NO_LABEL}
+                    if e.kind in (NO_LABEL, TWICE)}
         names += [f"{node.name}.{k}" for k in asked if k not in out]
     return names
 

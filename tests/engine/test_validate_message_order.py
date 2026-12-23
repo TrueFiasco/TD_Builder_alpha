@@ -31,12 +31,14 @@ bootstrap.setup()
 
 from validation.schema_validator import SchemaValidator  # noqa: E402
 
-# An object like {"x": 1} is no parameter value. The names are out of alphabetical order on
-# purpose: the answer follows the design. Twelve operators: the tenth comes after the second.
+# A list in a list is no parameter value, and the schema stage is the one that says so: an
+# object like {"x": 1} is refused before it, by the sentence the build gives (ticket 166).
+# The names are out of alphabetical order on purpose: the answer follows the design. Twelve
+# operators: the tenth comes after the second.
 FAULTY = ["period", "amp", "seed", "harmon", "exponent", "rough"]
 DESIGN = {"operators": [
     {"name": f"n{i}", "type": "noise", "family": "TOP",
-     "params": {name: {"x": i} for name in (FAULTY if i in (2, 10) else FAULTY[:1])}}
+     "params": {name: [[i]] for name in (FAULTY if i in (2, 10) else FAULTY[:1])}}
     for i in range(12)]}
 PLACES = [f"operators.{i}.parameters.{name}"
           for i in range(12) for name in (FAULTY if i in (2, 10) else FAULTY[:1])]
@@ -104,8 +106,10 @@ def test_one_design_has_one_answer_under_every_hash_seed(tmp_path):
     for who in ("tool", "command line"):
         said = [answer[who] for answer in answers]
         assert said[0] == said[1] == said[2], who
-        places = [e["location"] for e in json.loads(said[0])["errors"]]
-        assert places == PLACES, who
+        errors = json.loads(said[0])["errors"]
+        # only the schema stage has the order under test: a design refused before it proves nothing
+        assert {(e["stage"], "location" in e) for e in errors} == {("schema", True)}, errors[0]
+        assert [e["location"] for e in errors] == PLACES, who
 
 
 def _said(document):

@@ -39,7 +39,7 @@ import bootstrap  # noqa: E402
 
 bootstrap.setup()
 
-from core import design_parts, menu_values, param_names, param_values  # noqa: E402
+from core import design_parts, menu_index, menu_values, param_names, param_values  # noqa: E402
 from core import custom_pars  # noqa: E402
 from meta_agentic.execution import param_name_resolver as resolver  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as tb  # noqa: E402
@@ -601,8 +601,7 @@ def test_the_menu_step_of_a_node(fake_kb):
     op = {"name": "n1", "type": "noise", "family": "TOP",
           "parameters": {"type": {"value": "Sparse", "mode": "constant"}, "Monochrome": True,
                          "amp": {"expr": "me.digits", "value": 2}, "harmon": "op('a')[0]",
-                         "t": [1, 2, 3], "resolution": [64, 64], "No Such": 1,
-                         "period": {"x": 1}}}
+                         "t": [1, 2, 3], "resolution": [64, 64], "No Such": 1}}
     assert _steps(op) == [
         ("type", "type", "Sparse", None), ("Monochrome", "mono", True, None),
         ("amp", "amp", 2, "me.digits"), ("harmon", "harmon", 0, "op('a')[0]")]
@@ -610,6 +609,13 @@ def test_the_menu_step_of_a_node(fake_kb):
     step = next(menu_values.menu_step(nodes["n1"], parts))
     assert (step.given, step.written, step.value, step.expression) == \
         ("type", "type", "Sparse", None)
+    # a value no build reads is a problem of the design (ticket 166), and is passed over
+    bad = dict(op, parameters=dict(op["parameters"], period={"x": 1}))
+    parts = design_parts.settle({"operators": [bad]})
+    said, = parts.problems
+    assert said.startswith("'n1': parameter 'period' is {'x': 1}. ")
+    assert [tuple(x) for x in menu_values.menu_step(next(iter(parts.design.walk())), parts)] == \
+        _steps(op)
 
 
 def test_a_node_no_parameter_is_written_for_has_no_menu_step(fake_kb):
@@ -742,20 +748,47 @@ def _shown(value):
     return repr(value) if not isinstance(value, dict) else json.dumps(value, sort_keys=True)
 
 
+def written_twice(folder) -> list:
+    """A sentence for each parameter a ``.parm`` file below ``folder`` holds more than once,
+    whatever letter case its name is in (ticket 156). Two names that differ only by case
+    are two parameters when each is one: a component's own custom parameter (written with
+    mode 64 or 113) beside the panel's, or two the KB lists for the operator."""
+    said = []
+    for path in sorted(Path(folder).rglob("*.parm")):
+        lines = {}
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip() and line != "?":
+                lines.setdefault(line.split(" ", 1)[0].lower(), []).append(line)
+        if all(len(found) == 1 for found in lines.values()):
+            continue
+        node = path.with_suffix(".n")
+        token = node.read_text(encoding="utf-8").split("\n", 1)[0].strip() if node.exists() else ""
+        listed = {p.get("code") for op in param_names.load_kb()["operators"]
+                  if menu_index.entry_key(op) == token for p in op.get("parameters") or []}
+        for found in lines.values():
+            names = [line.split(" ", 1)[0] for line in found]
+            real = [n in listed or line.split(" ")[1] in ("64", "113")
+                    for n, line in zip(names, found)]
+            if len(found) > 1 and (len(set(names)) < len(names) or not all(real)):
+                said.append(f"{path.relative_to(folder).as_posix()} ({token}): {found}")
+    return said
+
+
 def compare_one_build(design, as_tox, out):
     """Build ``design`` with the menu step watched; compare, node by node, what reached
     ``resolve_menu_value`` with what ``menu_step`` yields.
 
     -> None when the build settled no design (it is refused before the first node), else a
     dict: ``nodes`` compared, ``values`` that reached the menu step, ``own`` of them only
-    because of what the build added at write time, and three lists of sentences, each
+    because of what the build added at write time, and four lists of sentences, each
     empty when all is well:
       ``differ``  the writer sent something else than ``menu_step`` yields, told what the
                   build added and linked
       ``alone``   ``menu_step`` asked about the design alone (as a check asks it) is not
                   that same list less the build's own additions, or an addition is no
                   expression
-      ``chain``   the builder's own working-out of a dictionary is not ``writer_params``'"""
+      ``chain``   the builder's own working-out of a dictionary is not ``writer_params``'
+      ``twice``   a parameter a file of the build holds more than once (``written_twice``)"""
     seen, at, facts, chain = {}, [], {}, []
     real_value = tb.resolve_menu_value
     real_lines = tb.ToeBuilderBridge._param_lines
@@ -813,7 +846,8 @@ def compare_one_build(design, as_tox, out):
     parts = getattr(b, "_parts", None)
     if parts is None:
         return None
-    result = {"nodes": 0, "values": 0, "own": 0, "differ": [], "alone": [], "chain": chain}
+    result = {"nodes": 0, "values": 0, "own": 0, "differ": [], "alone": [], "chain": chain,
+              "twice": written_twice(out) if built else []}
 
     def pair(step):
         return step.written, _shown(step.value)
@@ -844,7 +878,7 @@ def compare_one_build(design, as_tox, out):
 def compare_builds(rows, out):
     """``compare_one_build`` over (label, design) rows, both builders: (totals, sentences)."""
     total = {"designs": 0, "builds": 0, "nodes": 0, "values": 0, "own": 0}
-    said = {"differ": [], "alone": [], "chain": []}
+    said = {"differ": [], "alone": [], "chain": [], "twice": []}
     for label, design in rows:
         total["designs"] += 1
         for as_tox in (False, True):
@@ -865,13 +899,28 @@ def test_the_pass_sees_what_the_writer_sends_through_the_menu_step(tmp_path):
     (written name, value) pairs that reach ``resolve_menu_value``, in the same order. The
     only values a check of the design alone does not see are the ones the build adds
     itself at write time (a conversion operator's source from its first wire), each an
-    expression. Run over a whole corpus with ``TD_DESIGN_CORPUS``."""
+    expression. And no ``.parm`` file holds a parameter twice (ticket 156). Run over a
+    whole corpus with ``TD_DESIGN_CORPUS``."""
     total, said = compare_builds(_corpus(), tmp_path / "out")
     print(f"\nmenu step, the writer against menu_step: {total}; "
           + "; ".join(f"{key} {len(found)}" for key, found in said.items()))
     assert total["builds"] > 300 and total["values"] > 300, total
     assert {key: found[:10] for key, found in said.items()} == \
-        {"differ": [], "alone": [], "chain": []}
+        {"differ": [], "alone": [], "chain": [], "twice": []}
+
+
+def test_a_parameter_a_file_holds_twice_is_named(tmp_path, fake_kb):
+    """The walk above can fail, and knows two parameters from one given twice."""
+    def says(token, *lines):
+        (tmp_path / "n1.n").write_text(f"{token}\ntile 0 0 1 1\nend\n", encoding="utf-8")
+        (tmp_path / "n1.parm").write_text("\n".join(("?", *lines, "?", "")), encoding="utf-8")
+        return written_twice(tmp_path)
+    assert says("TOP:noise", "period 0 1", "seed 0 1") == []
+    assert says("TOP:noise", "period 0 1", "period 0 2") == [
+        "n1.parm (TOP:noise): ['period 0 1', 'period 0 2']"]
+    assert len(says("TOP:noise", "Period 0 1", "period 0 2")) == 1
+    assert says("COMP:container", "align 0 left", "Align 64 left") == []
+    assert len(says("COMP:container", "align 0 left", "Align 0 left")) == 1
 
 
 def test_the_comparison_notices_a_value_the_pass_would_miss(tmp_path, monkeypatch, fake_kb):

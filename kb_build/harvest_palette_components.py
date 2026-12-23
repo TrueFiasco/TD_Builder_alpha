@@ -148,7 +148,9 @@ def _td_exec(script: str, timeout: float = 120.0) -> dict:
         TD_API_URL + "/api/td/server/exec", data=body,
         headers={"Content-Type": "application/json",
                  "Authorization": "Bearer " + token}, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    # Straight to TouchDesigner: a proxy would receive the token and the script.
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with direct.open(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 

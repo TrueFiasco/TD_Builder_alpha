@@ -579,6 +579,13 @@ def _parm_line(code: str, mode, value, expr=None) -> str:
     return f"{code} {mode} {token}"
 
 
+def _twice_warning(name: str, code: str, dropped: list, kept) -> str:
+    """The warning for a parameter a design gives more than once (ticket 156)."""
+    shown = ", ".join(str(v)[:40] for v in dropped + [kept])
+    return (f"'{name}': the parameter {code} is given more than once ({shown}); only the "
+            f"last, {str(kept)[:40]}, was written.")
+
+
 def _py_str_literal(s: str) -> str:
     """A single-quoted Python string literal for `s`, safe to embed in a TD parameter
     EXPRESSION that _parm_line then double-quotes for the .parm line (G6).
@@ -767,6 +774,30 @@ class ToeBuilderBridge:
     # One parameter value of a design -> (value, expression or None, may be promoted);
     # an object that is no value fails the build. core/param_values.py (ticket 104).
     _value_and_expr = staticmethod(_VALUES.value_and_expr)
+
+    def _say_name(self, owner: str, given, written: str):
+        """One `adjusted` line: the design's name for a parameter was read as `written`."""
+        self._adjusted[f"{owner}: {given} written as {written}"] = True
+
+    def _write_parm(self, path: str, lines: list, name: str):
+        """Write a node's .parm file (`lines` from "?" to "?") with one line for each
+        parameter, however many of the builder's steps gave it one (ticket 156): a vector
+        and one of its components, or an empty link and the helper DAT docked for it.
+        The last line stays (the builder's own links come last); a value of the design that
+        goes with another line is named in a warning."""
+        given, last = {}, {}
+        for i, line in enumerate(lines):
+            if line != "?":
+                code = line.split(" ", 1)[0]
+                given.setdefault(code, []).append(line.split(" ", 2)[2])
+                last[code] = i
+        for code, values in given.items():
+            dropped = [v for v in values[:-1] if v not in ('""', values[-1])]
+            if dropped:
+                self._warn(_twice_warning(name, code, dropped, values[-1]))
+        once = [line for i, line in enumerate(lines)
+                if line == "?" or last[line.split(" ", 1)[0]] == i]
+        self._write_file(path, "\n".join(once) + "\n")
 
     def _writer_params(self, op: dict, worked_out: dict, own=None, linked=None) -> dict:
         """The dictionary the parameter writer (_param_lines) gets for ``op``:
@@ -1158,7 +1189,7 @@ end
                                         container_path, parent_path, name)
         parm_lines += custom_lines
         parm_lines.append("?")
-        self._write_file(f"{container_path}.parm", "\n".join(parm_lines) + "\n")
+        self._write_parm(f"{container_path}.parm", parm_lines, name)
         if custom:
             self._write_custom_parameters(container_path, *custom)
 
@@ -1222,6 +1253,7 @@ end
         core/menu_values.py, which a check of a design's menu values walks too (ticket
         104). What is written for each is decided here."""
         lines = []
+        twice = {}      # {name written: the values given for it before the last one}
 
         # resolve_param_name is looked up here, at call time: the KB-derived resolver
         # (param_name_resolver, which asks core/param_names.py).
@@ -1229,8 +1261,10 @@ end
             param_name, param_value = entry.given, entry.value
             # Handle resolution specially
             if entry.kind == _MENU.RESOLUTION:
-                lines.append(_parm_line("resolutionw", 0, _VALUES.plain(param_value[0])))
-                lines.append(_parm_line("resolutionh", 0, _VALUES.plain(param_value[1])))
+                for i, comp_name in enumerate(entry.names):
+                    value, expr, _auto = self._value_and_expr(name, comp_name, param_value[i])
+                    lines.append(_parm_line(comp_name, 49, value, expr) if expr
+                                 else _parm_line(comp_name, 0, value))
                 continue
 
             # Handle vector parameter expansion: t, r, s, p, pivot -> tx/ty/tz, rx/ry/rz, etc.
@@ -1276,6 +1310,10 @@ end
                            f"(get_operator_info lists them).")
                 continue
 
+            if entry.kind == _MENU.TWICE:
+                twice.setdefault(entry.written, []).append(entry.expression or param_value)
+                continue
+
             # The name the parameter is written under (BUG-001: the KB-derived resolver,
             # then the sibling rule) and the expression it runs on, given or detected.
             td_param_name = entry.written
@@ -1302,7 +1340,11 @@ end
                 self._warn(f"'{name}': '{param_name}' was given a list, which the builder cannot "
                            f"split for this parameter; it was written as the text "
                            f"{str(td_value)[:60]!r}. Set each component by its own name.")
-            renamed = str(td_param_name).lower() != str(param_name).lower()
+            if td_param_name in twice:
+                self._warn(_twice_warning(name, td_param_name, twice[td_param_name],
+                                          expression or param_value))
+            # another name, or the parameter's own in another letter case (ticket 156)
+            renamed = str(td_param_name) != str(param_name)
             revalued = (not expression and not isinstance(param_value, bool)
                         and str(td_value).lower() != str(param_value).lower())
             if renamed or revalued:
@@ -1526,7 +1568,8 @@ end
         # =================================================================
         # BUG-013 FIX: Auto-populate conversion operator params from wire inputs
         # Conversion operators (sopToCHOP, chopToTOP, etc.) need explicit source
-        # parameter. If wired but param not set, auto-populate from first input.
+        # parameter. If wired but param not set, auto-populate from first input, by the
+        # path the operator sees that source by (core/wires.py; ticket 168).
         # =================================================================
         # What this build adds to the parameters at write time, which no reading of the
         # design alone gives: handed to core/design_parts.writer_params (_writer_params).
@@ -1537,9 +1580,7 @@ end
             param_keys_lower = [p.lower() for p in params.keys()]
 
             if req_param not in params and req_param.lower() not in param_keys_lower:
-                # Extract source operator name from the first input
-                source_path = rows[0][1]
-                source_name = source_path.split("/")[-1] if "/" in source_path else source_path
+                source_name = _WIRES.seen_from(rows[0][1], container_path)
                 # REGRESSION FIX: Wrap in op('...') for expression mode (mode 49)
                 # Conversion operator params (dat, sop, chop, top) need expression syntax
                 params[req_param] = own_params[req_param] = f"op('{source_name}')"
@@ -1551,14 +1592,14 @@ end
         # This prevents unwanted normal/UV channels from being generated
         # =================================================================
         if td_type == "CHOP:sopto":
-            if "attribscope" not in params and "attscope" not in params:
+            if not {"attribscope", "attscope"} & {str(k).lower() for k in params}:
                 params["attribscope"] = "P"
                 self.log(f"    Auto-set {name}.attribscope = P (position-only default)")
 
         # Builder-convenience: a GLSL POP imported with outputattrs='' leaves P undeclared
         # and fails to compile. Default outputattrs='P' when the design omits it (mirrors the
         # sopToCHOP attribscope default above); an explicit value is preserved.
-        if is_glsl_pop and "outputattrs" not in params:
+        if is_glsl_pop and "outputattrs" not in {str(k).lower() for k in params}:
             params["outputattrs"] = "P"
             self.log(f"    Auto-set {name}.outputattrs = P (GLSL POP default)")
 
@@ -1607,7 +1648,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # `parameters` the same way an operator does (BUG 2).
         parm_lines = ["?"]
         parm_lines += self._param_lines(
-            self._writer_params(op, {k: v for k, v in params.items() if k not in docked_wiring},
+            self._writer_params(op, {k: v for k, v in params.items()
+                                     if str(k).lower() not in docked_wiring},
                                 own=own_params, linked=sorted(docked_wiring)),
             td_type, op_type, full_path, container_path, name)
         parm_lines += custom_lines + list_lines
@@ -1648,7 +1690,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         parm_lines.extend(_left_out_lines(td_type, parm_lines))
 
         parm_lines.append("?")
-        self._write_file(f"{full_path}.parm", "\n".join(parm_lines) + "\n")
+        self._write_parm(f"{full_path}.parm", parm_lines, name)
 
         # BUG-3: wires INTO an external-tox comp -> TD-native compinputs block in
         # <name>.network (same machinery as palette placeholders; policy inside).
@@ -1696,6 +1738,9 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             raise ValueError(" ".join(errors))
         for w in warnings:
             self._warn(w)
+        for given in params:
+            if _ITEM_LISTS.is_item(td_type, given) and given != given.lower():
+                self._say_name(name, given, given.lower())
         lines = []
         for code, value in values:
             value, expr, promote = self._value_and_expr(name, code, value)
@@ -1899,7 +1944,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                                               self._design_exprs.get(id(op)), beside))
         for i, spec in enumerate(specs):
             hp = spec.get("host_param")
-            set_to = self._parameters(op).get(hp) if hp else None
+            set_to = _DESIGN.value_of(self._parameters(op), hp) if hp else None
             child = docked.get(i)
             if child is None:
                 own = host_name + spec["suffix"]
@@ -2102,9 +2147,9 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # Local view only — never mutate the caller's design dict. docked_wiring carries the
         # builder-owned docked-DAT links (host_param -> child), which _write_docked_dats only
         # emits for children the design didn't already provide, so a plain merge is safe.
-        params = dict(params)
-        if docked_wiring:
-            params.update(docked_wiring)
+        docked_wiring = docked_wiring or {}
+        params = {k: v for k, v in params.items() if str(k).lower() not in docked_wiring}
+        params.update(docked_wiring)
         # `uniforms` arrives checked and normalised by glsl_uniforms.check_uniforms (both
         # the dict and the list form; a malformed value already failed the build):
         # [{"name", "values", "exprs", "type"}], one value/expression per component.
@@ -2112,7 +2157,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self.log(f"    Building GLSL parm with {len(uniforms)} uniforms")
 
         # Shader DAT reference (pixeldat or shader_dat)
-        shader_dat = params.get("pixeldat") or params.get("shader_dat") or op.get("shader_dat")
+        shader_dat = (_DESIGN.value_of(params, "pixeldat")
+                      or _DESIGN.value_of(params, "shader_dat") or op.get("shader_dat"))
+        for given in params:
+            if str(given).lower() == "pixeldat" and given != "pixeldat":
+                self._say_name(op.get("name", ""), given, "pixeldat")
         if shader_dat:
             value, expr, _ = self._value_and_expr(op.get("name"), "pixeldat", shader_dat)
             lines.append(_parm_line("pixeldat", 49, value, expr) if expr
@@ -2120,10 +2169,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
 
         # Other parameters, written the way every operator's are: expressions, vectors and
         # names included.
-        wired = set(docked_wiring or {}) | {"pixeldat", "shader_dat"}
+        wired = set(docked_wiring) | {"pixeldat", "shader_dat"}
         lines += self._param_lines(
-            self._writer_params(op, {k: v for k, v in params.items() if k not in wired},
-                                own=own_params, linked=sorted(docked_wiring or {})),
+            self._writer_params(op, {k: v for k, v in params.items()
+                                     if str(k).lower() not in wired},
+                                own=own_params, linked=sorted(docked_wiring)),
             td_type, op.get("type", "glsl"), full_path, container_path, op.get("name", ""))
         for pname in wired - {"pixeldat", "shader_dat"}:
             lines.append(_parm_line(pname, 0, params[pname]))
@@ -2148,7 +2198,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                     lines.append(_parm_line(f"vec{idx}value{comp}", 0, v))
 
         lines.append("?")
-        self._write_file(f"{full_path}.parm", "\n".join(lines) + "\n")
+        self._write_parm(f"{full_path}.parm", lines, op.get("name", ""))
 
     def _glsl_pop_uniform_lines(self, uniforms) -> list:
         """Build GLSL POP Vectors-page uniform .parm lines (BUG 4).

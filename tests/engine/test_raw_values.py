@@ -132,6 +132,18 @@ def test_an_expression_listed_for_a_raw_parameter_is_refused():
     assert len(parts.problems) == 1 and "stands alone" in parts.problems[0]
 
 
+def test_a_parameter_that_is_called_raw_is_no_raw_value():
+    """TUIO In DAT has one: ``{"raw": ...}`` is then the whole parameter object."""
+    for params, wrote in (({"raw": True}, (menu_values.STEP, True)),
+                          ({"raw": raw("on")}, (menu_values.RAW, "on"))):
+        parts = settled(op("t1", "tuioin", "DAT", parameters=params))
+        node = next(iter(parts.design.walk()))
+        assert not parts.problems and node.params_or_none() == params
+        entry, = walk(design_parts.writer_params(node, parts), "DAT:tuioin")
+        assert (entry.written, entry.kind, entry.value) == ("raw",) + wrote
+    assert menu_values.written_unchecked(parts, resolve=lambda t, f, n: n) == ["t1.raw"]
+
+
 # ---------------------------------------------------------------------------------------
 # The writer
 # ---------------------------------------------------------------------------------------

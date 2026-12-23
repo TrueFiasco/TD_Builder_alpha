@@ -170,6 +170,14 @@ def test_what_is_not_an_object_is_left_out():
     assert _read("not a design") == {} == _read({"operators": "nope", "containers": 3})
 
 
+@pytest.mark.parametrize("operators", [["noise1"], [_null("n"), 7], {"name": "a"}])
+def test_a_tox_build_stops_on_an_operator_that_is_not_an_object(tmp_path, operators):
+    """The reader skips it (td_validate names it); the .tox build, which groups its
+    operators through the reader, still stops, with a sentence."""
+    with pytest.raises(ValueError, match="must be a list of objects"):
+        _build(tmp_path, {"operators": operators}, tox=True)
+
+
 def test_a_design_inside_the_network_design_wrapper():
     design = {"network_design": {"operators": [_null("a")]}}
     assert _read(design) == {"": ["a"]}

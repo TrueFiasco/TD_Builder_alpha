@@ -82,7 +82,13 @@ osversion 10
 
             # Step 1: Identify parent containers and group children (core/design.py, the
             # one reading of the "parent" form): parent name -> the operators that name
-            # it, the operators that name none, and those by name.
+            # it, the operators that name none, and those by name. The reader leaves out
+            # what is not an object; a build stops on it.
+            for op in flat_operators:
+                if not isinstance(op, dict):
+                    raise ValueError(
+                        f"\"operators\" must be a list of objects such as "
+                        f"{{\"name\": \"noise1\", \"type\": \"TOP:noise\"}}; got {str(op)[:60]!r}.")
             parent_containers, root_operators, container_ops = _DESIGN.parent_groups(network)
 
             # Step 2: Write parent containers first (create directories)

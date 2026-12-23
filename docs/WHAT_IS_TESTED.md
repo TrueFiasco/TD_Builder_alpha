@@ -17,8 +17,9 @@ decide how far to rely on it. Every line comes from the test suite, the CI lanes
   the builder's input limits and the corrections for the next KB build follow 2025.33550, and most
   live checks since 2026-12-18 ran there. Built files opened in 2025.33550: one `.tox`, three
   `.toe` files, the components of the starting-value measurement, the ten `.tox` files that proved
-  the builder writes those starting values, the files of the build-number measurement, and the 23
-  stored GLSL builds of the second skills A/B round. No acceptance probe and no agent eval scenario
+  the builder writes those starting values, the files of the build-number measurement, those of
+  tickets 102 and 156 (read with cooking off and on), and the 23 stored GLSL builds of the second
+  skills A/B round. No acceptance probe and no agent eval scenario
   has run there. In 2025.33070 a file that names 2025.33550 opens only after a dialog; every built
   file names 2025.31760, and a built `.toe` that names it opened there with none.
 - **Claude Code is the only client with recorded runs of the tools**, and the scored ones use the
@@ -165,6 +166,22 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     written starting values equal the made operator's, and no built operator showed a warning. The
     48 operators that reach a device, the network, another process or an outside SDK, and the audio
     operators, were not loaded. The scratch component was deleted and nothing was saved.
+  - What TouchDesigner adds to a built file once it may cook (ticket 102, the description of pull
+    request 221, which was closed without merging): eleven operators in `.tox` files built offline
+    by `main`, beside the same ones made by script, every parameter compared, in a scratch container
+    (16 calls, installed MCP API 1.15.0). With cooking off, a loaded Line, Point or Primitive POP
+    holds no point and a loaded Layer Mix TOP no layer, where one made by script has them at once.
+    As soon as cooking was allowed, with no cook forced, all eleven equalled the made ones, and
+    after a forced cook they still did, their points included: a built file does not lack these
+    blocks. The two custom parameters of a Script CHOP's callbacks (`Valuea`, `Valueb`) were on
+    both sides once cooking was allowed; before that, on one side only. An Annotate COMP whose
+    design sets the `clone` expression of a made one gets its inside and 31 custom parameters, but
+    `pageindex` stays 0 and errors remain inside, so the builder leaves `clone` out. The container
+    was deleted and nothing was saved.
+  - A parameter named in another letter case in a built file (ticket 156, the same calls), on a SOP
+    to POP: with the line `Polygons` alone it reads `ignore`, as if the line were not there; with
+    `polygons` it reads the value written; with both it reads the one under `polygons`.
+    TouchDesigner does not read a built-in parameter under another letter case.
   - The build number a built file names (ticket 100, pull request 198): `.tox` files that differ
     only in the build their `.build` file names (2025.31760, the number every built file names,
     2025.33070 and 2025.33550) were loaded one at a time into a scratch container with cooking off,
@@ -194,7 +211,8 @@ tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-
 [reports/ticket80-eval-follow-ups.md](../reports/ticket80-eval-follow-ups.md) (section 5, the
 compile test); the descriptions of pull requests 104, 106, 107, 113, 114, 117, 119, 122, 125,
 126, 127, 129, 131, 132, 134, 137, 140, 141, 144, 151, 159, 165, 166, 170, 175, 182, 198
-(its "Measurements" section) and 218 (ticket 132's table), and the comment on pull request 192 that records ticket 101's live
+(its "Measurements" section), 218 (ticket 132's table) and 221 (ticket 102; closed, not merged),
+and the comment on pull request 192 that records ticket 101's live
 proof; [KNOWN_ISSUES.md](KNOWN_ISSUES.md) ("A built file names an older build", "Texture Map POP
 `outsidenearfaru/v/w` from a built file"). Kept
 outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written comparison with
@@ -227,7 +245,7 @@ requests 105, 138, 157 and 159.
 |---|---|---|
 | One operator at a time, built offline | The build gate builds each operator offline, collapses and expands it with TouchDesigner's own tools and compares it with a live capture. The README reports 636 of 636 operator tokens exact. | It runs in no CI lane: it is a local check before merging a builder change. |
 | Small networks built offline by an agent | 11 build scenarios: a CHOP chain with an expression, TOP feedback, SOP displacement, instancing, a palette component (audioAnalysis), a GLSL TOP and a GLSL POP shader, a CHOP Execute callback, an external `.tox` reference, one design as both `.tox` and `.toe`, and a scene of 12 or more operators in three families. Plus three scenarios that register a user's component and find it again. Scored from the files on disk and a separate run of the validator. The second skills A/B round ran four of them (s02, s04, s06, s07) twelve times each, and the twelve trials after it ran the same four three times each. | The eval does not open the built files in TouchDesigner; the 23 GLSL builds of the A/B round and the six of the twelve trials after it were loaded by hand afterwards. On the CI runner the nightly replay skips every scenario that builds a file (no TouchDesigner tools there): only s09, s14 and s19–s21 are compared (s18 is replayed, but has no pass rate in the baseline, so it cannot fail the run). |
-| Built files opened in TouchDesigner | Custom parameters and POP point lists, built and read back in 2025.33070. Wires into and out of palette components survive loading. In 2025.33550: a `.tox` with the five operators new there, opened with the right types, wire and values (pull request 113); three `.toe` files of ticket 72, with embedded and with linked shaders; components built with no parameters set, whose 590 operators were read back for ticket 92; ten `.tox` files whose 87 operators started like the same operators made by script, on all 124 starting values written (ticket 101, pull request 192); `.tox` files under three build numbers and a `.toe` that names 2025.33550 (ticket 100, pull request 198); the 23 stored GLSL builds of the A/B round (pull request 159) and the six of the twelve trials after it, whose shaders all compile (ticket 149). In 2025.33070: `.toe` files that name 2025.31760, 2025.33070 and 2025.33550, each in a process of its own, and a script's `loadTox()` of a `.tox` that names 2025.33550, which stopped on the dialog (ticket 100). | A component that is only partly wired from outside "is not yet confirmed in TD". The `.toe` files of ticket 72 were opened in 2025.33550 only. No built `.toe` that names 2025.31760 with ticket 100's seven parameters written has been opened in 2025.33550 (ticket 142 carries it). |
+| Built files opened in TouchDesigner | Custom parameters and POP point lists, built and read back in 2025.33070. Wires into and out of palette components survive loading. In 2025.33550: a `.tox` with the five operators new there, opened with the right types, wire and values (pull request 113); three `.toe` files of ticket 72, with embedded and with linked shaders; components built with no parameters set, whose 590 operators were read back for ticket 92; ten `.tox` files whose 87 operators started like the same operators made by script, on all 124 starting values written (ticket 101, pull request 192); `.tox` files whose eleven operators equalled the made ones on every parameter once cooking was allowed (ticket 102, pull request 221); `.tox` files under three build numbers and a `.toe` that names 2025.33550 (ticket 100, pull request 198); the 23 stored GLSL builds of the A/B round (pull request 159) and the six of the twelve trials after it, whose shaders all compile (ticket 149). In 2025.33070: `.toe` files that name 2025.31760, 2025.33070 and 2025.33550, each in a process of its own, and a script's `loadTox()` of a `.tox` that names 2025.33550, which stopped on the dialog (ticket 100). | A component that is only partly wired from outside "is not yet confirmed in TD". The `.toe` files of ticket 72 were opened in 2025.33550 only. No built `.toe` that names 2025.31760 with ticket 100's seven parameters written has been opened in 2025.33550 (ticket 142 carries it). |
 | Live edits in an open project | The acceptance probes P10 and P16–P21: class docs, identity, topology, capture, diagnostics, mutation status, a create-edit-delete round trip inside a throwaway container (P19) and a save checkpoint (P20). P19 and P20 run only with `TD_ACCEPT_LIVE=1`; with TouchDesigner closed the others pass on the "not running" answer. The release checklist names two manual live suites (ladder phases 3–5, Penrose P10–P12). From 2026-12-18 the changes to the webserver component's behaviour were checked by hand before merging, in a scratch component of a test project, and each pull request's description records the steps and results (pull requests 106, 122, 125, 126, 127, 129, 131, 140, 151, 165). The quality pass of pull request 128 changed the component's code without a live check. | Never against a running TouchDesigner in CI. The three live eval scenarios have never been captured. The steps and results of the manual suites are not in this repository. |
 | Existing files read offline | The acceptance probes for `expand_toe_file`; scenario s11 reads Derivative's `bloom.tox` (0 of 5 at its baseline, a known gap). The component parser on the palette TouchDesigner ships: `tests/engine/test_real_palette_parse.py` reads the palette of the installed TouchDesigner (pull request 144), and four changes to the parser compared its old and new answers on both palettes (pull requests 152, 155, 162 and 182; in 182, every record: 281 components and 9,596 parameter records of 2025.33070, 280 and 9,598 of 2025.33550). | No CI lane: a hosted runner has neither TouchDesigner's file tools nor its palette, so these tests skip there. No eval scenario reads a file other than `bloom.tox` (s11). |
 | Network setups | With the local-only lock on, a call to the machine's own network address was refused (pull request 102). | No recorded run with the client on one machine and TouchDesigner on another. |
@@ -240,7 +258,7 @@ Sources: [eval/build_gate/README.md](../eval/build_gate/README.md); [docs/CI.md]
 into components); [CHANGELOG.md](../CHANGELOG.md) ("How to build is chosen by the job");
 [reports/ticket31-ab-round-2.md](../reports/ticket31-ab-round-2.md); the descriptions of pull
 requests 102, 106, 113, 122, 125, 126, 127, 128, 129, 131, 140, 144, 151, 152, 155, 159, 162, 165
-and 182; for tickets 72, 92, 100 and 101, the records named under "TouchDesigner builds".
+and 182; for tickets 72, 92, 100, 101 and 102, the records named under "TouchDesigner builds".
 
 ## When this page changes
 

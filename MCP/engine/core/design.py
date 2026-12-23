@@ -394,6 +394,17 @@ def merged_params(node: dict, listed: Optional[dict] = None) -> dict:
     return out
 
 
+def value_of(params: dict, code: str):
+    """What ``params`` (``merged_params``) gives for the built-in parameter ``code``, which
+    the builder looks for itself, or None: the build writes a name in any letter case as
+    the parameter it is (ticket 156). Given more than once, the last one counts."""
+    got = None
+    for name, value in params.items():
+        if str(name).lower() == code:
+            got = value
+    return got
+
+
 def listed_expressions(network: dict, roots=(PROJECT_ROOT,)) -> Tuple[Dict[int, dict], List[str]]:
     """Every expression listed apart from its operator, handed to that operator:
     ({id(node): {parameter: expression}}, [one sentence per entry that had no effect]).
@@ -517,7 +528,7 @@ def connector_key(op: dict, listed: Optional[dict] = None, name=None) -> tuple:
         params = merged_params(op, listed)
     except ValueError:
         params = {}
-    order = params.get("connectorder", 0)
+    order = value_of(params, "connectorder")
     if isinstance(order, dict):
         order = order.get("value", 0) if not (order.get("expr") or order.get("expression")) else 0
     n, ok = whole_number(order)

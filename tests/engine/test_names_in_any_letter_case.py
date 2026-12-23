@@ -30,7 +30,7 @@ import bootstrap  # noqa: E402
 
 bootstrap.setup()
 
-from core import design_parts, menu_values, node_layout, param_names  # noqa: E402
+from core import design, design_parts, menu_values, node_layout, param_names  # noqa: E402
 from meta_agentic.execution import param_name_resolver as resolver  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as tb  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
@@ -72,17 +72,17 @@ def fake_kb(monkeypatch):
     monkeypatch.setattr(resolver, "_kb_cache", None)
 
 
-def _built(mode, out, *ops, **design):
+def _built(mode, out, *ops):
     """-> (the .parm lines of the first operator, the builder)."""
-    design = dict({"operators": list(ops)}, **design)
+    given = {"operators": list(ops)}
     if mode == "toe":
         b = tb.ToeBuilderBridge(out, verbose=False)
         b._collapse = lambda name: None
-        b.build_from_design(design, "p")
+        b.build_from_design(given, "p")
     else:
         b = ToxBuilder(str(out), verbose=False)
         b._collapse_tox = lambda name: None
-        b.build_tox(design, "p")
+        b.build_tox(given, "p")
     root = out / ("p.toe.dir/project1" if mode == "toe" else "p.tox.dir/p")
     text = (root / f"{ops[0]['name']}.parm").read_text(encoding="utf-8")
     return [ln for ln in text.splitlines() if ln != "?"], b
@@ -223,8 +223,9 @@ def test_a_parameter_given_twice_is_written_once(tmp_path, fake_kb, mode, parame
                                        "parameters": parameters})
     assert _of(lines, "period") == [f"period 0 {kept}"]
     said = [w for w in b.build_warnings if "period" in w]
-    assert said == [f"'n1': the design gives the parameter period more than once "
-                    f"({', '.join(parameters)}); the last value, {kept}, was written."]
+    shown = ", ".join(str(v) for v in parameters.values())
+    assert said == [f"'n1': the parameter period is given more than once ({shown}); only the "
+                    f"last, {kept}, was written."]
 
 
 @both
@@ -289,6 +290,16 @@ def test_the_layout_plans_no_helper_for_a_link_named_in_another_case():
     for given in ("callbacks", "Callbacks", "CALLBACKS"):
         op = {"name": "s1", "type": "script", "family": "CHOP", "parameters": {given: "own1"}}
         assert node_layout.docked_children(op, "s1", "CHOP:script", specs) == [], given
+
+
+@pytest.mark.parametrize("given", ["connectorder", "ConnectOrder", "CONNECTORDER"])
+def test_the_order_of_a_components_inputs_is_read_in_any_case(given):
+    """Which In op a wire reaches follows the In ops' ``connectorder``: ``in2`` is first."""
+    ins = [{"name": n, "type": "in", "family": "TOP", "parameters": {given: order}}
+           for n, order in (("in1", 5), ("in2", 1))]
+    comp = {"name": "fx", "type": "base", "family": "COMP", "operators": ins}
+    ins, _outs = design.connectors(comp)
+    assert [c["name"] for c in ins] == ["in2", "in1"]
 
 
 @both

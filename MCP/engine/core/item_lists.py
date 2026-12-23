@@ -5,6 +5,11 @@ the operator defines the fields of one item, and the `.parm` file holds every it
 Without the `.cparm` TouchDesigner drops the values in silence and opens the operator with
 its own default items. One rule set for the builder and td_validate.
 
+A design that names no point and no layer gets no list, and needs none: TouchDesigner makes
+the items of a new operator itself (two points on a Line POP, one layer on a Layer Mix TOP)
+as soon as the loaded operator may cook. While cooking is off it reads without them, where
+one made by script has them at once (2025.33550, ticket 102).
+
 Which fields a point has follows from the operator's own settings: a colour needs an
 attribute named `color`, a line break needs `multiplelinestrips`, and so on. A value for a
 field the settings do not switch on cannot arrive, so it is a warning that names the setting.

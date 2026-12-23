@@ -35,6 +35,7 @@ RESOLUTION = "resolution"    # ``resolution: [w, h]`` -> resolutionw, resolution
 VECTOR = "vector"            # ``t: [1, 2, 3]`` -> tx, ty, tz
 INDEXED = "indexed"          # ``fromrange: [0, 1]`` -> fromrange1, fromrange2
 NO_LABEL = "no_label"        # a name with a space that is no label: left out, with a warning
+TWICE = "twice"              # given again further on: left out, with a warning
 
 # Vector parameter expansion: t, r, s, p, pivot -> tx/ty/tz, rx/ry/rz, etc.
 VECTOR_PARAMS = {
@@ -74,8 +75,8 @@ class Entry(NamedTuple):
 
     ``kind``        which way it goes (``STEP`` ...)
     ``given``       its name as the design gives it
-    ``written``     the name it is written under (``STEP``; for ``NO_LABEL`` the name that
-                    was refused), else ""
+    ``written``     the name it is written under (``STEP``, ``TWICE``; for ``NO_LABEL`` the
+                    name that was refused), else ""
     ``value``       its value, read (``param_values.value_and_expr``). ``STEP``: what the
                     menu step gets, which beside an expression is the constant written
                     with it (0 unless the design gives one)
@@ -93,7 +94,22 @@ class Entry(NamedTuple):
 
 def entries(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
             strict: bool = True) -> Iterator[Entry]:
-    """Each parameter of ``params`` on its way into the file, in the order written.
+    """Each parameter of ``params`` on its way into the file, in the order written, and each
+    one that reaches the menu step only once: when several names of the design are the same
+    parameter ("Period" and "period"), the last one is written, as TouchDesigner reads the
+    last line of a file that has two, and the others are ``TWICE`` (ticket 156). The other
+    arguments, and what ``strict`` does, are ``_walk``'s."""
+    walked = list(_walk(params, td_type, op_type, owner, resolve=resolve, strict=strict))
+    last = {entry.written: i for i, entry in enumerate(walked) if entry.kind == STEP}
+    for i, entry in enumerate(walked):
+        if entry.kind == STEP and last[entry.written] != i:
+            entry = entry._replace(kind=TWICE)
+        yield entry
+
+
+def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
+          strict: bool = True) -> Iterator[Entry]:
+    """Each parameter of ``params``, one after the other, as the design gives it.
 
     ``td_type`` is the operator's token (``"TOP:noise"``), ``op_type`` its type as the
     design gives it, ``owner`` its name (for the message of a value that is no value).

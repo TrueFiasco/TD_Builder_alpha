@@ -966,8 +966,8 @@
     the component (`./back` on a Slider COMP) or a component of TouchDesigner's own
     (`op.TDTox...`, `/sys/...`); an expression that reads an extension (`me.EncloseOPs` on
     an Annotate COMP); the link to a helper DAT (`callbacks`: the docking table writes it
-    with the DAT); a field of a sequence block (the points of a Line POP, ticket 102); a
-    parameter marked `machine_menu`; a value equal to the declared default. A palette
+    with the DAT); a field of a sequence block (the points of a Line POP: TouchDesigner
+    makes the block itself once the operator may cook, ticket 102); a parameter marked `machine_menu`; a value equal to the declared default. A palette
     component and an `external_tox` placeholder get none, and neither does a node the build
     makes itself (the root, a helper DAT).
   - *On the values of the KB half* (199 on 135 operators, measured on TouchDesigner
@@ -2325,6 +2325,31 @@
   callbacks DAT in TouchDesigner too, but its text has not been read, so a built one
   still has none. A test goes over all 61 operators of the KB with a `callbacks`
   parameter and holds the reason for each of the eight without an entry.
+- **A parameter named in another letter case keeps the design's value** (ticket 156). A Web
+  Server DAT with `"MinProtocol": "tls13"` was built with two lines, `MinProtocol 0 tls13`
+  and the builder's own `minprotocol 0 tls12`, and no warning. TouchDesigner 2025.33550 does
+  not read a built-in parameter under another letter case at all (seen on a SOP to POP), so
+  the design's value was lost, with the second line or without it. The build found an
+  operator's parameter list by a name made from its type word, which misses 257 operators
+  ("Web Server DAT", "Alembic In POP"); on those any such name went into the file as given.
+  - *Now* the list is found by the operator's build token, for every operator of the KB. A
+    name that is one of its parameters but for the letter case is written under the
+    parameter's own name, once, with the design's value, and the build's `adjusted` lines
+    say so (`web1: MinProtocol written as minprotocol`). A name spelled exactly is never
+    changed (Annotate COMP has `opviewer` and `Opviewer`; one was written over the other), a
+    name that fits two is written as given, and a component's own custom parameter keeps
+    its capital letter beside a built-in one of the same name.
+  - *The builder's own values* no longer replace a design's: a name it looks for itself is
+    found in any letter case (`attribscope` on a SOP to CHOP, `outputattrs` on a GLSL POP,
+    the links `pixeldat`, `computedat` and `callbacks`). `"Callbacks": "my_dat"` on a Script
+    CHOP was built pointing at an empty helper DAT.
+  - *No built file holds a parameter twice.* Of two values for one parameter (`Period` and
+    `period`, or `t` and `tx`) the last is written and a warning names both; an empty link
+    beside the helper DAT the build docks is one line. The Texture Map POP warning about
+    values TouchDesigner will not keep now sees a name in any letter case.
+  - *Not changed:* a name that matches no parameter is still written as given, and
+    `td_validate` still reports a name in another letter case under `params` of a top-level
+    operator.
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

@@ -52,27 +52,15 @@ def _load_kb() -> Dict:
     return _kb_cache
 
 
-# Ticket 100: the parameter codes the KB in use lists per operator, keyed by build token.
-_codes_by_token: Dict[str, frozenset] = {}
-_codes_from: Optional[Dict] = None
-
-
 def kb_lists_parameter(build_token: str, code: str) -> bool:
     """True when the KB in use lists parameter `code` on the operator whose `build_token`
     is `build_token` ("POP:sphere"); the KB the names are resolved with. False when no
-    KB can be read."""
-    global _codes_by_token, _codes_from
+    KB can be read. The list is the one the name step reads (core/param_names.codes_of)."""
     try:
         kb = _load_kb()
     except (OSError, ValueError):
         return False
-    if _codes_from is not kb:
-        _codes_by_token = {
-            o["build_token"]: frozenset(p.get("code") for p in o.get("parameters", []) or []
-                                        if p.get("code"))
-            for o in kb.get("operators", []) or [] if o.get("build_token")}
-        _codes_from = kb
-    return code in _codes_by_token.get(build_token, ())
+    return code in _engine_names().codes_of(build_token, kb).get(code.lower(), ())
 
 
 def _get_operator_short_name(op_name: str) -> str:

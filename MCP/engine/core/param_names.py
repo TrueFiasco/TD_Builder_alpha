@@ -11,8 +11,10 @@ writes it with:
       the alias table, then the KB's parameter names and labels of that operator, else
       the name as given
   ``written_name(type, token, name, given names)``
-      the same with the sibling rule: a name that would land on another name the design
-      gives too is kept as given
+      the same with the operator found by its build token, so that a parameter named in
+      another letter case is written under its own name on every operator (ticket 156),
+      and with the sibling rule: a name that would land on another name the design gives
+      too is kept as given
   ``take_file_link(parameters, file)``
       the three file-link names a build takes out of a DAT's parameters
   ``item_list_names(token, parameters)``
@@ -32,6 +34,9 @@ from . import item_lists as _item_lists
 # The parsed KB by the path it was read from, and the name map of each operator asked for.
 _kb_cache: Dict[str, dict] = {}
 _param_cache: Dict[str, Dict[str, str]] = {}
+# {build token: {lower-case name: the codes spelled so}} of the KB ``_codes_from``.
+_codes_by_token: Dict[str, Dict[str, tuple]] = {}
+_codes_from: Optional[dict] = None
 
 
 def load_kb(path=None) -> dict:
@@ -44,6 +49,28 @@ def load_kb(path=None) -> dict:
         with open(path, 'r', encoding='utf-8') as f:
             _kb_cache[key] = json.load(f)
     return _kb_cache[key]
+
+
+def codes_of(td_type: str, kb: Optional[dict] = None) -> Dict[str, tuple]:
+    """The parameters the KB lists for the operator whose build token is ``td_type``
+    ("DAT:webserver"): {name in lower case: the codes spelled so}. Two codes under one name
+    are two parameters that differ only by case (Annotate COMP ``opviewer``, ``Opviewer``).
+    ``kb`` is the parsed KB, by default ``load_kb()``."""
+    global _codes_by_token, _codes_from
+    if kb is None:
+        kb = load_kb()
+    if _codes_from is not kb:
+        found: Dict[str, Dict[str, tuple]] = {}
+        for op in kb.get('operators', []) or []:
+            if not op.get('build_token'):
+                continue
+            codes = found.setdefault(op['build_token'], {})
+            for param in op.get('parameters', []) or []:
+                code = param.get('code')
+                if code and code not in codes.get(code.lower(), ()):
+                    codes[code.lower()] = codes.get(code.lower(), ()) + (code,)
+        _codes_by_token, _codes_from = found, kb
+    return _codes_by_token.get(td_type, {})
 
 
 def _build_param_map(op_name: str, family: str) -> Dict[str, str]:
@@ -329,6 +356,12 @@ def written_name(op_type: str, td_type: str, given: str, given_lower, resolve=No
     """The name the writer writes parameter ``given`` under, on an operator whose design
     type is ``op_type`` and whose token is ``td_type`` ("CHOP:lfo").
 
+    A name that is a parameter of the operator but for its letter case is written as that
+    parameter: TouchDesigner does not read a built-in parameter under another case (seen
+    on 2025.33550). The operator is found by its token, since the name made from its type
+    word misses every KB name of another make ("Web Server DAT"). A name spelled exactly
+    is never changed, and one that fits two parameters is not guessed (ticket 156).
+
     ``given_lower`` are all the names the design gives for the operator, in lower case.
     The sibling rule: a name whose alias lands on ANOTHER name the design gives too
     (Group POP ``group`` -> ``grname``, both given) is kept as given. Writing both would
@@ -339,6 +372,15 @@ def written_name(op_type: str, td_type: str, given: str, given_lower, resolve=No
     family = td_type.split(":")[0] if ":" in td_type else None
     op_type_short = op_type.split(':')[-1] if ':' in op_type else op_type
     name = (resolve or resolve_param_name)(op_type_short, family or "", given)
+    if str(name).lower() == str(given).lower():
+        try:
+            spelled = codes_of(td_type).get(str(given).lower(), ())
+        except (OSError, ValueError):       # no KB to ask: the resolver's answer stands
+            spelled = ()
+        if len(spelled) == 1:
+            name = spelled[0]
+        elif spelled:
+            name = given
     if (name != given
             and str(name).lower() in given_lower
             and str(name).lower() != str(given).lower()):

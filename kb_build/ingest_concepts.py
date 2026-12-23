@@ -16,6 +16,25 @@ import yaml
 import common as C
 
 
+# Checked facts added to a concept's chunk (ticket 05; "C4 n" is the row of the check).
+# Kept here because the definitions come from an untracked corpus file. A term that
+# file does not hold stops the build: the note would reach nobody.
+CONCEPT_NOTES: dict[str, str] = {
+    "Cook":  # C4 19, 36
+        "NOTE: a CHOP that nothing pulls does not cook, and a viewer flag on an operator "
+        "nobody is looking at does not make it cook.",
+    "Optimized Python Expressions":  # C4 35
+        "NOTE: simple references and maths are cheaper than conditionals or function calls "
+        "(about 2x in an Expression CHOP). An expression is re-run when what it reads "
+        "changes, so every frame only if it reads time or something that changes every "
+        "frame.",
+    "Pattern Matching":  # C4 23
+        "NOTE: in CHOP parameters use * (any text), ? (one character), [xyz] (tx ty tz from "
+        "t[xyz]), [0-2] (0 1 2), [0-6:2] (0 2 4 6), a space or | for \"or\", and ~ to exclude "
+        "(* ~chan1 is all but chan1). No spaces inside brackets. ^ does not exclude there.",
+}
+
+
 def _concept_to_ops(idn: C.Identity) -> dict[str, list[str]]:
     inv: dict[str, set] = {}
     for o in idn.operators:
@@ -29,11 +48,16 @@ def build(idn: C.Identity) -> list[dict]:
     rows: list[dict] = []
     inv = _concept_to_ops(idn)
     cs = yaml.safe_load((C.HAIKU / "concept_semantic_descriptions.yaml").read_text(encoding="utf-8")) or {}
+    unknown = sorted(set(CONCEPT_NOTES) - set(cs))
+    if unknown:
+        raise ValueError(f"CONCEPT_NOTES names concepts the corpus does not hold: "
+                         f"{', '.join(unknown)}")
     for term, definition in cs.items():
         d = " ".join(str(definition or "").split())
         related = inv.get(C._norm(term), [])[:5]
         rel = f" Related operators: {', '.join(related)}." if related else ""
-        text = f"CONCEPT: {term} — {d}{rel} [hydrate: operators.json#concepts]"
+        note = f" {CONCEPT_NOTES[term]}" if term in CONCEPT_NOTES else ""
+        text = f"CONCEPT: {term} — {d}{rel}{note} [hydrate: operators.json#concepts]"
         rows.append(C.make_row(
             f"concept:{C.slug(term)}", text, "concept", C.STORE_CONCEPT,
             {"term": term, "license_tier": "public"}))

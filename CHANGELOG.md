@@ -1358,6 +1358,21 @@
     and in one it did not, and exits 1. This is the `SKILL.md` copied alone over the old one.
   The tests grow their own skill folders in pytest's temporary folders; none reads or
   writes a real skills folder.
+- **The setup pages describe the how-to skill as a folder** (ticket 117; docs only). Since
+  tickets 112 and 113 the skill is `SKILL.md`, a core whose table "Which file to read" names the
+  file beside it each task needs, and the pages still linked `SKILL.md` alone as the skill. They
+  now link the folders `Agents/td-builder-howto/` and `Agents/td-network-analysis/` and name the
+  core and its table, not a fixed list of files, so a new file needs no page edit.
+  - The pages for Claude Desktop, Cursor and ChatGPT Desktop say what a client without skills
+    needs: the whole folder, or `SKILL.md` and the files its table names for the work at hand.
+    Given `SKILL.md` alone, the model has the core and a table pointing at files it cannot
+    read; the servers' always-on rules still arrive.
+  - The Claude Code page adds, by the installer's commands: start a new session after an
+    update (a loaded skill stays in a running session as it was); a hand copy of the old
+    one-file skill has only `SKILL.md`, `check` lists what it lacks, and `--adopt` takes it
+    over; a personal copy wins over a project copy of the same name, so an old personal copy
+    hides a newer project one.
+  - `Agents/README.md` no longer lists the skill's files by name.
 - **A rebuild into a OneDrive folder works** (ticket 71). Every build leaves its
   working folder `<name>.toe.dir` / `<name>.tox.dir` and its `.toc` beside the output
   (the agent-eval scorer and the builder tests read them; that stays as it was), and the

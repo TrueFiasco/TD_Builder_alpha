@@ -261,6 +261,19 @@ INTENT_TYPES = {
     "operator_lookup_strict": ((), ("block_overview", "block_usecase", "block_io")),
 }
 
+# A concept entry (a page's stub, or a term's definition) ranks TYPE_DEMOTE lower on
+# every question, and one whose term starts with "Palette:" another TYPE_DEMOTE lower
+# (ticket 86). A rebuilt KB gives 652 such entries a written stub and the call that reads
+# the page, and they filled the lists: python questions (nDCG@10 0.6366 on build two
+# against a floor of 0.6548), and `Palette:` entries in the top 5 of questions not about
+# the palette (24, against 1 in build one). Measured on build two with the nightly
+# command: python 0.6731; `Palette:` entries in all top-10 lists 76 -> 21, in those top
+# 5 24 -> 0. The sizes are the existing demote, not tuned. The palette's own blocks
+# (block_*) answer palette questions; a page stays reachable by name through
+# get_operator_info(operator_name='guide:<page>').
+CONCEPT_DEMOTE = TYPE_DEMOTE
+PALETTE_CONCEPT_DEMOTE = TYPE_DEMOTE
+
 # The one decisive, justified DATA lever (Phase-1 finding): a NAMED operator being
 # configured -> strongly prefer THAT operator's parameter_group; a python query that
 # names an operator -> its class_method (e.g. AudiofileinCHOP_Class.metadata).
@@ -843,6 +856,13 @@ class RetrievalStack:
                 bonus += TYPE_AFFINITY
             elif ctype in down:
                 bonus -= TYPE_DEMOTE
+
+        # concept entries rank lower on every question, `Palette:` ones lower still
+        # (ticket 86; see CONCEPT_DEMOTE): a nudge on this sum, nothing leaves the index
+        if ctype == "concept":
+            bonus -= CONCEPT_DEMOTE
+            if str(meta.get("term") or "").casefold().startswith("palette:"):
+                bonus -= PALETTE_CONCEPT_DEMOTE
 
         # implied-family boost/demote (operator_lookup): right family up, others down
         if route.get("family") and fam in OP_FAMILY_WORDS_UPPER:

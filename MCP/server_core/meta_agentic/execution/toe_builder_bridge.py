@@ -282,8 +282,8 @@ COMP_TILE_W, COMP_TILE_H = _LAYOUT.COMP_TILE_W, _LAYOUT.COMP_TILE_H
 
 # DOCKED_DATS: the helper DATs each op auto-creates + docks during a live create().
 # Live TD does this automatically; the offline builder didn't (F6 was a partial,
-# info-only stop-gap). The full per-op spec (all 73 docked ops, captured from a live
-# census) lives in the KB at KB/docked_dats.json; this table (the GLSL TOP only) is the
+# info-only stop-gap). The full per-op spec, read from live operators, lives in the KB
+# at KB/docked_dats.json; this table (the GLSL TOP only) is the
 # fallback used if that file is missing. Content DATs embed their shader/script text by
 # default (ticket 72); with "standalone": false they are file-backed (file + syncfile +
 # loadonstart) and the text lives on disk beside the built file. Table and loader live

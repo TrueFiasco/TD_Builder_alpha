@@ -23,6 +23,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[2]
 for p in (str(REPO), str(REPO / "MCP" / "server_core")):
     if p not in sys.path:
@@ -133,6 +135,65 @@ def test_am4_expression_bound_number_par_records_its_expression(tmp_path):
     io = " ".join(r["text"] for r in uc.component_block_rows("quotefont", entry)
                   if r["chunk_type"] == "block_io")
     assert "default expression: me.par.iop2.eval().par.Play" in io
+
+
+# Ticket 90: after the constant, a saved line holds up to three texts, each with its own
+# bit in the mode number: expression 0x10, binding 0x200, default binding 0x200000.
+# The last two bits are the mode in use: 1 expression, 3 binding.
+SAVED_TEXTS = [
+    pytest.param(0x1C200243, "0 parent.C.par.Mix parent.C.par.Mix",
+                 "parent.C.par.Mix", id="binding-and-default-binding"),
+    pytest.param(0x04200240, "0 parent.C.par.Mix parent.C.par.Mix",
+                 "parent.C.par.Mix", id="binding-saved-but-not-in-use"),
+    pytest.param(0x253, "0 parent.C.par.Mix parent.C.par.Mix",
+                 "parent.C.par.Mix", id="expression-and-binding"),
+    pytest.param(0x1C200253, "0 parent.C.par.Mix parent.C.par.Mix parent.C.par.Mix",
+                 "parent.C.par.Mix", id="all-three"),
+    pytest.param(0x243 | 0x200000, "0 \"(me, 'Mix')\" \"(me, 'Mix')\"",
+                 "(me, 'Mix')", id="texts-with-spaces"),
+    pytest.param(0x213, "0 parent().par.Old parent.C.par.Mix",
+                 "parent.C.par.Mix", id="bound-with-an-older-expression"),
+    pytest.param(0x211, "0 parent().par.Mix parent.C.par.Old",
+                 "parent().par.Mix", id="expression-with-an-older-binding"),
+    pytest.param(0x200243, "0 parent.C.par.Mix parent.C.par.First",
+                 "parent.C.par.Mix", id="bound-elsewhere-than-by-default"),
+]
+
+
+def _with_saved_mix(tmp_path, mode, rest):
+    """The fixture component with its Mix line saved as given."""
+    import shutil
+    dst = tmp_path / "quotefont.tox.dir"
+    shutil.copytree(FIXTURES / "quotefont.tox.dir", dst)
+    shutil.copy2(FIXTURES / "quotefont.tox.toc", tmp_path / "quotefont.tox.toc")
+    parm = dst / "quotefont.parm"
+    old = parm.read_bytes()
+    assert old.count(b"Mix 64 0.75") == 1
+    parm.write_bytes(old.replace(b"Mix 64 0.75", f"Mix {mode} {rest}".encode()))
+    sk = uc.parse_component(dst)
+    return {p["name"]: p for p in sk["custom_parameters"]}["Mix"], sk
+
+
+@pytest.mark.parametrize("mode, rest, expected", SAVED_TEXTS)
+def test_a_bound_parameter_reports_one_expression(tmp_path, mode, rest, expected):
+    mix, sk = _with_saved_mix(tmp_path, mode, rest)
+    assert sk["interface_files"]["parm_expressions"]["Mix"] == expected
+    assert mix["default"] == expected
+    assert mix["default_is_expression"] is True
+    assert sk["parse_warnings"] == []
+
+
+@pytest.mark.parametrize("mode, rest, expected", [
+    pytest.param(0x11, "0 me.par.A", "me.par.A", id="expression"),
+    pytest.param(0x203, "0 parent().par.A", "parent().par.A", id="binding"),
+    # two pieces, one bit: the line was not split the way it was written, so no
+    # piece is dropped
+    pytest.param(0x31, "0 me.par.A + 1", "me.par.A + 1", id="more-pieces-than-bits"),
+])
+def test_a_saved_line_with_one_text_reads_as_before(tmp_path, mode, rest, expected):
+    mix, _sk = _with_saved_mix(tmp_path, mode, rest)
+    assert mix["default"] == expected
+    assert mix["default_is_expression"] is True
 
 
 def test_register_component_returns_the_saved_value_of_a_switch(tmp_path):

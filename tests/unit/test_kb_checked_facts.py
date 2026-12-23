@@ -55,7 +55,7 @@ NOT_NAMES = {
     "a node's name in an example": "ann annotate1 geo1 mat null1 spot1 torus1",
     "a node inside the palette's Lister": "lister out_selected",
     "a column of a TreeLister's table": "path",
-    "a GLSL type or layout": "float3 std430",
+    "a GLSL type or layout": "float3 local_size std430",
     "an argument of a Python method": "force fraction includeUtility",
     "a word of a search pattern": "or",
     "an old name TouchDesigner still accepts": "sizex",
@@ -309,6 +309,9 @@ def test_a_rule_is_in_the_parameters_answer(ask, fam, name, code):
     ("Particle POP", ["PartVel and PartForce (float3)", "stands still and reports nothing"]),
     ("Feedback POP", ["stands still and reports nothing", "one removed stays"]),
     ("GLSL POP", ["a stub that writes nothing", "no attribute appears and the writes are lost"]),
+    ("GLSL POP", ["P is a float3", "no TDTime and no TDNumPts()", "count with TDNumElements()",
+                 "cannot change previously set size"]),  # ticket 94
+    ("GLSL TOP", ["its own out vec4 fragColor; line", "undeclared identifier"]),  # ticket 94
     ("Point Sprite MAT", ["point primitives of a POP", "PointScale"]),
     ("Depth MAT", ["hides only what is drawn after it", "larger draws earlier"]),
     ("Render TOP", ["no tone mapping or exposure parameter"]),
@@ -349,6 +352,7 @@ def test_the_operator_facts(ask, name, parts):
     ("Noise CHOP", "channelname", "10 seconds long (600 samples at 60 fps)"),
     # ticket 43
     ("GLSL POP", "outputattrs", "Create Attributes page can be written without being listed here"),
+    ("GLSL POP", "outputattrs", "Selecting a name does not make the attribute"),  # ticket 94
     ("GLSL POP", "initoutputattrs", "keeps what its buffer held"),
     ("GLSL POP", "const0value", "recompiles the shader"),
     ("GLSL Copy POP", "ptcomputedat", "TDCopyIndex() still counts"),

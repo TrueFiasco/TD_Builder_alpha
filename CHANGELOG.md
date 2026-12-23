@@ -3,6 +3,26 @@
 ## Unreleased
 
 ### Changed
+- **GLSL POP facts the second skills A/B round got wrong** (ticket 94; guidance and KB
+  notes only, the notes take effect at the next KB rebuild, no KB was built here). Five of
+  the eight GLSL POP trials booked PASS hold a shader that does not compile on 2025.33550.
+  The GLSL expert's `build.md` showed `v[id] = ...` with the comment "'v' selected in Output
+  Attributes", which reads as if selecting were enough: it is not, the input points must
+  carry the attribute (or it is made on the Create Attributes page). The file now says so
+  beside each write, and adds four facts where its templates show the pattern: `P` is a
+  `vec3`, not a `vec4`; there is no `TDTime` and no `TDNumPts()` (count with
+  `TDNumElements()`, bring time in as a uniform); TouchDesigner sets the workgroup size,
+  which depends on the graphics card, so a `layout(local_size_x = ...) in;` line with
+  another size fails; a GLSL TOP pixel shader declares `out vec4 fragColor;` itself. Two
+  notes of its boids example are corrected too: `TDIn_Nebr` returns a `uint`, not a float,
+  and a `TDIn_` name keeps the attribute's case. The same facts go into the KB notes of the
+  GLSL POP, its `outputattrs` parameter and the GLSL TOP (`kb_build/common.py`). Each fact
+  was proven once in TouchDesigner 2025.33550 with a shader of two or three lines, compile
+  result read from the Info DAT, and every `td_glsl.yaml` template and every GLSL POP code
+  block of the expert file still compiles there. The always-on rules and the skill are
+  unchanged. New hermetic checks in `tests/unit/test_expertise_glsl_and_parameters.py` hold
+  the expert's GLSL POP code to these facts and every template that writes `fragColor` to
+  its declaration.
 - **KB build: a page's search entry holds its written stub and the call that reads it**
   (ticket 56, after ticket 73; build code only, takes effect at the next KB rebuild, no KB
   was built here). `kb_build/ingest_concepts.page_stub` takes the stub of the tracked
@@ -409,6 +429,20 @@
   `query_graph params` short form say the values come from the machine and how to read them
   live. A test fails if any tracked data file lists such values again. The fetched KB
   (`kb-v0.2.2`) still carries them until the next rebuild.
+- **The KB says what is known about its menu lists** (ticket 95; build code and data only,
+  takes effect at the next KB rebuild, no KB was built here). For a check of menu values that
+  is still to come; nothing reads the new fields yet.
+  - *Two more menus follow the machine.* `typeface` (Text TOP, COMP and POP; its entries are
+    those of the chosen font) and Screen Grab TOP `source` carry `machine_menu` and keep no
+    list and no default. Neither listed a private value. Three search entries lose the few
+    words that came from that list or default; no entry is added, removed or renamed.
+  - *What the lists were compared with.* The `metadata` of `operators.json` gets
+    `menus_measured_on` (the TouchDesigner build), `menus_not_measured` (Web DAT alone) and
+    `menus_digest`, a hash of all lists: in a file whose lists were changed after the build it
+    no longer fits. The build stops if one of its own later steps changes a list.
+  - *Menus that keep any word* carry `keeps_any_word`: the four channel menus of Ouster TOP and
+    of Ouster Select TOP, tried live on 18 December. When the result of the full trial (ticket
+    93) lies in `kb_build/corrections_data/`, the build adds its menus to these eight.
 - **The documents no longer say the live bridge cannot be kept to this machine.**
   Three places said the Web Server DAT binds every interface and cannot be
   restricted. Measured on TouchDesigner 2025.33070: left blank, its Local Address
@@ -609,6 +643,185 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **Live bridge, MCP API 1.16.0: cooking stays on above the component, the save guard
+  reads a script in order, a result that cannot be read is an answer, and a GLSL operator
+  is OK only when its shader compiled** (ticket 79;
+  owner ruling of 23 December 2026 and the code review of that day, findings 17, 18, 19
+  and 21; rebuilt `mcp_webserver_base.tox`, swap or reload the component as the README
+  says). Every answer that changes:
+  - `get_glsl_status` said `✅ GLSL COMPILE OK` whenever nothing had failed. A GLSL POP
+    whose Compute Shader DAT is not there has no error and no compile error, only a
+    warning about the path, and its Info DAT holds no compile result (measured on
+    2025.33550 by ticket 80: three stored builds were called OK, with the warning below
+    the verdict). OK is now said only when the Info DAT says "Compiled Successfully",
+    every shader DAT a parameter names is there and holds text, and the operator has no
+    error. The new answers, for one operator:
+    - `⚠️ MISSING SHADER: <node> (<type>)` with `` `computedat` names `glsl1_compute`,
+      and no such DAT exists. `` or `` `<dat>` (named by `pixeldat`) is empty; it is
+      synced to <file>. `` or `Its shader DAT parameter `computedat` names no DAT.`,
+      then `Nothing shows that a shader was compiled: the Info DAT holds no "Compiled
+      Successfully". This is not a pass.` (or, when another stage did compile, `The
+      Info DAT does say "Compiled Successfully" for what it compiled.`).
+    - A shader DAT that is not there or is empty is named first also when TouchDesigner
+      reports a compile error for the operator: `⚠️ MISSING SHADER`, the DAT, then
+      `TouchDesigner also reports a compile error (below). This is not a pass.` and the
+      compiler errors. Before: `❌ GLSL COMPILE FAILED`, with the DAT listed as a source
+      like any other. Measured: a GLSL TOP or GLSL Multi TOP whose pixel DAT is gone or
+      empty ends with such an error after a later cook, a GLSL POP whose compute DAT is
+      empty has one at once. A compile error with every shader DAT in place reads
+      `❌ GLSL COMPILE FAILED` as before.
+    - `⚠️ NO COMPILE RESULT: <node> (<type>)` with `The Info DAT says neither "Compiled
+      Successfully" nor an error, so nothing shows that the shader was compiled. This is
+      not a pass.` and up to eight lines of what the Info DAT holds.
+    - `ℹ️ NO SHADER TO CHECK: <node> (<type>)` for an operator that has none of the
+      shader DAT parameters the check reads and no compile result (a GLSL Select POP).
+    - `⚠️ GLSL compiled, but the op has errors` is now said only with "Compiled
+      Successfully" in the Info DAT; an operator with an error and no compile result
+      gets one of the answers above.
+    - With `file_path`: `⚠️ NOT EVERY SHADER WAS COMPILED — shader file …` when an
+      operator the file feeds has no shader or no compile result. Before:
+      `✅ ALL SHADERS COMPILE OK`. The same headline when the file is empty and
+      TouchDesigner reports a compile error for it (before: `❌ GLSL COMPILE FAILED —
+      shader file …`); the operator below it reads `⚠️ MISSING SHADER`.
+    - The receipt after `create_td_node` and `update_td_node_parameters`:
+      `⚠️ MISSING SHADER on <node> after this edit: … Nothing shows that a shader was
+      compiled: this is not a pass.` or `⚠️ No compile result on <node> after this edit:
+      the Info DAT says neither "Compiled Successfully" nor an error, so nothing shows
+      that the shader was compiled. This is not a pass; read it with get_glsl_status.`
+      Before: `✅ GLSL compile OK on <node>.` After an edit of an operator without
+      shader DAT parameters and without a compile result the receipt says nothing.
+      When the missing or empty DAT came with a compile error: `⚠️ MISSING SHADER on
+      <node> after this edit: … TouchDesigner also reports a compile error, so this is
+      not a pass:` and the compiler errors (before: `❌ GLSL COMPILE FAILED on <node>
+      after this edit:`).
+    - The component's status and receipt have three new parts: `compiled`, `shader_pars`
+      (the shader DAT parameters the operator has) and `"empty": true` on a source whose
+      DAT holds no text. `ok` is false without `compiled`, and for a missing or empty
+      shader DAT. The file form has `compiled` too.
+    - The shader DAT parameters read grow by four (`gdat` of the GLSL MAT, and
+      `ptcomputedat`, `vertcomputedat`, `primcomputedat` of the GLSL Copy POP), so a
+      text edit of a DAT one of them names now gets the compile receipt, and
+      `create_td_node` lists those that are set on the new operator in its `wired
+      shader-source pars` line.
+    - With a component older than 1.16.0 `get_glsl_status` gives the same answers for a
+      compiled shader and for a shader DAT that is not there: the client reads the Info
+      DAT text the status carries and the missing DAT its sources name. An empty DAT, or
+      an operator none of whose parameters names a DAT, it cannot see: those read
+      `NO COMPILE RESULT`, or `GLSL COMPILE FAILED` where TouchDesigner reports a compile
+      error for the empty DAT (a GLSL POP, and a GLSL TOP after a later cook); a GLSL
+      Select POP reads `NO COMPILE RESULT`. The receipt of an
+      older component carries no Info DAT text, so where it said `✅ GLSL compile OK on
+      <node>.` the client now says `No GLSL compile error on <node>. This webserver
+      component is older than MCP API 1.16.0 and does not say whether the shader was
+      compiled: check with get_glsl_status.`
+    - What each answer rests on was measured on TouchDesigner 2025.33550 for a GLSL
+      TOP, Multi TOP, POP, Advanced POP, Copy POP, Select POP and MAT: the Info DAT text
+      of a compiled operator, of one whose shader DAT was destroyed, emptied or whose
+      parameter was cleared, and of a healthy one without a docked Info DAT. The table
+      is in `MCP/td-webserver/README.md` ("A GLSL operator without a shader"); the
+      replies are `tests/fixtures/glsl_status_measured/replies_2025_33550.json`.
+  - `update_td_node_parameters` refuses to switch `allowCooking` off on a component that
+    holds the webserver component (with the default install `/`): `Refused: /project1
+    contains the TD Builder webserver component …, which this tool talks through.
+    Switching allowCooking off there stops the webserver: its port closes and no tool can
+    switch cooking on again. When a person does, the component starts fresh: its record
+    of this session's edits, its restore point record and the kept script results are
+    gone. Nothing was changed: no parameter of this call was written. Send the call again
+    without allowCooking. A script (execute_python_script) could still do it; do not: ask
+    the user.` Before, the edit was done and the port closed (measured on 2025.33550).
+    Switching cooking on there, other parameters of such a component, and cooking off on
+    any other component are not refused.
+  - `execute_python_script`, the save guard: it read the Increment Filename preference
+    once, before the script, and judged every `project.save` with it, each against the
+    disk as it was then. It now reads the saves in the order the script runs them.
+    - **Allowed again** (1.15.0 refused it, with a sentence that was not true for it): a
+      script that sets `ui.preferences['general.inc'] = 0`, saves `show.3.toe` beside an
+      existing `show.4.toe` and puts the value back. That save writes exactly the name
+      asked.
+    - **Refused now:** a script that sets the preference to 1 and then saves, while the
+      preference read 0 before (`… while TouchDesigner's Increment Filename preference is
+      on (the script sets it to 1 before this save) a save writes the number after the
+      one asked.`); a save after a change of the preference the guard cannot follow (in a
+      branch, a loop or a function, or to a value that is not a number written out), which
+      then counts as on (`project.save('show.3.toe') could land on …show.4.toe, which
+      already exists: while TouchDesigner's Increment Filename preference is on a save
+      writes the number after the one asked, and this script changes the preference in a
+      way this check cannot follow.`); the same new file saved twice in one script
+      (`project.save('snap.1.toe') targets …snap.1.toe, which an earlier project.save in
+      this script writes: the file exists by then, …`; when the other save sits in a
+      branch, a loop, a function or a handler, or the preference is not known, `…
+      which another project.save in this script may write: the file can exist by then,
+      …`); a relative path that exists in the folder an earlier save of the script
+      moved the project to; and
+      `project.save(None)` or `path=None` (`project.save(None) is taken as a save with no
+      path, which is not allowed in execute_python_script: it can open TouchDesigner's
+      overwrite dialog. Whether TouchDesigner takes None as no path was not measured; it
+      is refused to be safe.`).
+    - What a save of the script writes is counted as measured (ticket 15): with the
+      preference on a numbered name writes the next number and not its own, and a
+      numbered save writes `<base>.toe` as well. So `snap.2.toe` and then `snap.1.toe`
+      is allowed with the preference on, and `snap.1.toe` and then `snap.2.toe` is not.
+      Two saves inside one branch, loop or function are not compared with each other:
+      they may be the two arms of an `if`.
+    - No refusal names a preference value the script had changed by then. The three
+      refusals of 1.15.0 keep their text for the scripts they fitted.
+  - `execute_python_script` and `exec_node_method`, a result that raises while it is read
+    (a generator with a fault in it): the caller got `Handler execution error`, the
+    session was not marked as changed, no edit was recorded and nothing was kept, though
+    the script had run to its end. Now the edit is recorded and the output kept; the
+    component's answer has `result` null and `resultError` with the reason, and the kept
+    record has the outcome `ok` with the reason under `error`. The script tool says
+    `**Result**: could not be read (ZeroDivisionError: integer division or modulo by
+    zero). The script ran to its end, so what it changed is in the project: do not run it
+    again for the result. Give `result` a plain value (a number, a text, a list or a dict
+    of those).`; the method tool says `The method ran, so what it changed is in the
+    project: do not call it again for the result. Its return value could not be read (…);
+    call it in execute_python_script and return a plain value.`
+  - `create_td_node` (the client; found by ticket 60): "a position was asked for" was read
+    from `nodeX`, `nodeY` **and** `parameters`. A create with parameters and no position
+    was told `The webserver did not apply nodeX/nodeY; place it with …` by a current
+    component, and `⚠️ Not placed: … an older version that ignores nodeX/nodeY` by an
+    older one. It now reads `Landed at (x, y), not placed. Pass nodeX/nodeY in the
+    creating call to place a node …`, and for an older component `Position not reported
+    by this webserver. …`, as for a create that asked for neither.
+  - **Two answer changes of MCP API 1.15.0 that its entry does not list** (ticket 61; the
+    review found them on 1,500 stand-in networks; both need text that is unlikely on a
+    real network). `get_cook_errors`, `get_error_summary` and `get_python_exceptions`
+    leave out an error or warning that only repeats a failed callback; 1.14.0 left out a
+    record of any kind there, and since 1.15.0 a GLSL compile-failure record on the
+    callbacks DAT, or on the operator it is docked to, is kept, and the counts go up
+    with it. `get_td_node_errors` tests a warning that names an operator which no longer
+    exists as such a repeat by the path it names; 1.14.0 tested it by the path of the
+    node asked for, so such a warning can now be shown where it was left out, or left
+    out where it was shown.
+  - Recorded answers (`tests/fixtures/live_answers/answers.json`): four new cases
+    (`update.refused_cooking_off`, `script.result_not_read`, `method.result_not_read`,
+    `status.kept_script_result_not_read`) and two changed ones
+    (`create.parameters_set`, `create.older_no_position_only_parameters_asked`). For
+    the GLSL verdict: 24 new cases (`glsl.no_shader_dat_missing`,
+    `glsl.no_shader_dat_empty`, `glsl.no_shader_none_set`,
+    `glsl.no_shader_none_of_several_set`, `glsl.no_shader_to_check`,
+    `glsl.no_compile_result`, `glsl.no_compile_result_long_log`,
+    `glsl.compiled_but_a_dat_missing`, `glsl.older_ok_read_from_the_log`,
+    `glsl.older_no_shader_said_ok`, `glsl.older_no_compile_result_said_ok`,
+    `glsl.older_no_source_said_ok`, `glsl.file_not_compiled`, `glsl.file_older_no_shader_said_ok`,
+    `create.glsl_no_shader`, `update.glsl_no_shader`, `update.glsl_no_shader_empty_dat`,
+    `update.glsl_no_shader_none_set`, `update.glsl_no_shader_none_of_several_set`,
+    `update.glsl_no_shader_to_check`, `update.glsl_no_compile_result`,
+    `update.glsl_compiled_op_has_errors`, `update.older_glsl_compile_not_said`,
+    `update.older_glsl_no_shader_said_ok`), and 41 cases that read the replies of the
+    live run: `glsl.measured_*` (27), `glsl.measured_file_*` (2),
+    `glsl.measured_older_*` (6, the installed 1.15.0 component about the same
+    operators) and `update.measured_*` (6, receipts made of those statuses). No
+    recorded answer text changed. In seven
+    cases only the stand-in reply did, which now carries `compiled` as a current
+    component's reply does (`glsl.ok`, `glsl.op_errors_only`, `glsl.file_all_ok`,
+    `glsl.file_op_errors`, `glsl.both_arguments`, `create.glsl_sidecars_ok`,
+    `update.glsl_ok`).
+  - `MCP/td-webserver/README.md` has the steps to reload the component in an open project
+    (the Re-Init Network pulse) with the check that the version changed, and
+    `MCP/live_client/bridge_contract.py` has nine new rows (seven for 1.16.0, two for the
+    unlisted changes of 1.15.0).
 - **A script's `project.save` is checked against the file TouchDesigner really writes**
   (ticket 64; webserver component MCP API 1.15.0). `execute_python_script` refuses a
   `project.save()` that could open TouchDesigner's overwrite dialog, which stops every
@@ -1068,6 +1281,13 @@
   program keeps in the environment. It now keeps a fixed list (`TRIAL_ENV_KEPT`) and drops
   the rest; `preflight.py` prints what it leaves out. A free check found that the fifteen
   had not changed what a model was sent.
+  - *No key by its family name* (ticket 98, finding 37 of the same review). The first list
+    kept every name beginning with `TD_`, `HF_`, `EMBEDDING_`, `RS_`, `UNIFIED_`, `XDG_`,
+    `TORCH_` and ten more, so `HF_TOKEN` and `TD_API_TOKEN` reached every trial. The list
+    now holds exact names. The bridge's address and token go only to a scenario with
+    `"surface": "live"` (`TRIAL_ENV_KEPT_LIVE`). What can still hold a secret is the CLI's
+    own login and a proxy address with a password in it. A test compares the list with the
+    settings our servers read. `EVAL_TESTS_FLOOR` goes from 249 to 252.
   - One trial of the second A/B round ran without a single tool: Claude Code gives a tool
     server 30 seconds to start. A trial now sets `MCP_TIMEOUT` to 120 seconds.
   - A trial whose server is missing is an ERROR also when the model calls one of our tools

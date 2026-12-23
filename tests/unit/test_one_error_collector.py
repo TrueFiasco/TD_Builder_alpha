@@ -113,7 +113,8 @@ def network() -> Tree:
     t.add("/project1/null1", "nullTOP", errors="Not enough sources specified. (/project1/null1)")
     t.add("/project1/level1", "levelTOP", warnings=f"{LIMITED} (/project1/level1)")
     shader = t.add("/project1/glsl1", "glslTOP", warnings=f"{BANNER} (/project1/glsl1)")
-    pixel = t.add("/project1/glsl1_pixel", "textDAT", dock=shader)
+    pixel = t.add("/project1/glsl1_pixel", "textDAT", dock=shader,
+                  text="out vec4 fragColor;\nvoid main()\n{ fragColor = vTexCoord; }\n")
     pixel.par.file = Par("shaders/pixel.glsl")
     shader.par.pixeldat = Par("glsl1_pixel", pixel)
     t.add("/project1/glsl1_info", "infoDAT", dock=shader, text=COMPILE_LOG)
@@ -386,13 +387,14 @@ def test_the_monitor_says_which_read_failed(errors_service, net, monkeypatch):
 
 GLSL1_STATUS = {
     "node_path": "/project1/glsl1", "op_type": "glslTOP", "is_glsl": True,
-    "ok": False, "compile_failed": True,
+    "ok": False, "compiled": False, "compile_failed": True,
     "errors": [],
     "warnings": [f"{BANNER} (/project1/glsl1)"],
     "compiler_log": COMPILE_LOG,
     "compiler_errors": ["ERROR: 0:3: 'vTexCoord' : undeclared identifier", "Compile Failed"],
     "shader_sources": [{"par": "pixeldat", "dat": "/project1/glsl1_pixel",
                         "dat_name": "glsl1_pixel", "file": "shaders/pixel.glsl"}],
+    "shader_pars": ["pixeldat"],
 }
 
 
@@ -412,7 +414,7 @@ def test_glsl_status_of_a_shader_file(glsl_service):
         "file_path": "shaders/pixel.glsl",
         "matched_dats": ["/project1/glsl1_pixel"],
         "checked_ops": ["/project1/glsl1"],
-        "ok": False, "compile_failed": True,
+        "ok": False, "compiled": False, "compile_failed": True,
         "statuses": [GLSL1_STATUS],
     }, "error": None})
 
@@ -420,9 +422,9 @@ def test_glsl_status_of_a_shader_file(glsl_service):
 def test_glsl_status_of_an_operator_that_is_no_shader(glsl_service, net):
     same(glsl_service.get_glsl_status("/project1/null1")["data"], {
         "node_path": "/project1/null1", "op_type": "nullTOP", "is_glsl": False,
-        "ok": False, "compile_failed": False,
+        "ok": False, "compiled": False, "compile_failed": False,
         "errors": ["Not enough sources specified. (/project1/null1)"], "warnings": [],
-        "compiler_log": "", "compiler_errors": [], "shader_sources": [],
+        "compiler_log": "", "compiler_errors": [], "shader_sources": [], "shader_pars": [],
     })
     assert net.op("/project1/null1").cooked == 0
     clean = glsl_service.get_glsl_status("/project1/noise1")["data"]
@@ -632,7 +634,7 @@ def test_the_shader_file_scan_does_not_walk_the_interface(glsl_service, net):
 def test_the_client_shows_a_finding_of_several_lines_under_one_bullet(live_server):
     client = live_server.td_live_client
     lines = client._glsl_status_lines({
-        "node_path": "/project1/math1", "op_type": "mathCHOP", "ok": False,
+        "node_path": "/project1/math1", "op_type": "mathCHOP", "ok": False, "compiled": True,
         "errors": [f"{EXPRESSION} (/project1/math1)"], "warnings": [], "compiler_errors": [],
     })
     assert lines[1:] == ["**Op errors:**", (
@@ -642,5 +644,10 @@ def test_the_client_shows_a_finding_of_several_lines_under_one_bullet(live_serve
     # the verdict lines are unchanged
     assert client._glsl_status_lines({"node_path": "/g", "op_type": "glslTOP",
                                       "compile_failed": True})[0] == "❌ GLSL COMPILE FAILED: `/g` (glslTOP)"
+    assert client._glsl_status_lines({"node_path": "/g", "op_type": "glslTOP", "ok": True,
+                                      "compiled": True})[0] == "✅ GLSL COMPILE OK: `/g` (glslTOP)"
+    # ticket 79: "ok" alone is not a pass; the Info DAT must say the shader compiled
+    assert client._glsl_status_lines({"node_path": "/g", "op_type": "glslTOP", "ok": True,
+                                      "compiler_log": ""})[0] == "⚠️ NO COMPILE RESULT: `/g` (glslTOP)"
     assert client._glsl_status_lines({"node_path": "/g", "op_type": "glslTOP",
-                                      "ok": True})[0] == "✅ GLSL COMPILE OK: `/g` (glslTOP)"
+                                      "ok": True})[0] == "⚠️ NO COMPILE RESULT: `/g` (glslTOP)"

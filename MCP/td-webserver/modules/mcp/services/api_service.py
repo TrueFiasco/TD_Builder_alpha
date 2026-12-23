@@ -169,6 +169,66 @@ def _bridge_refusal(path, action: str, around: bool = False) -> Optional[Result]
 	)
 
 
+# What ``allowCooking`` can be asked to be that is not "on" (ticket 79).
+_OFF_WORDS = ("", "0", "false", "off", "no")
+
+
+def _asks_cooking_off(properties) -> bool:
+	"""Whether a parameter edit asks to switch ``allowCooking`` off: a value that is
+	false (False, 0, None), one of ``_OFF_WORDS``, or a ``{"mode": ..., "val": ...}``
+	object holding one of those."""
+	if not isinstance(properties, dict) or "allowCooking" not in properties:
+		return False
+	value = properties["allowCooking"]
+	if isinstance(value, dict):
+		value = value.get("val", value.get("value"))
+	if isinstance(value, str):
+		return value.strip().lower() in _OFF_WORDS
+	return not value
+
+
+def _cooking_off_refusal(path, properties) -> Optional[Result]:
+	"""Ticket 79 (owner ruling of 23 December 2026): ``update_td_node_parameters``
+	does not switch ``allowCooking`` off on a component that holds the webserver
+	component. On the component itself and inside it every parameter edit is refused
+	already (``_bridge_refusal``). Returns the refusal, or None.
+
+	Measured on TouchDesigner 2025.33550 (ticket 68) on a second component on port
+	9982: the edit was answered, the port closed and the next call said that nothing
+	listens. With cooking switched on again by hand the component answered at once,
+	as a fresh start: its count of edits at 0, its restore point record "not_run",
+	its kept script results gone."""
+	if not _asks_cooking_off(properties):
+		return None
+	bridge = _bridge_component_path()
+	if bridge is None or not isinstance(path, str) or not path:
+		return None
+	target = path.rstrip("/") or "/"
+	if not (target == "/" or bridge.startswith(target + "/")):
+		return None
+	return error_result(
+		f"Refused: {target} contains the TD Builder webserver component {bridge}, which "
+		"this tool talks through. Switching allowCooking off there stops the webserver: "
+		"its port closes and no tool can switch cooking on again. When a person does, "
+		"the component starts fresh: its record of this session's edits, its restore "
+		"point record and the kept script results are gone. Nothing was changed: no "
+		"parameter of this call was written. Send the call again without allowCooking. "
+		"A script (execute_python_script) could still do it; do not: ask the user.",
+		{"protected": bridge},
+	)
+
+
+def _exception_words(error: BaseException) -> str:
+	"""``ZeroDivisionError: division by zero``; the type alone when the exception has
+	no text, or its text cannot be made."""
+	name = type(error).__name__
+	try:
+		said = str(error)
+	except BaseException:  # noqa: BLE001
+		said = ""
+	return f"{name}: {said}" if said else name
+
+
 def _legal_form(name: str) -> Optional[str]:
 	"""``tdu.legalName(name)`` when it differs from ``name``, that is when ``name``
 	holds a character a node name cannot hold (``noise 1`` -> ``noise_1``). None when
@@ -618,6 +678,338 @@ def _files_a_script_save_writes(path: str, increment_on: bool) -> list:
 		if base is not None:
 			files.append(os.path.join(folder, f"{base}.{(n or 0) + 1}.toe"))
 	return files
+
+
+_SAVE_ADVICE = (
+	'Use the save_td_project tool with mode="increment" '
+	'(save_td_project(mode="increment")): it saves to the next free '
+	"numbered file and reports the file really written. Or save to a new "
+	"path that does not exist yet. A dialog opened by a script blocks every "
+	"later request until someone clicks it."
+)
+_OVERWRITE_DIALOG = "That can open TouchDesigner's overwrite dialog. "
+# Methods of ``ui.preferences`` that change values.
+_PREFERENCE_CHANGERS = frozenset({"load", "resetToDefaults", "__setitem__", "update"})
+# The Increment Filename preference as the save guard knows it: ("read", the value
+# read before the script, None when it could not be read), ("script", the number
+# the script sets), or not followed.
+_NOT_FOLLOWED = ("not_followed", None)
+_TRY = (ast.Try,) + ((ast.TryStar,) if hasattr(ast, "TryStar") else ())
+_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+# What may run its inside not at all, more than once, or later: a save in there is
+# not known to have run by the time the next statement does.
+_MAY_NOT_RUN = _FUNCTIONS + (
+	ast.If, ast.For, ast.AsyncFor, ast.While, ast.ClassDef, ast.IfExp, ast.BoolOp,
+	ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp,
+) + ((ast.Match,) if hasattr(ast, "Match") else ())
+
+
+def _is_project_save(node) -> bool:
+	"""``project.save(...)`` or ``<anything>.project.save(...)``."""
+	if not isinstance(node, ast.Call):
+		return False
+	func = node.func
+	if not (isinstance(func, ast.Attribute) and func.attr == "save"):
+		return False
+	recv = func.value
+	return (isinstance(recv, ast.Name) and recv.id == "project") or (
+		isinstance(recv, ast.Attribute) and recv.attr == "project")
+
+
+def _preference_target(target):
+	"""Whether ``target`` is the Increment Filename preference:
+	``<...>.preferences['general.inc']``. True: it is. None: a preference under a
+	key that is not written out, so it may be. False: something else."""
+	if not isinstance(target, ast.Subscript):
+		return False
+	held = target.value
+	if not (isinstance(held, ast.Attribute) and held.attr == "preferences"):
+		return False
+	key = target.slice
+	if isinstance(key, ast.Constant):
+		return key.value == _INCREMENT_PREF
+	return None
+
+
+def _changes_preference(node) -> bool:
+	"""Whether anything inside ``node`` writes or deletes the Increment Filename
+	preference (or a preference whose key is not written out), or calls a method of
+	``preferences`` that changes values."""
+	for sub in ast.walk(node):
+		if (
+			isinstance(sub, ast.Subscript)
+			and not isinstance(sub.ctx, ast.Load)
+			and _preference_target(sub) is not False
+		):
+			return True
+		if (
+			isinstance(sub, ast.Call)
+			and isinstance(sub.func, ast.Attribute)
+			and sub.func.attr in _PREFERENCE_CHANGERS
+			and isinstance(sub.func.value, ast.Attribute)
+			and sub.func.value.attr == "preferences"
+		):
+			return True
+	return False
+
+
+def _preference_number(statement):
+	"""The number ``statement`` sets the Increment Filename preference to, when it is
+	a plain ``<...>.preferences['general.inc'] = <a number written out>``. None for
+	every other statement."""
+	if not isinstance(statement, ast.Assign) or len(statement.targets) != 1:
+		return None
+	if _preference_target(statement.targets[0]) is not True:
+		return None
+	value = statement.value
+	if (
+		isinstance(value, ast.Constant)
+		and isinstance(value.value, (int, float))
+		and not isinstance(value.value, bool)
+	):
+		return value.value
+	return None
+
+
+def _file_key(path: str) -> str:
+	return os.path.normcase(os.path.abspath(path))
+
+
+def _save_refusal(asked: str, written: str, index: int, held: str, preference) -> str:
+	"""The refusal for ``project.save(asked)`` landing on ``written``: the file named
+	(``index`` 0) or the next number. ``held`` says why the file counts as there:
+	"disk" (it exists), "sure" (an earlier save of the script writes it) or "maybe"
+	(another save of the script may)."""
+	there = {
+		"disk": "already exists",
+		"sure": "an earlier project.save in this script writes",
+		"maybe": "another project.save in this script may write",
+	}[held]
+	if index == 0:
+		if held == "disk":
+			return (
+				f"project.save({asked!r}) targets a file that already exists, "
+				"which can open TouchDesigner's overwrite dialog. " + _SAVE_ADVICE
+			)
+		by_then = "the file exists by then" if held == "sure" else "the file can exist by then"
+		return (
+			f"project.save({asked!r}) targets {written}, which {there}: {by_then}, "
+			"which can open TouchDesigner's overwrite dialog. " + _SAVE_ADVICE
+		)
+	source, value = preference
+	if source == "not_followed":
+		return (
+			f"project.save({asked!r}) could land on {written}, which {there}: while "
+			"TouchDesigner's Increment Filename preference is on a save writes the "
+			"number after the one asked, and this script changes the preference in a "
+			"way this check cannot follow. " + _OVERWRITE_DIALOG + _SAVE_ADVICE
+		)
+	if source == "script":
+		setting = f"the script sets it to {value!r} before this save"
+	else:
+		setting = f"it is {value!r}" if isinstance(value, (int, float)) else "it could not be read"
+	return (
+		f"project.save({asked!r}) would land on {written}, which {there}: while "
+		"TouchDesigner's Increment Filename preference is on "
+		f"({setting}) a save writes the number after the one asked. "
+		+ _OVERWRITE_DIALOG + _SAVE_ADVICE
+	)
+
+
+class _ScriptSaves:
+	"""The script save guard (build-review ticket 08, tickets 64 and 79). Reads a
+	script's ``project.save`` calls in the order the script runs them and gives the
+	refusal for the first one that can raise TouchDesigner's overwrite dialog:
+	a save with no path, and a save whose path, written out as a text (first argument
+	or ``path=``), lands on a file that is there. "Lands on" is the file named and,
+	while the Increment Filename preference is on, the next number up (ticket 64).
+	"Is there" is: on disk now, or written by another save of the same script.
+
+	What it follows through the script (ticket 79, code review of 2026-12-23,
+	findings 17 and 19):
+
+	* The preference. It starts as read before the script. A plain
+	  ``ui.preferences['general.inc'] = <a number written out>`` at the top level of
+	  the script, or of a ``try`` or ``with`` body there, sets the value for the saves
+	  after it. Any other change of it (in a branch, a loop or a function, to a value
+	  that is not a number written out, through a key that is not written out) cannot
+	  be followed: from there on the preference counts as on, and the refusal names
+	  no value. A save inside a function is judged the same way when the script
+	  changes the preference anywhere.
+	* The files the other saves of the script write. With the preference off a save
+	  writes the name asked; with it on, a numbered name writes the NEXT number and
+	  not the one asked; a numbered save writes ``<base>.toe`` as well, either way
+	  (ticket 15, measured). A save at the top level, or in a
+	  ``try`` or ``with`` body there, has run by the time the next one does, so its
+	  file "is written". A save in a branch, a loop, a function or a handler, a save
+	  in a ``try`` body as seen from its handlers and from after it, and a save under
+	  a preference that is not known "may write" its file. Two saves inside one
+	  branch, loop or function are not compared with each other: they may be the two
+	  arms of an ``if``.
+	* The project folder, which moves with each save at those top levels, for a
+	  later relative path.
+
+	``project.save(None)`` is refused as a save with no path. That TouchDesigner
+	takes None as no path is NOT measured: if it does, the measurement is the save
+	this guard exists to stop.
+
+	A deterrent, NOT a wall, like the time.sleep guard: an aliased receiver
+	(``p = project; p.save()``), a computed path, ``getattr``, or a save in a loop
+	that runs twice passes."""
+
+	def __init__(self, tree: ast.Module):
+		self.tree = tree
+		self.script_changes_preference = _changes_preference(tree)
+		self.preference = None      # read when the first save needs it
+		self.folder = None          # the project folder once a save moved it
+		self.written = set()        # by saves that have run by now
+		self.may_be_written = set()
+		self.refusal = None
+
+	def check(self) -> Optional[str]:
+		self._block(self.tree.body)
+		return self.refusal
+
+	def _block(self, statements) -> None:
+		"""Statements that run one after the other."""
+		for statement in statements:
+			if self.refusal:
+				return
+			number = _preference_number(statement)
+			if number is not None:
+				self.preference = ("script", number)
+			elif isinstance(statement, _TRY):
+				self._try(statement)
+			elif isinstance(statement, (ast.With, ast.AsyncWith)):
+				for item in statement.items:
+					self._other(item)
+				self._block(statement.body)
+			else:
+				self._other(statement)
+
+	def _apart(self, statements) -> set:
+		"""A block that may not run, or not to its end: read in order, and the files
+		its saves write are handed back instead of counted as written."""
+		before = set(self.written)
+		self._block(statements)
+		new = self.written - before
+		self.written = before
+		return new
+
+	def _try(self, statement) -> None:
+		"""The body and ``else`` run in order. A handler or ``finally`` runs after
+		however much of the body ran, so once anything in the statement changes the
+		preference they are judged without a value. With handlers, the body may have
+		stopped anywhere and only one of ``else`` and the handlers runs: what each
+		writes may be written."""
+		changes = any(
+			_changes_preference(part)
+			for part in (*statement.body, *statement.handlers, *statement.orelse)
+		)
+		if not statement.handlers:
+			self._block(statement.body)
+			self._block(statement.orelse)
+		else:
+			self.may_be_written |= self._apart(statement.body)
+			arms = [self._apart(statement.orelse)]
+			for handler in statement.handlers:
+				if changes:
+					self.preference = _NOT_FOLLOWED
+				arms.append(self._apart(handler.body))
+			self.may_be_written.update(*arms)
+		if changes:
+			self.preference = _NOT_FOLLOWED
+		self._block(statement.finalbody)
+
+	def _other(self, node) -> None:
+		"""Any other statement. Its saves are judged with the preference as it
+		stands; without a value when the statement changes the preference, or holds a
+		function while the script changes it anywhere. A plain statement has run by
+		the time the next one does. A branch, a loop or a function may not have:
+		what its saves write may be written, and they are not compared with each
+		other."""
+		inside = list(ast.walk(node))
+		preference = None
+		if _changes_preference(node):
+			self.preference = preference = _NOT_FOLLOWED
+		elif self.script_changes_preference and any(
+			isinstance(sub, _FUNCTIONS) for sub in inside
+		):
+			preference = _NOT_FOLLOWED
+		aside = [] if any(isinstance(sub, _MAY_NOT_RUN) for sub in inside) else None
+		for sub in inside:
+			if self.refusal:
+				return
+			if _is_project_save(sub):
+				self._judge(sub, preference, aside)
+		if aside:
+			self.may_be_written.update(aside)
+
+	def _judge(self, call: ast.Call, preference=None, aside=None) -> None:
+		first = call.args[0] if call.args else next(
+			(k.value for k in call.keywords if k.arg == "path"), None)
+		if first is None:
+			# ``**kwargs`` may carry the path: left to the script, like a computed one.
+			if not any(k.arg is None for k in call.keywords):
+				self.refusal = (
+					"project.save() with no path is not allowed in execute_python_script: "
+					"it can open TouchDesigner's overwrite dialog. " + _SAVE_ADVICE
+				)
+			return
+		if not isinstance(first, ast.Constant):
+			return
+		if first.value is None:
+			shown = "project.save(None)" if call.args else "project.save(path=None)"
+			self.refusal = (
+				f"{shown} is taken as a save with no path, which is not allowed in "
+				"execute_python_script: it can open TouchDesigner's overwrite dialog. "
+				"Whether TouchDesigner takes None as no path was not measured; it is "
+				"refused to be safe. " + _SAVE_ADVICE
+			)
+			return
+		if not isinstance(first.value, str):
+			return
+		path = first.value
+		if not os.path.isabs(path):
+			try:
+				path = os.path.join(
+					self.folder if self.folder is not None else td.project.folder, path)
+			except Exception:  # noqa: BLE001
+				pass
+		if preference is None:
+			if self.preference is None:
+				self.preference = ("read", _increment_preference_on()[1])
+			preference = self.preference
+		source, value = preference
+		known = source != "not_followed" and isinstance(value, (int, float))
+		increment_on = value != 0 if known else True
+		files = _files_a_script_save_writes(path, increment_on)
+		for index, written in enumerate(files):
+			key = _file_key(written)
+			held = (
+				"disk" if os.path.exists(written)
+				else "sure" if key in self.written
+				else "maybe" if key in self.may_be_written
+				else None
+			)
+			if held:
+				self.refusal = _save_refusal(first.value, written, index, held, preference)
+				return
+		# What this save writes (ticket 15, measured). A numbered name: the next
+		# number and not the one asked while the preference is on, and <base>.toe
+		# either way. Preference not known: any of them.
+		folder, name = os.path.split(path)
+		base, number = _split_numbered(name)
+		if number is not None:
+			if known and increment_on:
+				files = files[1:]
+			files.append(os.path.join(folder, f"{base}.toe"))
+		keys = [_file_key(written) for written in files]
+		if aside is not None:
+			aside.extend(keys)
+			return
+		(self.written if known else self.may_be_written).update(keys)
+		self.folder = os.path.dirname(path) or self.folder
 
 
 def _save_to_new_file(target: str, pref_report: Optional[dict] = None):
@@ -2302,8 +2694,11 @@ class TouchDesignerApiService(IApiService):
 				self._record_failed_mutation("exec_node_method", node_path)
 				raise
 
+		# Ticket 79: the method has run. Whatever reading its return value does (a
+		# generator with a fault in it raises there), the edit is recorded.
+		processed_result, unread = self._read_result(result)
 		log_message(
-			f"Method: {method}, args: {args}, kwargs: {kwargs}, result: {result}",
+			f"Method: {method_name}, args: {args}, kwargs: {kwargs}, result: {processed_result}",
 			LogLevel.DEBUG,
 		)
 		log_message(
@@ -2311,11 +2706,11 @@ class TouchDesignerApiService(IApiService):
 			LogLevel.DEBUG,
 		)
 
-		processed_result = self._process_method_result(result)
-
-		return self._done_edit(
-			{"result": processed_result, "undo": undo_report}, "exec_node_method", node_path,
-			lambda: td.op(node_path))
+		data = {"result": processed_result}
+		if unread:
+			data["resultError"] = unread
+		data["undo"] = undo_report
+		return self._done_edit(data, "exec_node_method", node_path, lambda: td.op(node_path))
 
 	def exec_python_script(self, script: str, script_id=None) -> Result:
 		"""Execute a Python script directly in TouchDesigner
@@ -2515,25 +2910,25 @@ class TouchDesignerApiService(IApiService):
 					)
 				return error_result(message)
 
-			result = local_vars.get("result")
-			processed_result = self._process_method_result(result)
+			# Ticket 79: the script has run to its end. Whatever reading its
+			# ``result`` does (a generator with a fault in it raises there), the edit
+			# is recorded and the output kept.
+			processed_result, unread = self._read_result(local_vars.get("result"))
 
 			stdout_val = stdout_capture.getvalue()
 			stderr_val = stderr_capture.getvalue()
 
-			answer = self._stamp_mutation(
-				{
-					"result": processed_result,
-					"stdout": stdout_val,
-					"stderr": stderr_val,
-					"undo": undo_report,
-				},
-				"execute_python_script",
-				"<script>",
-			)
+			data = {"result": processed_result}
+			if unread:
+				data["resultError"] = unread
+			data.update({"stdout": stdout_val, "stderr": stderr_val, "undo": undo_report})
+			answer = self._stamp_mutation(data, "execute_python_script", "<script>")
 			self._keep_script_result(
 				script_id, script, started, time.perf_counter() - clock, "ok",
 				result=processed_result, stdout=stdout_val, stderr=stderr_val,
+				error=(
+					"The script ran to its end, but its result could not be read: " + unread
+				) if unread else None,
 			)
 			if follow_on:
 				# Once, at the end: the operator the script created last, else the one
@@ -2569,69 +2964,12 @@ class TouchDesignerApiService(IApiService):
 
 	@staticmethod
 	def _script_save_refusal(tree: ast.Module) -> Optional[str]:
-		"""Refuse the ``project.save`` forms that can raise a TouchDesigner dialog.
-
-		``project.save()`` / ``td.project.save()`` with no path (it can ask to
-		overwrite), and a save whose LITERAL path, positional or ``path=``, lands on
-		a file that exists: the file named, or (ticket 64) the one TouchDesigner
-		really writes while its Increment Filename preference is on, the next number
-		up. A save that lands on no existing file is allowed. A deterrent, NOT a
-		wall, like the time.sleep guard: an aliased receiver (``p = project;
-		p.save()``), a computed path or ``getattr`` passes. A relative literal is
-		checked against the project folder.
-		"""
-		for node in ast.walk(tree):
-			if not isinstance(node, ast.Call):
-				continue
-			func = node.func
-			if not (isinstance(func, ast.Attribute) and func.attr == "save"):
-				continue
-			recv = func.value
-			if not (
-				(isinstance(recv, ast.Name) and recv.id == "project")
-				or (isinstance(recv, ast.Attribute) and recv.attr == "project")
-			):
-				continue
-			advice = (
-				'Use the save_td_project tool with mode="increment" '
-				'(save_td_project(mode="increment")): it saves to the next free '
-				"numbered file and reports the file really written. Or save to a new "
-				"path that does not exist yet. A dialog opened by a script blocks every "
-				"later request until someone clicks it."
-			)
-			first = node.args[0] if node.args else next(
-				(k.value for k in node.keywords if k.arg == "path"), None)
-			# ``**kwargs`` may carry the path: left to the script, like a computed one.
-			if first is None and not any(k.arg is None for k in node.keywords):
-				return (
-					"project.save() with no path is not allowed in execute_python_script: "
-					"it can open TouchDesigner's overwrite dialog. " + advice
-				)
-			if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
-				continue
-			path = first.value
-			if not os.path.isabs(path):
-				try:
-					path = os.path.join(td.project.folder, path)
-				except Exception:  # noqa: BLE001
-					pass
-			increment_on, value = _increment_preference_on()
-			for index, written in enumerate(_files_a_script_save_writes(path, increment_on)):
-				if not os.path.exists(written):
-					continue
-				if index == 0:
-					return (
-						f"project.save({first.value!r}) targets a file that already exists, "
-						"which can open TouchDesigner's overwrite dialog. " + advice
-					)
-				setting = f"it is {value!r}" if isinstance(value, (int, float)) else "it could not be read"
-				return (
-					f"project.save({first.value!r}) would land on {written}, which already "
-					"exists: while TouchDesigner's Increment Filename preference is on "
-					f"({setting}) a save writes the number after the one asked. That can "
-					"open TouchDesigner's overwrite dialog. " + advice
-				)
-		return None
+		"""Refuse the ``project.save`` forms that can raise a TouchDesigner dialog:
+		the refusal for the first one in the script, or None. The rules are
+		``_ScriptSaves``'s: a save with no path, and a save whose path, written out,
+		lands on a file that exists or that an earlier save of the script writes,
+		read in the order the script runs."""
+		return _ScriptSaves(tree).check()
 
 	@staticmethod
 	def _script_assigns_result(tree: ast.Module) -> bool:
@@ -2786,6 +3124,8 @@ class TouchDesignerApiService(IApiService):
 		if node is None or not node.valid:
 			return error_result(f"Node not found at path: {node_path}")
 		refused = _bridge_refusal(getattr(node, "path", node_path), "changing parameters on")
+		if refused is None:
+			refused = _cooking_off_refusal(getattr(node, "path", node_path), properties)
 		if refused is not None:
 			return refused
 
@@ -3045,6 +3385,17 @@ class TouchDesignerApiService(IApiService):
 				continue
 			buffer.append(char)
 		return "".join(buffer)
+
+	def _read_result(self, result: Any) -> tuple:
+		"""``(value, None)``: a script's ``result`` or a method's return value, made
+		ready for JSON. ``(None, reason)`` when reading it raised (ticket 79): a
+		generator with a fault in it, an object whose items cannot be listed. It
+		catches everything, as the script tool does for the script itself: by now
+		the script or method has run, and the answer must say so."""
+		try:
+			return self._process_method_result(result), None
+		except BaseException as unread:  # noqa: BLE001
+			return None, _exception_words(unread)
 
 	def _process_method_result(self, result: Any) -> Any:
 		"""

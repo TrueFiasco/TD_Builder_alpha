@@ -148,6 +148,80 @@ def test_no_component_found_means_no_refusal(world, monkeypatch):
     assert ops[BRIDGE + "/webserver1"].destroyed
 
 
+# ---- ticket 79: cooking stays on above the component -------------------------------
+#
+# Owner ruling of 23 December 2026 (ticket 68's question). Measured on TouchDesigner
+# 2025.33550 on a second component on port 9982: ``update_td_node_parameters`` can
+# write ``allowCooking``; switched off on the component that held the webserver
+# component, the edit was answered, the port closed and the next call said that
+# nothing listens. No tool can switch cooking on again from there, and when a person
+# did, the component came back as a fresh start: its count of edits at 0, its restore
+# point record "not_run", its kept script results gone.
+
+COOKING_REFUSAL = (
+    "Refused: {target} contains the TD Builder webserver component " + BRIDGE + ", which "
+    "this tool talks through. Switching allowCooking off there stops the webserver: its "
+    "port closes and no tool can switch cooking on again. When a person does, the "
+    "component starts fresh: its record of this session's edits, its restore point "
+    "record and the kept script results are gone. Nothing was changed: no parameter of "
+    "this call was written. Send the call again without allowCooking. A script "
+    "(execute_python_script) could still do it; do not: ask the user."
+)
+
+
+@pytest.fixture
+def world_with_root(world):
+    svc, ops = world
+    ops["/"] = _Op("/")
+    return svc, ops
+
+
+@pytest.mark.parametrize("path", ["/project1", "/"])
+@pytest.mark.parametrize("off", [False, 0, 0.0, "0", "off", "False", None,
+                                 {"mode": "constant", "val": False}])
+def test_cooking_is_not_switched_off_on_a_component_that_holds_it(
+        world_with_root, monkeypatch, path, off):
+    svc, _ = world_with_root
+    spy = mock.Mock(return_value=([], [], {}))
+    monkeypatch.setattr(svc, "_write_properties", spy)
+    r = svc.update_node(path, {"nodeX": 5, "allowCooking": off})
+    assert r["success"] is False
+    spy.assert_not_called()          # nothing of the call was written, nodeX included
+    assert r["error"] == COOKING_REFUSAL.format(target=path)
+    assert r.get("protected") == BRIDGE
+
+
+@pytest.mark.parametrize("on", [True, 1, "1", "on"])
+def test_switching_cooking_on_there_is_not_refused(world_with_root, on):
+    svc, _ = world_with_root
+    for path in ("/project1", "/"):
+        assert svc.update_node(path, {"allowCooking": on})["success"] is True
+
+
+def test_another_parameter_of_a_component_that_holds_it_is_not_refused(world_with_root):
+    svc, _ = world_with_root
+    assert svc.update_node("/project1", {"nodeX": 5})["success"] is True
+    assert svc.update_node("/", {"nodeX": 5})["success"] is True
+
+
+def test_cooking_off_on_a_component_that_does_not_hold_it_is_not_refused(world_with_root):
+    svc, _ = world_with_root
+    assert svc.update_node("/project1/noise1", {"allowCooking": False})["success"] is True
+    # A name that only starts like the component's does not hold it.
+    assert svc.update_node("/project1/mcp_webserver_base2", {"allowCooking": False})["success"] is True
+
+
+def test_on_the_component_itself_the_older_refusal_still_answers(world_with_root):
+    svc, _ = world_with_root
+    _refused(svc.update_node(BRIDGE, {"allowCooking": False}), BRIDGE)
+
+
+def test_cooking_off_is_not_refused_when_no_component_is_found(world_with_root, monkeypatch):
+    svc, _ = world_with_root
+    monkeypatch.setattr(api.td, "parent", lambda *a: None)
+    assert svc.update_node("/project1", {"allowCooking": False})["success"] is True
+
+
 def test_client_tool_descriptions_say_so():
     spec = importlib.util.spec_from_file_location("td_live_client_protect", _LIVE_PY)
     live = importlib.util.module_from_spec(spec)

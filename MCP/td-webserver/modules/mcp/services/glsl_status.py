@@ -36,6 +36,7 @@ from utils.glsl import (
     is_glsl_family,
     mutation_touches_glsl,
     op_type_of,
+    says_compiled,
     scan_compiler_log,
 )
 from utils.logging import log_message
@@ -67,10 +68,14 @@ class GlslStatusService:
         op whose shader source is a DAT synced to ``file_path`` (the check for the
         edit-the-.glsl-file-on-disk workflow).
 
-        ok=False iff the shader failed to compile (compiler-log ERROR lines or a
-        compile-failure warning banner) OR the op reports plain errors. For a
-        non-GLSL op we skip the Info DAT entirely (nothing to compile) and just
-        report is_glsl=False with any errors/warnings.
+        For a GLSL op, ok=True only when the Info DAT says the shader compiled
+        (``compiled``), no shader DAT one of its parameters names is missing or
+        empty, and the op reports no error. "No failure" is not enough (ticket 79):
+        a GLSL POP whose Compute Shader DAT is not there has no error and no compile
+        error, and its Info DAT holds no compile result. ``compile_failed`` stays
+        what it was: compiler-log ERROR lines or a compile-failure warning banner.
+        For a non-GLSL op we skip the Info DAT entirely (nothing to compile) and
+        report is_glsl=False, ok = no errors.
 
         ``persist_info`` is server-internal (NOT exposed on the HTTP route — the
         tool's READ_ONLY annotation depends on that): only the W-A3 mutation
@@ -103,15 +108,22 @@ class GlslStatusService:
             compiler_log = self._read_compiler_log(node, persist_info=persist_info)
             compiler_errors = scan_compiler_log(compiler_log)
             shader_sources = self._shader_sources(node)
+            shader_pars = self._shader_pars(node)
         else:
             compiler_log = ""
             compiler_errors = []
             shader_sources = []
+            shader_pars = []
 
         compile_failed = bool(compiler_errors) or any(
             is_compile_failure_message(line) for w in warnings for line in w.splitlines()
         )
+        # Ticket 79: the Info DAT's own words, not the absence of a failure.
+        compiled = is_glsl and not compile_failed and says_compiled(compiler_log)
+        shader_missing = any(s["dat"] is None or s.get("empty") for s in shader_sources)
         ok = not compile_failed and not errors
+        if is_glsl:
+            ok = ok and compiled and not shader_missing
 
         return success_result(
             {
@@ -119,6 +131,8 @@ class GlslStatusService:
                 "op_type": op_type_of(node),
                 "is_glsl": is_glsl,
                 "ok": ok,
+                # The Info DAT says "Compiled Successfully" and names no failure.
+                "compiled": compiled,
                 "compile_failed": compile_failed,
                 "errors": errors,
                 "warnings": warnings,
@@ -127,7 +141,12 @@ class GlslStatusService:
                 # Which DAT holds each shader stage and the on-disk
                 # .glsl/.vert/.frag its `file` par syncs to — the "what do I
                 # edit to fix this" answer, in the status itself.
+                # A source whose "dat" is None names a DAT that is not there; one
+                # with "empty" names a DAT that holds no text.
                 "shader_sources": shader_sources,
+                # The shader DAT parameters this op has, set or not. Empty: it has
+                # none of those this check reads (a GLSL Select POP).
+                "shader_pars": shader_pars,
             }
         )
 
@@ -174,6 +193,8 @@ class GlslStatusService:
                 # is True on the success path.
                 "is_glsl": data["is_glsl"],
                 "ok": data["ok"],
+                # Without this a receipt can only say "no failure" (ticket 79).
+                "compiled": data["compiled"],
                 "compile_failed": data["compile_failed"],
                 "compiler_errors": data["compiler_errors"][:20],
                 "warnings": data["warnings"][:20],
@@ -181,6 +202,7 @@ class GlslStatusService:
                 # it) — so after a failed receipt the agent knows what to fix
                 # without a follow-up call.
                 "shader_sources": data.get("shader_sources", []),
+                "shader_pars": data.get("shader_pars", []),
             }
             # Ticket 16: an output attribute the GLSL POP's output does not have is
             # ignored by TouchDesigner with no error and no warning.
@@ -295,6 +317,7 @@ class GlslStatusService:
             "matched_dats": sorted(dat_paths),
             "checked_ops": [s["node_path"] for s in statuses],
             "ok": bool(statuses) and all(s["ok"] for s in statuses),
+            "compiled": bool(statuses) and all(s["compiled"] for s in statuses),
             "compile_failed": any(s["compile_failed"] for s in statuses),
             "statuses": statuses,
         })
@@ -437,7 +460,8 @@ class GlslStatusService:
         """One entry per populated shader-source par on a GLSL op: which DAT holds
         the stage's shader and which on-disk file (the DAT's ``file`` par) feeds
         it. A populated par whose reference doesn't resolve is reported with
-        ``dat=None`` and the raw par value — honesty over silence. Deduped by
+        ``dat=None`` and the raw par value — honesty over silence. A DAT that is
+        there and holds no text is marked ``empty`` (ticket 79). Deduped by
         resolved DAT: glslTOP exposes both ``pixeldat`` and ``pdat`` for the same
         DAT (legacy alias, proven live 2026-07-14).
         """
@@ -458,6 +482,8 @@ class GlslStatusService:
                     "dat_name": str(getattr(ref, "name", "")),
                     "file": self._dat_file_of(ref),
                 }
+                if self._dat_is_empty(ref):
+                    entry["empty"] = True
             else:
                 entry = {"par": par_name, "dat": None, "dat_name": raw, "file": ""}
             key = entry["dat"] or entry["dat_name"]
@@ -466,6 +492,23 @@ class GlslStatusService:
             seen.add(key)
             sources.append(entry)
         return sources
+
+    @staticmethod
+    def _shader_pars(node: Any) -> list:
+        """The names in ``SHADER_SOURCE_PARS`` that ``node`` has as parameters,
+        whether or not they name a DAT."""
+        pars = getattr(node, "par", None)
+        return [name for name in SHADER_SOURCE_PARS if getattr(pars, name, None) is not None]
+
+    @staticmethod
+    def _dat_is_empty(dat: Any) -> bool:
+        """True when the DAT's text can be read and holds nothing but white space.
+        Text that cannot be read is not called empty."""
+        try:
+            text = getattr(dat, "text", None)
+        except Exception:  # noqa: BLE001 — hostile/partial ops
+            return False
+        return isinstance(text, str) and not text.strip()
 
     @staticmethod
     def _dat_file_of(dat: Any) -> str:

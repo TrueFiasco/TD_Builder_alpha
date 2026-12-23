@@ -507,33 +507,60 @@ def _cli_exe(cfg: dict) -> str:
 
 
 # What a trial keeps from the shell the harness runs in: the names a program,
-# our server and the logged-in CLI need. Everything else is dropped, so a trial
-# is the same from a terminal and from a desktop-app session, and no key some
-# other program keeps in the environment reaches it. Until 2026-12-23 this was a
-# list of names to DROP; each new variable of the app passed it unseen (code
-# review 2026-12-23, finding 20). Names are compared without case.
+# our server and the logged-in CLI need, each written out. Everything else is
+# dropped, so a trial is the same from a terminal and from a desktop-app
+# session, and a key some other program keeps in the environment does not reach
+# it. Until 2026-12-23 this was a list of names to DROP, and each new variable
+# of the app passed it unseen; then whole families were kept (TD_*, HF_*, ...),
+# and HF_TOKEN passed with them (code review 2026-12-23, findings 20 and 37).
+# Two things here can hold a secret: CLAUDE_CODE_OAUTH_TOKEN, the login the
+# trial itself runs on, and a proxy address with a password in it.
+# Names are compared without case.
 TRIAL_ENV_KEPT = frozenset((
     # the subscription token (D-A), where Git Bash is, the CLI's own folder
     "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CONFIG_DIR",
     # Windows
-    "ALLUSERSPROFILE", "APPDATA", "COMPUTERNAME", "COMSPEC", "DRIVERDATA", "HOMEDRIVE",
+    "ALLUSERSPROFILE", "APPDATA", "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)",
+    "COMMONPROGRAMW6432", "COMPUTERNAME", "COMSPEC", "DRIVERDATA", "HOMEDRIVE",
     "HOMEPATH", "LOCALAPPDATA", "LOGONSERVER", "NUMBER_OF_PROCESSORS", "ONEDRIVE", "OS",
-    "PATH", "PATHEXT", "PROGRAMDATA", "PSMODULEPATH", "PUBLIC", "SESSIONNAME",
-    "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "TMP", "USERNAME", "USERPROFILE", "WINDIR",
+    "PATH", "PATHEXT", "PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432",
+    "PROCESSOR_IDENTIFIER", "PROCESSOR_LEVEL", "PROCESSOR_REVISION", "PROGRAMDATA",
+    "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "PSMODULEPATH", "PUBLIC",
+    "SESSIONNAME", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "TMP", "USERDOMAIN",
+    "USERDOMAIN_ROAMINGPROFILE", "USERNAME", "USERPROFILE", "WINDIR",
     # macOS, Linux
-    "HOME", "LANG", "LANGUAGE", "LD_LIBRARY_PATH", "LOGNAME", "SHELL", "TMPDIR", "TZ", "USER",
+    "HOME", "LANG", "LANGUAGE", "LC_ALL", "LC_COLLATE", "LC_CTYPE", "LC_MESSAGES",
+    "LC_MONETARY", "LC_NUMERIC", "LC_TIME", "LD_LIBRARY_PATH", "LOGNAME", "SHELL", "TMPDIR",
+    "TZ", "USER", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR",
+    "XDG_STATE_HOME",
     # a network that needs a proxy or its own certificates
     "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS",
     "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
-    # our server and the libraries it loads
-    "CACHE_ENABLED", "FALLBACK_TO_LOCAL", "GRAPH_DATA_PATH", "OMP_NUM_THREADS",
-    "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS",
+    # every setting our offline server reads (test_trial_isolation.py compares
+    # this with its source)
+    "EMBEDDING_ALLOW_MISMATCH", "EMBEDDING_MODEL", "EMBEDDING_NORMALIZE",
+    "EMBEDDING_PROVIDER", "EMBEDDING_QUERY_PREFIX", "GRAPH_DATA_PATH", "RS_BM25_TOP",
+    "RS_DEBUG", "RS_DENSE_TOP", "RS_DISABLE", "RS_RERANK_TOP", "RS_RRF_K", "RS_RRF_PRIOR",
+    "RS_THREADS", "RS_USER_NOCE_SCALE", "RS_USER_TOP", "RS_USE_BM25", "RS_USE_DEDUP",
+    "RS_USE_FLOOR", "RS_USE_GRAPH", "RS_USE_RERANK", "RS_USE_ROUTER", "TD_ANSWER_MAX_BYTES",
+    "TD_BIN_DIR", "TD_BUILDER_ROOT", "TD_BUILDER_TRUST_KB", "TD_BUILDER_USER_DIR",
+    "TD_FEEDBACK_DIR", "TD_FEEDBACK_ENABLED", "TD_FEEDBACK_MAX_BYTES",
+    "TD_FEEDBACK_RETENTION_DAYS", "TD_HYBRID_SEARCH_MAX_BYTES", "TD_TOECOLLAPSE",
+    "TD_TOEEXPAND", "TD_USER_PALETTE_DIR", "UNIFIED_VECTORDB_PATH",
+    # its model libraries: where the models are on disk, offline, how many
+    # threads. Not HF_TOKEN, which they also look for: the models are local.
+    "HF_HOME", "HF_HUB_CACHE", "HF_HUB_OFFLINE", "SENTENCE_TRANSFORMERS_HOME",
+    "TRANSFORMERS_OFFLINE", "TOKENIZERS_PARALLELISM", "OMP_NUM_THREADS", "MKL_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS",
 ))
-TRIAL_ENV_KEPT_PREFIXES = (
-    "COMMONPROGRAM", "PROCESSOR_", "PROGRAMFILES", "PROGRAMW", "USERDOMAIN", "LC_", "XDG_",
-    "TD_", "EMBEDDING_", "RS_", "UNIFIED_", "HF_", "TRANSFORMERS_", "SENTENCE_TRANSFORMERS_",
-    "TOKENIZERS_", "TORCH_", "CUDA_",
-)
+# Only a scenario with "surface": "live" gets these as well: what the
+# td-builder-live server reads to reach a running TouchDesigner. The bridge's
+# token is among them; most machines keep it in ~/.td_builder/api_token instead,
+# and the server finds it there without any of these names.
+TRIAL_ENV_KEPT_LIVE = frozenset((
+    "TD_API_URL", "TD_API_TOKEN", "TD_API_TOKEN_FILE", "TD_LIVE_ERROR_CHECK",
+    "TD_BUILDER_LIVE_MAX_REQUEST_BYTES",
+))
 # What every trial gets whatever the shell holds.
 TRIAL_ENV_SET = {
     # Auto-memory OFF, in every arm (found 2026-12-18 by sending a trial's
@@ -557,13 +584,13 @@ TRIAL_ENV_SET = {
 }
 
 
-def trial_keeps_env(name: str) -> bool:
-    """Whether a trial inherits this variable (TRIAL_ENV_KEPT)."""
+def trial_keeps_env(name: str, live: bool = False) -> bool:
+    """Whether a trial inherits this variable; `live`: a trial with live tools."""
     upper = name.upper()
-    return upper in TRIAL_ENV_KEPT or upper.startswith(TRIAL_ENV_KEPT_PREFIXES)
+    return upper in TRIAL_ENV_KEPT or (live and upper in TRIAL_ENV_KEPT_LIVE)
 
 
-def _subprocess_env() -> dict:
+def _subprocess_env(live: bool = False) -> dict:
     """A trial's environment: the kept names of this shell, then TRIAL_ENV_SET.
 
     D-A: subscription auth only. No key and no model override is on the kept
@@ -574,7 +601,7 @@ def _subprocess_env() -> dict:
     list past Claude Code's size limit (about 8,000 characters on a
     200K-context model), so td-builder-howto was listed by name only, without
     the description that says when to load it."""
-    env = {k: v for k, v in os.environ.items() if trial_keeps_env(k)}
+    env = {k: v for k, v in os.environ.items() if trial_keeps_env(k, live)}
     env.update(TRIAL_ENV_SET)
     return env
 
@@ -789,7 +816,7 @@ def run_model_once(scenario: dict, trial_dir: Path, cfg: dict, model_id: str,
         try:
             proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True,
                                   encoding="utf-8", errors="replace",
-                                  cwd=str(cwd), env=_subprocess_env(),
+                                  cwd=str(cwd), env=_subprocess_env(live),
                                   timeout=timeout_s)
             stdout, stderr, rc = proc.stdout, proc.stderr, proc.returncode
         except subprocess.TimeoutExpired as e:

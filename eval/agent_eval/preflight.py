@@ -23,8 +23,9 @@ calls. Then it reports:
     temporary folder) whose settings.json hooks every event with an echo of a
     random marker, and a scripted tool call: no hook may run and the marker
     may reach no request. The real user settings are never touched.
-  * the names in this shell's environment that a trial does not get (names
-    only). One your machine needs belongs in run_agent_eval.TRIAL_ENV_KEPT.
+  * the names in this shell's environment that an offline trial does not get
+    (names only). One your machine needs belongs in run_agent_eval.TRIAL_ENV_KEPT,
+    written out; a secret does not.
 
   py -3.11 eval/agent_eval/preflight.py                           # today's gate arm
   py -3.11 eval/agent_eval/preflight.py --config bare --no-experts

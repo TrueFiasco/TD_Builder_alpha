@@ -1,0 +1,1068 @@
+{
+ "_about": "Replies of get_glsl_status as the webserver component sent them on TouchDesigner 2025.33550, 23 December 2026 (ticket 79's live run): GLSL operators made with create() in a scratch container, one docked shader DAT then destroyed ('dat_missing') or its text set to '' ('dat_emptied'), or the parameter set to '' ('parameter_cleared'). Unchanged but for the path of the two shader files, written here as C:/shaders/<name>. A GLSL TOP or Multi TOP whose pixel DAT is missing or emptied first holds 'Shader Compiling...' in its Info DAT; these replies were read after a later cook, when it held the error.",
+ "mcp_api_1_16_0": {
+  "top_compiled": {
+   "node_path": "/tdb79/glsl/top_ok",
+   "op_type": "glslTOP",
+   "is_glsl": true,
+   "ok": true,
+   "compiled": true,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "pixeldat",
+     "dat": "/tdb79/glsl/top_ok_pixel",
+     "dat_name": "top_ok_pixel",
+     "file": ""
+    },
+    {
+     "par": "computedat",
+     "dat": "/tdb79/glsl/top_ok_compute",
+     "dat_name": "top_ok_compute",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pixeldat",
+    "vertexdat",
+    "computedat",
+    "pdat",
+    "vdat"
+   ]
+  },
+  "top_dat_missing": {
+   "node_path": "/tdb79/glsl/top_missing",
+   "op_type": "glslTOP",
+   "is_glsl": true,
+   "ok": false,
+   "compiled": false,
+   "compile_failed": true,
+   "errors": [
+    "Error: A pixel shader must be specified. (/tdb79/glsl/top_missing)"
+   ],
+   "warnings": [
+    "Warning: Invalid path for node \"top_missing_pixel\" referenced by parameter \"Pixel Shader\" (/tdb79/glsl/top_missing)"
+   ],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\nERROR: At least both a Vertex and a Pixel shader must be provided.",
+   "compiler_errors": [
+    "ERROR: At least both a Vertex and a Pixel shader must be provided."
+   ],
+   "shader_sources": [
+    {
+     "par": "pixeldat",
+     "dat": null,
+     "dat_name": "top_missing_pixel",
+     "file": ""
+    },
+    {
+     "par": "computedat",
+     "dat": "/tdb79/glsl/top_missing_compute",
+     "dat_name": "top_missing_compute",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pixeldat",
+    "vertexdat",
+    "computedat",
+    "pdat",
+    "vdat"
+   ]
+  },
+  "top_dat_emptied": {
+   "node_path": "/tdb79/glsl/top_empty",
+   "op_type": "glslTOP",
+   "is_glsl": true,
+   "ok": false,
+   "compiled": false,
+   "compile_failed": true,
+   "errors": [
+    "Error: A pixel shader must be specified. (/tdb79/glsl/top_empty)"
+   ],
+   "warnings": [],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\nERROR: At least both a Vertex and a Pixel shader must be provided.",
+   "compiler_errors": [
+    "ERROR: At least both a Vertex and a Pixel shader must be provided."
+   ],
+   "shader_sources": [
+    {
+     "par": "pixeldat",
+     "dat": "/tdb79/glsl/top_empty_pixel",
+     "dat_name": "top_empty_pixel",
+     "file": "",
+     "empty": true
+    },
+    {
+     "par": "computedat",
+     "dat": "/tdb79/glsl/top_empty_compute",
+     "dat_name": "top_empty_compute",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pixeldat",
+    "vertexdat",
+    "computedat",
+    "pdat",
+    "vdat"
+   ]
+  },
+  "multi_syntax_error": {
+   "node_path": "/tdb79/glsl/multi_ok",
+   "op_type": "glslmultiTOP",
+   "is_glsl": true,
+   "ok": false,
+   "compiled": false,
+   "compile_failed": true,
+   "errors": [],
+   "warnings": [
+    "Warning: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb79/glsl/multi_ok)"
+   ],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\nERROR: /tdb79/glsl/multi_ok_pixel:11: '' :  syntax error, unexpected IDENTIFIER, expecting COMMA or SEMICOLON\nERROR: 1 compilation errors.  No code generated.\n",
+   "compiler_errors": [
+    "ERROR: /tdb79/glsl/multi_ok_pixel:11: '' :  syntax error, unexpected IDENTIFIER, expecting COMMA or SEMICOLON",
+    "ERROR: 1 compilation errors.  No code generated."
+   ],
+   "shader_sources": [
+    {
+     "par": "pixeldat",
+     "dat": "/tdb79/glsl/multi_ok_pixel",
+     "dat_name": "multi_ok_pixel",
+     "file": ""
+    },
+    {
+     "par": "computedat",
+     "dat": "/tdb79/glsl/multi_ok_compute",
+     "dat_name": "multi_ok_compute",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pixeldat",
+    "vertexdat",
+    "computedat",
+    "pdat",
+    "vdat"
+   ]
+  },
+  "multi_dat_missing": {
+   "node_path": "/tdb79/glsl/multi_missing",
+   "op_type": "glslmultiTOP",
+   "is_glsl": true,
+   "ok": false,
+   "compiled": false,
+   "compile_failed": true,
+   "errors": [
+    "Error: A pixel shader must be specified. (/tdb79/glsl/multi_missing)"
+   ],
+   "warnings": [
+    "Warning: Invalid path for node \"multi_missing_pixel\" referenced by parameter \"Pixel Shader\" (/tdb79/glsl/multi_missing)"
+   ],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\nERROR: At least both a Vertex and a Pixel shader must be provided.",
+   "compiler_errors": [
+    "ERROR: At least both a Vertex and a Pixel shader must be provided."
+   ],
+   "shader_sources": [
+    {
+     "par": "pixeldat",
+     "dat": null,
+     "dat_name": "multi_missing_pixel",
+     "file": ""
+    },
+    {
+     "par": "computedat",
+     "dat": "/tdb79/glsl/multi_missing_compute",
+     "dat_name": "multi_missing_compute",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pixeldat",
+    "vertexdat",
+    "computedat",
+    "pdat",
+    "vdat"
+   ]
+  },
+  "multi_dat_emptied": {
+   "node_path": "/tdb79/glsl/multi_empty",
+   "op_type": "glslmultiTOP",
+   "is_glsl": true,
+   "ok": false,
+   "compiled": false,
+   "compile_failed": true,
+   "errors": [
+    "Error: A pixel shader must be specified. (/tdb79/glsl/multi_empty)"
+   ],
+   "warnings": [],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\nERROR: At least both a Vertex and a Pixel shader must be provided.",
+   "compiler_errors": [
+    "ERROR: At least both a Vertex and a Pixel shader must be provided."
+   ],
+   "shader_sources": [
+    {
+     "par": "pixeldat",
+     "dat": "/tdb79/glsl/multi_empty_pixel",
+     "dat_name": "multi_empty_pixel",
+     "file": "",
+     "empty": true
+    },
+    {
+     "par": "computedat",
+     "dat": "/tdb79/glsl/multi_empty_compute",
+     "dat_name": "multi_empty_compute",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pixeldat",
+    "vertexdat",
+    "computedat",
+    "pdat",
+    "vdat"
+   ]
+  },
+  "pop_compiled": {
+   "node_path": "/tdb79/glsl/pop_ok",
+   "op_type": "glslPOP",
+   "is_glsl": true,
+   "ok": true,
+   "compiled": true,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "\n=============\nCompute Shader Compile Results:\n\nCompiled Successfully\n\n==========\n\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "computedat",
+     "dat": "/tdb79/glsl/pop_ok_compute",
+     "dat_name": "pop_ok_compute",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "computedat"
+   ]
+  },
+  "pop_dat_missing": {
+   "node_path": "/tdb79/glsl/pop_missing",
+   "op_type": "glslPOP",
+   "is_glsl": true,
+   "ok": false,
+   "compiled": false,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [
+    "Warning: Invalid path for node \"pop_missing_compute\" referenced by parameter \"Compute Shader\" (/tdb79/glsl/pop_missing)"
+   ],
+   "compiler_log": "\n==========\n\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "computedat",
+     "dat": null,
+     "dat_name": "pop_missing_compute",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "computedat"
+   ]
+  },
+  "pop_dat_emptied": {
+   "node_path": "/tdb79/glsl/pop_empty",
+   "op_type": "glslPOP",
+   "is_glsl": true,
+   "ok": false,
+   "compiled": false,
+   "compile_failed": true,
+   "errors": [
+    "Error: Compile failed (/tdb79/glsl/pop_empty)"
+   ],
+   "warnings": [],
+   "compiler_log": "\n=============\nCompute Shader Compile Results:\n\nCompiled Successfully\nERROR: Linking compute stage: Missing entry point: Each stage requires one entry point\n\n==========\n\n",
+   "compiler_errors": [
+    "ERROR: Linking compute stage: Missing entry point: Each stage requires one entry point"
+   ],
+   "shader_sources": [
+    {
+     "par": "computedat",
+     "dat": "/tdb79/glsl/pop_empty_compute",
+     "dat_name": "pop_empty_compute",
+     "file": "",
+     "empty": true
+    }
+   ],
+   "shader_pars": [
+    "computedat"
+   ]
+  },
+  "mat_compiled": {
+   "node_path": "/tdb79/glsl/mat_ok",
+   "op_type": "glslMAT",
+   "is_glsl": true,
+   "ok": true,
+   "compiled": true,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\n\n=============\n\nLinked Successfully\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "pdat",
+     "dat": "/tdb79/glsl/mat_ok_pixel",
+     "dat_name": "mat_ok_pixel",
+     "file": ""
+    },
+    {
+     "par": "vdat",
+     "dat": "/tdb79/glsl/mat_ok_vertex",
+     "dat_name": "mat_ok_vertex",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pdat",
+    "vdat",
+    "gdat"
+   ]
+  },
+  "mat_dat_missing": {
+   "node_path": "/tdb79/glsl/mat_missing",
+   "op_type": "glslMAT",
+   "is_glsl": true,
+   "ok": false,
+   "compiled": false,
+   "compile_failed": false,
+   "errors": [
+    "Error: Both a vertex and a pixel shader must be specified. (/tdb79/glsl/mat_missing)"
+   ],
+   "warnings": [
+    "Warning: Invalid path for node \"mat_missing_pixel\" referenced by parameter \"Pixel Shader\" (/tdb79/glsl/mat_missing)"
+   ],
+   "compiler_log": "",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "pdat",
+     "dat": null,
+     "dat_name": "mat_missing_pixel",
+     "file": ""
+    },
+    {
+     "par": "vdat",
+     "dat": "/tdb79/glsl/mat_missing_vertex",
+     "dat_name": "mat_missing_vertex",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pdat",
+    "vdat",
+    "gdat"
+   ]
+  },
+  "mat_dat_emptied": {
+   "node_path": "/tdb79/glsl/mat_empty",
+   "op_type": "glslMAT",
+   "is_glsl": true,
+   "ok": false,
+   "compiled": false,
+   "compile_failed": false,
+   "errors": [
+    "Error: Both a vertex and a pixel shader must be specified. (/tdb79/glsl/mat_empty)"
+   ],
+   "warnings": [],
+   "compiler_log": "",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "pdat",
+     "dat": "/tdb79/glsl/mat_empty_pixel",
+     "dat_name": "mat_empty_pixel",
+     "file": "",
+     "empty": true
+    },
+    {
+     "par": "vdat",
+     "dat": "/tdb79/glsl/mat_empty_vertex",
+     "dat_name": "mat_empty_vertex",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pdat",
+    "vdat",
+    "gdat"
+   ]
+  },
+  "advanced_pop_compiled": {
+   "node_path": "/tdb79/glsl/adv_ok",
+   "op_type": "glsladvancedPOP",
+   "is_glsl": true,
+   "ok": true,
+   "compiled": true,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "\n=============\nCompute Shader Compile Results:\n\nCompiled Successfully\n\n==========\n\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "computedat",
+     "dat": "/tdb79/glsl/adv_ok_compute",
+     "dat_name": "adv_ok_compute",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "computedat"
+   ]
+  },
+  "copy_pop_compiled": {
+   "node_path": "/tdb79/glsl/copy_ok",
+   "op_type": "glslcopyPOP",
+   "is_glsl": true,
+   "ok": true,
+   "compiled": true,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "\n=============\nCompute Shader Compile Results:\n\nCompiled Successfully\n\n==========\n\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "ptcomputedat",
+     "dat": "/tdb79/glsl/copy_ok_ptCompute",
+     "dat_name": "copy_ok_ptCompute",
+     "file": ""
+    },
+    {
+     "par": "vertcomputedat",
+     "dat": "/tdb79/glsl/copy_ok_vertCompute",
+     "dat_name": "copy_ok_vertCompute",
+     "file": ""
+    },
+    {
+     "par": "primcomputedat",
+     "dat": "/tdb79/glsl/copy_ok_primCompute",
+     "dat_name": "copy_ok_primCompute",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "ptcomputedat",
+    "vertcomputedat",
+    "primcomputedat"
+   ]
+  },
+  "select_pop": {
+   "node_path": "/tdb79/glsl/select_ok",
+   "op_type": "glslselectPOP",
+   "is_glsl": true,
+   "ok": false,
+   "compiled": false,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "",
+   "compiler_errors": [],
+   "shader_sources": [],
+   "shader_pars": []
+  },
+  "top_fed_by_a_file": {
+   "node_path": "/tdb79/glsl/top_file",
+   "op_type": "glslTOP",
+   "is_glsl": true,
+   "ok": true,
+   "compiled": true,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "pixeldat",
+     "dat": "/tdb79/glsl/file_src",
+     "dat_name": "file_src",
+     "file": "C:/shaders/probe_pixel.glsl"
+    },
+    {
+     "par": "computedat",
+     "dat": "/tdb79/glsl/top_file_compute",
+     "dat_name": "top_file_compute",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pixeldat",
+    "vertexdat",
+    "computedat",
+    "pdat",
+    "vdat"
+   ]
+  },
+  "top_fed_by_an_empty_file": {
+   "node_path": "/tdb79/glsl/top_fileempty",
+   "op_type": "glslTOP",
+   "is_glsl": true,
+   "ok": false,
+   "compiled": false,
+   "compile_failed": true,
+   "errors": [
+    "Error: A pixel shader must be specified. (/tdb79/glsl/top_fileempty)"
+   ],
+   "warnings": [],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\nERROR: At least both a Vertex and a Pixel shader must be provided.",
+   "compiler_errors": [
+    "ERROR: At least both a Vertex and a Pixel shader must be provided."
+   ],
+   "shader_sources": [
+    {
+     "par": "pixeldat",
+     "dat": "/tdb79/glsl/fileempty_src",
+     "dat_name": "fileempty_src",
+     "file": "C:/shaders/empty_pixel.glsl",
+     "empty": true
+    },
+    {
+     "par": "computedat",
+     "dat": "/tdb79/glsl/top_fileempty_compute",
+     "dat_name": "top_fileempty_compute",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pixeldat",
+    "vertexdat",
+    "computedat",
+    "pdat",
+    "vdat"
+   ]
+  },
+  "pop_dat_missing_no_input": {
+   "node_path": "/tdb79/glsl/pop_made",
+   "op_type": "glslPOP",
+   "is_glsl": true,
+   "ok": false,
+   "compiled": false,
+   "compile_failed": false,
+   "errors": [
+    "Error: No input POP (/tdb79/glsl/pop_made)"
+   ],
+   "warnings": [
+    "Warning: Invalid path for node \"no_such_dat\" referenced by parameter \"Compute Shader\" (/tdb79/glsl/pop_made)"
+   ],
+   "compiler_log": "\n==========\n\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "computedat",
+     "dat": null,
+     "dat_name": "no_such_dat",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "computedat"
+   ]
+  },
+  "pop_no_input": {
+   "node_path": "/tdb79/glsl/pop_noinput",
+   "op_type": "glslPOP",
+   "is_glsl": true,
+   "ok": false,
+   "compiled": false,
+   "compile_failed": false,
+   "errors": [
+    "Error: No input POP (/tdb79/glsl/pop_noinput)"
+   ],
+   "warnings": [],
+   "compiler_log": "\n==========\n\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "computedat",
+     "dat": "/tdb79/glsl/pop_noinput_compute",
+     "dat_name": "pop_noinput_compute",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "computedat"
+   ]
+  },
+  "top_compute_mode": {
+   "node_path": "/tdb79/glsl/top_compute",
+   "op_type": "glslTOP",
+   "is_glsl": true,
+   "ok": true,
+   "compiled": true,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "\n=============\nCompute Shader Compile Results:\n\nCompiled Successfully\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "pixeldat",
+     "dat": "/tdb79/glsl/top_compute_pixel",
+     "dat_name": "top_compute_pixel",
+     "file": ""
+    },
+    {
+     "par": "computedat",
+     "dat": "/tdb79/glsl/top_compute_compute",
+     "dat_name": "top_compute_compute",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pixeldat",
+    "vertexdat",
+    "computedat",
+    "pdat",
+    "vdat"
+   ]
+  },
+  "top_comment_only": {
+   "node_path": "/tdb79/glsl/top_comment",
+   "op_type": "glslTOP",
+   "is_glsl": true,
+   "ok": false,
+   "compiled": false,
+   "compile_failed": true,
+   "errors": [],
+   "warnings": [
+    "Warning: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb79/glsl/top_comment)"
+   ],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\nERROR: Linking fragment stage: Missing entry point: Each stage requires one entry point\n",
+   "compiler_errors": [
+    "ERROR: Linking fragment stage: Missing entry point: Each stage requires one entry point"
+   ],
+   "shader_sources": [
+    {
+     "par": "pixeldat",
+     "dat": "/tdb79/glsl/top_comment_pixel",
+     "dat_name": "top_comment_pixel",
+     "file": ""
+    },
+    {
+     "par": "computedat",
+     "dat": "/tdb79/glsl/top_comment_compute",
+     "dat_name": "top_comment_compute",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pixeldat",
+    "vertexdat",
+    "computedat",
+    "pdat",
+    "vdat"
+   ]
+  },
+  "top_parameter_cleared": {
+   "node_path": "/tdb79/glsl/top_unset",
+   "op_type": "glslTOP",
+   "is_glsl": true,
+   "ok": false,
+   "compiled": false,
+   "compile_failed": false,
+   "errors": [
+    "Error: A pixel shader must be specified. (/tdb79/glsl/top_unset)"
+   ],
+   "warnings": [],
+   "compiler_log": "Shader Compiling...",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "computedat",
+     "dat": "/tdb79/glsl/top_unset_compute",
+     "dat_name": "top_unset_compute",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pixeldat",
+    "vertexdat",
+    "computedat",
+    "pdat",
+    "vdat"
+   ]
+  },
+  "pop_parameter_cleared": {
+   "node_path": "/tdb79/glsl/pop_unset",
+   "op_type": "glslPOP",
+   "is_glsl": true,
+   "ok": false,
+   "compiled": false,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "\n==========\n\n",
+   "compiler_errors": [],
+   "shader_sources": [],
+   "shader_pars": [
+    "computedat"
+   ]
+  },
+  "mat_parameter_cleared": {
+   "node_path": "/tdb79/glsl/mat_unset",
+   "op_type": "glslMAT",
+   "is_glsl": true,
+   "ok": false,
+   "compiled": false,
+   "compile_failed": false,
+   "errors": [
+    "Error: Both a vertex and a pixel shader must be specified. (/tdb79/glsl/mat_unset)"
+   ],
+   "warnings": [],
+   "compiler_log": "",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "vdat",
+     "dat": "/tdb79/glsl/mat_unset_vertex",
+     "dat_name": "mat_unset_vertex",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pdat",
+    "vdat",
+    "gdat"
+   ]
+  },
+  "top_no_info_dat": {
+   "node_path": "/tdb79/glsl/top_noinfo",
+   "op_type": "glslTOP",
+   "is_glsl": true,
+   "ok": true,
+   "compiled": true,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "pixeldat",
+     "dat": "/tdb79/glsl/top_noinfo_pixel",
+     "dat_name": "top_noinfo_pixel",
+     "file": ""
+    },
+    {
+     "par": "computedat",
+     "dat": "/tdb79/glsl/top_noinfo_compute",
+     "dat_name": "top_noinfo_compute",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pixeldat",
+    "vertexdat",
+    "computedat",
+    "pdat",
+    "vdat"
+   ]
+  },
+  "pop_no_info_dat": {
+   "node_path": "/tdb79/glsl/pop_noinfo",
+   "op_type": "glslPOP",
+   "is_glsl": true,
+   "ok": true,
+   "compiled": true,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "\n=============\nCompute Shader Compile Results:\n\nCompiled Successfully\n\n==========\n\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "computedat",
+     "dat": "/tdb79/glsl/pop_noinfo_compute",
+     "dat_name": "pop_noinfo_compute",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "computedat"
+   ]
+  },
+  "mat_no_info_dat": {
+   "node_path": "/tdb79/glsl/mat_noinfo",
+   "op_type": "glslMAT",
+   "is_glsl": true,
+   "ok": true,
+   "compiled": true,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\n\n=============\n\nLinked Successfully\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "pdat",
+     "dat": "/tdb79/glsl/mat_noinfo_pixel",
+     "dat_name": "mat_noinfo_pixel",
+     "file": ""
+    },
+    {
+     "par": "vdat",
+     "dat": "/tdb79/glsl/mat_noinfo_vertex",
+     "dat_name": "mat_noinfo_vertex",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pdat",
+    "vdat",
+    "gdat"
+   ]
+  }
+ },
+ "mcp_api_1_16_0_file_path": {
+  "empty_file": {
+   "file_path": "C:/shaders/empty_pixel.glsl",
+   "matched_dats": [
+    "/tdb79/glsl/fileempty_src"
+   ],
+   "checked_ops": [
+    "/tdb79/glsl/top_fileempty"
+   ],
+   "ok": false,
+   "compiled": false,
+   "compile_failed": true,
+   "statuses": [
+    {
+     "node_path": "/tdb79/glsl/top_fileempty",
+     "op_type": "glslTOP",
+     "is_glsl": true,
+     "ok": false,
+     "compiled": false,
+     "compile_failed": true,
+     "errors": [
+      "Error: A pixel shader must be specified. (/tdb79/glsl/top_fileempty)"
+     ],
+     "warnings": [],
+     "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\nERROR: At least both a Vertex and a Pixel shader must be provided.",
+     "compiler_errors": [
+      "ERROR: At least both a Vertex and a Pixel shader must be provided."
+     ],
+     "shader_sources": [
+      {
+       "par": "pixeldat",
+       "dat": "/tdb79/glsl/fileempty_src",
+       "dat_name": "fileempty_src",
+       "file": "C:/shaders/empty_pixel.glsl",
+       "empty": true
+      },
+      {
+       "par": "computedat",
+       "dat": "/tdb79/glsl/top_fileempty_compute",
+       "dat_name": "top_fileempty_compute",
+       "file": ""
+      }
+     ],
+     "shader_pars": [
+      "pixeldat",
+      "vertexdat",
+      "computedat",
+      "pdat",
+      "vdat"
+     ]
+    }
+   ]
+  },
+  "good_file": {
+   "file_path": "C:/shaders/probe_pixel.glsl",
+   "matched_dats": [
+    "/tdb79/glsl/file_src"
+   ],
+   "checked_ops": [
+    "/tdb79/glsl/top_file"
+   ],
+   "ok": true,
+   "compiled": true,
+   "compile_failed": false,
+   "statuses": [
+    {
+     "node_path": "/tdb79/glsl/top_file",
+     "op_type": "glslTOP",
+     "is_glsl": true,
+     "ok": true,
+     "compiled": true,
+     "compile_failed": false,
+     "errors": [],
+     "warnings": [],
+     "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\n",
+     "compiler_errors": [],
+     "shader_sources": [
+      {
+       "par": "pixeldat",
+       "dat": "/tdb79/glsl/file_src",
+       "dat_name": "file_src",
+       "file": "C:/shaders/probe_pixel.glsl"
+      },
+      {
+       "par": "computedat",
+       "dat": "/tdb79/glsl/top_file_compute",
+       "dat_name": "top_file_compute",
+       "file": ""
+      }
+     ],
+     "shader_pars": [
+      "pixeldat",
+      "vertexdat",
+      "computedat",
+      "pdat",
+      "vdat"
+     ]
+    }
+   ]
+  }
+ },
+ "mcp_api_1_15_0": {
+  "pop_dat_missing": {
+   "node_path": "/tdb79/glsl/pop_missing",
+   "op_type": "glslPOP",
+   "is_glsl": true,
+   "ok": true,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [
+    "Warning: Invalid path for node \"pop_missing_compute\" referenced by parameter \"Compute Shader\" (/tdb79/glsl/pop_missing)"
+   ],
+   "compiler_log": "\n==========\n\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "computedat",
+     "dat": null,
+     "dat_name": "pop_missing_compute",
+     "file": ""
+    }
+   ]
+  },
+  "top_dat_missing": {
+   "node_path": "/tdb79/glsl/top_missing",
+   "op_type": "glslTOP",
+   "is_glsl": true,
+   "ok": false,
+   "compile_failed": true,
+   "errors": [
+    "Error: A pixel shader must be specified. (/tdb79/glsl/top_missing)"
+   ],
+   "warnings": [
+    "Warning: Invalid path for node \"top_missing_pixel\" referenced by parameter \"Pixel Shader\" (/tdb79/glsl/top_missing)"
+   ],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\nERROR: At least both a Vertex and a Pixel shader must be provided.",
+   "compiler_errors": [
+    "ERROR: At least both a Vertex and a Pixel shader must be provided."
+   ],
+   "shader_sources": [
+    {
+     "par": "pixeldat",
+     "dat": null,
+     "dat_name": "top_missing_pixel",
+     "file": ""
+    },
+    {
+     "par": "computedat",
+     "dat": "/tdb79/glsl/top_missing_compute",
+     "dat_name": "top_missing_compute",
+     "file": ""
+    }
+   ]
+  },
+  "mat_dat_emptied": {
+   "node_path": "/tdb79/glsl/mat_empty",
+   "op_type": "glslMAT",
+   "is_glsl": true,
+   "ok": false,
+   "compile_failed": false,
+   "errors": [
+    "Error: Both a vertex and a pixel shader must be specified. (/tdb79/glsl/mat_empty)"
+   ],
+   "warnings": [],
+   "compiler_log": "",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "pdat",
+     "dat": "/tdb79/glsl/mat_empty_pixel",
+     "dat_name": "mat_empty_pixel",
+     "file": ""
+    },
+    {
+     "par": "vdat",
+     "dat": "/tdb79/glsl/mat_empty_vertex",
+     "dat_name": "mat_empty_vertex",
+     "file": ""
+    }
+   ]
+  },
+  "pop_compiled": {
+   "node_path": "/tdb79/glsl/pop_ok",
+   "op_type": "glslPOP",
+   "is_glsl": true,
+   "ok": true,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "\n=============\nCompute Shader Compile Results:\n\nCompiled Successfully\n\n==========\n\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "computedat",
+     "dat": "/tdb79/glsl/pop_ok_compute",
+     "dat_name": "pop_ok_compute",
+     "file": ""
+    }
+   ]
+  },
+  "select_pop": {
+   "node_path": "/tdb79/glsl/select_ok",
+   "op_type": "glslselectPOP",
+   "is_glsl": true,
+   "ok": true,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "",
+   "compiler_errors": [],
+   "shader_sources": []
+  },
+  "pop_dat_emptied": {
+   "node_path": "/tdb79/glsl/pop_empty",
+   "op_type": "glslPOP",
+   "is_glsl": true,
+   "ok": false,
+   "compile_failed": true,
+   "errors": [
+    "Error: Compile failed (/tdb79/glsl/pop_empty)"
+   ],
+   "warnings": [],
+   "compiler_log": "\n=============\nCompute Shader Compile Results:\n\nCompiled Successfully\nERROR: Linking compute stage: Missing entry point: Each stage requires one entry point\n\n==========\n\n",
+   "compiler_errors": [
+    "ERROR: Linking compute stage: Missing entry point: Each stage requires one entry point"
+   ],
+   "shader_sources": [
+    {
+     "par": "computedat",
+     "dat": "/tdb79/glsl/pop_empty_compute",
+     "dat_name": "pop_empty_compute",
+     "file": ""
+    }
+   ]
+  }
+ }
+}

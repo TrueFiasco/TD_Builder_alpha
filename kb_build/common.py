@@ -410,6 +410,10 @@ PARAM_RULES: dict[tuple[str, str, str], str] = {
     # row of the check; "33550 only" was seen on that build alone. ---
     ("CHOP", "Shuffle CHOP", "method"):
         "method='spliteveryn' with nval=2 puts even and odd samples into two channels.",  # C4 22
+    ("CHOP", "POP to CHOP", "downloadtype"):  # ticket 43 F8, 33550 only
+        "With the default 'nextframe' the channels show the previous values until this CHOP "
+        "cooks again: one cook(force=True) of it, or downloadtype='immediate', gives the new "
+        "ones. The POP itself (points(), bounds(), numPoints()) is never behind.",
     ("CHOP", "Null CHOP", "cooktype"):
         "With cooktype='selective' the operators after the Null recook only when its "
         "values change. The chain above it still cooks as often as before.",  # C4 19
@@ -455,9 +459,6 @@ OP_SUMMARY_NOTES: dict[tuple[str, str], str] = {
         "it after live-create. Offline-built .tox geos have no torus1. "  # PROB-017
         "POPs made by script inside it start with render and display off: turn render on "
         "for the output POP, or the render stays empty with no error.",  # C4 4, 33550 only
-    ("POP", "Delete POP"):
-        "NOTE: downstream reads can be stale by one cook after changing this op "
-        "live — force-cook the reader (cook(force=True)) before trusting counts.",
     # --- ticket 05: see the note on ticket 05 in PARAM_RULES ---
     ("CHOP", "Lookup CHOP"):
         "NOTE: input 0 is the index, input 1 the table; index1 and index2 set the index "

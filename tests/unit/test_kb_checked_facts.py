@@ -155,6 +155,7 @@ def test_the_operator_facts(ask, name, parts):
 
 @pytest.mark.parametrize("name, code, part", [
     ("Shuffle CHOP", "method", "even and odd samples"),
+    ("POP to CHOP", "downloadtype", "The POP itself (points(), bounds(), numPoints()) is never behind"),
     ("Null CHOP", "cooktype", "The chain above it still cooks"),
     ("Feedback TOP", "format", "clamps without a warning"),
     ("GLSL Multi TOP", "npasses", "previous output as input 0"),
@@ -174,6 +175,11 @@ def test_the_operator_facts(ask, name, parts):
 ])
 def test_the_parameter_facts(ask, name, code, part):
     assert part in ask("get_parameter_detail", operator_name=name, parameter_name=code)["description"]
+
+
+def test_the_delete_pop_is_not_blamed_for_stale_reads():
+    """Ticket 43 F9: its counts are right in the same script; the POP to CHOP lags."""
+    assert "stale" not in C.OP_SUMMARY_NOTES.get(("POP", "Delete POP"), "")
 
 
 # --- recipes and concepts: the row's text is what search embeds and indexes --------

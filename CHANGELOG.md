@@ -107,7 +107,9 @@
   shader. Notes on the concepts Cook, Optimized Python Expressions and Pattern Matching.
   The build drops a note whose operator or parameter name it does not know without a
   word, so a test now fails on one, and a concept note without its concept stops the
-  build.
+  build. The old Delete POP note, which blamed that operator for stale reads, is gone:
+  its counts are right at once, and it is the POP to CHOP's default `downloadtype` that
+  shows the previous values until it cooks again (ticket 43); the note is there now.
 - **The KB build reads its expertise text from the tracked files** (ticket 53).
   `td_network_patterns.yaml` and `palette_semantic_catalog.yaml` now come from
   `Agents/expertise/` of the checkout the build runs from, not from the untracked June 2026

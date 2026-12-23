@@ -220,7 +220,7 @@ def test_the_operator_facts(ask, name, parts):
     ("GLSL MAT", "sampler0name", "Declare it in the shader too"),
     # ticket 45
     ("Timer CHOP", "initialize", "called again that many frames later"),
-    ("Timer CHOP", "start", "From ready it does not call onInitialize"),
+    ("Timer CHOP", "start", "From ready it does not call onInitialize, so a reset placed there"),
     ("Timer CHOP", "callbacks", "once per elapsed frame"),
     ("Timer CHOP", "delay", "whileTimerActive is not called"),
     ("Timer CHOP", "outtimerpulse", "not at the end of the length"),
@@ -233,7 +233,7 @@ def test_the_operator_facts(ask, name, parts):
     ("Timer CHOP", "play", "only the running count"),
     ("Timer CHOP", "channelcolumns", "segment.custom gives 0.0"),
     ("Timer CHOP", "segmethod", "ends in the segment's index"),
-    ("Timer CHOP", "lengthtype", "only gotodone ends the timer"),
+    ("Timer CHOP", "lengthtype", "Only gotodone ends the timer"),
     # ticket 46
     *((comp, code, part) for comp in ("Base COMP", "Container COMP", "Geometry COMP", "Widget COMP")
       for code, part in [("ext0object", "Keep this parameter in constant mode"),
@@ -319,7 +319,8 @@ def test_the_corpus_callback_that_never_fires_is_corrected():
     ("extension_component", "A component driven by an extension",
      ["op('./MyExt').module.MyExt(me)", "Parameter Execute DAT", "scriptErrors()"]),
     ("list_ui_which_component", "List or table UI", ["loadTox(app.paletteFolder", "no extension"]),
-    ("lister_data", "Feed rows to a Lister", ["Rawdata", "onGetRawData(info)", "case counts"]),
+    ("lister_data", "Feed rows to a Lister",
+     ["Rawdata", "onGetRawData(info)", "case counts", "justify CENTERLEFT or CENTER"]),
     ("lister_sort_filter_select", "Sort, filter and select in a Lister",
      ["column numbers from 0", "A column name does nothing"]),
     ("lister_callbacks_and_edits", "Lister callbacks", ["Advancedcallbacks", "Autosyncinputtable"]),

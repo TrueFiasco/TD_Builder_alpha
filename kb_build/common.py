@@ -479,7 +479,8 @@ PARAM_RULES: dict[tuple[str, str, str], str] = {
     ("DAT", "Panel Execute DAT", "fromop"):
         _fromop_rule("Not the panel this DAT watches: that is panels."),
     ("DAT", "Execute DAT", "fromop"): _fromop_rule("This DAT watches no operator."),
-    # --- ticket 42, instancing. Rows below are 33550 only unless they say KB. ---
+    # --- ticket 42, instancing. Seen live on 2025.33550 alone, as are tickets 43 to 46
+    # below; the KB's own text also says the four kinds of source (F11). ---
     ("COMP", "Geometry COMP", "instanceop"):  # T42 F8, F11
         "Takes a CHOP (one instance per sample), a DAT (per data row), a TOP (per pixel), or "
         "a SOP or POP (per point). Left empty with instancing on, one copy is drawn and "
@@ -576,8 +577,9 @@ PARAM_RULES: dict[tuple[str, str, str], str] = {
     ("CHOP", "Timer CHOP", "start"):  # T45 F7, F8, F17
         "From done, or while still initializing, it initializes first, waits until "
         "onInitialize returns 0, and then runs onInitialize, onStart, onSegmentEnter, onReady "
-        "and onTimerPulse on one frame. From ready it does not call onInitialize, unless a "
-        "parameter changed since the last Initialize, so a reset placed there does not run. "
+        "and onTimerPulse on one frame. From ready it does not call onInitialize, so a "
+        "reset placed there does not run, unless a parameter changed since the last "
+        "Initialize (with deferpars off). "
         "While running it restarts from 0, and the run it cut off gets no onSegmentExit and "
         "no onDone.",
     ("CHOP", "Timer CHOP", "callbacks"):  # T45 F9, F12
@@ -619,8 +621,8 @@ PARAM_RULES: dict[tuple[str, str, str], str] = {
         "With 'parallel' each channel name ends in the segment's index (timer_fraction0, "
         "ready1), plus one plain running channel.",
     ("CHOP", "Timer CHOP", "lengthtype"):  # T45 F25
-        "With 'infinite' timer_fraction stays 0 while timer_frames counts up, and only "
-        "gotodone ends the timer.",
+        "With 'infinite' timer_fraction stays 0 while timer_frames counts up. Only gotodone "
+        "ends the timer, and the fraction is still 0 then.",
     # --- ticket 46, extensions, 33550 only ---
     **{("COMP", comp, code): rule
        for comp in _EXTENSION_COMPS for code, rule in _EXTENSION_RULES.items()},

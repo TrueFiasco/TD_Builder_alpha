@@ -56,8 +56,9 @@ CONCEPT_NOTES: dict[str, str] = {
         "NOTE: treeLister.tox unpacks to a Base COMP holding treeLister (a Container COMP with "
         "the parameters, a lister inside it) and treeListerConfig. Its Tree page: "
         "Collapseall, Expandall, Reloadinput, Treeinputtabledat, Inputmode (Callbacks_Only, "
-        "JSON, or a table with a path column, the default), Pathseparator, Numericpath, "
-        "Usedefaultroots, Roots, Showroots, Hscrollbar, Vscrollbar, Alphabetizetree. JSON "
+        "JSON, a table with a path column, the default, or one with path, wirePath and "
+        "parentPath columns), Pathseparator, Numericpath, Usedefaultroots, Roots, Showroots, "
+        "Clickcornertorefresh, Hscrollbar, Vscrollbar, Alphabetizetree. JSON "
         "input is a Text DAT named in Treeinputtabledat; row ids are then tuples of keys, and "
         "ExpandAll() raised KeyError there, while ToggleExpand(id) and Refresh() worked.",
 }

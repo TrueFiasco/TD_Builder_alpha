@@ -250,8 +250,9 @@ RECIPES = [
                 "point, 'P(0)' 'P(1)' 'P(2)', 'N(0)'; tx is not a field there). Instances are "
                 "numbered in data order from 0. instancetop, instancerop, instancesop and "
                 "instancepop give the translate, rotate, scale and pivot fields a source of their "
-                "own; all sources must then have the same length. A Pattern CHOP is the generator "
-                "for instance data: a new LFO CHOP gives one sample. Keywords: instance source, "
+                "own; in the default count mode all sources must then have the same length. A "
+                "Pattern CHOP is the generator for instance data: a new LFO CHOP gives one sample. "
+                "Keywords: instance source, "
                 "instance attribute could not be found, instances at origin, only one instance, "
                 "instance from table, instance from sop, instance from texture.",
         "ops": ["Geometry COMP", "Pattern CHOP", "LFO CHOP", "Table DAT"],
@@ -299,9 +300,10 @@ RECIPES = [
         "text": "RECIPE — Particle system with a Particle POP. Chain: emitter POP -> Particle POP -> "
                 "force POPs (Force Radial POP) -> Null POP, with the Particle POP's targetpop set "
                 "to that Null POP by its bare name. Emitter points are start positions; birthrate "
-                "is per second and maxparticles caps the count silently. A Force Radial POP pushes "
-                "outward as made; its global force and wind need globforcemult and windspeedmult "
-                "above 0. An Attribute POP in the loop needs notificationifexists='ignore'. The "
+                "is per second by default and maxparticles caps the count silently. A Force Radial "
+                "POP pushes outward as made; its global force and wind need globforcemult and windspeedmult "
+                "above 0. An Attribute POP in the loop warns every frame unless "
+                "notificationifexists='ignore'. The "
                 "loop moves only while something cooks the Null each frame, such as a viewed "
                 "render. Keywords: particles, emitter, gravity, wind, particle loop, particles do "
                 "not move.",
@@ -357,7 +359,7 @@ RECIPES = [
                 "1. No light: a Phong MAT or PBR MAT is black, a Constant MAT and a PBR MAT's emit "
                 "colour still show. 2. PBR MAT at metallic 1 with no environment map: almost black. "
                 "3. Environment Light COMP with an empty envlightmap: no light. 4. Render flag off "
-                "on the output POP or SOP inside the Geometry COMP. 5. A POP with points and no "
+                "on the output operator inside the Geometry COMP. 5. A POP with points and no "
                 "primitives. 6. A PBR MAT's normalmap on geometry without tangents: the Render TOP warns. 7. A "
                 "Depth MAT drawn first cuts a hole. A missing material is not a cause: a built-in "
                 "one is used. Keywords: black render, render is black, empty render, nothing "
@@ -455,7 +457,9 @@ RECIPES = [
                 "colDefine a column's sourceData must match the header or key exactly (case "
                 "counts), or the column is empty and nothing says so. Row 0 is the header: "
                 "Data[1] is the first data row, a dict by column name with rowObject, and table "
-                "values are text. With Refreshoninputchange on, an edit of the table refreshes on "
+                "values are text. Values seen in colDefine: sourceDataMode string, int or constant, "
+                "justify CENTERLEFT or CENTER, width a number or auto, editable 0, 1 or 2. With "
+                "Refreshoninputchange on, an edit of the table refreshes on "
                 "the next frame and clears the selection. A refresh undoes rows and texts changed "
                 "only in the Lister. Keywords: lister data, lister empty column, raw data, fill "
                 "list.",
@@ -484,9 +488,10 @@ RECIPES = [
                 "in onSelectRow and onDeselectRow; also col, colName and cellText in onClick; rows "
                 "in onDeleteRows. onInitCell and onSetCellText run only with Advancedcallbacks on. "
                 "SetCellText(row, col, text) and DeleteRows([row]) change the Lister at once. They "
-                "reach the input table only with Autosyncinputtable on; an edited cell also needs "
-                "Inputtablehasheaders on and a Lister column name equal to the table's header, "
-                "otherwise nothing is written and nothing says so. Keywords: lister callback, "
+                "reach the input table only with Autosyncinputtable on. An edited cell also needs "
+                "Inputtablehasheaders on, a sourceDataMode of int, float, string, version, blank or "
+                "color, and a Lister column name equal to the table's header; otherwise nothing is "
+                "written and nothing says so. Keywords: lister callback, "
                 "onSelectRow, onClick, info dict, editable list, edit not saved.",
         "ops": ["List COMP", "Table DAT"],
         "hydrate": "Palette:lister",

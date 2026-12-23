@@ -36,6 +36,14 @@ conversion operator's first wire, which the builder turns into its source parame
 Fewer wires than an operator needs is work in progress, never refused: it is reported
 only to a caller that asks for ``notes`` (td_validate, as a warning).
 
+A conversion operator (``sopto`` CHOP, ``chopto`` TOP, ...) reads the operator its source
+parameter names, and the build sets that parameter from the operator's first wire
+(ticket 168):
+  * by the path the operator sees the source by, ``op('shape/out1')`` (``seen_from``);
+  * only where the design leaves the parameter out;
+  * a wire and a parameter that name two operators are refused (``two_sources``): only the
+    parameter counts, so the wire would be lost without a word.
+
 A component the design defines (a node with operators listed inside it). TouchDesigner
 joins only operators that share a parent, so a wire enters such a component through one
 of its In ops and leaves it through one of its Out ops. Refused here, for td_validate and
@@ -378,6 +386,74 @@ def input_problem(target: str, optype: str, max_inputs: int, slot: int, w: dict,
             f"operator that takes more inputs.")
 
 
+def seen_from(source: str, container_path: str) -> str:
+    """A wire's source by the path an operator in ``container_path`` sees it by. The builder
+    settles a source as ``<path>`` at the top level and as ``<immediate container>/<path>``
+    inside a container (``toe_builder_bridge._settle_wire``). That one name is taken off;
+    all of the rest is the path: ``shape/out1``, not ``out1``."""
+    above, _, container = container_path.strip("/").rpartition("/")
+    if above and source.startswith(container + "/"):
+        return source[len(container) + 1:]
+    return source
+
+
+_ONE_OP = re.compile(r"""\s*op\(\s*(['"])([^'"]*)\1\s*\)(?:\.path)?\s*""")
+_PATH = re.compile(r"[\w./]+")
+
+
+def source_named(value) -> Optional[str]:
+    """The one operator a source parameter's value names, as the design writes it: a plain
+    path, or the path in ``op('...')``. "" for a value with nothing in it, which names none.
+    None when only TouchDesigner can say (any other expression, a pattern, a list)."""
+    try:
+        text, expr, promoted = _values.value_and_expr("", "", value)
+    except ValueError:      # an object that is no value: the build says so itself
+        return None
+    if expr is None and promoted and isinstance(text, str) and _values.is_expression(text):
+        expr = text
+    if expr is not None:
+        found = _ONE_OP.fullmatch(str(expr))
+        text = found[2].strip() if found else ""
+        return text if _PATH.fullmatch(text) else None
+    text = "" if text is None else text
+    if not isinstance(text, str):
+        return None
+    text = text.strip()
+    return text if not text or _PATH.fullmatch(text) else None
+
+
+def _may_be_one(named: str, home: List[str], wired: List[str], top_names) -> bool:
+    """Whether the path a source parameter gives, read from an operator in ``home``, can be
+    the operator a wire comes from. ``home`` and ``wired`` are names from the design's top
+    level down. Yes also where one path is inside the other (``shape`` and ``shape/out1``)
+    and where the path leaves the design: what is above it is not known here."""
+    parts, at = [p for p in named.split("/") if p and p != "."], list(home)
+    if named.startswith("/"):
+        if len(parts) > 1 and parts[0] == "project1" and "project1" not in top_names:
+            del parts[0]
+        if not parts or parts[0] not in top_names:
+            # No path of this design. A .tox is loaded anywhere, so its end decides.
+            return any(short and long[-len(short):] == short for long, short in
+                       ((parts, wired), (parts[:-1], wired), (parts, wired[:-1])))
+        at = []
+    for part in parts:
+        if part != "..":
+            at.append(part)
+        elif at:
+            at.pop()
+        else:
+            return True
+    return all(a == b for a, b in zip(at, wired))
+
+
+def two_sources(target: str, optype: str, reference: str, named: str, w: dict) -> str:
+    """A conversion operator whose wire and source parameter name two operators."""
+    return (f"Connection {w['label']} and the \"{reference}\" parameter of '{target}' "
+            f"({optype}) name two operators, '{w['from']}' and '{named}'. It reads only the "
+            f"one its parameter names, so the wire would do nothing. Remove the wire, or "
+            f"leave \"{reference}\" out and the wire sets it.")
+
+
 _NAME_TOKEN = re.compile(r"[A-Za-z_][\w./]*")
 
 
@@ -429,6 +505,14 @@ def layer_mix_note(target: str, node: dict, listed: Optional[dict] = None) -> Op
             f"layer.")
 
 
+def _family(node: dict, scope_name: Optional[str]) -> str:
+    """The family of the token the builder writes for an operator, or ""."""
+    try:
+        return _design.token(node, scope_name or _design.PROJECT_ROOT).partition(":")[0]
+    except Exception:  # noqa: BLE001 -- a type that is not text; the build names it
+        return ""
+
+
 def design_wire_problems(design: dict,
                          component_inputs: Optional[Callable[[dict], Any]] = None,
                          input_limits: Optional[Callable[[dict, Optional[str]], Any]] = None,
@@ -437,7 +521,8 @@ def design_wire_problems(design: dict,
     """Every wire problem in a builder design, at any depth: wires that cannot be read,
     two wires on one input, an input number a component does not have, a wire that
     enters or leaves a component the design defines other than through its In and Out
-    ops (see the module text), an input an ordinary operator does not have.
+    ops (see the module text), an input an ordinary operator does not have, a wire and a
+    source parameter of a conversion operator that name two operators.
     ``component_inputs(node)`` -> (In op names in connector order, index authority, tox)
     for a palette / external_tox node, or None when its In ops are not known here.
     ``input_limits(node, scope name)`` -> (OPType, minimum, maximum inputs, reference) of
@@ -456,6 +541,7 @@ def design_wire_problems(design: dict,
             listed = _design.listed_expressions(design)[0]
         except Exception:  # noqa: BLE001 -- lists that cannot be walked set nothing
             listed = {}
+    top_names: set = set()  # the nodes of the design's own list
     uncounted: set = set()  # names a wire reaches that no input count below includes
     short: List[Tuple[str, str]] = []  # (name, hint) of operators wired below their minimum
 
@@ -480,6 +566,8 @@ def design_wire_problems(design: dict,
                 nodes.setdefault(o["name"], o)
         for c in nested:
             nodes.setdefault(c.get("name", "container"), c)
+        if top:
+            top_names.update(nodes)
         nested_ids = {id(c) for c in nested}
         inside = {n for n, o in nodes.items()
                   if not o.get("palette") and (is_comp_with_children(o) or id(o) in nested_ids)}
@@ -495,6 +583,42 @@ def design_wire_problems(design: dict,
                 io[name] = tuple([e["name"] for e in found]
                                  for found in _design.connectors(nodes[name], listed))
             return io[name]
+
+        def disagreement(target, shown, ws, lim):
+            """The sentence for a conversion operator with a wire and a source parameter
+            that name two operators, or None."""
+            node = nodes[target]
+            try:
+                params = _design.merged_params(node, listed.get(id(node)))
+            except ValueError:      # a parameter key that is not an object: the build refuses it
+                return None
+            named = next((source_named(v) for k, v in params.items()
+                          if str(k).lower() == lim[3].lower()), None)
+            if not named:
+                return None
+
+            def home(o):    # the "parent" form: the operator sits in the parent it names
+                if top:
+                    return [p for p in str(o.get("parent") or "").split("/") if p][-1:]
+                return scope_label.split("/")
+            if named.startswith("/") and top and node.get("parent"):
+                return None     # a .toe build does not read "parent": it sits elsewhere there
+            for w in ws:
+                s = w["source"]
+                source = nodes.get(s[0]) or {}
+                family, wired = _family(source, scope_name), home(source) + s
+                if s[0] in defined:
+                    outs = [e for e in _design.connectors(source, listed)[1]
+                            if len(s) == 1 or e["name"] == s[1]]
+                    family = outs[0]["family"] if outs else ""
+                    if len(s) == 1 and len(outs) == 1:
+                        wired.append(outs[0]["name"])
+                # CHOP to SOP has an input of its own, for a SOP: such a wire is no source
+                if lim[2] and family != lim[3].upper():
+                    continue
+                if not _may_be_one(named, home(node), wired, top_names):
+                    return two_sources(shown, lim[0], lim[3], named, w)
+            return None
 
         def path_of(name):
             """A node of this list by its path below the top level."""
@@ -611,7 +735,7 @@ def design_wire_problems(design: dict,
                     continue
                 if sn is not None:
                     w = dict(w, input=sn)
-            groups.setdefault(d[0], []).append(w)
+            groups.setdefault(d[0], []).append(dict(w, source=s))
         for target, ws in groups.items():
             shown = target if top else f"{scope_label}/{target}"
             placed, problem = place(shown, ws)
@@ -633,6 +757,10 @@ def design_wire_problems(design: dict,
             if over:
                 problems.append(input_problem(shown, lim[0], lim[2], over[0][0], over[0][1],
                                               len(over) - 1, lim[3]))
+            elif lim[3]:
+                problem = disagreement(target, shown, [w for _, w in placed], lim)
+                if problem:
+                    problems.append(problem)
         if notes is not None:
             for o in ops:
                 name = o.get("name")

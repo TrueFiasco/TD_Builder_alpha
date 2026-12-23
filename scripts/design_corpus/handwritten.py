@@ -954,6 +954,32 @@ def _component_wire_shapes():
         "operators": [op("s1", "SOP", "sphere"), op("s2", "SOP", "sphere"),
                       op("conv", "CHOP", "sopto")],
         "connections": [{"from": "s1", "to": "conv"}, {"from": "s2", "to": "conv"}]}
+    # a component as the source, and a source parameter beside the wire (ticket 168)
+    for family, kind, (sf, st) in (("CHOP", "sopto", ("SOP", "sphere")),
+                                   ("CHOP", "topto", ("TOP", "noise")),
+                                   ("CHOP", "datto", ("DAT", "table")),
+                                   ("TOP", "chopto", ("CHOP", "noise")),
+                                   ("SOP", "chopto", ("CHOP", "noise")),
+                                   ("DAT", "chopto", ("CHOP", "noise")),
+                                   ("DAT", "sopto", ("SOP", "sphere"))):
+        for src in ("shape", "shape/out1"):
+            ops = [comp("shape", [op("gen", sf, st), op("out1", sf, "out")]),
+                   op("conv", family, kind)]
+            level = {"operators": ops, "connections": [{"from": src, "to": "conv"}]}
+            out[f"conversion/{src} into {kind} {family}"] = level
+            out[f"conversion/{src} into {kind} {family}, one level down"] = {
+                "operators": [dict(comp("x", ops), connections=level["connections"])]}
+    for label, value in (("the same operator", "s1"), ("another operator", "s2"),
+                         ("another operator, an expression", "op('s2')"),
+                         ("an expression that names no one operator", "me.name")):
+        out[f"conversion/a wire and a parameter, {label}"] = {
+            "operators": [op("s1", "SOP", "sphere"), op("s2", "SOP", "sphere"),
+                          op("conv", "CHOP", "sopto", parameters={"sop": value})],
+            "connections": [{"from": "s1", "to": "conv"}]}
+    out["conversion/a SOP into chopto SOP beside its chop"] = {
+        "operators": [op("g", "SOP", "grid"), op("n", "CHOP", "noise"),
+                      op("conv", "SOP", "chopto", parameters={"chop": "n"})],
+        "connections": [{"from": "g", "to": "conv"}]}
     out["count/four levels deep"] = {
         "operators": [op("a"), comp("b", [op("x"), comp("deep", [op("y"), op("z")])])],
         "containers": [{"name": "box", "children": [op("k")], "containers": [

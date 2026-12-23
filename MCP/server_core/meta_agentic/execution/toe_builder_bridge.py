@@ -1523,7 +1523,8 @@ end
         # =================================================================
         # BUG-013 FIX: Auto-populate conversion operator params from wire inputs
         # Conversion operators (sopToCHOP, chopToTOP, etc.) need explicit source
-        # parameter. If wired but param not set, auto-populate from first input.
+        # parameter. If wired but param not set, auto-populate from first input, by the
+        # path the operator sees that source by (core/wires.py; ticket 168).
         # =================================================================
         # What this build adds to the parameters at write time, which no reading of the
         # design alone gives: handed to core/design_parts.writer_params (_writer_params).
@@ -1534,9 +1535,7 @@ end
             param_keys_lower = [p.lower() for p in params.keys()]
 
             if req_param not in params and req_param.lower() not in param_keys_lower:
-                # Extract source operator name from the first input
-                source_path = rows[0][1]
-                source_name = source_path.split("/")[-1] if "/" in source_path else source_path
+                source_name = _WIRES.seen_from(rows[0][1], container_path)
                 # REGRESSION FIX: Wrap in op('...') for expression mode (mode 49)
                 # Conversion operator params (dat, sop, chop, top) need expression syntax
                 params[req_param] = own_params[req_param] = f"op('{source_name}')"

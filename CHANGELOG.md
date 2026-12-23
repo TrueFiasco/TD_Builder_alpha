@@ -1099,6 +1099,23 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **The skill lint sees every file of a skill folder, and installs nothing it did not see**
+  (ticket 147, code review of 23 December 2026, finding 52; lint, installer and tests, no
+  guidance text). The folder rules of ticket 114 read `.md` files only, so a `.txt`,
+  `.json`, `.py`, `.glsl`, `.markdown` or `.mdx` file beside `SKILL.md` passed every rule
+  without a map row, and `scripts/install_skills.py` copied it. Now one function,
+  `skill_files()` in `scripts/skill_lint.py`, lists a skill's files for both scripts:
+  every file except dot files, dot folders, `__pycache__`, compiled Python and links, the
+  installer's list as it was. Every file in that list other than `SKILL.md`, of any kind,
+  needs its link from `SKILL.md` and its row in the "Which file to read" table, or the
+  lint fails; a picture or a script needs a row too. `.markdown` and `.mdx` files also get
+  the text rules (links, budget, contents, repeats). A link to a file the installer leaves
+  out (a dot file, say) fails as `link-resolves`, since the installed copy would not have
+  it. A heading, a link or a map inside an HTML comment no longer counts: a renderer hides
+  the comment, and Claude Code strips block-level comments from `CLAUDE.md` before the
+  model reads it (it documents neither way for a skill file), so a map in a comment
+  reaches one reader or the other but not both. Both skill folders hold `.md` files only
+  and pass unchanged.
 - **Live bridge, MCP API 1.16.0: cooking stays on above the component, the save guard
   reads a script in order, a result that cannot be read is an answer, and a GLSL operator
   is OK only when its shader compiled** (ticket 79;

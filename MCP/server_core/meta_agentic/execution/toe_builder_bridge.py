@@ -957,6 +957,7 @@ class ToeBuilderBridge:
         # the wires it takes with it.
         self._raise_on_lost_parts()
         self._raise_on_unwritten_wires()
+        self._say_what_is_unchecked()
         comps = getattr(self, "external_components", None)
         if not comps:
             return
@@ -1222,8 +1223,8 @@ end
             param_name, param_value = entry.given, entry.value
             # Handle resolution specially
             if entry.kind == _MENU.RESOLUTION:
-                lines.append(_parm_line("resolutionw", 0, param_value[0]))
-                lines.append(_parm_line("resolutionh", 0, param_value[1]))
+                lines.append(_parm_line("resolutionw", 0, _VALUES.plain(param_value[0])))
+                lines.append(_parm_line("resolutionh", 0, _VALUES.plain(param_value[1])))
                 continue
 
             # Handle vector parameter expansion: t, r, s, p, pivot -> tx/ty/tz, rx/ry/rz, etc.
@@ -1237,6 +1238,8 @@ end
                             lines.append(_parm_line(comp_name, 49, comp_value, expr))
                         elif auto and isinstance(comp_value, str) and _is_expression(comp_value):
                             lines.append(_parm_line(comp_name, 49, 0, comp_value))
+                        elif _VALUES.is_raw(param_value[i]):
+                            lines.append(_parm_line(comp_name, 0, comp_value))
                         else:
                             td_value = self._format_param_value(comp_value)
                             lines.append(_parm_line(comp_name, 0, td_value))
@@ -1247,11 +1250,14 @@ end
                 base_name = entry.names[0]
                 for i, val in enumerate(param_value):
                     indexed_name = f"{base_name}{i+1}"
+                    raw = _VALUES.is_raw(val)
                     val, expr, auto = self._value_and_expr(name, indexed_name, val)
                     if expr:
                         lines.append(_parm_line(indexed_name, 49, val, expr))
                     elif auto and isinstance(val, str) and _is_expression(val):
                         lines.append(_parm_line(indexed_name, 49, 0, val))
+                    elif raw:
+                        lines.append(_parm_line(indexed_name, 0, val))
                     else:
                         td_value = self._format_param_value(val)
                         lines.append(_parm_line(indexed_name, 0, td_value))
@@ -1274,7 +1280,9 @@ end
             # fail-soft returned "invalid", so this menu-resolve branch always ran); it was
             # quarantined in W3a. Name resolution is done above by resolve_param_name against
             # the shipped KB — the single source of truth. See quarantine/README.md.
-            td_value = resolve_menu_value(td_param_name, param_value)
+            # {"raw": X} is written as it is and never gets there (ticket 105).
+            td_value = (param_value if entry.kind == _MENU.RAW
+                        else resolve_menu_value(td_param_name, param_value))
 
             expression = entry.expression
             if expression:
@@ -1374,7 +1382,7 @@ end
             for pkey in list(params.keys()):
                 if pkey.lower() == "subcompname":
                     external_raw_lines.append(
-                        _parm_line("subcompname", 0, str(params.pop(pkey))))
+                        _parm_line("subcompname", 0, str(_VALUES.plain(params.pop(pkey)))))
                     break
             comp_path = f"{container_path}/{name}".replace("project1/", "")
             self.external_components.append(
@@ -1751,7 +1759,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             return None  # nothing to link (or an expression form)
         path = op.get("file") or taken.get("file")
         rel = _checked_relative_file(name, path, self.output_dir)
-        sync = _truthy(op.get("sync")) or _truthy(taken.get("syncfile", False))
+        sync = _truthy(op.get("sync")) or _truthy(_VALUES.plain(taken.get("syncfile", False)))
         return {"path": rel, "sync": sync}
 
     def _apply_file_link(self, op: dict, name: str, link: dict, script, parm_lines: list,
@@ -2512,6 +2520,15 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         carries none of its own: it is written here (core/design_parts.py)."""
         parts = getattr(self, "_parts", None)
         return parts.given.get(id(op)) if parts is not None else None
+
+    def _say_what_is_unchecked(self):
+        """One warning that names every parameter the design gave as {"raw": ...}, written
+        as it is with no check (ticket 105; the owner's ruling S4 of 23 December 2026)."""
+        parts = getattr(self, "_parts", None)
+        said = parts and _MENU.unchecked_sentence(
+            _MENU.written_unchecked(parts, resolve=resolve_param_name))
+        if said:
+            self._warn(said)
 
     def _raise_on_lost_parts(self):
         """The build's own check (ticket 78), after the last file is written and before

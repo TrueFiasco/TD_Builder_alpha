@@ -49,6 +49,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import design as _design
 from . import node_layout as _layout
+from . import param_values as _values
 
 # Which design fields carry the text of an operator's docked DAT, by the DAT's role. A
 # role that is not listed is read from the field of its own name.
@@ -334,10 +335,25 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
     try:
         parts.problems.extend(_same_name_problems(tree))
         parts.problems.extend(_unread_problems(tree))
+        parts.problems.extend(_raw_problems(tree))
         _settle_texts(parts, _layout.load_docked_specs() if specs is None else specs)
     except Exception:  # noqa: BLE001 -- a design no reader can walk; the build names it
         pass
     return parts
+
+
+def _raw_problems(tree) -> List[str]:
+    """One sentence for each value that uses ``raw`` in another way than ``{"raw": X}``
+    with one text or one number (core/param_values.py, ticket 105), also as a component of
+    a list. Said here, so that the build refuses it before it writes anything."""
+    said = []
+    for node in tree.walk():
+        for pname, value in (node.params_or_none() or {}).items():
+            for one in value if isinstance(value, (list, tuple)) else [value]:
+                problem = _values.raw_problem(node.name, pname, one)
+                if problem:
+                    said.append(problem)
+    return said
 
 
 def _settle_texts(parts: Parts, specs: dict) -> None:
@@ -382,10 +398,11 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                     f"\"{field}\" as a list: no build writes it. Give it as one string.")
                 continue
             link_par = spec.get("host_param")
-            link = params.get(link_par) if link_par else None
+            given = params.get(link_par) if link_par else None
+            link = _values.plain(given)
             what = (f"'{node.name}' carries the text of its {role or 'helper'} DAT in "
                     f"\"{field}\"")
-            if link and not plain_name(link):
+            if (link or _values.is_raw(given)) and not plain_name(link):
                 shown = f"'{link}'" if isinstance(link, str) else "an expression"
                 parts.problems.append(
                     f"{what} and sets \"{link_par}\" to {shown}, which is not the name "

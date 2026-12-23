@@ -3,6 +3,21 @@
 ## Unreleased
 
 ### Changed
+- **A design may give a parameter value as `{"raw": X}`: X is written as it is** (ticket 105,
+  menu check slice 3). No map, no repair and no judgement touches X, and it is never taken
+  for an expression; the parameter's name is resolved like any other. The build names every
+  parameter given this way in one entry of `warnings`: "Written unchecked, as asked:
+  lfo1.wavetype, comp1.operand." (in the design's order; after 8, ", and 5 more"). Until now
+  the build stopped on the form while `td_validate` called the design valid.
+  - X is one text or one number. A truth value, a list, an object, or `raw` beside another
+    key is refused before anything is written, by `td_validate` and the build with the same
+    sentence, which shows the form.
+  - Defined once, in `MCP/engine/core/param_values.py` (`is_raw`, `plain`, `raw_problem`).
+    Every reader of a value asks it: the writer, a component's custom values, the order of
+    In and Out operators, the points and layers of a list operator, the DAT a link names, the
+    checks of wires and layouts, and the schema stage of `td_validate`. A value for a
+    component's own menu may then be a word that menu lacks.
+  - `td_convert` keeps the form. A component of a list may use it.
 - **The parameter writer's steps are engine modules that a check of a design can read**
   (ticket 104, menu check slice 2; a move: no built file and no `td_validate` answer
   changes, and nothing judges a value yet). A check of a design's menu values (tickets 106

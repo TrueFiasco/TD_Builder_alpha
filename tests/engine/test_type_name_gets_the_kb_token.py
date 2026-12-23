@@ -112,6 +112,14 @@ def test_a_name_the_kb_does_not_have_is_read_as_before(small_kb):
     assert op_types.grounded_token("comp") is None
 
 
+def test_a_prefix_that_is_no_family_is_not_looked_past(small_kb):
+    """``XYZ:noise`` names no family. It is not read as the Noise TOP: it stays a type no
+    operator has, and the type check refuses it."""
+    assert op_types.grounded_token("XYZ:noise") is None
+    assert op_types.resolve("XYZ:noise") == "TOP:XYZ:noise"
+    assert op_types.resolve("XYZ:noise", "project1/audio_in") == "CHOP:XYZ:noise"
+
+
 def test_a_short_name_with_no_family_is_read_as_before(small_kb):
     """Only a name that ends in a family is looked up this way: ``noise`` alone still goes
     to the alias table, which says TOP."""
@@ -313,6 +321,31 @@ def test_how_many_type_names_the_rest_of_the_name_would_get_wrong():
     assert ("geometryCOMP", "COMP:geo") in differ
     assert ("audiospectrumCHOP", "CHOP:audiospect") in differ
     assert ("thresholdTOP", "TOP:thresh") in differ
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
+def test_the_type_name_builds_the_files_the_family_spelling_builds(tmp_path, tox):
+    """One design with every operator of the KB, spelled two ways: the type name alone, and
+    the short name with the family. The two builds write the same files, byte for byte:
+    the operator's word, its docked DATs, its tile."""
+    operators = _kb_operators()
+    spelled = {
+        "type name": [{"name": f"op{i}", "type": t} for i, (t, _f, _k, _s) in enumerate(operators)],
+        "family": [{"name": f"op{i}", "type": t[:-len(f)], "family": f}
+                   for i, (t, f, _k, _s) in enumerate(operators)],
+    }
+    written = {}
+    for how, ops in spelled.items():
+        b = _builder(tmp_path / how.replace(" ", "_"), tox)
+        b.build_tox({"operators": ops}, "p") if tox else b.build_from_design({"operators": ops}, "p")
+        root = Path(b.project_dir)
+        written[how] = {f.relative_to(root).as_posix(): f.read_bytes()
+                        for f in root.rglob("*") if f.is_file()}
+    assert sorted(written["type name"]) == sorted(written["family"])
+    assert len(written["type name"]) > 2 * len(operators)
+    differ = [f for f, data in written["type name"].items() if data != written["family"][f]]
+    assert not differ, differ[:10]
 
 
 @pytest.mark.requires_kb

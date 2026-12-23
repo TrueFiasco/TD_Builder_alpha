@@ -4,7 +4,7 @@
 
 ### Changed
 - **Expert prompts send a design or a shader to another expert only where the skill's
-  table does** (ticket 152, from ticket 148; prompt text and one test, no tool changes).
+  table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"
   and `td_glsl_expert` for a new GLSL POP or compute shader or a question `glsl.md` does
   not answer, not for a small pixel shader. Three places in the prompts said otherwise and
@@ -32,6 +32,27 @@
   now quotes the sentence both tools give for its own WRONG example;
   `tests/unit/test_designer_prompt_table_data_key.py` reads that example out of the
   prompt, asks the engine, and holds the quote to the answer.
+- **Expertise: every "checked live" sentence has a record** (ticket 132; guidance text and
+  tests only). Run on TouchDesigner 2025.33550 in a scratch container and recorded in the
+  pull request:
+  - `td_glsl.yaml`: the GLSL-003 and GLSL-005 good examples are now whole shaders, both
+    compiled; the reserved-word lines give TouchDesigner's words; the `res` layout, read back
+    from a pixel, says so instead of "verified live".
+  - The GLSL expert's `build.md`: the claim that a page uniform declared again in a GLSL POP's
+    source fails now holds for a sampler only (a `float` or `vec3` compiled); the aspect cell
+    reads `res.z/res.w` and the resolution cell `res.zw`; the data-family heading says which
+    build it was seen on; the checklist names `TDOutputSwizzle()`, so part 1 of the build
+    prompt holds every fact a GLSL TOP shader must not miss.
+  - `td_parameters.yaml`: the wrong names say how they were read; `resolution` is only a
+    parameter group.
+  - The render pattern's camera stands at `tz 5`, where a new Camera COMP stands; at `tz -5`
+    the render was empty.
+  - The critic's `final_approval` passes at 0.75 with each criterion at 0.6, the numbers of its
+    config (it said 0.95 and 0.9).
+  - Ticket 57's corrections carry "seen on 2025.33550 only" marks.
+  - New tests: PR 166's GLSL facts and ticket 132's, each held by its words; part 1 of the
+    GLSL build prompt; no design pattern turns the camera away; the critic's pass marks for
+    all three review types. No prompt part count changed.
 - **How-to skill: a `.tox` that names a newer build, loaded by a script** (ticket 126, from
   ticket 100's measurement; guidance text only). Rule 3 in
   `Agents/td-builder-howto/live.md`, which holds the rule on dialogs a script opens, gains
@@ -2253,6 +2274,16 @@
   (248 of those exports lose an unused text), and 2,063 expressions lose a second text
   or the end of their constant. The skill `td-network-analysis` says what the value of a
   `reference` is and where its driver is named. `mode='full'` is unchanged.
+- **A built Script POP and glTF In COMP come with their callbacks DAT** (ticket 103).
+  Made in TouchDesigner, both have a Text DAT docked below them that their `callbacks`
+  parameter names. The builder's table (`KB/docked_dats.json`) had no entry for them, so
+  a Script POP built offline had nowhere to put its code. Both join the table, with the
+  text TouchDesigner 2025.33550 gives a new one (read live, compared by checksum). Code
+  in a design's `callbacks` field goes in that DAT, and a design that names its own DAT
+  gets no second one. `get_operator_info` now lists the DAT for both. Art-Net DAT has a
+  callbacks DAT in TouchDesigner too, but its text has not been read, so a built one
+  still has none. A test goes over all 61 operators of the KB with a `callbacks`
+  parameter and holds the reason for each of the eight without an entry.
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

@@ -782,6 +782,18 @@ def overlap_advisories(placed: Dict[str, Dict[str, Tile]]) -> List[str]:
     return lines
 
 
+def docked_paths(design: dict, *, as_tox: bool = False) -> Dict[str, str]:
+    """{path: its operator's name} of the helper DATs the builder docks for ``design``,
+    the path below the top level (``g_pixel``, ``c/g_pixel``): what ``design_layout``
+    places with a host. Empty for a design it cannot read, which the other checks name."""
+    try:
+        return {f"{scope}/{name}" if scope else name: tile[4]
+                for scope, tiles in design_layout(design, as_tox=as_tox).items()
+                for name, tile in tiles.items() if tile[4]}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def design_layout_findings(design: dict, type_of: Optional[Callable[[dict, str], str]] = None,
                            docked_specs: Optional[dict] = None, *, as_tox: bool = False,
                            root: str = PROJECT_ROOT) -> List[str]:

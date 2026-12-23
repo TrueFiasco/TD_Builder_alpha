@@ -742,7 +742,7 @@ def design_wire_problems(design: dict,
                 dict(w, entry=f"{scope_label}/{o.get('name')}.inputs[{w['at']}]") for w in got))
         groups: Dict[str, List[dict]] = {}
         carry: Dict[str, List[dict]] = {}
-        claims: Dict[tuple, Dict[str, dict]] = {}
+        claims: Dict[tuple, List[dict]] = {}
         root = "project1" if top else scope_name
         for w in wires:
             s = [p for p in w["from"].split("/") if p]
@@ -778,10 +778,10 @@ def design_wire_problems(design: dict,
                 names_nothing(w, "to", d)
                 uncounted.update(d)
                 continue  # an unknown name: the build and the reference stage say so
-            if d[0] in defined and s == [d[0]]:
+            if d[0] in defined and s[0] == d[0]:    # fx, or one of its Out ops, to fx
                 problems.append(into_itself(w["label"], path_of(d[0])))
                 continue
-            if len(s) == 1 and s[0] in defined and s[0] != d[0]:
+            if len(s) == 1 and s[0] in defined:
                 outs = in_out(s[0])[1]
                 if len(outs) != 1:  # one Out op: the build takes it
                     source = path_of(s[0]), written(w, s[0])
@@ -791,7 +791,11 @@ def design_wire_problems(design: dict,
             if d[0] in inside or node.get("palette") or node.get("external_tox") \
                     or node.get("externaltox"):
                 named = d[1] if len(d) == 2 else None
-                enters = d[0] in defined and s[0] != d[0]  # from outside, into its In ops
+                enters = d[0] in defined        # from outside, into its In ops
+                if enters and len(d) > 2:       # with or without a number
+                    problems.append(not_an_in_op(w["label"], path_of(d[0]), in_out(d[0])[0],
+                                                 written(w, d[0])))
+                    continue
                 if n is not None:
                     if d[0] in inside:
                         # the In ops the builder finds, in connector order
@@ -810,21 +814,27 @@ def design_wire_problems(design: dict,
                         no_inputs.add(d[0])
                         problems.append(no_in_ops(d[0], w["label"]))
                     continue
-                elif enters and (len(d) > 2 or (named and named not in in_out(d[0])[0])):
+                elif enters and named and named not in in_out(d[0])[0]:
                     problems.append(not_an_in_op(w["label"], path_of(d[0]), in_out(d[0])[0],
                                                  written(w, d[0])))
                     continue
                 elif enters and len(d) == 1:
                     bare.setdefault(d[0], []).append(w)
                 if named:  # an In op takes one wire
-                    claims.setdefault((d[0], named), {}).setdefault(w["from"], w)
+                    ws = claims.setdefault((d[0], named), [])
+                    # Written twice, one wire is two to the build, except into a palette
+                    # or external_tox component: there it writes it once.
+                    if enters or all(w["from"] != other["from"] for other in ws):
+                        ws.append(w)
                 continue
             if len(d) > 2:
+                names_nothing(w, "to", d)
                 uncounted.update(d)
                 continue
             if len(d) == 2:
                 is_in, sn, problem = in_suffix(d[1])
                 if not is_in:
+                    names_nothing(w, "to", d)
                     uncounted.update(d)
                     continue
                 if problem:
@@ -883,10 +893,10 @@ def design_wire_problems(design: dict,
             if len(ins) != 1 or len(ws) != 1 or claims.get((comp, ins[0])):
                 problems.append(which_in_op(path_of(comp), ins, ws[0]["label"],
                                             written(ws[0], comp)))
-        for (comp, in_op), by_src in claims.items():
-            if len(by_src) > 1:
+        for (comp, in_op), ws in claims.items():
+            if len(ws) > 1:
                 shown = comp if top else f"{scope_label}/{comp}"
-                problems.append(two_wires(shown, f"In op '{in_op}'", list(by_src.values())))
+                problems.append(two_wires(shown, f"In op '{in_op}'", ws))
         for name in sorted(inside):
             node = nodes.get(name)
             if node is None or node.get("palette"):

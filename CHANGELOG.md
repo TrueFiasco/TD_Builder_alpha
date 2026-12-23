@@ -94,6 +94,33 @@
   templates. Whether a model reads a third part is unmeasured. The entry leaves
   `KNOWN_CUT`; new hermetic tests hold both files whole across the parts and the
   templates last.
+- **Every expert receives each expertise file it lists, whole** (ticket 130; expertise
+  data, three experts' configs and prompts, one loader default and tests; no skill text; the
+  KB build reads the same five pattern rows). The loader cut three more files at 16,000
+  characters: `td_network_patterns.yaml` (49,627, read by network_builder and td_designer;
+  the `chop_instancing` correction of pull request 119 sat at character 28,596, past the
+  cut), and the critic's `critique_patterns.yaml` (18,717) and `creative_vision.yaml`
+  (16,741). Each is split by top-level section the way ticket 118 split `td_glsl.yaml`, no
+  line changed. `td_network_patterns.yaml` keeps the workflows, anti-patterns,
+  co-occurrence and topology (13,784); three new files hold the design patterns:
+  `td_design_patterns_operators.yaml` (single operators), `td_design_patterns_systems.yaml`
+  (feedback, audio, CHOP instancing, render, control panel, data display) and
+  `td_design_patterns_scripting.yaml` (DAT to CHOP, GLSL, Python, references, Select CHOP).
+  The critic's prebuilt reviews and feedback templates move to
+  `critique_prebuilt_and_feedback.yaml` and `creative_prebuilt_review.yaml`. The configs
+  list the new files last, after what prevents failures.
+
+  The loader's limit for the whole expertise block rises from 48,000 to 72,000 characters
+  (`EXPERTISE_TOTAL_CAP` in `MCP/server_core/mcp_server.py`): at 48,000 the split would
+  have left four files unsent. One answer's size is unchanged; three experts' prompts are
+  longer and come in more parts (network_builder 2 to 4 for plan and build, 2 to 3 for
+  self_improve; td_designer 2 to 4, 3 to 5 and 2 to 3; the critic stays at 3). The GLSL,
+  Python and UI experts' prompts are byte for byte unchanged. `KNOWN_CUT` is empty; new
+  hermetic tests record the part count of every expert and phase and fail when a listed
+  file would be cut or left out. Whether a model reads a fourth or fifth part is
+  unmeasured. `Agents/README.md` said 10 of the 11 expertise files reach a prompt; it is 16 of
+  the 17, and `tests/unit/test_expert_guidance_reachable.py` now holds that count to the
+  configs (review finding 53).
 - **GLSL POP facts the second skills A/B round got wrong** (ticket 94; guidance and KB
   notes only, the notes take effect at the next KB rebuild, no KB was built here). Five of
   the eight GLSL POP trials booked PASS hold a shader that does not compile on 2025.33550.
@@ -801,6 +828,28 @@
   through `td_build_project`" now says it is about `.toe`/`.tox` files: on the
   live server it read as forbidding scripts. Session primers and the two builder
   expert prompts match.
+- **The how-to skill says when two of the experts are worth fetching** (ticket 148, from the
+  twelve trials of ticket 123; guidance text and one test). `td_glsl_expert`: before a new
+  GLSL POP or compute shader, or if `glsl.md` does not answer, and not for a small pixel
+  shader (it said "before writing or fixing a shader"). `network_builder`: before building ten
+  or more operators (it said "more than a few"). In the trials the first was fetched beside
+  `glsl.md` in 5 of 6 shader tasks, the second for designs of three to five operators. This is
+  a proposal that no trial has tested, and nothing is claimed about its effect on cost.
+  `offline.md` gains one line: a parameter a design leaves out starts where a new operator
+  starts, if the KB in use records that, with the two answer fields that say so
+  (`new_operator_starts_at`, `default_note`). A test holds both names against the server's code.
+- **Two sentences of the how-to skill agree with the rule and the tool they speak of** (ticket
+  146, from the code review of 2026-12-23; guidance text and tests only). `layout.md` says how
+  "start at `(0, 0)`" goes with the always-on "never (0,0)": the rule means an operator left
+  where TouchDesigner drops it, not the first one of an empty container set there on purpose.
+  `pops-and-rendering.md` names `hybrid_search` for a search with keywords;
+  `find_similar_networks`, named before, takes an example's id and no words. Three tools the
+  skill never named have one line each: `capture_op_viewer` in `live.md`, `expand_toe_file` in
+  `offline.md`, `get_td_class_details` in `python.md`. New tests hold both sentences, and
+  compare every argument the skill passes to a tool with the tool's own list. One new row in
+  `errors-and-symptoms.md`: an operator that loads as a Base COMP at (0, 0) has a type
+  TouchDesigner does not know, and only the component it was loaded into says so (measured
+  live for ticket 87, pull request 168).
 - **Two sentences on what a saved file holds** (ticket 138; guidance text only). The analysis
   skill said that every parameter in a file is a choice someone made, and
   `docs/TOE_FORMAT_LEARNINGS.md` that TouchDesigner writes no parameter at its default. Both
@@ -842,6 +891,16 @@
     half (`kb_build/corrections_data/starting-values-2025.33550.json`).
 
 ### Added
+- **Does the model read the skill's side files? Yes, on offline builds** (ticket 123; a
+  recorded run, no code). `reports/ticket123-skill-file-uptake.md`: twelve trials of the
+  skill with the experts (s02, s04, s06, s07, three each) on the skill as a core with eight
+  files beside it. All 24 reads the tasks called for happened, on turn 2, before the first
+  build; no file was missed and none was read without need. 11 of 12 passed. A trial cost
+  $0.61 on average against $0.55 in round 2, so the smaller core did not make a task
+  cheaper: the model now fetches more expert text. All three GLSL POP trials read the third
+  part of the GLSL expert's prompt; the GLSL TOP trials stopped at the first or fetched
+  none. Five side files were called for by no task, so nothing is known about them.
+  `docs/WHAT_IS_TESTED.md` records the run.
 - **The KB's guide pages reach the agent** (ticket 56; owner ruling 2026-12-23: "stub by
   default", the whole page on request). The KB holds about 700 wiki pages (Extensions,
   Custom Parameters, the palette components, Python modules, the GLSL guides) that no tool
@@ -1258,6 +1317,13 @@
   needs MCP API 1.10.0 or newer". Script results arrived with 1.14.0, so a project on
   1.10.0 to 1.13.0 was told a version it already had. The sentence now says 1.14.0. The
   new table test found it: a row's sentence may name only its row's version.
+- **`get_parameter_detail` answers for the parameter that was asked** (ticket 141). Annotate
+  COMP has a built-in parameter `opviewer` and a custom one `Opviewer`; the lookup ignored case
+  and answered both questions with the first. Now the exact spelling wins, and case is ignored
+  only when nothing is spelled so. A name that then fits two parameters ("OPVIEWER") is answered
+  with both names and no record. Old parameter names follow the same rule. It is the only such
+  pair in the KB, so for a name spelled as the KB spells it one answer changes. No tool
+  description changes.
 - **Smaller faults of the live tools, each with its test** (ticket 68; MCP API 1.15.0).
   - `create_td_node`: the review expected TouchDesigner to clean a name such as
     `noise 1` to `noise_1`, so that a call sent again after a timeout would make a
@@ -1301,7 +1367,13 @@
   each of the three child keys. A tool call could reach the loss with the `xCOMP` forms,
   TouchDesigner's own type names: `td_build_project` refuses the lower-case and mixed
   forms before it builds, for giving no family. One test walks 33 spellings; the files
-  are those the `"family": "COMP"` spelling builds, byte for byte. `td_validate` reads the same rule, so
+  are those the `"family": "COMP"` spelling builds, byte for byte. (Correction, review
+  finding 33: that comparison was made for the `base` and `container` spellings only, and
+  the test took the component's token from the resolver it was testing. `geometryCOMP`
+  and `cameraCOMP` kept their children in a node written `COMP:geometry` and
+  `COMP:camera`, where the KB says `COMP:geo` and `COMP:cam`. Ticket 87, below, gives
+  them the KB's word. The test now compares every spelling byte for byte, and each
+  component's token with the build token in the KB's own data.) `td_validate` reads the same rule, so
   it now checks those children (a made-up type inside a `baseCOMP` is an error, it was
   not seen). The rule is `design.is_comp_type` (`MCP/engine/core/design.py`).
   Two smaller gaps of the same kind are closed with it:
@@ -1332,6 +1404,96 @@
   unnamed component. The answers of `td_validate` that moved from valid are all among
   the designs added here: that wire (5 designs the build refused already) and a made-up
   operator type inside a `baseCOMP` (1 design, an error now that the children are read).
+- **A type written as TouchDesigner's own type name is built as that operator** (ticket 87).
+  A design may give an operator's type as TouchDesigner's own type name with no `family`
+  field: `"type": "geometryCOMP"`, `"audiospectrumCHOP"`, `"thresholdTOP"`. The tool's own
+  description offers that spelling. The builder cut the family off and wrote the rest as
+  the operator's word in the file: `COMP:geometry`, `CHOP:audiospectrum`,
+  `TOP:threshold`. TouchDesigner's words are `COMP:geo`, `CHOP:audiospect`, `TOP:thresh`:
+  the KB has them (`build_token`), and the spelling with a `family` field has always
+  written them. For 69 of the KB's 647 operators the two differ (24 TOP, 15 CHOP, 10 DAT,
+  8 COMP, 7 POP, 5 SOP). `td_validate` called such a design valid and the build answered
+  SUCCESS.
+  Measured in TouchDesigner 2025.33550: one `.tox` built by `main`'s own tool, eight
+  operators in four pairs, loaded into a scratch component and read back in a separate
+  call. `COMP:geometry`, `CHOP:audiospectrum`, `TOP:threshold` and `COMP:buttonCOMP` each
+  load as a Base COMP at position 0, 0, whatever place the file gives, with no error
+  and no warning on the operator itself; the component the file was loaded into
+  carries one warning for each, `Bad node type found: "COMP:geometry"`. `COMP:geo`,
+  `CHOP:audiospect`, `TOP:thresh` and `COMP:button` beside them load as a Geometry COMP,
+  an Audio Spectrum CHOP, a Threshold TOP and a Button COMP, each at its place. So the
+  operator was lost and an empty component stood under its name.
+  - *The type name.* `core/op_types.py` now reads the family from the end of a type that
+    names none (`grounded_token`), in any case and with a space or an underscore before
+    it, and asks the KB as it does for the other two spellings. So `geometryCOMP`,
+    `geometrycomp`, `geometry_comp`, `Geometry COMP` (the name the wiki shows) and
+    `geo` with `"family": "COMP"` are one operator, `COMP:geo`. This holds in every place
+    a design can hold an operator. A name the KB does not have is read as before.
+  - *A bare name the alias table places.* The same loss by another road: the resolver's
+    hand-written table of short names gave a word of its own for eight operators the KB
+    has under another word: `camera` (`COMP:camera`, the KB says `COMP:cam`), `threshold`
+    (`TOP:thresh`), `resolution` (`TOP:res`), `audiobandeq` (`CHOP:audioband`),
+    `audiodynamics` (`CHOP:audiodyna`), `audioparaeq` (`CHOP:audiopara`), `render_pass`
+    (`TOP:renderpass`), `audiooscillator` (`CHOP:audioosci`). A design reaches them with
+    no `family` inside a component (at the top level a type with no family is refused).
+    The resolver (`resolve`) now asks the KB once more with the family the table, the
+    container's name or the TOP default chose, for the word they give and then for the
+    design's own, so the word in the file is the KB's whenever the KB has that operator
+    in that family. The table itself is not changed.
+  - *A type that names its family twice.* `"type": "buttonCOMP", "family": "COMP"` and
+    `"type": "COMP:buttonCOMP"` were written `COMP:buttonCOMP` when the KB gives the
+    operator no build token: 22 of the 669 entries of KB 0.2.2, the Button, Slider and
+    Annotate COMP among them. `td_validate` called the design valid, the build answered
+    SUCCESS, and TouchDesigner loads a Base COMP from that word (found by ticket 92's
+    measurement, and measured again above). With no token from the KB the resolver's older rules decide, and their
+    step for a type with a family returned the word as written; the step that removes
+    the family ending came after it. The ending is removed now, with or without the KB
+    files: `COMP:button`, the word the spellings `button` + family, `COMP:button` and
+    `buttonCOMP` alone always gave. An alias the table holds with its family in the word
+    (`midiinCHOP`) is still looked up whole, and a type that names two families
+    (`noiseCHOP` with `"family": "TOP"`) stays the made-up type both tools refuse.
+    One test needs no KB; another walks every operator the KB gives no token and asks
+    for it in every spelling. Asked for 19,186 spellings in three containers (57,558
+    answers: every KB operator with and without a token, every table entry alone and
+    with every family): 4,779 moved, each by losing a family ending or the separator
+    before one, none away from a KB token. Of 3,879 corpus designs the word of a node
+    moves in 5, all written for this case: only the node files of the named operators
+    differ, and no answer of `td_validate` or of the type check moved.
+
+  The KB decides, not a list written by hand: a test walks every operator of the KB and
+  asks for its token by type name, by type name in lower case, by the name the wiki
+  shows, with the family as a field and as a prefix; all give the KB's token. A second
+  test asks every entry of the alias table. Without the KB files nothing is looked up and
+  the rest of the name is the token, as before.
+  Asked for every spelling of every KB operator and every table entry, in three
+  containers (16,107 answers): 4,265 moved, each from a word the KB does not have to the
+  KB's token; none moved from one KB token to another. A second test builds one design
+  with every KB operator twice, by type name and by short name with the family: the
+  two `.toe` builds are the same files byte for byte, and so are the two `.tox` builds.
+  Measured on 3,640 designs through `td_validate`, a `.toe` build and a `.tox` build,
+  before and after (`scripts/design_corpus/`): the 3,549 of ticket 83 and 91 from this
+  ticket's tests and hand-written shapes, every one of the 69 type names among them.
+  3,538 are identical in every part and 102 differ:
+  - 97 are built with other files: 729 node files hold another word for their operator
+    (76 different words, each from one the KB does not have to the KB's). In 89 of the
+    97 nothing else differs. In 6 the operator also gets the callbacks or compute DAT
+    its type has (`audiodevicesDAT`, `glsladvancedPOP` and others), which moves the
+    tiles beside it: the files the spelling with a family always gave. 2 are valid in
+    `td_validate` now and were not (`render_pass` in a component, "Operator type
+    'TOP:renderPass' does not exist").
+  - 1 was stopped by the build's own check and is built now: the six names the wiki
+    shows (`"Geometry COMP"` was written as `COMP:Geometry ` with the space).
+  - 4 get the answer they got, in a sentence that names the KB's word now
+    (`'comp1' is a COMP:geo`, "Parameter 'amp' does not exist for TOP:comp").
+
+  35 of the 102 are among the 1,794 designs of ticket 78 and 26 among the review's
+  1,676: a `geometryCOMP` or a `cameraCOMP` in 29 of ticket 74's own tests and 4 of its
+  hand-written shapes was built as `COMP:geometry` or `COMP:camera`. In each of the 61
+  only the word differs, or the word in a sentence.
+  Not in this change: 17 entries of the alias table name an operator the KB does not
+  have in that family at all (`particlesgpu` -> `COMP:particlesGpu`, `audioosc`,
+  `blend_top`, `level_chop` and others). The build tool refuses a design that uses one,
+  so nothing is lost silently.
 - **One reader for a design** (ticket 59, stages 1 and 2). A design can hold a node's
   children under `operators`, `network.operators`, `children` or the `"parent"` form, and
   its parameters under `params`, `parameters`, `expressions` or a list of expressions

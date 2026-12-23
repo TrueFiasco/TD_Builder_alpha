@@ -8,6 +8,7 @@ A lot of useful work does not need TD running. Use these whenever you can — th
 
 | Job | Offline tool | Why |
 |---|---|---|
+| Read a saved `.toe` / `.tox`: operators, parameters, wires | The `expand_toe_file` tool | Does the next two rows in one call; use them when the server is not there |
 | Inspect a `.toe` / `.tox` structure | `toeexpand` CLI (TD's own) → produces `.toe.dir/` with `.n`/`.parm`/`.toc` files | Read the network as plain files instead of guessing from a screenshot |
 | Parse + summarise an existing network | `MCP/engine` lossless parser (`parsers/lossless_parser.py`) (Python) — backs the `td_validate.py` / `td_convert.py` launchers | Gives you a `TDNetwork` object you can introspect — node list, params, connections, no TD needed |
 | Validate a `.toe.dir` before importing | `python "Tools/offline Builder tools/td_validate.py" <path>` | 7-stage validator; catches mode-0/17 parm issues and orphan refs |
@@ -16,5 +17,7 @@ A lot of useful work does not need TD running. Use these whenever you can — th
 | KB lookups (operator info, param names, examples, patterns) | `hybrid_search`, `get_operator_info`, `get_parameter_detail`, `find_operator_examples`, `find_operator_combination`, `find_parameter_usage`, `find_similar_networks`, `get_network_patterns`, `list_pop_operators` | These query the local vector DB / graph — no TD round-trip |
 
 The repo's CLI entry points are in `MCP/engine/cli/` (also exposed as the launchers in `Tools/offline Builder tools/`) and the round-trip pipeline is `td_fixture_pipeline.py`. The operator ground-truth JSON at `KB/operators.json` (669 entries = 650 of TouchDesigner 2025.33550's 655 creatable operators + 19 retired names, each marked with its `lifecycle`; the 5 operators 2025.33550 added arrive with the next KB rebuild) is the canonical reference if you need to read params directly (paths.py exposes it as `KB_OPERATORS`).
+
+**A parameter a design leaves out** starts where a new operator starts, if the KB in use records that. For some parameters this is not the declared default: `get_operator_info` lists them under `new_operator_starts_at`, `get_parameter_detail` says it in `default_note`. Where you want the declared default, write it in the design.
 
 **Looking at what is there** usually needs no live session: reach for the offline tools first. For building, choose by the job (*How to build* in `SKILL.md`). To explain, review or document a project file you did not build, load the `td-network-analysis` skill instead.

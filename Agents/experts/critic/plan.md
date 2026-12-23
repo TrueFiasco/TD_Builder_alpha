@@ -66,7 +66,7 @@ From `critique_patterns.yaml#common_issues`:
 - What severity if found?
 
 ### 5. Prepare Feedback Templates
-From `critique_patterns.yaml#feedback_templates`:
+From `critique_prebuilt_and_feedback.yaml#feedback_templates`:
 - strength_acknowledgment
 - issue_identification
 - revision_request OR approval

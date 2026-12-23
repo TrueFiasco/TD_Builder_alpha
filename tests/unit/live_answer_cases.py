@@ -736,7 +736,9 @@ case("create.older_no_position_only_parameters_asked", "create_td_node",
      {**_CREATE, "node_name": "noise1", "parameters": {"seed": 3}},
      D(plus(without(CREATED, "nodeX", "nodeY", "placed"),
             parameters={"set": ["seed"], "failed": [], "readBackChecked": True,
-                        "readBackDiffers": {}})))
+                        "readBackDiffers": {}})),
+     lacks="create_position", twin="create.one_parameter_set",
+     context={"how": "place(op('/project1/noise1'), x, y) in execute_python_script"})
 case("create.older_numbered_name", "create_td_node", {**_CREATE, "node_name": "noise1"},
      D(plus(without(CREATED, "nameChecked"), name="noise2", path="/project1/noise2")),
      lacks="taken_name_refused", twin="create.placed",
@@ -812,6 +814,12 @@ case("update.as_1_4_1", "update_td_node_parameters", _UPDATE,
 case("update.refused_protected", "update_td_node_parameters",
      {"node_path": "/project1/mcp_webserver_base", "properties": {"port": 1}},
      E("Refused: /project1/mcp_webserver_base is the webserver component.", protected=True))
+case("update.refused_cooking_off", "update_td_node_parameters",
+     {"node_path": "/project1", "properties": {"allowCooking": False}},
+     E("Refused: /project1 contains the TD Builder webserver component "
+       "/project1/mcp_webserver_base, which this tool talks through. Switching "
+       "allowCooking off there stops the webserver. Nothing was changed.",
+       protected="/project1/mcp_webserver_base"))
 case("update.nothing_set", "update_td_node_parameters",
      {"node_path": "/project1/noise1", "properties": {"nope": 1, "also": 2}},
      E("No parameters were set"))
@@ -898,6 +906,10 @@ _RUN = {"script": "result = 1 + 1"}
 case("script.result", "execute_python_script", _RUN, D(SCRIPT))
 case("script.everything", "execute_python_script", {"script": "print('a')", "check_path": "/project1"},
      D(plus(SCRIPT, result="done", stdout="a\n", stderr="warned\n", follow=FOLLOW_MOVED)))
+case("script.result_not_read", "execute_python_script",
+     {"script": "print('edit done')\nresult = (1 // 0 for _ in range(2))"},
+     D(plus(SCRIPT, result=None, stdout="edit done\n",
+            resultError="ZeroDivisionError: integer division or modulo by zero")))
 case("script.nothing_returned", "execute_python_script", _RUN,
      D(plus(SCRIPT, result=None)))
 case("script.falsy_result_shown", "execute_python_script", _RUN, D(plus(SCRIPT, result=0)))
@@ -950,6 +962,9 @@ METHOD = plus(EDIT, result=[1, 2, 3], nodePath="/project1/noise1", method="cook"
 _METHOD = {"node_path": "/project1/noise1", "method": "cook"}
 
 case("method.result", "exec_node_method", _METHOD, D(METHOD))
+case("method.result_not_read", "exec_node_method", _METHOD,
+     D(plus(METHOD, result=None,
+            resultError="ZeroDivisionError: integer division or modulo by zero")))
 case("method.args_sent", "exec_node_method",
      {**_METHOD, "method": "par", "args": ["seed"], "kwargs": {"force": True}}, D(METHOD))
 case("method.args_none_sent", "exec_node_method", {**_METHOD, "args": None, "kwargs": None},
@@ -1110,6 +1125,11 @@ case("status.kept_script_failed", "get_mutation_status", {"script_id": "last"},
                             "seconds": 1.5, "outcome": "error",
                             "error": "Script execution failed: boom", "result": None,
                             "stdout": "", "stderr": ""})))
+case("status.kept_script_result_not_read", "get_mutation_status", {"script_id": "last"},
+     D(plus(STATUS, script=plus(KEPT, result=None, stdout="edit done\n", stderr="", cut={},
+                                error="The script ran to its end, but its result could not "
+                                      "be read: ZeroDivisionError: integer division or "
+                                      "modulo by zero"))))
 case("status.no_script_kept_with_reason", "get_mutation_status", {"script_id": "ffffffff"},
      D(plus(STATUS, script=None, script_note="No script with the id ffffffff is kept.")))
 case("status.no_script_kept", "get_mutation_status", {"script_id": 5},

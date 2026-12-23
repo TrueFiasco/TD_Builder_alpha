@@ -118,16 +118,17 @@
   its counts are right at once, and it is the POP to CHOP's default `downloadtype` that
   shows the previous values until it cooks again (ticket 43); the note is there now.
 - **More checked facts in the KB build's inputs** (tickets 42 to 47; read by the next
-  rebuild). Instancing, POPs and particles, materials
-  and lights, the Timer CHOP, component extensions, and the palette's Lister and
-  TreeLister: 7 new operator notes and 4 longer ones, 56 new parameter notes and 1 longer
-  one, 19 new recipes and 2 longer ones, and 4 notes on concepts. Most were seen on
-  2025.33550 alone; the code comments give each one's evidence row. Five KB texts that
-  were wrong are corrected: the Material SOP wins over the Geometry COMP's `material` and
-  not the reverse, a render does not need a material (said on the Render TOP and the
-  Geometry COMP), the Timer CHOP's `timer_pulse` comes when counting begins and not at the
-  end, jumping to Done does not advance `cycles` on a timer that does not cycle, and
-  TouchDesigner does not call an extension's `onParValueChange` by itself.
+  rebuild). Instancing, POPs and particles, materials and lights, the Timer CHOP,
+  component extensions, and the palette's Lister and TreeLister: 7 new operator notes and
+  4 longer ones, 56 new parameter notes and 1 longer one, 19 new recipes and 3 longer
+  ones, and 4 notes on concepts. Most were seen on 2025.33550 alone; the code comments
+  give each one's evidence row. Six KB texts that were wrong are corrected: instancing
+  takes a TOP, SOP or POP and not only a CHOP or DAT, the Material SOP wins over the
+  Geometry COMP's `material` and not the reverse, a render does not need a material (said
+  on the Render TOP and the Geometry COMP), the Timer CHOP's `timer_pulse` comes when
+  counting begins and not at the end, jumping to Done does not advance `cycles` on a timer
+  that does not cycle, and TouchDesigner does not call an extension's `onParValueChange`
+  by itself.
 - **The KB build reads its expertise text from the tracked files** (ticket 53).
   `td_network_patterns.yaml` and `palette_semantic_catalog.yaml` now come from
   `Agents/expertise/` of the checkout the build runs from, not from the untracked June 2026

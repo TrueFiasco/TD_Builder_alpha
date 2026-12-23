@@ -3,7 +3,7 @@
 The 24 tools that talk to a *running* TouchDesigner via its WebServer DAT
 (default http://127.0.0.1:9981). Register this server *in addition to* the
 offline `td-builder` server, and only when TouchDesigner is open. Keeping the
-live tools in a separate server means offline sessions don't carry their ~22
+live tools in a separate server means offline sessions don't carry their 24
 tool schemas in the model's context.
 
 Override the TD endpoint with the TD_API_URL env var.

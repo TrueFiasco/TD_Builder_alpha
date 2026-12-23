@@ -38,10 +38,14 @@ def test_every_roster_expert_gets_expertise_injected(server):
         assert "## Curated expertise" in server.load_expert_prompt(name, "build"), name
 
 
-# A file that arrives whole is checked by test_every_listed_expertise_file_reaches_the_expert_whole;
-# a cut one (KNOWN_CUT) still has to send its first keys.
+# One row per expert whose config once listed its YAMLs under a key the loader never
+# read, so it got none: a body key of the first file must reach the prompt. (The
+# whole-file test below looks for a file's LAST line; this one looks at its content,
+# and also holds for td_glsl.yaml, which is cut: KNOWN_CUT.)
 @pytest.mark.parametrize("expert,first_yaml,content_key", [
+    ("network_builder", "td_network_building.yaml", "build_rules"),
     ("td_glsl_expert", "td_glsl.yaml", "builtin_uniforms"),
+    ("td_python_expert", "td_python.yaml", "referencing"),
 ])
 def test_a_cut_expertise_file_still_sends_its_first_keys(server, expert, first_yaml, content_key):
     """The YAML's name AND an actual body key reach the prompt (content, not just the

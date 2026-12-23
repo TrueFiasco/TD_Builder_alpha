@@ -1,13 +1,14 @@
 """Error Monitor Service for Network Editor MCP.
 
-Aggregates TouchDesigner errors from these sources:
-  1. Every Error DAT in the project (no hardcoded paths).
-  2. `op.errors(recurse=True)` rolled up from the root (catches
-     parameter-expression errors, missing-input errors, cook errors).
-  3. `op.warnings(recurse=True)` (GLSL compile failures are promoted).
-  4. The Info CHOPs docked to Engine COMPs.
-  5. `op.scriptErrors(recurse=True)`: failed Python callbacks, which leave
-     errors() and warnings() empty (see utils.td_errors).
+get_cook_errors, get_error_summary and get_python_exceptions: three views over
+two sources.
+  1. What TouchDesigner's operators report, read by ``utils.td_errors.collect``
+     (ticket 61) from the root: errors(), warnings() (GLSL compile failures are
+     promoted to errors), the Info CHOPs docked to Engine COMPs, and
+     scriptErrors() (failed Python callbacks, which leave errors() and
+     warnings() empty).
+  2. The rows of every Error DAT in the project (no hardcoded paths), which
+     carry a frame and a severity.
 
 Wave 3 (B11/B12/B13): the previous implementation only checked a 4-path
 hardcoded list for an Error DAT and never called `op.errors()`, so:
@@ -22,22 +23,14 @@ every operator). Error DATs are merged in when they exist.
 from typing import Any, Dict, List, Optional, Tuple
 
 import td
-from utils.glsl import (
-    is_compile_failure_message,
-    is_glsl_family,
-    is_glsl_specific_compile_message,
-)
 from utils.logging import log_message
 from utils.td_errors import (
     ENGINE_BLIND_NOTE,
-    engine_message,
-    engine_status,
-    find_engine_comps,
+    collect,
+    glsl_failure_text,
     is_interface_path,
     repeats_script_error,
     script_error_text,
-    script_errors,
-    split_messages,
 )
 from utils.types import LogLevel, Result
 
@@ -63,10 +56,14 @@ SEVERITY_MAP = {
     "abort": "fatal", "message": "info",
 }
 
-# Safety cap on how many ops we'll walk when calling op.errors() in fallback
-# mode. The primary path is one td.root.errors(recurse=True) call, which is
-# O(1) — this cap only kicks in if that approach is unavailable.
-_MAX_OPS_TO_WALK = 5000
+# The ``kind`` of a record, by the kind of the finding it was made from.
+_RECORD_KIND = {
+    "error": "op_errors",
+    "warning": "op_warnings",
+    "glsl_compile": "glsl_compile_failure",
+    "engine": "engine_status",
+    "script": "script_error",
+}
 
 
 class ErrorMonitorService:
@@ -151,96 +148,39 @@ class ErrorMonitorService:
 
         return records
 
-    def _parse_op_errors_string(self, error_output: str, fallback_path: str = "/") -> List[Dict[str, Any]]:
-        """Parse the string returned by op.errors(recurse=True).
+    @staticmethod
+    def _record(finding: Dict[str, Any], scope_path: str) -> Dict[str, Any]:
+        """One finding of ``utils.td_errors.collect`` as a record of these tools.
 
-        Format: 'Error message (node_path)\n...' — same parser as
-        api_service.get_node_errors. Severity is unknown from this source, so
-        we default to 'error' (matches the bug-report intent: these surface
-        parameter-expression and cook errors that the Error DAT misses).
+        errors() and warnings() carry no frame and no severity, so those are 0 and
+        "error" / "warning". A GLSL compile failure, which TouchDesigner reports as
+        a warning, is an error here (kind 'glsl_compile_failure'), so a broken
+        shader lands in the error bucket of get_error_summary.
         """
-        records: List[Dict[str, Any]] = []
-        if not error_output:
-            return records
-
-        # One record per error, its lines kept together (an expression error
-        # spans several lines and only the last names the operator).
-        for message, path in split_messages(error_output):
-            source = path or fallback_path
-            op_type = ""
-            if path:
-                try:
-                    node = td.op(source)
-                    if node is not None and node.valid:
-                        op_type = getattr(node, "OPType", "") or ""
-                except Exception:
-                    pass
-
-            records.append({
-                "source": source,
-                "message": message,
-                "absframe": 0,  # not provided by op.errors()
-                "frame": 0,
-                "severity": "error",  # default for op.errors()-sourced records
-                "type": op_type,
-                "kind": "op_errors",
-            })
-
-        return records
-
-    def _parse_warnings_string(self, warning_output: str, fallback_path: str = "/") -> List[Dict[str, Any]]:
-        """Parse op.warnings(recurse=True) output into normalized warning records.
-
-        W-A1: warnings are surfaced (severity 'warning'), BUT any warning that reads
-        as a GLSL compile failure is PROMOTED to severity 'error' (kind
-        'glsl_compile_failure') so a hard shader break — which leaves errors() empty
-        and shows only here — lands in the ERROR bucket of get_error_summary and is
-        never silently reported as zero errors. Promotion is by the self-identifying
-        banner ("The GLSL Shader has compile errors ...") OR a resolved GLSL-family
-        op with a compile-failure message.
-        """
-        records: List[Dict[str, Any]] = []
-        if not warning_output:
-            return records
-
-        for message, path in split_messages(warning_output):
-            source = path or fallback_path
-            op_type = ""
-            op_is_glsl = False
-            if path:
-                try:
-                    node = td.op(source)
-                    if node is not None and node.valid:
-                        op_type = getattr(node, "OPType", "") or ""
-                        op_is_glsl = is_glsl_family(node)
-                except Exception:
-                    pass
-
-            promote = is_glsl_specific_compile_message(message) or (
-                op_is_glsl and is_compile_failure_message(message)
-            )
-            if promote:
-                records.append({
-                    "source": source,
-                    "message": f"GLSL COMPILE FAILURE: {message}",
-                    "absframe": 0,
-                    "frame": 0,
-                    "severity": "error",
-                    "type": op_type,
-                    "kind": "glsl_compile_failure",
-                })
-            else:
-                records.append({
-                    "source": source,
-                    "message": message,
-                    "absframe": 0,
-                    "frame": 0,
-                    "severity": "warning",
-                    "type": op_type,
-                    "kind": "op_warnings",
-                })
-
-        return records
+        kind = finding["kind"]
+        record = {"source": finding["path"]}
+        message, severity, op_type = finding["message"], "error", finding["op_type"]
+        if kind in ("error", "warning", "glsl_compile"):
+            # An entry whose text names no operator is put at the scope, without a type.
+            record["source"] = finding["named"] or scope_path
+            if not finding["named"]:
+                op_type = ""
+            if kind == "warning":
+                severity = "warning"
+            elif kind == "glsl_compile":
+                message = glsl_failure_text(message)
+        elif kind == "script":
+            record["docked_to"] = finding["docked_to"]
+            message = script_error_text(finding)
+        record.update({
+            "message": message,
+            "absframe": 0,  # not provided by errors() / warnings()
+            "frame": 0,
+            "severity": severity,
+            "type": op_type,
+            "kind": _RECORD_KIND[kind],
+        })
+        return record
 
     def _get_cell(self, dat: Any, row: int, col_name: str, default: Any = "") -> Any:
         """Safely read a DAT cell by column name, falling back to index."""
@@ -260,12 +200,18 @@ class ErrorMonitorService:
     # Aggregator
     # ------------------------------------------------------------------
 
-    def _collect_all_errors(self, scope_path: Optional[str] = None) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-        """Merge Error DAT records + op.errors() output into one normalized list.
+    def _collect_all_errors(
+        self, scope_path: Optional[str] = None, include_interface: bool = True
+    ) -> Tuple[List[Dict[str, Any]], int, Dict[str, Any]]:
+        """Error DAT rows and the collector's findings as one list of records.
 
-        Dedups by (source, message, absframe). Returns (records, notes) where
-        notes carries diagnostic info (how many DATs found, whether the
-        op.errors() roll-up was used, scope path, etc.).
+        Returns ``(records, interface_left_out, notes)``. With
+        ``include_interface=False`` the records of TouchDesigner's own interface
+        (``/ui``, ``/sys``) are left out and counted. A row or finding that only
+        repeats a failed callback is dropped (the callback's record carries the
+        whole traceback), and records with the same source, message and absframe
+        are one. ``notes`` says what was read: how many Error DATs, how many
+        entries errors() and warnings() held, the Engine COMPs in scope.
         """
         scope_op = td.op(scope_path) if scope_path else td.root
         notes: Dict[str, Any] = {
@@ -275,108 +221,69 @@ class ErrorMonitorService:
             "op_warnings_lines": 0,
         }
 
-        all_records: List[Dict[str, Any]] = []
-
         # Source 1: Error DAT contents (if any exist).
+        rows: List[Dict[str, Any]] = []
         try:
             error_dats = self._find_all_error_dats(scope_op)
             notes["error_dats_found"] = len(error_dats)
             notes["error_dat_paths"] = [str(d.path) for d in error_dats]
             for dat in error_dats:
-                all_records.extend(self._parse_error_dat(dat))
+                rows.extend(self._parse_error_dat(dat))
         except Exception as e:
             log_message(f"Error DAT scan failed: {e}", LogLevel.WARNING)
             notes["error_dat_scan_error"] = str(e)
 
-        # Source 2: op.errors(recurse=True) rolled up from scope (catches
-        # parameter-expression errors, missing-input errors, cook errors).
-        try:
-            if scope_op is not None and hasattr(scope_op, "errors") and callable(scope_op.errors):
-                error_output = scope_op.errors(recurse=True) or ""
-                op_err_records = self._parse_op_errors_string(error_output, fallback_path=str(scope_op.path))
-                notes["op_errors_lines"] = len(op_err_records)
-                all_records.extend(op_err_records)
-        except Exception as e:
-            log_message(f"op.errors() roll-up failed: {e}", LogLevel.WARNING)
-            notes["op_errors_scan_error"] = str(e)
-
-        # Source 3 (W-A1): op.warnings(recurse=True) rolled up from scope. Surfaces
-        # warnings AND promotes GLSL compile failures (empty in errors()) to errors.
-        try:
-            if scope_op is not None and hasattr(scope_op, "warnings") and callable(scope_op.warnings):
-                warning_output = scope_op.warnings(recurse=True) or ""
-                w_records = self._parse_warnings_string(warning_output, fallback_path=str(scope_op.path))
-                notes["op_warnings_lines"] = len(w_records)
-                all_records.extend(w_records)
-        except Exception as e:
-            log_message(f"op.warnings() roll-up failed: {e}", LogLevel.WARNING)
-            notes["op_warnings_scan_error"] = str(e)
-
-        # Source 4: Engine COMPs. Their loaded component runs in another process;
-        # the docked Info CHOP's error channels are what TouchDesigner offers here.
-        try:
-            engines = find_engine_comps(scope_op, td) if scope_op is not None else []
-            if engines:
-                notes["engine_comps"] = [str(e.path) for e in engines]
+        # Source 2: what the operators report (utils.td_errors.collect).
+        kept: List[Dict[str, Any]] = []
+        left_out: List[Dict[str, Any]] = []
+        if scope_op is not None:
+            collected = collect(scope_op, td, recurse=True, include_interface=include_interface)
+            fallback = str(getattr(scope_op, "path", "/"))
+            notes["op_errors_lines"] = collected["read"]["errors"]
+            notes["op_warnings_lines"] = collected["read"]["warnings"]
+            for source, why in collected["unread"].items():
+                log_message(f"op.{source}() roll-up failed: {why}", LogLevel.WARNING)
+                notes[f"op_{source}_scan_error"] = why
+            if collected["engine_comps"]:
+                notes["engine_comps"] = collected["engine_comps"]
                 notes["engine_note"] = ENGINE_BLIND_NOTE
-            for eng in engines:
-                status = engine_status(eng)
-                if status["raised"]:
-                    all_records.append({
-                        "source": status["path"],
-                        "message": engine_message(status),
-                        "absframe": 0,
-                        "frame": 0,
-                        "severity": "error",
-                        "type": "engineCOMP",
-                        "kind": "engine_status",
-                    })
-                elif not status["status_read"]:
-                    notes.setdefault("engine_status_unread", []).append(status["path"])
-        except Exception as e:
-            log_message(f"Engine COMP status scan failed: {e}", LogLevel.WARNING)
-            notes["engine_scan_error"] = str(e)
+            if collected["engine_unread"]:
+                notes["engine_status_unread"] = collected["engine_unread"]
+            notes["script_errors"] = collected["read"]["script"]
 
-        # Source 5: failed Python callbacks. errors()/warnings() stay empty for
-        # them; the traceback is only in scriptErrors() of the callbacks DAT.
-        scripts: List[Dict[str, Any]] = []
-        try:
-            if scope_op is not None:
-                scripts = script_errors(scope_op, td)
-            notes["script_errors"] = len(scripts)
-        except Exception as e:
-            log_message(f"scriptErrors() roll-up failed: {e}", LogLevel.WARNING)
-            notes["script_errors_scan_error"] = str(e)
-        if scripts:
-            # The callback record carries the whole traceback: drop a row that
-            # says the same (an Error DAT row, or a copy in errors()/warnings()).
-            all_records = [r for r in all_records if not repeats_script_error(
-                r.get("source"), r.get("message"), scripts)]
-            for entry in scripts:
-                all_records.append({
-                    "source": entry["dat"],
-                    "docked_to": entry["docked_to"],
-                    "message": script_error_text(entry),
-                    "absframe": 0,
-                    "frame": 0,
-                    "severity": "error",
-                    "type": entry["type"],
-                    "kind": "script_error",
-                })
+            # An Error DAT row that says what a failed callback says is dropped,
+            # wherever the callback is.
+            scripts = [f for f in collected["findings"] + collected["left_out"]
+                       if f["kind"] == "script"]
+            if scripts:
+                rows = [r for r in rows if not repeats_script_error(
+                    r.get("source"), r.get("message"), scripts)]
+            kept = [self._record(f, fallback) for f in collected["findings"]]
+            left_out = [self._record(f, fallback) for f in collected["left_out"]]
+        else:
+            notes["script_errors"] = 0
 
-        # Dedup by (source, message, absframe). DAT-sourced records win over
-        # op_errors-sourced when they share a key (they carry severity).
+        if include_interface:
+            kept = rows + kept
+        else:
+            kept = [r for r in rows if not is_interface_path(r.get("source"))] + kept
+            left_out = [r for r in rows if is_interface_path(r.get("source"))] + left_out
+        return self._one_of_each(kept), len(self._one_of_each(left_out)), notes
+
+    @staticmethod
+    def _one_of_each(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Dedup by (source, message, absframe). DAT-sourced records win over
+        op_errors-sourced when they share a key (they carry severity)."""
         deduped: Dict[Tuple[str, str, int], Dict[str, Any]] = {}
-        for rec in all_records:
+        for rec in records:
             key = (rec.get("source", ""), rec.get("message", ""), rec.get("absframe", 0))
             existing = deduped.get(key)
             if existing is None or (existing.get("kind") == "op_errors" and rec.get("kind") == "error_dat"):
                 deduped[key] = rec
-
-        return list(deduped.values()), notes
+        return list(deduped.values())
 
     # ------------------------------------------------------------------
-    # Public methods (3 tools, one underlying aggregator)
+    # Public methods (3 tools, one list of records)
     # ------------------------------------------------------------------
 
     def get_cook_errors(
@@ -394,8 +301,8 @@ class ErrorMonitorService:
         know the argument gets every entry.
         """
         try:
-            records, notes = self._collect_all_errors()
-            records, interface_left_out = self._leave_out_interface(records, include_interface)
+            records, interface_left_out, notes = self._collect_all_errors(
+                include_interface=include_interface)
 
             # W-A1: order so a GLSL compile failure is FIRST (and never pushed past
             # the limit), then other errors/fatals, then warnings/info.
@@ -438,14 +345,6 @@ class ErrorMonitorService:
             log_message(f"get_cook_errors failed: {e}", LogLevel.ERROR)
             return {"success": False, "error": f"Exception aggregating errors: {e}"}
 
-    @staticmethod
-    def _leave_out_interface(records: List[Dict[str, Any]], include_interface: bool):
-        """``(records kept, how many were TouchDesigner's own /ui, /sys)``."""
-        if include_interface:
-            return records, 0
-        kept = [r for r in records if not is_interface_path(r.get("source"))]
-        return kept, len(records) - len(kept)
-
     def get_error_summary(self, include_interface: bool = True) -> Result:
         """Bucket aggregated errors by severity; return counts and latest per bucket.
 
@@ -453,8 +352,8 @@ class ErrorMonitorService:
         (``/ui``, ``/sys``) and counts it (``interface_left_out``), as
         get_cook_errors does. The default stays True for an older client."""
         try:
-            records, notes = self._collect_all_errors()
-            records, interface_left_out = self._leave_out_interface(records, include_interface)
+            records, interface_left_out, notes = self._collect_all_errors(
+                include_interface=include_interface)
 
             summary = {
                 "info":    {"count": 0, "latest": None},
@@ -490,8 +389,8 @@ class ErrorMonitorService:
         """Filter aggregated records for Python-flavored exceptions (failed
         callbacks first). ``include_interface`` as in get_cook_errors."""
         try:
-            records, notes = self._collect_all_errors()
-            records, interface_left_out = self._leave_out_interface(records, include_interface)
+            records, interface_left_out, notes = self._collect_all_errors(
+                include_interface=include_interface)
             records = sorted(records, key=lambda r: r.get("kind") != "script_error")
 
             exceptions: List[Dict[str, Any]] = []

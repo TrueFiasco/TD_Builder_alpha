@@ -24,26 +24,17 @@ from typing import Any, Optional, Protocol
 
 import td
 import tdu  # B16 — expose tdu helpers (Color, Position, Vector, Dependency, ...) to user scripts
-from utils.glsl import (
-    is_compile_failure_message,
-    is_glsl_family,
-    is_glsl_specific_compile_message,
-)
 from utils.logging import log_message
 from utils.result import error_result, success_result
 from utils.serialization import safe_serialize
 from utils.td_errors import (
 	ENGINE_BLIND_NOTE,
+	KINDS as FINDING_KINDS,
+	collect as collect_findings,
 	component_path,
-	engine_message,
-	engine_status,
-	find_engine_comps,
-	is_engine_comp,
-	is_interface_path,
-	repeats_script_error,
+	glsl_failure_text,
+	project_roots,
 	script_error_text,
-	script_errors,
-	split_messages,
 )
 from utils import follow as follow_editor
 from utils import undo as undo_steps
@@ -134,16 +125,11 @@ def _project_roots() -> list:
 	children without TouchDesigner's own /ui and /sys and without the webserver
 	component (ticket 50, read only with Follow Agent on)."""
 	bridge = _bridge_component_path()
-	roots = []
 	try:
-		for o in td.op("/").children:
-			path = str(getattr(o, "path", ""))
-			if is_interface_path(path) or (bridge and path == bridge):
-				continue
-			roots.append(o)
+		return [o for o in project_roots(td.op("/"))
+				if not (bridge and str(getattr(o, "path", "")) == bridge)]
 	except Exception:  # noqa: BLE001
 		return []
-	return roots
 
 
 def _bridge_component_path() -> Optional[str]:
@@ -181,6 +167,23 @@ def _bridge_refusal(path, action: str, around: bool = False) -> Optional[Result]
 		"change the component by hand.",
 		{"protected": bridge},
 	)
+
+
+def _legal_form(name: str) -> Optional[str]:
+	"""``tdu.legalName(name)`` when it differs from ``name``, that is when ``name``
+	holds a character a node name cannot hold (``noise 1`` -> ``noise_1``). None when
+	the name is legal as asked, or when it cannot be judged.
+
+	Measured on TouchDesigner 2025.33550 (ticket 68): ``create()`` does NOT clean
+	such a name. It raises ``tdError: Illegal node name specified`` for every name
+	``tdu.legalName`` changes (space, ``-``, ``.``, ``#``, a letter outside ASCII,
+	a leading or trailing space) and makes nothing. ``noise/1`` is refused too,
+	though ``tdu.legalName`` leaves it alone; that one is left to ``create()``."""
+	try:
+		legal = tdu.legalName(name)
+	except Exception:  # noqa: BLE001 — no such helper: create() decides
+		return None
+	return legal if isinstance(legal, str) and legal and legal != name else None
 
 
 def _child_named(parent, name: str):
@@ -550,8 +553,9 @@ def _increment_preference_off(report: dict):
 	value read, also when the save raises. Fills ``report``: ``before``,
 	``switched_off``, ``restored`` (None when nothing was switched), and
 	``read_error`` / ``switch_error`` / ``restore_error`` when one of those failed.
-	Never raises on its own account: a preference that cannot be read or set leaves
-	the save as it was, and the read-back after the save still catches a bumped number.
+	Never raises on its own account: a preference that cannot be read or set, or that
+	reads as something that is not a number, leaves the save as it was, and the
+	read-back after the save still catches a bumped number.
 	"""
 	report.update({"before": None, "switched_off": False, "restored": None})
 	prefs = None
@@ -560,6 +564,14 @@ def _increment_preference_off(report: dict):
 		report["before"] = prefs[_INCREMENT_PREF]
 	except Exception as e:  # noqa: BLE001
 		report["read_error"] = str(e) or type(e).__name__
+		prefs = None
+	if prefs is not None and not isinstance(report["before"], (int, float)):
+		# Ticket 68: nothing, or a word. Not a value this code understands, so it is
+		# neither switched nor written back; the read-back after the save still
+		# catches a bumped number.
+		report["read_error"] = (
+			f"the preference reads {report['before']!r}, which is not a number; it was left alone"
+		)
 		prefs = None
 	if prefs is not None and report["before"] != 0:
 		try:
@@ -577,6 +589,35 @@ def _increment_preference_off(report: dict):
 			except Exception as e:  # noqa: BLE001
 				report["restored"] = False
 				report["restore_error"] = str(e) or type(e).__name__
+
+
+def _increment_preference_on() -> tuple:
+	"""``(on, value)``: whether TouchDesigner would bump the number of a save now.
+	A preference that cannot be read, or reads as something that is not a number,
+	counts as on: the guard that asks then checks the next number too."""
+	try:
+		value = td.ui.preferences[_INCREMENT_PREF]
+	except Exception:  # noqa: BLE001
+		return True, None
+	if isinstance(value, (int, float)):
+		return value != 0, value
+	return True, value
+
+
+def _files_a_script_save_writes(path: str, increment_on: bool) -> list:
+	"""The files ``project.save(path)`` in a script lands on, the named one first
+	(ticket 64). With the Increment Filename preference on, TouchDesigner writes the
+	number after the one asked (``show.3.toe`` -> ``show.4.toe``) and, asked for an
+	unnumbered name, ``show.toe`` and ``show.1.toe`` (ticket 15, measured on
+	2025.33550 and 2025.33070). ``<base>.toe``, which every numbered save rewrites
+	without asking, is not listed: that write raises no dialog."""
+	files = [path]
+	if increment_on:
+		folder, name = os.path.split(path)
+		base, n = _split_numbered(name)
+		if base is not None:
+			files.append(os.path.join(folder, f"{base}.{(n or 0) + 1}.toe"))
+	return files
 
 
 def _save_to_new_file(target: str, pref_report: Optional[dict] = None):
@@ -1739,9 +1780,14 @@ class TouchDesignerApiService(IApiService):
 		return success_result(node_info)
 
 	def get_node_errors(self, node_path: str, recurse: bool = True) -> Result:
-		"""Collect error messages for the specified node, optionally including descendants.
+		"""The errors and warnings at ``node_path``, and below it with ``recurse``.
 
-		B17 — `recurse` was previously hardcoded True; the caller's flag was discarded.
+		A view over ``utils.td_errors.collect`` (ticket 61), which reads them. Asked for
+		a path, this tool answers for all of it, TouchDesigner's own /ui and /sys
+		included when the path holds them. ``errors`` lists GLSL compile failures first
+		(TouchDesigner reports them as warnings; they are errors here so they cannot be
+		missed), then Engine COMPs, failed Python callbacks and the entries of
+		errors(); ``warnings`` holds the rest of warnings().
 		"""
 
 		node = td.op(node_path)
@@ -1749,132 +1795,41 @@ class TouchDesignerApiService(IApiService):
 		if node is None or not node.valid:
 			return error_result(f"Node not found at path: {node_path}")
 
-		# Use TouchDesigner's built-in errors() method
-		all_errors = []
-		if hasattr(node, "errors") and callable(node.errors):
-			try:
-				# errors(recurse=...) returns a string with newline-separated error messages
-				error_output = node.errors(recurse=recurse)
-				# One entry per error, its lines kept together: an expression error
-				# spans several lines and only the last ends with "(node_path)".
-				for message, error_node_path in split_messages(error_output or ""):
-					src = node if error_node_path is None else td.op(error_node_path)
-					# An identity test: an operator's truth value is TouchDesigner's
-					# to define (ticket 62), so a node testing false keeps its name.
-					if src is not None and src.valid:
-						who = {"nodePath": src.path, "nodeName": src.name, "opType": src.OPType}
-					else:
-						who = {"nodePath": error_node_path, "nodeName": "", "opType": ""}
-					all_errors.append({**who, "message": message})
-			except Exception as e:
-				log_message(
-					f"Error getting errors from node {node_path}: {str(e)}",
-					LogLevel.WARNING,
-				)
-
-		# W-A1 — also surface node.warnings(). A broken GLSL op reports EMPTY
-		# errors() while its failure lives only in warnings() + the Info DAT, so a
-		# tool that asks "any errors?" must not ignore warnings. Any warning that
-		# reads as a GLSL compile failure is PROMOTED to an error and listed FIRST
-		# so it cannot be missed. One warnings(recurse=...) call (cheap; not a
-		# per-op walk); attribution to a specific op is best-effort via the
-		# "(path)" suffix, but the compile banner is self-identifying regardless.
-		warnings_list: list[dict[str, Any]] = []
-		compile_failures: list[dict[str, Any]] = []
-		warning_output = ""
-		if hasattr(node, "warnings") and callable(node.warnings):
-			try:
-				warning_output = node.warnings(recurse=recurse) or ""
-			except Exception as e:  # noqa: BLE001
-				log_message(
-					f"Error getting warnings from node {node_path}: {str(e)}",
-					LogLevel.WARNING,
-				)
-		for message, candidate in split_messages(warning_output):
-			w_path, w_name, w_type = node.path, node.name, node.OPType
-			op_is_glsl = is_glsl_family(node)
-			if candidate is not None:
-				warn_node = td.op(candidate)
-				if warn_node is not None and warn_node.valid:
-					w_path, w_name, w_type = (
-						warn_node.path,
-						warn_node.name,
-						warn_node.OPType,
-					)
-					op_is_glsl = is_glsl_family(warn_node)
-			promote = is_glsl_specific_compile_message(message) or (
-				op_is_glsl and is_compile_failure_message(message)
+		collected = collect_findings(node, td, recurse=recurse, include_interface=True)
+		for source, why in collected["unread"].items():
+			log_message(
+				f"Error getting {source} from node {node_path}: {why}",
+				LogLevel.WARNING,
 			)
-			if promote:
-				compile_failures.append(
-					{
-						"nodePath": w_path,
-						"nodeName": w_name,
-						"opType": w_type,
-						"message": f"GLSL COMPILE FAILURE: {message}",
-						"severity": "error",
-						"isGlslCompileFailure": True,
-					}
-				)
-			else:
-				warnings_list.append(
-					{
-						"nodePath": w_path,
-						"nodeName": w_name,
-						"opType": w_type,
-						"message": message,
-						"severity": "warning",
-					}
-				)
 
-		# Engine COMPs: the loaded component runs in another process, so its
-		# operators' errors are not in errors()/warnings(). What TouchDesigner
-		# offers here is the docked Info CHOP's error channels.
-		engine_errors: list[dict[str, Any]] = []
-		engine_paths: list[str] = []
-		engines = find_engine_comps(node, td) if recurse else (
-			[node] if is_engine_comp(node) else []
-		)
-		for eng in engines:
-			status = engine_status(eng)
-			engine_paths.append(status["path"])
-			if status["raised"]:
-				engine_errors.append(
-					{
-						"nodePath": status["path"],
-						"nodeName": str(getattr(eng, "name", "")),
-						"opType": "engineCOMP",
-						"message": engine_message(status),
-						"severity": "error",
-					}
-				)
+		def at(finding: dict) -> dict:
+			return {"nodePath": finding["path"], "nodeName": finding["name"],
+					"opType": finding["op_type"]}
 
-		# Failed Python callbacks: errors()/warnings() stay empty for them; the
-		# traceback is only in scriptErrors() of the callbacks DAT. Asked for a
-		# Script CHOP, the DATs docked to it are read too. One entry each, and a
-		# copy of the same failure elsewhere is dropped.
-		callback_errors: list[dict[str, Any]] = []
-		scripts = script_errors(node, td, recurse=recurse)
-		for entry in scripts:
-			callback_errors.append(
-				{
-					"nodePath": entry["dat"],
-					"nodeName": entry["dat"].rsplit("/", 1)[-1],
-					"opType": entry["type"],
-					"dockedTo": entry["docked_to"],
-					"message": script_error_text(entry),
-					"severity": "error",
-					"isCallbackError": True,
-				}
-			)
-		if scripts:
-			all_errors = [e for e in all_errors if not repeats_script_error(
-				e["nodePath"], e["message"], scripts)]
-			warnings_list = [w for w in warnings_list if not repeats_script_error(
-				w["nodePath"], w["message"], scripts)]
+		# A warning that names an operator which is gone is put at the node asked for.
+		asked = {"nodePath": node.path, "nodeName": node.name, "opType": node.OPType}
 
-		# Promoted compile failures are errors and listed first.
-		errors_out = compile_failures + engine_errors + callback_errors + all_errors
+		by_kind: dict[str, list[dict[str, Any]]] = {kind: [] for kind in FINDING_KINDS}
+		for f in collected["findings"]:
+			if f["kind"] == "error":
+				entry = {**at(f), "message": f["message"]}
+			elif f["kind"] == "warning":
+				entry = {**(at(f) if f["found"] else asked), "message": f["message"],
+						 "severity": "warning"}
+			elif f["kind"] == "glsl_compile":
+				entry = {**(at(f) if f["found"] else asked),
+						 "message": glsl_failure_text(f["message"]),
+						 "severity": "error", "isGlslCompileFailure": True}
+			elif f["kind"] == "engine":
+				entry = {**at(f), "message": f["message"], "severity": "error"}
+			else:  # a failed Python callback
+				entry = {**at(f), "dockedTo": f["docked_to"], "message": script_error_text(f),
+						 "severity": "error", "isCallbackError": True}
+			by_kind[f["kind"]].append(entry)
+
+		errors_out = (by_kind["glsl_compile"] + by_kind["engine"] + by_kind["script"]
+					  + by_kind["error"])
+		warnings_list = by_kind["warning"]
 		data = {
 			"nodePath": node.path,
 			"nodeName": node.name,
@@ -1885,10 +1840,12 @@ class TouchDesignerApiService(IApiService):
 			"warningCount": len(warnings_list),
 			"hasWarnings": bool(warnings_list),
 			"warnings": warnings_list,
-			"glslCompileFailureCount": len(compile_failures),
+			"glslCompileFailureCount": len(by_kind["glsl_compile"]),
 		}
-		if engine_paths:
-			data["engineComps"] = engine_paths
+		# Engine COMPs: the loaded component runs in another process, so the errors of
+		# its operators are not visible here; the answer says so.
+		if collected["engine_comps"]:
+			data["engineComps"] = collected["engine_comps"]
 			data["engineNote"] = ENGINE_BLIND_NOTE
 		return success_result(data)
 
@@ -2004,6 +1961,11 @@ class TouchDesignerApiService(IApiService):
 		# the type there. TouchDesigner's create() would add a number (noise1 ->
 		# noise2), so a retry after a timeout made a second node.
 		if node_name is not None:
+			# Ticket 68: a name a node cannot have is refused here, with its legal
+			# form, instead of by TouchDesigner's "Illegal node name specified".
+			legal = _legal_form(node_name)
+			if legal is not None:
+				return self._name_not_legal(node_name, legal, _child_named(parent_node, legal))
 			taken = _child_named(parent_node, node_name)
 			if taken is not None:
 				return self._name_taken(taken, node_name)
@@ -2092,6 +2054,28 @@ class TouchDesignerApiService(IApiService):
 			"create_td_node call timed out, this may be the node it made.",
 			{"existing": {"name": str(getattr(taken, "name", node_name)), "type": op_type,
 						  "path": path, "docked": docked}},
+		)
+
+	@staticmethod
+	def _name_not_legal(node_name: str, legal: str, taken) -> Result:
+		"""The refusal for a name a node cannot have (ticket 68): the legal form, and
+		the node that already carries it when there is one."""
+		details = {"legalName": legal}
+		if taken is None:
+			then = f"Call create_td_node again with `{legal}` or another legal name."
+		else:
+			path = str(getattr(taken, "path", ""))
+			op_type = str(getattr(taken, "OPType", "") or type(taken).__name__)
+			then = (
+				f"A node named `{legal}` already exists at {path} ({op_type}): use it, or "
+				"call create_td_node again with another legal name."
+			)
+			details["existing"] = {"name": legal, "type": op_type, "path": path}
+		return error_result(
+			f"`{node_name}` is not a name a node can have, and TouchDesigner refuses it. "
+			f"Nothing was created. With each character a node name cannot hold replaced "
+			f"by `_` it is `{legal}`. {then}",
+			details,
 		)
 
 	def delete_node(self, node_path: str) -> Result:
@@ -2490,7 +2474,13 @@ class TouchDesignerApiService(IApiService):
 					# top-level statements write into. Side effect: scripts lose implicit
 					# access to this module's own globals; td/tdu are injected into local_vars.
 					exec(code, local_vars)
-				except Exception as caught:
+				except BaseException as caught:  # noqa: BLE001
+					# Ticket 68: SystemExit (``raise SystemExit``, exit(), quit()) and
+					# KeyboardInterrupt are not Exceptions. They left this handler,
+					# so the request got no answer and the session stayed unmarked.
+					# Measured on 2025.33550: sys.exit() raises nothing there.
+					# TouchDesigner replaces it by a function that prints "System
+					# exit requested with arguments: ..." and the script goes on.
 					exec_error = caught
 			if exec_error is not None:
 				# R1: the script may have mutated the graph before raising — flag
@@ -2502,7 +2492,14 @@ class TouchDesignerApiService(IApiService):
 				# it is the only field guaranteed to reach the client on an error path.
 				partial_stdout = stdout_capture.getvalue()
 				partial_stderr = stderr_capture.getvalue()
-				message = f"Script execution failed: {str(exec_error)}"
+				if isinstance(exec_error, Exception):
+					message = f"Script execution failed: {str(exec_error)}"
+				else:
+					message = (
+						f"Script execution failed: the script raised {exec_error!r}. "
+						"That only stopped the script: TouchDesigner was not closed "
+						"and the connection still works."
+					)
 				message += undo_steps.failure_note(undo_report)
 				self._keep_script_result(
 					script_id, script, started, time.perf_counter() - clock, "error",
@@ -2575,11 +2572,13 @@ class TouchDesignerApiService(IApiService):
 		"""Refuse the ``project.save`` forms that can raise a TouchDesigner dialog.
 
 		``project.save()`` / ``td.project.save()`` with no path (it can ask to
-		overwrite), and a save to a LITERAL path that already exists (overwrite
-		dialog). A save to a new explicit path is allowed. A deterrent, NOT a wall,
-		like the time.sleep guard: an aliased receiver (``p = project; p.save()``), a
-		computed path or ``getattr`` passes. A relative literal is checked against
-		the project folder.
+		overwrite), and a save whose LITERAL path, positional or ``path=``, lands on
+		a file that exists: the file named, or (ticket 64) the one TouchDesigner
+		really writes while its Increment Filename preference is on, the next number
+		up. A save that lands on no existing file is allowed. A deterrent, NOT a
+		wall, like the time.sleep guard: an aliased receiver (``p = project;
+		p.save()``), a computed path or ``getattr`` passes. A relative literal is
+		checked against the project folder.
 		"""
 		for node in ast.walk(tree):
 			if not isinstance(node, ast.Call):
@@ -2600,24 +2599,38 @@ class TouchDesignerApiService(IApiService):
 				"path that does not exist yet. A dialog opened by a script blocks every "
 				"later request until someone clicks it."
 			)
-			if not node.args and not node.keywords:
+			first = node.args[0] if node.args else next(
+				(k.value for k in node.keywords if k.arg == "path"), None)
+			# ``**kwargs`` may carry the path: left to the script, like a computed one.
+			if first is None and not any(k.arg is None for k in node.keywords):
 				return (
 					"project.save() with no path is not allowed in execute_python_script: "
 					"it can open TouchDesigner's overwrite dialog. " + advice
 				)
-			first = node.args[0] if node.args else None
-			if isinstance(first, ast.Constant) and isinstance(first.value, str):
-				path = first.value
-				if not os.path.isabs(path):
-					try:
-						path = os.path.join(td.project.folder, path)
-					except Exception:  # noqa: BLE001
-						pass
-				if os.path.exists(path):
+			if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
+				continue
+			path = first.value
+			if not os.path.isabs(path):
+				try:
+					path = os.path.join(td.project.folder, path)
+				except Exception:  # noqa: BLE001
+					pass
+			increment_on, value = _increment_preference_on()
+			for index, written in enumerate(_files_a_script_save_writes(path, increment_on)):
+				if not os.path.exists(written):
+					continue
+				if index == 0:
 					return (
 						f"project.save({first.value!r}) targets a file that already exists, "
 						"which can open TouchDesigner's overwrite dialog. " + advice
 					)
+				setting = f"it is {value!r}" if isinstance(value, (int, float)) else "it could not be read"
+				return (
+					f"project.save({first.value!r}) would land on {written}, which already "
+					"exists: while TouchDesigner's Increment Filename preference is on "
+					f"({setting}) a save writes the number after the one asked. That can "
+					"open TouchDesigner's overwrite dialog. " + advice
+				)
 		return None
 
 	@staticmethod

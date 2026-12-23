@@ -124,7 +124,7 @@ class SchemaValidator:
 
         # Convert TDNetwork to dict if needed
         from core.models import TDNetwork, Connection, ParameterValue
-        from core.param_values import plain
+        from core.param_values import value_and_expr
         if isinstance(network_json, TDNetwork):
             # Convert to dict
             from enum import Enum
@@ -142,8 +142,9 @@ class SchemaValidator:
                     }
                 elif isinstance(obj, ParameterValue):
                     # Special handling for ParameterValue - simplify to just the value or expression
-                    if obj.mode.value == 'expression' and obj.expression:
-                        # Return expression string directly (schema accepts string for parameters)
+                    if obj.expression:
+                        # Return expression string directly (schema accepts string for
+                        # parameters). With or without a mode: the build writes it as one.
                         return obj.expression
                     else:
                         # Return constant value
@@ -162,14 +163,34 @@ class SchemaValidator:
                 else:
                     return obj
 
+            def _as_read(value, said_elsewhere):
+                """What the build reads out of one value: the constant or the expression's
+                text. An object no build reads comes back as it is. from_builder has refused
+                it before this stage, but for a component's own parameter, whose sentence
+                the td_rules stage says: that one passes here."""
+                if not isinstance(value, dict):
+                    return value
+                try:
+                    constant, expression, _promote = value_and_expr("", "", value)
+                except ValueError:
+                    return "" if said_elsewhere else value
+                return expression or constant
+
+            declared = getattr(network_json, "custom_par_names", None) or {}
+
             def _operator(op):
-                """An operator, each ``{"raw": X}`` among its parameter values as X."""
+                """An operator, each parameter value as the build reads it (ticket 166): the
+                schema's list of ways to write one fits an object twice and refuses it."""
                 said = _serialize(op)
                 params = said.get("parameters") if isinstance(said, dict) else None
                 if isinstance(params, dict):
-                    said["parameters"] = {
-                        k: [plain(x) for x in v] if isinstance(v, list) else plain(v)
-                        for k, v in params.items()}
+                    own = declared.get(getattr(op, "path", None)) or ()
+                    for name, value in params.items():
+                        value = _as_read(value, name in own)
+                        if isinstance(value, list):
+                            value = [int(x) if isinstance(x, bool) else x
+                                     for x in (_as_read(x, name in own) for x in value)]
+                        params[name] = value
                 return said
 
             network_dict = {

@@ -184,7 +184,7 @@ def written_unchecked(parts, *, resolve=None) -> List[str]:
             continue
         token = node.token if node.parent_form else _parts.written_token(node)
         out = set()
-        if token.startswith("DAT:") and _names.take_file_link(dict(params), node.raw.get("file")):
+        if token.startswith("DAT:") and _names.take_file_link(dict(params), node.raw.get("file"), token):
             out = {k for k in asked if str(k).lower() in _names.DAT_FILE_LINK_PARAMS}
         op_type = design_type(node)
         if isinstance(op_type, str):

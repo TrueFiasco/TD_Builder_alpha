@@ -237,7 +237,7 @@ def test_the_aliases_of_an_operator(fake_kb):
     ({"x": 1}, None, None, {"x": 1}),
 ])
 def test_a_dats_file_link_is_taken_out_of_its_parameters(params, op_file, taken, left):
-    assert param_names.take_file_link(params, op_file) == taken
+    assert param_names.take_file_link(params, op_file, "DAT:text") == taken
     assert list(params.items()) == list(left.items())
 
 

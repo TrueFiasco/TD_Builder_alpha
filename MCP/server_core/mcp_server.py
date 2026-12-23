@@ -2310,9 +2310,10 @@ async def list_tools() -> list[Tool]:
                 "`\"standalone\": false` links files by relative path instead, and the "
                 "answer's `files_needed` lists them. GLSL ops take the shader in "
                 "`shader`/`pixel_shader`, `compute_shader`, `vertex_shader` (unknown names "
-                "get the stub shader). Custom parameters of a COMP go in `customPars`. A DAT may take `\"file\": \"shaders/sim.glsl\", \"sync\": true` "
+                "get the stub shader). Custom parameters of a COMP go in `customPars`. A Text, Table or Execute DAT may take `\"file\": \"shaders/sim.glsl\", \"sync\": true` "
                 "(linked only with `\"standalone\": false`, else its text is embedded); "
-                "absolute, drive or `..` paths are refused.\n"
+                "absolute, drive or `..` paths are refused. Any other DAT's `file` (File In, "
+                "Media File Info) is its parameter, written as given.\n"
                 "Non-negotiables (KB-first params, string menu tokens, place/save, relative "
                 "paths): see docs/NON_NEGOTIABLES.md or the td-builder-howto skill."
             ),

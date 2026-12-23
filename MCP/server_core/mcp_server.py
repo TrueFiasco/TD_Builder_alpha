@@ -1832,6 +1832,11 @@ async def td_build_project(design: Dict, project_name: str = None, output_dir: s
             adjusted = builder.adjusted()
             if adjusted:
                 result["adjusted"] = adjusted
+            # Ticket 101: how many parameters the design left out were written with the
+            # value a new operator starts with (said only when the KB in use holds such
+            # values, so every other answer keeps its text)
+            if builder.starting_values:
+                result["starting_values_written"] = builder.starting_values
             return result
         else:
             return {
@@ -2038,6 +2043,11 @@ async def _run_build(network_design, design, table_data, project_name, output_di
                                           for op in container.get("operators", [])])
                         ),
                     },
+                    # Ticket 101: how many parameters the design left out were written
+                    # with the value a new operator starts with (said only when the KB
+                    # in use holds such values, so every other answer keeps its text)
+                    **({"starting_values_written": bridge.starting_values}
+                       if bridge.starting_values else {}),
                 }
             return {
                 "status": "ERROR",

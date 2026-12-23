@@ -10,8 +10,10 @@ measured on TouchDesigner 2025.33550).
 The KB build records that value on the parameter's record in KB/operators.json as
 ``starts_at``, an object with ``val`` (a constant) or ``expr`` (the text of an
 expression); ``default`` stays the declared default, and ``metadata`` names the
-TouchDesigner build it was measured on (``starts_measured_on``). A KB without the field
-changes nothing here: ``load`` gives nothing and ``write`` leaves every file as it is.
+TouchDesigner build it was measured on (``starts_measured_on``). The object also holds
+``points_at`` where the value names an operator a built file may not hold:
+``own_operators`` or ``touchdesigner``. A KB without the field changes nothing here:
+``load`` gives nothing and ``write`` leaves every file as it is.
 
   ``load(source)``
       the starting values of the KB in use, by operator token, and what is left out
@@ -40,9 +42,13 @@ Never written, each for the reason ``Starts.left_out`` gives:
   ``BUILT_IN``    a value that points at a component of TouchDesigner's own
                   (``op.TDTox``, ``/sys/local/time``) or reads an extension that comes
                   from one (``me.EncloseOPs``).
+  ``POINTS_AT``   marked ``points_at`` in the KB with a word this module does not know.
   ``SAME``        a value equal to the declared default: a left-out parameter gets it
                   anyway.
   ``UNREADABLE``  an entry that holds no value one line can carry.
+
+``INSIDE`` and ``BUILT_IN`` follow the KB's mark, ``points_at``, and the shape of the
+value as well, so a KB made before the mark, or a value the mark misses, is still held back.
 
 A node whose parameters come from a file is skipped as a whole: a palette component and
 an ``external_tox`` placeholder. So is a node the build makes without the design asking
@@ -64,6 +70,7 @@ from . import op_types as _op_types
 logger = logging.getLogger(__name__)
 
 FIELD = "starts_at"
+MARK = "points_at"                     # inside FIELD: what the value points at
 MEASURED_ON = "starts_measured_on"
 # The mode numbers of a ``.parm`` line: a constant, a Python expression.
 CONSTANT, EXPRESSION = 0, 49
@@ -74,6 +81,7 @@ ITEM = "a field of a sequence block, written with its block"
 INSIDE = "names an operator inside the component, which a built component does not have"
 BUILT_IN = ("points at a component of TouchDesigner's own, or reads an extension that "
             "comes from one")
+POINTS_AT = "marked in the KB as pointing at an operator a built file may not hold"
 SAME = "equal to the declared default, which a left-out parameter gets anyway"
 UNREADABLE = "not a value one line can carry"
 
@@ -172,6 +180,9 @@ def _judge(token: str, record: dict, links: frozenset) -> Tuple[Optional[Value],
         return None, MACHINE
     if not isinstance(start, dict):
         return None, UNREADABLE
+    if start.get(MARK) is not None:
+        return None, {"own_operators": INSIDE, "touchdesigner": BUILT_IN}.get(
+            start[MARK] if isinstance(start[MARK], str) else "", POINTS_AT)
     if code.lower() in links:
         return None, HELPER
     if _item_lists.is_item(token, code):

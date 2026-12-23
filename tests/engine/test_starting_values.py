@@ -312,6 +312,26 @@ def test_what_is_left_out_says_why(token, code, why):
     assert got.left_out[token][code] == getattr(starts, why)
 
 
+@pytest.mark.parametrize("start, why", [
+    ({"val": "back", "points_at": "own_operators"}, "INSIDE"),
+    ({"expr": "me.par.w / 2", "points_at": "own_operators"}, "INSIDE"),
+    ({"val": "TDTox/defaultCOMPs", "points_at": "touchdesigner"}, "BUILT_IN"),
+    ({"val": "back", "points_at": "a word of a later KB"}, "POINTS_AT"),
+    ({"val": "back", "points_at": True}, "POINTS_AT"),
+])
+def test_a_value_the_kb_marks_as_pointing_at_an_operator_is_never_written(start, why):
+    """The KB's own mark, ``points_at``, holds a value back whatever it looks like (these
+    would all be written by their look alone)."""
+    marked = _op("Noise TOP", "TOP:noise", {"code": "panel", "default": "", "starts_at": start},
+                 _p("period", 1.0, {"val": 2.0}))
+    got = starts.load({"operators": [marked]})
+    assert got.values == {"TOP:noise": {"period": (2.0, None)}}
+    assert got.left_out == {"TOP:noise": {"panel": getattr(starts, why)}}
+    unmarked = copy.deepcopy(marked)
+    del unmarked["parameters"][0]["starts_at"]["points_at"]
+    assert "panel" in starts.load({"operators": [unmarked]}).values["TOP:noise"]
+
+
 def test_a_pattern_over_the_inside_is_written():
     # './*' names no operator: it matches whatever the design puts inside
     assert starts.load(KB).values["COMP:bsolver"] == {"actors": ("./*", None)}

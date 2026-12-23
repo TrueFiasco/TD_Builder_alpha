@@ -34,13 +34,16 @@ because TouchDesigner dropping them changes nothing: a wire from an operator the
 parameters already name (a Render TOP wired from the ``geometry`` it names), and a
 conversion operator's first wire, which the builder turns into its source parameter.
 Fewer wires than an operator needs is work in progress, never refused: it is reported
-only to a caller that asks for ``notes`` (td_validate, as a warning).
+only to a caller that asks for ``notes`` (td_validate, as a warning). So is a conversion
+operator without a source.
 
 A conversion operator (``sopto`` CHOP, ``chopto`` TOP, ...) reads the operator its source
 parameter names, and the build sets that parameter from the operator's first wire
 (ticket 168):
   * by the path the operator sees the source by, ``op('shape/out1')`` (``seen_from``);
-  * only where the design leaves the parameter out;
+  * only where the design leaves the parameter out or empty (``param_values.is_set``);
+  * only from the family the parameter reads (``sets_source``): two of these operators have
+    an input of their own, CHOP to SOP for a SOP and TOP to CHOP for a CHOP (ticket 174);
   * a wire and a parameter that name two operators are refused (``two_sources``): only the
     parameter counts, so the wire would be lost without a word.
 
@@ -770,7 +773,7 @@ def design_wire_problems(design: dict,
                 s = w["source"]
                 family, out_op = source_of(s)
                 wired = home(nodes.get(s[0]) or {}) + s + ([out_op] if out_op else [])
-                # CHOP to SOP has an input of its own, for a SOP: such a wire is no source
+                # A wire into an input of the operator's own (sets_source) is no source
                 if lim[2] and family != lim[3].upper():
                     continue
                 if not _may_be_one(named, home(node), wired, top_names):

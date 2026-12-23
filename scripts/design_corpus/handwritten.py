@@ -1211,6 +1211,23 @@ def _component_wire_shapes():
         "operators": [op("g", "SOP", "grid"), op("n", "CHOP", "noise"),
                       op("conv", "SOP", "chopto", parameters={"chop": "n"})],
         "connections": [{"from": "g", "to": "conv"}]}
+    # the source parameter left empty, and a wire from the operator's own family (ticket 174)
+    for family, kind, (sf, st) in (("CHOP", "sopto", ("SOP", "sphere")),
+                                   ("CHOP", "topto", ("TOP", "noise")),
+                                   ("CHOP", "datto", ("DAT", "table")),
+                                   ("TOP", "chopto", ("CHOP", "noise")),
+                                   ("SOP", "chopto", ("CHOP", "noise")),
+                                   ("DAT", "chopto", ("CHOP", "noise")),
+                                   ("DAT", "sopto", ("SOP", "sphere"))):
+        for label, given in (("empty", ""), ("empty as raw", {"raw": ""})):
+            out[f"conversion/a wire into {kind} {family}, its source {label}"] = {
+                "operators": [op("src", sf, st),
+                              op("conv", family, kind, parameters={sf.lower(): given})],
+                "connections": [{"from": "src", "to": "conv"}]}
+        out[f"conversion/a wire of its own family into {kind} {family}"] = {
+            "operators": [op("src", family, "null"), op("conv", family, kind)],
+            "connections": [{"from": "src", "to": "conv"}]}
+        out[f"conversion/{kind} {family} with no source"] = {"operators": [op("conv", family, kind)]}
     # one name on two levels, or the project's own ("p" where a row names no project): each
     # wire belongs to its own level (ticket 173)
     def fed(name, source):

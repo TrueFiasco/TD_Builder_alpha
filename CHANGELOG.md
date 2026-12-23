@@ -456,6 +456,17 @@
   - *The result of the full trial is there* (ticket 93; one unknown word on 5,357 menus of
     TouchDesigner 2025.33550). It names 72 menus on 41 operators; with the four of Ouster TOP,
     which it did not try again, the next KB marks 76. The file holds names only.
+- **The KB says what a new operator starts with, where that is not the declared default**
+  (ticket 101, the KB half; build code and data only, takes effect at the next KB rebuild, no KB
+  was built here). An operator made in TouchDesigner 2025.33550 starts elsewhere on 199
+  parameters of 135 operators: time slicing is on for 69 CHOPs, a Camera COMP stands at `tz` 5,
+  a Render TOP is 1280 x 720. Each of these parameter records gets `starts_at`,
+  `{"val": ...}` or `{"expr": ...}`; `default` stays as it is. 13 of them name an operator that
+  a built file may not hold and say so with `points_at`. `metadata.starts_measured_on` names the
+  TouchDesigner build. The values come from ticket 92's measurement through the new
+  `kb_build/gen_starting_values.py`, none is typed by hand, and none comes from the machine it was
+  measured on. No search text changes, and no answer of the server is changed here; the long
+  forms (`compact=false`) pass the field on.
 - **The documents no longer say the live bridge cannot be kept to this machine.**
   Three places said the Web Server DAT binds every interface and cannot be
   restricted. Measured on TouchDesigner 2025.33070: left blank, its Local Address

@@ -273,6 +273,9 @@ def stage_registry(idn, out_dir: Path, td_build: str, page_stats: dict) -> None:
                            "(corrections.check_menus); no registry written")
     idn.raw["metadata"] = registry_header(idn.raw.get("metadata"), len(idn.operators), td_build,
                                           idn.menu_record)
+    # The corrections are for this build (corrections.load), so its starting values are too.
+    if any(corrections.STARTS_AT in p for o in idn.operators for p in o.get("parameters") or []):
+        idn.raw["metadata"]["starts_measured_on"] = td_build
     # `parser_version` above is the 2025 parse of the operator pages; this says
     # which parse wrote the page records' text and names in this build.
     idn.raw["metadata"]["concept_pages"] = wiki_pages.summary(page_stats)

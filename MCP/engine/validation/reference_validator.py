@@ -48,6 +48,7 @@ class ReferenceValidator:
             root_comp = f"/{network_json.metadata.root_comp}"
             # from_builder flattens containers away; it records what it dropped here.
             nested_paths = set(getattr(network_json, "declared_paths", None) or ())
+            docked_paths = getattr(network_json, "docked_paths", None) or ()
             # A palette / external .tox component's inside is not in the design: a wire to
             # '<comp>/<In or Out op>' is judged against its real connectors by the
             # component_wiring stage, not here.
@@ -62,6 +63,7 @@ class ReferenceValidator:
             metadata = network_json.get("metadata", {})
             root_comp = f"/{metadata.get('root_comp', 'project1')}"
             nested_paths = declared_paths(network_json, metadata.get("root_comp", "project1"))
+            docked_paths = ()
 
         # Build operator path set for fast lookup (including root comp)
         operator_paths = {op.get("path") for op in operators_data if op.get("path")}
@@ -127,7 +129,7 @@ class ReferenceValidator:
             if inside_component(target):
                 target = None
 
-            if source and source not in operator_paths:
+            if source and source not in operator_paths and source not in docked_paths:
                 missing_end("from", source, connection_place(network_json, idx, "from"))
 
             if target and target not in operator_paths:

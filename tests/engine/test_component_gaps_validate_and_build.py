@@ -100,30 +100,37 @@ NO_IN_OPS = {
     "two levels down": {"containers": [{"name": "outer", "containers": [{
         "name": "box", "children": [_top("a"), _comp([_top("x")])], "connections": _WIRE}]}]},
 }
-_SENTENCE = ("Cannot wire 'a' -> 'c' into component 'c': 'c' contains no In operators, so it "
-             "has no inputs. Add an In op inside 'c' and wire to it.")
+# ... and the component by its path, which the sentence names (ticket 153)
+PATHS = {"at the top level": "c", "into a container with nothing in it": "c",
+         "two levels down": "outer/box/c"}
+
+
+def _sentence(where):
+    comp = PATHS.get(where, "box/c")
+    return (f"Cannot wire 'a' -> 'c' into component '{comp}': '{comp}' contains no In "
+            f"operators, so it has no inputs. Add an In op inside '{comp}' and wire to it.")
 
 
 @pytest.mark.parametrize("where", list(NO_IN_OPS))
 def test_a_wire_into_a_component_with_no_in_ops_is_refused_by_the_rules_and_the_builds(
         tmp_path, where):
     design = NO_IN_OPS[where]
-    assert wires.design_wire_problems(design) == [_SENTENCE]
+    assert wires.design_wire_problems(design) == [_sentence(where)]
     for tox in (False, True):
-        assert _build_refusal(tmp_path, design, tox) == _SENTENCE
+        assert _build_refusal(tmp_path, design, tox) == _sentence(where)
 
 
 @pytest.mark.requires_kb   # td_validate reads how many inputs an operator takes
 @pytest.mark.parametrize("where", list(NO_IN_OPS))
 def test_td_validate_refuses_it_in_the_same_sentence(where):
-    assert _validate_refusal(NO_IN_OPS[where]) == [_SENTENCE]
+    assert _validate_refusal(NO_IN_OPS[where]) == [_sentence(where)]
 
 
 def test_it_is_said_once_for_a_component_however_many_wires_reach_it():
     design = {"containers": [{"name": "box", "operators": [
         _top("a"), _top("b"), _comp([_top("x")])],
         "connections": [{"from": "a", "to": "c"}, {"from": "b", "to": "c"}]}]}
-    assert wires.design_wire_problems(design) == [_SENTENCE]
+    assert wires.design_wire_problems(design) == [_sentence("in a container")]
 
 
 @pytest.mark.parametrize("design", [
@@ -174,7 +181,7 @@ def test_a_numbered_wire_keeps_its_own_sentence(design):
 
 
 # ---------------------------------------------------------------------------
-# A component operator that gives no name
+# A ``containers`` entry that gives no name (an operator with none is refused: ticket 153)
 # ---------------------------------------------------------------------------
 def _nameless(**kw):
     return {"type": "base", "family": "COMP", "operators": [_top("x")], **kw}
@@ -182,9 +189,9 @@ def _nameless(**kw):
 
 @pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
 def test_a_component_without_a_name_gets_the_place_a_named_one_gets(tmp_path, tox):
-    ops = [_top("a"), _top("b"), None, _top("d")]
-    nameless = {"operators": [o or _nameless() for o in ops]}
-    named = {"operators": [o or _nameless(name="container") for o in ops]}
+    ops = [_top("a"), _top("b"), _top("d")]
+    nameless = {"operators": ops, "containers": [_nameless()]}
+    named = {"operators": ops, "containers": [_nameless(name="container")]}
     b1, b2 = _build(tmp_path / "1", nameless, tox), _build(tmp_path / "2", named, tox)
     assert b1._placed == b2._placed
     assert tuple(b1._placed[""]["container"][:2]) != (0, 0)
@@ -193,16 +200,17 @@ def test_a_component_without_a_name_gets_the_place_a_named_one_gets(tmp_path, to
 
 
 def test_inside_a_container_too(tmp_path):
-    design = {"containers": [{"name": "box", "operators": [_top("a"), _nameless(), _top("d")]}]}
+    design = {"containers": [{"name": "box", "operators": [_top("a"), _top("d")],
+                              "containers": [_nameless()]}]}
     b = _build(tmp_path, design)
-    assert [n for n in b._placed["box"]] == ["a", "container", "d"]
+    assert [n for n in b._placed["box"]] == ["a", "d", "container"]
     places = [tuple(t[:2]) for t in b._placed["box"].values()]
     assert len(set(places)) == 3
     assert node_layout.design_layout(design) == b._placed
 
 
 def test_a_position_the_design_gives_is_kept(tmp_path):
-    design = {"operators": [_top("a"), _nameless(position=[900, -300])]}
+    design = {"operators": [_top("a")], "containers": [_nameless(position=[900, -300])]}
     b = _build(tmp_path, design)
     assert tuple(b._placed[""]["container"][:2]) == (900, -300)
 

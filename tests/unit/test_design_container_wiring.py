@@ -207,7 +207,7 @@ def test_tox_build_writes_wires_into_components_too(tmp_path):
 
 
 def test_wire_to_an_operator_that_does_not_exist_fails_the_build(tmp_path):
-    with pytest.raises(ValueError, match="could not be written") as ei:
+    with pytest.raises(ValueError, match="names no operator at the top level") as ei:
         _build_toe(tmp_path, _probe([{"from": "A/out1", "to": "nowhere"}]))
     assert "'A/out1' -> 'nowhere'" in str(ei.value)
 

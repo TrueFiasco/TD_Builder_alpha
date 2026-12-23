@@ -3,6 +3,53 @@
 ## Unreleased
 
 ### Changed
+- **KB build: guide and page text reaches search** (ticket 73; build code only, takes
+  effect at the next KB rebuild, no KB was built here). Five faults ticket 56's count found:
+  - *Authoring guides are split, not cut.* Every section of the ten `Write a …` guides was
+    cut at 1,200 characters, so 60,492 of 151,844 characters were in no index (a search
+    could not find `TDInstanceCustomAttrib`), and 55 of the 133 chunks were still longer
+    than the embedding model reads (256 tokens; the rest of a chunk is ignored without a
+    word). A section is now one chunk when the model reads it whole, with the id and text
+    it had; a longer one becomes parts `guide:<guide>:s<i>`, `…:s<i>:p2`, … split at
+    paragraph, list-item, table-row or code-line borders, each starting
+    `GUIDE: <guide> — <section> (part 2 of 5).` The size is counted with the model's own
+    tokenizer (`kb_build/chunking.py`); the build stops if that cannot be loaded, or if the
+    model reads another length. On the real guides: 133 chunks become 291, none over the
+    limit; 63 keep id and text.
+  - *The HTML guides are parsed whole.* The old parse lost every line after a fourth-level
+    heading, indexed each page's table of contents as a section and appended the wiki's
+    glossary tooltips to the last section. `kb_build/wiki_html.py` replaces it.
+  - *Wiki pages keep lists, code and tables.* The page records in `operators.json` →
+    `concepts` kept 56 % of the article (164 of 7,002 list items, 31 of 844 code blocks).
+    The build now reads each page again from the wiki HTML of the build corpus
+    (`kb_build/wiki_pages.py`; nothing is downloaded) and stores list items, code blocks
+    and table rows as plain text, without the tooltip text the old parse had copied in.
+    Three things the wiki's templates put at the end of a page are left out too: the box
+    that links every page of a category (the same 3,000 characters on each of 133 palette
+    pages), the "TouchDesigner Build:" picker, and the wiki's own error messages (three
+    stored pages held a failed-request message in place of their text).
+    676 of 711 records are read again and 7 second copies follow them; the other 28 (no
+    page file, or a numbered file that is another page in this corpus) keep their old text
+    and are counted in the build output and in `metadata.concept_pages`.
+  - *Palette pages carry their own names.* 131 pages were named `COMP` and 14
+    `TouchDesigner Documentation`, from the styled page `<title>`. A record that shares
+    its name with another takes its page's first heading (`Palette:bitwigNote`, `CHOP`).
+  - *Every page with real text has a search entry.* The concept entries are one-line stubs
+    a model wrote once from an older page list; 159 page names had none. Such a page now
+    gets `CONCEPT: <page> — <its first sentences>` from its own text (no model is called):
+    247 new entries on the current corpus. Redirects, empty pages, bare category listings,
+    wiki talk and system pages and second copies get none, and the build prints the count
+    of each. The stub text of every page's entry now comes out of one function,
+    `ingest_concepts.page_stub` (page record in, stub out): the stub the stubs file holds,
+    else the page's first sentences. Ticket 56's written stubs plug in there, looked up
+    by the record's `file`.
+  - *`sources.lock.json` names what was read.* `ingest_operators` and `ingest_build` no
+    longer pin `KB/operators.json`, which neither opens; the lock names the registry the
+    build loaded, and now also the page files it read again.
+
+  Not changed: how a page is returned to an agent (ticket 56), the stub entries, and every
+  other section's chunks. The next rebuild moves `chunk_count`, the `guides` and `concepts`
+  counts of `KB/manifest.json` and `collection_count` in `eval/baseline.json`.
 - **One reader for what TouchDesigner reports as wrong** (ticket 61; webserver component
   MCP API 1.15.0, rebuilt `mcp_webserver_base.tox`; swap the component as for 1.6.0
   below). `get_td_node_errors`, `get_cook_errors`, `get_error_summary`,

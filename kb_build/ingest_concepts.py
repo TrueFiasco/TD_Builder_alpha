@@ -8,11 +8,27 @@ the ~40% non-canonical fragments the old related_operators field carried).
 
 Concept chunks carry meta.term (not name/python_class), so bears_identity is
 False and they pass the name-integrity gate untouched.
+
+That file was written once, by a model, from an older page list, so it has no
+term for many wiki pages of the registry (159 page names when ticket 73 was
+written). Every page record with real text and no term gets an entry made from
+the page itself (page_rows): its name and the first sentences of its text. No
+model is called. Redirects, empty pages, bare category listings, wiki talk and
+system pages and second copies of a page get none, and the build prints how
+many of each it skipped.
+
+The stub text of EVERY page's entry, the ones that file holds and the ones made
+from the page, comes out of one function: page_stub (page record in, stub out).
+A new source of stubs goes there and nowhere else.
 """
 from __future__ import annotations
 
+import re
+from typing import Callable, Iterable, Optional
+
 import yaml
 
+import chunking
 import common as C
 
 
@@ -74,7 +90,139 @@ def _concept_to_ops(idn: C.Identity) -> dict[str, list[str]]:
     return {k: sorted(v) for k, v in inv.items()}
 
 
-def build(idn: C.Identity) -> list[dict]:
+# --- an entry for every page with real text (ticket 73) ----------------------
+HYDRATE = " [hydrate: operators.json#concepts]"
+LEAD_CHARS = 300             # the model-written stubs run 140-309 characters
+_MIN_TEXT = 20               # fewer characters than this is not text ("Coming soon")
+# "Redirect to:" is a resolved redirect page; "1. REDIRECT X" is `#REDIRECT [[X]]` left
+# as wiki text, which renders as a one-item numbered list.
+_REDIRECT = re.compile(r"^(?:Redirect to:|(?:\d+\.\s*)?REDIRECT\s)")
+_CATEGORY_ONLY = re.compile(r"^The following \d+ pages are in this category, out of \d+ total\.$")
+_SYSTEM_PAGES = ("Talk:", "MediaWiki:")
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+
+def page_skip_reason(rec: dict) -> Optional[str]:
+    """Why a page record gets no search entry, or None when it has real text."""
+    text = " ".join((rec.get("full_content") or "").split())
+    if rec.get("redirect") or _REDIRECT.match(text):
+        return "redirect"
+    if len(text) < _MIN_TEXT:
+        return "empty"
+    if _CATEGORY_ONLY.match(text):
+        return "category_listing"
+    if str(rec.get("name") or "").startswith(_SYSTEM_PAGES):
+        return "system_page"
+    return None
+
+
+def _lead(text: str, limit: int = LEAD_CHARS) -> str:
+    """The first whole sentences of ``text`` within ``limit`` characters; a
+    first sentence longer than that is cut at a word and ends in an ellipsis."""
+    text = " ".join((text or "").split())
+    if len(text) <= limit:
+        return text
+    out = ""
+    for sent in _SENTENCE_END.split(text):
+        cand = f"{out} {sent}" if out else sent
+        if len(cand) > limit:
+            break
+        out = cand
+    if out:
+        return out
+    return text[:limit].rsplit(" ", 1)[0] + "…"
+
+
+STUB_WRITTEN = "stub_file"       # the stub the stubs file holds for the page
+STUB_FROM_PAGE = "wiki_page"     # the first sentences of the page's own text
+
+
+def page_stub(rec: dict, existing: Optional[str] = None) -> tuple[str, str]:
+    """The stub of one wiki page: page record in, (stub text, its source) out.
+
+    The stub text of every page's search entry comes from here, so this is the
+    one place to change where stubs come from. The sources, first hit wins:
+
+      1. ``existing``: the stub the stubs file already holds for this page;
+      2. the first sentences of the page's own text. No model.
+
+    A source that is looked up by the record's ``file`` goes in front of 1
+    (``file`` is on every record, no two records share one, and no rename
+    touches it). Give a new source a name of its own: only a STUB_FROM_PAGE
+    text is shortened to fit the embedding model, a written one never is.
+    """
+    if existing:
+        return existing, STUB_WRITTEN
+    return _lead(rec.get("full_content") or ""), STUB_FROM_PAGE
+
+
+def _pages_by_name(concepts: Iterable[dict]) -> dict[str, dict]:
+    """{normalised name: page record}. Of records that share a name, the first
+    with real text."""
+    out: dict[str, dict] = {}
+    for rec in concepts:
+        if not isinstance(rec, dict) or not rec.get("name"):
+            continue
+        key = C._norm(str(rec["name"]))
+        if key not in out or (page_skip_reason(out[key]) and not page_skip_reason(rec)):
+            out[key] = rec
+    return out
+
+
+def page_rows(concepts: Iterable[dict], stub_terms: Iterable[str], inv: dict,
+              count: Callable[[str], int]) -> tuple[list[dict], dict]:
+    """(rows, counts): one entry per page record that has real text and no
+    stub term. ``inv`` = {normalised name: related operators} as for the stubs."""
+    have = {C._norm(t) for t in stub_terms}
+    stats = {"pages": 0, "with_stub": 0, "added": 0, "redirect": 0, "empty": 0,
+             "category_listing": 0, "system_page": 0, "same_name": 0}
+    rows: list[dict] = []
+    seen: set[str] = set()
+    for rec in concepts:
+        if not isinstance(rec, dict) or not rec.get("name"):
+            continue
+        stats["pages"] += 1
+        name = str(rec["name"])
+        if C._norm(name) in have:
+            stats["with_stub"] += 1
+            continue
+        why = page_skip_reason(rec)
+        if why:
+            stats[why] += 1
+            continue
+        rid = f"concept:{C.slug(name)}"
+        if rid in seen:
+            stats["same_name"] += 1
+            continue
+        seen.add(rid)
+        related = inv.get(C._norm(name), [])[:5]
+        rel = f" Related operators: {', '.join(related)}." if related else ""
+        head = f"CONCEPT: {name} — "
+        stub, source = page_stub(rec)
+        if (source == STUB_FROM_PAGE
+                and count(f"{head}{stub}{rel}{HYDRATE}") > chunking.EMBED_TEXT_TOKENS):
+            stub = chunking.split_blocks(
+                [stub], count, chunking.EMBED_TEXT_TOKENS - count(f"{head}{rel}{HYDRATE}"))[0]
+        rows.append(C.make_row(
+            rid, f"{head}{stub}{rel}{HYDRATE}", "concept", C.STORE_CONCEPT,
+            {"term": name, "license_tier": "public", "entry_source": source}))
+        stats["added"] += 1
+    return rows, stats
+
+
+def page_summary_line(stats: dict) -> str:
+    def n(key: str, one: str, many: str) -> str:
+        return f"{stats[key]} {one if stats[key] == 1 else many}"
+    return (f"[concepts] {stats['pages']} page records: {stats['with_stub']} already have an "
+            f"entry, {n('added', 'new entry', 'new entries')} from the page text; none on "
+            f"purpose for {n('redirect', 'redirect', 'redirects')}, "
+            f"{n('empty', 'empty page', 'empty pages')}, "
+            f"{n('category_listing', 'category listing', 'category listings')}, "
+            f"{n('system_page', 'wiki system page', 'wiki system pages')}, "
+            f"{n('same_name', 'second copy of a page', 'second copies of a page')}")
+
+
+def build(idn: C.Identity, count: Optional[Callable[[str], int]] = None) -> list[dict]:
     rows: list[dict] = []
     inv = _concept_to_ops(idn)
     cs = yaml.safe_load((C.HAIKU / "concept_semantic_descriptions.yaml").read_text(encoding="utf-8")) or {}
@@ -82,15 +230,23 @@ def build(idn: C.Identity) -> list[dict]:
     if unknown:
         raise ValueError(f"CONCEPT_NOTES names concepts the corpus does not hold: "
                          f"{', '.join(unknown)}")
+    concepts = getattr(idn, "concepts", None) or []
+    page_of = _pages_by_name(concepts)
     for term, definition in cs.items():
         d = " ".join(str(definition or "").split())
+        page = page_of.get(C._norm(term))
+        if page is not None:             # the term is a page: its stub, from the one function
+            d = page_stub(page, d)[0]
         related = inv.get(C._norm(term), [])[:5]
         rel = f" Related operators: {', '.join(related)}." if related else ""
         note = f" {CONCEPT_NOTES[term]}" if term in CONCEPT_NOTES else ""
-        text = f"CONCEPT: {term} — {d}{rel}{note} [hydrate: operators.json#concepts]"
+        text = f"CONCEPT: {term} — {d}{rel}{note}{HYDRATE}"
         rows.append(C.make_row(
             f"concept:{C.slug(term)}", text, "concept", C.STORE_CONCEPT,
             {"term": term, "license_tier": "public"}))
+    pages, stats = page_rows(concepts, cs, inv, count or chunking.token_counter())
+    rows.extend(pages)
+    print(page_summary_line(stats))
     return rows
 
 

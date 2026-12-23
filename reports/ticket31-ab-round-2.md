@@ -125,4 +125,5 @@ If the work of a hybrid is not wanted now, keeping the one skill is safe: nothin
 
 - The two losses in the builder are now ticket 78.
 - The follow-ups are in [ticket80-eval-follow-ups.md](ticket80-eval-follow-ups.md): the server gets two minutes to start, the `brightness2` check waits for ticket 32's recording, and there are drafts for a scenario that compiles the shader and one that uses the live bridge.
+- The shaders of s06 and s07 have now been compiled in TouchDesigner: 13 of the 19 builds booked PASS compile and 6 do not, with no difference between the arms. `TDTime` and `TDNumPts` do not exist ([details](ticket80-eval-follow-ups.md#5-do-round-2s-shaders-compile)).
 - All 48 trials also inherited about fifteen variables from the desktop app. A free check found that they did not change what the model was sent.

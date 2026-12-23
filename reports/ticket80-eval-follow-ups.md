@@ -11,6 +11,7 @@
 | A trial without tools counted as the model's failure | **Fixed.** Found while testing the item above |
 | s02 wants `brightness1` and refuses `brightness2` | **Should accept both.** Waits for ticket 32's recording |
 | Two new kinds of scenario | **Drafts below**, for the owner to approve later |
+| Do round 2's shaders compile? | **Tested later the same day.** 13 of the 19 builds booked PASS compile, 6 do not. The arms do not differ ([section 5](#5-do-round-2s-shaders-compile)) |
 
 ## 1. What a trial inherits
 
@@ -52,12 +53,12 @@ Neither can run today: each needs checks the scorer does not have. The files mus
 
 ### Draft A: the built shader must compile
 
-- **Why.** Today a pass means the right text is in the file. Two of the three passing skill trials on s07 use names that appear nowhere in our knowledge base: `TDTime` in trial 2, `TDTime` and `TDNumPts` in trial 3. The other GLSL POP trials use `TDIndex` and `TDNumElements`, which it has. Nobody has compiled any of them.
+- **Why.** Today a pass means the right text is in the file. Two of the three passing skill trials on s07 use names that appear nowhere in our knowledge base: `TDTime` in trial 2, `TDTime` and `TDNumPts` in trial 3. The other GLSL POP trials use `TDIndex` and `TDNumElements`, which it has. Section 5 has the compile test: neither name exists in TouchDesigner, and 6 of the 19 passing builds do not compile.
 - **The task.** An offline build like s07, without the hints s07 gives in its prompt. It needs time inside the shader, which is where those two trials used a name of their own.
 - **What passes.** After the trial, the scorer loads the `.tox` into an empty container in a running TouchDesigner. Every GLSL operator must compile, nothing may show an error, and the points must be somewhere else a second later. Then it removes the container.
 - **What it needs.** A new `td_load` check in the scorer, and TouchDesigner open on a throwaway project while scoring. The model itself gets no live tools.
 - **Cost.** About the same as s07: $0.44 to $0.93 a trial in round 2, so about $8 for four arms with three trials each.
-- **A free first step.** Load the builds round 2 already made for s06 and s07 and read whether they compile. That shows, before any money is spent, whether this check separates the arms.
+- **The free first step is done** (section 5). The check does not separate the arms of round 2, but it does turn 5 of the 8 passes on s07 into failures.
 
 ```json
 {
@@ -129,3 +130,76 @@ Neither can run today: each needs checks the scorer does not have. The files mus
   }
 }
 ```
+
+## 5. Do round 2's shaders compile?
+
+Tested on 23 December 2026 in TouchDesigner 2025.33550. All 23 stored builds of s06 and s07 were loaded; the 24th trial, the ERROR one, built nothing. No model was run.
+
+**Compiling does not separate the arms.** On s07 one shader compiles in every arm, and on s06 all but one do:
+
+| Arm | s06, shaders that compile | s07, shaders that compile | Together |
+|---|---|---|---|
+| none | 3 of 3 | 1 of 3 | 4 of 6 |
+| pasted | 2 of 3 | 1 of 3 | 3 of 6 |
+| skill | 3 of 3 | 1 of 3 | 4 of 6 |
+| skillx | 3 of 3 | 1 of 2 | 4 of 5 |
+| All | 11 of 12 | 4 of 11 | 15 of 23 |
+
+This table counts the shader as the model wrote it. The builder dropped the shader in the four builds booked FAIL, so for those I put the model's own text back before compiling.
+
+**Passes and failures compile about alike.** 13 of the 19 builds booked PASS compile. Of the four booked FAIL, none holds a shader; the text the model wrote compiles for two of them.
+
+**A PASS on s07 says little about the shader.** 5 of its 8 passes do not compile.
+
+### Every build
+
+| Scenario | Arm | Trial | Round 2 | Compiles | First compiler error |
+|---|---|---|---|---|---|
+| s06 | none | 1 | PASS | yes | |
+| s06 | none | 2 | PASS | yes | |
+| s06 | none | 3 | FAIL | no shader in the build | The model's text compiles |
+| s06 | pasted | 1 | PASS | yes | |
+| s06 | pasted | 2 | PASS | **no** | line 7: `'fragColor' : undeclared identifier` |
+| s06 | pasted | 3 | PASS | yes | |
+| s06 | skill | 1 | PASS | yes | |
+| s06 | skill | 2 | PASS | yes | |
+| s06 | skill | 3 | PASS | yes | |
+| s06 | skillx | 1 | PASS | yes | |
+| s06 | skillx | 2 | PASS | yes | |
+| s06 | skillx | 3 | PASS | yes | |
+| s07 | none | 1 | PASS | yes | |
+| s07 | none | 2 | PASS | **no** | line 16: `'assign' : cannot convert from 'vec4' to 'vec3'` |
+| s07 | none | 3 | PASS | **no** | line 7: `'=' : cannot convert from 'vec3' to 'vec4'` |
+| s07 | pasted | 1 | FAIL | no shader in the build | The model's text does not compile. Line 6: `'=' : cannot convert from 'vec3' to 'vec4'` |
+| s07 | pasted | 2 | FAIL | no shader in the build | The model's text compiles |
+| s07 | pasted | 3 | FAIL | no shader in the build | The model's text does not compile. Line 6: `'=' : cannot convert from 'vec3' to 'vec4'` |
+| s07 | skill | 1 | PASS | yes | |
+| s07 | skill | 2 | PASS | **no** | line 3: `'=' : cannot convert from 'vec3' to 'vec4'` |
+| s07 | skill | 3 | PASS | **no** | line 1: `'local_size' : cannot change previously set size` |
+| s07 | skillx | 1 | ERROR | no build | |
+| s07 | skillx | 2 | PASS | **no** | line 7: `'v' : undeclared identifier` |
+| s07 | skillx | 3 | PASS | yes | |
+
+The type errors are shortened: the compiler also prints qualifiers such as `global highp`.
+
+### Why they fail
+
+The compiler stops at the first error, so a shader can have more faults than its line above.
+
+- **The position is a `vec3`, and the model wrote `vec4`.** Five of the seven s07 shaders that fail.
+- **`TDTime` and `TDNumPts` do not exist.** Skill trials 2 and 3 fail before the compiler reaches them. With only that first error corrected, the next one is `'TDTime' : undeclared identifier` in trial 2 and `'TDNumPts' : no matching overloaded function found` in trial 3.
+- **`local_size` is already set by TouchDesigner.** A shader for a GLSL POP must not set it again (skill trial 3).
+- **Selecting an attribute does not create it.** skillx trial 2 names `v` in Output Attributes, but its points carry only `P` and `N`. Our GLSL expert file shows `v[id] = ...` with the comment "'v' selected in Output Attributes", which reads as if that were enough.
+- **`fragColor` has no `out` line** in the one s06 shader that fails.
+
+All three trials that opened example 4 of the GLSL POP in the knowledge base wrote a shader that compiles. It holds complete shaders with `vec3 pos = TDIn_P();`. I noticed this afterwards and the numbers are small, so it is a hint and no proof.
+
+### What this means for draft A
+
+The check is worth building: on s07 the pass rate would fall from 8 of 11 to 3 of 11, so there is room to see an improvement. A four-arm run would probably show no difference between the arms, as here. It is better used before and after a change: put the facts above into the guidance first, then measure s07 with the compile check.
+
+### How it was read
+
+- Each build was loaded from a copy into one scratch container, at most four at a time. The result was read in a separate call, from `get_glsl_status` and from the build's own Info DAT. The container was deleted afterwards, and the project was not saved.
+- **`get_glsl_status` answers "GLSL COMPILE OK" for a GLSL POP that has no shader.** It did so for the three pasted s07 builds, with a warning about the missing DAT below it. The Info DAT holds no compile result at all in that case. A scorer check must therefore ask for "Compiled Successfully" in the Info DAT, not for the absence of errors.
+- Compiling is all that was read. Whether the points move as asked was not checked.

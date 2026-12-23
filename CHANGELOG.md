@@ -1933,6 +1933,32 @@
   had stopped part-way. No built file changed, and no design moved between built and
   refused. The operator count in the answer moved for 1,259 of the 4,416 builds that
   wrote a file (634 as a `.toe`, 625 as a `.tox`).
+- **`td_validate` and the build give one answer to four more kinds of wire at a component**
+  (ticket 170; finding 59 of the review of pull request 210). The review enumerated 1,595
+  small designs; 75 were valid in `td_validate` and stopped the build. The shared rules
+  (`MCP/engine/core/wires.py`) now say:
+  - *A component's own Out op wired back into it* (`fx/out1` to `fx`): the component is
+    wired into itself.
+  - *One wire into an In op written twice*, in the list of connections or once there and
+    once as the component's `inputs`: the In op is wired two times. Into a palette
+    component the build writes such a wire once, and it stays valid.
+  - *A target two components down with an input number* (`n` to `fx/sub/in1` with
+    `"to_input": 0`): refused in the sentence it gets without the number.
+  - *A name that does not exist, in a wire written inside a component.* Ticket 157 did
+    this for a name of its own (`aa` to `b`), as a missing source or target with its
+    place; now also for a target below an ordinary operator that is none of its inputs
+    (`a` to `b/zzz`).
+
+  **... and two the other way round** (ticket 171). A top-level operator whose `inputs`
+  name a component's Out op (`["k/out1"]`) or a helper DAT the build docks to an operator
+  (`["g_pixel"]` beside a GLSL TOP `g`) was refused by `td_validate`, "Connection source
+  '/k/out1' does not exist", and built rightly. Both are valid now, and a helper DAT in
+  the design's `connections` too. A helper is a source and no target, and only one the
+  build really makes counts: `n_pixel` beside a Noise TOP `n` is refused as before. A
+  source in `inputs` that names nothing is now called by its path under the root
+  (`/project1/zzz`, before `/zzz`), as one in `connections` always was.
+
+  @@MEASURED@@
 - **`td_validate` reads a node's type and level the way the build does** (ticket 65).
   The layout planner decides where a node with no position goes and how much room the
   helper DATs docked under it need, and `td_validate` reads the same plan to name

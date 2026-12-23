@@ -661,10 +661,13 @@
       text edit of a DAT one of them names now gets the compile receipt, and
       `create_td_node` lists those that are set on the new operator in its `wired
       shader-source pars` line.
-    - With a component older than 1.16.0 `get_glsl_status` gives the same answers: the
-      client reads the Info DAT text the status carries and the missing DAT its sources
-      name (an empty DAT, or an operator none of whose parameters names a DAT, it cannot
-      see: both read NO COMPILE RESULT). The receipt of an
+    - With a component older than 1.16.0 `get_glsl_status` gives the same answers for a
+      compiled shader and for a shader DAT that is not there: the client reads the Info
+      DAT text the status carries and the missing DAT its sources name. An empty DAT, or
+      an operator none of whose parameters names a DAT, it cannot see: those read
+      `NO COMPILE RESULT`, or `GLSL COMPILE FAILED` where TouchDesigner reports a compile
+      error for the empty DAT (a GLSL POP, and a GLSL TOP after a later cook); a GLSL
+      Select POP reads `NO COMPILE RESULT`. The receipt of an
       older component carries no Info DAT text, so where it said `✅ GLSL compile OK on
       <node>.` the client now says `No GLSL compile error on <node>. This webserver
       component is older than MCP API 1.16.0 and does not say whether the shader was
@@ -775,7 +778,7 @@
     `update.glsl_ok`).
   - `MCP/td-webserver/README.md` has the steps to reload the component in an open project
     (the Re-Init Network pulse) with the check that the version changed, and
-    `MCP/live_client/bridge_contract.py` has eight new rows (six for 1.16.0, two for the
+    `MCP/live_client/bridge_contract.py` has nine new rows (seven for 1.16.0, two for the
     unlisted changes of 1.15.0).
 - **A script's `project.save` is checked against the file TouchDesigner really writes**
   (ticket 64; webserver component MCP API 1.15.0). `execute_python_script` refuses a

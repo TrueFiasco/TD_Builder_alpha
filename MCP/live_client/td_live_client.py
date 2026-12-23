@@ -771,7 +771,8 @@ def _glsl_verdict(s: dict, receipt: bool = False) -> str:
         # names (shader_pars, since MCP API 1.16.0): an older one read five names,
         # and an operator may have others.
         pars = s.get("shader_pars")
-        if s.get("shader_sources") == [] and isinstance(pars, list):
+        if (s.get("shader_sources") == [] and isinstance(pars, list)
+                and bridge_contract.has("glsl_empty_dat", s)):
             return "missing" if pars else "unchecked"
         return "no_result"
     if receipt:

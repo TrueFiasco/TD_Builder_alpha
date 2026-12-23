@@ -135,10 +135,15 @@ cannot be read. Nothing in the client says so: swap the component.
 It also calls a GLSL operator "ok" when nothing failed, whether or not a shader
 was compiled, and does not say in the receipt after an edit whether the shader was
 compiled (see "A GLSL operator without a shader"). For `get_glsl_status` the
-client reads the Info DAT text of the status itself and gives the answer a
-current component gets; after an edit it says `No GLSL compile error on <node>.
-This webserver component is older than MCP API 1.16.0 and does not say whether the
-shader was compiled: check with get_glsl_status.`
+client reads the Info DAT text of the status itself and names a shader DAT that
+is not there, as for a current component; after an edit it says `No GLSL compile
+error on <node>. This webserver component is older than MCP API 1.16.0 and does
+not say whether the shader was compiled: check with get_glsl_status.` It also
+does not say that a shader DAT is empty, or which shader DAT parameters an
+operator has: an operator with an empty shader DAT, or with none named, reads as
+NO COMPILE RESULT, or as GLSL COMPILE FAILED where TouchDesigner reports a
+compile error for it (a GLSL POP, and a GLSL TOP after a later cook), and a GLSL
+Select POP reads as NO COMPILE RESULT. The client says nothing about that.
 
 Each clause above has a row in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).

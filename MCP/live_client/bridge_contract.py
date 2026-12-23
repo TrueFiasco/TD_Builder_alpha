@@ -606,6 +606,17 @@ _ROWS = (
         has_example={"is_glsl": True, "compiled": True},
         lacks_example={"is_glsl": True},
         context={"node": "/project1/glsl1"}),
+    Capability(
+        key="glsl_empty_dat", since="1.16.0", kind="leaves_out",
+        tools=("get_glsl_status", "create_td_node", "update_td_node_parameters"),
+        shows='a GLSL status or receipt has no "shader_pars", and no source of it is '
+              'marked "empty": the client does not name an empty shader DAT and does '
+              "not say that no parameter names a DAT. Such an operator reads as no "
+              "compile result, or as the compile error TouchDesigner reports for it",
+        present=_has_key("shader_pars"),
+        readme="does not say that a shader DAT is empty",
+        has_example={"is_glsl": True, "shader_pars": ["computedat"]},
+        lacks_example={"is_glsl": True}),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

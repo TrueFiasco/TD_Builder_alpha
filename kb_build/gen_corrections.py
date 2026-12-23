@@ -52,6 +52,11 @@ What a later build changed (--previous-measured), and the menus; for
  19  old menu words TouchDesigner still accepts, and the word
      each becomes (--menu-words, tried live)                  -> former_words
 
+And two marks on single menus, for a check of menu values (ticket 95):
+     a menu TouchDesigner fills from the machine whose record
+     in the KB lists no values (machine_menus.UNLISTED)       -> machine_menus
+     a menu that keeps any word set on it (--menu-words)      -> keeps_any_word
+
 Usage (the inputs are not tracked; pass their paths). 2025.33550:
   py -3.11 kb_build/gen_corrections.py --edits edits.json \\
       --measured measured-parameters-2025.33550.json \\
@@ -354,18 +359,21 @@ def menu_lists(meas: dict, after: dict[str, set], listed_words: dict[str, set]
     return fixed, text
 
 
-def former_words(tried: dict, meas: dict) -> tuple[dict[str, dict], list[str]]:
-    """Edit 19: {KB name: {code: {old word: the word it becomes}}} from the words
-    tried live (scripts/measure_td_parameters.py --menu-words). A word TouchDesigner
+def former_words(tried: dict, meas: dict) -> tuple[dict[str, dict], dict[str, list[str]]]:
+    """(edit 19: {KB name: {code: {old word: the word it becomes}}}, {KB name: [codes
+    of menus that keep any word]}) from the words tried live
+    (scripts/measure_td_parameters.py --menu-words). A word TouchDesigner
     does not know sets the menu to its first entry: a tried word counts as
     accepted only when it reads back differently from the unknown control word
     tried beside it, on both tries, as a word the menu lists. A menu that keeps
-    the control word as it is accepts any word; it is named, not recorded."""
+    the control word as it is accepts any word: none of the words tried on it is an old one."""
     by_type = {m["opType"]: name for name, m in meas.items()}
     out: dict[str, dict] = {}
-    open_menus = []
+    any_word: dict[str, list[str]] = {}
     for optype, codes in sorted(tried.items()):
         name = by_type.get(optype)
+        if name is None:
+            raise SystemExit(f"gen_corrections: {optype} is not an operator the KB lists")
         for code, words in sorted(codes.items()):
             control = words.get(CONTROL_WORD)
             if not control:
@@ -373,21 +381,17 @@ def former_words(tried: dict, meas: dict) -> tuple[dict[str, dict], list[str]]:
                                  f"{CONTROL_WORD!r} was tried beside the others")
             ctl = [t["reads"] for t in control["tries"]]
             if ctl == [CONTROL_WORD] * len(ctl):
-                open_menus.append(f"{name or optype}.{code}")
+                any_word.setdefault(name, []).append(code)
                 continue
-            current = set((meas.get(name) or {}).get("pars", {}).get(code, {}).get("menuNames") or [])
+            current = set(meas[name]["pars"].get(code, {}).get("menuNames") or [])
             for word, rec in sorted(words.items()):
                 reads = [t["reads"] for t in rec["tries"]]
                 if (word == CONTROL_WORD or word.isdigit() or word in current
                         or reads == ctl or len(set(reads)) != 1 or reads[0] not in current
                         or any(t.get("set_error") for t in rec["tries"])):
                     continue
-                if name is None:
-                    raise SystemExit(f"gen_corrections: {optype} is not an operator the KB lists")
                 out.setdefault(name, {}).setdefault(code, {})[word] = reads[0]
-    notes = [f"{len(open_menus)} menus keep any word set on them (an unknown word stays as "
-             f"it is): {', '.join(open_menus)}"] if open_menus else []
-    return out, notes
+    return out, any_word
 
 
 def generate(edits: dict, measured: dict, measured_new: dict, tokens: str, kb: dict,
@@ -542,9 +546,9 @@ def generate(edits: dict, measured: dict, measured_new: dict, tokens: str, kb: d
         op(name)["text_menus"] = menus
 
     # Edit 19: old menu words TouchDesigner still accepts.
+    any_word: dict[str, list[str]] = {}
     if tried_words is not None:
-        words, wnotes = former_words(tried_words, meas)
-        notes.extend(wnotes)
+        words, any_word = former_words(tried_words, meas)
         for name, codes in words.items():
             for code, pairs in codes.items():
                 if code not in (fixed.get(name) or {}):
@@ -630,6 +634,10 @@ def generate(edits: dict, measured: dict, measured_new: dict, tokens: str, kb: d
                 "text_menus": "edit 18: the same for a text menu the KB lists words for",
                 "former_words": "edit 19: old words of a menu TouchDesigner still accepts "
                                 "(code -> {old word: the word it becomes})",
+                "machine_menus": "menus filled from the machine whose record in the KB "
+                                 "lists no values (operator -> codes)",
+                "keeps_any_word": "menus that keep a word that is not on their list "
+                                  "(operator -> codes)",
             },
             "no_prose": "descriptions and summaries come from the installed "
                         "TouchDesigner at build time",
@@ -638,6 +646,8 @@ def generate(edits: dict, measured: dict, measured_new: dict, tokens: str, kb: d
         "operators": dict(sorted(ops.items())),
         "lifecycle": dict(sorted(life.items())),
         "new_operators": new,
+        "machine_menus": machine_menus.UNLISTED,
+        corrections.ANY_WORD: any_word,
     }
     names = "".join(
         f"{n}\t{' '.join(sorted(m['pars']))}\n"

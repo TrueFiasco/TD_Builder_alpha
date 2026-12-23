@@ -19,10 +19,12 @@ machine (network addresses, fonts, devices; kb_build/machine_menus.py) across
 the whole registry, whichever source listed them, and marks the parameter.
 Then it checks every menu list of an operator the measurement covers against
 the measurement (check_menus) and raises on any difference, so a build whose
-menu words did not all come from TouchDesigner fails.
+menu words did not all come from TouchDesigner fails. menu_record() writes that
+down for the registry's metadata.
 """
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import re
@@ -32,6 +34,9 @@ from typing import Callable, Optional
 import machine_menus
 
 DATA_DIR = Path(__file__).resolve().parent / "corrections_data"
+
+# On the record of a menu that keeps a word that is not on its list.
+ANY_WORD = "keeps_any_word"
 
 
 class CorrectionError(ValueError):
@@ -51,9 +56,39 @@ def measured_names_path(td_build: str) -> Path:
     return DATA_DIR / f"measured_names_{_tail(td_build).replace('.', '_')}.txt"
 
 
+def any_word_path(td_build: str) -> Path:
+    """The result of trying one unknown word on every menu (ticket 93), as measured.
+    It may be missing: the corrections name the menus known without it."""
+    return DATA_DIR / f"menus-that-keep-any-word-{_tail(td_build)}.json"
+
+
+def input_paths(td_build: str) -> list[Path]:
+    """The tracked files load() reads (for sources.lock)."""
+    extra = any_word_path(td_build)
+    return [data_path(td_build), measured_names_path(td_build)] + [extra] * extra.is_file()
+
+
+def _add_any_word(data: dict, path: Path) -> None:
+    """Add the menus ``path`` names to those the corrections name. Added, not
+    replaced: the measurement leaves out device operators such as Ouster TOP."""
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise CorrectionError(f"{path.name} is not JSON: {e}") from e
+    if not isinstance(doc, dict) or not isinstance(doc.get(ANY_WORD), dict):
+        raise CorrectionError(f"{path.name} has no {ANY_WORD!r} list")
+    if str(doc.get("td_build")) != str(data["td_build"]):
+        raise CorrectionError(f"{path.name} is for TouchDesigner {doc.get('td_build')}, the "
+                              f"corrections for {data['td_build']}")
+    known = data.setdefault(ANY_WORD, {})
+    for name, codes in doc[ANY_WORD].items():
+        known[name] = sorted({*known.get(name, ()), *codes})
+
+
 def load(td_build: str) -> tuple[dict, dict[str, set[str]]]:
     """(corrections, {operator name: measured parameter names}) for a build.
-    Raises when either file is missing or names another build."""
+    Raises when either file is missing or names another build. The menus that keep
+    any word include those of any_word_path() when that file is there."""
     p, n = data_path(td_build), measured_names_path(td_build)
     for f in (p, n):
         if not f.is_file():
@@ -64,6 +99,8 @@ def load(td_build: str) -> tuple[dict, dict[str, set[str]]]:
     if str(data.get("td_build")) != str(td_build):
         raise CorrectionError(f"{p.name} is for TouchDesigner {data.get('td_build')}, "
                               f"the census for {td_build}")
+    if any_word_path(td_build).is_file():
+        _add_any_word(data, any_word_path(td_build))
     measured: dict[str, set[str]] = {}
     for line in n.read_text(encoding="utf-8").splitlines():
         if line.strip():
@@ -222,7 +259,7 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
                              "groups", "group_members", "group_members_refreshed", "stale_members",
                              "types", "limits", "former_names", "menu_blocks", "new_operators",
                              "descriptions", "machine_menus", "updated", "menu_words",
-                             "menu_words_filled", "typed_menu", "former_words")}
+                             "menu_words_filled", "typed_menu", "former_words", "any_word")}
     by_key = {(o.get("family"), o.get("name")): o for o in operators}
 
     def find(fam: str, name: str, why: str) -> dict:
@@ -478,6 +515,26 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
         by_key[(fam, name)] = rec
         counts["new_operators"] += 1
 
+    # The marks on single menus, once every operator is in.
+    def marked(key: str):
+        by_name = {o.get("name"): o for o in operators}
+        for name, codes in data.get(key, {}).items():
+            for code in codes:
+                hits = [p for p in (by_name.get(name) or {}).get("parameters") or []
+                        if p.get("code") == code]
+                if not hits:
+                    raise CorrectionError(f"{key}: {name}.{code} is not in the registry")
+                yield from hits
+
+    for p in marked("machine_menus"):
+        if p.get("type") != "menu":
+            p["type"] = "menu"
+            counts["typed_menu"] += 1
+        p[machine_menus.MARK] = True
+    for p in marked(ANY_WORD):
+        counts["any_word"] += not p.get(ANY_WORD)
+        p[ANY_WORD] = True
+
     # Menus filled from the machine keep no values, whichever source listed them.
     for o in operators:
         counts["machine_menus"] += machine_menus.strip_all(o.get("parameters") or [])
@@ -541,6 +598,29 @@ def check_menus(operators: list[dict], data: dict, measured: dict[str, set[str]]
     return findings
 
 
+def menus_digest(operators: list[dict]) -> str:
+    """sha256 over every menu list, in file order: the ASCII JSON, without spaces, of
+    [[operator, parameter, menuNames, menuLabels], ...] for each parameter that has either.
+    Frozen (README.md): the check of menu values has a second copy of this function."""
+    lists = [[o.get("name"), p.get("code"), p.get("menuNames") or [], p.get("menuLabels") or []]
+             for o in operators for p in o.get("parameters") or []
+             if p.get("menuNames") or p.get("menuLabels")]
+    return hashlib.sha256(json.dumps(lists, separators=(",", ":")).encode("ascii")).hexdigest()
+
+
+def menu_record(operators: list[dict], data: dict, measured: dict[str, set[str]]) -> dict:
+    """What check_menus proved about the menu lists, for the registry's metadata: the
+    TouchDesigner build they were compared with, the operators whose lists were compared
+    with nothing, and the digest of all lists. Take it right after apply(). A file whose
+    lists no longer give the digest was changed since, and the other two say nothing about it."""
+    covered = measured_menus(data, measured)
+    return {"menus_measured_on": str(data["td_build"]),
+            "menus_not_measured": sorted({
+                o["name"] for o in operators if o.get("name") not in covered
+                and any(p.get("menuNames") for p in o.get("parameters") or [])}),
+            "menus_digest": menus_digest(operators)}
+
+
 def summary_line(counts: dict[str, int]) -> str:
     """One line per edit, in the order the owner numbered them."""
     c = counts
@@ -566,4 +646,5 @@ def summary_line(counts: dict[str, int]) -> str:
         f"{c['menu_words_filled']} filled, {c['typed_menu']} typed menu",
         f"  edit 19 old menu words still accepted: {c['former_words']}",
         f"  menus TouchDesigner fills from the machine, values dropped: {c['machine_menus']}",
+        f"  menus that keep any word, marked: {c['any_word']}",
     ])

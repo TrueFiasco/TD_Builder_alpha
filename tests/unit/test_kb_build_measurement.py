@@ -174,9 +174,11 @@ def test_old_menu_words_count_only_when_they_beat_the_control_word():
         "ousterTOP": {"redchannel": {G.CONTROL_WORD: _tries(G.CONTROL_WORD, G.CONTROL_WORD),
                                      "active": _tries("active", "active")}},
     }
-    words, notes = G.former_words(tried, meas)
+    words, any_word = G.former_words(tried, meas)
     assert words == {"Circle POP": {"normal": {"pointNormals": "point"}}}
-    assert notes and "Ouster TOP.redchannel" in notes[0]
+    assert any_word == {"Ouster TOP": ["redchannel"]}
+    with pytest.raises(SystemExit, match="ousterTOP is not an operator the KB lists"):
+        G.former_words({"ousterTOP": tried["ousterTOP"]}, {})
     with pytest.raises(SystemExit, match="no control word"):
         G.former_words({"circlePOP": {"normal": {"pointNormals": _tries("point", "point")}}}, meas)
 

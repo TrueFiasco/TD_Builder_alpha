@@ -55,23 +55,27 @@ def _validate(server, design):
 
 
 def _build(server, tmp_path, design, mode="toe"):
-    """td_build_project's answer. The .tox is not collapsed: these tests read the answer
-    and the folder of files."""
+    """td_build_project's answer. The collapse step, which needs TouchDesigner's file
+    tool, is replaced by a placeholder file: these tests read the answer and the folder
+    of files, and run where TouchDesigner is not installed."""
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
     from meta_agentic.execution.tox_builder import ToxBuilder
-    keep = ToxBuilder._collapse_tox
 
-    def no_collapse(self, name):
-        path = Path(self.output_dir) / f"{name}.tox"
-        path.write_bytes(b"placeholder")
-        return path
+    def placeholder(ext):
+        def collapse(self, name):
+            path = Path(self.output_dir) / f"{name}.{ext}"
+            path.write_bytes(b"placeholder for a collapsed file " * 4)
+            return path
+        return collapse
 
-    ToxBuilder._collapse_tox = no_collapse
+    keep = ToxBuilder._collapse_tox, ToeBuilderBridge._collapse
+    ToxBuilder._collapse_tox, ToeBuilderBridge._collapse = placeholder("tox"), placeholder("toe")
     try:
         return json.loads(asyncio.run(server.call_tool("td_build_project", {
             "network_design": copy.deepcopy(design), "project_name": "p",
             "output_dir": str(tmp_path / mode), "mode": mode}))[0].text)
     finally:
-        ToxBuilder._collapse_tox = keep
+        ToxBuilder._collapse_tox, ToeBuilderBridge._collapse = keep
 
 
 def _type_sentences(answer):

@@ -69,6 +69,20 @@
   Not changed: how a page is returned to an agent (ticket 56), the stub entries, and every
   other section's chunks. The next rebuild moves `chunk_count`, the `guides` and `concepts`
   counts of `KB/manifest.json` and `collection_count` in `eval/baseline.json`.
+- **KB build: a page record follows another page only when it is that page** (ticket 89,
+  from the review of pull request 143; build code only, no KB was built here). A page
+  record that could not be read again from its wiki file took the text, and a shared name,
+  of the first record whose old text was the same. The 2025 parse gave different pages the
+  same text (17 texts, 39 records), so with one page file missing a record came out as a
+  copy of another page: `Category:Troubleshooting` with the text of `Category:GLSL`. Not
+  reachable with today's wiki folder. The same old text is no longer enough. The record
+  must also carry the page's own first heading as its name, or that name under
+  `Experimental:`, or sit in a numbered file (`index_59.htm`) with the same styled title
+  and a text no other page holds. Otherwise it keeps its old text and is counted as
+  before. The build prints each copied record, the file it follows and why. A second pass
+  over its own result changes nothing (one `copy_of` field flipped), and a record read
+  again from its own page drops a `copy_of` an earlier pass left. With today's folder the
+  711 page records come out as they did, the seven copies among them.
 - **One reader for what TouchDesigner reports as wrong** (ticket 61; webserver component
   MCP API 1.15.0, rebuilt `mcp_webserver_base.tox`; swap the component as for 1.6.0
   below). `get_td_node_errors`, `get_cook_errors`, `get_error_summary`,

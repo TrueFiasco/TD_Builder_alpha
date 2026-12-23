@@ -222,6 +222,8 @@ def test_the_planner_loaded_by_file_reads_a_node_the_same():
 
 
 def test_the_builder_s_by_file_import_gives_one_module_per_name(monkeypatch):
+    """Another package called ``core`` on the path: the builder loads the engine's core
+    folder as the package ``td_builder_core``."""
     from meta_agentic.execution import toe_builder_bridge as tbb
     saved = {k: sys.modules.pop(k) for k in list(sys.modules) if k.startswith("td_builder_")}
     try:
@@ -235,9 +237,11 @@ def test_the_builder_s_by_file_import_gives_one_module_per_name(monkeypatch):
         monkeypatch.setattr(tbb.importlib, "import_module", no_core)
         layout = tbb._import_engine_core("node_layout", "auto_positions")
         types = tbb._import_engine_core("op_types", "resolve")
-        assert layout.__name__ == "td_builder_node_layout" and layout is not node_layout
+        assert layout.__name__ == "td_builder_core.node_layout" and layout is not node_layout
         assert tbb._import_engine_core("node_layout", "auto_positions") is layout
         assert layout._sibling("op_types") is types
+        from td_builder_core import wires as by_alias       # relative imports work there
+        assert layout._sibling("wires") is by_alias
         assert layout.builder_type({"type": "glsl_top"}) == "TOP:glsl"
         assert layout.design_layout(PARENT_FORM, as_tox=True) == \
             node_layout.design_layout(PARENT_FORM, as_tox=True)

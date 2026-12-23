@@ -134,33 +134,37 @@ def _unknown_palette_error(component_name: str, op_name: str = None) -> ValueErr
 _EXTERNAL_MANIFEST_CACHE = {}
 
 
+ENGINE_CORE_ALIAS = "td_builder_core"
+
+
 def _import_engine_core(name: str, probe: str):
     """Import engine ``core.<name>`` (checked by its attribute ``probe``); fall back to
     loading it by absolute file path — a foreign 'core' package already on sys.path
-    would shadow a path insert (sys.path-minimal contexts)."""
+    would shadow a path insert (sys.path-minimal contexts).
+
+    The fallback loads the engine's ``core`` folder as a package under a name of its own
+    (``td_builder_core``) and imports the module from it. So a core module that needs
+    another one (node_layout asks for wires and op_types) keeps its relative import, and
+    gets the same module the builder holds, not a second copy with its own caches."""
     try:
         mod = importlib.import_module(f"core.{name}")
         if hasattr(mod, probe):
             return mod
     except Exception:
         pass
-    # By file, under a name of its own. The module is kept in sys.modules so that a core
-    # module that needs another one (node_layout asks for wires and op_types) gets the
-    # same module the builder holds, not a second copy with its own caches.
-    key = f"td_builder_{name}"
-    mod = sys.modules.get(key)
-    if mod is not None and hasattr(mod, probe):
-        return mod
-    p = Path(__file__).resolve().parents[3] / "engine" / "core" / f"{name}.py"
-    spec = importlib.util.spec_from_file_location(key, str(p))
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[key] = mod
-    try:
-        spec.loader.exec_module(mod)
-    except BaseException:
-        sys.modules.pop(key, None)
-        raise
-    return mod
+    if ENGINE_CORE_ALIAS not in sys.modules:
+        folder = Path(__file__).resolve().parents[3] / "engine" / "core"
+        spec = importlib.util.spec_from_file_location(
+            ENGINE_CORE_ALIAS, str(folder / "__init__.py"),
+            submodule_search_locations=[str(folder)])
+        pkg = importlib.util.module_from_spec(spec)
+        sys.modules[ENGINE_CORE_ALIAS] = pkg
+        try:
+            spec.loader.exec_module(pkg)
+        except BaseException:
+            sys.modules.pop(ENGINE_CORE_ALIAS, None)
+            raise
+    return importlib.import_module(f"{ENGINE_CORE_ALIAS}.{name}")
 
 
 def _import_manifest_module():

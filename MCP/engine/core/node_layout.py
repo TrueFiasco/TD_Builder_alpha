@@ -100,10 +100,11 @@ def tile_line(x, y, w=TILE_W, h=TILE_H) -> str:
 
 
 def _sibling(name: str):
-    """Engine core module ``name``, however this module was loaded: as ``core.node_layout``,
-    or by file under the name ``td_builder_node_layout`` (the builder's fallback when
-    another ``core`` package is in the way, and the live client), where there is no
-    package to import from."""
+    """Engine core module ``name``, however this module was loaded: inside its package
+    (``core.node_layout``, or ``td_builder_core.node_layout`` when the builder had to load
+    the package by file because another ``core`` is in the way), or alone by file as the
+    live client loads it (``td_builder_node_layout``), where there is no package to import
+    from."""
     if __package__:
         return importlib.import_module(f".{name}", __package__)
     key = f"td_builder_{name}"

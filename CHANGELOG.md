@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Changed
+- **The component parser is checked against the installed palette again**
+  (defect-remediation ticket 23; tests only). `tests/engine/test_real_palette_parse.py`
+  had the folder of build 2025.32820 written into it, so all five tests skipped
+  everywhere once that build was replaced. It now uses the palette of the installed
+  TouchDesigner whose file tools the repo uses, and two expectations that had gone stale
+  unseen are corrected against the shipped files. It also records a fault it found, as an
+  expected failure: the parser reads an on/off switch as a number and drops its saved
+  value.
 - **A `.toe` build embeds its shader text by default** (ticket 72; behaviour change, owner
   ruling 2026-12-23: "Embed by default"). A `.toe` built with no `standalone` key is now
   one self-contained file, as a `.tox` already was: its docked shader, script and table

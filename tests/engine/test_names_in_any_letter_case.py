@@ -238,6 +238,35 @@ def test_a_value_and_its_expression_under_two_spellings_are_one_parameter(tmp_pa
     assert not [w for w in b.build_warnings if "more than once" in w]
 
 
+def _unchecked(builder):
+    return [w for w in builder.build_warnings if w.startswith("Written unchecked")]
+
+
+@both
+def test_a_raw_value_is_written_under_the_parameters_own_name(tmp_path, fake_kb, mode):
+    """``{"raw": X}`` (ticket 105) skips the checks of the value, never those of the name."""
+    lines, b = _built(mode, tmp_path, {"name": "n1", "type": "noise", "family": "TOP",
+                                       "parameters": {"Period": {"raw": "a word"}}})
+    assert _of(lines, "period") == ['period 0 "a word"']
+    assert "n1: Period written as period" in b.adjusted()
+    assert _unchecked(b) == ["Written unchecked, as asked: n1.Period."]
+
+
+@both
+@pytest.mark.parametrize("params, line, unchecked", [
+    ({"Period": {"raw": 5}, "period": 3}, "period 0 3", []),
+    ({"Period": 3, "period": {"raw": 5}}, "period 0 5",
+     ["Written unchecked, as asked: n1.period."]),
+], ids=["raw first", "raw last"])
+def test_a_raw_value_and_another_for_one_parameter_are_one_line(tmp_path, fake_kb, mode, params,
+                                                                line, unchecked):
+    lines, b = _built(mode, tmp_path, {"name": "n1", "type": "noise", "family": "TOP",
+                                       "parameters": params})
+    assert _of(lines, "period") == [line]
+    assert len([w for w in b.build_warnings if "period is given more than once" in w]) == 1
+    assert _unchecked(b) == unchecked
+
+
 @both
 def test_a_component_of_a_list_given_again_is_written_once(tmp_path, fake_kb, mode):
     lines, b = _built(mode, tmp_path, {"name": "n1", "type": "noise", "family": "TOP",
@@ -302,10 +331,12 @@ def test_the_layout_plans_no_helper_for_a_link_named_in_another_case():
         assert node_layout.docked_children(op, "s1", "CHOP:script", specs) == [], given
 
 
+@pytest.mark.parametrize("raw", [False, True], ids=["plain", "raw"])
 @pytest.mark.parametrize("given", ["connectorder", "ConnectOrder", "CONNECTORDER"])
-def test_the_order_of_a_components_inputs_is_read_in_any_case(given):
+def test_the_order_of_a_components_inputs_is_read_in_any_case(given, raw):
     """Which In op a wire reaches follows the In ops' ``connectorder``: ``in2`` is first."""
-    ins = [{"name": n, "type": "in", "family": "TOP", "parameters": {given: order}}
+    ins = [{"name": n, "type": "in", "family": "TOP",
+            "parameters": {given: {"raw": order} if raw else order}}
            for n, order in (("in1", 5), ("in2", 1))]
     comp = {"name": "fx", "type": "base", "family": "COMP", "operators": ins}
     ins, _outs = design.connectors(comp)

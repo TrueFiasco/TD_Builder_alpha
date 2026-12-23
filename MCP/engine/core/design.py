@@ -52,6 +52,7 @@ import re
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from . import op_types as _op_types
+from . import param_values as _values
 
 # The container the top level of a design is written in, in a .toe.
 PROJECT_ROOT = "project1"
@@ -528,7 +529,7 @@ def connector_key(op: dict, listed: Optional[dict] = None, name=None) -> tuple:
         params = merged_params(op, listed)
     except ValueError:
         params = {}
-    order = value_of(params, "connectorder")
+    order = _values.plain(value_of(params, "connectorder"))
     if isinstance(order, dict):
         order = order.get("value", 0) if not (order.get("expr") or order.get("expression")) else 0
     n, ok = whole_number(order)

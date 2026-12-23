@@ -19,7 +19,8 @@ from typing import Dict, List, Any, Optional
 import yaml
 import logging
 
-from .param_name_resolver import resolve_param_name, resolve_menu_value, kb_lists_parameter
+from .param_name_resolver import (resolve_param_name, resolve_menu_value, kb_lists_parameter,
+                                  kb_parameter_default)
 from .output_guard import OutputGuard
 from . import working_folder
 
@@ -277,6 +278,8 @@ _LAYOUT = _import_engine_core("node_layout", "auto_positions")
 _PARTS = _import_engine_core("design_parts", "settle")
 # Where a new operator starts on a parameter the design leaves out (ticket 101).
 _STARTS = _import_engine_core("starting_values", "write")
+# Which parameters name a file or a folder, measured on 2025.33550 (ticket 128).
+_FILES = _import_engine_core("file_parameters", "style")
 # The parameter writer's steps (ticket 104): how a value is read, the name a parameter is
 # written under, and which values reach the menu step. A check of a design's menu values
 # reads the same three modules, so it judges what the build writes.
@@ -705,6 +708,9 @@ class ToeBuilderBridge:
         # (_raise_on_unwritten_wires), so a SUCCESS receipt counts only wires in the file.
         self._declared_wires = set()
         self._written_wires = set()
+        self._wire_entries = {}        # a declared wire -> where the caller wrote it
+        self._inputs_at = _WIRES.inputs_at(None)    # ... for a top-level node's `inputs`
+        self._place_root = "project1"
         self.wires_written = 0         # wire rows written (.n inputs lines + compinputs rows)
         self.starting_values = 0       # starting values written for left-out parameters
         self._wires_normalized = False # set once _prepass_design_comps rebuilt self.connections
@@ -865,7 +871,7 @@ class ToeBuilderBridge:
         self.log("=" * 60)
 
         # Extract design data
-        network = design.get("network_design", design)
+        network = self._design_itself(design)
         project_name = project_name or network.get("project", "untitled")
         # Ticket 72 (owner ruling 2026-12-23, "Embed by default"): a .toe embeds its DAT
         # text like a .tox, so the project is one file; "standalone": false links the
@@ -1223,8 +1229,10 @@ end
             param_name, param_value = entry.given, entry.value
             # Handle resolution specially
             if entry.kind == _MENU.RESOLUTION:
-                lines.append(_parm_line("resolutionw", 0, _VALUES.plain(param_value[0])))
-                lines.append(_parm_line("resolutionh", 0, _VALUES.plain(param_value[1])))
+                for i, comp_name in enumerate(entry.names):
+                    value, expr, _auto = self._value_and_expr(name, comp_name, param_value[i])
+                    lines.append(_parm_line(comp_name, 49, value, expr) if expr
+                                 else _parm_line(comp_name, 0, value))
                 continue
 
             # Handle vector parameter expansion: t, r, s, p, pivot -> tx/ty/tz, rx/ry/rz, etc.
@@ -1291,6 +1299,7 @@ end
             else:
                 # Mode 0 = constant
                 lines.append(_parm_line(td_param_name, 0, td_value))
+                self._note_named_file(name, td_type, td_param_name, td_value)
             if isinstance(param_value, (list, tuple)) and not expression:
                 self._warn(f"'{name}': '{param_name}' was given a list, which the builder cannot "
                            f"split for this parameter; it was written as the text "
@@ -1513,7 +1522,7 @@ end
 
         # Resolve palette sources to internal output operators
         if inputs:
-            inputs = [self._resolve_palette_source(src, consumer=name) for src in inputs]
+            inputs = [self._wire_source(src, name, (input_key, src)) for src in inputs]
         rows = [(slot, inputs[w["i"]]) for slot, w in placed]
 
         # =================================================================
@@ -1700,27 +1709,66 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # and the ones a warning already names (_report_unused_files leaves those out).
         self._unused_files = []
         self._files_spoken_for = set()
+        # Ticket 128: what the design's own constants name in a parameter of style File
+        # or Folder, {path: (style, not relative, [the operator and parameter, ...])}.
+        self._named_files = {}
+
+    def _note_named_file(self, name: str, td_type: str, code: str, value, style=None):
+        """Ticket 128: record a constant the design gives a File or Folder parameter.
+        Called with the design's own values only: an expression, a parameter the design
+        leaves out (and so ticket 101's starting values) and the lines the builder writes
+        itself (a DAT's file link, an external_tox) never come here. A built-in
+        parameter's style is the measured list's, and its declared default (the KB's) is
+        not a file of the design; a custom parameter passes the style it was declared
+        with."""
+        default = None
+        if style is None:
+            style = _FILES.style(td_type, code)
+            default = kb_parameter_default(td_type, code) if style else None
+        found = _FILES.named(style, value, default)
+        if found is None:
+            return
+        path, absolute = found
+        owners = self._named_files.setdefault(path, (style, absolute, []))[2]
+        if f"{name} {code}" not in owners:
+            owners.append(f"{name} {code}")
 
     def files_needed(self) -> str:
         """Ticket 72, for the build answer: what must travel with the built file. A
         standalone build (the default) needs nothing beyond component files the design
-        loads by path; a linked build ("standalone": false) lists every file it links."""
+        loads by path; a linked build ("standalone": false) lists every file it links.
+        Ticket 128: and every file or folder a parameter of the design names (Movie File
+        In TOP `file`, Folder DAT `rootfolder`), a path that is not relative apart; one
+        that ticket 72 already lists is not named twice."""
         art = self._artifact or "the built file"
         linked = sorted(set(self._linked_files))
         comps = sorted({str(c.get("tox")) for c in self.external_components
                         if not str(c.get("tox", "")).startswith("palette:")})
-        if not linked and not comps:
+        listed = set(linked) | {c.replace("\\", "/") for c in comps}
+        named = {p: e for p, e in sorted(self._named_files.items()) if p not in listed}
+        if not linked and not comps and not named:
             return (f"none: {art} is self-contained (shader, script and table text "
                     f"embedded, no file linked)")
+        where = (f"beside {art}" if art.endswith(".toe")
+                 else f"beside the .toe that loads {art}")
         parts = []
         if linked:
             folders = sorted({p.split("/")[0] + "/" if "/" in p else p for p in linked})
-            where = (f"beside {art}" if art.endswith(".toe")
-                     else f"beside the .toe that loads {art}")
             parts.append(f"{', '.join(repr(f) for f in folders)} {where}, holding the "
                          f"{len(linked)} file(s) it links by relative path: {', '.join(linked)}")
         if comps:
             parts.append(f"the component file(s) it loads by path: {', '.join(comps)}")
+        for absolute, how in ((False, f"by relative path, {where}"),
+                              (True, "by a path that is not relative, which a copy of the "
+                                     "project on another machine does not find (copy them "
+                                     "into the project folder and name them by relative "
+                                     "path)")):
+            items = [(f"the folder '{p}'" if style == "Folder" else f"'{p}'")
+                     + f" ({', '.join(owners)})"
+                     for p, (style, absl, owners) in named.items() if absl is absolute]
+            if items:
+                parts.append(f"the {len(items)} file(s) and folder(s) its parameters name "
+                             f"{how}: {', '.join(items)}")
         return "; ".join(parts)
 
     def _report_unused_files(self):
@@ -2184,6 +2232,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self._design_comp_at = {}
         self._declared_wires = set()
         self._written_wires = set()
+        self._wire_entries = {}
         self.wires_written = 0
         self.container_io_map = {}
         self.wire_info = {}
@@ -2296,39 +2345,37 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
 
     def _names_an_operator(self, name: str, names: dict) -> bool:
         """True when `name` is an operator of the scope, or a helper DAT the builder docks
-        onto one (`<host><suffix>`, e.g. glsl1_pixel)."""
-        if name in names:
-            return True
-        suffixes = {"_info"}
-        for specs in (_load_docked_dats() or {}).values():
-            for spec in specs or []:
-                if isinstance(spec, dict) and spec.get("suffix"):
-                    suffixes.add(spec["suffix"])
-        return any(name == host + sfx for host in names for sfx in suffixes)
+        onto one: the rule td_validate shares (core/wires.py)."""
+        return _WIRES.names_an_operator(name, names, _load_docked_dats())
 
     def _sort_scope_wires(self, scope_name, conns, children: dict, names: dict,
-                          carriers=()):
+                          carriers=(), path=""):
         """Settle each wire declared in one scope (its connections, then its operators'
         own `inputs`) to one spelling, record it, add it to the connection map with the
-        input number it asks for, and queue the ones INTO a component."""
+        input number it asks for, and queue the ones INTO a component. Each keeps its
+        ``"entry"``: where the caller wrote it (core/wires.py), for a refusal to name.
+        ``path`` is the scope's path from the root, "" at the top."""
         wires = []
+        lists = f"{path}.connections" if path else "connections"
         for i, conn in enumerate(conns):
             w, problem = _WIRES.read_wire(conn, f"connections[{i}]")
             if problem:
                 raise ValueError(problem)
-            wires.append(w)
+            wires.append(dict(w, entry=f"{lists}[{i}]"))
         for o in carriers or ():
             if isinstance(o, dict):
                 got, problems = _WIRES.read_op_inputs(o, f"operator '{o.get('name')}'")
                 if problems:
                     raise ValueError(problems[0])
-                wires.extend(got)
+                wires.extend(dict(w, entry=(f"{path}/{o.get('name')}.inputs[{w['at']}]" if path
+                                            else self._inputs_at(o, w["at"]))) for w in got)
         for w in wires:
             key, key_src, number = self._settle_wire(scope_name, children, names, w["from"],
-                                                     w["to"], w["input"], w["label"])
+                                                     w["to"], w["input"], w["label"], w["entry"])
             if key is None:
                 continue
             self._declared_wires.add((key, key_src))
+            self._wire_entries.setdefault((key, key_src), w["entry"])
             bucket = self.connections.setdefault(key, [])
             info = self.wire_info.setdefault(key, [])
             # Top-level duplicates are kept (and written twice); container-local ones are
@@ -2339,9 +2386,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 info.append({"input": number, "label": w["label"]})
         for entry in children.values():
             self._sort_scope_wires(entry["name"], entry["connections"], entry["children"],
-                                   entry["names"], entry.get("carriers"))
+                                   entry["names"], entry.get("carriers"),
+                                   f"{path or '/' + self._place_root}/{entry['name']}")
 
-    def _settle_wire(self, scope_name, children, names, src, dst, number=None, lbl=None):
+    def _settle_wire(self, scope_name, children, names, src, dst, number=None, lbl=None,
+                     entry=None):
         """One wire -> (connection-map key, source, input number) in the builder's single
         spelling. A number into a component becomes the In op it names (number None);
         'op/in2' on an ordinary operator becomes input 1. The spelling:
@@ -2374,10 +2423,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
 
         if not self._names_an_operator(s[0], names):
             where = f"inside '{scope}'" if scope else "at the top level"
-            raise ValueError(
+            raise ValueError(_WIRES.with_place(
                 f"Connection '{src}' -> '{dst}': the source '{s[0]}' names no operator "
                 f"{where}, so TouchDesigner would drop the wire. Operators there: "
-                f"{sorted(names) if names else 'none'}.")
+                f"{sorted(names) if names else 'none'}.", entry, "from"))
         if names.get(s[0]) == "plain" and len(s) == 2 and _WIRES.out_suffix(s[1]):
             s = s[:1]  # 'noise1/out1' on an ordinary operator is 'noise1'
 
@@ -2458,7 +2507,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         if sibling is not None:
             return f"{s[0]}/{self._design_single_output(sibling, s[0], consumer=comp_name)}"
         qualified = f"{scope}/{s[0]}" if scope else s[0]
-        resolved = self._resolve_palette_source(qualified, consumer=comp_name)
+        resolved = self._wire_source(qualified, comp_name, wire["pair"])
         if scope and resolved.startswith(scope + "/"):
             resolved = resolved[len(scope) + 1:]
         return resolved
@@ -2504,6 +2553,17 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 self._written_wires.add(w["pair"])
         self._emit_compinputs(f"{parent_path}/{name}", rows)
 
+    @staticmethod
+    def _design_itself(design):
+        """The design out of its ``{"network_design": {...}}`` wrapper. A wrapper no build
+        would read whole (ticket 151: a design part beside it, a key no tool reads, an
+        object that lists nothing to build) stops the build here, before a file is
+        written, with td_validate's sentence (core/design.py)."""
+        problems = _DESIGN.wrapper_problems(design)
+        if problems:
+            raise ValueError(" ".join(problems))
+        return _DESIGN.network_of(design)
+
     def _settle(self, network, as_tox: bool, root: str):
         """The design both builders write from (ticket 78): a component described twice
         (an operator and a ``containers`` entry of its name) is one node, and every text
@@ -2513,6 +2573,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self._parts = None
         if not isinstance(network, dict):
             return network
+        self._inputs_at = _WIRES.inputs_at(network)
+        meta = network.get("meta")
+        self._place_root = str((meta if isinstance(meta, dict) else {}).get("root_comp")
+                               or "project1")     # the root td_validate names a path from
         parts = _PARTS.settle(network, as_tox=as_tox, root=root,
                               roots=self._listed_roots(), specs=_load_docked_dats())
         if parts.problems:
@@ -2553,7 +2617,9 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         missing = sorted(self._declared_wires - self._written_wires)
         if not missing:
             return
-        shown = ", ".join(f"'{s}' -> '{d}'" for d, s in missing[:10])
+        shown = ", ".join(
+            f"'{s}' -> '{d}'" + (f" ({_WIRES.place_of(entry, 'to')})" if entry else "")
+            for d, s in missing[:10] for entry in [self._wire_entries.get((d, s))])
         more = f" (and {len(missing) - 10} more)" if len(missing) > 10 else ""
         raise ValueError(
             f"Build stopped: {len(missing)} declared connection(s) could not be written and "
@@ -2847,16 +2913,22 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                                 f"unavailable at build time.")
         in_ops = entry.get("inputs") or []
         in_names = [d["name"] for d in in_ops]
+
+        def refuse(sentence, suffix, src):
+            """``sentence`` with the place of the wire from ``src`` it is about."""
+            key = bare_key if suffix is None else origin.get((suffix, src))
+            raise ValueError(_WIRES.with_place(sentence, self._wire_entries.get((key, src)), "to"))
+
         if not in_ops:
-            src0 = (bare or [s for ss in explicit.values() for s in ss])[0]
-            raise ValueError(
-                f"Cannot wire '{src0}' into component '{comp_name}': '{comp_name}' ({tox}) "
-                f"contains no in operators; it accepts no wired inputs.")
+            suffix, src0 = ([(None, s) for s in bare]
+                            or [(n, s) for n, ss in explicit.items() for s in ss])[0]
+            refuse(f"Cannot wire '{src0}' into component '{comp_name}': '{comp_name}' ({tox}) "
+                   f"contains no in operators; it accepts no wired inputs.", suffix, src0)
         for suffix in explicit:
             if suffix not in in_names:
-                raise ValueError(
-                    f"Connection targets '{comp_name}/{suffix}', but '{comp_name}' ({tox}) "
-                    f"has no in op named '{suffix}'. Its in ops: {in_names}.")
+                refuse(f"Connection targets '{comp_name}/{suffix}', but '{comp_name}' ({tox}) "
+                       f"has no in op named '{suffix}'. Its in ops: {in_names}.",
+                       suffix, explicit[suffix][0])
 
         assign = {n: list(explicit.get(n, [])) for n in in_names}
         if bare:
@@ -2867,21 +2939,22 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 # the identical over-wire — a silent drop the fix exists to kill. Fail
                 # loud symmetrically; correctly-counted wires keep the byte-identical fill.
                 if len(bare) > len(unclaimed):
-                    raise ValueError(
+                    refuse(
                         f"Cannot wire {len(bare)} bare input(s) into component "
                         f"'{comp_name}': '{comp_name}' ({tox}) has {len(unclaimed)} "
                         f"unclaimed in op(s) {unclaimed} of {in_names}. Name each target "
-                        f"explicitly, e.g. \"to\": \"{comp_name}/{(unclaimed or in_names)[0]}\".")
+                        f"explicitly, e.g. \"to\": \"{comp_name}/{(unclaimed or in_names)[0]}\".",
+                        None, bare[0])
                 for n, s in zip(unclaimed, bare):
                     assign[n].append(s)
             else:
                 if len(in_ops) == 1 and len(bare) == 1 and not explicit:
                     assign[in_names[0]].append(bare[0])
                 else:
-                    raise ValueError(
+                    refuse(
                         f"Cannot wire '{bare[0]}' into component '{comp_name}': '{comp_name}' "
                         f"({tox}) has {len(in_ops)} in ops: {in_names}. Name the target "
-                        f"explicitly, e.g. \"to\": \"{comp_name}/{in_names[0]}\".")
+                        f"explicitly, e.g. \"to\": \"{comp_name}/{in_names[0]}\".", None, bare[0])
 
         for n, srcs in assign.items():
             if len(srcs) > 1:
@@ -2891,7 +2964,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         rows = []
         for d in in_ops:
             for src in assign[d["name"]]:
-                resolved = self._resolve_palette_source(src, consumer=comp_name)
+                resolved = self._wire_source(
+                    src, comp_name, (origin.get((d["name"], src), bare_key), src))
                 # compinputs sources are sibling-relative to the comp's parent — strip a
                 # same-container prefix (mirrors the .n inputs writer normalization).
                 if resolved.startswith(container_name + "/"):
@@ -2919,6 +2993,15 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self._write_file(f"{comp_full_path}.network", "\n".join(lines) + "\n")
         self.wires_written += len(rows)
         self.log(f"    Wrote .network file with {len(rows)} external connection(s)")
+
+    def _wire_source(self, source: str, consumer: str, wire: tuple) -> str:
+        """``_resolve_palette_source`` for the declared ``wire`` (its key and source): a
+        refusal names where the caller wrote it, the place td_validate gives."""
+        try:
+            return self._resolve_palette_source(source, consumer=consumer)
+        except ValueError as e:
+            raise ValueError(_WIRES.with_place(str(e), self._wire_entries.get(wire),
+                                               "from")) from e
 
     def _resolve_palette_source(self, source: str, consumer: str = None) -> str:
         """Resolve a palette/external/container COMP source to its inner out op.
@@ -3045,6 +3128,17 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             self._warn(_CUSTOM_PARS.no_effect_message(name, td_type))
             return None, params, []
         lines = [_parm_line(code, mode, value, expr) for code, mode, value, expr in entries]
+        # Ticket 128: a custom parameter declared with style file or folder names a file
+        # with the value the design gives it, else with the default the design declares;
+        # an expression names none known before it runs.
+        for p in pars:
+            style = {"file": "File", "folder": "Folder"}.get(p["style"])
+            if style is None:
+                continue
+            given = [(value, expr) for code, _mode, value, expr in entries if code == p["name"]]
+            value, expr = given[0] if given else (p["defaults"][0][1], None)
+            if expr is None:
+                self._note_named_file(name, td_type, p["name"], value, style)
         return (pars, pages), rest, lines
 
     def _write_custom_parameters(self, comp_path: str, pars: list, pages: list):

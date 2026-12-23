@@ -158,11 +158,14 @@ class TDClient:
         token = _resolve_token()
         if token:
             headers["Authorization"] = f"Bearer {token}"
+        # trust_env=False: never through a proxy of the environment or the Windows
+        # settings, which would receive the token and every script in plain text.
         self._client = httpx.AsyncClient(
             base_url=self.base_url,
             timeout=httpx.Timeout(self._read_timeout, connect=5.0),
             headers=headers or None,
             verify=_tls_context(),
+            trust_env=False,
         )
         return self
 
@@ -638,6 +641,9 @@ def _glsl_status_note(gs) -> str:
                  + " TouchDesigner also reports a compile error, so this is not a pass"
                  + (":" if shown else ".")]
         lines.extend(_bullet(ln) for ln in shown)
+        stage = _glsl_receipt_stage_note(gs)
+        if stage:
+            lines.append(stage)
         return "\n".join(lines) + _missing_output_attrs_note(gs)
     if gs.get("compile_failed"):
         lines = [f"\n\n❌ GLSL COMPILE FAILED on `{node}` after this edit:"]
@@ -647,7 +653,7 @@ def _glsl_status_note(gs) -> str:
             lines.append(_bullet(ln))
         # Point at what to edit: the DAT holding each shader stage, and the
         # on-disk file feeding it when the DAT is file-synced.
-        lines.extend(_shader_source_lines(gs.get("shader_sources")))
+        lines.extend(_shader_source_lines(_glsl_sources(gs)))
         lines.append("Fix the shader before continuing — the op is running as a no-op.")
         return "\n".join(lines) + _missing_output_attrs_note(gs)
     if not gs.get("is_glsl"):
@@ -662,6 +668,9 @@ def _glsl_status_note(gs) -> str:
             note += " Nothing shows that a shader was compiled: this is not a pass."
         elif compiled:
             note += " " + _GLSL_SOME_COMPILED
+        stage = _glsl_receipt_stage_note(gs)
+        if stage:
+            note += " " + stage
     elif verdict == "no_result":
         note = (f"⚠️ No compile result on `{node}` after this edit: {_GLSL_NO_RESULT} "
                 "This is not a pass; read it with get_glsl_status.")
@@ -735,8 +744,75 @@ def _glsl_source_gap(src) -> Optional[str]:
     return None
 
 
+# ---- The stage in use (ticket 135) ----------------------------------------------------
+# A GLSL TOP and a GLSL Multi TOP have a pixel DAT (with a vertex DAT) and a compute
+# DAT and run one kind by their Mode. A component since MCP API 1.18.0 sends only the
+# sources of the stage in use and names the parameters it left out. An older one sends
+# every parameter that names a DAT, so a TOP in pixel mode whose compute DAT was
+# deleted read as a missing shader though its shader compiled.
+#
+# For an older one the client reads which kind was compiled from the Info DAT text a
+# status carries. TouchDesigner heads each stage it compiled (2025.33550, the measured
+# replies): "Vertex Shader Compile Results:" and "Pixel Shader Compile Results:", or
+# "Compute Shader Compile Results:". A text that names neither kind, or both, says
+# nothing, and neither does a receipt after an edit, which carries no such text.
+_GLSL_PIXEL_STAGE_PARS = frozenset({"pixeldat", "vertexdat", "pdat", "vdat"})
+_GLSL_COMPUTE_STAGE_PARS = frozenset({"computedat"})
+
+
+def _glsl_pars_not_in_use(s: dict) -> frozenset:
+    """The shader DAT parameters of the stage the op does not run, as far as the
+    client has to work that out itself: empty for a component that says it."""
+    if bridge_contract.has("glsl_stage_in_use", s):
+        return frozenset()
+    log = s.get("compiler_log")
+    if not isinstance(log, str):
+        return frozenset()
+    text = " ".join(log.lower().split())
+    compute = "compute shader compile results" in text
+    pixel = ("pixel shader compile results" in text
+             or "vertex shader compile results" in text)
+    if compute == pixel:
+        return frozenset()
+    return _GLSL_PIXEL_STAGE_PARS if compute else _GLSL_COMPUTE_STAGE_PARS
+
+
+def _glsl_sources(s: dict) -> list:
+    """The shader sources of the stage in use."""
+    sources = list(s.get("shader_sources") or [])
+    unused = _glsl_pars_not_in_use(s)
+    if not unused:
+        return sources
+    return [src for src in sources
+            if not (isinstance(src, dict) and src.get("par") in unused)]
+
+
+def _glsl_gap_left_out(s: dict) -> bool:
+    """Whether the client left out a DAT that is gone or empty as one of a stage not
+    in use. The component counted it, so its "ok" is false for that alone."""
+    used = _glsl_sources(s)
+    return any(_glsl_source_gap(src) for src in s.get("shader_sources") or []
+               if src not in used)
+
+
+def _glsl_receipt_stage_note(gs: dict) -> str:
+    """For a receipt that names a missing or empty shader DAT, from a component older
+    than MCP API 1.18.0: a receipt carries no Info DAT text, so the client cannot tell
+    which stage the op runs. Said when the DAT named is of one kind of stage and the op
+    has a parameter of the other kind as well; "" otherwise."""
+    sources = [src for src in gs.get("shader_sources") or [] if isinstance(src, dict)]
+    named = {src.get("par") for src in sources if _glsl_source_gap(src)}
+    pars = gs.get("shader_pars")
+    has = set(pars if isinstance(pars, list) else ()) | {src.get("par") for src in sources}
+    for kind, other in ((_GLSL_PIXEL_STAGE_PARS, _GLSL_COMPUTE_STAGE_PARS),
+                        (_GLSL_COMPUTE_STAGE_PARS, _GLSL_PIXEL_STAGE_PARS)):
+        if named & kind and has & other:
+            return bridge_contract.note_for("glsl_receipt_stage_in_use", gs) or ""
+    return ""
+
+
 def _glsl_shader_gaps(s: dict) -> list:
-    return [gap for gap in map(_glsl_source_gap, s.get("shader_sources") or []) if gap]
+    return [gap for gap in map(_glsl_source_gap, _glsl_sources(s)) if gap]
 
 
 def _glsl_none_set(s: dict, capital: bool = True) -> str:
@@ -779,6 +855,9 @@ def _glsl_verdict(s: dict, receipt: bool = False) -> str:
         return "no_result"
     if receipt:
         return "ok"     # the edit tools report the op's other errors in their own check
+    if _glsl_gap_left_out(s):
+        # The component's "ok" is false for the DAT the client left out.
+        return "op_errors" if s.get("errors") else "ok"
     return "ok" if s.get("ok") else "op_errors"
 
 
@@ -1488,7 +1567,7 @@ def _glsl_status_lines(s: dict) -> list:
             if len(items) > 20:
                 lines.append(f"  … and {len(items) - 20} more")
     if verdict != "ok":
-        lines.extend(_shader_source_lines(s.get("shader_sources")))
+        lines.extend(_shader_source_lines(_glsl_sources(s)))
     return lines
 
 
@@ -1524,12 +1603,15 @@ def _answer_get_glsl_status(data: dict, arguments: dict, sent: dict):
         # Each status is read here, so that a component older than MCP API 1.16.0,
         # whose "ok" only means "nothing failed", gets the same headline.
         verdicts = [_glsl_verdict(st) for st in d.get("statuses") or []]
+        # The component's "ok" for the file is false for a DAT the client left out as
+        # one of a stage not in use (ticket 135): each status is read here anyway.
+        all_ok = d.get("ok") or any(_glsl_gap_left_out(st) for st in d.get("statuses") or [])
         # A compile error that came with a missing shader is read as the missing shader.
         head = ("❌ GLSL COMPILE FAILED"
                 if "failed" in verdicts
                 or (d.get("compile_failed", not verdicts) and "missing" not in verdicts)
                 else "✅ ALL SHADERS COMPILE OK"
-                if d.get("ok") and verdicts and all(v == "ok" for v in verdicts)
+                if all_ok and verdicts and all(v == "ok" for v in verdicts)
                 else "⚠️ NOT EVERY SHADER WAS COMPILED"
                 if any(v in ("missing", "unchecked", "no_result") for v in verdicts)
                 else "⚠️ SHADERS COMPILE, BUT AN OP HAS ERRORS")

@@ -133,8 +133,10 @@ except Exception as e:
 # and is not coupled to any other module's importability.
 from design_build import (
     EXPERT_WORKFLOW_ENABLED,
+    no_design_given as _no_design_given,
     run_build as _run_build,
     td_build_project,  # noqa: F401  (the simple .tox road, called by name in the tests)
+    the_design_itself as _the_design_itself,
     type_refusal,
     what_failed as _what_failed,
     with_table_data as _with_table_data,
@@ -1653,6 +1655,17 @@ def _default_note(p: dict) -> dict:
                             f"{start}{measured}.{where}"}
 
 
+# The KB's `file_style` (TouchDesigner's own style word) in the words of an answer.
+_FILE_STYLE_SAYS = {"File": "takes a file", "Folder": "takes a folder",
+                    "FileSave": "names a file the operator writes"}
+
+
+def _file_note(p: dict) -> Optional[str]:
+    """What a parameter that names a file or a folder takes; None for any other, and for
+    every parameter of a KB without the field."""
+    return _FILE_STYLE_SAYS.get(str(p.get("file_style")))
+
+
 def _params_meant(wiki_params, name: Optional[str]):
     """(codes, old): the parameters ``name`` can mean, and whether by an old name of theirs.
 
@@ -1688,6 +1701,7 @@ def _find_param_code(wiki_params, code: str):
                 "code": found_code,
                 "name": p.get("display_name", found_code),
                 "type": _param_type(p),
+                **({"file_note": _file_note(p)} if _file_note(p) else {}),
                 "description": p.get("description", "No description available"),
                 "section": p.get("section", ""),
                 "default": p.get("default"),
@@ -3472,6 +3486,10 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     "summary": info.get("summary") or info.get("description", "")[:200],
                     "parameters": params_compact,
                 }
+                files = {c: _file_note(p) for c, p in _param_records(wiki_params)
+                         if _file_note(p)}
+                if files:
+                    compact_info["file_parameters"] = files
                 starts = _starting_values(wiki_params)
                 if starts:
                     compact_info["new_operator_starts_at"] = starts
@@ -3907,6 +3925,13 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             output_dir = arguments.get("output_dir")
             mode = arguments.get("mode", "tox")
 
+            # Ticket 151: no design, or one no build would read whole, is refused here,
+            # before its types are judged and before a background build starts.
+            refusal = (_no_design_given(arguments)
+                       or _the_design_itself(network_design or design)[1])
+            if refusal:
+                return [TextContent(type="text", text=json.dumps(refusal))]
+
             # B08 — pre-validate operator types against OperatorRegistry. Catches
             # invented type strings (e.g. "POP:sourcePOP") before producing a broken .tox.
             # At any depth, and judged as td_validate judges them (ticket 84).
@@ -3973,12 +3998,15 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
 
                 # Ticket 88: the rows of the `table_data` argument, read as the build
                 # reads them (the same merge, the same refusal).
-                if format_layer == "builder":
-                    inner = network_json.get("network_design") \
-                        if isinstance(network_json, dict) else None
+                # Ticket 151: the design itself first, out of its "network_design"
+                # wrapper, as the build takes it. A wrapper no build would read whole
+                # is left as it is: from_builder refuses it below, as the build does
+                # before it looks at any rows.
+                from core import design as design_reader
+                if format_layer == "builder" and not design_reader.wrapper_problems(network_json):
+                    network_json = design_reader.network_of(network_json)
                     merged, refused = _with_table_data(
-                        inner if isinstance(inner, dict) else network_json,
-                        arguments.get("table_data"))
+                        network_json, arguments.get("table_data"))
                     if refused:
                         return [TextContent(type="text", text=json.dumps({
                             "valid": False, "total_errors": 1, "total_warnings": 0,
@@ -3986,8 +4014,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                                         "severity": "error"}],
                             "warnings": [],
                         }))]
-                    network_json = ({**network_json, "network_design": merged}
-                                    if isinstance(inner, dict) else merged)
+                    network_json = merged
 
                 # Convert to TDNetwork if needed. 'extended' exists only as the
                 # in-memory TDNetwork hub — there is no Extended JSON (de)serializer,
@@ -4030,17 +4057,18 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 return [TextContent(type="text", text=json.dumps(_validate_lists_that_fit(result)))]
             except Exception as e:
                 # A design that cannot be read is an ordinary verdict, one error per fault,
-                # each naming the node and the form to use.
+                # each naming the node and the form to use. It stops where any other answer
+                # does (ticket 169).
                 problems = getattr(e, "problems", None)
                 if problems:
-                    return [TextContent(type="text", text=json.dumps({
+                    return [TextContent(type="text", text=json.dumps(_validate_lists_that_fit({
                         "valid": False,
                         "total_errors": len(problems),
                         "total_warnings": 0,
                         "errors": [{"stage": "schema", "message": m, "severity": "error"}
-                                   for m in problems[:50]],
+                                   for m in problems],
                         "warnings": [],
-                    }))]
+                    })))]
                 # Anything else is a fault of td_validate itself: the trace goes to the
                 # server log, never to the caller (it names local folders).
                 import traceback

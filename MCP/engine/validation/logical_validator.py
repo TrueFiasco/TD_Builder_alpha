@@ -11,6 +11,7 @@ from typing import List, Dict, Any, Optional, Set
 from core import input_limits as _input_limits
 from core.models import ValidationError, StageReport, TDNetwork, OperatorFamily
 from core.operator_registry import OperatorRegistry
+from core.wires import connection_place
 from validation.component_source_validator import _norm_identity, component_wire_ends
 
 
@@ -84,7 +85,8 @@ class LogicalValidator:
             target = connection.get("to") or connection.get("target")
 
             if ends:
-                error = self._component_family_error(idx, source, target, ends[idx],
+                error = self._component_family_error(connection_place(network_json, idx),
+                                                     source, target, ends[idx],
                                                      components, operator_map, root)
                 if error is not None:
                     if error:
@@ -108,7 +110,7 @@ class LogicalValidator:
                             stage="logical",
                             severity="error",
                             message=f"Cannot connect {source_family} to {target_family}",
-                            location=f"connections[{idx}]",
+                            location=connection_place(network_json, idx),
                             suggestion=f"Connect {source_family} -> {source_family} instead"
                         ))
 
@@ -137,7 +139,7 @@ class LogicalValidator:
             return None
         return str(parameter).upper() if parameter else None
 
-    def _component_family_error(self, idx, source, target, end_pair, components,
+    def _component_family_error(self, place, source, target, end_pair, components,
                                 operator_map, root):
         """A wire with a palette / external_tox end, judged by the family of the In/Out op
         it binds to. None when neither end is such a component (the ordinary check runs);
@@ -186,7 +188,7 @@ class LogicalValidator:
             message=(f"Cannot connect {sf} to {tf}: {s_desc} feeds {t_desc}. Connect "
                      f"{sf} -> {sf} (or {tf} -> {tf}), converting between the families "
                      f"with an operator made for it if needed."),
-            location=f"connections[{idx}]",
+            location=place,
             suggestion=f"Connect {sf} -> {sf} instead"
         )
 

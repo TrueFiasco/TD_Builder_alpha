@@ -1,0 +1,309 @@
+"""Ticket 97: a design td_validate calls valid is built whole, or both tools refuse it.
+
+The build reads its own files back and stops when a part of the design is missing, with the
+sentence "The fault is the builder's, not the design's". The code review of December 2026
+(findings 31, 32 and 45) sent it designs that were fine, or that had a fault nobody had
+looked for, and got that sentence, or a refusal, or SUCCESS with a part lost. The rule the
+cases below are decided by:
+
+  1. Said twice and the same, it is one thing: a list, a text, a component.
+  2. A name is a name: the name of a DAT in a text field is the link to that DAT.
+  3. Refused is only what has two meanings or none. Both tools say the same sentence,
+     before a file is written, and it names the places in the design.
+  4. The builder is blamed only by its own check of the files.
+
+Each case goes through the two builders without the KB, and all of them, joined into a few
+designs, through td_validate and td_build_project.
+"""
+import copy
+
+import pytest
+
+from design_tools import (BOTH, built, files_in, joined, parm, prefixed, refusal, refused, run,
+                          said_by, shown, tree_of, validate)
+
+SHADER = "out vec4 fragColor;\nvoid main(){ fragColor = vec4(1.0); }\n"
+OTHER = "out vec4 fragColor;\nvoid main(){ fragColor = vec4(0.5); }\n"
+SCRIPT = "def onDone(timerOp, segment, interrupt):\n\treturn\n"
+
+
+def _op(name, kind, **more):
+    family, _, type_ = kind.partition(":")
+    return {"name": name, "type": type_, "family": family, **more}
+
+
+def _two(first, second):
+    """Two components, each with a ``glsl1``: a linked build has one ``shaders`` folder."""
+    return {"standalone": False, "containers": [
+        {"name": "c1", "operators": [_op("glsl1", "TOP:glsl", **first)]},
+        {"name": "c2", "operators": [_op("glsl1", "TOP:glsl", **second)]}]}
+
+
+INNER = [{"name": "inner", "operators": [_op("n1", "TOP:noise")]}]
+PAIR = [_op("n1", "TOP:noise"), _op("n2", "TOP:null")]
+
+# label: (the design, the operators it has, what its DATs show, parameters that are set)
+WHOLE = {
+    # finding 32: said twice, and the same
+    "a component described twice, its inside only containers": (
+        {"operators": [_op("geo1", "COMP:geo", parameters={"instancing": "on"},
+                           position=[100, 100]), _op("null1", "TOP:null")],
+         "containers": [{"name": "geo1", "containers": INNER}]},
+        {"geo1": "COMP:geo", "geo1/inner": "COMP:container", "geo1/inner/n1": "TOP:noise",
+         "null1": "TOP:null"}, {}, {"geo1": {"instancing": "0 on"}}),
+    "a component whose inside is only containers": (
+        {"operators": [_op("c1", "COMP:base", containers=INNER)]},
+        {"c1": "COMP:base", "c1/inner": "COMP:container", "c1/inner/n1": "TOP:noise"}, {}, {}),
+    "one list under two keys": (
+        {"operators": [_op("c1", "COMP:base", operators=PAIR, children=copy.deepcopy(PAIR))]},
+        {"c1": "COMP:base", "c1/n1": "TOP:noise", "c1/n2": "TOP:null"}, {}, {}),
+    "one list under two keys, a node of it changed by neither": (
+        {"operators": [_op("c1", "COMP:base", children=PAIR[:1],
+                           network={"operators": copy.deepcopy(PAIR[:1])})]},
+        {"c1": "COMP:base", "c1/n1": "TOP:noise"}, {}, {}),
+    # finding 32: a name is a name
+    "the callbacks DAT named in the text field": (
+        {"operators": [_op("timer1", "CHOP:timer", callbacks="timer1_callbacks"),
+                       _op("timer1_callbacks", "DAT:text", content=SCRIPT)]},
+        {"timer1": "CHOP:timer", "timer1_callbacks": "DAT:text"},
+        {"timer1_callbacks": SCRIPT}, {"timer1": {"callbacks": "0 timer1_callbacks"}}),
+    "a shader DAT named in the text field": (
+        {"operators": [_op("g", "TOP:glsl", pixel_shader="my_frag"),
+                       _op("my_frag", "DAT:text", content=SHADER)]},
+        {"g": "TOP:glsl", "g_compute": "DAT:text", "g_info": "DAT:info", "my_frag": "DAT:text"},
+        {"my_frag": SHADER}, {"g": {"pixeldat": "0 my_frag"}}),
+    "a shader DAT named in the field and in the parameter": (
+        {"operators": [_op("g", "TOP:glsl", pixel_shader="my_frag",
+                           parameters={"pixeldat": "my_frag"}),
+                       _op("my_frag", "DAT:text", content=SHADER)]},
+        {"g": "TOP:glsl", "g_compute": "DAT:text", "g_info": "DAT:info", "my_frag": "DAT:text"},
+        {"my_frag": SHADER}, {"g": {"pixeldat": "0 my_frag"}}),
+    # finding 31: one folder for the files of a linked build
+    "two shaders for one name, linked": (
+        _two({"shader": SHADER}, {"shader": OTHER}), None,
+        {"c1/glsl1_pixel": SHADER, "c2/glsl1_pixel": OTHER}, {}),
+    "one shader for one name, linked": (
+        _two({"shader": SHADER}, {"shader": SHADER}), None,
+        {"c1/glsl1_pixel": SHADER, "c2/glsl1_pixel": SHADER}, {}),
+    "a shader and none, linked": (
+        _two({"shader": SHADER}, {}), None, {"c1/glsl1_pixel": SHADER}, {}),
+    "two DATs that name one file with one text, linked": (
+        {"standalone": False, "operators": [
+            _op("t1", "DAT:text", content="one", file="scripts/a.txt"),
+            _op("t2", "DAT:text", content="one", file="scripts/a.txt")]},
+        {"t1": "DAT:text", "t2": "DAT:text"}, {"t1": "one", "t2": "one"}, {}),
+}
+
+
+def _judge(top, folder, case, prefix=""):
+    """The files of one case, whose names stand behind ``prefix``."""
+    _design, tree, dats, parameters = WHOLE[case]
+
+    def path(p):
+        return prefixed(p, prefix, "name")
+    if tree is not None:
+        got = {p: t for p, t in tree_of(top).items() if p.startswith(prefix)}
+        assert got == {path(p): token for p, token in tree.items()}, case
+    for dat, text in dats.items():
+        assert shown(top, path(dat), folder) == text, (case, dat)
+    for op, lines in parameters.items():
+        got = parm(top / f"{path(op)}.parm")
+        mode_and_name = {p: line.split(" ", 1) for p, line in lines.items()}
+        for p, (mode, value) in mode_and_name.items():
+            value = path(value) if value in (tree or ()) else value
+            assert got[p] == f"{mode} {value}", (case, op, p)
+
+
+@BOTH
+@pytest.mark.parametrize("case", list(WHOLE))
+def test_it_is_built_whole(tmp_path, case, tox):
+    top, _b = run(tmp_path, WHOLE[case][0], tox)
+    _judge(top, tmp_path, case)
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("linked", [False, True], ids=["embedded", "linked"])
+def test_the_tools_call_it_valid_and_build_it_whole(server, tmp_path, linked):
+    cases = {f"k{i}_": case for i, case in enumerate(WHOLE)
+             if ("standalone" in WHOLE[case][0]) is linked}
+    assert len(cases) >= 4
+    tops = built(server, tmp_path, joined({p: WHOLE[case][0] for p, case in cases.items()}))
+    for mode, top in tops.items():
+        for prefix, case in cases.items():
+            _judge(top, tmp_path / mode, case, prefix)
+
+
+@BOTH
+def test_a_second_text_of_one_name_gets_a_file_under_its_component(tmp_path, tox):
+    """The first keeps the name it had. A shader that is the same is one file."""
+    run(tmp_path / "two", _two({"shader": SHADER}, {"shader": OTHER}), tox)
+    pixel = sorted(p for p in files_in(tmp_path / "two" / "shaders") if "pixel" in p)
+    assert pixel == ["c2/glsl1_pixel.glsl", "glsl1_pixel.glsl"]
+    run(tmp_path / "one", _two({"shader": SHADER}, {"shader": SHADER}), tox)
+    pixel = sorted(p for p in files_in(tmp_path / "one" / "shaders") if "pixel" in p)
+    assert pixel == ["glsl1_pixel.glsl"]
+
+
+@BOTH
+def test_an_operator_without_a_shader_does_not_show_another_s(tmp_path, tox):
+    """It showed the shader of the ``glsl1`` in the component before it, behind SUCCESS."""
+    top, _b = run(tmp_path / "two", _two({"shader": SHADER}, {}), tox)
+    alone, _b = run(tmp_path / "alone", {"standalone": False, "operators": [
+        _op("glsl1", "TOP:glsl")]}, tox)
+    assert shown(top, "c2/glsl1_pixel", tmp_path / "two") == \
+        shown(alone, "glsl1_pixel", tmp_path / "alone") != SHADER
+
+
+# ---------------------------------------------------------------------------
+# Refused by both tools, in a sentence about the design
+# ---------------------------------------------------------------------------
+# label: (the design, what the sentence has to say)
+REFUSED = {
+    # finding 31: two names that are one file
+    "two types": (
+        {"operators": [_op("Noise1", "TOP:noise"), _op("noise1", "CHOP:noise")]},
+        ["'Noise1' and 'noise1' name 2 nodes", "capitals"]),
+    "one type": (
+        {"operators": [_op("Blur1", "TOP:blur"), _op("blur1", "TOP:blur")]},
+        ["'Blur1' and 'blur1' name 2 nodes", "capitals"]),
+    "two components": (
+        {"containers": [{"name": "Box", "operators": [_op("a", "TOP:noise")]},
+                        {"name": "box", "operators": [_op("b", "TOP:noise")]}]},
+        ["'Box' and 'box' name 2 nodes", "capitals"]),
+    "an operator and another's helper DAT": (
+        {"operators": [_op("g", "TOP:glsl", shader=SHADER), _op("G_Pixel", "TOP:noise")]},
+        ["'G_Pixel'", "'g_pixel'", "the helper DAT the build makes for 'g'", "capitals"]),
+    # finding 31: a link nobody can follow
+    "a shader linked to the operator itself": (
+        {"operators": [_op("h1", "TOP:glsl", pixel_shader=SHADER, parameters={"pixeldat": "h1"})]},
+        ["'h1'", '"pixeldat" to its own name', "Remove the parameter"]),
+    "callbacks linked to the operator itself": (
+        {"operators": [_op("timer1", "CHOP:timer", callbacks=SCRIPT,
+                           parameters={"callbacks": "timer1"})]},
+        ["'timer1'", '"callbacks" to its own name', "Remove the parameter"]),
+    # names in the place of operators: the build ended in a Python error
+    "children given as names": (
+        {"operators": [_op("c1", "COMP:base", children=["n8", "n9"]), _op("n8", "TOP:noise"),
+                       _op("n9", "TOP:noise")]},
+        ["children[0] is not an object", "children[1] is not an object",
+         '"parent": "<the component\'s name>" on \'n8\'']),
+    "an operator given as a name": (
+        {"operators": [_op("n7", "TOP:noise"), "n6"]}, ["] is not an object"]),
+}
+TWO_TEXTS = {"standalone": False, "operators": [
+    _op("t1", "DAT:text", content="one", file="scripts/a.txt"),
+    _op("t2", "DAT:text", content="two", file="scripts/a.txt")]}
+
+
+@pytest.mark.parametrize("case", list(REFUSED))
+def test_it_is_refused_before_a_file_is_written(tmp_path, case):
+    design, words = REFUSED[case]
+    said = refusal(tmp_path / "toe", design, False)
+    assert refusal(tmp_path / "tox", design, True) == said
+    assert all(word in said for word in words), said
+
+
+@pytest.mark.requires_kb
+def test_both_tools_refuse_all_of_it_in_one_go(server, tmp_path):
+    """Every sentence at once: a caller mends the design in one round."""
+    design = {"operators": [], "containers": []}
+    for one, _words in REFUSED.values():
+        design["operators"] += copy.deepcopy(one.get("operators", []))
+        design["containers"] += copy.deepcopy(one.get("containers", []))
+    said = refused(server, tmp_path, design)
+    for case, (_design, words) in REFUSED.items():
+        assert all(word in said for word in words), (case, said)
+
+
+@BOTH
+def test_two_texts_for_one_file_name_both_dats(tmp_path, tox):
+    said = refusal(tmp_path / "linked", TWO_TEXTS, tox)
+    assert "'t1' and 't2' both name the file 'scripts/a.txt'" in said, said
+    # embedded, each DAT holds its own text and no file is shared
+    top, _b = run(tmp_path / "embedded", {**TWO_TEXTS, "standalone": True}, tox)
+    assert (shown(top, "t1"), shown(top, "t2")) == ("one", "two")
+
+
+@pytest.mark.requires_kb
+def test_both_tools_refuse_two_texts_for_one_file(server, tmp_path):
+    assert "both name the file" in refused(server, tmp_path, TWO_TEXTS)
+
+
+@pytest.mark.parametrize("name", ["a:b", "a*b", "a?b", "a|b"])
+def test_a_name_no_file_can_have_is_refused(tmp_path, name):
+    """td_validate refuses such a name by its pattern. The build answered SUCCESS, and on
+    Windows the operator ``a:b`` was a hidden part of an empty file ``a``."""
+    said = refusal(tmp_path, {"operators": [_op(name, "TOP:noise")]}, False)
+    assert repr(name)[1:-1] in said and "file name" in said, said
+
+
+# ---------------------------------------------------------------------------
+# A component that is a file of its own (finding 45 and the two notes)
+# ---------------------------------------------------------------------------
+SPEED = [{"name": "Speed", "page": "Custom", "style": "Float", "default": 1.0}]
+
+
+@BOTH
+@pytest.mark.parametrize("listed", ["operators", "containers"])
+def test_an_external_component_is_built_wherever_it_is_listed(tmp_path, listed, tox):
+    """Under ``containers`` it was built as an empty Container COMP, without the path and
+    without a word."""
+    top, b = run(tmp_path, {listed: [{"name": "e", "external_tox": "lib/x.tox",
+                                      "position": [200, 0]}]}, tox)
+    assert tree_of(top) == {"e": "COMP:base"}
+    lines = parm(top / "e.parm")
+    assert lines["externaltox"] == "0 lib/x.tox" and lines["enableexternaltox"] == "0 on"
+    other, _b = run(tmp_path / "other", {"operators": [
+        {"name": "e", "external_tox": "lib/x.tox", "position": [200, 0]}]}, tox)
+    assert files_in(b.project_dir) == files_in(other.parent)
+
+
+@BOTH
+def test_what_it_lists_inside_is_refused_wherever_it_is_listed(tmp_path, tox):
+    """The file is its inside. An entry of ``containers`` was built with the operators and
+    without the file."""
+    for i, listed in enumerate(("operators", "containers")):
+        said = refusal(tmp_path / str(i), {listed: [{
+            "name": "e", "external_tox": "lib/x.tox", "operators": PAIR}]}, tox)
+        assert "'e' loads its inside from 'lib/x.tox'" in said and "'n1', 'n2'" in said, said
+
+
+EXTERNALS = {"operators": [
+    {"name": "e1", "external_tox": "lib/x.tox", "custom_pars": SPEED, "parameters": {"Speed": 2}},
+    _op("c1", "COMP:base")],
+    "containers": [
+        {"name": "e2", "external_tox": "lib/x.tox", "custom_pars": SPEED, "parameters": {"Speed": 2}},
+        {"name": "c1", "operators": [_op("a", "TOP:noise")]}]}
+
+
+@pytest.mark.requires_kb
+def test_the_tools_build_external_components_with_their_custom_parameters(server, tmp_path):
+    """The builder writes the declaration and the value beside the path. td_validate said
+    "custom parameters have no effect here"."""
+    assert not [w for w in validate(server, EXTERNALS)["warnings"] if "no effect" in w["message"]]
+    for mode, top in built(server, tmp_path, EXTERNALS).items():
+        for e in ("e1", "e2"):
+            lines = parm(top / f"{e}.parm")
+            assert lines["externaltox"] == "0 lib/x.tox" and lines["Speed"] == "0 2", (mode, e)
+            assert "Speed" in (top / f"{e}.cparm").read_text(encoding="utf-8"), (mode, e)
+        assert tree_of(top) == {"e1": "COMP:base", "e2": "COMP:base", "c1": "COMP:base",
+                                "c1/a": "TOP:noise"}
+
+
+@pytest.mark.requires_kb
+def test_where_a_parameter_name_is_looked_up(server):
+    """Finding 45: what ``docs/KNOWN_ISSUES.md`` says about names the KB does not list. Of
+    the ``containers`` entries two kinds are looked at, both because the reader hands them
+    on as a top-level operator: one with ``external_tox``, and one that carries the name of
+    a top-level operator."""
+    def unknown(design):
+        return [s for s in said_by(validate(server, design)) if "does not exist for" in s]
+    bad = {"params": {"nosuchpar": 1}}
+    assert unknown({"operators": [_op("c1", "COMP:base", **bad)]})
+    assert unknown({"containers": [{"name": "c1", "external_tox": "lib/x.tox", **bad}]})
+    assert unknown({"operators": [_op("c1", "COMP:base")], "containers": [{"name": "c1", **bad}]})
+    # and not: an entry of its own, an operator inside, the other spelling
+    assert not unknown({"containers": [
+        {"name": "c1", **bad, "operators": [_op("a", "TOP:noise", **bad)]}]})
+    assert not unknown({"operators": [_op("c1", "COMP:base", parameters=bad["params"],
+                                          operators=[_op("a", "TOP:noise", **bad)])]})

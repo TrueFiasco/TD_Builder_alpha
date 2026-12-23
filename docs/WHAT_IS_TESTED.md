@@ -1,6 +1,6 @@
 # What is tested, and what is not
 
-Last updated 2026-12-23, for `main` after v0.2.1 (checked on `24c18f71`).
+Last updated 2026-12-23, for `main` after v0.2.1 (checked on `34c32f27`).
 
 This page says what TD Builder has been run on and what it has never been run on, so you can
 decide how far to rely on it. Every line comes from the test suite, the CI lanes in
@@ -17,8 +17,10 @@ decide how far to rely on it. Every line comes from the test suite, the CI lanes
   the builder's input limits and the corrections for the next KB build follow 2025.33550, and most
   live checks since 2026-12-18 ran there. Built files opened in 2025.33550: one `.tox`, three
   `.toe` files, the components of the starting-value measurement, the ten `.tox` files that proved
-  the builder writes those starting values, and the 23 stored GLSL builds of the second skills A/B
-  round. No acceptance probe and no agent eval scenario has run there.
+  the builder writes those starting values, the files of the build-number measurement, and the 23
+  stored GLSL builds of the second skills A/B round. No acceptance probe and no agent eval scenario
+  has run there. In 2025.33070 a file that names 2025.33550 opens only after a dialog; every built
+  file names 2025.31760, and a built `.toe` that names it opened there with none.
 - **Claude Code is the only client with recorded runs of the tools**, and the scored ones use the
   offline server only. No scored run of the live tools exists from any client.
 
@@ -70,7 +72,7 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
 |---|---|---|
 | 2025.32460 | The knowledge base of v0.2.0 was indexed from it. | Not used since: the knowledge base now follows 2025.33070. |
 | 2025.32820 | Release 0.2.1 was certified against it, with a census of 647 operators. The build gate's live ground truth was captured on it, and the palette registry (277 components) was harvested from it. | It is no longer installed on the maintainer's machine (pull request 144), and no run after release 0.2.1 is recorded on it: none of the webserver components from MCP API 1.7.0 on and none of the builder's changes since. |
-| 2025.33070 (the published knowledge base, 0.2.2, follows it) | Census of 650 operators. Parameter names were measured on it, and the input counts of all 650 operators read from it. The live tools were reworked after the upgrade to it (webserver MCP API 1.7.0). Built custom parameters and POP point lists were loaded in it and read back. The webserver's listen address was measured on it: every interface by default, this machine only with the local-only lock. On 2026-12-18: four guidance facts (pull request 104), each edit as one undo step (106, MCP API 1.9.0) and where a GLSL compile failure shows (107). The numbered save was measured on it too (122). On 2026-12-23 the component parser read its palette (see "Existing files read offline"). | No record of a full build-gate run on this build; the gate still compares against the 2025.32820 ground truth. No record of a webserver component from MCP API 1.11.0 on running in it. |
+| 2025.33070 (the published knowledge base, 0.2.2, follows it) | Census of 650 operators. Parameter names were measured on it, and the input counts of all 650 operators read from it. The live tools were reworked after the upgrade to it (webserver MCP API 1.7.0). Built custom parameters and POP point lists were loaded in it and read back. The webserver's listen address was measured on it: every interface by default, this machine only with the local-only lock. On 2026-12-18: four guidance facts (pull request 104), each edit as one undo step (106, MCP API 1.9.0) and where a GLSL compile failure shows (107). The numbered save was measured on it too (122). On 2026-12-23 the component parser read its palette (see "Existing files read offline"). Also on 2026-12-23, the build number a built file names (ticket 100, pull request 198): built `.toe` files, each opened in a 2025.33070 process of its own whose Execute DAT read the operators and quit. One that names 2025.33070 and one that names 2025.31760 (the number every built file names; here with ticket 100's 12 parameters written) opened with no dialog. The 33070-numbered `.toe`, renumbered 2025.33550, opened only after a "File load version conflict" dialog, which held the load until the owner pressed OK, and then read like the 33070-numbered one. A script's `loadTox()` of a `.tox` that names 2025.33550 stopped on the same dialog, and nothing after it ran. In the 31760-numbered file the seven parameters that exist in 2025.33070 read as written; the five that are new in 2025.33550 each put a "Skipping unrecognized parameter" warning on their node. | No record of a full build-gate run on this build; the gate still compares against the 2025.32820 ground truth. No record of a webserver component from MCP API 1.11.0 on running in it. |
 | 2025.33550 (the census, the builder's input limits and the next KB build follow it) | The census, the parameter measurements, most live checks since 2026-12-18 and the built files opened in it: listed by date below this table. | No acceptance probe and no agent eval scenario has run in it; the stored A/B builds were loaded by hand after their trials. The only recorded run of MCP API 1.16.0, the component on `main`, is as a second copy beside the installed 1.15.0 one (pull request 165). The measurements of tickets 92 and 93 left out the 65 device and window operators, and the proof of ticket 101 did not load 48 network, device, audio and SDK operators (58 written values; pull request 192). The published knowledge base lacks its 5 new operators and 40 new parameters until the next KB build. The Follow Agent toggle (pull request 127) was not checked with the owner watching, as its ticket asked. |
 | Any other build, and builds before 2025 | Nothing recorded. | [PREREQUISITES.md](../PREREQUISITES.md) asks for 2025 or later. |
 
@@ -150,6 +152,15 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     written starting values equal the made operator's, and no built operator showed a warning. The
     48 operators that reach a device, the network, another process or an outside SDK, and the audio
     operators, were not loaded. The scratch component was deleted and nothing was saved.
+  - The build number a built file names (ticket 100, pull request 198): `.tox` files that differ
+    only in the build their `.build` file names (2025.31760, the number every built file names,
+    2025.33070 and 2025.33550) were loaded one at a time into a scratch container with cooking off,
+    read and deleted, and a `.toe` that names 2025.33550 was opened in a second 2025.33550 process.
+    TouchDesigner fills a parameter a file leaves out the way the named build did: under 2025.31760,
+    12 parameters on 8 operators start elsewhere than the declared default, and no other parameter
+    of the 16 operators tried differs between the three numbers. Texture Map POP
+    `outsidenearfaru/v/w` are set to 0 after loading under the older number, whatever the file
+    says. The runs in 2025.33070 are in its row above.
 
 Sources: [CHANGELOG.md](../CHANGELOG.md) (the 0.2.1 section; "The knowledge base is rebuilt"; "Live
 tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-point entries);
@@ -158,8 +169,10 @@ tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-
 `KB/manifest.json` (`td_build`); `eval/ground_truth/td_census.json`;
 [reports/ticket80-eval-follow-ups.md](../reports/ticket80-eval-follow-ups.md) (section 5, the
 compile test); the descriptions of pull requests 104, 106, 107, 113, 114, 117, 119, 122, 125,
-126, 127, 129, 131, 132, 134, 137, 140, 141, 144, 151, 159, 165, 166, 170, 175 and 182, and
-the comment on pull request 192 that records ticket 101's live proof. Kept
+126, 127, 129, 131, 132, 134, 137, 140, 141, 144, 151, 159, 165, 166, 170, 175, 182 and 198
+(its "Measurements" section), and the comment on pull request 192 that records ticket 101's live
+proof; [KNOWN_ISSUES.md](KNOWN_ISSUES.md) ("A built file names an older build", "Texture Map POP
+`outsidenearfaru/v/w` from a built file"). Kept
 outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written comparison with
 2025.33070; ticket 92's report `report-declared-vs-starting-2025.33550.md`; the session notes of
 2026-12-23 `sync-and-live-checks-70-71-72.md` (tickets 70 and 72) and `ticket124-live-read.md`
@@ -189,7 +202,7 @@ requests 105, 138, 157 and 159.
 |---|---|---|
 | One operator at a time, built offline | The build gate builds each operator offline, collapses and expands it with TouchDesigner's own tools and compares it with a live capture. The README reports 636 of 636 operator tokens exact. | It runs in no CI lane: it is a local check before merging a builder change. |
 | Small networks built offline by an agent | 11 build scenarios: a CHOP chain with an expression, TOP feedback, SOP displacement, instancing, a palette component (audioAnalysis), a GLSL TOP and a GLSL POP shader, a CHOP Execute callback, an external `.tox` reference, one design as both `.tox` and `.toe`, and a scene of 12 or more operators in three families. Plus three scenarios that register a user's component and find it again. Scored from the files on disk and a separate run of the validator. The second skills A/B round ran four of them (s02, s04, s06, s07) twelve times each. | The eval does not open the built files in TouchDesigner; the 23 GLSL builds of the A/B round were loaded by hand afterwards. On the CI runner the nightly replay skips every scenario that builds a file (no TouchDesigner tools there): only s09, s14 and s19–s21 are compared (s18 is replayed, but has no pass rate in the baseline, so it cannot fail the run). |
-| Built files opened in TouchDesigner | Custom parameters and POP point lists, built and read back in 2025.33070. Wires into and out of palette components survive loading. In 2025.33550: a `.tox` with the five operators new there, opened with the right types, wire and values (pull request 113); three `.toe` files of ticket 72, with embedded and with linked shaders; components built with no parameters set, whose 590 operators were read back for ticket 92; ten `.tox` files whose 87 operators started like the same operators made by script, on all 124 starting values written (ticket 101, pull request 192); the 23 stored GLSL builds of the A/B round (pull request 159). | A component that is only partly wired from outside "is not yet confirmed in TD". The `.toe` files of ticket 72 were opened in 2025.33550 only. |
+| Built files opened in TouchDesigner | Custom parameters and POP point lists, built and read back in 2025.33070. Wires into and out of palette components survive loading. In 2025.33550: a `.tox` with the five operators new there, opened with the right types, wire and values (pull request 113); three `.toe` files of ticket 72, with embedded and with linked shaders; components built with no parameters set, whose 590 operators were read back for ticket 92; ten `.tox` files whose 87 operators started like the same operators made by script, on all 124 starting values written (ticket 101, pull request 192); `.tox` files under three build numbers and a `.toe` that names 2025.33550 (ticket 100, pull request 198); the 23 stored GLSL builds of the A/B round (pull request 159). In 2025.33070: `.toe` files that name 2025.31760, 2025.33070 and 2025.33550, each in a process of its own, and a script's `loadTox()` of a `.tox` that names 2025.33550, which stopped on the dialog (ticket 100). | A component that is only partly wired from outside "is not yet confirmed in TD". The `.toe` files of ticket 72 were opened in 2025.33550 only. No built `.toe` that names 2025.31760 with ticket 100's seven parameters written has been opened in 2025.33550 (ticket 142 carries it). |
 | Live edits in an open project | The acceptance probes P10 and P16–P21: class docs, identity, topology, capture, diagnostics, mutation status, a create-edit-delete round trip inside a throwaway container (P19) and a save checkpoint (P20). P19 and P20 run only with `TD_ACCEPT_LIVE=1`; with TouchDesigner closed the others pass on the "not running" answer. The release checklist names two manual live suites (ladder phases 3–5, Penrose P10–P12). From 2026-12-18 the changes to the webserver component's behaviour were checked by hand before merging, in a scratch component of a test project, and each pull request's description records the steps and results (pull requests 106, 122, 125, 126, 127, 129, 131, 140, 151, 165). The quality pass of pull request 128 changed the component's code without a live check. | Never against a running TouchDesigner in CI. The three live eval scenarios have never been captured. The steps and results of the manual suites are not in this repository. |
 | Existing files read offline | The acceptance probes for `expand_toe_file`; scenario s11 reads Derivative's `bloom.tox` (0 of 5 at its baseline, a known gap). The component parser on the palette TouchDesigner ships: `tests/engine/test_real_palette_parse.py` reads the palette of the installed TouchDesigner (pull request 144), and four changes to the parser compared its old and new answers on both palettes (pull requests 152, 155, 162 and 182; in 182, every record: 281 components and 9,596 parameter records of 2025.33070, 280 and 9,598 of 2025.33550). | No CI lane: a hosted runner has neither TouchDesigner's file tools nor its palette, so these tests skip there. No eval scenario reads a file other than `bloom.tox` (s11). |
 | Network setups | With the local-only lock on, a call to the machine's own network address was refused (pull request 102). | No recorded run with the client on one machine and TouchDesigner on another. |
@@ -202,7 +215,7 @@ Sources: [eval/build_gate/README.md](../eval/build_gate/README.md); [docs/CI.md]
 into components); [CHANGELOG.md](../CHANGELOG.md) ("How to build is chosen by the job");
 [reports/ticket31-ab-round-2.md](../reports/ticket31-ab-round-2.md); the descriptions of pull
 requests 102, 106, 113, 122, 125, 126, 127, 128, 129, 131, 140, 144, 151, 152, 155, 159, 162, 165
-and 182; for tickets 72, 92 and 101, the records named under "TouchDesigner builds".
+and 182; for tickets 72, 92, 100 and 101, the records named under "TouchDesigner builds".
 
 ## When this page changes
 

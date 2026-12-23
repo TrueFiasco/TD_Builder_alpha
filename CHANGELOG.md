@@ -1756,8 +1756,13 @@
   adds ticket 101's live proof, recorded in a comment on pull request 192: ten built `.tox`
   files loaded in 2025.33550, 87 operators and 4,847 parameters compared with the same
   operators made by script, all 124 written starting values equal; 48 network, device, audio
-  and SDK operators were not loaded. No other pull request merged since `b9531091` recorded a
-  live run.
+  and SDK operators were not loaded. And ticket 100's measurements (pull request 198): in
+  2025.33070 a `.toe` that names 2025.33550 opens only after the "File load version conflict"
+  dialog and a script's `loadTox()` of such a `.tox` stops on it, while a built file, which
+  names 2025.31760, opened with no dialog there and in 2025.33550; and the 12 parameters on 8
+  operators that start elsewhere under the older number. The page says that no built `.toe`
+  naming 2025.31760 with the seven written has been opened in 2025.33550 yet (ticket 142). No
+  other pull request merged since `b9531091` recorded a live run.
 - **Every live tool call answers about 0.4 s sooner.** Each call builds a new HTTP
   client, and httpx loaded the whole certificate bundle for each one: about 450 ms on
   Windows, although TouchDesigner is reached over plain HTTP. The clients now share one

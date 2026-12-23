@@ -2185,6 +2185,13 @@
     list or JSON as text in place of the object of `{table name: rows}`, and a table whose
     rows are a number, `true` or an object. The rows were left out without a word.
 
+  Measured on 6,464 designs (the test suite's, the reviews', the hand-written ones with
+  106 new shapes for this), through `td_validate`, the type check and both builders before
+  and after. Of the designs that existed, 91 no longer build: 90 hold an operator with no
+  name, 1 a `table_data` that is a list. None is refused for a wire the build took before,
+  and no built file differs. Two that `td_validate` refused, although the build takes
+  them, are valid. Of 116 different designs that models sent in stored runs, none changes
+  under the second or the fifth point.
   Not changed: the build still writes a wire from a source that is not there in three
   forms (`noise1/x`, `noise1_pixel`, and `glsl1_pixel` of a GLSL TOP that names its own
   shader DAT). `td_validate` refuses them at the top level only.

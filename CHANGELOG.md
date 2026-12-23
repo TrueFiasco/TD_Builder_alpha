@@ -415,6 +415,9 @@
   - *Menus that keep any word* carry `keeps_any_word`: the four channel menus of Ouster TOP and
     of Ouster Select TOP, tried live on 18 December. When the result of the full trial (ticket
     93) lies in `kb_build/corrections_data/`, the build adds its menus to these eight.
+  - *The result of the full trial is there* (ticket 93; one unknown word on 5,357 menus of
+    TouchDesigner 2025.33550). It names 72 menus on 41 operators; with the four of Ouster TOP,
+    which it did not try again, the next KB marks 76. The file holds names only.
 - **The documents no longer say the live bridge cannot be kept to this machine.**
   Three places said the Web Server DAT binds every interface and cannot be
   restricted. Measured on TouchDesigner 2025.33070: left blank, its Local Address

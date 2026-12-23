@@ -157,6 +157,27 @@ and it has no `set_menu` for scripts. A component from 1.17.0 on says which rule
 judges by; one that judges menu values by another rule than the client has (the
 engine's `RULE_VERSION`) is named in the answer, with which of the two to update.
 
+A component older than 1.18.0 reads a script's later relative `project.save` path
+only in the folder of the last save before it, also when that save may not have
+run (see "The folder a relative path is read in"): a save in a `try` body or a
+handler moves that folder for good, so a script whose relative save can land on a
+file that is there is let through. That is 1.16.0 and 1.17.0; a component older
+than 1.16.0 reads every relative path in the folder the project was in before the
+script. Nothing in the client says so: swap the component.
+It also counts the shader DAT of a stage a GLSL TOP does not run (see "The stage in
+use"): a GLSL TOP or GLSL Multi TOP in pixel mode whose compute DAT is gone or
+empty is not OK for it, though its shader compiled, and neither is one in compute
+mode without its pixel DAT. For `get_glsl_status` the client reads which stage was
+compiled from the Info DAT text of the status and leaves the DATs of the other
+stage out, as a current component does; an Info DAT text that names no stage, or
+both, leaves nothing out. Such a component also names it as missing in the receipt
+after an edit, which carries no Info DAT text. There the client adds `This
+webserver component is older than MCP API 1.18.0 and reads the shader DAT of
+every stage. A GLSL TOP runs its pixel stage or its compute stage (parameter Mode)
+and does not use the DAT of the other: if the DAT named here is of the stage that
+does not run, it is not what is wrong. get_glsl_status tells which stage was
+compiled.`
+
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
 `tests/unit/test_bridge_contract.py` checks two things about this section: a version
@@ -563,8 +584,22 @@ each save against the disk as it was then):
   number and not its own, so `snap.2.toe` and then `snap.1.toe` is allowed (it
   writes `snap.3.toe`, then `snap.2.toe`), and `snap.1.toe` and then `snap.2.toe`
   is refused (the second names the file the first wrote). A numbered save writes
-  `<base>.toe` too, either way. A relative path after a save to another folder is
-  read from that folder, where the project then is.
+  `<base>.toe` too, either way.
+- **The folder a relative path is read in.** A save moves the project to the
+  folder of its file, so a relative path after a save to another folder is read
+  from that folder, when that save has run by then. After a save that may not
+  have run (in a `try` body that has a handler, in a handler or an `else`, in a
+  branch, a loop or a function) the project is in one of two folders, the one
+  it was in or the one of that save. Since MCP API 1.18.0 the path is read in
+  each, and a file that is there in either refuses the save. The refusal then
+  names the file: `project.save('b.toe') can land on <file>, which already
+  exists: an earlier project.save in this script moves the project to another
+  folder only if it runs, and a relative path is read in the folder the project
+  is in by then.` A `finally` is read after however much of its `try` body ran.
+  What such a relative save writes counts as "may write" in each folder. (1.16.0
+  and 1.17.0 kept one folder, that of the last save they had read: a save in a
+  `try` body or a handler moved it for good, and one in a branch, a loop or a
+  function did not count.)
 - **"Writes" and "may write".** A save at the top level of the script (or of a
   `try` or `with` body there) has run by the time the next one does: the refusal
   says `an earlier project.save in this script writes` the file. A save in a
@@ -768,6 +803,26 @@ MAT) and `ptcomputedat`, `vertcomputedat`, `primcomputedat` (GLSL Copy POP). The
 last four joined the list in 1.16.0, so a text edit of a DAT one of them names
 now gets the compile receipt too, and `create_td_node` lists those set on a new
 operator among its wired shader DATs. `shader_pars` lists the ones an operator has.
+
+### The stage in use
+
+A GLSL TOP and a GLSL Multi TOP have the DATs of two kinds of stage: a pixel DAT
+with a vertex DAT, and a compute DAT. They run one kind, by their Mode parameter
+(`mode`: `vertexpixel` or `compute`, the menu's words on 2025.33550). A file
+built by `td_build_project` carries a stub in both DATs; in an edited network
+the DAT of the stage that does not run is often deleted. Since MCP API 1.18.0
+the status reads only the DATs of the stage in use: in `vertexpixel` mode
+`computedat` is left out, in `compute` mode `pixeldat` and `vertexdat` (and the
+older names `pdat` and `vdat`, which a GLSL TOP answers to as well). What is left
+out is in neither `shader_sources` nor `shader_pars`; `unused_shader_pars` names
+it, and is empty for every other operator. So a GLSL TOP in pixel mode whose
+compute DAT was deleted reads GLSL COMPILE OK when its shader compiled and GLSL
+COMPILE FAILED when it did not, with the pixel DAT as the source to edit (1.16.0
+and 1.17.0: MISSING SHADER naming the compute DAT, both times). The DAT of the
+stage in use still counts: gone or empty, it is a missing shader. An operator
+without a Mode parameter, or with a Mode this check does not know, has nothing
+left out. The `file_path` form still finds an operator through the DAT of either
+stage.
 
 ## Two components in one TouchDesigner
 

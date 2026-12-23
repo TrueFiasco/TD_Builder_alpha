@@ -245,8 +245,16 @@ def test_mixed_families_leave_a_bare_wire_to_the_wiring_stage():
 
 
 def test_a_component_with_no_in_operator_is_still_refused():
+    """By the wire rules td_validate shares with the build, in the build's own words and
+    before the stages run (ticket 74). It was the logical stage's "Cannot connect TOP to
+    COMP", which the stage could say only at the top level."""
+    from core.format_converter import DesignError
     comp = {"name": "c1", "type": "container", "family": "COMP", "operators": [_noise()]}
-    assert _logical(comp, ("n1", "c1")) == ["Cannot connect TOP to COMP"]
+    with pytest.raises(DesignError) as refused:
+        _logical(comp, ("n1", "c1"))
+    assert refused.value.problems == [
+        "Cannot wire 'n1' -> 'c1' into component 'c1': 'c1' contains no In operators, so "
+        "it has no inputs. Add an In op inside 'c1' and wire to it."]
 
 
 def test_an_empty_component_is_left_alone():

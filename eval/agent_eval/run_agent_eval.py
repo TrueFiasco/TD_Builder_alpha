@@ -469,6 +469,9 @@ def build_identity(cfg: dict, lane: str, model_id: str | None) -> dict:
             inproc.live_tool_names()),
         "guidance_hash": identity_mod.sha256_text(
             GUIDANCE_PATH.read_text(encoding="utf-8")),
+        # What every Lane-M trial's CLI loads (model_cli_command); replay
+        # starts no CLI.
+        "setting_sources": TRIAL_SETTING_SOURCES if lane == "model" else None,
         # Soft-warn tier (AGENT_IDENTITY_WARN_FIELDS): the engine
         # builder/validation code that produced this run (ENGINE_CODE_ROOTS).
         # Closes the server_version blind spot; warns on drift, never refuses.
@@ -503,29 +506,36 @@ def _cli_exe(cfg: dict) -> str:
     return exe
 
 
-# Claude Code variables a trial keeps from the shell the harness runs in: the
-# subscription token (D-A) and where Git Bash is. Every other one is dropped.
-CLAUDE_ENV_KEPT = ("CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH")
-_HOST_SESSION_ENV_RE = re.compile(
-    r"^(CLAUDE_CODE_.*|CLAUDE_AGENT_SDK_.*|CLAUDE_PREVIEW_.*|CLAUDECODE|CLAUDE_EFFORT|CLAUDE_PID)$",
-    re.IGNORECASE)
-
-
-def _subprocess_env() -> dict:
-    # Drop what a surrounding Claude Code or desktop-app session puts in the
-    # environment (found 2026-12-23, CLI 2.1.354, by reading the requests the
-    # stand-in API records). Inherited, it gave every arm an extra instruction
-    # paragraph and the account e-mail, and the skill arm five more bundled
-    # skills: the skill list then passed Claude Code's size limit (about 8,000
-    # characters on a 200K-context model) and td-builder-howto was listed by
-    # name only, without the description that says when to load it.
-    env = {k: v for k, v in os.environ.items()
-           if k.upper() in CLAUDE_ENV_KEPT or not _HOST_SESSION_ENV_RE.match(k)}
-    # D-A: subscription auth only. Strip every key-shaped credential so the
-    # subprocess can only use the logged-in CLI; also strip model overrides.
-    for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL",
-                "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_BASE_URL"):
-        env.pop(var, None)
+# What a trial keeps from the shell the harness runs in: the names a program,
+# our server and the logged-in CLI need. Everything else is dropped, so a trial
+# is the same from a terminal and from a desktop-app session, and no key some
+# other program keeps in the environment reaches it. Until 2026-12-23 this was a
+# list of names to DROP; each new variable of the app passed it unseen (code
+# review 2026-12-23, finding 20). Names are compared without case.
+TRIAL_ENV_KEPT = frozenset((
+    # the subscription token (D-A), where Git Bash is, the CLI's own folder
+    "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CONFIG_DIR",
+    # Windows
+    "ALLUSERSPROFILE", "APPDATA", "COMPUTERNAME", "COMSPEC", "DRIVERDATA", "HOMEDRIVE",
+    "HOMEPATH", "LOCALAPPDATA", "LOGONSERVER", "NUMBER_OF_PROCESSORS", "ONEDRIVE", "OS",
+    "PATH", "PATHEXT", "PROGRAMDATA", "PSMODULEPATH", "PUBLIC", "SESSIONNAME",
+    "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "TMP", "USERNAME", "USERPROFILE", "WINDIR",
+    # macOS, Linux
+    "HOME", "LANG", "LANGUAGE", "LD_LIBRARY_PATH", "LOGNAME", "SHELL", "TMPDIR", "TZ", "USER",
+    # a network that needs a proxy or its own certificates
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+    # our server and the libraries it loads
+    "CACHE_ENABLED", "FALLBACK_TO_LOCAL", "GRAPH_DATA_PATH", "OMP_NUM_THREADS",
+    "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS",
+))
+TRIAL_ENV_KEPT_PREFIXES = (
+    "COMMONPROGRAM", "PROCESSOR_", "PROGRAMFILES", "PROGRAMW", "USERDOMAIN", "LC_", "XDG_",
+    "TD_", "EMBEDDING_", "RS_", "UNIFIED_", "HF_", "TRANSFORMERS_", "SENTENCE_TRANSFORMERS_",
+    "TOKENIZERS_", "TORCH_", "CUDA_",
+)
+# What every trial gets whatever the shell holds.
+TRIAL_ENV_SET = {
     # Auto-memory OFF, in every arm (found 2026-12-18 by sending a trial's
     # real request to a local stand-in API). Claude Code keys auto-memory to
     # the git repository, and a trial's cwd sits inside this repo (runs/ under
@@ -536,7 +546,36 @@ def _subprocess_env() -> dict:
     # books ERROR when a transcript still reports an auto-memory path
     # (score.py, the auto-memory check), so a CLI that stops honouring this
     # variable cannot contaminate a run quietly.
-    env[AUTO_MEMORY_OFF_ENV] = "1"
+    AUTO_MEMORY_OFF_ENV: "1",
+    # Two minutes for the MCP server to start (milliseconds). Claude Code gives
+    # it 30 seconds, then books it as failed and lets the model work with no
+    # tool: one of round 2's 48 trials. Reproduced free on 2.1.354 with a server
+    # made to need 35 s: "failed" without this, connected with it.
+    "MCP_TIMEOUT": "120000",
+    # One CLI version for a whole run: the identity records it once.
+    "DISABLE_AUTOUPDATER": "1",
+}
+
+
+def trial_keeps_env(name: str) -> bool:
+    """Whether a trial inherits this variable (TRIAL_ENV_KEPT)."""
+    upper = name.upper()
+    return upper in TRIAL_ENV_KEPT or upper.startswith(TRIAL_ENV_KEPT_PREFIXES)
+
+
+def _subprocess_env() -> dict:
+    """A trial's environment: the kept names of this shell, then TRIAL_ENV_SET.
+
+    D-A: subscription auth only. No key and no model override is on the kept
+    list, so the CLI can only use its own login. What inheriting everything
+    did (found 2026-12-23, CLI 2.1.354, in the requests the stand-in API
+    records): every arm got an extra instruction paragraph and the account
+    e-mail, and the skill arm five more bundled skills, which pushed the skill
+    list past Claude Code's size limit (about 8,000 characters on a
+    200K-context model), so td-builder-howto was listed by name only, without
+    the description that says when to load it."""
+    env = {k: v for k, v in os.environ.items() if trial_keeps_env(k)}
+    env.update(TRIAL_ENV_SET)
     return env
 
 
@@ -967,7 +1006,10 @@ def run_sweep(args, cfg, scenarios, lane, model_id, identity) -> dict:
 
     return {"run_id": run_id, "sweep_dir": sweep_dir, "results": results,
             "spent_usd": round(spent, 4), "aborted": aborted,
-            "identity": identity, "lane": lane, "arm": arm.describe()}
+            "identity": identity, "lane": lane, "arm": arm.describe(),
+            # The compare counts a scenario only where a FAIL is red, and a
+            # gate scenario's FAIL is red at any baseline pass rate.
+            "gates": sorted(s["id"] for s in scenarios if s.get("gate"))}
 
 
 def combine_verdict(trials: list) -> str:
@@ -1216,7 +1258,8 @@ def capture_baseline(args, cfg, sweep: dict, scenarios: list):
         # identity, while the file's top-level identity block describes only
         # this sweep. Record the reuse + any identity drift in _provenance.
         mism, _ = identity_mod.identity_mismatches(
-            sweep["identity"], prior.get("identity"),
+            sweep["identity"],
+            identity_mod.with_known_setting_sources(prior.get("identity")),
             identity_mod.AGENT_IDENTITY_FIELDS
             + identity_mod.AGENT_IDENTITY_WARN_FIELDS)
         prov = dict(prior.get("_provenance") or {})
@@ -1282,13 +1325,18 @@ DEFAULT_MIN_COMPARED = 1
 
 def compare_against(args, sweep: dict) -> int:
     """Diff the sweep's verdicts against a baseline. Exit 0 clean, 1 a
-    regression (baseline pass rate 1.0, now FAIL), 3 refused (identity drift),
-    4 fewer scenarios compared than the minimum (EXIT_TOO_FEW_COMPARED).
+    regression (baseline pass rate 1.0, now FAIL) or a gate scenario FAILed,
+    3 refused (identity drift), 4 fewer scenarios compared than the minimum
+    (EXIT_TOO_FEW_COMPARED).
 
-    A scenario is COMPARED only when it was scored now (PASS or FAIL) and the
-    baseline holds a pass rate for it. One the baseline has no pass rate for
-    (s18: blessed trace, never captured) is replayed and shown, but nothing is
-    compared, so it can never be a regression and is not counted."""
+    A scenario is COMPARED only when it was scored now (PASS or FAIL), the
+    baseline holds a pass rate for it, and a FAIL now would turn the run red:
+    its baseline is 5/5 (the FAIL is a regression) or it is a gate scenario
+    (sweep["gates"]). One the baseline has no pass rate for (s18: blessed
+    trace, never captured), or one recorded below 5/5 that is not a gate
+    scenario, is replayed and shown, but cannot fail the run, so it is not
+    counted (code review 2026-12-23, finding 14). A model-lane FAIL on a
+    scenario recorded at 4/5 is what 4/5 means, so it stays out of the red."""
     prior = json.loads(Path(args.compare).read_text(encoding="utf-8"))
     fields = identity_mod.AGENT_IDENTITY_FIELDS
     if sweep["lane"] == "replay":
@@ -1302,18 +1350,23 @@ def compare_against(args, sweep: dict) -> int:
         # every guidance.md edit would false-refuse this compare permanently.
         # The comparison still refuses on every environment field replay
         # actually exercises (scenario set, server, KB, tool surfaces).
+        # setting_sources joins them: it says what a trial's CLI loaded, and
+        # replay starts no CLI.
         fields = tuple(f for f in fields
-                       if f not in ("model_id", "cli_version", "guidance_hash"))
-        print("[compare] replay lane: model_id/cli_version/guidance_hash "
-              "excluded from the identity check (model-lane facts; a replay "
-              "sweep has no model, no CLI, and injects no guidance)",
-              file=sys.stderr)
+                       if f not in ("model_id", "cli_version", "guidance_hash",
+                                    "setting_sources"))
+        print("[compare] replay lane: model_id/cli_version/guidance_hash/"
+              "setting_sources excluded from the identity check (model-lane "
+              "facts; a replay sweep has no model, no CLI, and injects no "
+              "guidance)", file=sys.stderr)
+    # A model-lane baseline from before setting_sources loaded the CLI's
+    # default sources (identity.with_known_setting_sources): known, so compared.
+    prior_identity = identity_mod.with_known_setting_sources(prior.get("identity"))
     mism, unknown = identity_mod.identity_mismatches(
-        sweep["identity"], prior.get("identity"), fields)
+        sweep["identity"], prior_identity, fields)
     # A/B arm fields: compared only when either side carries one, so two runs
     # without an arm compare exactly as before.
-    mism += identity_mod.arm_identity_mismatches(sweep["identity"],
-                                                 prior.get("identity"))
+    mism += identity_mod.arm_identity_mismatches(sweep["identity"], prior_identity)
     if unknown:
         print(f"[compare] WARNING: prior baseline has no identity for "
               f"{unknown} — treating as unknown, proceeding.", file=sys.stderr)
@@ -1344,9 +1397,11 @@ def compare_against(args, sweep: dict) -> int:
               f"{warn_unknown} — unknown, proceeding (stamped at next capture).")
 
     combined = {sid: combine_verdict(t) for sid, t in sweep["results"].items()}
+    gates = set(sweep.get("gates") or ())
     minimum = getattr(args, "min_compared", None) or DEFAULT_MIN_COMPARED
     print(f"\nDELTA vs {args.compare}:")
-    regressions, compared, skipped, no_rate = [], 0, 0, []
+    regressions, gate_fails, compared, skipped = [], [], 0, 0
+    no_rate, cannot_fail = [], []
     for sid in sorted(combined):
         pr = (prior.get("scenarios") or {}).get(sid, {}).get("pass_rate")
         cur = combined[sid]
@@ -1358,31 +1413,46 @@ def compare_against(args, sweep: dict) -> int:
             if pr is None:
                 no_rate.append(sid)
                 marker = "  (no pass rate in the baseline: not compared)"
-            else:
+            elif pr == 1.0 or sid in gates:
                 compared += 1
+            else:
+                cannot_fail.append(f"{sid} (baseline pass rate {pr}, not a gate scenario)")
+                marker = "  (below 5/5 and not a gate scenario: not compared)"
         if pr == 1.0 and cur == "FAIL":
             marker = "  <-- REGRESSION vs 5/5 baseline"
             regressions.append(sid)
+        elif pr is not None and sid in gates and cur == "FAIL":
+            marker = "  <-- gate scenario FAILED"
+            gate_fails.append(sid)
         elif pr not in (None, 1.0) and cur == "PASS":
-            marker = "  (improved vs baseline)"
+            marker = "  (improved vs baseline)" + (
+                "" if sid in gates else "; below 5/5 and not a gate scenario: not compared")
         print(f"  {sid:22s} baseline_pass_rate={pr}  now={cur}{marker}")
     print(f"\ncompared {compared}, skipped {skipped}, "
           f"regressions {len(regressions)}"
           + (f": {', '.join(regressions)}" if regressions else ""))
+    if gate_fails:
+        print(f"gate scenarios failed: {', '.join(gate_fails)} (baseline below 5/5; "
+              f"a gate scenario's FAIL is red at any pass rate)")
     if no_rate:
         print(f"not compared, no pass rate in the baseline: {', '.join(no_rate)} "
               f"(a capture that records them makes them count)")
+    if cannot_fail:
+        print(f"not compared, a FAIL cannot turn the run red: {', '.join(cannot_fail)}")
     if compared < minimum:
         # Also when it found a regression: the regression stays in the line
         # above, and the workflow annotates both.
         print(f"TOO FEW COMPARED: {compared} compared, the minimum is {minimum} "
-              f"(--min-compared). The scenarios above that were skipped, errored "
-              f"or have no baseline pass rate did not count.")
+              f"(--min-compared). The scenarios above that were skipped, errored, "
+              f"have no baseline pass rate, or are below 5/5 and not a gate "
+              f"scenario did not count.")
         return EXIT_TOO_FEW_COMPARED
     # A regression is a red result, not a footnote: exit 1 (main keeps the
     # worst of this and the sweep's own code: 4 too few > 3 refused > 2 error
-    # > 1 red; 3 never meets 4, a refused compare counts nothing).
-    return 1 if regressions else 0
+    # > 1 red; 3 never meets 4, a refused compare counts nothing). A gate
+    # scenario's FAIL is red in the sweep's own code too; the compare says so
+    # as well, so that "compared" means "a FAIL here is red" in this function.
+    return 1 if regressions or gate_fails else 0
 
 
 def bless(args, cfg):

@@ -250,16 +250,19 @@ def _warned(findings):
 
 
 def test_an_item_list_is_checked_on_the_nodes_the_builder_writes(tmp_path):
-    # Of two child lists the builder writes the first; the check walked "operators" and
-    # "children" both, and warned about an operator that is never written.
+    # Of two child lists the reader takes the first; the check walked "operators" and
+    # "children" both, and warned about an operator that is never written. (The build
+    # wrote the first list and left the other out without a word; since ticket 78 it
+    # refuses the design and names the operator.)
     both = {"operators": [_comp(operators=[_line()], children=[_line(name="never_written")])]}
     found = item_lists.design_item_list_findings(both)
     assert len(found) == 1 and "never_written" not in found[0][1]
-    assert _warned(found) == _build_warnings(tmp_path / "both", both)
-    # The children of an operator that is not a component are not written at all.
+    assert "'never_written' would not be built" in _refusal(tmp_path / "both", both)
+    # The children of an operator that is not a component are not read at all, and the
+    # build refuses them the same way.
     loose = {"operators": [{"name": "n", "type": "null", "family": "TOP", "children": [_line()]}]}
     assert item_lists.design_item_list_findings(loose) == []
-    assert _build_warnings(tmp_path / "loose", loose) == []
+    assert "not a component" in _refusal(tmp_path / "loose", loose)
 
 
 @pytest.mark.parametrize("spelled", ["operators", "network.operators", "children"])
@@ -346,9 +349,17 @@ def test_the_paths_td_validate_knows_are_the_nodes_the_builder_writes(tmp_path):
     assert declared_paths(design) == {
         "/project1/c", "/project1/c/a", "/project1/n", "/project1/box", "/project1/box/b",
         "/project1/box/inner", "/project1/box/inner/d"}
-    b = _builder(tmp_path)
-    b.build_from_design(copy.deepcopy(design), "p")
-    assert declared_paths(design) == _written_paths(b)
+    # Ticket 78: the build no longer leaves the two unread lists out in silence, it
+    # refuses the design and names both operators.
+    refusal = _refusal(tmp_path / "refused", design)
+    assert "'never_written'" in refusal and "'loose'" in refusal
+    # Without them the paths td_validate knows are the nodes written.
+    read = copy.deepcopy(design)
+    del read["operators"][0]["children"], read["operators"][1]["children"]
+    assert declared_paths(read) == declared_paths(design)
+    b = _builder(tmp_path / "built")
+    b.build_from_design(copy.deepcopy(read), "p")
+    assert declared_paths(read) == _written_paths(b)
 
 
 _NO_SUCH = {"name": "x", "type": "nosuchoperator", "family": "TOP"}
@@ -419,6 +430,18 @@ DESIGNS = {
          "network": {"operators": [_top("a")]}},
         {"name": "c3", "type": "COMP:geo", "children": [
             {"name": "s", "type": "sphere", "family": "SOP"}]}]},
+    # ticket 74: the type spellings whose children the build dropped and td_validate
+    # did not look at (the lower-case form is refused at the top level for giving no
+    # family, so it is nested here)
+    "a component operator, the family as a suffix": {"operators": [
+        {"name": "c1", "type": "baseCOMP", "operators": [_top("a")]},
+        {"name": "c2", "type": "containerCOMP", "network": {"operators": [_top("a")]}},
+        {"name": "c3", "type": "geometryCOMP", "children": [
+            {"name": "s", "type": "sphere", "family": "SOP"}]},
+        {"name": "c4", "type": "geoCOMP", "operators": [
+            {"name": "deep", "type": "baseCOMP", "children": [_top("d")]},
+            {"name": "low", "type": "basecomp", "operators": [_top("e")]},
+            {"name": "mixed", "type": "containerComp", "network": {"operators": [_top("f")]}}]}]},
     "three levels": {"operators": [_top("a"), {"name": "c", "type": "base", "family": "COMP",
                                                "operators": [_top("b"), _top("b2"), {
                                                    "name": "deep", "type": "container",

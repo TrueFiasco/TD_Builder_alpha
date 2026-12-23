@@ -72,9 +72,15 @@ def test_critic_prose_uses_the_same_pass_marks():
 # --- 2. one name for shader / DAT text ----------------------------------------
 
 def test_the_taught_names_are_the_builders_own():
+    # The fields a text is read from are in core/design_parts.py since ticket 78: the
+    # builder asks it, and so does td_validate.
+    parts = _read(REPO / "MCP" / "engine" / "core" / "design_parts.py")
+    assert re.search(r'"pixel":\s*\[\s*"shader"', parts), "the builder no longer reads `shader`"
+    assert re.search(r'SCRIPT_FIELDS = \([^)]*"content"', parts) and re.search(
+        r'ROWS_FIELDS = \("content"', parts), "the builder no longer reads a DAT's `content`"
     bridge = _read(BRIDGE)
-    assert re.search(r'"pixel":\s*\[\s*"shader"', bridge), "the builder no longer reads `shader`"
-    assert 'op.get("content"' in bridge, "the builder no longer reads a DAT's `content`"
+    for call in ("_PARTS.docked_text(", "_PARTS.dat_script(", "_PARTS.dat_rows("):
+        assert call in bridge, f"the builder no longer reads its text fields through {call}"
     server = re.sub(r'"\s*\n\s*"', "", _read(SERVER))  # join adjacent string literals
     assert "GLSL ops take the shader in `shader`" in server
 

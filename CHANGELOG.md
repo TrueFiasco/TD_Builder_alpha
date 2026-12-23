@@ -88,6 +88,14 @@
   by the same rule as the error tools; on 2025.33550 a walk from the root left them out
   already (measured: 847 operators both ways), so its answers are the same there.
   `GLSL COMPILE FAILED` and `GLSL COMPILE OK` read as before.
+- **The guard on KB notes checks the names and menu words inside the texts** (review of 23
+  December, findings 11 and 12; build inputs and tests only). Until now a wrong menu word or
+  a misspelt parameter in a note passed. Now every operator a note or recipe is keyed to,
+  every parameter written as `name='word'`, quoted or bare, and every quoted menu word is
+  checked against what TouchDesigner 2025.33550 has; a word that only looks like a name is on
+  a short list with its reason. All notes and recipes so far pass unchanged. And a KB build
+  refuses to start from a registry that already holds the build's notes (a published
+  `KB/operators.json`): a removed note would stay in it, a reworded one appear twice.
 - **A failing search test on a pull request now shows red** (defect-remediation ticket
   27). The `retrieval-pr` job runs the search tests on pull requests that touch the
   search code or the KB. It was on trial: it showed green whatever the tests did. The
@@ -554,6 +562,49 @@
     nothing or as a word was set to 0 and the odd value written back. It is left alone.
   - Four test assertions that an earlier clean-up had weakened are back, and one test
     calls every live tool with a failed result and expects a tool error.
+- **A component keeps its children however its type is spelled** (ticket 74). A design
+  that gave a component as `{"name": "c", "type": "baseCOMP", "operators": [...]}` was
+  built as an empty Base COMP, with no warning, and `td_validate` called the design valid
+  without looking at the children. Only the spellings `base`, `COMP:base` and
+  `"family": "COMP"` kept them: the rule went by a list of type names. It now goes by the
+  token the builder writes: an operator whose token is `COMP:...` is a component, and
+  with children it is written with them. Measured on `main`: 19 spellings lost the
+  children in a `.toe` and a `.tox` build (`baseCOMP`, `basecomp`, `baseComp`,
+  `containerCOMP`, `geometryCOMP`, `geoCOMP`, `cameraCOMP`, `replicatorCOMP`, …), under
+  each of the three child keys. A tool call could reach the loss with the `xCOMP` forms,
+  TouchDesigner's own type names: `td_build_project` refuses the lower-case and mixed
+  forms before it builds, for giving no family. One test walks 33 spellings; the files
+  are those the `"family": "COMP"` spelling builds, byte for byte. `td_validate` reads the same rule, so
+  it now checks those children (a made-up type inside a `baseCOMP` is an error, it was
+  not seen). The rule is `design.is_comp_type` (`MCP/engine/core/design.py`).
+  Two smaller gaps of the same kind are closed with it:
+  - *A wire into a component with no In ops.* `td_validate` passed it below the top
+    level and the build stopped at it. It is in the wire rules both read now
+    (`core/wires.py`), in the build's sentence, at any depth; the build says it before
+    it writes a file.
+  - *A component with no name* was built at `[0, 0]`, on top of its neighbours: the
+    layout planner looked for it as `op<index>`, the writer calls it `container`. It
+    gets the place a named one gets.
+  A third was no gap between the tools and has a test now: a component that gives no
+  family (`"type": "container"`) is refused by `td_validate` and, before any build, by
+  `td_build_project`'s type check; only the builder class underneath takes it.
+  Two more are written up in `docs/KNOWN_ISSUES.md` with the counts, not changed:
+  `td_validate` refuses a wire between two families, which the build writes, and four
+  other component wire rules are still applied by the build alone. Also there: a component
+  with children gets no docked helper DAT (a Replicator COMP's callbacks DAT), whatever
+  its spelling.
+  **The comparison scripts are in the repository now** (`scripts/design_corpus/`, with a
+  README): collect the designs of the tests, the replay traces and Track A, run each
+  through `td_validate` and both builders with the code before a change and after it,
+  and name every design that differs. For this change, on 1,595 designs (the 1,195 of
+  ticket 59, 132 from a new recording of the tests, 268 added for the spellings and the gaps):
+  1,438 identical; 145 have their children now, each a design that uses one of the 19
+  spellings; 7 are the wire into a component with no In ops; 5 the unnamed component.
+  Among the designs `main` already had, three differ: an existing test of that wire
+  (not valid before or after, in the build's sentence now) and two existing tests of an
+  unnamed component. The answers of `td_validate` that moved from valid are all among
+  the designs added here: that wire (5 designs the build refused already) and a made-up
+  operator type inside a `baseCOMP` (1 design, an error now that the children are read).
 - **One reader for a design** (ticket 59, stages 1 and 2). A design can hold a node's
   children under `operators`, `network.operators`, `children` or the `"parent"` form, and
   its parameters under `params`, `parameters`, `expressions` or a list of expressions
@@ -607,6 +658,97 @@
   designs for parameters that exist in TouchDesigner and are missing from the KB's
   parameter lists (`pageindex` and 208 others), so it waits for those lists to come from
   measurement. The menu-value check (stage 3 of the ticket) waits for its own ticket.
+- **A build no longer leaves a part of the design out and answers SUCCESS** (ticket 78).
+  In the second skills A/B round (48 model trials) 11 of the 12 failed trials, in every
+  arm, had one cause: the design named the right part, `td_build_project` left it out
+  and answered SUCCESS, and `td_validate` had called the design valid. Three losses:
+  - *A component described twice.* `geo1` among the operators as a Geometry COMP with its
+    instancing parameters, and an entry named `geo1` under `containers` for what goes
+    inside it. The `.tox` build wrote a plain Container over the Geometry COMP and the
+    parameters were gone (the `.toe` build ended right only because it writes operators
+    after containers). An operator and a `containers` entry of the same name on the same
+    level are one component now, at any depth: the operator's type, parameters and
+    position, the entry's operators, wires and containers inside it (`design.joined`,
+    `MCP/engine/core/design.py`). `td_validate` reads the same node, so a wire into it
+    is checked against the In ops it really has. A pair that cannot be one node is
+    refused and both places are named: two types, two positions, one parameter with two
+    values, an inside listed in both, an operator that is no component or that loads
+    its inside from a file.
+  - *Shader text beside a link parameter.* A GLSL TOP with `pixel_shader` and
+    `"pixeldat": "glsl1_pixel"`, a GLSL POP with its shader and `computedat`. The link
+    was read as "the design brings its own DAT": no DAT was made and the text was thrown
+    away. The text now lands in the DAT the link names. The build docks that DAT under
+    the linked name when the design has no operator of the name; a DAT of the design
+    that has no text takes it; one with the same text is left alone. Refused, both
+    places named: a DAT with another text, an operator that is no DAT, a link that is a
+    path or an expression. Embedding is as ticket 72 left it: the text is inside the
+    built file unless the design says `"standalone": false`. The same holds with no
+    link for a Text DAT the design names like the helper (`glsl1_pixel`): it takes the
+    operator's text and the operator is linked to it, whichever of the two is listed
+    first. Listed first it used to stay empty and unlinked.
+  - *Rows passed in the tool's `table_data` argument beside `network_design`* never
+    reached the builder, and the Table DAT was built empty. Found by sending the stored
+    calls through the tool itself: 7 of the 70 stored builds passed their rows that
+    way. The tool now puts the argument's rows into the design on every route, beside
+    the design's own `table_data` (which it used to replace); two different sets of rows
+    for one table are refused.
+
+  Under them is one check in two halves (`MCP/engine/core/design_parts.py`), shared by
+  `td_validate` and both builders:
+  - *Before a file is written*, `settle` works out where every operator and every text
+    of the design goes. What no build would write is a refusal that names it, in the
+    same sentence from `td_validate` and from the build: two nodes of one name in one
+    place; operators listed under a second child key of a node, inside an operator that
+    is no component, inside a component that loads its inside from a file, or, for a
+    `.tox`, inside a parent of the `"parent"` form; a text field on a node that has no
+    DAT for it (`"content"` on a CHOP, `"script"` on a component written with children);
+    one text in two fields with two contents; rows in `table_data` for a name no DAT
+    has. Each of these was built before, with the part left out. Two more stopped the
+    build with a Python error and are a sentence now: a list given as shader text, and
+    a child key given as an object (`"children": {"operators": [...]}`, which a model
+    wrote in the first A/B round and `td_validate` called valid).
+  - *Before a build answers*, it reads back what it wrote: every operator of the design
+    is in the working folder with its type, and every text is in its DAT, or in the
+    file a linked build links. A missing one fails the build with a sentence that names
+    it, and no file is collapsed from the folder. A test takes a part away after the
+    design is read (an operator, an operator inside a component, a shader, a table's
+    rows, an operator's type) and gets that failure from both builders and from the
+    tool.
+
+  The fields a text is read from are in `design_parts` once. The builder and the layout
+  planner ask it (`docked_text`, `dat_script`, `dat_rows`,
+  `node_layout.docked_children`), so what the check expects is what the builder writes:
+  98 operator types crossed with 21 text fields through both builders (4,116 builds)
+  gave no build the check stopped and none that was built against a refusal.
+
+  Measured without a model run. *The 70 stored `td_build_project` calls of both A/B
+  rounds, sent through the tool again with the models' own arguments:* of the 12 failed
+  trials of round 2, 11 pass their scenario's check and the twelfth fails as before (a
+  parameter the model set wrong); 6 more stored builds had lost a part the same way (4
+  of round 2 in trials that passed on a later build, 2 of round 1) and pass; 49 pass
+  before and after; 2 were refused then and are refused now; 1 of round 1 fails as
+  before (the model left an operator out). The 12 failed builds are a tracked fixture
+  (`tests/fixtures/ab_rounds_lost_parts.json`) with a test each.
+  *The design corpus* (`scripts/design_corpus/`), 1,794 designs: the 1,595 of ticket 74,
+  the 12 stored builds, 42 shapes written for this ticket, 145 from its tests. 1,672 are
+  identical. 62 build before and after with other files: 33 a component described
+  twice, 17 a text in the DAT the build makes for it, 10 a text in the design's own
+  DAT, 1 the link to such a DAT, 1 the order of its files. 60 are refused. 56 of them
+  were built with a part left out: 14 a pair that cannot be one node, 10 two child
+  lists on one node, 8 a text beside a link that cannot be followed, 6 rows in
+  `table_data`, 4 two nodes of one name, 4 a text with no DAT for it, 4 one text in two
+  fields, 2 operators inside an operator that is no component, 2 inside a component
+  that loads a file, 2 the `"parent"` form beside a list of its own (the `.tox` build
+  only). The other 4 give a child key as an object and ended in the Python error. Among
+  the 1,595 older designs 11 differ: 10 of those refusals (7 two child lists, 1 the
+  children of an operator that is no component, 1 the `"parent"` form, 1 two operators
+  of one name), each a design written earlier to pin that reading, and one GLSL TOP
+  that now gets the link to the design's DAT of its helper's name. The tests that
+  pinned a list left out now expect the refusal; which list the reader takes is
+  unchanged.
+  Written up in `docs/KNOWN_ISSUES.md`, not changed: the check reads operators and
+  text, not parameters; and a DAT named like a helper, listed before an operator that
+  carries no text of its own, is still not linked.
 - **`td_validate` reads a node's type and level the way the build does** (ticket 65).
   The layout planner decides where a node with no position goes and how much room the
   helper DATs docked under it need, and `td_validate` reads the same plan to name
@@ -660,6 +802,18 @@
   kind of parameter reads differently. A component you registered earlier keeps its old
   record until you register it again. The shipped KB does not change: the palette harvest
   does not use this parser.
+- **A registered component's buttons, headers and text fields are no longer numbers**
+  (ticket 81). `register_component` knew a button, a text field or a reference to an
+  operator or a file by a few exact codes; with an enable expression, a help text or
+  another save format it read a number from 0 to 1 and dropped the saved text with a
+  warning. It now goes by the part of the code that holds the type, with the same table
+  the builder writes from. Buttons read as `pulse` or `momentary` and headings as
+  `header`, without a default; text and references read as `string`. Text that looks like
+  a number stays text (`2025.31310` came back as `2025.3131`). In the palette of
+  2025.33550, 453 buttons and headers and 560 text fields were read as numbers and 216
+  saved values were dropped (2025.33070: 453, 561 and 217); all are 0 now, and no number,
+  switch or menu reads differently. Register a component again to refresh its record. The
+  shipped KB does not change.
 - **A nightly replay compare that compared too little is red** (ticket 67). It exited 0
   on `compared 0, skipped 21`. `--compare` now exits 4 when fewer scenarios were
   compared than `--min-compared` (default 1), and the nightly passes 5, the number a
@@ -685,6 +839,39 @@
   no KB, but ran only in the nightly KB job, so a pull request that removed a
   trial-isolation guard passed CI. The hermetic lane now runs `eval/agent_eval/tests`
   with a pass floor.
+- **Ticket 67's review follow-ups** (code review 2026-12-23, range 2):
+  - A scenario recorded below 5/5 that is not a gate scenario no longer counts as
+    compared: a FAIL there cannot turn the run red. Before, five such scenarios all
+    failing exited 0 with "compared 5". A gate scenario still counts at any pass rate,
+    and its FAIL is now red in the compare as well as in the sweep. Tonight's five
+    are at 5/5 and are gates, so the nightly's number stays five. If ticket 32's
+    re-capture records s18 at 4/5, it stays out.
+  - New hard identity field `setting_sources`. A model-lane compare against the
+    committed baseline, captured with the maintainer's user settings loaded, is now
+    refused instead of passing unremarked. No baseline was re-stamped.
+  - The pull-request step's floor is read from pytest's summary line, not from the
+    first "N passed" in the log. It is now `EVAL_TESTS_FLOOR`, 245, and
+    `tests/unit/test_ci_eval_steps.py` fails unless it equals the harness tests
+    collected without the new `requires_toecollapse` marker. That file runs in the
+    plain hermetic step, so removing the eval step no longer passes its own pull
+    request. It also runs both agent-eval steps' shell text with each outcome.
+  - `docs/CI.md` and `docs/WHAT_IS_TESTED.md` name the step and its floor, and the
+    Lane R exit list names 4. The floors table's last row, cut off by a blank line,
+    is back in the table.
+- **Agent eval: a trial gets only the environment it needs, and its server two minutes to
+  start** (ticket 80; code review 2026-12-23, finding 20). The runner dropped the desktop
+  app's variables by name, and about fifteen others still arrived, as did any key another
+  program keeps in the environment. It now keeps a fixed list (`TRIAL_ENV_KEPT`) and drops
+  the rest; `preflight.py` prints what it leaves out. A free check found that the fifteen
+  had not changed what a model was sent.
+  - One trial of the second A/B round ran without a single tool: Claude Code gives a tool
+    server 30 seconds to start. A trial now sets `MCP_TIMEOUT` to 120 seconds.
+  - A trial whose server is missing is an ERROR also when the model calls one of our tools
+    by name. Claude Code's own "No such tool available" counted as proof of a server, and
+    the trial was booked as the model's FAIL.
+  - `reports/ticket31-ab-round-2.md` is the round's report; `reports/ticket80-eval-follow-ups.md`
+    holds the s02 brightness decision and two scenario drafts (a compiled shader, a live
+    build). `EVAL_TESTS_FLOOR` goes from 245 to 249.
 - **The skill installer stays inside the skill folders it manages** (ticket 69,
   `scripts/install_skills.py`). A damaged manifest could steer a delete out of them:
   a file entry `"../x"` deleted a file beside the skill folder, and an absolute entry

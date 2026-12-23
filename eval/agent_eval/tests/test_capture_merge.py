@@ -150,6 +150,28 @@ def test_subset_capture_writes_disclosure_and_carries_provenance(
         "identity drift between reused and fresh records must be disclosed"
 
 
+def test_a_partial_recapture_discloses_that_the_reused_records_loaded_user_settings(
+        tmp_path, monkeypatch):
+    """Ticket 32 re-captures part of a baseline taken before pull request 139:
+    the reused records come from trials that loaded the maintainer's user
+    settings, the recaptured ones from trials that loaded the project's only."""
+    prior = {
+        "captured_with": {"lane": "model", "n": 5, "config": "guided",
+                          "run_id": "prior-run"},
+        "identity": {"kb_sha": "kb", "model_id": "m"},
+        "scenarios": {"s01_a": _record(), "s02_b": _record()},
+        "gate_set": ["s01_a", "s02_b"], "aspirational_set": [],
+        "unmeasurable_set": [],
+    }
+    _env(tmp_path, monkeypatch, {"s01_a": "1.0", "s02_b": "1.0"}, prior=prior)
+    out = _capture({"s02_b": _trials("s02_b", ["PASS"] * 5)}, [_sc("s02_b")],
+                   identity={"kb_sha": "kb", "model_id": "m",
+                             "setting_sources": "project"})
+    note = out["_provenance"]["partial_recapture_test-run"]
+    assert note["identity_drift_vs_prior"] == {
+        "setting_sources": {"prior": "user,project,local", "current": "project"}}
+
+
 def test_full_capture_stays_fresh_overwrite(tmp_path, monkeypatch, capsys):
     prior = {
         "captured_with": {"run_id": "prior-run"},

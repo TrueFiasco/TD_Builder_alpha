@@ -1914,6 +1914,36 @@ def _unknown_types(design: Dict) -> tuple:
     return unknown, no_family
 
 
+def _with_table_data(design_like, table_data):
+    """(the design with the rows of the tool's ``table_data`` argument in it, None), or
+    (None, an ERROR envelope) when one table gets two different sets of rows.
+
+    ``table_data`` is an argument of td_build_project beside ``design`` and
+    ``network_design``, and a design may carry a ``table_data`` of its own. Ticket 78:
+    beside ``network_design`` the argument never reached the builder and the Table DAT
+    was built empty; beside ``design`` it replaced the design's own entries. Now both are
+    kept, on either route. The design passed in is not written to."""
+    if not table_data or not isinstance(design_like, dict):
+        return design_like, None
+    own = design_like.get("table_data")
+    if isinstance(own, dict) and own and isinstance(table_data, dict):
+        def rows(value):
+            return [[str(c) for c in (r if isinstance(r, list) else [r])]
+                    for r in (value if isinstance(value, list) else [value])]
+        clash = sorted(n for n in table_data if n in own and rows(own[n]) != rows(table_data[n]))
+        if clash:
+            return None, {
+                "status": "ERROR",
+                "message": (f"'{clash[0]}' gets its rows twice, from the \"table_data\" "
+                            f"argument and from \"table_data\" in the design, and they "
+                            f"differ. Give the rows once."),
+            }
+        table_data = {**own, **table_data}
+    out = dict(design_like)
+    out["table_data"] = table_data
+    return out, None
+
+
 async def _run_build(network_design, design, table_data, project_name, output_dir, mode) -> dict:
     """Build a .tox/.toe and return the result envelope dict (callers run B08 pre-validation
     first). network_design -> ToeBuilderBridge advanced path; otherwise the simple
@@ -1921,11 +1951,17 @@ async def _run_build(network_design, design, table_data, project_name, output_di
     # BUG-1: a flat simple `design` requesting mode="toe" must reach ToeBuilderBridge, which
     # honors mode. The simple td_build_project() fallback below is tox-only and silently drops
     # `mode` -> a .toe request produced a .tox. Promote it to the advanced path (build_from_design
-    # accepts a flat design); fold table_data in first so network.get("table_data") still sees it.
+    # accepts a flat design).
     if not network_design and mode == "toe" and design:
         network_design = dict(design)
-        if table_data:
-            network_design["table_data"] = table_data
+    # Ticket 78: the rows of the `table_data` argument go into whichever design is built,
+    # so network.get("table_data") sees them on every route.
+    if network_design:
+        network_design, terr = _with_table_data(network_design, table_data)
+    else:
+        design, terr = _with_table_data(design, table_data)
+    if terr:
+        return terr
     # Single guard path (W4a): reject a design-level `palette` key on EITHER route
     # (advanced network_design, simple design, or a promoted design) with the one
     # shared envelope, before any builder runs. The simple td_build_project() path
@@ -2010,10 +2046,7 @@ async def _run_build(network_design, design, table_data, project_name, output_di
                 "message": _what_failed("td_build_project", e),
             }
 
-    # Simple design path
-    if table_data:
-        design = dict(design)
-        design["table_data"] = table_data
+    # Simple design path (the rows of `table_data` are in `design` already)
     result = await td_build_project(design, project_name, output_dir)
     # BUG-1 (fail loud): mode="toe" only reaches here in the degenerate case where promotion
     # above was skipped (falsy `design`). td_build_project is tox-only, so a SUCCESS here for a

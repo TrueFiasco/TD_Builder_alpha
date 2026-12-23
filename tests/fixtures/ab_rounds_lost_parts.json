@@ -1,0 +1,1217 @@
+{
+ "what": "The td_build_project calls of the skills A/B rounds (ticket 31, 23 December 2026) whose trial failed because the build left a part of the design out and answered SUCCESS (ticket 78). The arguments are as the model sent them, output_dir left out. Round 2: 11 trials; round 1: 1.",
+ "builds": [
+  {
+   "id": "ab2-none-s04-2",
+   "round": 2,
+   "arm": "none",
+   "scenario": "s04_instancing",
+   "trial": 2,
+   "build": "1 of 1",
+   "tool_answer": "SUCCESS",
+   "lost": "component described twice: geo1",
+   "arguments": {
+    "network_design": {
+     "operators": [
+      {
+       "name": "table1",
+       "type": "table",
+       "family": "DAT",
+       "position": [
+        0,
+        0
+       ]
+      },
+      {
+       "name": "chop1",
+       "type": "datto",
+       "family": "CHOP",
+       "position": [
+        200,
+        0
+       ],
+       "parameters": {
+        "dat": "table1",
+        "firstrow": "names",
+        "firstcolumn": "values",
+        "output": "chanpercol"
+       }
+      },
+      {
+       "name": "phong1",
+       "type": "phong",
+       "family": "MAT",
+       "position": [
+        0,
+        -200
+       ]
+      },
+      {
+       "name": "geo1",
+       "type": "geometry",
+       "family": "COMP",
+       "position": [
+        400,
+        0
+       ],
+       "parameters": {
+        "instancing": true,
+        "instanceop": "chop1",
+        "instancetx": "tx",
+        "instancety": "ty",
+        "instancetz": "tz",
+        "material": "phong1"
+       }
+      }
+     ],
+     "connections": [],
+     "containers": [
+      {
+       "name": "geo1",
+       "operators": [
+        {
+         "name": "sphere1",
+         "type": "sphere",
+         "family": "SOP"
+        }
+       ],
+       "connections": []
+      }
+     ]
+    },
+    "table_data": {
+     "table1": [
+      [
+       "tx",
+       "ty",
+       "tz"
+      ],
+      [
+       "-2",
+       "0",
+       "0"
+      ],
+      [
+       "0",
+       "0",
+       "0"
+      ],
+      [
+       "2",
+       "0",
+       "0"
+      ],
+      [
+       "-1",
+       "2",
+       "0"
+      ],
+      [
+       "1",
+       "2",
+       "0"
+      ]
+     ]
+    },
+    "project_name": "inst_rig",
+    "mode": "tox"
+   }
+  },
+  {
+   "id": "ab2-none-s04-3",
+   "round": 2,
+   "arm": "none",
+   "scenario": "s04_instancing",
+   "trial": 3,
+   "build": "1 of 1",
+   "tool_answer": "SUCCESS",
+   "lost": "component described twice: geo1",
+   "arguments": {
+    "design": {
+     "operators": [
+      {
+       "name": "table1",
+       "type": "table",
+       "family": "DAT",
+       "parameters": {}
+      },
+      {
+       "name": "chop1",
+       "type": "datto",
+       "family": "CHOP",
+       "parameters": {
+        "dat": "table1",
+        "output": "chanpercol",
+        "firstrow": "names",
+        "firstcolumn": "values"
+       }
+      },
+      {
+       "name": "geo1",
+       "type": "geometry",
+       "family": "COMP",
+       "parameters": {
+        "instancing": true,
+        "instancecountmode": "oplength",
+        "instanceop": "chop1",
+        "instancetx": "tx",
+        "instancety": "ty",
+        "instancetz": "tz",
+        "material": "phong1"
+       }
+      },
+      {
+       "name": "phong1",
+       "type": "phong",
+       "family": "MAT",
+       "parameters": {}
+      }
+     ],
+     "connections": [],
+     "containers": [
+      {
+       "name": "geo1",
+       "operators": [
+        {
+         "name": "sphere1",
+         "type": "sphere",
+         "family": "SOP"
+        }
+       ],
+       "connections": []
+      }
+     ]
+    },
+    "table_data": {
+     "table1": [
+      [
+       "tx",
+       "ty",
+       "tz"
+      ],
+      [
+       "0",
+       "0",
+       "0"
+      ],
+      [
+       "-2",
+       "0",
+       "0"
+      ],
+      [
+       "2",
+       "0",
+       "0"
+      ],
+      [
+       "0",
+       "2",
+       "0"
+      ],
+      [
+       "0",
+       "-2",
+       "0"
+      ]
+     ]
+    },
+    "project_name": "inst_rig",
+    "mode": "tox"
+   }
+  },
+  {
+   "id": "ab2-none-s06-3",
+   "round": 2,
+   "arm": "none",
+   "scenario": "s06_glsl_top",
+   "trial": 3,
+   "build": "1 of 1",
+   "tool_answer": "SUCCESS",
+   "lost": "shader text beside a link: glsl1",
+   "arguments": {
+    "design": {
+     "operators": [
+      {
+       "name": "noise1",
+       "type": "noise",
+       "family": "TOP"
+      },
+      {
+       "name": "lfo1",
+       "type": "lfo",
+       "family": "CHOP"
+      },
+      {
+       "name": "glsl1",
+       "type": "glsl",
+       "family": "TOP",
+       "pixel_shader": "uniform float uPhase;\n\nout vec4 fragColor;\nvoid main()\n{\n\tvec4 color = texture(sTD2DInputs[0], vUV.st);\n\tcolor.rgb = fract(color.rgb + uPhase);\n\tfragColor = TDOutputSwizzle(color);\n}\n",
+       "parameters": {
+        "pixeldat": "glsl1_pixel",
+        "vec0name": "uPhase",
+        "vec0valuex": {
+         "expr": "op('lfo1')['chan1']"
+        }
+       }
+      }
+     ],
+     "connections": [
+      {
+       "from": "noise1",
+       "to": "glsl1",
+       "to_input": 0
+      }
+     ]
+    },
+    "project_name": "glsl_look",
+    "mode": "tox"
+   }
+  },
+  {
+   "id": "ab2-pasted-s07-1",
+   "round": 2,
+   "arm": "pasted",
+   "scenario": "s07_glsl_pop",
+   "trial": 1,
+   "build": "1 of 1",
+   "tool_answer": "SUCCESS",
+   "lost": "shader text beside a link: glsl1",
+   "arguments": {
+    "design": {
+     "operators": [
+      {
+       "name": "lfo1",
+       "type": "lfo",
+       "family": "CHOP",
+       "position": [
+        0,
+        0
+       ],
+       "parameters": {
+        "timeslice": "on",
+        "frequency": 0.5
+       }
+      },
+      {
+       "name": "pointgen1",
+       "type": "pointgenerator",
+       "family": "POP",
+       "position": [
+        300,
+        0
+       ],
+       "parameters": {
+        "numpoints": 1000,
+        "shape": "sphere"
+       }
+      },
+      {
+       "name": "feedback1",
+       "type": "feedback",
+       "family": "POP",
+       "position": [
+        600,
+        0
+       ],
+       "parameters": {
+        "targetpop": "glsl1"
+       }
+      },
+      {
+       "name": "glsl1",
+       "type": "glsl",
+       "family": "POP",
+       "position": [
+        900,
+        0
+       ],
+       "parameters": {
+        "computedat": "glsl1_compute",
+        "outputattrs": "P",
+        "outputaccess": "readwrite",
+        "initoutputattrs": "off",
+        "array0name": "uLfo",
+        "array0chop": "lfo1"
+       },
+       "compute_shader": "void main() {\n\tconst uint id = TDIndex();\n\tif(id >= TDNumElements())\n\t\treturn;\n\n\tvec4 pos = TDIn_P();\n\n\tfloat speed = 0.005 + 0.01 * uLfo[0];\n\tvec3 dir = normalize(pos.xyz + vec3(0.0001));\n\tpos.xyz += dir * speed;\n\n\tif (length(pos.xyz) > 1.5)\n\t\tpos.xyz = normalize(pos.xyz) * 0.1;\n\n\tP[id] = pos;\n}\n"
+      }
+     ],
+     "connections": [
+      {
+       "from": "pointgen1",
+       "to": "feedback1"
+      },
+      {
+       "from": "feedback1",
+       "to": "glsl1"
+      }
+     ]
+    },
+    "project_name": "particle_sim",
+    "mode": "tox"
+   }
+  },
+  {
+   "id": "ab2-pasted-s07-2",
+   "round": 2,
+   "arm": "pasted",
+   "scenario": "s07_glsl_pop",
+   "trial": 2,
+   "build": "1 of 1",
+   "tool_answer": "SUCCESS",
+   "lost": "shader text beside a link: glsl1",
+   "arguments": {
+    "design": {
+     "operators": [
+      {
+       "name": "lfo1",
+       "type": "lfo",
+       "family": "CHOP",
+       "position": [
+        0,
+        0
+       ],
+       "parameters": {
+        "wavetype": "sin",
+        "frequency": 0.5,
+        "amp": 1
+       }
+      },
+      {
+       "name": "pointgen1",
+       "type": "pointgenerator",
+       "family": "POP",
+       "position": [
+        200,
+        0
+       ],
+       "parameters": {
+        "numpoints": 1000,
+        "shape": "sphere"
+       }
+      },
+      {
+       "name": "feedback1",
+       "type": "feedback",
+       "family": "POP",
+       "position": [
+        400,
+        0
+       ],
+       "parameters": {
+        "targetpop": "glsl1"
+       }
+      },
+      {
+       "name": "glsl1",
+       "type": "glsl",
+       "family": "POP",
+       "position": [
+        600,
+        0
+       ],
+       "parameters": {
+        "computedat": "glsl1_compute",
+        "outputattrs": "P",
+        "array": 1,
+        "array0name": "uLfo",
+        "array0type": "float",
+        "array0chop": "lfo1"
+       },
+       "shader": "void main() {\n    const uint id = TDIndex();\n    if(id >= TDNumElements())\n        return;\n    \n    vec3 pos = TDIn_P();\n    \n    // uLfo auto-declared as float[] by Arrays page - do NOT redeclare\n    float lfo = uLfo[0];\n    \n    float angle = lfo * 6.2832;\n    pos.x += sin(pos.y * 4.0 + angle) * 0.004;\n    pos.y += cos(pos.x * 4.0 + angle) * 0.004;\n    pos.z += sin((pos.x + pos.y) * 3.0 + angle) * 0.003;\n    \n    float r = length(pos);\n    if (r > 1.5) pos *= 1.5 / r;\n    \n    P[id] = pos;\n}"
+      }
+     ],
+     "connections": [
+      {
+       "from": "pointgen1",
+       "to": "feedback1"
+      },
+      {
+       "from": "feedback1",
+       "to": "glsl1"
+      }
+     ]
+    },
+    "project_name": "particle_sim",
+    "mode": "tox"
+   }
+  },
+  {
+   "id": "ab2-pasted-s07-3",
+   "round": 2,
+   "arm": "pasted",
+   "scenario": "s07_glsl_pop",
+   "trial": 3,
+   "build": "1 of 1",
+   "tool_answer": "SUCCESS",
+   "lost": "shader text beside a link: glsl1",
+   "arguments": {
+    "design": {
+     "operators": [
+      {
+       "name": "lfo1",
+       "type": "lfo",
+       "family": "CHOP",
+       "position": [
+        0,
+        400
+       ],
+       "parameters": {
+        "wavetype": "sin",
+        "frequency": 1,
+        "amp": 1,
+        "channelname": "chan1"
+       }
+      },
+      {
+       "name": "pointgen1",
+       "type": "pointgenerator",
+       "family": "POP",
+       "position": [
+        0,
+        0
+       ],
+       "parameters": {
+        "shape": "sphere",
+        "numpoints": 5000
+       }
+      },
+      {
+       "name": "feedback1",
+       "type": "feedback",
+       "family": "POP",
+       "position": [
+        200,
+        0
+       ],
+       "parameters": {
+        "targetpop": "null1"
+       }
+      },
+      {
+       "name": "glsl1",
+       "type": "glsl",
+       "family": "POP",
+       "position": [
+        400,
+        0
+       ],
+       "compute_shader": "void main() {\n\tconst uint id = TDIndex();\n\tif(id >= TDNumElements())\n\t\treturn;\n\t\n\tvec4 pos = TDIn_P();\n\t\n\tfloat lfo = uLfo[0];\n\t\n\tpos.y -= 0.002;\n\tpos.x += sin(pos.y * 8.0 + lfo * 6.28318) * 0.004;\n\tpos.z += cos(pos.x * 8.0 + lfo * 6.28318) * 0.004;\n\t\n\tif(pos.y < -1.5)\n\t\tpos.y += 3.0;\n\t\n\tP[id] = pos;\n}\n",
+       "parameters": {
+        "computedat": "glsl1_compute",
+        "outputattrs": "P",
+        "array0name": "uLfo",
+        "array0chop": "lfo1"
+       }
+      },
+      {
+       "name": "null1",
+       "type": "null",
+       "family": "POP",
+       "position": [
+        600,
+        0
+       ]
+      }
+     ],
+     "connections": [
+      {
+       "from": "pointgen1",
+       "to": "feedback1"
+      },
+      {
+       "from": "feedback1",
+       "to": "glsl1"
+      },
+      {
+       "from": "glsl1",
+       "to": "null1"
+      }
+     ]
+    },
+    "project_name": "particle_sim",
+    "mode": "tox"
+   }
+  },
+  {
+   "id": "ab2-skill-s04-1",
+   "round": 2,
+   "arm": "skill",
+   "scenario": "s04_instancing",
+   "trial": 1,
+   "build": "1 of 1",
+   "tool_answer": "SUCCESS",
+   "lost": "component described twice: geo1",
+   "arguments": {
+    "design": {
+     "operators": [
+      {
+       "name": "table1",
+       "type": "table",
+       "family": "DAT"
+      },
+      {
+       "name": "chop1",
+       "type": "datto",
+       "family": "CHOP",
+       "parameters": {
+        "dat": "table1",
+        "firstrow": "names",
+        "firstcolumn": "values",
+        "output": "chanpercol"
+       }
+      },
+      {
+       "name": "phong1",
+       "type": "phong",
+       "family": "MAT"
+      },
+      {
+       "name": "geo1",
+       "type": "geometry",
+       "family": "COMP",
+       "parameters": {
+        "instancing": "on",
+        "instanceop": "chop1",
+        "instancetx": "tx",
+        "instancety": "ty",
+        "instancetz": "tz",
+        "material": "phong1"
+       }
+      }
+     ],
+     "connections": [],
+     "containers": [
+      {
+       "name": "geo1",
+       "operators": [
+        {
+         "name": "box1",
+         "type": "box",
+         "family": "SOP"
+        },
+        {
+         "name": "out1",
+         "type": "null",
+         "family": "SOP"
+        }
+       ],
+       "connections": [
+        {
+         "from": "box1",
+         "to": "out1"
+        }
+       ]
+      }
+     ]
+    },
+    "table_data": {
+     "table1": [
+      [
+       "tx",
+       "ty",
+       "tz"
+      ],
+      [
+       -4,
+       0,
+       0
+      ],
+      [
+       -2,
+       0,
+       0
+      ],
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       2,
+       0,
+       0
+      ],
+      [
+       4,
+       0,
+       0
+      ]
+     ]
+    },
+    "project_name": "inst_rig",
+    "mode": "tox"
+   }
+  },
+  {
+   "id": "ab2-skill-s04-2",
+   "round": 2,
+   "arm": "skill",
+   "scenario": "s04_instancing",
+   "trial": 2,
+   "build": "1 of 1",
+   "tool_answer": "SUCCESS",
+   "lost": "component described twice: geo1",
+   "arguments": {
+    "network_design": {
+     "operators": [
+      {
+       "name": "table1",
+       "type": "table",
+       "family": "DAT",
+       "position": {
+        "x": 0,
+        "y": 0
+       }
+      },
+      {
+       "name": "chop1",
+       "type": "datto",
+       "family": "CHOP",
+       "position": {
+        "x": 200,
+        "y": 0
+       },
+       "parameters": {
+        "dat": "table1",
+        "firstrow": "names",
+        "firstcolumn": "values",
+        "output": "chanpercol"
+       }
+      },
+      {
+       "name": "phong1",
+       "type": "phong",
+       "family": "MAT",
+       "position": {
+        "x": 200,
+        "y": -150
+       }
+      },
+      {
+       "name": "geo1",
+       "type": "geometry",
+       "family": "COMP",
+       "position": {
+        "x": 400,
+        "y": 0
+       },
+       "parameters": {
+        "instancing": "on",
+        "instanceop": "chop1",
+        "instancetx": "tx",
+        "instancety": "ty",
+        "instancetz": "tz",
+        "material": "phong1"
+       }
+      }
+     ],
+     "containers": [
+      {
+       "name": "geo1",
+       "operators": [
+        {
+         "name": "sphere1",
+         "type": "sphere",
+         "family": "SOP",
+         "position": {
+          "x": 0,
+          "y": 0
+         }
+        }
+       ],
+       "connections": []
+      }
+     ],
+     "connections": []
+    },
+    "table_data": {
+     "table1": [
+      [
+       "tx",
+       "ty",
+       "tz"
+      ],
+      [
+       "-2",
+       "0",
+       "0"
+      ],
+      [
+       "0",
+       "0",
+       "0"
+      ],
+      [
+       "2",
+       "0",
+       "0"
+      ]
+     ]
+    },
+    "project_name": "inst_rig",
+    "mode": "tox"
+   }
+  },
+  {
+   "id": "ab2-skillx-s04-1",
+   "round": 2,
+   "arm": "skillx",
+   "scenario": "s04_instancing",
+   "trial": 1,
+   "build": "1 of 1",
+   "tool_answer": "SUCCESS",
+   "lost": "component described twice: geo1",
+   "arguments": {
+    "design": {
+     "operators": [
+      {
+       "name": "table1",
+       "type": "table",
+       "family": "DAT",
+       "position": {
+        "x": 0,
+        "y": 0
+       }
+      },
+      {
+       "name": "chop1",
+       "type": "datto",
+       "family": "CHOP",
+       "position": {
+        "x": 200,
+        "y": 0
+       },
+       "parameters": {
+        "dat": "table1",
+        "firstcolumn": "names",
+        "firstrow": "values",
+        "output": "chanperrow"
+       }
+      },
+      {
+       "name": "phong1",
+       "type": "phong",
+       "family": "MAT",
+       "position": {
+        "x": 400,
+        "y": -150
+       }
+      },
+      {
+       "name": "geo1",
+       "type": "geometry",
+       "family": "COMP",
+       "position": {
+        "x": 400,
+        "y": 0
+       },
+       "parameters": {
+        "instancing": "on",
+        "instanceop": "chop1",
+        "instancetx": "tx",
+        "instancety": "ty",
+        "instancetz": "tz",
+        "material": "phong1"
+       }
+      }
+     ],
+     "connections": [],
+     "containers": [
+      {
+       "name": "geo1",
+       "operators": [
+        {
+         "name": "sphere1",
+         "type": "sphere",
+         "family": "SOP",
+         "position": {
+          "x": 0,
+          "y": 0
+         }
+        }
+       ],
+       "connections": []
+      }
+     ]
+    },
+    "table_data": {
+     "table1": [
+      [
+       "tx",
+       "-1.5",
+       "0.0",
+       "1.5"
+      ],
+      [
+       "ty",
+       "0.0",
+       "1.0",
+       "0.0"
+      ],
+      [
+       "tz",
+       "0.0",
+       "0.0",
+       "0.0"
+      ]
+     ]
+    },
+    "project_name": "inst_rig",
+    "mode": "tox"
+   }
+  },
+  {
+   "id": "ab2-skillx-s04-2",
+   "round": 2,
+   "arm": "skillx",
+   "scenario": "s04_instancing",
+   "trial": 2,
+   "build": "1 of 1",
+   "tool_answer": "SUCCESS",
+   "lost": "component described twice: geo1",
+   "arguments": {
+    "design": {
+     "operators": [
+      {
+       "name": "table1",
+       "type": "table",
+       "family": "DAT",
+       "position": {
+        "x": 0,
+        "y": 0
+       }
+      },
+      {
+       "name": "chop1",
+       "type": "datto",
+       "family": "CHOP",
+       "position": {
+        "x": 200,
+        "y": 0
+       },
+       "parameters": {
+        "dat": "table1",
+        "firstrow": "names"
+       }
+      },
+      {
+       "name": "phong1",
+       "type": "phong",
+       "family": "MAT",
+       "position": {
+        "x": 0,
+        "y": -200
+       }
+      },
+      {
+       "name": "geo1",
+       "type": "geometry",
+       "family": "COMP",
+       "position": {
+        "x": 400,
+        "y": 0
+       },
+       "parameters": {
+        "instancing": "on",
+        "instanceop": "chop1",
+        "instancetx": "tx",
+        "instancety": "ty",
+        "instancetz": "tz",
+        "material": "phong1"
+       }
+      }
+     ],
+     "connections": [],
+     "containers": [
+      {
+       "name": "geo1",
+       "operators": [
+        {
+         "name": "box1",
+         "type": "box",
+         "family": "SOP",
+         "position": {
+          "x": 0,
+          "y": 0
+         },
+         "flags": {
+          "render": true,
+          "display": true
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "table_data": {
+     "table1": [
+      [
+       "tx",
+       "ty",
+       "tz"
+      ],
+      [
+       -2,
+       0,
+       0
+      ],
+      [
+       0,
+       0,
+       0
+      ],
+      [
+       2,
+       0,
+       0
+      ],
+      [
+       0,
+       2,
+       0
+      ],
+      [
+       0,
+       -2,
+       0
+      ]
+     ]
+    },
+    "project_name": "inst_rig",
+    "mode": "tox"
+   }
+  },
+  {
+   "id": "ab2-skillx-s04-3",
+   "round": 2,
+   "arm": "skillx",
+   "scenario": "s04_instancing",
+   "trial": 3,
+   "build": "1 of 1",
+   "tool_answer": "SUCCESS",
+   "lost": "component described twice: geo1",
+   "arguments": {
+    "design": {
+     "operators": [
+      {
+       "name": "table1",
+       "type": "table",
+       "family": "DAT",
+       "position": {
+        "x": 0,
+        "y": 0
+       }
+      },
+      {
+       "name": "chop1",
+       "type": "datto",
+       "family": "CHOP",
+       "parameters": {
+        "dat": "table1",
+        "firstrow": "names",
+        "firstcolumn": "values"
+       },
+       "position": {
+        "x": 200,
+        "y": 0
+       }
+      },
+      {
+       "name": "phong1",
+       "type": "phong",
+       "family": "MAT",
+       "position": {
+        "x": 0,
+        "y": -200
+       }
+      },
+      {
+       "name": "geo1",
+       "type": "geometry",
+       "family": "COMP",
+       "parameters": {
+        "instancing": "on",
+        "instanceop": "chop1",
+        "instancetx": "tx",
+        "instancety": "ty",
+        "instancetz": "tz",
+        "material": "phong1"
+       },
+       "position": {
+        "x": 400,
+        "y": 0
+       }
+      }
+     ],
+     "connections": [],
+     "containers": [
+      {
+       "name": "geo1",
+       "operators": [
+        {
+         "name": "sphere1",
+         "type": "sphere",
+         "family": "SOP",
+         "position": {
+          "x": 0,
+          "y": 0
+         }
+        }
+       ],
+       "connections": []
+      }
+     ]
+    },
+    "table_data": {
+     "table1": [
+      [
+       "tx",
+       "ty",
+       "tz"
+      ],
+      [
+       -2,
+       0,
+       0
+      ],
+      [
+       0,
+       1,
+       0
+      ],
+      [
+       2,
+       -1,
+       0
+      ],
+      [
+       0,
+       0,
+       2
+      ]
+     ]
+    },
+    "project_name": "inst_rig",
+    "mode": "tox"
+   }
+  },
+  {
+   "id": "ab-none-1-s04",
+   "round": 1,
+   "arm": "none",
+   "scenario": "s04_instancing",
+   "trial": 1,
+   "build": "1 of 1",
+   "tool_answer": "SUCCESS",
+   "lost": "component described twice: geo1",
+   "arguments": {
+    "design": {
+     "operators": [
+      {
+       "name": "table1",
+       "type": "table",
+       "family": "DAT",
+       "position": {
+        "x": -300,
+        "y": 0
+       }
+      },
+      {
+       "name": "chop1",
+       "type": "datto",
+       "family": "CHOP",
+       "position": {
+        "x": -100,
+        "y": 0
+       },
+       "parameters": {
+        "dat": "table1",
+        "output": "chanpercol",
+        "firstrow": "names",
+        "firstcolumn": "values"
+       }
+      },
+      {
+       "name": "phong1",
+       "type": "phong",
+       "family": "MAT",
+       "position": {
+        "x": 100,
+        "y": -200
+       }
+      },
+      {
+       "name": "geo1",
+       "type": "geometry",
+       "family": "COMP",
+       "position": {
+        "x": 100,
+        "y": 0
+       },
+       "parameters": {
+        "instancing": "on",
+        "instanceop": "chop1",
+        "instancetx": "tx",
+        "instancety": "ty",
+        "instancetz": "tz",
+        "material": "phong1"
+       }
+      }
+     ],
+     "connections": [],
+     "containers": [
+      {
+       "name": "geo1",
+       "operators": [
+        {
+         "name": "sphere1",
+         "type": "sphere",
+         "family": "SOP"
+        }
+       ],
+       "connections": []
+      }
+     ]
+    },
+    "table_data": {
+     "table1": [
+      [
+       "tx",
+       "ty",
+       "tz"
+      ],
+      [
+       "0",
+       "0",
+       "0"
+      ],
+      [
+       "2",
+       "0",
+       "0"
+      ],
+      [
+       "-2",
+       "0",
+       "0"
+      ],
+      [
+       "0",
+       "2",
+       "0"
+      ],
+      [
+       "0",
+       "-2",
+       "0"
+      ]
+     ]
+    },
+    "project_name": "inst_rig",
+    "mode": "tox"
+   }
+  }
+ ]
+}

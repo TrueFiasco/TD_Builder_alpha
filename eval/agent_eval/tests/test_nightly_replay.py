@@ -197,20 +197,22 @@ def test_replay_restores_the_session_store_even_after_a_crash(fake_server, tmp_p
 # the comparison: a regression is an exit code; skips are counted
 # ---------------------------------------------------------------------------
 def _compare(tmp_path, verdicts: dict, *, prior_ident=None, cur_ident=None,
-             recorded=None, min_compared=None):
+             recorded=None, min_compared=None, rates=None, gates=()):
     """`recorded`: the scenarios the baseline holds a pass rate for (default:
-    every scenario in `verdicts`)."""
+    every scenario in `verdicts`), each at 1.0 unless `rates` gives another.
+    `gates`: the gate scenarios of the sweep (default: none)."""
     ident = {f: "v" for f in identity.AGENT_IDENTITY_FIELDS}
     ident.update(model_id=None, cli_version=None)
     base = {"identity": dict(prior_ident or ident),
-            "scenarios": {sid: {"pass_rate": 1.0}
+            "scenarios": {sid: {"pass_rate": (rates or {}).get(sid, 1.0)}
                           for sid in (verdicts if recorded is None else recorded)}}
     path = tmp_path / "baseline.json"
     path.write_text(json.dumps(base), encoding="utf-8")
     results = {sid: [S.ScoreResult(scenario_id=sid, lane="replay", verdict=v,
                                    error="why" if v == "SKIP" else None)]
                for sid, v in verdicts.items()}
-    sweep = {"lane": "replay", "identity": dict(cur_ident or ident), "results": results}
+    sweep = {"lane": "replay", "identity": dict(cur_ident or ident), "results": results,
+             "gates": sorted(gates)}
     args = argparse.Namespace(compare=str(path), allow_identity_drift=False,
                               min_compared=min_compared)
     return R.compare_against(args, sweep)
@@ -273,6 +275,67 @@ def test_a_scenario_with_no_baseline_pass_rate_is_not_compared(tmp_path, capsys)
     assert "compared 1, skipped 0, regressions 0" in out
     assert "not compared, no pass rate in the baseline: s18" in out
     assert _compare(tmp_path, {"s18": "PASS"}, recorded=[]) == 4
+
+
+# ---------------------------------------------------------------------------
+# "compared" means a FAIL now would turn the run red (code review 2026-12-23,
+# range 2, finding 14). A regression is a FAIL against a 5/5 baseline; a
+# scenario recorded below 5/5 that is not a gate scenario cannot be one, so
+# it does not count toward the minimum. A gate scenario's FAIL is red at any
+# baseline pass rate, so it counts.
+# ---------------------------------------------------------------------------
+FIVE = ["s09", "s14", "s19", "s20", "s21"]
+
+
+def test_one_scenario_below_five_of_five_that_is_not_a_gate_is_not_compared(
+        tmp_path, capsys):
+    """The review's second row: the same FAIL, recorded at 0.8, exited 0 with
+    "compared 5, regressions 0"."""
+    verdicts = dict.fromkeys(FIVE, "PASS") | {"s21": "FAIL"}
+    assert _compare(tmp_path, verdicts, rates={"s21": 0.8}, min_compared=5) == 4
+    out = capsys.readouterr().out
+    assert "compared 4, skipped 0, regressions 0" in out
+    assert ("not compared, a FAIL cannot turn the run red: s21 (baseline pass "
+            "rate 0.8, not a gate scenario)") in out
+
+
+def test_five_scenarios_below_five_of_five_compare_nothing(tmp_path, capsys):
+    """The review's third row: all five at 0.8, all five FAIL, exited 0."""
+    verdicts = dict.fromkeys(FIVE, "FAIL")
+    assert _compare(tmp_path, verdicts, rates=dict.fromkeys(FIVE, 0.8),
+                    min_compared=5) == 4
+    assert "compared 0, skipped 0, regressions 0" in capsys.readouterr().out
+
+
+def test_a_gate_scenario_below_five_of_five_is_compared_and_its_fail_is_red(
+        tmp_path, capsys):
+    """s02, s04, s06, s07 and s11 are gate scenarios recorded below 5/5: a
+    FAIL there turns the run red (the sweep's own exit code, and now the
+    compare's), so they count."""
+    verdicts = dict.fromkeys(FIVE, "PASS") | {"s02": "FAIL"}
+    assert _compare(tmp_path, verdicts, rates={"s02": 0.8}, gates={"s02"},
+                    min_compared=6) == 1
+    out = capsys.readouterr().out
+    assert "compared 6, skipped 0, regressions 0" in out
+    assert "gate scenarios failed: s02" in out
+    capsys.readouterr()
+    verdicts["s02"] = "PASS"
+    assert _compare(tmp_path, verdicts, rates={"s02": 0.8}, gates={"s02"},
+                    min_compared=6) == 0
+
+
+def test_the_sweep_names_its_gate_scenarios(no_td_tools, monkeypatch, tmp_path):
+    """The compare learns which scenarios are gates from the sweep."""
+    monkeypatch.setattr(R, "run_replay_once", lambda sc, trial_dir, tvars:
+                        (S.NormalizedRun(lane="replay"), trial_dir / "work"))
+    monkeypatch.setattr(R, "_score_one", lambda sc, run, work, cfg, skills_root=None:
+                        S.ScoreResult(scenario_id=sc["id"], lane="replay", verdict="PASS"))
+    scenarios = [s for s in R.select_scenarios(argparse.Namespace(scenario=None))
+                 if s["id"].startswith(("s09", "s13"))]
+    sweep = R.run_sweep(_sweep_args(tmp_path), R.load_config(), scenarios, "replay",
+                        None, {})
+    assert sweep["gates"] == [s["id"] for s in scenarios if s.get("gate")]
+    assert [g[:3] for g in sweep["gates"]] == ["s09"]
 
 
 @pytest.mark.parametrize("argv, why", [

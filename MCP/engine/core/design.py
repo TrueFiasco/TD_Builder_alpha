@@ -16,9 +16,16 @@ The spellings, and the rule for each:
       its nested containers likewise (``"connections"`` / ``"containers"``, on the node or
       under ``"network"``).
   a component with children                               ``is_comp_with_children``
-      an operator of a component type (or of family COMP) that lists children is
+      an operator that is a component (``is_comp_type``: the token the builder writes
+      for it is ``COMP:...``, however the design spells the type) and lists children is
       written as a container, with those children inside it; an ``external_tox``
       placeholder is not.
+  a component described twice                                             ``joined``
+      an operator and an entry of ``"containers"`` with the same name at the same level
+      are one component: the operator, with the entry's operators, wires and containers
+      inside it. A pair that cannot be one node (two types, an operator that is no
+      component, two lists of what is inside, one key with two values) is a refusal
+      that names both places.
   the ``"parent"`` form                                           ``parent_groups``
       a top-level operator that names a ``"parent"`` sits inside that parent in a
       ``.tox`` build (the parent is the operator of that name, or a container made up
@@ -36,7 +43,8 @@ The spellings, and the rule for each:
 
 ``read(design)`` does all of it once and gives the nodes as a tree, in the order the
 builder writes them (``Design.walk``). Nothing here writes to the design: a parameter set
-is a copy, and reading or building a design leaves it as it was passed in.
+is a copy, a level that holds a component described twice is copied before the two are
+joined, and reading or building a design leaves it as it was passed in.
 """
 from __future__ import annotations
 
@@ -48,7 +56,9 @@ from . import op_types as _op_types
 # The container the top level of a design is written in, in a .toe.
 PROJECT_ROOT = "project1"
 
-# COMP types that hold operators of their own (the builder writes them as containers).
+# Type names the builder has always written as a container when the node lists children,
+# whatever family the token resolver finds for them ("window" with no family resolves to
+# a TOP). Every other spelling of a component is found by its token (``is_comp_type``).
 COMP_TYPES = ("container", "panel", "geo", "geometry", "base", "light", "camera",
               "null_comp", "window", "widget", "field", "button", "slider", "list")
 
@@ -56,6 +66,11 @@ COMP_TYPES = ("container", "panel", "geo", "geometry", "base", "light", "camera"
 PARAM_KEYS = ("params", "parameters", "expressions")
 # The keys a node's children can be listed under.
 CHILD_KEYS = ("operators", "network", "children")
+# The keys that say what is inside a node: its children, their wires, its containers.
+INSIDE_KEYS = CHILD_KEYS + ("connections", "containers")
+# Keys that only remark on a node. Nothing is written from them.
+REMARK_KEYS = ("id", "role", "purpose", "reason", "comment", "comments", "note", "notes",
+               "description", "label", "why")
 
 
 # --------------------------------------------------------------------------------------
@@ -80,18 +95,229 @@ def children(node: dict) -> Tuple[list, list, list]:
     return ops or [], conns or [], nested or []
 
 
-def is_comp_with_children(op) -> bool:
-    """A COMP operator listing its own children: the builder writes it as a container,
-    unless it is an external_tox placeholder."""
+def is_comp_type(op) -> bool:
+    """The operator is a component: the token the builder writes for it is ``COMP:...``.
+
+    The token resolver (``core/op_types.resolve``) reads every spelling a design can use:
+    ``"base"`` with ``"family": "COMP"``, ``"COMP:base"``, ``"baseCOMP"``, ``"basecomp"``,
+    an alias such as ``"geometry"``. The names in ``COMP_TYPES`` and a stated family COMP
+    count too, whatever token they get. The container the node is written in plays no
+    part: the resolver guesses a family from it only for a type nothing else places, and
+    never guesses COMP."""
     if not isinstance(op, dict):
         return False
-    op_type = str(op.get("type", "null")).lower()
+    kind = op.get("type", "null")
     family = op.get("family")
+    lowered = str(kind).lower()
+    if (lowered in COMP_TYPES or lowered.startswith("comp:")
+            or (family and str(family).upper() == "COMP")):
+        return True
+    try:
+        return _op_types.resolve(kind, "", family).startswith("COMP:")
+    except Exception:  # noqa: BLE001 -- a type that is not text; the build names it
+        return False
+
+
+def is_comp_with_children(op) -> bool:
+    """A component (``is_comp_type``) that lists children of its own: the builder writes
+    it as a container, with the children inside it, unless it is an external_tox
+    placeholder. An operator that is not a component is written alone, and what it lists
+    under a child key is not written."""
+    if not isinstance(op, dict):
+        return False
     has_children = op.get("children", []) or op.get("operators", []) or op.get("network", {})
-    is_comp_type = (op_type in COMP_TYPES or op_type.startswith("comp:")
-                    or (family and str(family).upper() == "COMP"))
-    return bool(is_comp_type and has_children
-                and not (op.get("external_tox") or op.get("externaltox")))
+    return bool(has_children and not (op.get("external_tox") or op.get("externaltox"))
+                and is_comp_type(op))
+
+
+# --------------------------------------------------------------------------------------
+# A component described twice
+# --------------------------------------------------------------------------------------
+
+def _child_lists(node: dict, top: bool):
+    """Where ``node`` keeps its operators and its containers, as ``children`` reads them:
+    ((holder, key) or None, (holder, key) or None). The top level of a design lists them
+    under ``"operators"`` and ``"containers"`` only."""
+    net = node.get("network") if not top and isinstance(node.get("network"), dict) else {}
+    ops_at = nested_at = None
+    if node.get("operators"):
+        ops_at = (node, "operators")
+    elif net.get("operators"):
+        ops_at = (net, "operators")
+    elif not top and node.get("children"):
+        ops_at = (node, "children")
+    if node.get("containers"):
+        nested_at = (node, "containers")
+    elif net.get("containers"):
+        nested_at = (net, "containers")
+    return ops_at, nested_at
+
+
+def _lists_inside(node: dict) -> bool:
+    ops, conns, nested = children(node)
+    return bool(ops or conns or nested)
+
+
+def _type_readings(node: dict, default: str) -> set:
+    """The tokens a node's type can be read as: the one the builder writes, and, for a
+    type with the family as a suffix (``geometryCOMP``), the one the family spelling
+    gives (``COMP:geo``; the builder writes the suffix form as ``COMP:geometry``). Two
+    descriptions of one component name the same type when a reading of each agrees."""
+    kind, family = node.get("type", default), node.get("family")
+    out = set()
+    try:
+        out.add(_op_types.resolve(kind, "", family))
+    except Exception:  # noqa: BLE001 -- a type that is not text
+        return out
+    text = str(kind)
+    for fam in ("CHOP", "COMP", "TOP", "SOP", "DAT", "MAT", "POP"):
+        if text.upper().endswith(fam) and len(text) > len(fam) and ":" not in text:
+            try:
+                out.add(_op_types.resolve(text[:-len(fam)], "", fam))
+            except Exception:  # noqa: BLE001
+                pass
+    return out
+
+
+def _one_component(op: dict, entry: dict, at_op: str, at_entry: str):
+    """(the operator ``op`` with the inside of the ``containers`` entry ``entry``, None),
+    or (None, the sentence that says why the two cannot be one node)."""
+    name = op.get("name")
+    twice = f"'{name}' is described twice"
+    loads = op.get("palette") or op.get("external_tox") or op.get("externaltox")
+    try:
+        tok = _op_types.resolve(op.get("type", "null"), "", op.get("family"))
+    except Exception:  # noqa: BLE001 -- a type that is not text; the build names it
+        tok = ""
+    if loads:
+        return None, (
+            f"{twice} and the two cannot be one node: {at_op} loads its inside from "
+            f"'{loads}', {at_entry} lists what is inside it. Leave the inside to that "
+            f"file, or build the listed operators in a component with a name of its own.")
+    if not is_comp_type(op):
+        return None, (
+            f"{twice} and the two cannot be one node: {at_op} is a {tok or 'node'} and "
+            f"cannot hold operators, {at_entry} lists what is inside it. Give one of them "
+            f"another name, or make {at_op} a component, e.g. "
+            f"\"type\": \"base\", \"family\": \"COMP\".")
+    if "type" in entry:
+        mine, theirs = _type_readings(op, "null"), _type_readings(entry, "container")
+        if not (mine & theirs):
+            entry_tok = sorted(theirs)[0] if theirs else repr(entry.get("type"))
+            return None, (f"{twice} with two types: {at_op} says {tok}, {at_entry} says "
+                          f"{entry_tok}. Give the type once, in {at_op}.")
+    elif entry.get("family") and str(entry["family"]).upper() != tok.partition(":")[0]:
+        return None, (f"{twice} with two families: {at_op} says {tok}, {at_entry} says "
+                      f"family {entry['family']}. Give the type once, in {at_op}.")
+    if _lists_inside(op) and _lists_inside(entry):
+        return None, (f"{twice} and both descriptions list what is inside it ({at_op} "
+                      f"and {at_entry}). List the inside once, in either of them.")
+    one = dict(op)
+    for key, value in entry.items():
+        if key in ("name", "type", "family"):
+            continue
+        if key in INSIDE_KEYS:
+            if value:
+                one[key] = value
+            continue
+        if key in REMARK_KEYS:
+            one.setdefault(key, value)
+            continue
+        if key not in op:
+            one[key] = value
+            continue
+        mine = op[key]
+        if mine == value:
+            continue
+        if key in PARAM_KEYS and isinstance(mine, dict) and isinstance(value, dict):
+            clash = sorted(p for p in value if p in mine and mine[p] != value[p])
+            if clash:
+                p = clash[0]
+                return None, (
+                    f"{twice} and the two disagree on the parameter '{p}' (\"{key}\"): "
+                    f"{at_op} says {mine[p]!r}, {at_entry} says {value[p]!r}. Give it once.")
+            one[key] = {**mine, **value}
+            continue
+        return None, (f"{twice} and the two disagree on \"{key}\": {at_op} says "
+                      f"{str(mine)[:80]}, {at_entry} says {str(value)[:80]}. Give it once.")
+    return one, None
+
+
+def joined(network):
+    """(``network`` with every component that is described twice read as one, [one
+    sentence per pair that cannot be one node]).
+
+    A design may list a component among the operators, with its type and parameters, and
+    again, under the same name, among the ``"containers"`` of the same level, for what
+    goes inside it. That is one component: the operator, with the entry's operators,
+    wires and containers inside it; the entry is not a node of its own. The same at every
+    depth. Where the two cannot be one node the pair is left as it is and the sentence
+    names both places (``operators[3]`` and ``containers[0]``).
+
+    The design passed in is not written to: a level that holds such a pair is copied and
+    everything else is the same object. A design with no pair comes back as it is, so
+    ``joined(d)[0] is d``. ``network`` is the design out of its ``network_design``
+    wrapper (``network_of``)."""
+    problems: List[str] = []
+
+    def level(node, where, top=False):
+        if not isinstance(node, dict):
+            return node
+        ops_at, nested_at = _child_lists(node, top)
+        ops = ops_at[0][ops_at[1]] if ops_at else []
+        nested = nested_at[0][nested_at[1]] if nested_at else []
+        if not isinstance(ops, list) or not isinstance(nested, list):
+            return node            # the build names a list that is no list
+        ops, changed = list(ops), False
+        ops_where = where + ("network." if ops_at and ops_at[0] is not node else "")
+        nested_where = where + ("network." if nested_at and nested_at[0] is not node else "")
+        ops_key = ops_at[1] if ops_at else "operators"
+        by_name: Dict[str, List[int]] = {}
+        for i, op in enumerate(ops):
+            if isinstance(op, dict) and isinstance(op.get("name"), str):
+                by_name.setdefault(op["name"], []).append(i)
+        kept = []
+        for j, entry in enumerate(nested):
+            found = by_name.get(entry.get("name"), []) \
+                if isinstance(entry, dict) and isinstance(entry.get("name"), str) else []
+            if len(found) != 1:    # no operator of that name (or two: two nodes of one name)
+                kept.append((j, entry))
+                continue
+            i = found[0]
+            one, why = _one_component(ops[i], entry, f"{ops_where}{ops_key}[{i}]",
+                                      f"{nested_where}containers[{j}]")
+            if why:
+                problems.append(why)
+                kept.append((j, entry))
+            else:
+                ops[i], changed = one, True
+        for i, op in enumerate(ops):
+            new = level(op, f"{ops_where}{ops_key}[{i}].")
+            if new is not op:
+                ops[i], changed = new, True
+        new_nested = []
+        for j, entry in kept:
+            new = level(entry, f"{nested_where}containers[{j}].")
+            changed = changed or new is not entry
+            new_nested.append(new)
+        if not changed:
+            return node
+        out = dict(node)
+        if isinstance(out.get("network"), dict):
+            out["network"] = dict(out["network"])
+
+        def put(at, value):
+            holder = out if at[0] is node else out["network"]
+            holder[at[1]] = value
+        if ops_at:
+            put(ops_at, ops)
+        if nested_at:
+            put(nested_at, new_nested)
+        return out
+
+    if not isinstance(network, dict):
+        return network, problems
+    return level(network, "", top=True), problems
 
 
 # --------------------------------------------------------------------------------------
@@ -467,6 +693,12 @@ class Design:
     ``connections``  the wires listed at the top level
     ``listed``    {id(node object): {parameter: expression}} (``listed_expressions``)
     ``problems``  one sentence per listed expression that had no effect
+    ``described_twice``  one sentence per component the design describes twice in a way
+                  that cannot be one node (``joined``); td_validate and the builds
+                  refuse such a design
+
+    ``network`` is the design with every component that is described twice joined
+    (``joined``): the object passed to ``read`` when it holds no such pair.
     """
 
     def __init__(self, network, root, as_tox):
@@ -477,6 +709,7 @@ class Design:
         self.connections: list = []
         self.listed: Dict[int, dict] = {}
         self.problems: List[str] = []
+        self.described_twice: List[str] = []
         self._order: List[Node] = []
         self._by_id: Dict[int, Node] = {}
 
@@ -515,9 +748,14 @@ def read(design, *, as_tox: bool = False, root: str = PROJECT_ROOT, roots=None) 
     a listed expression may call the top level (``project1`` and ``root`` when left out).
     Anything that is not an object is left out, as every reader of a design skips it."""
     network = network_of(design)
-    out = Design(network if isinstance(network, dict) else {}, root, as_tox)
     if not isinstance(network, dict):
-        return out
+        return Design({}, root, as_tox)
+    try:
+        network, twice = joined(network)
+    except Exception:  # noqa: BLE001 -- lists that cannot be walked; the build names them
+        twice = []
+    out = Design(network, root, as_tox)
+    out.described_twice = twice
     try:
         out.listed, out.problems = listed_expressions(
             network, tuple(roots) if roots else tuple({PROJECT_ROOT, root.split("/")[0]}))

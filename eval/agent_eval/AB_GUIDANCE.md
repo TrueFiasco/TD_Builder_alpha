@@ -115,7 +115,10 @@ arm.
   second run with the stand-in user config). Still loaded in every arm:
   Claude Code's own `@builtin` plugins (seven on 2.1.354), which come with the
   CLI; `cli_version` is in the identity. Baseline captures before this ran the
-  guided arm with the maintainer's settings loaded.
+  guided arm with the maintainer's settings loaded. The identity's
+  `setting_sources` field records this (`"project"` from ticket 67); a
+  model-lane compare against a run from before it refuses (README,
+  "Versioning & identity").
 - **The maintainer's own skills never reach today's arms.** Before ticket 67
   the CLI loaded them (`~/.claude/skills`, the enabled plugin, claude.ai-synced
   skills: 60 names in the init event), but without the Skill tool the request
@@ -159,13 +162,31 @@ arm.
   tried fit. Count this in when trying a layout of several skills.
 - **Shared by every arm, not guidance:** Claude Code adds the repository's git
   status (branch, last commit subjects) to the first message, because the
-  trial runs inside the repository: commit nothing while a round runs. The
-  runner drops the variables a surrounding Claude Code or desktop-app session
-  sets (`_subprocess_env`), so a trial sees the same from a terminal and from
-  the app. Until 2026-12-23 it inherited them: extra bundled skills, an extra
-  instruction paragraph and the account e-mail. On 2.1.354 those extra skills
-  pushed `td-builder-howto`'s description out of the list; on 2.1.283, in the
-  round of 18 December, it was still there in all eight skill trials.
+  trial runs inside the repository: commit nothing while a round runs.
+- **The same from a terminal and from the app.** A trial gets only the
+  environment variables on a fixed list (`TRIAL_ENV_KEPT` in
+  `run_agent_eval.py`: system names, proxy and certificate names, the names our
+  server reads, the CLI's login) and three the runner sets: auto-memory off, no
+  CLI update during a run, and two minutes for the td-builder server to start.
+  `preflight.py` prints the names it leaves out; if your machine needs one of
+  them, add it to the list. What stays different is what the shell itself sets:
+  the values of `PATH`, `PATHEXT` and `PSMODULEPATH`, and `HOME` and `SHELL`
+  from Git Bash. It changed no request in either shell.
+  - Until 2026-12-23 a trial inherited everything: extra bundled skills, an
+    extra instruction paragraph and the account e-mail. On 2.1.354 those extra
+    skills pushed `td-builder-howto`'s description out of the list; on 2.1.283,
+    in the round of 18 December, it was still there in all eight skill trials.
+  - Round 2 (23 December) ran with those dropped by name, and about fifteen
+    other names of the app still arrived. They did not change what the model
+    was sent: with the stand-in API, every request of a short trial was the same
+    from the app, from a freshly started program's environment and with each
+    name alone, and so was a 30-call trial with and without
+    `DISABLE_MICROCOMPACT`. The one difference was the limit for one API request
+    (`API_TIMEOUT_MS`), 900 seconds in place of 600.
+- **A trial whose server did not start has no tools and books ERROR.** Claude
+  Code waits 30 seconds for an MCP server by default, then starts the model
+  without it; this ended one trial of round 2. The runner now gives it two
+  minutes. The preflight starts no server, so it cannot see this.
 
 ## What every trial records
 

@@ -467,7 +467,7 @@ def parameter_names(node: dict, listed: Optional[dict] = None) -> set:
     except ValueError:      # a parameter key that is not an object: the build refuses it
         params = {}
     texts = []
-    for v in params.values():
+    for v in map(_values.plain, params.values()):
         if isinstance(v, dict):
             texts.extend(x for k, x in v.items() if k in ("value", "expr", "expression"))
         else:
@@ -493,6 +493,7 @@ def layer_mix_note(target: str, node: dict, listed: Optional[dict] = None) -> Op
         params = {}
     for k, v in params.items():
         if str(k).lower() == "size":
+            v = _values.plain(v)
             if isinstance(v, dict) and (v.get("expr") or v.get("expression")):
                 return None  # only TouchDesigner can say what it is
             size = v.get("value") if isinstance(v, dict) else v

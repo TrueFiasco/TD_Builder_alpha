@@ -130,7 +130,7 @@ jobs:
       # They need no KB and also run on every pull request (ci.yml, hermetic
       # lane, with a pass floor, since ticket 67); here they run with the full
       # dependency set. No pinned floor — additive, not part of the 143.
-      # The four artifact-collapse tests self-skip here (no TouchDesigner ->
+      # The artifact-collapse tests self-skip here (no TouchDesigner ->
       # no toecollapse on hosted runners); the rest are TD-free and this step
       # stays a HARD gate for them — no continue-on-error.
       - name: Agent-eval scorer tests (seeded acceptance demos)

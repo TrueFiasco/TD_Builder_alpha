@@ -194,6 +194,17 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     `polygons` it reads the value written; with both it reads the one under `polygons`. So
     TouchDesigner did not read this built-in parameter under another letter case; no other
     operator was tried.
+  - What a point holds that is given no value (ticket 163, the table in the description of pull
+    request @@PR@@), on operators made by script in a scratch container, removed afterwards (eight
+    calls shared with another ticket, cooking on). On a Line POP a point takes the attribute's own
+    value, `attr0value0` to `attr0value3`, which start at 0, 0, 0, 1, for `color`, `tex`, `n`,
+    `pointscale` and `linewidth` too; a colour is multiplied by its alpha (0.2, 0.3, 0.4, 0.5 gives
+    0.1, 0.15, 0.2, 0.5; `premultcolor` off was not tried). A point that is there already keeps
+    what it has. A Point and a Primitive POP give these five fixed values (a colour 1, 1, 1, 1).
+    Every other field of a point and of a Layer Mix TOP's layer read as the builder writes it.
+    The fourth component of a custom attribute was not read. Derivative's release notes list the
+    Line POP's behaviour as a fix of 2025.33550; the sample files installed with 2025.33070 hold
+    the fixed colour also where the attribute's value is set.
   - The build number a built file names (ticket 100, pull request 198): `.tox` files that differ
     only in the build their `.build` file names (2025.31760, the number every built file names,
     2025.33070 and 2025.33550) were loaded one at a time into a scratch container with cooking off,

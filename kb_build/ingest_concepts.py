@@ -170,7 +170,13 @@ class GuideIndex:
 
     @classmethod
     def load(cls, concepts: Iterable[dict]) -> "GuideIndex":
-        return cls(concepts, json.loads(Path(GUIDE_STUBS).read_text(encoding="utf-8")))
+        """A stub file that is missing, not JSON or of the wrong shape stops the build
+        (ticket 85): the server goes on without stubs, a build must not."""
+        doc = json.loads(Path(GUIDE_STUBS).read_text(encoding="utf-8"))
+        _, why = _guide_pages().stub_entries(doc)
+        if why:
+            raise ValueError(f"{GUIDE_STUBS} {why}")
+        return cls(concepts, doc)
 
     def page(self, rec: dict):
         p = self._by_file.get(str(rec.get("file") or rec.get("name") or ""))

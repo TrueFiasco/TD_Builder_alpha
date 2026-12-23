@@ -24,6 +24,11 @@ that way. A stub whose page text has changed since is still served as it is: the
 answer never says so. scripts/check_guide_stubs.py lists those for a person to
 rewrite. The KB build (kb_build/ingest_concepts.py) picks a page's stub with this
 module's rules, so a search entry and the page's answer carry the same stub.
+
+A stub file that is missing, not JSON or of another shape counts as missing (ticket
+85): every page answers with its first words and one line on stderr names the file;
+an entry of the wrong shape counts as no stub for its page alone. The KB build stops
+on such a file instead.
 """
 from __future__ import annotations
 
@@ -158,17 +163,40 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def stub_entries(doc) -> Tuple[Dict[str, dict], Optional[str]]:
+    """(entries by key, what is wrong) for the stub file's content ``doc``.
+
+    The shape is ``{"pages": {file: {"page": ..., "stub": text, ...}}}``. A file of
+    another shape (a list, a text, a number, ``{"pages": 7}``) has no entries; an entry
+    that is not an object, or whose stub is not a text, is left out, so its page answers
+    with its first words. ``null``, ``{}``, ``[]`` and ``{"pages": []}`` hold no stubs
+    and nothing in them is wrong."""
+    if not doc:
+        return {}, None
+    if not isinstance(doc, dict):
+        return {}, 'is not of the stub file\'s shape ({"pages": {file: entry}})'
+    pages = doc.get("pages")
+    if not pages:
+        return {}, None
+    if not isinstance(pages, dict):
+        return {}, 'is not of the stub file\'s shape: its "pages" is not an object'
+    good = {str(k): e for k, e in pages.items()
+            if isinstance(e, dict) and isinstance(e.get("stub", ""), str)}
+    bad = len(pages) - len(good)
+    return good, (f"holds {bad} of {len(pages)} entries that are not stub entries"
+                  if bad else None)
+
+
 class GuidePages:
     """Every page, by name. ``records``: the concepts list; ``stubs``: the stub file's
-    content; ``suppl_dir``: where the markdown guides are (None: no markdown guides)."""
+    content (any shape: see stub_entries); ``suppl_dir``: where the markdown guides are
+    (None: no markdown guides)."""
 
-    def __init__(self, records, stubs: Optional[dict] = None, suppl_dir: Optional[Path] = None):
-        self.stubs: Dict[str, dict] = dict((stubs or {}).get("pages") or {})
+    def __init__(self, records, stubs=None, suppl_dir: Optional[Path] = None):
+        self.stubs, self.stub_problem = stub_entries(stubs)
         self._by_source: Dict[str, List[str]] = {}       # raw file name -> stub keys
         self._by_page: Dict[str, List[str]] = {}         # page name -> stub keys
         for key, e in self.stubs.items():
-            if not isinstance(e, dict):
-                continue
             if e.get("source"):
                 self._by_source.setdefault(Path(str(e["source"])).name.casefold(), []).append(key)
             self._by_page.setdefault(_bare(stub_title(str(e.get("page") or ""), key)), []).append(key)
@@ -234,11 +262,32 @@ class GuidePages:
 
     @classmethod
     def load(cls, records) -> "GuidePages":
+        """The pages of ``records`` with the stubs of the stub file. A stub file that is
+        missing, not JSON or of another shape counts as missing: operators answer as
+        ever, every page answers with its first words, and one line on stderr names the
+        file. An entry of the wrong shape counts as no stub for its page alone."""
+        path = Path(STUBS_PATH)
+        why = None
         try:
-            stubs = json.loads(Path(STUBS_PATH).read_text(encoding="utf-8"))
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            doc, why = None, "is missing"
         except (OSError, ValueError):
-            stubs = {}
-        return cls(records, stubs, SUPPL_DIR)
+            doc, why = None, "cannot be read as JSON"
+        pages = cls(records, doc, SUPPL_DIR)
+        if pages.stubs and pages.stub_problem:
+            print(f"[WARN] guide stubs: {path} {pages.stub_problem}; their pages answer "
+                  "with their first words", file=sys.stderr)
+        elif not pages.stubs:
+            why = why or pages.stub_problem or "holds no stubs"
+            print(f"[WARN] guide stubs: {path} {why}; going on without stubs: every page "
+                  "answers with its first words", file=sys.stderr)
+        return pages
+
+    def lookup_names(self) -> List[str]:
+        """Every name a page answers to, as the index keys it (lower case, letters and
+        digits only)."""
+        return sorted(self._by)
 
     # --- lookups ---------------------------------------------------------------
     @staticmethod

@@ -1653,6 +1653,17 @@ def _default_note(p: dict) -> dict:
                             f"{start}{measured}.{where}"}
 
 
+# The KB's `file_style` (TouchDesigner's own style word) in the words of an answer.
+_FILE_STYLE_SAYS = {"File": "takes a file", "Folder": "takes a folder",
+                    "FileSave": "names a file the operator writes"}
+
+
+def _file_note(p: dict) -> Optional[str]:
+    """What a parameter that names a file or a folder takes; None for any other, and for
+    every parameter of a KB without the field."""
+    return _FILE_STYLE_SAYS.get(str(p.get("file_style")))
+
+
 def _params_meant(wiki_params, name: Optional[str]):
     """(codes, old): the parameters ``name`` can mean, and whether by an old name of theirs.
 
@@ -1688,6 +1699,7 @@ def _find_param_code(wiki_params, code: str):
                 "code": found_code,
                 "name": p.get("display_name", found_code),
                 "type": _param_type(p),
+                **({"file_note": _file_note(p)} if _file_note(p) else {}),
                 "description": p.get("description", "No description available"),
                 "section": p.get("section", ""),
                 "default": p.get("default"),
@@ -3472,6 +3484,10 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     "summary": info.get("summary") or info.get("description", "")[:200],
                     "parameters": params_compact,
                 }
+                files = {c: _file_note(p) for c, p in _param_records(wiki_params)
+                         if _file_note(p)}
+                if files:
+                    compact_info["file_parameters"] = files
                 starts = _starting_values(wiki_params)
                 if starts:
                     compact_info["new_operator_starts_at"] = starts

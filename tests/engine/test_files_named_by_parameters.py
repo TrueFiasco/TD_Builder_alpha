@@ -5,10 +5,9 @@
 "self-contained", and a user who moved the built file lost the media without a word.
 
 Which parameters name a file comes from ``MCP/engine/core/file_parameters.json``: per build
-token the codes TouchDesigner 2025.33550 gives the style File or Folder, each with its
-style, written by ``kb_build/gen_file_parameters.py`` from a measurement of that build (the
-KB keeps no style). A custom parameter names a file when the design declares it with the
-style file or folder.
+token the codes TouchDesigner 2025.33550 gives the style File, Folder or FileSave, each with
+its style, written by ``kb_build/gen_file_parameters.py`` from a measurement of that build. A
+custom parameter names a file when the design declares it with the style file or folder.
 
 The list's own tests need no KB. A build that writes a parameter of the design reads the
 KB's parameter lists, so the build tests are marked ``requires_kb``.
@@ -53,11 +52,11 @@ SELF_CONTAINED = ("none: {} is self-contained (shader, script and table text emb
 # --------------------------------------------------------------------------------------
 
 def test_the_list_has_its_shape():
-    """What the file may hold: per build token, codes and the two style words, and the
-    fixed about line that says FileSave is left out. CI runs this."""
+    """What the file may hold: per build token, codes and the three style words, and the
+    fixed about line that says what FileSave is. CI runs this."""
     data = json.loads(DATA.read_text(encoding="utf-8"))
     assert data["td_build"] == "099.2025.33550"
-    assert data["_about"] == gen.ABOUT and "FileSave" in data["_about"]["left out"]
+    assert data["_about"] == gen.ABOUT and "passes it over" in data["_about"]["FileSave"]
     assert gen.strays(data) == 0
     ops = data["operators"]
     assert len(ops) > 50
@@ -65,19 +64,17 @@ def test_the_list_has_its_shape():
         family, _, kind = token.partition(":")
         assert family in FAMILIES and re.fullmatch(r"[a-z0-9]+", kind), token
         assert codes and all(re.fullmatch(r"[a-z0-9]+", c) for c in codes), token
-        assert set(codes.values()) <= {"File", "Folder"}, token
+        assert set(codes.values()) <= {"File", "Folder", "FileSave"}, token
     assert ops["TOP:moviefilein"] == {"file": "File"}
     assert ops["DAT:folder"] == {"rootfolder": "Folder"}
-    # Style FileSave is a file the operator writes: not in the list.
-    assert "TOP:moviefileout" not in ops and "DAT:fileout" not in ops
-    assert "file" not in ops.get("CHOP:audiofileout", {})
+    assert ops["TOP:moviefileout"] == {"file": "FileSave"}
     # One line per token, as the script writes it (read_text joins a CRLF checkout's lines).
     assert DATA.read_text(encoding="utf-8") == gen.gen_corrections.dumps(data)
 
 
 def test_a_stray_word_is_counted():
     data = json.loads(DATA.read_text(encoding="utf-8"))
-    for spoil in (lambda d: d["operators"].__setitem__("TOP:moviefilein", {"file": "FileSave"}),
+    for spoil in (lambda d: d["operators"].__setitem__("TOP:moviefilein", {"file": "Str"}),
                   lambda d: d["operators"].__setitem__("TOP:moviefilein", {"file": "a.mov"}),
                   lambda d: d["operators"].__setitem__("TOP:moviefilein", {"File 1": "File"}),
                   lambda d: d["operators"].__setitem__("Movie File In TOP", {"file": "File"}),
@@ -93,6 +90,10 @@ def test_style_and_named():
     assert fp.style("DAT:folder", "rootfolder") == "Folder"
     assert fp.style("TOP:moviefilein", "play") is None
     assert fp.style("TOP:nosuch", "file") is None
+    # A file the operator writes: in the list for the KB build, and passed over here.
+    assert fp.style("TOP:moviefileout", "file") is None
+    assert fp.style("SOP:capture", "savefile") is None
+    assert fp.style("SOP:capture", "captfile") == "File"
     named = lambda v, d=None: fp.named("File", v, d)  # noqa: E731
     assert named("media/clip.mov") == ("media/clip.mov", False)
     assert named("media\\clip.mov") == ("media/clip.mov", False)

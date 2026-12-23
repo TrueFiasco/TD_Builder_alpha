@@ -55,6 +55,8 @@ With an input wired, sample it: `texture(sTD2DInputs[0], uv)`. `uTD2DInfos` exis
 
 In an open project the text goes into the DAT that the operator's `pixeldat` names. In a design for `td_build_project` it goes into the operator's `shader` field, and the value into its `uniforms`: `[{"name": "uGain", "value": 1.0}]`.
 
+To check alpha, read `op.numpyArray()`, not `op.sample()`: the fourth value of `sample()` is red again (a GLSL TOP and a Constant TOP, seen on 2025.33550 only).
+
 For a larger shader, a compute shader or any GLSL POP, load the GLSL expert first: `get_expert_prompt(expert_name="td_glsl_expert", phase="build")`.
 
 ## Checking a GLSL compile by hand

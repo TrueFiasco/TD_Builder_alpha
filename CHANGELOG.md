@@ -944,6 +944,10 @@
   (`TOP_MUST_NOT_MISS`) out of part 1 of it and fails when either side changes alone, or
   when the list grows and the skill does not. `SKILL.md` and the experts table are
   unchanged. No model run has compared the skill with and without the section.
+  The shader was compiled in TouchDesigner 2025.33550 without a warning, and its pixels read
+  as written. That read showed that `op.sample()` answers red again in place of alpha, on a
+  Constant TOP too, while `op.numpyArray()` has the real alpha: `glsl.md` and the row of
+  `errors-and-symptoms.md` that advises `op.sample()` say so.
   `glsl.md` also says that a GLSL COMP which does not compile shows no error and no
   warning, so only `get_glsl_status` and its Info DAT know it (measured for ticket 135 on
   TouchDesigner 2025.33550; ticket 165 is to teach the error tools).

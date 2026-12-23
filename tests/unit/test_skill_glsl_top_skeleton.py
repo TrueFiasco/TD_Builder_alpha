@@ -230,6 +230,17 @@ def test_the_section_is_what_the_experts_table_leaves_to_the_skill():
     assert "`glsl.md`" in row and "not for a small pixel shader" in row
 
 
+def test_advice_to_read_a_pixel_says_that_sample_has_no_alpha():
+    """TouchDesigner 2025.33550: the fourth value of `TOP.sample()` is red again, on a
+    Constant TOP as on a GLSL TOP; `numpyArray()` holds the real alpha."""
+    lines = [(path.name, line) for path in sorted(SKILL.glob("*.md"))
+             for line in _read(path).splitlines() if re.search(r"\bsample\(", line)]
+    assert {name for name, _ in lines} >= {"glsl.md", "errors-and-symptoms.md"}
+    bad = [f"{name}: {line[:90]}" for name, line in lines
+           if "numpyArray()" not in line or "red again" not in line]
+    assert bad == [], "say that the fourth value is red again, and name numpyArray():\n  " + "\n  ".join(bad)
+
+
 def test_the_kb_example_still_has_no_shader_text():
     """The section says so. The KB build reads DAT text only for the snippets it lists."""
     listed = re.search(r"^RECAPTURE = \{(.*?)\}", _read(REPO / "kb_build" / "opsnippets.py"), re.S | re.M)

@@ -87,6 +87,45 @@ LONG = "x" * 5000
 # What an edit's answer carries beside its own fields on a current component
 # (Follow Agent off, so no "follow").
 EDIT = {"restorePoint": {"status": "ok"}, "undo": {"recorded": True, "step": "TD Builder edit"}}
+
+
+def _engine_rule():
+    """The engine's menu rule, loaded by path: a refusal in a reply below is the
+    message the webserver component's copy of it makes."""
+    import importlib.util
+    path = Path(__file__).resolve().parents[2] / "MCP" / "engine" / "core" / "menu_rule.py"
+    spec = importlib.util.spec_from_file_location("live_answer_cases_menu_rule", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+MENU_RULE = _engine_rule()
+# What the answer of a parameter write carries about menu values on a current
+# component (MCP API 1.17.0) when the rule judged none of them.
+MENU = {"menuRule": MENU_RULE.RULE_VERSION, "menuChecked": 0, "menuRepaired": {}}
+
+# The component judges a value for a menu before it writes it. A refusal below is the
+# message the rule itself makes for that menu and value; the menus are made up.
+_WAVETYPE = {"type": "menu", "menuNames": ["sin", "normal", "tri", "ramp"],
+             "menuLabels": ["Sine", "Gaussian", "Triangle", "Ramp"]}
+_ANTIALIAS = {"type": "menu", "menuNames": ["aa1", "aa2", "aa4", "aa8"],
+              "menuLabels": ["1x (Off)", "2x", "4x", "8x"]}
+_LFO = "/project1/lfo1"
+
+
+def _refusal(menu, value, node, operator, param) -> str:
+    return MENU_RULE.refusal_message(MENU_RULE.judge(menu, value), menu, value, node=node,
+                                     operator=operator, param=param, build="2025.33550")
+
+
+def _repaired(menu, value) -> dict:
+    verdict = MENU_RULE.judge(menu, value)
+    return {"asked": value, "written": verdict.word, "by": MENU_RULE.repair_reason(verdict, value)}
+
+
+_NO_WORD = _refusal(_WAVETYPE, "cpr", "lfo1", "LFO CHOP", "wavetype")
+_NO_POSITION = _refusal(_ANTIALIAS, 4, "render1", "Render TOP", "antialias")
 FOLLOW_MOVED = {"moved": True, "pane": "pane1", "node": "/project1/noise1"}
 
 IMAGE = "aGVsbG8gd29ybGQ="
@@ -768,31 +807,31 @@ case("create.position_not_applied", "create_td_node", {**_CREATE, "nodeX": 5.0, 
 case("create.parameters_set", "create_td_node",
      {**_CREATE, "node_name": "noise1", "parameters": {"seed": 3, "period": 2}},
      D(plus(CREATED, placed=False, parameters={"set": ["seed", "period"], "failed": [],
-                                              "readBackChecked": True, "readBackDiffers": {}})))
+                                              "readBackChecked": True, **MENU, "readBackDiffers": {}})))
 case("create.one_parameter_set", "create_td_node",
      {**_CREATE, "parameters": {"seed": 3}},
-     D(plus(CREATED, parameters={"set": ["seed"], "failed": [], "readBackChecked": True,
+     D(plus(CREATED, parameters={"set": ["seed"], "failed": [], "readBackChecked": True, **MENU,
                                  "readBackDiffers": {}})))
 case("create.parameters_read_back_differs", "create_td_node",
      {**_CREATE, "parameters": {"type": "Sparse", "seed": 3}},
      D(plus(CREATED, parameters={"set": ["type", "seed"], "failed": [],
-                                 "readBackChecked": True,
+                                 "readBackChecked": True, **MENU,
                                  "readBackDiffers": {"type": "sparse"}})))
 case("create.parameters_failed", "create_td_node",
      {**_CREATE, "parameters": {"seed": 3, "nope": 1, "bad": 2}},
      D(plus(CREATED, parameters={
-         "set": ["seed"], "readBackChecked": True, "readBackDiffers": {},
+         "set": ["seed"], "readBackChecked": True, **MENU, "readBackDiffers": {},
          "failed": [{"name": "nope", "reason": "no such parameter"},
                     {"name": "bad", "reason": "read-only"}, "odd entry"]})))
 case("create.one_parameter_failed_none_set", "create_td_node",
      {**_CREATE, "parameters": {"nope": 1}},
-     D(plus(CREATED, parameters={"set": [], "readBackChecked": False,
+     D(plus(CREATED, parameters={"set": [], "readBackChecked": False, **MENU,
                                  "failed": [{"name": "nope", "reason": "no such parameter"}]})))
 _CREATE_GLSL = {"parent_path": "/project1", "node_type": "glslTOP", "node_name": "glsl1",
                 "nodeX": 0, "nodeY": 0, "parameters": {"outputresolution": "custom"}}
 _CREATED_GLSL = plus(
     CREATED, name="glsl1", type="glslTOP", path="/project1/glsl1", nodeX=0, nodeY=0,
-    parameters={"set": ["outputresolution"], "failed": [], "readBackChecked": True,
+    parameters={"set": ["outputresolution"], "failed": [], "readBackChecked": True, **MENU,
                 "readBackDiffers": {}},
     glsl_sidecars={"docked": [{"name": "glsl1_pixel", "type": "textDAT"},
                               {"name": "glsl1_info", "type": "infoDAT"}, {}],
@@ -810,7 +849,7 @@ case("create.glsl_no_shader", "create_td_node",
      {"parent_path": "/project1", "node_type": "glslPOP", "node_name": "glsl1", "nodeX": 0,
       "nodeY": 0, "parameters": {"computedat": "glsl1_compute"}},
      D(plus(CREATED, name="glsl1", type="glslPOP", path="/project1/glsl1", nodeX=0, nodeY=0,
-            parameters={"set": ["computedat"], "failed": [], "readBackChecked": True,
+            parameters={"set": ["computedat"], "failed": [], "readBackChecked": True, **MENU,
                         "readBackDiffers": {}},
             glsl_sidecars={"docked": [], "shader_source_pars": {"computedat": "glsl1_compute"}},
             glslStatus={"checked_node": "/project1/glsl1", "is_glsl": True, "ok": False,
@@ -822,7 +861,7 @@ case("create.glsl_compile_failed", "create_td_node",
      {"parent_path": "/project1", "node_type": "glslPOP", "node_name": "glsl1",
       "parameters": {"outputattrs": "Pos Colour"}},
      D(plus(CREATED, name="glsl1", type="glslPOP", path="/project1/glsl1",
-            parameters={"set": ["outputattrs"], "failed": [], "readBackChecked": True,
+            parameters={"set": ["outputattrs"], "failed": [], "readBackChecked": True, **MENU,
                         "readBackDiffers": {}},
             glsl_sidecars={"docked": [], "shader_source_pars": {}},
             glslStatus={"checked_node": "/project1/glsl1", "is_glsl": True,
@@ -850,7 +889,7 @@ case("create.name_cleaned", "create_td_node", {**_CREATE, "node_name": "noise 1"
      D(plus(CREATED, name="noise_1", path="/project1/noise_1")))
 case("create.alias_name_and_properties", "create_td_node",
      {**_CREATE, "name": "noise1", "properties": {"seed": 3}},
-     D(plus(CREATED, parameters={"set": ["seed"], "failed": [], "readBackChecked": True,
+     D(plus(CREATED, parameters={"set": ["seed"], "failed": [], "readBackChecked": True, **MENU,
                                  "readBackDiffers": {}})))
 case("create.alias_same_value_twice", "create_td_node",
      {**_CREATE, "name": "noise1", "node_name": "noise1"}, D(CREATED))
@@ -880,7 +919,7 @@ case("create.older_no_position_not_asked", "create_td_node", {**_CREATE, "node_n
 case("create.older_no_position_only_parameters_asked", "create_td_node",
      {**_CREATE, "node_name": "noise1", "parameters": {"seed": 3}},
      D(plus(without(CREATED, "nodeX", "nodeY", "placed"),
-            parameters={"set": ["seed"], "failed": [], "readBackChecked": True,
+            parameters={"set": ["seed"], "failed": [], "readBackChecked": True, **MENU,
                         "readBackDiffers": {}})),
      lacks="create_position", twin="create.one_parameter_set",
      context={"how": "place(op('/project1/noise1'), x, y) in execute_python_script"})
@@ -894,7 +933,7 @@ case("create.older_no_parameter_report", "create_td_node",
      context={"path": "/project1/noise1"})
 case("create.older_report_without_read_back_count", "create_td_node",
      {**_CREATE, "node_name": "noise1", "parameters": {"seed": 3, "period": 1}},
-     D(plus(CREATED, parameters={"set": ["seed", "period"], "failed": []})),
+     D(plus(CREATED, parameters={"set": ["seed", "period"], "failed": [], **MENU})),
      lacks="create_read_back_count", twin="create.parameters_set")
 case("create.older_no_undo", "create_td_node", {**_CREATE, "node_name": "noise1"},
      D(without(CREATED, "undo")), lacks="undo_steps", twin="create.placed")
@@ -903,13 +942,53 @@ case("create.as_1_4_1", "create_td_node",
       "parameters": {"seed": 3}},
      D({"name": "noise2", "type": "noiseTOP", "path": "/project1/noise2"}))
 case("create.bare_answer", "create_td_node", _CREATE, D({"id": 17}))
+# Menu values (ticket 108, MCP API 1.17.0): the same check as update_td_node_parameters.
+_CREATE_LFO = {"parent_path": "/project1", "node_type": "lfoCHOP", "node_name": "lfo1",
+               "nodeX": 200, "nodeY": -100}
+_CREATED_LFO = plus(CREATED, name="lfo1", type="lfoCHOP", path="/project1/lfo1")
+_LFO_REPORT = {"set": ["wavetype"], "failed": [], "readBackChecked": True, **MENU,
+               "readBackDiffers": {}}
+case("create.menu_word_listed", "create_td_node",
+     {**_CREATE_LFO, "parameters": {"wavetype": "tri"}},
+     D(plus(_CREATED_LFO, parameters=plus(_LFO_REPORT, menuChecked=1))))
+case("create.menu_repaired", "create_td_node",
+     {**_CREATE_LFO, "parameters": {"wavetype": "Triangle", "seed": 2}},
+     D(plus(_CREATED_LFO, parameters=plus(
+         _LFO_REPORT, set=["wavetype", "seed"], menuChecked=1,
+         menuRepaired={"wavetype": _repaired(_WAVETYPE, "Triangle")}))))
+case("create.menu_value_refused", "create_td_node",
+     {**_CREATE_LFO, "parameters": {"seed": 2, "wavetype": "cpr"}},
+     D(plus(_CREATED_LFO, parameters=plus(
+         _LFO_REPORT, set=["seed"],
+         failed=[{"name": "wavetype", "reason": _NO_WORD}]))))
+case("create.menu_raw_and_hints", "create_td_node",
+     {"parent_path": "/project1", "node_type": "renderTOP", "node_name": "render1",
+      "nodeX": 200, "nodeY": -100,
+      "parameters": {"antialias": "aa16mid", "channel": {"raw": "anything"}, "seed": 2}},
+     D(plus(CREATED, name="render1", type="renderTOP", path="/project1/render1",
+            parameters=plus(_LFO_REPORT, set=["antialias", "channel", "seed"], menuChecked=1,
+                            menuRepaired={"antialias": {"asked": "aa16mid", "written": "aa8",
+                                                        "by": MENU_RULE.OLD_WORD}}))),
+     menu_hints={"rendertop": {"old": {"antialias": {"aa16mid": "aa8"}}},
+                 "lookuptop": {"any": ["channel"]}})
+case("create.older_no_menu_check", "create_td_node",
+     {**_CREATE_LFO, "parameters": {"wavetype": "tri"}},
+     D(plus(_CREATED_LFO, parameters=without(_LFO_REPORT, *MENU))),
+     lacks="menu_check", twin="create.menu_word_listed")
+case("create.older_no_menu_check_no_word_written", "create_td_node",
+     {**_CREATE_LFO, "parameters": {"amp": 0.5}},
+     D(plus(_CREATED_LFO, parameters=without(plus(_LFO_REPORT, set=["amp"]), *MENU))))
+case("create.older_menu_rule", "create_td_node",
+     {**_CREATE_LFO, "parameters": {"wavetype": "tri"}},
+     D(plus(_CREATED_LFO, parameters=plus(_LFO_REPORT, menuChecked=1,
+                                          menuRule=MENU["menuRule"] - 1))))
 
 
 # =============================================================================
 # update_td_node_parameters
 # =============================================================================
 UPDATED = plus(EDIT, updated=["seed", "period"], failed=[], readBackChecked=True,
-               readBackDiffers={})
+               readBackDiffers={}, **MENU)
 _UPDATE = {"node_path": "/project1/noise1", "properties": {"seed": 2, "period": 4}}
 
 case("update.read_back_as_asked", "update_td_node_parameters", _UPDATE, D(UPDATED))
@@ -1042,6 +1121,84 @@ case("update.nothing_set_properties_not_an_object", "update_td_node_parameters",
      E("properties must be an object"))
 case("update.hint_parameters", "update_td_node_parameters",
      {"node_path": "/project1/noise1", "parameters": {"seed": 2}})
+
+# --- menu values (ticket 108, MCP API 1.17.0) ------------------------------------------
+# The menus and the refusals are at the top of this file, beside MENU.
+_OLD_WORDS = {"rendertop": {"old": {"antialias": {"aa16mid": "aa8"}}, "machine": ["device"]},
+              "tcpipdat": {"machine": ["localaddress"]},
+              "lookuptop": {"any": ["channel"]}}
+
+case("update.menu_word_listed", "update_td_node_parameters",
+     {"node_path": _LFO, "properties": {"wavetype": "tri"}},
+     D(plus(UPDATED, updated=["wavetype"], menuChecked=1)))
+case("update.menu_repaired", "update_td_node_parameters",
+     {"node_path": _LFO, "properties": {"wavetype": "Gaussian", "seed": 2}},
+     D(plus(UPDATED, updated=["wavetype", "seed"], menuChecked=1,
+            menuRepaired={"wavetype": _repaired(_WAVETYPE, "Gaussian")})))
+case("update.menu_repaired_case_and_position", "update_td_node_parameters",
+     {"node_path": "/project1/render1",
+      "properties": {"wavetype": "TRI", "antialias": {"mode": "constant", "val": 3}}},
+     D(plus(UPDATED, updated=["wavetype", "antialias"], menuChecked=2,
+            menuRepaired={"wavetype": _repaired(_WAVETYPE, "TRI"),
+                          "antialias": _repaired(_ANTIALIAS, 3)})))
+case("update.menu_value_refused", "update_td_node_parameters",
+     {"node_path": _LFO, "properties": {"seed": 2, "wavetype": "cpr"}},
+     D(plus(UPDATED, updated=["seed"], failed=[{"name": "wavetype", "reason": _NO_WORD}])))
+case("update.menu_number_refused_beside_a_repair", "update_td_node_parameters",
+     {"node_path": "/project1/render1", "properties": {"antialias": 4, "wavetype": "Sine"}},
+     D(plus(UPDATED, updated=["wavetype"], menuChecked=1,
+            failed=[{"name": "antialias", "reason": _NO_POSITION}],
+            menuRepaired={"wavetype": _repaired(_WAVETYPE, "Sine")})))
+case("update.menu_only_value_refused", "update_td_node_parameters",
+     {"node_path": _LFO, "properties": {"wavetype": "cpr"}},
+     E(f"Failed to update any properties (wavetype: {_NO_WORD})",
+       failed=[{"name": "wavetype", "reason": _NO_WORD}], menuRule=MENU["menuRule"]))
+case("update.menu_raw_written_as_it_is", "update_td_node_parameters",
+     {"node_path": _LFO, "properties": {"wavetype": {"raw": "cpr"}, "seed": 2}},
+     D(plus(UPDATED, updated=["wavetype", "seed"], readBackDiffers={"wavetype": "sin"})))
+case("update.menu_old_word_with_hints", "update_td_node_parameters",
+     {"node_path": "/project1/render1",
+      "properties": {"antialias": "aa16mid", "device": 2, "seed": 2, "active": True}},
+     D(plus(UPDATED, updated=["antialias", "device", "seed", "active"], menuChecked=1,
+            menuRepaired={"antialias": {"asked": "aa16mid", "written": "aa8",
+                                        "by": MENU_RULE.OLD_WORD}})),
+     menu_hints=_OLD_WORDS)
+case("update.menu_hints_none_for_these_names", "update_td_node_parameters",
+     {"node_path": _LFO, "properties": {"wavetype": "tri"}},
+     D(plus(UPDATED, updated=["wavetype"], menuChecked=1)), menu_hints=_OLD_WORDS)
+# A component older than 1.17.0 writes the value as it comes. The client says so
+# where a text or a whole number was written, and not for a fraction or a switch.
+case("update.older_no_menu_check", "update_td_node_parameters",
+     {"node_path": _LFO, "properties": {"wavetype": "tri"}},
+     D(without(plus(UPDATED, updated=["wavetype"]), *MENU)),
+     lacks="menu_check", twin="update.menu_word_listed")
+case("update.older_no_menu_check_label_became_first_entry", "update_td_node_parameters",
+     {"node_path": _LFO, "properties": {"wavetype": "Gaussian", "seed": 2}},
+     D(without(plus(UPDATED, updated=["wavetype", "seed"], readBackDiffers={"wavetype": "sin"}),
+               *MENU)))
+case("update.older_no_menu_check_raw_goes_out_plain", "update_td_node_parameters",
+     {"node_path": _LFO, "properties": {"wavetype": {"raw": "tri"}}},
+     D(without(plus(UPDATED, updated=["wavetype"]), *MENU)))
+case("update.older_no_menu_check_no_word_written", "update_td_node_parameters",
+     {"node_path": _LFO, "properties": {"amp": 0.5, "active": True,
+                                         "phase": {"mode": "expression", "expr": "absTime.seconds"}}},
+     D(without(plus(UPDATED, updated=["amp", "active", "phase"]), *MENU)))
+case("update.older_menu_rule", "update_td_node_parameters",
+     {"node_path": _LFO, "properties": {"wavetype": "tri"}},
+     D(plus(UPDATED, updated=["wavetype"], menuChecked=1, menuRule=MENU["menuRule"] - 1)),
+     lacks="menu_rule_current", twin="update.menu_word_listed",
+     context={"ours": MENU["menuRule"], "theirs": MENU["menuRule"] - 1,
+              "older": "the component"})
+case("update.newer_menu_rule", "update_td_node_parameters",
+     {"node_path": _LFO, "properties": {"wavetype": "tri"}},
+     D(plus(UPDATED, updated=["wavetype"], menuChecked=1, menuRule=MENU["menuRule"] + 1)))
+case("update.older_menu_rule_refused_whole", "update_td_node_parameters",
+     {"node_path": _LFO, "properties": {"wavetype": "cpr"}},
+     E(f"Failed to update any properties (wavetype: {_NO_WORD})",
+       failed=[{"name": "wavetype", "reason": _NO_WORD}], menuRule=MENU["menuRule"] - 1))
+case("update.other_menu_rule_no_word_written", "update_td_node_parameters",
+     {"node_path": _LFO, "properties": {"amp": 0.5}},
+     D(plus(UPDATED, updated=["amp"], menuRule=MENU["menuRule"] - 1)))
 
 
 # =============================================================================

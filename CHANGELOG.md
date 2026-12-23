@@ -744,6 +744,50 @@
     KB 0.2.2 carries no such record, so on it nothing would be refused.
   - On the staged KB for 2025.33550 the rule writes no wrong entry for 86,297 spelled labels
     (482 refused), and for 27,561 position numbers it writes 25,800 and refuses 1,761.
+- **Live bridge, MCP API 1.17.0: the live edit tools refuse and repair menu values**
+  (ticket 108, menu check slice 6; rebuilt `mcp_webserver_base.tox`, swap or reload the
+  component as the README says). `update_td_node_parameters` and `create_td_node` with
+  `parameters` judge a value for a menu before it is written, by the rule of the offline
+  build (the component carries a copy of `menu_rule.py`; a test fails when the two files
+  differ) and with TouchDesigner's own list at that moment. Measured on 2025.33550 by
+  ticket 93: set by script, a word a menu does not list becomes the menu's first entry and
+  nothing is raised, so until now a wrong word wrote another setting without a word.
+  Every answer that changes:
+  - A value that is no word of the menu and has no certain word is **not written**. It
+    comes back as not set, with the menu's words and labels, the running build, the
+    likely word, and `{"raw": value}` as the way to write it unchecked. The other
+    parameters of the call are written and the call counts as failed (partly done); on
+    `create_td_node` the node stays. Before, the value was written and TouchDesigner
+    held the menu's first entry.
+  - A label, another case, the same letters and digits, a position no other entry
+    carries as a number, and (with the client's hints) an old word are written as the
+    menu's word, and the answer gains a line: `wavetype: 'Sine' written as 'sin' (the
+    label of that word).` Before, a label or another case fell to the first entry, and
+    the answer warned that the value read back differently.
+  - A whole number on a menu is a position only where the menu does not itself carry
+    that number on another entry: Render TOP `antialias` 4 is refused (position 4 is
+    `aa16`, and an entry `aa4` exists). Before, TouchDesigner took the position.
+  - `{"raw": value}` writes the value as it is. Written as before, unjudged: a text
+    menu, a menu without entries or of numbers, the ten parameter names TouchDesigner
+    fills from the machine, a parameter the KB marks machine-filled or any-word (the
+    client sends that as hints), and every mode but constant.
+  - A component older than 1.17.0 writes as before. Where it wrote a text or a whole
+    number the answer now ends with: `This webserver component is older than this
+    client (MCP API before 1.17.0) and does not check menu values: a word a menu does
+    not list becomes the menu's first entry without an error (measured on TouchDesigner
+    2025.33550; 78 menus keep any word).` One recorded answer changes for that
+    (`update.as_1_4_1`); 24 new ones record the cases above. A component whose rule has
+    another number than the client's is named, with which of the two to update.
+  - An answer that involves no menu is the same byte for byte.
+  - The two tools' descriptions say the check in one sentence each.
+  The live server reads the installed KB for the hints (`menu_index.live_hints`): once
+  per process, at the first write that carries a text or a number, 2 to 3 s and a peak
+  of about 340 MB that is released (measured in the live server at full machine load;
+  a read at start would delay every session's tool list, also those that never write).
+  On the published KB 0.2.2 the table is empty, so until a KB with marks is installed
+  an old word is refused and a menu that keeps any word is held to its list. A script
+  gets the rule as `set_menu(op_or_path, name, value)`. The reply carries `menuRule`,
+  `menuChecked` and `menuRepaired`.
 - **A skill installer with a manifest and a drift check** (ticket 23):
   `scripts/install_skills.py` (`install`/`update`, `check`, `uninstall`) copies every
   `Agents/<folder>/SKILL.md` and the files beside it, writes `.td-builder-skills.json`

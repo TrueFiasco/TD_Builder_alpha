@@ -372,6 +372,57 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **One reader for a design** (ticket 59, stages 1 and 2). A design can hold a node's
+  children under `operators`, `network.operators`, `children` or the `"parent"` form, and
+  its parameters under `params`, `parameters`, `expressions` or a list of expressions
+  kept apart. The builder, `td_validate` and six checks each read those spellings with
+  their own code, so a check could pass a design the build refused, or warn about an
+  operator the build never writes. `MCP/engine/core/design.py` now reads a design once:
+  the nodes the builder writes at every depth, one merged set of parameters per node,
+  the operator token the builder writes, and a component's In and Out ops in connector
+  order. The `.toe` builder, the `.tox` builder, `td_validate`, the item-list,
+  custom-parameter, uniform, input-count and wire checks and the layout planner read
+  through it. On 1,195 designs (the engine tests' designs, the replay traces' and all 669
+  of Track A) the `td_validate` answer and every built file are the same byte for byte,
+  except seven designs where a difference is the fix. What changes for a design:
+  - *Operator types are checked at every depth.* `td_validate` looked up the type of a
+    top-level operator only; a made-up type inside a container or a component is now an
+    error too, named by its path.
+  - *A wire that repeats a reference.* A Render TOP wired from the geometry it also names
+    is accepted. That held for `"parameters": {"geometry": "geo1"}` and not for the same
+    reference written as an expression (the operator's `expressions`, or an expression
+    listed apart), which `td_validate` and the build both refused.
+  - *Input counts go by the type the builder writes.* `td_validate` asked with the family
+    the design states, so an operator whose type names no family was never judged: two
+    `glsl_mat` operators wired together inside a component passed `td_validate` and were
+    refused by the build. `td_validate` now gives the build's refusal, and its hint about
+    missing input wires names the operator the builder writes.
+  - *A conversion operator's first wire* (a SOP wired into a SOP to CHOP) is taken as its
+    source parameter by `td_validate` also when the expertise file cannot be read; the
+    builder had built-in defaults for that case and `td_validate` had none.
+  - *A component's In and Out ops are ordered by one rule*: `connectorder` from the
+    merged parameters, then the name. `connectorder` under `params` beside a `parameters`
+    that does not set it was read as not set, so a numbered wire into the component was
+    counted to the wrong In op by `td_validate` and by the build.
+  - *Point and layer lists are checked on the operators the builder writes.* A node with
+    both `operators` and `children` got warnings for the list the builder ignores, and so
+    did the `children` of an operator that is not a component. A setting switched on by
+    an expression listed apart now counts.
+  - *Custom parameter values under `params`* are checked by `td_validate`; it read
+    `parameters` only, and the build refused the same value.
+  - *Docked helper DATs.* The layout planner leaves out a helper when the merged
+    parameters set the parameter it stands for, which is the builder's own question. It
+    disagreed with the build when an expression listed apart set `pixeldat` (room kept
+    for a helper that is not written) and when `parameters` emptied a value `params` gave
+    (no room for a helper that is written).
+  - *A `.tox` build of a design whose `operators` holds something that is not an object*
+    stops with a sentence that names the list, where it raised an `AttributeError`.
+
+  Not in this change: the unknown-parameter-name check still reads `params` on top-level
+  operators only. Pointed at `parameters` as it is, it would refuse 639 of the 669 Track A
+  designs for parameters that exist in TouchDesigner and are missing from the KB's
+  parameter lists (`pageindex` and 208 others), so it waits for those lists to come from
+  measurement. The menu-value check (stage 3 of the ticket) waits for its own ticket.
 - **`td_validate` reads a node's type and level the way the build does** (ticket 65).
   The layout planner decides where a node with no position goes and how much room the
   helper DATs docked under it need, and `td_validate` reads the same plan to name

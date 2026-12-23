@@ -314,7 +314,7 @@ def test_custom_parameters_have_no_effect_by_the_family_the_builder_writes(tmp_p
 
 def test_uniforms_are_judged_by_the_token_the_builder_writes(tmp_path):
     # "glsl_top" with no family is a GLSL TOP to the builder, which refuses a uniform it
-    # cannot read; the check took it for an operator without uniforms and only warned.
+    # cannot read; td_validate gives the same refusal.
     design = {"operators": [{"name": "px", "type": "glsl_top", "uniforms": ["uScale"]}]}
     found = glsl_uniforms.design_uniform_findings(design)
     assert [s for s, _ in found] == ["error"]

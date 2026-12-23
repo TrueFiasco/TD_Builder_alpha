@@ -30,6 +30,7 @@ for _root in (_ENGINE_ROOT, _ENGINE_ROOT.parent / "server_core", _ENGINE_ROOT.pa
 import design_build
 from api.validate import build_validation_stack
 from builders.toe_builder import TOEBuilder
+from core.design import is_parsed_file
 from core.lossless_json import from_lossless_json_dict
 
 EXAMPLE = ('{"operators": [{"name": "noise1", "type": "noise", "family": "TOP", '
@@ -80,15 +81,26 @@ def _build_design(design, output: Path, mode: str, verbose: bool) -> int:
         for line in log.getvalue().splitlines():
             if line.startswith("[ERROR]"):
                 print(line, file=sys.stderr)
-    toc = folder / f"{name}.{mode}.toc"
-    if toc.is_file() and not (folder / f"{name}.{mode}").is_file():
+    # Not whether a .toc lies there (ticket 185): after a refused design it is an earlier
+    # run's, or that of a project the build gave up because a wire was missing.
+    if design_build.not_packed(answer):
+        toc = folder / f"{name}.{mode}.toc"
         print(f"The project is written but not packed: {toc.with_suffix('.dir')}\n"
               f"To pack it by hand: toecollapse \"{toc}\"", file=sys.stderr)
+        packed = toc.with_suffix("")
+        if packed.is_file():
+            print(f"The {packed.name} in that folder is from before this run. Packing by hand "
+                  "replaces it.", file=sys.stderr)
     return 1
 
 
 def _build_lossless(network_json, output: Path, mode: str, verbose: bool) -> int:
     """Write a parsed file (td_fixture_pipeline.py's .lossless.json) back, byte for byte."""
+    if not is_parsed_file(network_json):
+        print("Error: --format lossless writes a parsed .toe or .tox back (\"format_layer\": "
+              "\"lossless\"), and this file is none. To build a design, leave the option out.",
+              file=sys.stderr)
+        return 2
     try:
         network = from_lossless_json_dict(network_json)
         toc_file = TOEBuilder(network, verbose=verbose).build(output, mode=mode)

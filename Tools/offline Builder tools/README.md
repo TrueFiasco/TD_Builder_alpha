@@ -28,6 +28,9 @@ A design that is refused before its checks (an operator without a type, a value 
 wrapper no build reads) has errors like any other with `--json`: code 1. Without `--json` it is one
 sentence on the error channel and code 2.
 
+`td_convert.py` ends with 0 when it converted, and with 2 when it did not; the reason is on the
+error channel.
+
 **What `td_build.py` reads and answers.** It takes the design `td_build_project` and
 `td_validate.py` take (`{"operators": [...], "connections": [...], "containers": [...]}`), so check
 it with `td_validate.py` first. It writes the packed `.toe` or `.tox`, with the unpacked folder

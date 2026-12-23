@@ -37,6 +37,7 @@ import copy
 import importlib
 import json
 import runpy
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -611,3 +612,27 @@ def test_the_launcher_hands_the_exit_code_on(
         runpy.run_path(str(_REPO_ROOT / "Tools/offline Builder tools/td_validate.py"),
                        run_name="__main__")
     assert ended.value.code == expected
+
+
+@pytest.mark.parametrize("launcher,options,design,expected", [
+    pytest.param("td_validate.py", ["--json"], DESIGNS["valid"], 0,
+                 marks=pytest.mark.requires_kb, id="validate, valid"),
+    pytest.param("td_validate.py", ["--json"], REFUSED["an operator without a family"], 1,
+                 marks=pytest.mark.requires_kb, id="validate, refused"),
+    pytest.param("td_validate.py", ["--json"], "no JSON", 2, id="validate, no JSON"),
+    pytest.param("td_convert.py", ["-f", "builder", "-t", "canonical"], DESIGNS["valid"], 0,
+                 marks=pytest.mark.requires_kb, id="convert, valid"),
+    pytest.param("td_convert.py", ["-f", "builder", "-t", "canonical"],
+                 REFUSED["an operator without a family"], 2,
+                 marks=pytest.mark.requires_kb, id="convert, refused"),
+    pytest.param("td_convert.py", ["-f", "builder", "-t", "canonical"], "no JSON", 2,
+                 id="convert, no JSON")])
+def test_a_launcher_as_a_user_starts_it_ends_with_the_command_s_code(
+        launcher, options, design, expected, tmp_path):
+    done = subprocess.run(
+        [sys.executable, str(_REPO_ROOT / "Tools/offline Builder tools" / launcher),
+         str(_file(tmp_path, design)), *options],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
+    assert done.returncode == expected, (done.stdout, done.stderr)
+    assert bool(done.stdout.strip()) == (expected != 2)
+    assert ("Error: " in done.stderr) == (expected == 2)

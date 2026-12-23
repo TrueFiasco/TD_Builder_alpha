@@ -25,7 +25,8 @@ MEMORY_REMINDER = ("<system-reminder>\nCodebase and user instructions are shown 
                    "auto-memory, persists across conversations):\n\n# Memory index\n"
                    "</system-reminder>")
 LISTING = ("<system-reminder>\nThe following skills are available for use with the Skill "
-           "tool:\n\n- td-builder-howto\n- mattpocock-skills:tdd\n- td-tutorial-captures\n"
+           "tool:\n\n- td-builder-howto: Load when working in or with the TD Builder\n"
+           "- mattpocock-skills:tdd\n- td-tutorial-captures\n"
            "- dataviz: Use this skill whenever you are about to create ANY chart\n"
            "</system-reminder>")
 
@@ -87,11 +88,34 @@ def test_skill_arm_clean(tmp_path):
     assert r["user_skills_loadable"] == [] and r["leaks"] == []
 
 
+def test_a_staged_skill_listed_without_its_description_fails(tmp_path):
+    """CLI 2.1.354, 2026-12-23: with the desktop app's extra bundled skills the
+    list passed its size limit and the staged skill came through as a bare
+    name; it still loads when asked for, so only the list shows the fault."""
+    root = tmp_path / "skills_home" / ".claude" / "skills"
+    listing = ("The following skills are available for use with the Skill tool:\n\n"
+               "- td-builder-howto\n- dataviz: Use this skill for ANY chart\n</system-reminder>")
+    lines = [_init(tools=["ToolSearch", "Skill", "Read"]),
+             *_load("m1", "t1", "td-builder-howto", base=str(root / "td-builder-howto"))]
+
+    def report(text):
+        return P.analyse(_req(text, tools=("Skill", "Read")), lines, root,
+                         ["td-builder-howto"], ["td-builder-howto"])
+    cut = report(listing)
+    assert cut["staged_loaded_from_trial"] == {"td-builder-howto": True}
+    assert cut["staged_without_description"] == ["td-builder-howto"]
+    assert len(cut["leaks"]) == 1 and "without its description" in cut["leaks"][0]
+    whole = report(listing.replace("- td-builder-howto\n", "- td-builder-howto: Load when\n"))
+    assert whole["staged_without_description"] == [] and whole["leaks"] == []
+    assert whole["skill_list_chars"] > cut["skill_list_chars"] > 0
+
+
 def test_skill_arm_with_user_and_plugin_skills_leaks(tmp_path):
     root = tmp_path / "skills_home" / ".claude" / "skills"
+    user = tmp_path / "u" / ".claude" / "skills"     # absolute on every OS
     lines = [_init(tools=["ToolSearch", "Skill", "Read"]),
-             *_load("m1", "t1", "td-builder-howto", base="C:\\u\\.claude\\skills\\td-builder-howto"),
-             *_load("m2", "t2", "td-tutorial-captures", base="C:\\u\\.claude\\skills\\td-tutorial-captures")]
+             *_load("m1", "t1", "td-builder-howto", base=str(user / "td-builder-howto")),
+             *_load("m2", "t2", "td-tutorial-captures", base=str(user / "td-tutorial-captures"))]
     r = P.analyse(_req(LISTING, tools=("Skill", "Read")), lines, root, ["td-builder-howto"],
                   ["td-builder-howto", "td-tutorial-captures"])
     assert r["plugin_skills_listed"] == ["mattpocock-skills:tdd"]
@@ -134,3 +158,62 @@ def test_user_skill_names(tmp_path):
     (d / "synced" / "bucket").mkdir(parents=True)
     assert P.user_skill_names(tmp_path) == ["a"]
     assert P.user_skill_names(tmp_path / "nowhere") == []
+
+
+# ---------------------------------------------------------------------------
+# user settings: plugins and hooks (ticket 67). Shapes from CLI 2.1.354,
+# 2026-12-23: the init event lists each plugin with its source; with
+# --include-hook-events each hook that runs adds hook_started/hook_response.
+# ---------------------------------------------------------------------------
+BUILTIN = {"name": "cc-plugin-verbs", "source": "cc-plugin-verbs@builtin", "path": "builtin"}
+USER_PLUGIN = {"name": "mattpocock-skills", "source": "mattpocock-skills@mattpocock",
+               "path": "C:\\u\\.claude\\plugins\\cache\\mattpocock\\mattpocock-skills\\1.2.0"}
+SYNCED = {"name": "cowork-plugin-management", "source": "cowork-plugin-management@synced",
+          "path": "C:\\u\\x\\cowork-plugin-management"}
+
+
+def _hook(event, name=None):
+    return [json.dumps({"type": "system", "subtype": sub, "hook_event": event,
+                        "hook_name": name or event, "hook_id": "h"})
+            for sub in ("hook_started", "hook_response")]
+
+
+def test_builtin_plugins_alone_are_not_a_leak():
+    r = P.analyse(_req("Say hi."), [_init(plugins=[BUILTIN])], None, [], [])
+    assert r["builtin_plugins"] == ["cc-plugin-verbs"]
+    assert r["plugins_loaded"] == [] and r["leaks"] == []
+
+
+def test_user_and_synced_plugins_are_a_leak():
+    r = P.analyse(_req("Say hi."), [_init(plugins=[USER_PLUGIN, BUILTIN, SYNCED])],
+                  None, [], [])
+    assert r["plugins_loaded"] == ["cowork-plugin-management@synced",
+                                   "mattpocock-skills@mattpocock"]
+    assert any("plugins" in x for x in r["leaks"])
+
+
+def test_a_hook_that_runs_is_a_leak():
+    lines = [_init(), *_hook("SessionStart", "SessionStart:startup"), *_hook("Stop")]
+    r = P.analyse(_req("Say hi."), lines, None, [], [])
+    assert r["hooks_run"] == ["SessionStart", "Stop"]
+    assert any("hooks" in x for x in r["leaks"])
+
+
+def test_hook_output_in_any_request_is_a_leak():
+    later = _req("Say hi.", "MARK123-PostToolUse")
+    r = P.analyse(_req("Say hi."), [_init()], None, [], [],
+                  requests=[_req("Say hi."), later], hook_marker="MARK123")
+    assert r["hook_output_in_context"] is True
+    assert any("hook output" in x for x in r["leaks"])
+    r = P.analyse(_req("Say hi."), [_init()], None, [], [],
+                  requests=[_req("Say hi.")], hook_marker="MARK123")
+    assert r["hook_output_in_context"] is False and r["leaks"] == []
+
+
+def test_stand_in_user_config_hooks_every_event_with_the_marker(tmp_path):
+    conf = P.write_stand_in_user_config(tmp_path / "config", "MARK123")
+    hooks = json.loads((conf / "settings.json").read_text(encoding="utf-8"))["hooks"]
+    assert set(P.PROBE_HOOK_EVENTS) <= set(hooks)
+    for event, groups in hooks.items():
+        (cmd,) = [h["command"] for g in groups for h in g["hooks"]]
+        assert "MARK123" in cmd and event in cmd

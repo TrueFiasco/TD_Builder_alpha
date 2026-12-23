@@ -209,6 +209,15 @@ _SCRIPT_CUT_ADVICE = (
 )
 
 
+# Ticket 68: two answers are JSON (a method's result, a class's members). Cut in the
+# middle they no longer parse, and "print less" is no advice for a method call.
+_JSON_CUT_NOTE = "The JSON above is cut in the middle, so it does not parse: read it as text. "
+_METHOD_CUT_ADVICE = _JSON_CUT_NOTE + (
+    "For less, call the method in execute_python_script and return only the part you "
+    "need (a count, a slice, the names)."
+)
+
+
 def _cut_answer(text: str, max_bytes: int = None, advice: str = _SCRIPT_CUT_ADVICE) -> str:
     """Keep an answer under the budget: the start, a short end, and a note.
 
@@ -619,9 +628,9 @@ def _glsl_status_note(gs) -> str:
     if gs.get("compile_failed"):
         lines = [f"\n\n❌ GLSL COMPILE FAILED on `{node}` after this edit:"]
         for ln in (gs.get("compiler_errors") or [])[:10]:
-            lines.append(f"  - {ln}")
+            lines.append(_bullet(ln))
         for ln in (gs.get("warnings") or [])[:10]:
-            lines.append(f"  - {ln}")
+            lines.append(_bullet(ln))
         # Point at what to edit: the DAT holding each shader stage, and the
         # on-disk file feeding it when the DAT is file-synced.
         lines.extend(_shader_source_lines(gs.get("shader_sources")))
@@ -651,7 +660,7 @@ def _missing_output_attrs_note(gs: dict) -> str:
 
 
 # =============================================================================
-# VISUAL FEEDBACK TOOLS (8 tools)
+# VISUAL FEEDBACK TOOLS (9 tools)
 # =============================================================================
 
 async def capture_top_output(arguments: dict) -> Sequence[Union[TextContent, ImageContent]]:
@@ -1399,6 +1408,13 @@ def _shader_source_lines(sources) -> list:
     return lines
 
 
+def _bullet(entry) -> str:
+    """One list entry. Since MCP API 1.15.0 an error of several lines is ONE entry
+    (an older component sends each line as its own): its lines stay under one
+    bullet."""
+    return "  - " + str(entry).replace("\n", "\n    ")
+
+
 def _glsl_status_lines(s: dict) -> list:
     """One GLSL op's status, the same for node_path and file_path: the compile
     verdict apart from the op's other errors, then the lines behind it."""
@@ -1414,7 +1430,7 @@ def _glsl_status_lines(s: dict) -> list:
         items = s.get(key) or []
         if items:
             lines.append(f"**{title}:**")
-            lines.extend(f"  - {ln}" for ln in items[:20])
+            lines.extend(_bullet(ln) for ln in items[:20])
             if len(items) > 20:
                 lines.append(f"  … and {len(items) - 20} more")
     if not s.get("ok"):
@@ -1473,7 +1489,7 @@ async def get_glsl_status(arguments: dict) -> Sequence[TextContent]:
 
 
 # =============================================================================
-# CORE TD CRUD TOOLS (14 tools, incl. the D3/W6a session tools)
+# CORE TD CRUD TOOLS (15 tools, incl. the D3/W6a session tools)
 # =============================================================================
 
 def _project_rows(project) -> str:
@@ -1727,32 +1743,77 @@ def _page_here(node: dict, pattern, limit, offset) -> None:
         node["pattern"] = " ".join(patterns)
 
 
+def _shortened(text: str) -> str:
+    return (text[:_PAR_VALUE_MAX_CHARS] + f"... [{len(text)} characters; shortened here, "
+            "read the whole value with a script]")
+
+
 def _shorten_values(node: dict) -> None:
+    """Shorten every long text of an entry: its value, and what drives it (an
+    expression, a bind expression, an export source: ``_expressions``)."""
     props = node.get("properties") or {}
     for k, v in props.items():
         if isinstance(v, str) and len(v) > _PAR_VALUE_MAX_CHARS:
-            props[k] = (v[:_PAR_VALUE_MAX_CHARS] + f"... [{len(v)} characters; shortened here, "
-                        "read the whole value with a script]")
+            props[k] = _shortened(v)
+    exprs = node.get("_expressions")
+    for entry in (exprs.values() if isinstance(exprs, dict) else ()):
+        if not isinstance(entry, dict):
+            continue
+        for k, v in entry.items():
+            if isinstance(v, str) and len(v) > _PAR_VALUE_MAX_CHARS:
+                entry[k] = _shortened(v)
+
+
+def _stand_in(node: dict, name: str) -> None:
+    """Replace an entry no page can hold by a short one that says so (ticket 68)."""
+    def size(value):
+        try:
+            return len(json.dumps(value).encode("utf-8"))
+        except (TypeError, ValueError):
+            return len(str(value))
+
+    props = node["properties"]
+    props[name] = (f"[this value is too large for one answer ({size(props[name])} bytes as "
+                   "JSON); read it with a script]")
+    exprs = node.get("_expressions")
+    if isinstance(exprs, dict) and name in exprs:
+        exprs[name] = {"note": f"too large for one answer ({size(exprs[name])} bytes as "
+                               "JSON); read the parameter with a script"}
 
 
 def _cap_parameters(node: dict, budget: int) -> bool:
     """Cut ``properties`` from the end, whole entries only, until the JSON fits
-    ``budget`` bytes. Returns whether anything was cut."""
+    ``budget`` bytes. Returns whether anything was cut.
+
+    A page is never empty (ticket 68): when the first entry alone is over the budget,
+    even after ``_shorten_values``, the answer said "call again with offset=N" with
+    the offset it was asked with, for ever. That entry is now replaced by a short
+    stand-in, and at least one entry is always kept, so ``nextOffset`` moves on.
+    """
     def size(n):
         trial = dict(node)
         _keep_parameters(trial, names[:n])
         return len(json.dumps(trial, indent=2).encode("utf-8")), trial
 
+    def most_that_fit():
+        lo, hi = 0, len(names)  # the most entries that fit lies in [lo, hi)
+        while lo < hi - 1:
+            mid = (lo + hi) // 2
+            if size(mid)[0] <= budget:
+                lo = mid
+            else:
+                hi = mid
+        return lo
+
     names = list(node.get("properties") or {})
     if size(len(names))[0] <= budget:
         return False
-    lo, hi = 0, len(names)  # the most entries that fit lies in [lo, hi)
-    while lo < hi - 1:
-        mid = (lo + hi) // 2
-        if size(mid)[0] <= budget:
-            lo = mid
-        else:
-            hi = mid
+    lo = most_that_fit()
+    if lo == 0 and names:
+        _stand_in(node, names[0])
+        if size(len(names))[0] <= budget:
+            return False            # with the stand-in every entry fits: nothing cut
+        lo = max(most_that_fit(), 1)
     _keep_parameters(node, names[:lo])
     off = node.get("offset") or 0
     node["returnedCount"] = lo
@@ -2233,7 +2294,8 @@ async def exec_node_method(arguments: dict) -> Sequence[TextContent]:
                 payload = {k: v for k, v in payload.items() if k != "undo"}
                 text = json.dumps(payload, indent=2)
                 text += _edit_notes(data["data"])
-                return [TextContent(type="text", text=_cut_answer(text))]
+                return [TextContent(type="text", text=_cut_answer(
+                    text, advice=_METHOD_CUT_ADVICE))]
             return _fail(_cut_answer(f"Failed: {_why(data)}"))
 
     except Exception as e:
@@ -2292,7 +2354,7 @@ _CLASS_DETAIL_MODES = ("own", "chain", "full")
 
 
 def _class_cut_advice(class_name: str) -> str:
-    return (
+    return _JSON_CUT_NOTE + (
         f"Ask for less: get_td_class_details(class_name='{class_name}') gives its own "
         "members and its inheritance chain; mode='chain' lists every member by name "
         "under the class that defines it."
@@ -2578,7 +2640,7 @@ DESTRUCTIVE = ToolAnnotations(
 )
 
 TD_LIVE_TOOLS: List[Tool] = [
-    # Visual Feedback Tools (8)
+    # Visual Feedback Tools (9)
     Tool(
         annotations=READ_ONLY,
         name="capture_top_output",
@@ -2821,7 +2883,7 @@ TD_LIVE_TOOLS: List[Tool] = [
         }
     ),
 
-    # Core TD CRUD Tools (14, incl. the D3/W6a session tools)
+    # Core TD CRUD Tools (15, incl. the D3/W6a session tools)
     Tool(
         annotations=READ_ONLY,
         name="get_td_info",

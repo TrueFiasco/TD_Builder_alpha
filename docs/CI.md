@@ -19,7 +19,7 @@ self-hosted** (pre-CLA public-PR RCE risk).
 | `engine-kb` | PR + push | windows | same light list | cached release fetch | `pytest tests/engine tests/unit -q` | 0 failures + collection floor **724** |
 | `kb-full` | nightly + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | KF1 chroma guard (`tests/engine/test_chroma_guard.py`), then acceptance+measure, then `tests/retrieval_user`, then retrieval eval vs committed baseline, then the agent-eval scorer tests (`pytest eval/agent_eval/tests`), then agent-eval Lane R `--compare` | 0 failures + pass floors **6** (chroma guard) / **22** (acceptance) / **12** (retrieval_user); a clean tree after the eval (`git status --porcelain`); `scripts/ci_compare_eval.py` exit code; scorer tests exit code; Lane R exit code (see [Lane R](#agent-eval-lane-r-kb-full)) |
 | `fresh-install` | **weekly** (Mon 04:41 UTC) + dispatch (optional `ref`, e.g. a release tag) | windows | the README quick start in a venv, **no pip cache** | **no cache**: real `fetch_vector_db.py` download over public HTTPS + first-run HF download | clean-machine guard, `check_deps.py`, acceptance+measure | fetch must print `SHA256 verified` without the `gh` fallback; acceptance pass floor **22** — see [Fresh install](#fresh-install-weekly) |
-| `retrieval-pr` | PR, **path-filtered** + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | KF1 chroma guard, then `tests/retrieval_user` | **advisory** (`continue-on-error: true`); pass floors **6** (chroma guard) / **12** (retrieval_user) — see [retrieval-pr](#retrieval-pr-path-filtered-advisory) |
+| `retrieval-pr` | PR, **path-filtered** + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | KF1 chroma guard, then `tests/retrieval_user` | 0 failures + pass floors **6** (chroma guard) / **12** (retrieval_user) — see [retrieval-pr](#retrieval-pr-path-filtered) |
 
 **A pull request that changes what is tested updates
 [`WHAT_IS_TESTED.md`](WHAT_IS_TESTED.md) in the same pull request**: a CI lane, runner operating
@@ -132,9 +132,9 @@ encoder downloads from HuggingFace on the first run only (the cross-encoder
 reranker ships inside the KB at `KB/models/`). A HF outage only hurts a cold
 cache — loud, healed on the next run.
 
-## retrieval-pr (path-filtered, advisory)
+## retrieval-pr (path-filtered)
 
-Owner ruling 2026-07-18 (gate policy): **path-filtered, advisory-first**. The
+Owner ruling 2026-07-18 (gate policy): **path-filtered, advisory first**. The
 two fast suites that need the ML stack, `tests/retrieval_user` (floor 12) and
 the KF1 chroma guard (floor 6), also run before merge, but only on PRs that
 touch the retrieval/KB surface. That closes the up-to-24h gap between a merge
@@ -155,12 +155,16 @@ retrieval eval (~80 min) and acceptance stay nightly-only.
   `pyproject.toml`, and the workflow file itself. If a regression on this
   surface ever ships through a PR the filter skipped, that is evidence the list
   is wrong (or that the job should run on every PR).
-- **Promotion path (runs-based, not calendar-based).** Most PRs skip the
-  workflow, and skipped is not green. After it has **run and passed on two PRs
-  that actually matched the filter**, delete the one line
-  `continue-on-error: true` from the job. Do not add it to branch protection's
-  required checks while the filter is workflow-level: a PR that skips the
-  workflow never reports the check, so a required check would wait forever.
+- **It counts since 2026-12-23.** The ruling asked for two passing runs on PRs
+  that matched the filter. By then the job had passed 58 times and never failed
+  (59 runs on 39 branches since 2026-12-16; a newer push cancelled one). Until
+  then the run showed green whatever the tests did, so for older runs read the
+  job's result, not the run's.
+  `tests/unit/test_ci_failures_show.py` fails when any workflow hides a failure
+  that way.
+- **Not a required check.** Do not add it to branch protection's required
+  checks while the filter is workflow-level: a PR that skips the workflow never
+  reports the check, so a required check would wait forever.
 
 ## Agent-eval Lane R (kb-full)
 
@@ -168,7 +172,9 @@ The last test step of the nightly replays the blessed agent-eval traces and
 compares them with `eval/agent_eval/baseline.json`. A hosted runner has no
 TouchDesigner, so scenarios that build or expand a `.toe`/`.tox` are skipped
 by name (the tool is looked up, never inferred from an error) and the rest —
-today s09, s14, s18, s19–s21 — are compared. The step has **no**
+today s09, s14 and s19–s21, five — are compared; fewer than five fails the step
+(exit `4`, `--min-compared`), and s18, replayed too, has no pass rate in the
+baseline, so it is not compared and cannot fail the run. The step has **no**
 `continue-on-error`: until 2026-12 it died at a fixture build every night and
 still showed green. Each non-zero exit becomes an `::error` annotation and a
 red job: `1` regression or failed gate scenario, `2` a scenario errored, `3`
@@ -178,7 +184,7 @@ test step runs before it, it runs after an earlier red step (`!cancelled()`),
 and the artifact upload is `if: always()`. The verdict, the delta table and any
 identity warnings go to the step summary; `lane_r.out`/`lane_r.err` to the
 `kb-full-run` artifact. Rehearsed locally with the TouchDesigner tools hidden
-from the whole process: 6 compared, 15 skipped, exit 0, about 13 minutes on a
+from the whole process: 6 counted as compared (s18 among them), 15 skipped, exit 0, about 13 minutes on a
 loaded machine (the step took 2 minutes on the nightly while it was dying at
 s10). No secrets.
 

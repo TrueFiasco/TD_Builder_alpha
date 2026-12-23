@@ -5,7 +5,8 @@ parameter the design leaves out gets the declared default, the KB's ``default``.
 made in TouchDesigner starts elsewhere on 203 parameters (time slicing on for 69 CHOPs, a
 Camera COMP five units back, a Render TOP at 1280 x 720, an Execute DAT in Python). The KB
 build records that value on the parameter as ``starts_at``, an object with ``val`` or
-``expr``. Where the KB in use has it, both builders write it for a parameter the design
+``expr``, and with ``points_at`` where the value names an operator a built file may not
+hold. Where the KB in use has it, both builders write it for a parameter the design
 leaves out (``core/starting_values.py``, one call in the tail both builders run).
 
 The KB here is a small one of the test's own, handed to the code: the KB that CI pins has
@@ -33,7 +34,6 @@ bootstrap.setup()
 from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
 from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge, _parm_line  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
-
 
 
 class _TheModule:
@@ -90,8 +90,11 @@ KB = {
         _op("Slider COMP", None, _p("w", 400, {"val": 100}), _p("h", 300, {"val": 20}),
             _p("value0", 0.0, {"val": 0.5}), _p("enablecloning", True, {"val": False}),
             _p("enableexternaltox", True, {"val": False}),
-            _p("top", "", {"val": "./back"}),
-            _p("clone", "", {"expr": "op.TDTox.op('defaultCOMPs/slider')"})),
+            # (two with the KB's mark, as the KB build writes them; the other entries
+            # like them are held back by the look of the value alone)
+            _p("top", "", {"val": "./back", "points_at": "own_operators"}),
+            _p("clone", "", {"expr": "op.TDTox.op('defaultCOMPs/slider')",
+                             "points_at": "touchdesigner"})),
         _op("Button COMP", None, _p("buttontype", "momentary", {"val": "toggledown"}),
             _p("clone", "", {"expr": "op.TDTox.op('defaultCOMPs/button')"})),
         _op("Annotate COMP", None, _p("parentshortcut", "", {"val": "Annotate"}),

@@ -134,8 +134,8 @@ arm.
   reason (`~/.claude/skills` is above it).
 - **The skill's description must be in the skill list.** Claude Code limits the
   list to about 1 % of the model's context (8,000 characters for the pinned
-  model) and, when it is longer, lists some skills by name only, starting with
-  installed ones, not its own. Claude Code 2.1.354's own skills take about
+  model) and, when it is longer, lists some skills by name only, the installed
+  ones among them, and says nothing. Claude Code 2.1.354's own skills take about
   7,000. `preflight.py` fails when a skill under test is listed without its
   description, and prints the list's length. Measured the same way on
   2026-12-23 with made-up skills of about 330 characters of description each:

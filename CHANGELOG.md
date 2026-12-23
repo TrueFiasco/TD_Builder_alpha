@@ -1113,6 +1113,13 @@
   needs MCP API 1.10.0 or newer". Script results arrived with 1.14.0, so a project on
   1.10.0 to 1.13.0 was told a version it already had. The sentence now says 1.14.0. The
   new table test found it: a row's sentence may name only its row's version.
+- **`get_parameter_detail` answers for the parameter that was asked** (ticket 141). Annotate
+  COMP has a built-in parameter `opviewer` and a custom one `Opviewer`; the lookup ignored case
+  and answered both questions with the first. Now the exact spelling wins, and case is ignored
+  only when nothing is spelled so. A name that then fits two parameters ("OPVIEWER") is answered
+  with both names and no record. Old parameter names follow the same rule. It is the only such
+  pair in the KB, so for a name spelled as the KB spells it one answer changes. No tool
+  description changes.
 - **Smaller faults of the live tools, each with its test** (ticket 68; MCP API 1.15.0).
   - `create_td_node`: the review expected TouchDesigner to clean a name such as
     `noise 1` to `noise_1`, so that a call sent again after a timeout would make a

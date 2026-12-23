@@ -2522,6 +2522,10 @@
   the previous `.toe` / `.tox` and its `.toc` are as they were. The old `.toc` is now
   removed with the old folder at the start of a build, rather than written over at the
   end.
+- **A build asks the disk half as often** (ticket 178; no built file changes). Before each
+  file it wrote, a build asked for the file's folder, which a component makes with itself:
+  52 of the 111 disk calls of a seven-operator project. The folder is now made only when a
+  file finds none (58 calls; 44 instead of 80 for the same design as a component).
 - **The setup and test pages say what is true on `main`** (ticket 63). The Claude Code setup
   page installs the skills with `scripts/install_skills.py`, as `Agents/README.md` does, and
   both say what to do about folders copied by hand (`install --adopt td-builder-howto --adopt

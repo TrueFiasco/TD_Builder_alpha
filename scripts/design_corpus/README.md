@@ -23,12 +23,15 @@ py -3.11 scripts/design_corpus/collect.py <scratch>/corpus.jsonl --tests --track
   `td_build_project` calls of the skills A/B rounds whose built file lost a part
   (`tests/fixtures/ab_rounds_lost_parts.json`, ticket 78);
 - `--tests`: every design the engine, unit and agent-eval tests build or validate (the tests run with
-  the recorder, about ten minutes);
+  the recorder, about ten minutes; nothing is sent to a running TouchDesigner: the `live_td` tests
+  are left out, and so is the one test file that opens a connection when it is imported);
 - `--track-a`: one design for each operator of the ground truth, the ones the Track A gate builds.
 
 On 23 December 2026 this gave 1,595 designs: 816 from the tests, 669 from Track A, 107 written by
 hand, 3 from the traces (most trace designs are also built by a test); ticket 78 brought it to 1,794
-with the 12 stored A/B builds, 42 more by hand and 145 from its tests. When your change adds tests,
+with the 12 stored A/B builds, 42 more by hand and 145 from its tests. A set of designs from
+elsewhere (a review's, a stored run's) goes into the same file with `collect.add(path, rows)`, rows
+of `(source, name, design)`. When your change adds tests,
 run `collect.py --tests` again on your branch into the same file: a design already there is not
 added twice. (A design that holds a temporary path, such as a test's own `.tox` file, is a new design
 on every run: about 25 of them. Both snapshots answer them alike.)

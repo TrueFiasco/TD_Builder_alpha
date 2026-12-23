@@ -48,10 +48,16 @@ class SemanticValidator:
 
         # Handle TDNetwork objects
         if isinstance(network_json, TDNetwork):
-            operators_data = [self._operator_to_dict(op) for op in network_json.operators]
+            # The custom parameters a top-level operator of a builder design declares
+            # (FormatConverter.from_builder, by path): its own, never unknown.
+            declared = getattr(network_json, "custom_par_names", None) or {}
+            operators_data = [self._operator_to_dict(op, declared.get(op.path))
+                              for op in network_json.operators]
             # The nodes of a builder design below its top-level operators (containers and
             # what is inside them, at any depth): FormatConverter.from_builder keeps them
-            # here, read by core/design.py as the builder writes them.
+            # here, read by core/design.py as the builder writes them. They come with
+            # their type and without parameters: parameter names are checked at the top
+            # level only (ticket 83).
             operators_data += list(getattr(network_json, "nested_operators", None) or [])
         else:
             operators_data = network_json.get("operators", [])
@@ -70,14 +76,15 @@ class SemanticValidator:
             warnings=warnings
         )
 
-    def _operator_to_dict(self, operator) -> Dict[str, Any]:
+    def _operator_to_dict(self, operator, custom_parameters=None) -> Dict[str, Any]:
         """Convert Operator object to dict for validation."""
         return {
             "path": operator.path,
             "name": operator.name,
             "family": operator.family.value if hasattr(operator.family, 'value') else operator.family,
             "type": operator.type,
-            "parameters": operator.parameters
+            "parameters": operator.parameters,
+            "custom_parameters": list(custom_parameters or [])
         }
 
     def _validate_operator(self, operator: Dict[str, Any], index: int) -> List[ValidationError]:
@@ -149,16 +156,21 @@ class SemanticValidator:
         # Validate parameters
         parameters = operator.get("parameters", {})
         if parameters:
+            # A COMP's own custom parameters (customPars) are set like built-in ones and
+            # are in no KB list. On another family they have no effect and declare nothing.
+            custom = (set(operator.get("custom_parameters") or ())
+                      if family == OperatorFamily.COMP else set())
             param_errors = self._validate_parameters(family, type_name, parameters, index, path,
-                                                     where)
+                                                     where, custom)
             errors.extend(param_errors)
 
         return errors
 
     def _validate_parameters(self, family: OperatorFamily, type_name: str,
                             parameters: Dict[str, Any], op_index: int, op_path: str,
-                            where: str = None) -> List[ValidationError]:
-        """Validate operator parameters."""
+                            where: str = None, custom=()) -> List[ValidationError]:
+        """Validate operator parameters. ``custom``: the names the operator declares as
+        its own custom parameters; they are not looked up."""
         errors = []
         where = where or f"operators[{op_index}]"
 
@@ -170,6 +182,8 @@ class SemanticValidator:
         for param_name, param_value in parameters.items():
             if is_item(f"{family.value}:{type_name}", param_name):
                 continue  # a point or layer: the td_rules stage judges it (core/item_lists.py)
+            if param_name in custom:
+                continue  # the operator's own: the td_rules stage judges its value
             # Check if parameter exists
             if not self.registry.has_parameter(family, type_name, param_name):
                 spec = self.registry.get_operator(family, type_name)

@@ -9,6 +9,12 @@ written out goes through TDOutputSwizzle(). The hermetic tests below hold
 those rules, and the rule that a template never writes the #version line or
 declares what TouchDesigner already declares.
 
+Ticket 94 (2026-12-23) adds the GLSL POP code of the GLSL expert's build.md:
+P is a vec3, a GLSL POP has no TDTime or TDNumPts(), TouchDesigner sets the
+workgroup size, and selecting an attribute in Output Attributes does not make
+it. It adds to the templates the line out vec4 fragColor;, which TouchDesigner
+does not declare. Each was proven once on 2025.33550.
+
 Every parameter name, menu word and default in td_parameters.yaml was looked
 up in the KB and checked live. The hermetic tests keep the names that were
 proven wrong from coming back; the KB test (requires_kb) checks each name and
@@ -98,6 +104,17 @@ def test_vuv_is_always_swizzled():
     assert bad == [], "use vUV.st (vUV is a vec3):\n  " + "\n  ".join(bad)
 
 
+def test_every_template_that_writes_fragcolor_declares_it():
+    """TouchDesigner does not declare fragColor; without the line a GLSL TOP fails live
+    with "'fragColor' : undeclared identifier" (ticket 94)."""
+    declared = re.compile(r"^\s*(?:layout\s*\([^)]*\)\s*)?out\s+vec4\s+fragColor\b", re.M)
+    bad = [path for path, code in _templates()
+           if any(re.search(r"\bfragColor\s*=(?!=)", _code_part(line))
+                  for line in code.splitlines())
+           and not declared.search(code)]
+    assert bad == [], "write the line out vec4 fragColor; in:\n  " + "\n  ".join(bad)
+
+
 def test_every_colour_written_goes_through_tdoutputswizzle():
     bad = [f"{path}: {line.strip()}"
            for path, code in _templates()
@@ -107,6 +124,56 @@ def test_every_colour_written_goes_through_tdoutputswizzle():
     assert bad == [], (
         "the wiki guides ask for every colour written out to pass through "
         "TDOutputSwizzle():\n  " + "\n  ".join(bad))
+
+
+# ---------------------------------------------------------------------------
+# The GLSL POP section of the GLSL expert's build.md (ticket 94, 2026-12-23)
+# ---------------------------------------------------------------------------
+# Five of the eight GLSL POP builds of the second skills A/B round that were booked
+# PASS hold a shader that does not compile on 2025.33550 (reports/ticket80-eval-
+# follow-ups.md, section 5). Each cause below was proven once in TouchDesigner.
+EXPERT_BUILD = REPO / "Agents" / "experts" / "td_glsl_expert" / "build.md"
+
+
+def _pop_blocks() -> list[str]:
+    """The GLSL code blocks of build.md's GLSL POP section."""
+    text = EXPERT_BUILD.read_text(encoding="utf-8")
+    section = text[text.index("\n## GLSL POPs"):]
+    end = re.search(r"\n## ", section[1:])
+    if end:
+        section = section[:end.start() + 1]
+    return re.findall(r"```glsl\n(.*?)```", section, re.S)
+
+
+def test_the_pop_blocks_are_found():
+    assert len(_pop_blocks()) >= 3
+
+
+POP_FAILS = [
+    (re.compile(r"\bvec4\s+\w+\s*=\s*TDIn_P\b"), "P is a vec3: vec4 p = TDIn_P() fails"),
+    (re.compile(r"\bP\s*\[[^\]]*\]\s*=\s*vec4\b"), "P is a vec3: P[id] = vec4(...) fails"),
+    (re.compile(r"\bTDTime\b|\bTDNumPts\b"), "a GLSL POP has no TDTime and no TDNumPts()"),
+    (re.compile(r"\blocal_size_[xyz]\b"), "TouchDesigner sets the workgroup size itself"),
+]
+
+
+def test_no_pop_block_holds_what_fails_to_compile():
+    bad = [f"{why}: {line.strip()}"
+           for code in _pop_blocks() for line in code.splitlines()
+           for rx, why in POP_FAILS if rx.search(_code_part(line))]
+    assert bad == [], "\n  ".join(["build.md GLSL POP code that does not compile:", *bad])
+
+
+def test_no_write_says_selecting_the_attribute_is_enough():
+    """Naming v in Output Attributes does not make v: when the input points lack it,
+    v[id] = ... fails with "'v' : undeclared identifier"."""
+    bad = [line.strip() for code in _pop_blocks() for line in code.splitlines()
+           if re.search(r"\b\w+\s*\[\s*id\s*\]\s*=", _code_part(line)) and "//" in line
+           and "Output Attributes" in line.split("//", 1)[1]
+           and "input points" not in line]
+    assert bad == [], (
+        "the attribute must be on the input points as well as selected:\n  "
+        + "\n  ".join(bad))
 
 
 # ---------------------------------------------------------------------------

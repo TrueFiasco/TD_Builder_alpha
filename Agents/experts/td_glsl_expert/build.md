@@ -78,7 +78,7 @@ can be fixed in this prompt later. Don't second-guess the wiki.
    - If particle state via ping-pong GLSL **TOP** (a TOP-based technique — NOT a GLSL POP): texelFetch prev state, update pos/vel, write out; clamp bounds.
    - If actual GLSL **POP**: follow the "GLSL POPs" section below — `TDIn_<Attr>()` reads, `P[id] = ...` writes, no texelFetch.
    - If glsl_mat: VS sets `gl_Position = TDWorldToProj(TDDeform(TDPos()));` and passes UV, PS samples the Samplers-page textures, writes fragColor.
-   - If glsl_top: sample inputs, apply effect, write fragColor.
+   - If glsl_top: write the line `out vec4 fragColor;` yourself (TD does not declare it; without it the compile fails with `'fragColor' : undeclared identifier`), sample inputs, apply effect, write fragColor.
 3. Validate statically
    - All used symbols declared; no unused varyings; outputs assigned all paths.
    - No undefined helper names; sampler indices documented.
@@ -155,7 +155,7 @@ The way data reaches the shader differs by family. You write the matching sample
 ---
 
 ## Anti-Hallucination Checklist
-- [ ] No #version line; no declaration of TD built-ins (`vUV`, `sTD2DInputs`); outputs declared (fragColor).
+- [ ] No #version line; no declaration of TD built-ins (`vUV`, `sTD2DInputs`); a GLSL TOP pixel shader has its own `out vec4 fragColor;` line (TD does not declare it).
 - [ ] Inputs sampled via `texture(sTD2DInputs[i], vUV.st)` — no `TDTexture2D`; a GLSL MAT positions with `TDWorldToProj(TDDeform(TDPos()))`, not a hand-built matrix product.
 - [ ] **Standalone check**: No inputs? Use uTDOutputInfo, NOT uTD2DInfos.
 - [ ] Sampler indices documented; no implicit bindings.
@@ -341,6 +341,11 @@ by `texelFetch` (that's the TOP world). Two forms:
 typically `TDIndex()` for "current particle"; pass other indices to look at
 other particles directly.
 
+**`P` is a `vec3`, not a `vec4`** (its TD type is float3). Read it into a `vec3`
+and write a `vec3`: `vec4 p = TDIn_P();` fails with `'=' : cannot convert from
+'vec3' to 'vec4'`, and `P[id] = vec4(...)` fails with `'assign' : cannot convert
+from 'vec4' to 'vec3'`.
+
 ### Element index / count helpers
 
 ```glsl
@@ -353,6 +358,18 @@ Both helpers return `uint`. Use them instead of `gl_VertexID` / hard-coded
 loop bounds — they always match the live POP's element count. Do NOT add a
 `#version` directive to POP shader source: TD injects it (GLSL 4.60).
 
+There is **no `TDTime` and no `TDNumPts()`** in a GLSL POP: they fail with
+`'TDTime' : undeclared identifier` and `'TDNumPts' : no matching overloaded
+function found`. Count with `TDNumElements()`. For time, add a uniform on the
+Vectors page (`vec0name = 'uTime'`, its value the expression `absTime.seconds`)
+and do not declare it in source (see "UI pages" below).
+
+Do NOT write a `layout(local_size_x = ...) in;` line: TD sets the workgroup
+size itself, and that size depends on the graphics card (the wiki gives 32 on
+NVIDIA, 64 on AMD). A line with another size fails with `'local_size' : cannot
+change previously set size`; one with TD's own size compiles, but would fail on
+a card whose size differs.
+
 ### Output attribute writes
 
 Write an output attribute by indexing its named SSBO with the element id:
@@ -360,19 +377,26 @@ Write an output attribute by indexing its named SSBO with the element id:
 variables and no `TDOut_<Name>` functions — those are stale forms that do not
 compile in current builds.
 
-**The attribute must be allocated for writing first**: select it in the POP's
-**Output Attributes** parameter (`outputattrs` — e.g. `outputattrs='P'` to
-write `P[id]`) or create it on the Create Attributes page. Writing `P[id]`
-without selecting `P` fails to compile with `'P' : undeclared identifier`.
+**The attribute must exist, and be allocated for writing.** Two ways:
+- **It is on the input points:** select it in the POP's **Output Attributes**
+  parameter (`outputattrs` — e.g. `outputattrs='P v'` to write `P[id]` and
+  `v[id]`). Writing `P[id]` without selecting `P` fails to compile with
+  `'P' : undeclared identifier`.
+- **It is new:** make it on this POP's Create Attributes page (then it need not
+  be listed in Output Attributes), or upstream, e.g. with an Attribute POP.
+
+**Selecting a name does not make the attribute.** If the input points have no
+`v`, putting `v` in Output Attributes does not add it, and `v[id] = ...` still
+fails with `'v' : undeclared identifier`.
 
 ```glsl
 const uint id = TDIndex();
 if (id >= TDNumElements()) return;
 vec3 pos = TDIn_P(0, id);
-vec3 vel = TDIn_v(0, id);
+vec3 vel = TDIn_v(0, id);  // the input points must carry v (e.g. an Attribute POP upstream)
 pos += vel * uDt;
-P[id] = pos;         // 'P' selected in Output Attributes
-v[id] = vel * 0.99;  // 'v' selected in Output Attributes
+P[id] = pos;         // P is on the input points AND selected in Output Attributes
+v[id] = vel * 0.99;  // so is v: selecting it does not make it
 ```
 
 ### UI pages and uniform declarations — DO NOT double-declare
@@ -451,19 +475,23 @@ void main()
 
     pos += vel * uDt;
 
-    P[id] = pos;   // 'P' and 'v' selected in Output Attributes (outputattrs)
+    P[id] = pos;   // 'P' and 'v' are on the input points AND selected in Output Attributes
     v[id] = vel;
 }
 ```
 
 Notes on the example:
 - `TDIn_P` and `TDIn_v` are auto-generated from the POP's Input Attributes
-  config — names match the attribute display, lower-cased after the prefix
-  (verify against your specific POP's attribute list).
+  config — the name after `TDIn_` is the attribute's name, case kept
+  (`TDIn_P`, `TDIn_v`, `TDIn_Nebr`).
 - `TDIn_Nebr` is the 3-arg array form for the Neighbour POP's neighbour-id
-  attribute. Returns a float; cast to int explicitly.
-- `P` and `v` MUST be selected in the POP's Output Attributes for the
-  `P[id]` / `v[id]` writes to compile.
+  attribute. It returns a `uint` (`Nebr` is a 32-bit unsigned attribute); a
+  missing neighbour is 4294967295, which `int()` turns into -1, hence the
+  `nbr < 0` test.
+- `P` and `v` MUST be on the input points (`v` made upstream, e.g. by an
+  Attribute POP before the Neighbor POP) AND selected in the POP's Output
+  Attributes for the `P[id]` / `v[id]` writes to compile. Selecting `v` does
+  not make it.
 - All four uniforms are declared via UI pages — none redeclared in source.
 
 ### Anti-hallucination checklist for GLSL POPs
@@ -474,9 +502,12 @@ Notes on the example:
   hard-coded loop bounds — and the `if (id >= TDNumElements()) return;`
   guard is present.
 - [ ] Uniforms declared in EITHER the source OR a UI page, never both.
-- [ ] Every written attribute uses `<Attr>[id] = ...` AND is selected in the
-  POP's Output Attributes (`outputattrs`) or created on Create Attributes —
-  no stale `outP` / `outV` / `outColor` / `TDOut_<Name>` forms.
+- [ ] Every written attribute uses `<Attr>[id] = ...` AND either is on the
+  input points and selected in the POP's Output Attributes (`outputattrs`), or
+  is created on Create Attributes — selecting a name the points lack does not
+  make it. No stale `outP` / `outV` / `outColor` / `TDOut_<Name>` forms.
+- [ ] `P` is read and written as a `vec3`; no `TDTime` or `TDNumPts()`; no
+  `layout(local_size_x = ...) in;` line (TD sets the workgroup size).
 - [ ] No `#version` directive in POP shader source (TD injects it).
 - [ ] No `centroid` / `flat` / `smooth` / `noperspective` as identifier names.
 - [ ] Validation: shader compiles (no "redefinition" errors), all outputs

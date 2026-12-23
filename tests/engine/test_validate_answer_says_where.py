@@ -23,6 +23,10 @@ results are the real ones. An answer under the budget is byte for byte what it w
 command line's ``--json`` shapes a finding with the same function, so it says where too;
 it writes to a terminal or a file and lists every finding.
 
+Ticket 169. The answer for a design that cannot be read kept a stop of its own, 50
+sentences: 80 wrong wires into a component with 24 In ops answered with 32,415 bytes and
+left 30 of them out without a word. It now stops where every other answer does.
+
 No KB is needed: the tool runs here on a registry of four operator types.
 """
 import asyncio
@@ -403,6 +407,71 @@ def test_an_answer_with_no_finding_is_never_changed(tool, monkeypatch, verbose):
     text = tool.text(design, verbose=verbose)
     assert text == json.dumps(_former(tool.report(design), verbose))
     assert json.loads(text)["valid"] is True and "not_listed" not in text
+
+
+# ---------------------------------------------------------------------------
+# A design that cannot be read (ticket 169)
+# ---------------------------------------------------------------------------
+def _into_a_mixer(wires, in_ops):
+    """``wires`` operators, each wired to a name that is no In op of a component with
+    ``in_ops`` of them."""
+    return {"operators": [_op(f"noise{i}") for i in range(wires)] + [
+        _op("mixer", "base", "COMP",
+            operators=[_op(f"in_channel_{i + 1}", "in") for i in range(in_ops)])],
+            "connections": [{"from": f"noise{i}", "to": f"mixer/channel{i}"}
+                            for i in range(wires)]}
+
+
+def _said_of(tool, design):
+    """The reader's own list of what is wrong with the design's form."""
+    with pytest.raises(Exception) as refused:
+        tool.converter.from_builder(copy.deepcopy(design))
+    return refused.value.problems
+
+
+@pytest.mark.parametrize("wires", [80, 400])
+def test_a_long_answer_for_an_unreadable_design_stops_at_the_budget_and_says_so(tool, wires):
+    design = _into_a_mixer(wires, 24)
+    said = _said_of(tool, design)
+    answer = tool.validate(design)
+    assert tool.size(design) <= srv.ANSWER_MAX_BYTES
+    assert (answer["valid"], answer["total_errors"], answer["total_warnings"]) == (
+        False, wires, 0)
+    listed = [e["message"] for e in answer["errors"]]
+    assert listed == said[:len(listed)] and 50 < len(listed) < wires
+    assert answer["not_listed"]["errors"] == wires - len(listed)
+    assert answer["not_listed"]["warnings"] == 0
+
+
+def test_an_unreadable_design_whose_answer_fits_lists_every_finding(tool):
+    design = {"operators": [{"name": f"n{i}"} for i in range(75)]}    # no type
+    answer = tool.validate(design)
+    assert tool.size(design) <= srv.ANSWER_MAX_BYTES
+    assert [e["message"] for e in answer["errors"]] == _said_of(tool, design)
+    assert answer["total_errors"] == len(answer["errors"]) == 75
+    assert set(answer) == {"valid", "total_errors", "total_warnings", "errors", "warnings"}
+
+
+@pytest.mark.parametrize("wire,kind", [
+    ({"to": "mixer/channel"}, "in"),                       # no such In op
+    ({"to": "mixer"}, "in"),                               # which In op is not said
+    ({"to": "mixer", "to_input": 99}, "in"),               # no such input
+    ({"from": "mixer/channel", "to": "t"}, "out"),         # no such Out op
+    ({"from": "mixer", "to": "t"}, "out"),                 # which Out op is not said
+])
+def test_a_sentence_names_eight_connectors_and_counts_the_rest(tool, wire, kind):
+    def said(count):
+        names = [f"{kind}_channel_{i + 1}" for i in range(count)]
+        (sentence,) = _said_of(tool, {
+            "operators": [_op("n"), _op("t", "null"),
+                          _op("mixer", "base", "COMP", operators=[_op(x, kind) for x in names])],
+            "connections": [{"from": "n", **wire}]})
+        return sentence, names
+
+    sentence, names = said(8)
+    assert str(names) in sentence and " more" not in sentence
+    sentence, names = said(24)
+    assert f"{names[:8]} and 16 more" in sentence and names[8] not in sentence
 
 
 # ---------------------------------------------------------------------------

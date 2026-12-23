@@ -41,6 +41,8 @@ from __future__ import annotations
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from . import design as _design
+
 SOURCE_KEYS = ("from", "source")
 TARGET_KEYS = ("to", "target")
 INPUT_KEYS = ("to_input", "target_input", "index", "input_index")
@@ -52,30 +54,19 @@ _ITEM_KEYS = set(("src",) + SOURCE_KEYS + INPUT_KEYS + OUTPUT_KEYS + TEXT_KEYS)
 FORM = '{"from": "noise1", "to": "comp1", "to_input": 1}'
 INPUTS_FORM = '["noise1", "ramp1"] or [{"src": "noise1", "index": 1}]'
 
-# COMP types that hold operators of their own (the builder writes them as containers).
-COMP_TYPES = ("container", "panel", "geo", "geometry", "base", "light", "camera",
-              "null_comp", "window", "widget", "field", "button", "slider", "list")
+# The child rule lives in core/design.py (one reading of a design); the names stay here
+# for the callers that know them.
+COMP_TYPES = _design.COMP_TYPES
+is_comp_with_children = _design.is_comp_with_children
+scope_parts = _design.children
+natural_key = _design.natural_key
+_number = _design.whole_number
 
 _IN_SUFFIX = re.compile(r"in(?:put)?(\d*)")
 
 
 def label(src, dst) -> str:
     return f"'{src}' -> '{dst}'"
-
-
-def _number(value) -> Tuple[Optional[int], bool]:
-    """(number, ok): a whole number 0 or more, as an int, a whole float or a digit string."""
-    if value is None:
-        return None, True
-    if isinstance(value, bool):
-        return None, False
-    if isinstance(value, int):
-        return (value, True) if value >= 0 else (None, False)
-    if isinstance(value, float):
-        return (int(value), True) if value.is_integer() and value >= 0 else (None, False)
-    if isinstance(value, str) and value.strip().isdigit():
-        return int(value.strip()), True
-    return None, False
 
 
 def _keys(keys) -> str:
@@ -346,10 +337,6 @@ def layer_mix_note(target: str, node: dict) -> Optional[str]:
             f"layer.")
 
 
-def natural_key(name) -> list:
-    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", str(name))]
-
-
 def connector_key(op: dict) -> tuple:
     """Where an In / Out op sits among its component's connectors: its constant
     ``connectorder`` parameter (0 when not set), then its name in natural order."""
@@ -374,29 +361,6 @@ def _short_type(node: dict) -> str:
             t = t[:-len(fam)]
             break
     return t.lower()
-
-
-def is_comp_with_children(op) -> bool:
-    """A COMP operator listing its own children: the builder writes it as a container,
-    unless it is an external_tox placeholder."""
-    if not isinstance(op, dict):
-        return False
-    op_type = str(op.get("type", "null")).lower()
-    family = op.get("family")
-    has_children = op.get("children", []) or op.get("operators", []) or op.get("network", {})
-    is_comp_type = (op_type in COMP_TYPES or op_type.startswith("comp:")
-                    or (family and str(family).upper() == "COMP"))
-    return bool(is_comp_type and has_children
-                and not (op.get("external_tox") or op.get("externaltox")))
-
-
-def scope_parts(node: dict):
-    """(operators, connections, nested containers) of a container, as the builder reads them."""
-    net = node.get("network", {}) or {}
-    ops = node.get("operators", []) or net.get("operators", []) or node.get("children", [])
-    conns = node.get("connections", []) or net.get("connections", [])
-    nested = node.get("containers", []) or net.get("containers", [])
-    return ops or [], conns or [], nested or []
 
 
 def design_wire_problems(design: dict,

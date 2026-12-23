@@ -107,19 +107,21 @@ def _sibling(name: str):
     from."""
     if __package__:
         return importlib.import_module(f".{name}", __package__)
-    key = f"td_builder_{name}"
-    mod = sys.modules.get(key)
-    if mod is None:
+    # Alone by file: the folder this file is in, loaded as the package the builder's own
+    # fallback uses, so a sibling keeps its relative imports and exists once.
+    alias = "td_builder_core"
+    if alias not in sys.modules:
+        folder = Path(__file__).resolve().parent
         spec = importlib.util.spec_from_file_location(
-            key, str(Path(__file__).resolve().parent / f"{name}.py"))
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[key] = mod
+            alias, str(folder / "__init__.py"), submodule_search_locations=[str(folder)])
+        pkg = importlib.util.module_from_spec(spec)
+        sys.modules[alias] = pkg
         try:
-            spec.loader.exec_module(mod)
+            spec.loader.exec_module(pkg)
         except BaseException:
-            sys.modules.pop(key, None)
+            sys.modules.pop(alias, None)
             raise
-    return mod
+    return importlib.import_module(f"{alias}.{name}")
 
 
 def row_position(idx: int) -> list:
@@ -530,33 +532,14 @@ def _tidy(v):
 
 def uses_parent_form(design) -> bool:
     """A top-level operator of ``design`` names a ``"parent"``: the form only the ``.tox``
-    builder reads (it puts the operator inside that parent)."""
-    if not isinstance(design, dict):
-        return False
-    if isinstance(design.get("network_design"), dict):
-        design = design["network_design"]
-    ops = design.get("operators")
-    return isinstance(ops, list) and any(isinstance(op, dict) and op.get("parent") for op in ops)
+    builder reads (core/design.py)."""
+    return _sibling("design").uses_parent_form(design)
 
 
 def parent_groups(network: dict):
-    """The top-level operators of a design as the ``.tox`` builder groups them:
-    ({parent name: [the operators that name it]}, [the operators that name none],
-    {name: operator} of the second list). A parent is named by the last part of what the
-    operator writes (``"/project1/geo1"`` is ``geo1``)."""
-    parents: Dict[str, list] = {}
-    root, named = [], {}
-    ops = network.get("operators") or []
-    for op in ops if isinstance(ops, list) else []:
-        if not isinstance(op, dict):
-            continue
-        parent = op.get("parent")
-        if parent:
-            parents.setdefault(str(parent).lstrip("/").split("/")[-1], []).append(op)
-        else:
-            root.append(op)
-            named[op.get("name")] = op
-    return parents, root, named
+    """The top-level operators of a design as the ``.tox`` builder groups them
+    (core/design.py)."""
+    return _sibling("design").parent_groups(network)
 
 
 def with_parent_groups(network: dict) -> dict:

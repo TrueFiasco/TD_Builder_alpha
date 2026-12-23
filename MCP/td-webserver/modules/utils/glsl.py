@@ -127,14 +127,28 @@ def is_glsl_specific_compile_message(msg) -> bool:
 
 
 def scan_compiler_log(text) -> list:
-    """Return the fatal lines ('ERROR:' / 'Compile Failed') from an Info DAT's text.
+    """Return the fatal lines ('ERROR:' / 'Compile Failed') from an Info DAT's text,
+    each with the indented lines right after it as one entry.
 
     Non-empty result == the shader failed to compile. Mirrors the manual recipe in
     the td-builder-howto skill so the tool and the documented workaround agree.
+
+    Ticket 165, measured on 2025.33550: a GLSL MAT whose stages declare one varying
+    with two types has "ERROR: ... Types must match:" and, indented below it, one line
+    per stage with the varying and its type. A blank line or a line that is not
+    indented ends the entry.
     """
-    if not text:
-        return []
-    return [ln.strip() for ln in str(text).splitlines() if _LOG_ERROR_RE.search(ln)]
+    entries = []
+    in_entry = False
+    for line in str(text or "").splitlines():
+        if _LOG_ERROR_RE.search(line):
+            entries.append(line.strip())
+            in_entry = True
+        elif in_entry and line.strip() and line[0].isspace():
+            entries[-1] += "\n" + line.strip()
+        else:
+            in_entry = False
+    return entries
 
 
 def says_compiled(text) -> bool:

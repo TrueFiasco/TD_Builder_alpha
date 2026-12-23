@@ -11,10 +11,17 @@ things:
   * every "A component older than X" paragraph in the webserver README has a row,
     and each row's README words stand in the paragraph of its version.
 
+Each live tool is one row (``LIVE_TOOLS`` in the client). These tests hold the
+rows to the files the webserver reads: ``MCP/live_tool_risk.json`` says the same
+risk class for every operation, and every row's method and route is one the
+webserver registers under the row's operation id.
+
 Nothing here needs TouchDesigner or the knowledge base.
 """
 from __future__ import annotations
 
+import ast
+import json
 import re
 import sys
 from pathlib import Path
@@ -30,7 +37,11 @@ import live_answer_cases  # noqa: E402
 
 REPO = harness.REPO
 README = REPO / "MCP" / "td-webserver" / "README.md"
-VERSION_PY = REPO / "MCP" / "td-webserver" / "modules" / "utils" / "version.py"
+MODULES = REPO / "MCP" / "td-webserver" / "modules"
+VERSION_PY = MODULES / "utils" / "version.py"
+CONTROLLERS = MODULES / "mcp" / "controllers"
+OPENAPI = MODULES / "td_server" / "openapi_server" / "openapi" / "openapi.yaml"
+RISK_JSON = REPO / "MCP" / "live_tool_risk.json"
 
 live = harness.load_client()
 contract = live.bridge_contract
@@ -209,3 +220,108 @@ def test_a_row_s_readme_words_stand_in_its_version_s_paragraph(row):
         f"the README has no 'A component older than {row.since}' paragraph")
     assert " ".join(row.readme.split()) in paragraphs[row.since], (
         f"the README's paragraph for {row.since} does not say: {row.readme}")
+
+
+# =============================================================================
+# The live tools: one row each
+# =============================================================================
+
+TOOLS = list(live.LIVE_TOOLS)
+_HTTP = ("GET", "POST", "PUT", "PATCH", "DELETE")
+
+# Tools whose exchange with TouchDesigner is still written out by hand instead of
+# made from the row's arguments. Ticket 60 moves them one group at a time; a tool
+# that takes more than one request to answer (capture_op_viewer) stays here.
+HAND_WRITTEN = {tool.name for tool in TOOLS}
+
+
+def _tool_ids(tools):
+    return [tool.name for tool in tools]
+
+
+def _openapi() -> dict:
+    return json.loads(OPENAPI.read_text(encoding="utf-8"))   # JSON under a .yaml name
+
+
+def _registered_routes() -> dict:
+    """``{(method, route): operation id}`` as the webserver registers them: the
+    OpenAPI schema, and the ``*_ROUTES`` tables of the three handler modules."""
+    routes = {}
+    for path, item in _openapi()["paths"].items():
+        for method, operation in item.items():
+            if method.upper() in _HTTP and operation.get("operationId"):
+                routes[(method.upper(), path)] = operation["operationId"]
+    for module in ("feedback_handlers.py", "session_handlers.py", "node_handlers.py"):
+        tree = ast.parse((CONTROLLERS / module).read_text(encoding="utf-8"))
+        found = 0
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict)
+                    and any(isinstance(t, ast.Name) and t.id.endswith("_ROUTES")
+                            for t in node.targets)):
+                continue
+            for key, value in zip(node.value.keys, node.value.values):
+                method, path = ast.literal_eval(key)
+                routes[(method, path)] = value.id
+                found += 1
+        assert found, f"no *_ROUTES table in {module}"
+    return routes
+
+
+def test_every_tool_is_declared_once():
+    names = _tool_ids(TOOLS)
+    assert len(names) == len(set(names))
+    assert names == [tool.name for tool in live.TD_LIVE_TOOLS], (
+        "the tool list a session sees is made from the rows, in their order")
+    assert sorted(names) == sorted(live.TD_LIVE_HANDLERS)
+
+
+@pytest.mark.parametrize("row", TOOLS, ids=_tool_ids(TOOLS))
+def test_what_a_session_sees_of_a_tool_is_made_from_its_row(row):
+    tool = next(t for t in live.TD_LIVE_TOOLS if t.name == row.name)
+    assert tool.inputSchema == contract.input_schema(row)
+    assert list(tool.inputSchema["properties"]) == [arg.name for arg in row.args]
+    assert tool.annotations is live._ANNOTATIONS[row.risk]
+    assert tool.description.startswith(row.description)
+    names = [arg.name for arg in row.args]
+    assert len(names) == len(set(names)), f"{row.name} declares an argument twice"
+    for other, real in row.aliases.items():
+        assert real in names and other not in names, (row.name, other, real)
+    for wrong in row.hints:
+        assert wrong not in names, (row.name, wrong)
+    # A tool that edits has an error check, and only such a tool.
+    assert (row.error_check is not None) == (row.risk == "DESTRUCTIVE"), row.name
+
+
+def test_the_risk_file_agrees_with_the_rows():
+    """``MCP/live_tool_risk.json`` is read by the webserver inside TouchDesigner
+    (where the client cannot be imported), so it stays a file; it must say what the
+    rows say, operation by operation."""
+    on_file = json.loads(RISK_JSON.read_text(encoding="utf-8"))["operations"]
+    from_rows = contract.risk_operations(TOOLS)
+    assert len(from_rows) == len(TOOLS), "two tools share an operation id"
+    assert on_file == from_rows, (
+        "MCP/live_tool_risk.json and LIVE_TOOLS differ: "
+        f"only in the file {sorted(set(on_file) - set(from_rows))}, "
+        f"only in the rows {sorted(set(from_rows) - set(on_file))}, "
+        f"different {sorted(k for k in set(on_file) & set(from_rows) if on_file[k] != from_rows[k])}")
+
+
+@pytest.mark.parametrize("row", TOOLS, ids=_tool_ids(TOOLS))
+def test_a_row_s_route_is_one_the_webserver_registers(row):
+    registered = _registered_routes()
+    assert (row.method, row.route) in registered, (
+        f"{row.name}: the webserver registers no {row.method} {row.route}")
+    assert registered[(row.method, row.route)] == row.operation, (
+        f"{row.name}: {row.method} {row.route} is operation "
+        f"{registered[(row.method, row.route)]!r}, the row says {row.operation!r}")
+
+
+def test_no_route_is_without_a_tool():
+    served = {(row.method, row.route) for row in TOOLS}
+    assert set(_registered_routes()) == served
+
+
+def test_the_tools_still_written_out_by_hand_are_these():
+    """Shrinks as tools move to the one runner; a tool listed here does not get a
+    new argument from its row alone."""
+    assert {row.name for row in TOOLS if row.exchange is not None} == HAND_WRITTEN

@@ -20,7 +20,7 @@ import asyncio
 import importlib.util
 import httpx
 from pathlib import Path
-from typing import Sequence, Dict, Any, List, Optional, Union
+from typing import Sequence, Dict, Any, List, Optional, Tuple, Union
 from mcp.types import Tool, TextContent, ImageContent, ToolAnnotations
 
 # Configuration
@@ -44,6 +44,7 @@ td_stall_probe = _load_beside("td_stall_probe")
 # What an older webserver component lacks (one row each, with its sentence) and what
 # each live tool is: see that module's docstring.
 bridge_contract = _load_beside("bridge_contract")
+LiveTool, Arg = bridge_contract.LiveTool, bridge_contract.Arg
 
 # Shared-secret auth. These env names + the token-file location MUST match the TD
 # side (MCP/td-webserver/modules/utils/auth.py); kept as constants so a rename is
@@ -2534,7 +2535,7 @@ async def get_mutation_status(arguments: dict) -> Sequence[TextContent]:
 
 
 # =============================================================================
-# TOOL DEFINITIONS (for mcp_server.py list_tools)
+# THE LIVE TOOLS (one row each; the types are in bridge_contract.py)
 # =============================================================================
 
 # MCP risk annotations (W4b, audit cluster C3). Owner-decided: ship only the three
@@ -2559,224 +2560,257 @@ WRITE_CHECKPOINT = ToolAnnotations(
 DESTRUCTIVE = ToolAnnotations(
     readOnlyHint=False, destructiveHint=True, idempotentHint=False
 )
+_ANNOTATIONS = {"READ_ONLY": READ_ONLY, "WRITE_CHECKPOINT": WRITE_CHECKPOINT,
+                "DESTRUCTIVE": DESTRUCTIVE}
 
-TD_LIVE_TOOLS: List[Tool] = [
-    # Visual Feedback Tools (9)
-    Tool(
-        annotations=READ_ONLY,
+# Where the error check after an edit reads, per edit tool:
+# ``(the component, whether the edit renames or deletes)``. A rename or a delete
+# reads the whole project (see THE ERROR CHECK AFTER AN EDIT below).
+_PROJECT_SCOPE = "/"                        # the project, without /ui and /sys
+
+
+def _parent_scope(path) -> str:
+    """The component an operator sits in; the project for one at the top."""
+    if not isinstance(path, str) or not path.startswith("/"):
+        return _PROJECT_SCOPE
+    head = path.rstrip("/").rsplit("/", 1)[0]
+    return head or _PROJECT_SCOPE
+
+
+def _create_scope(args: dict):
+    parent = args.get("parent_path")
+    ok = isinstance(parent, str) and parent.startswith("/") and parent != "/"
+    return (parent.rstrip("/") if ok else _PROJECT_SCOPE), False
+
+
+def _update_scope(args: dict):
+    properties = args.get("properties")
+    if isinstance(properties, dict) and "name" in properties:
+        return _PROJECT_SCOPE, True
+    return _parent_scope(args.get("node_path")), False
+
+
+def _delete_scope(args: dict):
+    return _PROJECT_SCOPE, True
+
+
+def _wire_scope(args: dict):
+    return _parent_scope(args.get("node_path")), False
+
+
+def _method_scope(args: dict):
+    if args.get("method") == "destroy":
+        return _PROJECT_SCOPE, True
+    return _parent_scope(args.get("node_path")), False
+
+
+def _script_scope(args: dict):
+    where = args.get("check_path")
+    return (where.rstrip("/") or _PROJECT_SCOPE) if where else _PROJECT_SCOPE, False
+
+
+# Every live tool, declared once. To add an argument, add its Arg line here (see
+# bridge_contract.py for what an Arg says); the tool list a session sees, the
+# argument check and the request are all made from these rows.
+LIVE_TOOLS: Tuple[LiveTool, ...] = (
+    # Visual feedback (9)
+    LiveTool(
         name="capture_top_output",
+        risk="READ_ONLY",
+        operation="captureTopOutput", method="POST", route="/api/feedback/capture/top",
         description="Capture a TOP operator's rendered output as an image. Returns base64-encoded JPEG/PNG. Requires TouchDesigner running with WebServer DAT.",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "operator_path": {
-                    "type": "string",
-                    "description": "Path to TOP operator (e.g., /project1/moviefilein1)"
-                },
-                "resolution": {
-                    "anyOf": [
-                        {"type": "integer", "minimum": 1},
-                        {"type": "string", "enum": ["original", "256", "512", "1024"]}
-                    ],
-                    "default": "original",
-                    "description": "Output size: a whole number (longest side in pixels, aspect kept, never enlarged beyond the TOP's own size) or \"original\". The strings \"256\"/\"512\"/\"1024\" still work. The answer states the delivered and the original size."
-                },
-                "format": {
-                    "type": "string",
-                    "enum": ["jpeg", "png"],
-                    "default": "jpeg",
-                    "description": "Image format"
-                },
-                "quality": {
-                    "type": "number",
-                    "minimum": 0.1,
-                    "maximum": 1.0,
-                    "default": 0.85,
-                    "description": "JPEG quality (ignored for PNG)"
-                }
-            },
-            "required": ["operator_path"]
-        }
+        args=(
+            Arg("operator_path", {
+                "type": "string",
+                "description": "Path to TOP operator (e.g., /project1/moviefilein1)"
+            }, required=True),
+            Arg("resolution", {
+                "anyOf": [
+                    {"type": "integer", "minimum": 1},
+                    {"type": "string", "enum": ["original", "256", "512", "1024"]}
+                ],
+                "default": "original",
+                "description": "Output size: a whole number (longest side in pixels, aspect kept, never enlarged beyond the TOP's own size) or \"original\". The strings \"256\"/\"512\"/\"1024\" still work. The answer states the delivered and the original size."
+            }),
+            Arg("format", {
+                "type": "string",
+                "enum": ["jpeg", "png"],
+                "default": "jpeg",
+                "description": "Image format"
+            }),
+            Arg("quality", {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 1.0,
+                "default": 0.85,
+                "description": "JPEG quality (ignored for PNG)"
+            }),
+        ),
+        exchange=capture_top_output,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_top_info",
+        risk="READ_ONLY",
+        operation="getTopInfo", method="GET", route="/api/feedback/top/info",
         description="Get metadata about a TOP operator (resolution, aspect, pixel format, GPU memory, cook time) without capturing. On a POP: point, primitive and vertex counts, bounds, every attribute with its type and components, and a capped sample of values, read from the POP itself (fresh right after a change, unlike a POP to CHOP). The cook time says how many frames ago the operator last cooked; an operator nothing views or uses stops cooking and keeps an old cook time.",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "operator_path": {
-                    "type": "string",
-                    "description": "Path to a TOP or POP operator"
-                },
-                "sample_count": {
-                    "type": "integer", "minimum": 0, "maximum": 20, "default": 5,
-                    "description": "POP only: values per attribute (at most 20)"
-                },
-                "sample_start": {
-                    "type": "integer", "minimum": 0, "default": 0,
-                    "description": "POP only: first point (vertex, primitive) sampled"
-                }
-            },
-            "required": ["operator_path"]
-        }
+        args=(
+            Arg("operator_path", {
+                "type": "string",
+                "description": "Path to a TOP or POP operator"
+            }, required=True),
+            Arg("sample_count", {
+                "type": "integer", "minimum": 0, "maximum": 20, "default": 5,
+                "description": "POP only: values per attribute (at most 20)"
+            }),
+            Arg("sample_start", {
+                "type": "integer", "minimum": 0, "default": 0,
+                "description": "POP only: first point (vertex, primitive) sampled"
+            }),
+        ),
+        exchange=get_top_info,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_cook_performance",
-        description=(
-            "What a component costs to run: the operators under path ranked by their own "
+        risk="READ_ONLY",
+        operation="getCookPerformance", method="GET", route="/api/feedback/cook/performance",
+        description="What a component costs to run: the operators under path ranked by their own "
             "cook time (CPU + GPU, or sort by one), each with CPU and GPU ms, its share of "
             "the frame and how many frames ago it last cooked (an operator that stopped "
             "cooking keeps old numbers). Capped and paged (limit, offset) with the totals "
             "and the count left out; the components directly under path are listed with "
             "what cooked inside each, to read a large project one branch at a time. Read-only: "
-            "nothing cooks."
+            "nothing cooks.",
+        args=(
+            Arg("path", {"type": "string", "default": "/",
+                     "description": "Branch to read (a component); \"/\" = the whole "
+                                    "project without TouchDesigner's /ui and /sys"}),
+            Arg("limit", {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}),
+            Arg("offset", {"type": "integer", "minimum": 0, "default": 0}),
+            Arg("sort", {"type": "string", "enum": ["total", "cpu", "gpu"], "default": "total"}),
+            Arg("family", {"type": "string",
+                       "enum": ["TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP"]}),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "default": "/",
-                         "description": "Branch to read (a component); \"/\" = the whole "
-                                        "project without TouchDesigner's /ui and /sys"},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
-                "offset": {"type": "integer", "minimum": 0, "default": 0},
-                "sort": {"type": "string", "enum": ["total", "cpu", "gpu"], "default": "total"},
-                "family": {"type": "string",
-                           "enum": ["TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP"]}
-            },
-            "required": []
-        }
+        exchange=get_cook_performance,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_cook_errors",
+        risk="READ_ONLY",
+        operation="getCookErrors", method="GET", route="/api/feedback/errors/cook",
         description="Get the current cook errors of the project (TouchDesigner's own /ui and /sys are left out and counted unless include_interface=true). Errors indicate operators that failed to cook. A failed Python callback (Script CHOP/DAT onCook, Execute DAT) is listed with its traceback, the DAT that holds it and the operator it is docked to; TouchDesigner shows it nowhere else.",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "source_filter": {
-                    "type": "string",
-                    "description": "Filter errors by source operator path"
-                },
-                "severity_filter": {
-                    "type": "string",
-                    "enum": ["info", "warning", "error", "fatal"],
-                    "description": "Filter by severity level"
-                },
-                "limit": {
-                    "type": "integer",
-                    "default": 100,
-                    "description": "Maximum number of errors to return"
-                },
-                "include_interface": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Also list errors in TouchDesigner's own interface (/ui, /sys); by default they are left out and counted"
-                }
-            },
-            "required": []
-        }
+        args=(
+            Arg("source_filter", {
+                "type": "string",
+                "description": "Filter errors by source operator path"
+            }),
+            Arg("severity_filter", {
+                "type": "string",
+                "enum": ["info", "warning", "error", "fatal"],
+                "description": "Filter by severity level"
+            }),
+            Arg("limit", {
+                "type": "integer",
+                "default": 100,
+                "description": "Maximum number of errors to return"
+            }),
+            Arg("include_interface", {
+                "type": "boolean",
+                "default": False,
+                "description": "Also list errors in TouchDesigner's own interface (/ui, /sys); by default they are left out and counted"
+            }),
+        ),
+        exchange=get_cook_errors,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_error_summary",
+        risk="READ_ONLY",
+        operation="getErrorSummary", method="GET", route="/api/feedback/errors/summary",
         description="Count the project's errors by severity (info, warning, error, fatal), failed Python callbacks included. TouchDesigner's own /ui and /sys are left out and counted unless include_interface=true.",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "include_interface": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Also count errors in TouchDesigner's own interface (/ui, /sys); by default they are left out and counted"
-                }
-            },
-            "required": []
-        }
+        args=(
+            Arg("include_interface", {
+                "type": "boolean",
+                "default": False,
+                "description": "Also count errors in TouchDesigner's own interface (/ui, /sys); by default they are left out and counted"
+            }),
+        ),
+        exchange=get_error_summary,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="capture_network_layout",
+        risk="READ_ONLY",
+        operation="captureNetworkLayout", method="GET", route="/api/feedback/capture/network",
         description="Get network layout data showing operators and connections within a COMP. Returns node positions and connection graph: each wire with its output and input index; wires into or out of the COMP are flagged, not left out. Lists nodes that sit on top of each other, docked DATs included.",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "comp_path": {
-                    "type": "string",
-                    "description": "Path to COMP (e.g., /project1)"
-                },
-                "depth": {
-                    "type": "integer",
-                    "default": 1,
-                    "description": "How deep to search for children"
-                }
-            },
-            "required": ["comp_path"]
-        }
+        args=(
+            Arg("comp_path", {
+                "type": "string",
+                "description": "Path to COMP (e.g., /project1)"
+            }, required=True),
+            Arg("depth", {
+                "type": "integer",
+                "default": 1,
+                "description": "How deep to search for children"
+            }),
+        ),
+        exchange=capture_network_layout,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_python_exceptions",
+        risk="READ_ONLY",
+        operation="getPythonExceptions", method="GET", route="/api/feedback/errors/python",
         description="Get Python exceptions in the project: failed callbacks first (traceback, the DAT that holds it, the operator it is docked to), then Python errors from Error DATs and errors(). TouchDesigner's own /ui and /sys are left out and counted unless include_interface=true.",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "limit": {
-                    "type": "integer",
-                    "default": 50,
-                    "description": "Maximum number of exceptions to return"
-                },
-                "include_interface": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Also list exceptions in TouchDesigner's own interface (/ui, /sys); by default they are left out and counted"
-                }
-            },
-            "required": []
-        }
+        args=(
+            Arg("limit", {
+                "type": "integer",
+                "default": 50,
+                "description": "Maximum number of exceptions to return"
+            }),
+            Arg("include_interface", {
+                "type": "boolean",
+                "default": False,
+                "description": "Also list exceptions in TouchDesigner's own interface (/ui, /sys); by default they are left out and counted"
+            }),
+        ),
+        exchange=get_python_exceptions,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="capture_op_viewer",
+        risk="READ_ONLY",
+        operation="captureOpViewer", method="POST", route="/api/feedback/capture/op",
         description="Universal operator viewer - captures any operator type (TOP, CHOP, SOP, DAT, MAT, COMP, POP). Returns a rendered image for visual ops (POP/SOP images carry a point/prim-count + bounds sidecar), text for DATs, channel data for CHOPs. POP/SOP/MAT/COMP captures take ~0.1s (two-phase render).",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "operator_path": {
-                    "type": "string",
-                    "description": "Path to ANY operator"
-                },
-                "resolution": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": (
-                        "Longest side in pixels. A TOP comes back at its own size "
-                        "unless a smaller size is asked for (aspect kept, never "
-                        "enlarged; the answer names the original size). Other "
-                        "operators render a square viewer of this size, 512 when "
-                        "omitted."
-                    )
-                },
-                "format": {
-                    "type": "string",
-                    "enum": ["jpeg", "png"],
-                    "default": "jpeg"
-                },
-                "quality": {
-                    "type": "number",
-                    "minimum": 0.1,
-                    "maximum": 1.0,
-                    "default": 0.85
-                }
-            },
-            "required": ["operator_path"]
-        }
+        args=(
+            Arg("operator_path", {
+                "type": "string",
+                "description": "Path to ANY operator"
+            }, required=True),
+            Arg("resolution", {
+                "type": "integer",
+                "minimum": 1,
+                "description": (
+                    "Longest side in pixels. A TOP comes back at its own size "
+                    "unless a smaller size is asked for (aspect kept, never "
+                    "enlarged; the answer names the original size). Other "
+                    "operators render a square viewer of this size, 512 when "
+                    "omitted."
+                )
+            }),
+            Arg("format", {
+                "type": "string",
+                "enum": ["jpeg", "png"],
+                "default": "jpeg"
+            }),
+            Arg("quality", {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 1.0,
+                "default": 0.85
+            }),
+        ),
+        exchange=capture_op_viewer,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_glsl_status",
-        description=(
-            "Whether a GLSL op (glslTOP, glslmultiTOP, glslPOP, glslMAT) compiled. A "
+        risk="READ_ONLY",
+        operation="getGlslStatus", method="GET", route="/api/feedback/glsl/status",
+        description="Whether a GLSL op (glslTOP, glslmultiTOP, glslPOP, glslMAT) compiled. A "
             "failed compile can leave the op's errors() empty, so get_td_node_errors "
             "is not enough after a shader edit. The op is cooked first, so an edit "
             "just made is compiled. The compile log is read from the op's Info DAT "
@@ -2786,113 +2820,99 @@ TD_LIVE_TOOLS: List[Tool] = [
             "when it is not OK, the DAT holding each shader stage and the file that "
             "DAT syncs to. Pass file_path after editing a shader file on disk: every "
             "GLSL op fed by a DAT synced to it is checked. It does not read uniform "
-            "values."
+            "values.",
+        args=(
+            Arg("node_path", {
+                "type": "string",
+                "description": "Path to the GLSL operator to check (e.g. /project1/glsl1)"
+            }),
+            Arg("file_path", {
+                "type": "string",
+                "description": "Alternative: a shader file on disk — checks every GLSL op fed by a DAT synced to it"
+            }),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "node_path": {
-                    "type": "string",
-                    "description": "Path to the GLSL operator to check (e.g. /project1/glsl1)"
-                },
-                "file_path": {
-                    "type": "string",
-                    "description": "Alternative: a shader file on disk — checks every GLSL op fed by a DAT synced to it"
-                }
-            },
-            "required": []
-        }
+        exchange=get_glsl_status,
     ),
-
-    # Core TD CRUD Tools (15, incl. the D3/W6a session tools)
-    Tool(
-        annotations=READ_ONLY,
+    # Nodes, scripts, classes and the session (15)
+    LiveTool(
         name="get_td_info",
+        risk="READ_ONLY",
+        operation="get_td_info", method="GET", route="/api/td/server/td",
         description="The live server's identity and health call (there is no get_server_info here; that one is on the offline td-builder server): TouchDesigner version, MCP API version, which project file is open, its save number, whether it has unsaved changes, and the timeline (frame, rate, playing or paused) with the cook rate. After a timeout, call it once: it says why TouchDesigner does not answer.",
-        inputSchema={
-            "type": "object",
-            "properties": {},
-            "required": []
-        }
+        exchange=get_td_info,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_td_nodes",
+        risk="READ_ONLY",
+        operation="get_nodes", method="GET", route="/api/nodes",
         description="List nodes under a parent path in TouchDesigner, each with its wired inputs (in: 0←ramp1, 1←noise1(out 1); a source in another COMP by its path). Direct children; with pattern, the whole tree below. op_type and family keep one type or family.",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "parent_path": {
-                    "type": "string",
-                    "description": "Parent path to list nodes from (e.g., /project1)"
-                },
-                "pattern": {
-                    "type": "string",
-                    "description": "Optional filter pattern"
-                },
-                "op_type": {
-                    "type": "string",
-                    "description": "Keep one operator type, TouchDesigner's name (glslTOP, noiseCHOP)"
-                },
-                "family": {
-                    "type": "string",
-                    "enum": ["TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP"],
-                    "description": "Keep one family"
-                },
-                "include_properties": {
-                    "type": "boolean",
-                    "default": False
-                },
-                "limit": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": "Maximum number of nodes to return (default 200 server-side; response is count-flagged when truncated)"
-                }
-            },
-            "required": ["parent_path"]
-        }
+        args=(
+            Arg("parent_path", {
+                "type": "string",
+                "description": "Parent path to list nodes from (e.g., /project1)"
+            }, required=True),
+            Arg("pattern", {
+                "type": "string",
+                "description": "Optional filter pattern"
+            }),
+            Arg("op_type", {
+                "type": "string",
+                "description": "Keep one operator type, TouchDesigner's name (glslTOP, noiseCHOP)"
+            }),
+            Arg("family", {
+                "type": "string",
+                "enum": ["TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP"],
+                "description": "Keep one family"
+            }),
+            Arg("include_properties", {
+                "type": "boolean",
+                "default": False
+            }),
+            Arg("limit", {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Maximum number of nodes to return (default 200 server-side; response is count-flagged when truncated)"
+            }),
+        ),
+        exchange=get_td_nodes,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_td_node_parameters",
-        description=(
-            "Get the parameters of a node: each value, and in _expressions what drives "
+        risk="READ_ONLY",
+        operation="get_node_detail", method="GET", route="/api/nodes/detail",
+        description="Get the parameters of a node: each value, and in _expressions what drives "
             "a parameter not set by hand (an expression's expr, a bind's bindExpr, an "
             "export's exportOP and exportSource channel or cell). pattern keeps matching "
             "names (TouchDesigner wildcards, case-sensitive, several separated by spaces "
             "or commas); limit and offset page the list. An answer over the answer limit "
-            "is cut between whole parameters and says the offset of the next ones."
+            "is cut between whole parameters and says the offset of the next ones.",
+        args=(
+            Arg("node_path", {
+                "type": "string",
+                "description": "Full path to node"
+            }, required=True),
+            Arg("pattern", {
+                "type": "string",
+                "description": "Optional: parameter names to keep, e.g. \"t* rot*\" or \"amp,period\""
+            }),
+            Arg("limit", {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Optional: most parameters to return"
+            }),
+            Arg("offset", {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Optional: first parameter to return, counted from 0 (the nextOffset of a cut answer)"
+            }),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "node_path": {
-                    "type": "string",
-                    "description": "Full path to node"
-                },
-                "pattern": {
-                    "type": "string",
-                    "description": "Optional: parameter names to keep, e.g. \"t* rot*\" or \"amp,period\""
-                },
-                "limit": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": "Optional: most parameters to return"
-                },
-                "offset": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "description": "Optional: first parameter to return, counted from 0 (the nextOffset of a cut answer)"
-                }
-            },
-            "required": ["node_path"]
-        }
+        exchange=get_td_node_parameters,
     ),
-    Tool(
-        annotations=DESTRUCTIVE,
+    LiveTool(
         name="create_td_node",
-        description=(
-            "Create a new operator under a parent path in running TouchDesigner. "
+        risk="DESTRUCTIVE",
+        operation="create_node", method="POST", route="/api/nodes",
+        description="Create a new operator under a parent path in running TouchDesigner. "
             "GLSL-family ops (glslTOP/glslPOP/glslMAT) ship with docked sidecars "
             "TD creates automatically — the reply names the shader DAT(s) to "
             "write code into, the <name>_info DAT where compile errors land, and "
@@ -2904,48 +2924,47 @@ TD_LIVE_TOOLS: List[Tool] = [
             "(the node stays). A node_name that "
             "already exists in the parent (any type) is refused: nothing is created and "
             "the reply names the node there, its type and path; use it or choose another "
-            "name (a retry after a timeout is told the first attempt made it)."
+            "name (a retry after a timeout is told the first attempt made it).",
+        args=(
+            Arg("parent_path", {
+                "type": "string",
+                "description": "Parent path where node will be created"
+            }, required=True),
+            Arg("node_type", {
+                "type": "string",
+                "description": "Type of node to create (e.g., 'noiseTOP', 'mathCHOP')"
+            }, required=True),
+            Arg("node_name", {
+                "type": "string",
+                "description": "Optional name for the new node"
+            }),
+            Arg("nodeX", {
+                "type": "integer",
+                "description": "Optional network-editor X position, set at creation"
+            }),
+            Arg("nodeY", {
+                "type": "integer",
+                "description": "Optional network-editor Y position, set at creation"
+            }),
+            Arg("parameters", {
+                "type": "object",
+                "description": (
+                    "Optional starting parameters, name: value, set in the same call "
+                    "and the same undo step (the same values update_td_node_parameters "
+                    "takes, menu tokens included)"
+                )
+            }),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "parent_path": {
-                    "type": "string",
-                    "description": "Parent path where node will be created"
-                },
-                "node_type": {
-                    "type": "string",
-                    "description": "Type of node to create (e.g., 'noiseTOP', 'mathCHOP')"
-                },
-                "node_name": {
-                    "type": "string",
-                    "description": "Optional name for the new node"
-                },
-                "nodeX": {
-                    "type": "integer",
-                    "description": "Optional network-editor X position, set at creation"
-                },
-                "nodeY": {
-                    "type": "integer",
-                    "description": "Optional network-editor Y position, set at creation"
-                },
-                "parameters": {
-                    "type": "object",
-                    "description": (
-                        "Optional starting parameters, name: value, set in the same call "
-                        "and the same undo step (the same values update_td_node_parameters "
-                        "takes, menu tokens included)"
-                    )
-                }
-            },
-            "required": ["parent_path", "node_type"]
-        }
+        error_check=_create_scope,
+        aliases={"name": "node_name", "properties": "parameters"},
+        hints={"position": "use nodeX and nodeY"},
+        exchange=create_td_node,
     ),
-    Tool(
-        annotations=DESTRUCTIVE,
+    LiveTool(
         name="update_td_node_parameters",
-        description=(
-            "Update parameters of an existing node in running TouchDesigner. Note: a watching "
+        risk="DESTRUCTIVE",
+        operation="update_node", method="PATCH", route="/api/nodes/detail",
+        description="Update parameters of an existing node in running TouchDesigner. Note: a watching "
             "Parameter Execute DAT WILL fire onValueChange on these writes — callbacks are a "
             "value diff at the frame boundary, source-blind (rewriting an unchanged value "
             "fires nothing). To fire a pulse par's onPulse, run op('/path').par.<x>.pulse() "
@@ -2954,73 +2973,65 @@ TD_LIVE_TOOLS: List[Tool] = [
             "has no Info DAT, a persistent <name>_info is created and docked to it; on a "
             "GLSL POP it also names any outputattrs entry its output does not have. "
             "Refused on the TD Builder webserver component this tool talks through and "
-            "anything inside it (nothing is changed; reading them works)."
+            "anything inside it (nothing is changed; reading them works).",
+        args=(
+            Arg("node_path", {
+                "type": "string",
+                "description": "Full path to node"
+            }, required=True),
+            Arg("properties", {
+                "type": "object",
+                "description": "Parameter name-value pairs to update"
+            }, required=True),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "node_path": {
-                    "type": "string",
-                    "description": "Full path to node"
-                },
-                "properties": {
-                    "type": "object",
-                    "description": "Parameter name-value pairs to update"
-                }
-            },
-            "required": ["node_path", "properties"]
-        }
+        error_check=_update_scope,
+        hints={"parameters": "the argument is `properties` (a JSON object of name: value)"},
+        exchange=update_td_node_parameters,
     ),
-    Tool(
-        annotations=DESTRUCTIVE,
+    LiveTool(
         name="delete_td_node",
-        description=(
-            "Delete an operator from running TouchDesigner. Refused for the TD Builder "
+        risk="DESTRUCTIVE",
+        operation="delete_node", method="DELETE", route="/api/nodes",
+        description="Delete an operator from running TouchDesigner. Refused for the TD Builder "
             "webserver component this tool talks through, anything inside it, and a "
-            "component that contains it: deleting it cuts the live connection."
+            "component that contains it: deleting it cuts the live connection.",
+        args=(
+            Arg("node_path", {
+                "type": "string",
+                "description": "Full path to node to delete"
+            }, required=True),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "node_path": {
-                    "type": "string",
-                    "description": "Full path to node to delete"
-                }
-            },
-            "required": ["node_path"]
-        }
+        error_check=_delete_scope,
+        exchange=delete_td_node,
     ),
-    Tool(
-        annotations=DESTRUCTIVE,
+    LiveTool(
         name="wire_td_node",
-        description=(
-            "Connect or disconnect ONE input of a node in running TouchDesigner, as one "
+        risk="DESTRUCTIVE",
+        operation="wireNode", method="POST", route="/api/nodes/wire",
+        description="Connect or disconnect ONE input of a node in running TouchDesigner, as one "
             "undo step. connect: output_index of source_path into input_index of "
             "node_path (a wire already there is replaced); a component works at either "
             "end. disconnect: removes the wire into input_index. The answer lists the "
-            "node's inputs read back. Several wires: one execute_python_script."
+            "node's inputs read back. Several wires: one execute_python_script.",
+        args=(
+            Arg("node_path", {"type": "string",
+                          "description": "Path of the node whose input is wired"}, required=True),
+            Arg("input_index", {"type": "integer", "minimum": 0, "default": 0}),
+            Arg("source_path", {"type": "string",
+                            "description": "connect: path of the source, or the name "
+                                           "of a node beside node_path"}),
+            Arg("output_index", {"type": "integer", "minimum": 0, "default": 0}),
+            Arg("action", {"type": "string", "enum": ["connect", "disconnect"],
+                       "default": "connect"}),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "node_path": {"type": "string",
-                              "description": "Path of the node whose input is wired"},
-                "input_index": {"type": "integer", "minimum": 0, "default": 0},
-                "source_path": {"type": "string",
-                                "description": "connect: path of the source, or the name "
-                                               "of a node beside node_path"},
-                "output_index": {"type": "integer", "minimum": 0, "default": 0},
-                "action": {"type": "string", "enum": ["connect", "disconnect"],
-                           "default": "connect"}
-            },
-            "required": ["node_path"]
-        }
+        error_check=_wire_scope,
+        exchange=wire_td_node,
     ),
-    Tool(
-        annotations=DESTRUCTIVE,
+    LiveTool(
         name="execute_python_script",
-        description=(
-            "Execute arbitrary Python script in TouchDesigner. Returns result, stdout, and stderr.\n"
+        risk="DESTRUCTIVE",
+        operation="exec_python_script", method="POST", route="/api/td/server/exec",
+        description="Execute arbitrary Python script in TouchDesigner. Returns result, stdout, and stderr.\n"
             "An answer over 24 KB (TD_ANSWER_MAX_BYTES) is cut in the middle: print counts or "
             "samples, or write long output to a file and read the part you need.\n"
             "\n"
@@ -3057,153 +3068,135 @@ TD_LIVE_TOOLS: List[Tool] = [
             "empty op/pars scope matches nothing and fails SILENTLY — a callback that never "
             "fires is a scope bug, not a source filter. The pulse-enable toggle is named "
             "'onpulse', not 'pulse'. Pulse/callback effects are not visible until the "
-            "next frame — verify with a separate call."
+            "next frame — verify with a separate call.",
+        args=(
+            Arg("script", {
+                "type": "string",
+                "description": "Python script to execute. Prefer bulk DAT-read methods (rows(), text) over cell-by-cell iteration for tables ≥ 500 rows."
+            }, required=True),
+            Arg("check_path", {
+                "type": "string",
+                "description": "The component the script changes, e.g. /project1/comp. The error check after the script reads only there. Without it the whole project is checked (TouchDesigner's own /ui and /sys left out)."
+            }),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "script": {
-                    "type": "string",
-                    "description": "Python script to execute. Prefer bulk DAT-read methods (rows(), text) over cell-by-cell iteration for tables ≥ 500 rows."
-                },
-                "check_path": {
-                    "type": "string",
-                    "description": "The component the script changes, e.g. /project1/comp. The error check after the script reads only there. Without it the whole project is checked (TouchDesigner's own /ui and /sys left out)."
-                }
-            },
-            "required": ["script"]
-        }
+        error_check=_script_scope,
+        exchange=execute_python_script,
     ),
-    Tool(
-        annotations=DESTRUCTIVE,
+    LiveTool(
         name="exec_node_method",
+        risk="DESTRUCTIVE",
+        operation="exec_node_method", method="POST", route="/api/td/nodes/exec",
         description="Call a method on a node in TouchDesigner.",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "node_path": {
-                    "type": "string",
-                    "description": "Full path to node"
-                },
-                "method": {
-                    "type": "string",
-                    "description": "Method name to call"
-                },
-                "args": {
-                    "type": "array",
-                    "description": "Positional arguments"
-                },
-                "kwargs": {
-                    "type": "object",
-                    "description": "Keyword arguments"
-                }
-            },
-            "required": ["node_path", "method"]
-        }
+        args=(
+            Arg("node_path", {
+                "type": "string",
+                "description": "Full path to node"
+            }, required=True),
+            Arg("method", {
+                "type": "string",
+                "description": "Method name to call"
+            }, required=True),
+            Arg("args", {
+                "type": "array",
+                "description": "Positional arguments"
+            }),
+            Arg("kwargs", {
+                "type": "object",
+                "description": "Keyword arguments"
+            }),
+        ),
+        error_check=_method_scope,
+        exchange=exec_node_method,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_td_node_errors",
+        risk="READ_ONLY",
+        operation="get_node_errors", method="GET", route="/api/nodes/errors",
         description="Check node and descendant errors and warnings. A failed Python callback is included (isCallbackError, with the traceback and dockedTo); asked for a Script CHOP or DAT, its docked callbacks DAT is read too.",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "node_path": {
-                    "type": "string",
-                    "description": "Path to node to check"
-                },
-                "recurse": {
-                    "type": "boolean",
-                    "default": True,
-                    "description": "Include descendant errors"
-                }
-            },
-            "required": ["node_path"]
-        }
+        args=(
+            Arg("node_path", {
+                "type": "string",
+                "description": "Path to node to check"
+            }, required=True),
+            Arg("recurse", {
+                "type": "boolean",
+                "default": True,
+                "description": "Include descendant errors"
+            }),
+        ),
+        exchange=get_td_node_errors,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_td_classes",
-        description=(
-            "List TouchDesigner Python classes from the `td` module. "
+        risk="READ_ONLY",
+        operation="get_td_python_classes", method="GET", route="/api/td/classes",
+        description="List TouchDesigner Python classes from the `td` module. "
             "Use `mode='summary'` to get just category counts (~150 tokens) or "
             "`mode='names'` for a sorted name list (~1-2k tokens) instead of the "
-            "default full dump (~50k tokens)."
+            "default full dump (~50k tokens).",
+        args=(
+            Arg("mode", {
+                "type": "string",
+                "enum": ["full", "summary", "names"],
+                "description": "Response detail level. Default 'full' returns every class with its docstring. 'summary' returns category counts. 'names' returns a sorted name list with no descriptions.",
+                "default": "full"
+            }),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "mode": {
-                    "type": "string",
-                    "enum": ["full", "summary", "names"],
-                    "description": "Response detail level. Default 'full' returns every class with its docstring. 'summary' returns category counts. 'names' returns a sorted name list with no descriptions.",
-                    "default": "full"
-                }
-            },
-            "required": []
-        }
+        exchange=get_td_classes,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_td_class_details",
-        description=(
-            "Get details of a specific TouchDesigner Python class. Default "
+        risk="READ_ONLY",
+        operation="get_td_python_class_details", method="GET", route="/api/td/classes/{className}",
+        description="Get details of a specific TouchDesigner Python class. Default "
             "`mode='own'`: the members the class defines itself plus the chain of "
             "classes it inherits from (e.g. containerCOMP -> PanelCOMP -> COMP -> OP). "
             "`mode='chain'` lists every member by name under the class that defines "
             "it; `mode='full'` returns every member with its description (about 80 KB "
             "for containerCOMP, cut at the answer limit). Ask for a base class by name "
-            "(e.g. 'OP') to read its members once."
+            "(e.g. 'OP') to read its members once.",
+        args=(
+            Arg("class_name", {
+                "type": "string",
+                "description": "Name of the class (e.g., 'OP', 'CHOP', 'TOP')"
+            }, required=True),
+            Arg("mode", {
+                "type": "string",
+                "enum": ["own", "chain", "full"],
+                "default": "own",
+                "description": "own: the class's own members and its inheritance chain. chain: every member, names only, grouped by defining class. full: every member with its description."
+            }),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "class_name": {
-                    "type": "string",
-                    "description": "Name of the class (e.g., 'OP', 'CHOP', 'TOP')"
-                },
-                "mode": {
-                    "type": "string",
-                    "enum": ["own", "chain", "full"],
-                    "default": "own",
-                    "description": "own: the class's own members and its inheritance chain. chain: every member, names only, grouped by defining class. full: every member with its description."
-                }
-            },
-            "required": ["class_name"]
-        }
+        exchange=get_td_class_details,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_td_module_help",
-        description=(
-            "Get Python help() for a module or class. "
+        risk="READ_ONLY",
+        operation="get_module_help", method="GET", route="/api/td/modules/help",
+        description="Get Python help() for a module or class. "
             "Default `mode='summary'` returns ~1-3 KB overview (type + first "
             "docstring line + first 20 public attributes). Pass `mode='full'` "
             "for the complete pydoc text. No cap on full mode; narrow the target "
-            "(e.g. 'td.OP' rather than bare 'td' which measures ~35 MB)."
+            "(e.g. 'td.OP' rather than bare 'td' which measures ~35 MB).",
+        args=(
+            Arg("target", {
+                "type": "string",
+                "description": "Module or class to get help for (e.g., 'td', 'td.OP', 'td.tdu')"
+            }, required=True),
+            Arg("mode", {
+                "type": "string",
+                "enum": ["summary", "full"],
+                "default": "summary",
+                "description": "Response detail. 'summary' (default) gives a short overview; 'full' returns the complete pydoc text with no cap. For bare 'td', use summary (full would be ~35 MB)."
+            }),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "target": {
-                    "type": "string",
-                    "description": "Module or class to get help for (e.g., 'td', 'td.OP', 'td.tdu')"
-                },
-                "mode": {
-                    "type": "string",
-                    "enum": ["summary", "full"],
-                    "default": "summary",
-                    "description": "Response detail. 'summary' (default) gives a short overview; 'full' returns the complete pydoc text with no cap. For bare 'td', use summary (full would be ~35 MB)."
-                }
-            },
-            "required": ["target"]
-        }
+        exchange=get_td_module_help,
     ),
-    Tool(
-        annotations=WRITE_CHECKPOINT,
+    LiveTool(
         name="save_td_project",
-        description=(
-            "Save the running project, never through a dialog. Two modes.\n"
+        risk="WRITE_CHECKPOINT",
+        operation="saveProject", method="POST", route="/api/td/server/save",
+        description="Save the running project, never through a dialog. Two modes.\n"
             "\n"
             "mode=\"checkpoint\" (default): a pure filesystem copy of the last-saved .toe "
             "to the project's Backup/ folder (falls back to ~/.td_builder/restore_points/). "
@@ -3229,29 +3222,25 @@ TD_LIVE_TOOLS: List[Tool] = [
             "\n"
             "On timeout/recovery, poll get_mutation_status. Rolling back to a snapshot "
             "restores that saved state and loses EVERY API mutation since it — surface "
-            "that (source_mtime + seq delta) before recommending it."
+            "that (source_mtime + seq delta) before recommending it.",
+        args=(
+            Arg("mode", {
+                "type": "string",
+                "enum": ["checkpoint", "increment"],
+                "default": "checkpoint",
+                "description": (
+                    "checkpoint: copy the last-saved file (default). increment: save "
+                    "unsaved work to the next numbered file; the project moves to it."
+                ),
+            }),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "mode": {
-                    "type": "string",
-                    "enum": ["checkpoint", "increment"],
-                    "default": "checkpoint",
-                    "description": (
-                        "checkpoint: copy the last-saved file (default). increment: save "
-                        "unsaved work to the next numbered file; the project moves to it."
-                    ),
-                }
-            },
-            "required": []
-        }
+        exchange=save_td_project,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_mutation_status",
-        description=(
-            "Report what has committed since the server started — the post-timeout "
+        risk="READ_ONLY",
+        operation="getMutationStatus", method="GET", route="/api/td/server/mutation_status",
+        description="Report what has committed since the server started — the post-timeout "
             "recovery surface. Returns the last committed mutation seq, the last "
             "mutation, whether the session is dirty since the last explicit checkpoint, "
             "and both the explicit (save_td_project) and implicit (pre-mutation) snapshot "
@@ -3271,52 +3260,44 @@ TD_LIVE_TOOLS: List[Tool] = [
             "yours. With script_id the call waits up to 120 s for a script that is still "
             "running. The last 8 scripts since TouchDesigner started are kept; very long "
             "output keeps its start and end. Without script_id the answer only names the "
-            "last script (last_script) and the kept ids."
+            "last script (last_script) and the kept ids.",
+        args=(
+            Arg("script_id", {
+                "type": "string",
+                "description": "Collect a kept script result: the id from a script timeout message, an id from kept_script_ids, or \"last\" for the newest script."
+            }),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "script_id": {
-                    "type": "string",
-                    "description": "Collect a kept script result: the id from a script timeout message, an id from kept_script_ids, or \"last\" for the newest script."
-                }
-            },
-            "required": []
-        }
+        exchange=get_mutation_status,
     ),
+)
+
+
+# =============================================================================
+# WHAT IS MADE FROM THE ROWS
+# =============================================================================
+
+_ROWS_BY_NAME: Dict[str, LiveTool] = {row.name: row for row in LIVE_TOOLS}
+assert len(_ROWS_BY_NAME) == len(LIVE_TOOLS), "two live tools share a name"
+
+# Said at the end of the description of every tool that has an error check.
+_ERROR_CHECK_SENTENCE = (
+    "\n\nAfter the edit the tool checks for new errors and warnings: in the edited "
+    "component, or in the whole project for a rename or delete. It adds only problems "
+    "that were not there before the edit; nothing is added when there is nothing new. "
+    "A node that nothing uses shows its errors only once it cooks."
+)
+
+# The tool list a session sees.
+TD_LIVE_TOOLS: List[Tool] = [
+    Tool(annotations=_ANNOTATIONS[row.risk], name=row.name,
+         description=row.description + (_ERROR_CHECK_SENTENCE if row.error_check else ""),
+         inputSchema=bridge_contract.input_schema(row))
+    for row in LIVE_TOOLS
 ]
+_TOOLS_BY_NAME = {t.name: t for t in TD_LIVE_TOOLS}
 
-
-# Handler dispatch map
-TD_LIVE_HANDLERS = {
-    # Visual Feedback
-    "capture_top_output": capture_top_output,
-    "get_top_info": get_top_info,
-    "get_cook_errors": get_cook_errors,
-    "get_error_summary": get_error_summary,
-    "capture_network_layout": capture_network_layout,
-    "get_python_exceptions": get_python_exceptions,
-    "capture_op_viewer": capture_op_viewer,
-    "get_glsl_status": get_glsl_status,
-    # Core TD CRUD
-    "get_td_info": get_td_info,
-    "get_td_nodes": get_td_nodes,
-    "get_td_node_parameters": get_td_node_parameters,
-    "create_td_node": create_td_node,
-    "update_td_node_parameters": update_td_node_parameters,
-    "delete_td_node": delete_td_node,
-    "execute_python_script": execute_python_script,
-    "exec_node_method": exec_node_method,
-    "wire_td_node": wire_td_node,
-    "get_td_node_errors": get_td_node_errors,
-    "get_cook_performance": get_cook_performance,
-    "get_td_classes": get_td_classes,
-    "get_td_class_details": get_td_class_details,
-    "get_td_module_help": get_td_module_help,
-    # Session management (D3 / W6a)
-    "save_td_project": save_td_project,
-    "get_mutation_status": get_mutation_status,
-}
+# The function that runs each tool.
+TD_LIVE_HANDLERS = {row.name: row.exchange for row in LIVE_TOOLS}
 
 
 # =============================================================================
@@ -3325,21 +3306,10 @@ TD_LIVE_HANDLERS = {
 
 # Other spellings taken for an argument, per tool: {tool: {other: real}}. Only where
 # a wrong spelling is really likely: the offline network design names a node "name".
-ARGUMENT_ALIASES = {
-    "create_td_node": {"name": "node_name", "properties": "parameters"},
-}
+ARGUMENT_ALIASES = {row.name: dict(row.aliases) for row in LIVE_TOOLS if row.aliases}
 
 # What to say for a wrong name that no near spelling explains.
-_ARGUMENT_HINTS = {
-    "create_td_node": {
-        "position": "use nodeX and nodeY",
-    },
-    "update_td_node_parameters": {
-        "parameters": "the argument is `properties` (a JSON object of name: value)",
-    },
-}
-
-_TOOLS_BY_NAME = {t.name: t for t in TD_LIVE_TOOLS}
+_ARGUMENT_HINTS = {row.name: dict(row.hints) for row in LIVE_TOOLS if row.hints}
 
 
 # =============================================================================
@@ -3353,24 +3323,12 @@ _TOOLS_BY_NAME = {t.name: t for t in TD_LIVE_TOOLS}
 # interface: reading them costs a frame each time). Measured on TouchDesigner
 # 2025.33550: under 0.2 ms inside TouchDesigner for a 400-node component.
 
-ERROR_CHECK_TOOLS = ("create_td_node", "update_td_node_parameters", "delete_td_node",
-                     "wire_td_node", "exec_node_method", "execute_python_script")
+ERROR_CHECK_TOOLS = tuple(row.name for row in LIVE_TOOLS if row.error_check)
 ERROR_CHECK_ENV = "TD_LIVE_ERROR_CHECK"     # "0" / "off" / "false" / "no" switches it off
 ERROR_CHECK_TIMEOUT = 5.0                   # seconds for each read of the check
 ERROR_CHECK_SHOWN = 10                      # new problems listed; the rest are counted
 _ERROR_CHECK_MESSAGE_CHARS = 300
-_PROJECT_SCOPE = "/"                        # the project, without /ui and /sys
 _INTERFACE_COMPS = ("ui", "sys")
-
-_ERROR_CHECK_SENTENCE = (
-    "\n\nAfter the edit the tool checks for new errors and warnings: in the edited "
-    "component, or in the whole project for a rename or delete. It adds only problems "
-    "that were not there before the edit; nothing is added when there is nothing new. "
-    "A node that nothing uses shows its errors only once it cooks."
-)
-for _tool in TD_LIVE_TOOLS:
-    if _tool.name in ERROR_CHECK_TOOLS:
-        _tool.description = (_tool.description or "") + _ERROR_CHECK_SENTENCE
 
 _NOT_COVERED_NOTE = (
     "Not covered by this check: an expression elsewhere that still uses the old name "
@@ -3386,37 +3344,10 @@ def _error_check_on() -> bool:
     return os.environ.get(ERROR_CHECK_ENV, "").strip().lower() not in ("0", "off", "false", "no")
 
 
-def _parent_scope(path) -> str:
-    """The component an operator sits in; the project for one at the top."""
-    if not isinstance(path, str) or not path.startswith("/"):
-        return _PROJECT_SCOPE
-    head = path.rstrip("/").rsplit("/", 1)[0]
-    return head or _PROJECT_SCOPE
-
-
 def _error_check_plan(tool_name: str, args: dict):
     """``(scope, renames_or_deletes)`` for an edit tool; None for any other tool."""
-    if tool_name == "create_td_node":
-        parent = args.get("parent_path")
-        ok = isinstance(parent, str) and parent.startswith("/") and parent != "/"
-        return (parent.rstrip("/") if ok else _PROJECT_SCOPE), False
-    if tool_name == "update_td_node_parameters":
-        properties = args.get("properties")
-        if isinstance(properties, dict) and "name" in properties:
-            return _PROJECT_SCOPE, True
-        return _parent_scope(args.get("node_path")), False
-    if tool_name == "delete_td_node":
-        return _PROJECT_SCOPE, True
-    if tool_name == "wire_td_node":
-        return _parent_scope(args.get("node_path")), False
-    if tool_name == "exec_node_method":
-        if args.get("method") == "destroy":
-            return _PROJECT_SCOPE, True
-        return _parent_scope(args.get("node_path")), False
-    if tool_name == "execute_python_script":
-        where = args.get("check_path")
-        return (where.rstrip("/") or _PROJECT_SCOPE) if where else _PROJECT_SCOPE, False
-    return None
+    row = _ROWS_BY_NAME.get(tool_name)
+    return row.error_check(args) if row is not None and row.error_check else None
 
 
 def _check_path_refusal(args: dict) -> Optional[str]:

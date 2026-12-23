@@ -155,6 +155,30 @@ def test_menu_lists_take_fixed_menus_and_listed_text_menus_only():
     assert text == {"Count CHOP": {"scope": [["a"], ["A"]]}}, "machine menus keep no words"
 
 
+def test_a_default_other_than_the_measured_one_is_corrected():
+    """Ticket 158. Compared by value, so float32 noise is no difference. A menu TouchDesigner
+    fills from the machine and a value with a machine's shape stay out of the tracked file."""
+    def menu(default, words=("a", "b"), style="Menu"):
+        return _p(style, default=default, menuNames=list(words), menuLabels=list(words))
+    meas = {"X TOP": {"opType": "xTOP", "pars": {
+        "same": menu("a"), "word": menu("b"), "off": menu("auto"), "text": menu("z", style="StrMenu"),
+        "noise": _p("Float", default=0.10000000149011612), "rate": _p("Float", default=1000.0),
+        "on": _p("Toggle", default=False), "one": _p("Toggle", default=True),
+        "folder": _p("Folder", default="C:/somewhere"), "font": menu("b"), "none": menu("b"),
+        "changed": menu("b"), "unlisted": menu("auto"), "new": menu("b")}}}
+    kb = {"same": "a", "word": "a", "off": "auto", "text": "y", "noise": 0.1, "rate": 60.0,
+          "on": True, "one": 1, "folder": "x", "font": "a", "none": None, "changed": "a",
+          "gone": "a"}
+    records = {"X TOP": [{"code": c, "default": d} for c, d in kb.items()]
+               + [{"code": "new", "default": "a"}]}
+    after = {"X TOP": {*kb, "new"} - {"gone"}}
+    notes: list[str] = []
+    out = G.measured_defaults(meas, records, after, {"X TOP": {"changed": {"default": "b"}}}, notes)
+    assert out == {"X TOP": {"word": "b", "off": "auto", "text": "z", "rate": 1000.0, "on": False,
+                             "new": "b"}}
+    assert len(notes) == 1 and "X TOP.folder" in notes[0] and "somewhere" not in notes[0]
+
+
 def _tries(*reads, start="x"):
     return {"accepted": True, "reads": reads[0],
             "tries": [{"reads": r, "start": start, "set_error": None} for r in reads]}

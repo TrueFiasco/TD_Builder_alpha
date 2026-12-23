@@ -255,4 +255,4 @@ The output design spec is compatible with network_builder:
 1. Every operator uses either a `type` field (verified via `get_operator_info`) or a
    `palette` field (name verified in `KB/palette_components.json`)
 2. Connections reference widget CHOP outputs (confirm paths/channels via the KB)
-3. network_builder builds the .tox file
+3. A design of ten or more operators goes to network_builder, which builds the .tox file. A smaller one you validate and build yourself: `td_validate`, then `td_build_project`

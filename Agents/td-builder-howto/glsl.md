@@ -15,10 +15,7 @@ woven into the surrounding tools so a failure is hard to miss:
 - `get_error_summary` / `get_cook_errors` / `get_td_node_errors` now surface
   `op.warnings()` too, and PROMOTE a GLSL compile-failure warning to an **error**
   (listed first) — so "any errors?" after a shader edit no longer answers 0.
-- A failed Python callback (Script CHOP/DAT `onCook`, an Execute DAT) leaves `errors()`
-  and `warnings()` empty; its traceback is only in `scriptErrors()` of the DAT holding
-  it. The same three tools list it once, with that DAT and the op it is docked to;
-  `get_td_node_errors` on the Script CHOP reads its callbacks DAT too.
+  They list a Python callback that raised too: [python.md](python.md#script-operators).
 - `update_td_node_parameters` auto-appends the compile status to its receipt when the
   edit touched a GLSL op (or a shader-source DAT) — you don't have to remember to check.
 

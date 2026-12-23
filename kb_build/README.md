@@ -96,6 +96,8 @@ built yet. Today only `machine_menu` is read, by the server's answers. In the `m
   changed a list since, and the first two fields say nothing about it. **This definition is
   frozen.** The check cannot import the KB build and computes the digest with a second copy of
   the function: changed here alone, it makes the check treat every list as not compared.
+  `tests/menus_digest_example.py` writes the hashed text out; the tests of both copies are held
+  to it.
 
 On a parameter: `machine_menu` (TouchDesigner fills the menu from the machine; no list, no
 default) and `keeps_any_word` (TouchDesigner keeps a word that is not on the list, so none is
@@ -130,19 +132,34 @@ how operators fit together goes in `ingest_recipes.RECIPES`; a note on a concept
 `ingest_concepts.CONCEPT_NOTES`. Names must match the KB's exactly: an unknown operator or
 parameter is dropped without a word, and `tests/unit/test_kb_checked_facts.py` fails on one.
 The same test checks the parameters and menu words inside the texts against the census
-build's: `name='word'`, a quoted word, and a bare word that has a digit or an underscore or is
-one letter from a parameter. A word that only looks like a name goes in its `NOT_NAMES` list.
+build's: `name='word'`; a quoted word, which beside a menu's parameter must be of that menu (its
+label or an old word will do); a bare word that has a digit or an underscore, or is one letter
+from a parameter or a menu word of five letters or more; and a bare list of a menu's words
+(`ondone`: donothing, reinit, restart). A report names the closest word. A word that only looks
+like a name goes in its `NOT_NAMES` list. It cannot catch:
+
+- a misspelt bare name or menu word of up to four letters without a digit, or one two letters or
+  more off, unless it is a menu word in such a list (quote it, and it is checked), and a menu
+  word with a final `s` too many or too few;
+- a word of a menu that keeps any word, or that TouchDesigner fills from the machine: neither is
+  judged, and in a sentence that names one the other quoted and bare words are not either;
+- a real name in the wrong place: a parameter of another operator the text names, a menu word of
+  another menu when the sentence does not name the parameter, or two words of one menu swapped;
+- a misspelling that is itself a word of the operators' menus or on the `NOT_NAMES` list;
+- names with capitals (callbacks, Python and GLSL names, palette parameters) unless written
+  `name=`, an operator misspelt inside a text, and whether the fact itself is true.
+
 The build adds notes and never removes one, so it refuses to start from a registry that
 already holds some (a published `KB/operators.json`): a removed note would stay in it.
 
 **Expertise text comes from the tracked files.** The two expertise files the build
 reads, `td_network_patterns.yaml` (`ingest_recipes`: the `pattern` rows) and
 `palette_semantic_catalog.yaml` (`ingest_palette`), are read from `Agents/expertise/`
-of the checkout `kb_build/` sits in (`common.EXPERTISE_INPUTS`), never from
-`New KB build/Resources/expertise/`: that folder is an untracked June 2026 copy that
-misses every later fix (ticket 53). It is left in place and no longer read. The files
-quarantined in December 2026 (`quarantine/guidance_2026_12/expertise/`) are not build
-inputs. The build refuses, before touching `--out`, when one of the two files is
+of the checkout `kb_build/` sits in (`common.EXPERTISE_INPUTS`). The untracked June 2026
+copy in the main tree, `New KB build/Resources/expertise/`, misses every later fix: that
+folder is left in place and no longer read (ticket 53). The files quarantined in
+December 2026 (`quarantine/guidance_2026_12/expertise/`) are not build inputs. The
+build refuses, before touching `--out`, when one of the two files is
 missing, is not tracked by git, or has uncommitted changes, so the KB holds committed
 text. Run the build from the main tree on `main`, as for every other input. A new
 expertise input must be added to `common.EXPERTISE_INPUTS` (the preflight checks

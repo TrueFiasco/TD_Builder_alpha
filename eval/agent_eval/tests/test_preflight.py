@@ -110,6 +110,62 @@ def test_a_staged_skill_listed_without_its_description_fails(tmp_path):
     assert whole["skill_list_chars"] > cut["skill_list_chars"] > 0
 
 
+def _read(mid, tid, path, text, ok=True):
+    return [json.dumps({"type": "assistant", "message": {"id": mid, "content": [
+        {"type": "tool_use", "id": tid, "name": "Read", "input": {"file_path": str(path)}}]}}),
+            json.dumps({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": tid, "is_error": not ok,
+                 "content": text}]}})]
+
+
+def test_a_staged_file_the_model_cannot_read_fails(tmp_path):
+    """The two answers are the ones CLI 2.1.354 gave on 2026-12-23 for a file
+    under a Read deny rule and for a file that is not there."""
+    root = tmp_path / "skills_home" / ".claude" / "skills"
+    core = root / "td-builder-howto"
+    listing = LISTING.replace("- mattpocock-skills:tdd\n- td-tutorial-captures\n", "")
+    files = [f"td-builder-howto/{n}" for n in ("SKILL.md", "glsl.md", "live.md", "ui.md")]
+    start = [_init(tools=["ToolSearch", "Skill", "Read"]),
+             *_load("m1", "t1", "td-builder-howto", base=str(core)),
+             *_read("m2", "t2", core / "SKILL.md", "1\t# Core")]
+
+    def report(*more):
+        return P.analyse(_req(listing, tools=("Skill", "Read")), [*start, *more], root,
+                         ["td-builder-howto"], [], staged_files=files)
+    good = report(*_read("m3", "t3", core / "glsl.md", "1\t# GLSL"),
+                  *_read("m4", "t4", core / "live.md", "1\t# Live"),
+                  *_read("m5", "t5", core / "ui.md", "1\t# UI"))
+    assert good["staged_files_read"] == files and good["staged_files_not_read"] == {}
+    assert good["leaks"] == []
+
+    bad = report(*_read("m3", "t3", core / "glsl.md",
+                        "<tool_use_error>File is in a directory that is denied by your "
+                        "permission settings.</tool_use_error>", ok=False),
+                 *_read("m4", "t4", core / "live.md", "File does not exist.", ok=False))
+    assert bad["staged_files_read"] == ["td-builder-howto/SKILL.md"]
+    leak, = bad["leaks"]
+    assert "cannot read these files of a staged skill" in leak
+    assert "td-builder-howto/glsl.md (Claude Code answered: <tool_use_error>File is in a " \
+        "directory that is denied" in leak
+    assert "td-builder-howto/live.md (Claude Code answered: File does not exist.)" in leak
+    assert "td-builder-howto/ui.md (no answer to the Read)" in leak
+
+
+def test_the_script_reads_every_markdown_file_of_each_staged_skill(tmp_path):
+    for rel in ("core/SKILL.md", "core/glsl.md", "core/more/deep.md", "core/tool.py",
+                "core/__pycache__/x.md", "second/SKILL.md"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("x", encoding="utf-8")
+    files = P.R.identity_mod.skill_markdown_files([tmp_path / "second", tmp_path / "core"])
+    assert files == ["core/SKILL.md", "core/glsl.md", "core/more/deep.md", "second/SKILL.md"]
+    root = tmp_path / "root"
+    script = P.script_for(["core", "second"], files, ["mine", "core"], root)
+    assert [s["input"].get("skill") for s in script if s["tool"] == "Skill"] == [
+        "core", "second", "mine"]
+    assert [Path(s["input"]["file_path"]) for s in script if s["tool"] == "Read"] == [
+        root / f for f in files]
+
+
 def test_skill_arm_with_user_and_plugin_skills_leaks(tmp_path):
     root = tmp_path / "skills_home" / ".claude" / "skills"
     user = tmp_path / "u" / ".claude" / "skills"     # absolute on every OS

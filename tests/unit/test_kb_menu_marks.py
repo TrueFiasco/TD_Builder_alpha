@@ -30,6 +30,7 @@ import common as C  # noqa: E402
 import corrections as K  # noqa: E402
 import machine_menus as M  # noqa: E402
 import wiki_pages  # noqa: E402
+from menus_digest_example import EXAMPLES  # noqa: E402
 
 TRACKED = json.loads((REPO / "eval" / "ground_truth" / "td_census.json")
                      .read_text(encoding="utf-8"))["td_build"]
@@ -172,20 +173,12 @@ def test_the_build_writes_what_its_menu_lists_were_compared_with(tmp_path):
     assert kb["metadata"]["menus_digest"] == K.menus_digest(kb["operators"])
 
 
-def test_the_digest_definition_is_frozen():
-    """A check of menu values computes it with its own copy. The text below is the definition
-    written out; its hash was taken with sha256sum. Do not adapt this test to a changed
-    function: a KB published before the change would lose its mark."""
-    ops = [{"name": "Lamp TOP", "parameters": [
-                {"code": "mode", "menuNames": ["soft", "\u00e9"], "menuLabels": ["Soft", "\u00c9"]},
-                {"code": "text"}, {"code": "bare", "menuNames": ["a"]},
-                {"code": "empty", "menuNames": [], "menuLabels": []}]},
-           {"name": "Plain DAT"},
-           {"name": "Old DAT", "parameters": [{"code": "mode", "menuLabels": ["Up"]}]}]
-    # sha256 of [["Lamp TOP","mode",["soft","\u00e9"],["Soft","\u00c9"]],
-    #   ["Lamp TOP","bare",["a"],[]],["Old DAT","mode",[],["Up"]]]   (one line, no spaces)
-    assert K.menus_digest(ops) == ("ee0edd5b1313cb75edd8ea1c236ea30c"
-                                   "61ac295065fa6fec710c162a3a0c7b1a")
+@pytest.mark.parametrize("operators, text, sha256", EXAMPLES.values(), ids=EXAMPLES)
+def test_the_digest_definition_is_frozen(operators, text, sha256):
+    """The check of menu values computes it with its own copy, held to the same examples in
+    tests/engine/test_menu_index.py."""
+    assert hashlib.sha256(text.encode("ascii")).hexdigest() == sha256
+    assert K.menus_digest(operators) == sha256
 
 
 @pytest.mark.parametrize("change", [

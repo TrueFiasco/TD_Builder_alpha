@@ -19,7 +19,7 @@ from typing import Dict, List, Any, Optional
 import yaml
 import logging
 
-from .param_name_resolver import resolve_param_name, resolve_menu_value
+from .param_name_resolver import resolve_param_name, resolve_menu_value, kb_lists_parameter
 from .output_guard import OutputGuard
 from . import working_folder
 
@@ -34,6 +34,95 @@ EXPERTISE_DIR = REPO_ROOT / "Agents" / "expertise"
 
 # KB path for the docked-DAT specs (companion to operators.json, PR-reviewable).
 DOCKED_DATS_PATH = KB_DOCKED_DATS
+
+
+# Ticket 100: the `.build` file of every built .toe and .tox, written by both builders from
+# this one place. It is old on purpose. The number must be no newer than any TouchDesigner
+# that opens the file, and the builder cannot know which that will be. Measured 23 December
+# 2026: TouchDesigner 2025.33070 opens a file that says 2025.33550 only after a dialog,
+#   title "File load version conflict",
+#   text  "Loading a file saved in Build: 2025.33550 into Build: 2025.33070 / Loading files
+#          into a build that is older than they were saved in may cause compatibility
+#          issues. Proceed with load?", buttons OK and Cancel,
+# that holds the load until someone answers it; a script's loadTox() of such a .tox stops
+# inside the call on the same dialog (TouchDesigner-drawn, with the file's path). 2025.31760
+# is what every built file has said since the builder was written, older than every build
+# this project has run (2025.32460 onwards), and it has never raised the dialog. It is NOT
+# the KB's build and does not follow it. Before it is ever raised, measure:
+#   1. in every build older than the new number: does a built .toe open, and a built .tox
+#      load by script, without that dialog? (a newer number means dropping those builds);
+#   2. in the newest build, with .tox files that differ in the `build` line only: which
+#      parameters a design leaves out start elsewhere under each number;
+#   3. what WRITTEN_WHEN_LEFT_OUT and NOT_KEPT_FROM_FILE must then hold: written, does
+#      each read the written value, and does the oldest build warn on the line?
+TD_BUILD_WRITTEN = "099.2025.31760"
+
+
+def build_file_text() -> str:
+    """The text of the `.build` file ("099.2025.31760" -> `version 099`, `build 2025.31760`)."""
+    version, build = TD_BUILD_WRITTEN.split(".", 1)
+    return (f"version {version}\nbuild {build}\ntime Fri Dec 20 10:00:00 2025\n"
+            "osname Windows\nosversion 10\n")
+
+
+# Ticket 100: TouchDesigner fills a parameter a file leaves out the way the build named in
+# the file's `.build` did. Under 2025.31760, TouchDesigner 2025.33550 starts 12 parameters
+# of 8 operators at another value than the declared default (ticket 92, 590 operators;
+# nothing else differs on the 16 tried with each number). This list writes 9 of them, with
+# the declared default of 2025.33550, whenever a design leaves them out; a design that sets
+# one wins. A small tracked list of its own (operator, parameter, value, since), not KB
+# data: it must work on the pinned KB 0.2.2, which has no starting values.
+# - since None: the parameter exists in every build run here. Measured: written, it reads
+#   the declared default in 2025.33550, and 2025.33070 reads it the same with no warning.
+# - since a build: the parameter is new in that build. It is written only when the KB in use
+#   lists it on that operator, since such a KB describes a build that has it; with no KB,
+#   or KB 0.2.2 (2025.33070), there is no line and no warning. Measured: written, it reads
+#   the declared default in 2025.33550, and 2025.33070 warns on the node ("Skipping
+#   unrecognized parameter"), the price of a KB newer than the TouchDesigner in use.
+# The other 3 of the 12 cannot be written: see NOT_KEPT_FROM_FILE.
+WRITTEN_WHEN_LEFT_OUT = {
+    "DAT:webserver": (("minprotocol", "tls12", None),),
+    "CHOP:lag": (("snap", "on", None),),
+    "POP:extrude": (("axis", "z", None),),
+    "POP:sopto": (("polygons", "fiveandmoretoclosedlinestrip", None),),
+    "POP:alembicin": (("indexunit", "seconds", None), ("loadtype", "nextframe", None),
+                      ("sampleratemode", "filefps", None)),
+    "POP:sphere": (("legacyorient", "off", "2025.33550"),),
+    "POP:pointfilein": (("splatformat", "auto", "2025.33550"),),
+}
+
+# Ticket 100: parameters TouchDesigner does not keep from a built file. Under the older
+# number of `.build`, 2025.33550 sets them to 0 after loading, whatever the file says
+# (measured: 0.5 written, 0 read; the same file numbered 2025.33550 read 0.5). Declared
+# default -1. A design that sets one gets a warning in the build's answer; the line is
+# written as given.
+NOT_KEPT_FROM_FILE = {
+    "POP:texturemap": ("outsidenearfaru", "outsidenearfarv", "outsidenearfarw"),
+}
+
+
+def _codes_set(lines: list) -> set:
+    return {ln.split(" ", 1)[0] for ln in lines if ln and ln != "?"}
+
+
+def _left_out_lines(td_type: str, lines: list) -> list:
+    """The .parm lines of WRITTEN_WHEN_LEFT_OUT for `td_type` that `lines` does not set."""
+    given = _codes_set(lines)
+    return [_parm_line(code, 0, value)
+            for code, value, since in WRITTEN_WHEN_LEFT_OUT.get(td_type, ())
+            if code not in given and (since is None or kb_lists_parameter(td_type, code))]
+
+
+def _not_kept_warning(name: str, td_type: str, lines: list) -> Optional[str]:
+    """One warning when the design sets a parameter of NOT_KEPT_FROM_FILE, else None."""
+    codes = [c for c in NOT_KEPT_FROM_FILE.get(td_type, ()) if c in _codes_set(lines)]
+    if not codes:
+        return None
+    them = "it" if len(codes) == 1 else "them"
+    return (f"'{name}': TouchDesigner will not keep {', '.join(codes)} from this file: the "
+            f"file names an older build ({TD_BUILD_WRITTEN.split('.', 1)[1]}), and "
+            f"TouchDesigner 2025.33550 then sets {them} to 0 after loading. Set {them} after "
+            f"loading (update_td_node_parameters, or a live script).")
 
 
 # Pre-built component registry (KB/palette_components.json): per-item reference +
@@ -186,6 +275,8 @@ _ITEM_LISTS = _import_engine_core("item_lists", "take")
 _LAYOUT = _import_engine_core("node_layout", "auto_positions")
 # What a build of a design has to write, and the check that it did (ticket 78).
 _PARTS = _import_engine_core("design_parts", "settle")
+# Where a new operator starts on a parameter the design leaves out (ticket 101).
+_STARTS = _import_engine_core("starting_values", "write")
 TILE_W, TILE_H = _LAYOUT.TILE_W, _LAYOUT.TILE_H
 COMP_TILE_W, COMP_TILE_H = _LAYOUT.COMP_TILE_W, _LAYOUT.COMP_TILE_H
 
@@ -627,6 +718,7 @@ class ToeBuilderBridge:
         self._declared_wires = set()
         self._written_wires = set()
         self.wires_written = 0         # wire rows written (.n inputs lines + compinputs rows)
+        self.starting_values = 0       # starting values written for left-out parameters
         self._wires_normalized = False # set once _prepass_design_comps rebuilt self.connections
         # Standalone = embed DAT text, link nothing; else link files relatively. Each build
         # entry point sets it from the design: default True for .toe and .tox (ticket 72).
@@ -867,6 +959,10 @@ class ToeBuilderBridge:
         references (Round-4 #1) — `<project>.components.md` in the output dir. Each entry is
         a reusable, file-backed component; this makes the project self-documenting and is the
         place a component manifest (inputs/outputs/params) is surfaced (extended in #1b)."""
+        # Ticket 101, the one call for both builders: a parameter the design leaves out
+        # starts where a new operator starts, when the KB in use says where.
+        self.starting_values = _STARTS.write(getattr(self, "_parts", None), self.project_dir,
+                                             _parm_line)
         # Both builders (.toe here, .tox in ToxBuilder.build_tox) call this right after the
         # last operator is written and before collapsing, so it is the one place every
         # declared wire, and every operator and text of the design (ticket 78), can be
@@ -943,7 +1039,7 @@ class ToeBuilderBridge:
         the build under a `project1` container)."""
         self.log("\n[1/5] Writing system files...")
 
-        self._write_file(".build", "version 099\nbuild 2025.31760\ntime Fri Dec 20 10:00:00 2025\nosname Windows\nosversion 10\n")
+        self._write_file(".build", build_file_text())  # ticket 100: one fixed number, see TD_BUILD_WRITTEN
         self._write_file(".start", "cookrate 60\nrealtime on\n")
         self._write_file(".grps", "-2\n0\n")
         self._write_file(".root", "end\n")
@@ -1583,6 +1679,14 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # BUG 4: GLSL POP Vectors-page uniforms (vec{N}name / vec{N}type / vec{N}value{x..}).
         if is_glsl_pop and glsl_uniforms:
             parm_lines.extend(self._glsl_pop_uniform_lines(glsl_uniforms))
+
+        # Ticket 100: the parameters of WRITTEN_WHEN_LEFT_OUT a design leaves out get their
+        # declared default written; one a design sets that TouchDesigner will not keep from
+        # this file (NOT_KEPT_FROM_FILE) gets a warning.
+        not_kept = _not_kept_warning(name, td_type, parm_lines)
+        if not_kept:
+            self._warn(not_kept)
+        parm_lines.extend(_left_out_lines(td_type, parm_lines))
 
         parm_lines.append("?")
         self._write_file(f"{full_path}.parm", "\n".join(parm_lines) + "\n")

@@ -939,6 +939,8 @@
   file". `kb_build/gen_file_parameters.py` now holds the four as exceptions, each with its reason,
   and lists them as `FileSave`; it refuses a new measurement that one of them no longer fits. The
   help of all 103 `File` parameters was read for more of the kind: none.
+  A `file:///C:/...` address (Web Render TOP `url`) counted as a web address, so the answer said
+  "self-contained"; it is listed as a file outside the project now.
 - **The documents no longer say the live bridge cannot be kept to this machine.**
   Three places said the Web Server DAT binds every interface and cannot be
   restricted. Measured on TouchDesigner 2025.33070: left blank, its Local Address

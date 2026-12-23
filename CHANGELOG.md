@@ -282,6 +282,17 @@
   The entry of ticket 81 below and a comment in `kb_build/user_components.py` said a button
   has no default. A button that a saved expression or binding sets keeps that expression
   as its default; both texts say so now, and the reader itself is unchanged.
+- **The guard on KB notes checks menu words written bare** (ticket 131; a test and the build's
+  README, no note changes). A menu word without quotes passed however it was misspelt. Now a
+  bare word one letter from a menu word of five letters or more is reported, and so is any
+  other word in a bare list of a menu's words (`ondone`: donothing, reinit, restart). A quoted
+  word beside the name of a menu's parameter must be of that menu, no longer of any menu of the
+  operator. The report names the closest word (`menu_rule`, its first use outside its own
+  tests). A menu that keeps any word, or that TouchDesigner fills from the machine, is not
+  judged any more. Every bare menu word of five letters or more in today's notes, misspelt by
+  one letter in up to four ways: 592 of 592 caught, 15 before. Today's notes hold no wrong menu
+  word; the 12 English words the check stops at are on the test's list. What it still cannot
+  catch is in `kb_build/README.md`.
 - **The guard on KB notes checks the names and menu words inside the texts** (review of 23
   December, findings 11 and 12; build inputs and tests only). Until now a wrong menu word or
   a misspelt parameter in a note passed. Now every operator a note or recipe is keyed to,

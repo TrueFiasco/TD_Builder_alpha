@@ -4030,17 +4030,18 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 return [TextContent(type="text", text=json.dumps(_validate_lists_that_fit(result)))]
             except Exception as e:
                 # A design that cannot be read is an ordinary verdict, one error per fault,
-                # each naming the node and the form to use.
+                # each naming the node and the form to use. It stops where any other answer
+                # does (ticket 169).
                 problems = getattr(e, "problems", None)
                 if problems:
-                    return [TextContent(type="text", text=json.dumps({
+                    return [TextContent(type="text", text=json.dumps(_validate_lists_that_fit({
                         "valid": False,
                         "total_errors": len(problems),
                         "total_warnings": 0,
                         "errors": [{"stage": "schema", "message": m, "severity": "error"}
-                                   for m in problems[:50]],
+                                   for m in problems],
                         "warnings": [],
-                    }))]
+                    })))]
                 # Anything else is a fault of td_validate itself: the trace goes to the
                 # server log, never to the caller (it names local folders).
                 import traceback

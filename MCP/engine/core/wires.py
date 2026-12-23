@@ -488,6 +488,15 @@ def input_problem(target: str, optype: str, max_inputs: int, slot: int, w: dict,
             f"operator that takes more inputs.")
 
 
+def sets_source(family: Optional[str], reference: str) -> bool:
+    """Whether a wire from an operator of ``family`` sets the source parameter
+    ``reference`` of a conversion operator: only the family that parameter reads does (a
+    CHOP for ``chop``). A SOP into a CHOP to SOP is the shape it changes, a CHOP into a TOP
+    to CHOP its sample positions (ticket 174). A family that is not known here ("", or the
+    COMP itself when its Out ops are not known) is taken for the one it reads."""
+    return str(family or "").upper() in ("", "COMP", reference.upper())
+
+
 def seen_from(source: str, scope: str) -> str:
     """A wire's source by the path an operator in ``scope`` sees it by. Both are paths below
     the project, as the builder settles them (``toe_builder_bridge._settle_wire``); ``scope``
@@ -584,6 +593,17 @@ def input_note(target: str, optype: str, min_inputs: int, wired: int) -> str:
             f"network is being built.")
 
 
+def source_note(target: str, optype: str, reference: str, ws: List[dict]) -> str:
+    """A conversion operator nothing gives a source: no parameter, and no wire from the
+    family it reads. ``ws`` are the wires it does have."""
+    reads = reference.upper()
+    wired = (f" {ws[0]['label']} is no {reads}, so it does not set it."
+             if len(ws) == 1 else "")
+    return (f"'{target}' ({optype}) has no source: its \"{reference}\" parameter names no "
+            f"operator and no wire from a {reads} sets it.{wired} Wire a {reads} into it, or "
+            f"set \"{reference}\". Fine while the network is being built.")
+
+
 def layer_mix_note(target: str, node: dict, listed: Optional[dict] = None) -> Optional[str]:
     """A Layer Mix TOP without a wire whose Size is left at "firstinput": it shows nothing but
     an error, also when its layers are named by parameter (lay0top), measured in 2025.33070."""
@@ -606,7 +626,7 @@ def layer_mix_note(target: str, node: dict, listed: Optional[dict] = None) -> Op
             f"layer.")
 
 
-def _family(node: dict, scope_name: Optional[str]) -> str:
+def family_of(node: dict, scope_name: Optional[str]) -> str:
     """The family of the token the builder writes for an operator, or ""."""
     try:
         return _design.token(node, scope_name or _design.PROJECT_ROOT).partition(":")[0]
@@ -635,7 +655,8 @@ def design_wire_problems(design: dict,
     an ordinary operator, or None when its type is not known (never judged then);
     reference names the parameter a conversion operator's first wire sets (that operator
     then takes one wire though TouchDesigner gives it no input), else None.
-    ``notes``, when given, receives one hint per operator with fewer wires than it needs.
+    ``notes``, when given, receives one hint per operator with fewer wires than it needs,
+    and per conversion operator without a source.
     ``listed`` is the map of the expressions listed apart from their operators
     (core/design.py ``listed_expressions``; read here when not given): a parameter set that
     way counts like any other.
@@ -703,6 +724,29 @@ def design_wire_problems(design: dict,
                                  for found in _design.connectors(nodes[name], listed))
             return io[name]
 
+        def source_of(s):
+            """(family, Out op name) of the operator a wire comes from: for a component
+            the design defines, of the Out op the wire takes, whose name is None unless
+            the wire leaves it to the build. The family is "" when it is not known: of a
+            component that is loaded, and of a name that is no node of this list."""
+            source = nodes.get(s[0]) or {}
+            if s[0] not in defined:
+                loaded = any(source.get(k) for k in ("palette", "external_tox", "externaltox"))
+                return ("" if loaded or not source else family_of(source, scope_name)), None
+            outs = [e for e in _design.connectors(source, listed)[1]
+                    if len(s) == 1 or e["name"] == s[1]]
+            return (outs[0]["family"] if outs else "",
+                    outs[0]["name"] if len(s) == 1 and len(outs) == 1 else None)
+
+        def no_source(node, ws, lim):
+            """Whether nothing gives a conversion operator its source."""
+            try:
+                params = _design.merged_params(node, listed.get(id(node)))
+            except ValueError:      # the build refuses it
+                return False
+            return not (_values.is_set(params, lim[3])
+                        or any(sets_source(source_of(w["source"])[0], lim[3]) for w in ws))
+
         def disagreement(target, shown, ws, lim):
             """The sentence for a conversion operator with a wire and a source parameter
             that name two operators, or None."""
@@ -724,14 +768,8 @@ def design_wire_problems(design: dict,
                 return None     # a .toe build does not read "parent": it sits elsewhere there
             for w in ws:
                 s = w["source"]
-                source = nodes.get(s[0]) or {}
-                family, wired = _family(source, scope_name), home(source) + s
-                if s[0] in defined:
-                    outs = [e for e in _design.connectors(source, listed)[1]
-                            if len(s) == 1 or e["name"] == s[1]]
-                    family = outs[0]["family"] if outs else ""
-                    if len(s) == 1 and len(outs) == 1:
-                        wired.append(outs[0]["name"])
+                family, out_op = source_of(s)
+                wired = home(nodes.get(s[0]) or {}) + s + ([out_op] if out_op else [])
                 # CHOP to SOP has an input of its own, for a SOP: such a wire is no source
                 if lim[2] and family != lim[3].upper():
                     continue
@@ -934,6 +972,9 @@ def design_wire_problems(design: dict,
                 shown = name if top else f"{scope_label}/{name}"
                 if lim is not None and wired < lim[1]:
                     short.append((name, input_note(shown, lim[0], lim[1], wired)))
+                elif lim is not None and lim[3] and no_source(o, groups.get(name, []), lim):
+                    short.append((name, source_note(shown, lim[0], lim[3],
+                                                    groups.get(name, []))))
                 elif lim is not None and lim[0] == "layermixTOP" and not wired:
                     hint = layer_mix_note(shown, o, listed.get(id(o)))
                     if hint:

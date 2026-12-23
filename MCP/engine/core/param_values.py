@@ -17,6 +17,10 @@ judgement touches it; the name of the parameter is resolved like any other.
   ``is_raw(value)``                   whether it is the raw form
   ``raw_problem(owner, name, value)`` the sentence for a form that is not well made
 
+And when a parameter that names an operator counts as set (ticket 174):
+
+  ``is_set(params, name)``            an empty value is left out; ``{"raw": ""}`` is not
+
 Nothing else is here, and nothing is read: no KB, no file.
 """
 from __future__ import annotations
@@ -37,6 +41,22 @@ def plain(value) -> Any:
     """X for ``{"raw": X}``; any other value as it is. For a reader that asks what a
     parameter's value says (a connector's place, the DAT a link names)."""
     return value[RAW] if is_raw(value) else value
+
+
+def _is_empty(value) -> bool:
+    if isinstance(value, dict):     # {"value": "", "mode": "constant"}, as td_convert has it
+        return ("value" in value and value["value"] is not None and not is_raw(value)
+                and not value.get("expr") and not value.get("expression")
+                and _is_empty(value["value"]))
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def is_set(params: dict, name: str) -> bool:
+    """Whether ``params`` names something in the parameter ``name``, in any case. A source
+    or a link the design leaves empty (``""``) is one the build may set itself, as if the
+    design did not give it; ``{"raw": ""}`` asks for the empty value and counts as set."""
+    return any(isinstance(k, str) and k.lower() == name.lower() and not _is_empty(v)
+               for k, v in params.items())
 
 
 def raw_problem(owner, pname, value) -> Optional[str]:

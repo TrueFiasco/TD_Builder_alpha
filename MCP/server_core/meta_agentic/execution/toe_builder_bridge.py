@@ -716,6 +716,7 @@ class ToeBuilderBridge:
         self.design_comp_io = {}       # id(container dict) -> interface entry
         self.design_comp_by_rel = {}   # path below the project -> entry (source resolution)
         self._design_comp_at = {}      # written container path -> entry
+        self._op_families = {}         # path below the project -> family (_source_family)
         # Every declared wire, as the (target key, source) pair the connection map holds,
         # and the ones actually written. A declared wire that never lands fails the build
         # (_raise_on_unwritten_wires), so a SUCCESS receipt counts only wires in the file.
@@ -1563,7 +1564,9 @@ end
         # BUG-013 FIX: Auto-populate conversion operator params from wire inputs
         # Conversion operators (sopToCHOP, chopToTOP, etc.) need explicit source
         # parameter. If wired but param not set, auto-populate from first input, by the
-        # path the operator sees that source by (core/wires.py; ticket 168).
+        # path the operator sees that source by (core/wires.py; ticket 168). An empty
+        # value is not set, and only a wire from the family the parameter reads is a
+        # source: rules of core/param_values.py and core/wires.py (ticket 174).
         # =================================================================
         # What this build adds to the parameters at write time, which no reading of the
         # design alone gives: handed to core/design_parts.writer_params (_writer_params).
@@ -1571,9 +1574,11 @@ end
         if td_type in CONVERSION_OP_REQUIRED_PARAMS and inputs:
             req_info = CONVERSION_OP_REQUIRED_PARAMS[td_type]
             req_param = req_info["required"]
-            param_keys_lower = [p.lower() for p in params.keys()]
 
-            if req_param not in params and req_param.lower() not in param_keys_lower:
+            if (not _VALUES.is_set(params, req_param)
+                    and _WIRES.sets_source(self._source_family(rows[0][1]), req_param)):
+                for key in [k for k in params if str(k).lower() == req_param.lower()]:
+                    del params[key]     # empty: the wire's source takes its place
                 source_name = _WIRES.seen_from(rows[0][1],
                                                 self._scope_of(container_path))
                 # REGRESSION FIX: Wrap in op('...') for expression mode (mode 49)
@@ -2282,6 +2287,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self.design_comp_io = {}
         self.design_comp_by_rel = {}
         self._design_comp_at = {}
+        self._op_families = {}
         self._declared_wires = set()
         self._written_wires = set()
         self._wire_entries = {}
@@ -2365,6 +2371,16 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         key = self._scoped(self._scope_of(container_path), [name])
         return (key, name) if f"{container_path}/{name}" in self._parented else (key,)
 
+    def _source_family(self, source: str) -> str:
+        """The family of the operator a settled source names, "" when it is not known: of a
+        component, the family of the Out op the wire takes."""
+        comp, _, inner = source.rpartition("/")
+        entry = self.palette_io_map.get(comp) or self.design_comp_by_rel.get(comp) or {}
+        for out in entry.get("outputs") or []:
+            if out["name"] == inner:
+                return out.get("family") or ""
+        return self._op_families.get(source, "")
+
     def _loaded_entry(self, container_path: str, name: str) -> Optional[dict]:
         """The interface entry of the palette / external_tox component written there."""
         return next((self.palette_io_map[k] for k in self._wire_keys(container_path, name)
@@ -2375,6 +2391,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         scope (recursively filled). Palette/external placeholders are not included.
         ``scope`` is the scope's path below the project, None at the top level."""
         children = {}
+        for o in ops:
+            if isinstance(o, dict) and o.get("name"):
+                self._op_families.setdefault(self._scoped(scope, [o["name"]]), _WIRES.family_of(
+                    o, scope.rsplit("/", 1)[-1] if scope else None))
         candidates = [c for c in containers if isinstance(c, dict)]
         candidates += [o for o in ops if self._is_comp_with_children(o)]
         for c in candidates:

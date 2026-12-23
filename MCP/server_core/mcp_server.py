@@ -144,6 +144,7 @@ except ImportError as e:
 try:
     from api.network_builder import NetworkBuilder
     from api.validate import build_validation_stack
+    from api.validate import validate_finding as _validate_finding
     from builders.toe_builder import TOEBuilder
 
     # Initialize validation/conversion components via the engine's single
@@ -2025,20 +2026,51 @@ def _operator_count(design, as_tox: bool) -> int:
         return len(ops) if isinstance(ops, list) else 0
 
 
-def _validate_finding(found) -> dict:
-    """One error or warning of td_validate's answer: the validator's stage, message and
-    severity, and where it is (``location``) when the validator says where.
+_VALIDATE_NOT_LISTED = (
+    "The lists stop where the answer would pass the answer budget of {limit} bytes, "
+    "errors first. total_errors and total_warnings count every finding. Fix the listed "
+    "ones and run td_validate again to see the rest.")
 
-    Ticket 144: the answer had the three fields alone, so an operator of a type that
-    does not exist was named by no name and no path. ``location`` is the validator's own
-    (``ValidationError.location``) and the place td_build_project writes in brackets
-    after the same sentence (``_type_refusal``): ``/project1/c/n1.type`` for a node inside
-    a component, ``operators[1].type`` at the top level, ``connections[0].to`` for a
-    wire. A finding the validator gives no location has no such field."""
-    said = {"stage": found.stage, "message": found.message, "severity": found.severity}
-    if found.location:
-        said["location"] = found.location
-    return said
+
+def _validate_lists_that_fit(answer: dict) -> dict:
+    """td_validate's answer with its two lists stopped at the answer budget (ticket 150).
+
+    An answer that fits ``ANSWER_MAX_BYTES`` comes back as it is. A longer one keeps
+    ``valid``, the totals and the stage results whole and true, lists the findings that
+    fit, every error before any warning and each list from its start, and says in
+    ``not_listed`` how many more errors and warnings there are. How many fit is measured
+    on the answer itself, so it follows the budget: 400 operators of a type that does not
+    exist answered with 62 KB, where a session reads 24,576 bytes whole and the client
+    cuts the rest in the middle. One finding is shaped by ``api.validate.validate_finding``
+    (``_validate_finding`` here), which the command line uses too.
+
+    What says how the design stands is never cut. It is 352 bytes for 400 errors and 780
+    with the seven stage results, which do not grow with the design. Only a budget set
+    under that (``TD_ANSWER_MAX_BYTES``) has no room for one finding: the lists are then
+    empty, ``not_listed`` counts every finding, and the answer is that fixed part, longer
+    than such a budget. An answer with no finding has nothing to leave out and is never
+    changed."""
+    def size(part) -> int:
+        return len(json.dumps(part))      # ASCII: json.dumps escapes the rest
+
+    limit = ANSWER_MAX_BYTES
+    if size(answer) <= limit or not (answer["errors"] or answer["warnings"]):
+        return answer
+    cut = {**answer, "errors": [], "warnings": [],
+           "not_listed": {"errors": len(answer["errors"]), "warnings": len(answer["warnings"]),
+                          "note": _VALIDATE_NOT_LISTED.format(limit=limit)}}
+    # The room the findings have: the answer without one, its two counts at their longest.
+    room = limit - size(cut)
+    for kind in ("errors", "warnings"):
+        for finding in answer[kind]:
+            room -= size(finding) + 2     # ", " between two
+            if room < 0:
+                break
+            cut[kind].append(finding)
+        cut["not_listed"][kind] = len(answer[kind]) - len(cut[kind])
+        if room < 0:
+            break
+    return cut
 
 
 def _with_table_data(design_like, table_data):
@@ -4354,7 +4386,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                             "warnings": len(stage_report.warnings)
                         }
 
-                return [TextContent(type="text", text=json.dumps(result))]
+                return [TextContent(type="text", text=json.dumps(_validate_lists_that_fit(result)))]
             except Exception as e:
                 # A design that cannot be read is an ordinary verdict, one error per fault,
                 # each naming the node and the form to use.

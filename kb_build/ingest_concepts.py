@@ -24,6 +24,12 @@ ticket 56 wrote for the page in own words (the tracked KB/guide_stubs.json,
 looked up by the record's `file` with the server's own rule: only a stub written
 for the page's title). An entry of a page ends in the call that reads the page
 (`get_operator_info(operator_name='guide:<page>')`), named as the server names it.
+
+Which page an entry reads, and whether that page has text, is one rule shared with
+the server (GuidePages.entry_page and has_text in guide_pages.py; review finding 36):
+an entry the build leaves without a call is one the server does not rewrite at answer
+time. A term the term file writes without "Palette:" (rgbContrast) reads the palette
+page the server finds for it; a page of fewer than MIN_TEXT characters gets no call.
 """
 from __future__ import annotations
 
@@ -97,7 +103,6 @@ def _concept_to_ops(idn: C.Identity) -> dict[str, list[str]]:
 
 # --- an entry for every page with real text (ticket 73) ----------------------
 LEAD_CHARS = 300             # the model-written stubs run 140-309 characters
-_MIN_TEXT = 20               # fewer characters than this is not text ("Coming soon")
 # "Redirect to:" is a resolved redirect page; "1. REDIRECT X" is `#REDIRECT [[X]]` left
 # as wiki text, which renders as a one-item numbered list.
 _REDIRECT = re.compile(r"^(?:Redirect to:|(?:\d+\.\s*)?REDIRECT\s)")
@@ -111,7 +116,7 @@ def page_skip_reason(rec: dict) -> Optional[str]:
     text = " ".join((rec.get("full_content") or "").split())
     if rec.get("redirect") or _REDIRECT.match(text):
         return "redirect"
-    if len(text) < _MIN_TEXT:
+    if len(text) < _guide_pages().MIN_TEXT:          # the server's rule (has_text)
         return "empty"
     if _CATEGORY_ONLY.match(text):
         return "category_listing"
@@ -160,13 +165,18 @@ def _guide_pages():
 
 class GuideIndex:
     """The page records as the server sees them, with the stubs of KB/guide_stubs.json.
-    Looked up by the record's ``file``. A redirect or an empty page has neither a stub
-    nor a call."""
+    Looked up by the record's ``file``. A page with no text to read (the server's
+    has_text) has neither a stub nor a call."""
 
     def __init__(self, concepts: Iterable[dict], stubs: dict):
         self._g = _guide_pages()
-        self.pages = self._g.GuidePages(list(concepts), stubs, None)
+        concepts = list(concepts)
+        self.pages = self._g.GuidePages(concepts, stubs, None)
         self._by_file = {p.key: p for p in self.pages.pages}
+        self._rec_by_file: dict[str, dict] = {}
+        for r in concepts:
+            if isinstance(r, dict):
+                self._rec_by_file.setdefault(str(r.get("file") or r.get("name") or ""), r)
 
     @classmethod
     def load(cls, concepts: Iterable[dict]) -> "GuideIndex":
@@ -179,10 +189,20 @@ class GuideIndex:
         return cls(concepts, doc)
 
     def page(self, rec: dict):
+        """The page an entry made from ``rec`` reads: the record's own page (by its file)
+        when it has text to read, else the page the server finds for the record's name
+        (GuidePages.entry_page), else None."""
         p = self._by_file.get(str(rec.get("file") or rec.get("name") or ""))
-        if p is None or p.kind in self._g.NO_TEXT or page_skip_reason(rec) in ("redirect", "empty"):
-            return None
-        return p
+        if p is not None and self._g.has_text(p):
+            return p
+        return self.pages.entry_page(str(rec.get("name") or ""))
+
+    def record(self, term: str) -> Optional[dict]:
+        """The record of the page the server finds for ``term`` (GuidePages.entry_page),
+        for a term no record is named: the term file writes a palette component without
+        "Palette:" (rgbContrast for the Palette:rgbContrast page)."""
+        p = self.pages.entry_page(term)
+        return self._rec_by_file.get(p.key) if p is not None else None
 
     def match(self, rec: dict) -> tuple[Optional[str], dict]:
         p = self.page(rec)
@@ -304,7 +324,7 @@ def build(idn: C.Identity, count: Optional[Callable[[str], int]] = None) -> list
     page_of = _pages_by_name(concepts)
     for term, definition in cs.items():
         d = " ".join(str(definition or "").split())
-        page = page_of.get(C._norm(term))
+        page = page_of.get(C._norm(term)) or guide.record(term)
         end = ""                         # a term that is no page points nowhere
         if page is not None:             # the term is a page: its stub, from the one function
             d = page_stub(page, d, guide)[0]

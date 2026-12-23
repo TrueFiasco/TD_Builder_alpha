@@ -42,6 +42,34 @@
     moves.
   - *A search hit of a rebuilt KB* keeps the text the build wrote; its call becomes the
     `read` field, so a hit has one shape on today's KB and on a rebuilt one.
+- **Search: concept entries rank lower, `Palette:` ones lower still; one rule for the page
+  of an entry** (ticket 86, and review finding 36 of pull request 154). The page entries a
+  rebuilt KB holds (652 concept entries that carry a written stub and the call that reads
+  the page) filled the lists. The KB build of 23 December (build two, not published)
+  failed the nightly gate on python, nDCG@10 0.6366 against a floor of 0.6548, and
+  `Palette:` entries stood in the top 5 of 24 questions not about the palette (build one:
+  1).
+  - *The ranking.* A chunk of type `concept` ranks `TYPE_DEMOTE` (3.0) lower on every
+    question, and one whose term starts with `Palette:` another 3.0 lower
+    (`retrieval_stack._boost_logit`; `CONCEPT_DEMOTE`, `PALETTE_CONCEPT_DEMOTE`). A nudge
+    on the ranking sum, not a filter: no entry leaves the index, the score a hit reports
+    is the reranker's as before, and every page an entry reads still answers
+    `get_operator_info(operator_name='guide:<page>')`. With `RS_USE_ROUTER=0` the
+    reranker alone ranks, as before. The gate tables are in the pull request.
+  - *Measured and left out:* 0.75 added to recipe, pattern and guide chunks. It lifts
+    how-to on build two from 0.6684 to 0.6790 against a floor of 0.6715, but it was found
+    on the gate's own questions, and a value of 1.25 already fails the gate. Whether how-to
+    is read against the old floor is the owner's question.
+  - *One rule for the page of an entry.* The build and the server answered "which page does
+    this entry read, and has it text?" with two rules, so the server rewrote 13 of the 138
+    entries build two left without a call: 11 palette components the term file names
+    without `Palette:` (`rgbContrast`), which the build missed, and `COMP` and
+    `Category:Attributes`, pages of 10 and 9 characters the build called empty.
+    `guide_pages.GuidePages.entry_page` and `has_text` (20 characters or more, not a
+    redirect) are now the rule for both: the build gives the 11 their stub and call (663
+    calls, 127 without, on build two's inputs; no entry the server rewrites), and on
+    today's KB the `COMP` hit no longer points at a page of 10 characters. Build code
+    takes effect at the next KB rebuild; no KB was built here.
 - **KB build: guide and page text reaches search** (ticket 73; build code only, takes
   effect at the next KB rebuild, no KB was built here). Five faults ticket 56's count found:
   - *Authoring guides are split, not cut.* Every section of the ten `Write a …` guides was

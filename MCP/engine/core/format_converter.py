@@ -721,6 +721,11 @@ class FormatConverter:
             d = [p for p in w["to"].split("/") if p]
             if len(d) > 1 and d[0] == root_comp and root_comp not in by_name:
                 d = d[1:]
+            s = [p for p in w["from"].split("/") if p]
+            if len(s) > 1 and s[0] == root_comp and root_comp not in by_name:
+                s = s[1:]
+            if len(s) == 2 and s[0] in plain and _wires.out_suffix(s[1]):
+                w["from"] = s[0]  # 'noise1/out1' on an ordinary operator is 'noise1'
             n = w["input"]
             w["slot"] = n or 0
             if w["op"] is None and d and d[0] in plain and len(d) == 2:

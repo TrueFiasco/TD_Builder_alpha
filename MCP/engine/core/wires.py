@@ -35,6 +35,20 @@ parameters already name (a Render TOP wired from the ``geometry`` it names), and
 conversion operator's first wire, which the builder turns into its source parameter.
 Fewer wires than an operator needs is work in progress, never refused: it is reported
 only to a caller that asks for ``notes`` (td_validate, as a warning).
+
+A component the design defines (a node with operators listed inside it). TouchDesigner
+joins only operators that share a parent, so a wire enters such a component through one
+of its In ops and leaves it through one of its Out ops. Refused here, for td_validate and
+the build in one sentence (ticket 88; the build said these alone before):
+  * a wire that names no In op, where which In op it takes is not clear (``which_in_op``);
+  * a wire that names no Out op, out of a component with several Out ops or with none
+    (``which_out_op``, ``no_out_ops``);
+  * a wire that names an operator inside a component that is not one of its In ops
+    (``not_an_in_op``), or takes its source from one that is not one of its Out ops
+    (``not_an_out_op``);
+  * a wire from a component into itself (``into_itself``).
+A component with nothing listed inside it (a Geometry COMP wired to a Render TOP) is not
+judged here; nor is the parent a ``.tox`` design names with ``"parent"``.
 """
 from __future__ import annotations
 
@@ -64,6 +78,7 @@ connector_key = _design.connector_key
 _number = _design.whole_number
 
 _IN_SUFFIX = re.compile(r"in(?:put)?(\d*)")
+_OUT_SUFFIX = re.compile(r"out(?:put)?\d*")
 
 
 def label(src, dst) -> str:
@@ -282,6 +297,59 @@ def no_in_ops(comp: str, lbl: str) -> str:
             f"so it has no inputs. Add an In op inside '{comp}' and wire to it.")
 
 
+def out_suffix(segment) -> bool:
+    """``"out1"`` after an ordinary operator's name. It has one set of connectors, so
+    ``"noise1/out1"`` as a source is ``"noise1"``."""
+    return bool(_OUT_SUFFIX.fullmatch(str(segment)))
+
+
+def which_in_op(comp: str, in_names: List[str], lbl: str) -> str:
+    """A wire that names no In op, into a component where it does not have the only In op
+    to itself."""
+    return (f"Cannot wire {lbl} into component '{comp}': '{comp}' has {len(in_names)} In "
+            f"ops: {in_names}. Name the target explicitly, e.g. \"to\": "
+            f"\"{comp}/{in_names[0]}\".")
+
+
+def not_an_in_op(lbl: str, comp: str, in_names: List[str]) -> str:
+    """A wire that names an operator inside a component that is not one of its In ops."""
+    has = in_names if in_names else "none \u2014 add an In op inside it"
+    return (f"Connection {lbl} reaches inside component '{comp}', but a wire enters a "
+            f"component only through one of its In ops. '{comp}' In ops: {has}. Use "
+            f"\"to\": \"{comp}/{in_names[0] if in_names else '<In op>'}\".")
+
+
+def not_an_out_op(lbl: str, comp: str, out_names: List[str]) -> str:
+    """A wire whose source is inside a component and is not one of its Out ops."""
+    return (f"Connection {lbl} takes its source from inside component '{comp}', but a wire "
+            f"leaves a component only through one of its Out ops. '{comp}' Out ops: "
+            f"{out_names}. Use \"from\": \"{comp}/<Out op>\", adding an Out op inside "
+            f"'{comp}' if needed.")
+
+
+def _who(consumer) -> str:
+    return f"'{consumer}'" if consumer else "consumer"
+
+
+def which_out_op(consumer, comp: str, out_names: List[str]) -> str:
+    """A wire that names no Out op, out of a component with several."""
+    return (f"Cannot wire {_who(consumer)} from component '{comp}': a component is never "
+            f"itself a data source; name its Out op. '{comp}' has {len(out_names)} Out ops: "
+            f"{out_names}. Use an explicit source, e.g. \"from\": "
+            f"\"{comp}/{out_names[0]}\".")
+
+
+def no_out_ops(consumer, comp: str) -> str:
+    """A wire out of a component the design defines with no Out ops."""
+    return (f"Cannot wire {_who(consumer)} from component '{comp}': a component is never "
+            f"itself a data source, and '{comp}' contains no Out operators. Add an Out op "
+            f"inside '{comp}' and wire from it, e.g. \"from\": \"{comp}/out1\".")
+
+
+def into_itself(lbl: str, comp: str) -> str:
+    return f"Connection {lbl} wires component '{comp}' into itself."
+
+
 def input_problem(target: str, optype: str, max_inputs: int, slot: int, w: dict,
                   more: int = 0, reference: Optional[str] = None) -> str:
     """A wire to an input an ordinary operator does not have."""
@@ -357,9 +425,9 @@ def design_wire_problems(design: dict,
                          notes: Optional[List[str]] = None,
                          listed: Optional[Dict[int, dict]] = None) -> List[str]:
     """Every wire problem in a builder design, at any depth: wires that cannot be read,
-    two wires on one input, an input number a component does not have, a wire into a
-    component the design defines with no In ops, an input an ordinary operator does not
-    have.
+    two wires on one input, an input number a component does not have, a wire that
+    enters or leaves a component the design defines other than through its In and Out
+    ops (see the module text), an input an ordinary operator does not have.
     ``component_inputs(node)`` -> (In op names in connector order, index authority, tox)
     for a palette / external_tox node, or None when its In ops are not known here.
     ``input_limits(node, scope name)`` -> (OPType, minimum, maximum inputs, reference) of
@@ -407,6 +475,16 @@ def design_wire_problems(design: dict,
                   if not o.get("palette") and (is_comp_with_children(o) or id(o) in nested_ids)}
         defined = set(inside)   # ... whose children the design lists on the node itself
         no_inputs: set = set()  # components already told they have no In ops
+        bare: Dict[str, List[dict]] = {}  # wires into a defined component, no In op named
+        io: Dict[str, tuple] = {}
+
+        def in_out(name):
+            """(In op names, Out op names) of a component the design defines, in
+            connector order: the builder's own reading (core/design.py)."""
+            if name not in io:
+                io[name] = tuple([e["name"] for e in found]
+                                 for found in _design.connectors(nodes[name], listed))
+            return io[name]
         if top:
             for o in ops:  # the "parent" form: named parents are containers too
                 if o.get("parent"):
@@ -442,35 +520,55 @@ def design_wire_problems(design: dict,
                 carry.setdefault(s[0], []).append(
                     dict(w, **{"from": "/".join(s[1:]), "to": "/".join(d[1:])}))
                 continue
+            # A wire joins operators that share a parent. The build found each of the
+            # faults below as it wrote the component; said here, in its words,
+            # td_validate says them too, at any depth and before a file is written.
+            if s[0] in defined and len(s) > 1:
+                outs = in_out(s[0])[1]
+                if len(s) > 2 or s[1] not in outs:
+                    problems.append(not_an_out_op(w["label"], s[0], outs))
+                    continue
             node = nodes.get(d[0])
             if node is None:
                 uncounted.update(d)
                 continue  # an unknown name: the build and the reference stage say so
+            if d[0] in defined and s == [d[0]]:
+                problems.append(into_itself(w["label"], d[0]))
+                continue
+            if len(s) == 1 and s[0] in defined and s[0] != d[0]:
+                outs = in_out(s[0])[1]
+                if len(outs) != 1:  # one Out op: the build takes it
+                    problems.append(which_out_op(d[0], s[0], outs) if outs
+                                    else no_out_ops(d[0], s[0]))
+                    continue
             n = w["input"]
             if d[0] in inside or node.get("palette") or node.get("external_tox") \
                     or node.get("externaltox"):
                 named = d[1] if len(d) == 2 else None
+                enters = d[0] in defined and s[0] != d[0]  # from outside, into its In ops
                 if n is not None:
                     if d[0] in inside:
                         # the In ops the builder finds, in connector order
                         ins = _design.connectors(node, listed)[0]
-                        io = ([e["name"] for e in ins], True, "")
+                        comp_io = ([e["name"] for e in ins], True, "")
                     else:
-                        io = component_inputs(node) if component_inputs else None
-                    if io is not None:
-                        named, problem = component_input(d[0], io[2], io[0], io[1], n, named,
-                                                         w["label"])
+                        comp_io = component_inputs(node) if component_inputs else None
+                    if comp_io is not None:
+                        named, problem = component_input(d[0], comp_io[2], comp_io[0],
+                                                         comp_io[1], n, named, w["label"])
                         if problem:
                             problems.append(problem)
                             continue
-                elif (len(d) == 1 and d[0] in defined and s[0] != d[0]
-                        and not _design.connectors(node, listed)[0]):
-                    # The build finds this when it writes the component; said here, in
-                    # its words, td_validate says it too, at any depth.
+                elif enters and len(d) == 1 and not in_out(d[0])[0]:
                     if d[0] not in no_inputs:
                         no_inputs.add(d[0])
                         problems.append(no_in_ops(d[0], w["label"]))
                     continue
+                elif enters and (len(d) > 2 or (named and named not in in_out(d[0])[0])):
+                    problems.append(not_an_in_op(w["label"], d[0], in_out(d[0])[0]))
+                    continue
+                elif enters and len(d) == 1:
+                    bare.setdefault(d[0], []).append(w)
                 if named:  # an In op takes one wire
                     claims.setdefault((d[0], named), {}).setdefault(w["from"], w)
                 continue
@@ -528,6 +626,11 @@ def design_wire_problems(design: dict,
                     hint = layer_mix_note(shown, o, listed.get(id(o)))
                     if hint:
                         short.append((name, hint))
+        for comp, ws in bare.items():
+            # A wire that names no In op takes the only one, when no other wire has it.
+            ins = in_out(comp)[0]
+            if len(ins) != 1 or len(ws) != 1 or claims.get((comp, ins[0])):
+                problems.append(which_in_op(comp, ins, ws[0]["label"]))
         for (comp, in_op), by_src in claims.items():
             if len(by_src) > 1:
                 shown = comp if top else f"{scope_label}/{comp}"

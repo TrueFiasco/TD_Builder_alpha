@@ -1223,8 +1223,10 @@ end
             param_name, param_value = entry.given, entry.value
             # Handle resolution specially
             if entry.kind == _MENU.RESOLUTION:
-                lines.append(_parm_line("resolutionw", 0, _VALUES.plain(param_value[0])))
-                lines.append(_parm_line("resolutionh", 0, _VALUES.plain(param_value[1])))
+                for i, comp_name in enumerate(entry.names):
+                    value, expr, _auto = self._value_and_expr(name, comp_name, param_value[i])
+                    lines.append(_parm_line(comp_name, 49, value, expr) if expr
+                                 else _parm_line(comp_name, 0, value))
                 continue
 
             # Handle vector parameter expansion: t, r, s, p, pivot -> tx/ty/tz, rx/ry/rz, etc.

@@ -69,6 +69,7 @@ except ImportError:
 from output_budget import budget_hybrid_results  # noqa: E402
 from output_budget import _cap as _budget_cap, sized as _sized  # noqa: E402
 from stdio_input import take_stdin  # noqa: E402
+import guide_pages  # noqa: E402  (ticket 56: the KB's wiki pages, by name; pure)
 
 # One budget for a DEFAULT answer a session must be able to read in full
 # (bytes, measured with output_budget.sized like the other budgets). In a long
@@ -382,7 +383,7 @@ def _entry_label(item) -> str:
         ex = item.get("example")
         if isinstance(ex, dict) and "operator_instance" in item:
             return f"{item['operator_instance']} in {ex.get('example_id')}"
-        for k in ("example_id", "name", "code"):
+        for k in ("example_id", "name", "code", "title"):
             if item.get(k):
                 return str(item[k])
     return "?"
@@ -484,6 +485,130 @@ def _paged_text(result, tool: str, arguments: dict, note: str = "",
     out = _paged_answer(result, tool, arguments, arguments.get("part", 1), note,
                         list_key=list_key)
     return out if isinstance(out, str) else json.dumps(out)
+
+
+# --------------------------------------------------------------------------
+# Guide pages (ticket 56): the KB's wiki pages, read through get_operator_info
+# --------------------------------------------------------------------------
+# By default a page answers with its stub, when to read it and its outline; one
+# section, or the whole page in parts of whole sections, on request. The pages
+# and their stubs: guide_pages.py (data), KB/guide_stubs.json (own-words stubs).
+GUIDE_OUTLINE_MAX = 40          # outline entries the default answer lists by name
+_GUIDE_PIECE_BYTES = 12 * 1024  # a longer section is cut (at line ends) into pieces
+_GUIDE_PAGES = None             # (the knowledge_graph it was built from, GuidePages)
+
+
+def _guide_pages():
+    """The page index of the loaded KB, built on first use. None for a graph that has
+    no concepts list (the unit tests' fakes): no page answers there."""
+    global _GUIDE_PAGES
+    kg = knowledge_graph
+    records = getattr(kg, "guide_records", None)
+    if records is None:
+        return None
+    if _GUIDE_PAGES is None or _GUIDE_PAGES[0] is not kg:
+        _GUIDE_PAGES = (kg, guide_pages.GuidePages.load(records))
+    return _GUIDE_PAGES[1]
+
+
+def _guide_head(gp, page) -> dict:
+    stub, note = gp.stub(page)
+    e = gp.entry(page)
+    out = {"found": True, "page": page.page}
+    for k in ("use", "when"):
+        if e.get(k):
+            out[k] = e[k]
+    out["stub"] = stub
+    if note:
+        out["stub_note"] = note
+    if e.get("note"):
+        out["page_note"] = e["note"]
+    return out
+
+
+def _guide_whole(gp, page) -> dict:
+    """The whole page: every section, a long one cut into numbered pieces."""
+    secs = []
+    for n, (title, text) in enumerate(page.sections, 1):
+        pieces = _split_text(text, _GUIDE_PIECE_BYTES)
+        for i, piece in enumerate(pieces, 1):
+            secs.append({"section": n,
+                         "title": title if len(pieces) == 1 else f"{title} ({i} of {len(pieces)})",
+                         "text": piece})
+    return {**_guide_head(gp, page), "sections": secs}
+
+
+def _guide_whole_args(page) -> dict:
+    return {"operator_name": guide_pages.GUIDE_PREFIX + page.page, "compact": False}
+
+
+def _guide_default(gp, page) -> dict:
+    """Stub, outline with sizes, and the calls that read one section or all of it."""
+    out = _guide_head(gp, page)
+    outline = [f"{n}. {t} ({len(x):,} chars)" for n, (t, x) in enumerate(page.sections, 1)]
+    out["size"] = f"{page.chars:,} characters in {len(page.sections)} section(s)"
+    out["outline"] = outline[:GUIDE_OUTLINE_MAX]
+    if len(outline) > GUIDE_OUTLINE_MAX:
+        out["outline_more"] = (f"sections {GUIDE_OUTLINE_MAX + 1} to {len(outline)} not listed; "
+                               "the whole page's first part names them all")
+    whole = _paged_answer(_guide_whole(gp, page), "get_operator_info", _guide_whole_args(page),
+                          1, list_key="sections")
+    n_parts = whole["_part"]["of"] if isinstance(whole, dict) and "_part" in whole else 1
+    out["read"] = {
+        "one_section": guide_pages.call(page, section="N"),
+        "whole_page": guide_pages.call(page, compact=False) + (
+            f" (in {n_parts} parts; each names the next)" if n_parts > 1 else " (one answer)"),
+    }
+    return out
+
+
+def _guide_section(gp, page, section, part) -> str:
+    n_secs = len(page.sections)
+    try:
+        k = int(section)
+    except (TypeError, ValueError):
+        k = 0
+    if not 1 <= k <= n_secs:
+        return (f"ERROR: section {section!r} out of range: '{page.page}' has sections 1 to "
+                f"{n_secs}; {guide_pages.call(page)} lists them.")
+    title, text = page.sections[k - 1]
+    out = {"found": True, "page": page.page, "section": k, "of": n_secs, "title": title}
+    pieces = _split_text(text, _GUIDE_PIECE_BYTES)
+    if len(pieces) > 1 or part not in (1, None, "1"):
+        p = _part_number(part)
+        if not 1 <= p <= len(pieces):
+            return (f"ERROR: part {part!r} out of range: section {k} of '{page.page}' comes "
+                    f"in part 1 of {len(pieces)} to part {len(pieces)} of {len(pieces)}.")
+        out["text"] = pieces[p - 1]
+        out["_part"] = {
+            "part": p, "of": len(pieces),
+            "next": guide_pages.call(page, section=k, part=p + 1) if p < len(pieces) else None,
+            "note": (f"Section {k} is {len(text.encode('utf-8')):,} bytes, over the answer "
+                     "budget, so it comes in parts cut at line ends; join them in order."),
+        }
+    else:
+        out["text"] = text
+    if k < n_secs:
+        out["next_section"] = guide_pages.call(page, section=k + 1)
+    return json.dumps(out, ensure_ascii=False)
+
+
+def _guide_answer(gp, page, arguments: dict) -> str:
+    """The answer for a guide page: default, one section, or the whole page in parts."""
+    if arguments.get("section") is not None:
+        return _guide_section(gp, page, arguments["section"], arguments.get("part", 1))
+    if arguments.get("compact", True) is False:
+        out = _paged_answer(_guide_whole(gp, page), "get_operator_info", _guide_whole_args(page),
+                            arguments.get("part", 1), list_key="sections")
+        return out if isinstance(out, str) else json.dumps(out, ensure_ascii=False)
+    return json.dumps(_guide_default(gp, page), ensure_ascii=False)
+
+
+def _guide_pointer(gp, operator_name: str) -> Optional[str]:
+    """For an operator answer: the guide page an operator of the same name hides."""
+    page = gp.clash(operator_name) if gp else None
+    return (f"A guide page is also named '{page.page}': {guide_pages.call(page)}"
+            if page is not None else None)
 
 
 # --------------------------------------------------------------------------
@@ -1998,14 +2123,18 @@ async def list_tools() -> list[Tool]:
                 "name, family, type, summary and every parameter name with its type (always small). "
                 "For one parameter's description, menu tokens and default use get_parameter_detail; "
                 "compact=false returns everything incl. every parameter's description (up to ~86 KB "
-                "on the heaviest operators)."
+                "on the heaviest operators). Also reads the KB's guide pages (Extensions, "
+                "Palette:lister, Write a GLSL TOP...): a page name, or 'guide:<page>' when an "
+                "operator has the same name, gives the page's stub, when to read it and its "
+                "outline; section=N returns one section, compact=false the whole page."
             ),
             inputSchema={
                 "type": "object",
                 "properties": {
                     "operator_name": {
                         "type": "string",
-                        "description": "Name of the operator (e.g., 'Grid SOP', 'Audio File In CHOP')"
+                        "description": ("Name of the operator (e.g., 'Grid SOP', 'Audio File In CHOP') "
+                                        "or of a guide page ('Extensions', 'guide:Particle')")
                     },
                     "compact": {
                         "type": "boolean",
@@ -2014,6 +2143,20 @@ async def list_tools() -> list[Tool]:
                             "with every parameter's description (large)."
                         ),
                         "default": True
+                    },
+                    "section": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Guide pages only: return section N of the page's outline."
+                    },
+                    "part": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "default": 1,
+                        "description": (
+                            "Long guide pages and sections come in parts; the answer's `_part` "
+                            "gives the exact call for the next one."
+                        )
                     }
                 },
                 "required": ["operator_name"]
@@ -3231,6 +3374,14 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
 
                 _shorten_sample_examples(results.get('relationships'))
 
+                # A hit on a guide page (ticket 56): the page's stub and the call that
+                # reads it, in place of the old definition and its dead pointer.
+                gp = _guide_pages()
+                if gp is not None:
+                    for result in results.get('semantic_results', []):
+                        if isinstance(result, dict):
+                            guide_pages.rewrite_hit(result, gp)
+
             # Output budget (W4b): if the enriched envelope is oversized, shed the
             # per-result parameter lists and add a non-error `_truncation` signal.
             # semantic_results is preserved (test_p03); scorer envelope stays ok.
@@ -3358,8 +3509,36 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             # full form runs to ~86 KB on the heaviest operators.
             compact = arguments.get("compact", True)
 
+            # Guide pages (ticket 56): 'guide:<page>' reads a page even where an
+            # operator has the same name; a plain name reads a page no operator answers.
+            gp = _guide_pages()
+            page_name, forced = guide_pages.GuidePages.strip_prefix(operator_name)
+            if forced:
+                page = gp.resolve(page_name) if gp else None
+                if page is not None:
+                    return [TextContent(type="text", text=_guide_answer(gp, page, arguments))]
+                sugg = gp.suggest(page_name) if gp else []
+                return [TextContent(type="text", text=json.dumps({
+                    "found": False,
+                    "operator_name": operator_name,
+                    "message": f"No guide page named '{page_name}'.",
+                    "guide_suggestions": sugg,
+                    "hint": ("hybrid_search finds pages by topic; a page's own name (or "
+                             "'guide:<page>') reads it."),
+                }))]
+
             # Use knowledge_graph (UnifiedGraphQuery) for comprehensive operator info
             info = knowledge_graph.get_operator_info(operator_name)
+
+            # A page answers a name no operator answers, and a name the graph knows
+            # only from example networks (an answer with no documentation: 'CHOP',
+            # 'OSC'), when the page has text.
+            shell = (info is not None and info.get("has_wiki_docs") is False
+                     and info.get("has_enriched") is False)
+            if gp is not None and (info is None or shell):
+                page = gp.resolve(operator_name)
+                if page is not None and (info is None or page.kind not in guide_pages.NO_TEXT):
+                    return [TextContent(type="text", text=_guide_answer(gp, page, arguments))]
 
             # On a KB miss, return an explicit, self-describing not-found object instead of
             # the literal JSON `null` (which every downstream json.dumps(info) would emit).
@@ -3389,7 +3568,14 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                         "in another family."
                     ),
                 }
+                guide_sugg = gp.suggest(operator_name) if gp else []
+                if guide_sugg:
+                    not_found["guide_suggestions"] = guide_sugg
+                    not_found["hint"] += (" Close guide page names are in guide_suggestions; "
+                                          "read one with operator_name='guide:<page>'.")
                 return [TextContent(type="text", text=json.dumps(not_found))]
+
+            guide_pointer = _guide_pointer(gp, operator_name)
 
             # Compact mode: return essential fields + all params with types
             if compact and info:
@@ -3454,11 +3640,15 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     "For everything (every parameter's description, can be large): "
                     "get_operator_info(..., compact=false)."
                 )
+                if guide_pointer:
+                    compact_info["guide_page"] = guide_pointer
                 return [TextContent(
                     type="text",
                     text=json.dumps(compact_info)
                 )]
 
+            if guide_pointer:
+                info = {**info, "guide_page": guide_pointer}
             return [TextContent(
                 type="text",
                 text=json.dumps(info)

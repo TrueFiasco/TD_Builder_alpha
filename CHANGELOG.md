@@ -16,6 +16,18 @@
   which Ctrl+Z on changes nothing. `wire_td_node` gives its notes in the order of the
   other edit tools (restore point, undo, where the editor moved). A parameter matched by
   two patterns of `get_td_node_parameters` is listed and counted once.
+- **Work on files runs outside TouchDesigner** (ticket 70). In a head-to-head run a
+  script compared two videos with OpenCV inside TouchDesigner, which answered nothing
+  else for six minutes. `td-builder-howto` now says, beside "Keep every script short",
+  that work which only reads or writes files (video, images, large arrays) runs in a
+  shell script, and that TouchDesigner's `bin` folder (`app.binFolder`) holds a
+  `python.exe` with the same `numpy` and `cv2`, and `ffmpeg.exe` and `ffprobe.exe`
+  (seen on 2025.33070 and 2025.33550); the tool table and the `No module named` row say
+  the same. The skill is 4 characters shorter: text it said twice was cut. A script
+  that fails on `name 'X' is not defined` now gets one line from the live client saying
+  that each script starts with only TouchDesigner's own names and keeps nothing from an
+  earlier call, so import a module at the top of the script (client only; the webserver
+  component is unchanged).
 - **The always-on GLSL rule holds for every GLSL operator** (ticket 29). It said compile
   errors are invisible to `node.errors()` after a GLSL TOP or POP edit; measured on
   2025.33070 that is true of a GLSL TOP only, while a GLSL MAT and a GLSL POP report the

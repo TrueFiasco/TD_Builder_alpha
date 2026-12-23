@@ -14,8 +14,15 @@ calls. Then it reports:
     Code cuts descriptions when the skill list is too long, and says nothing)
   * skill arm: whether each staged skill loads FROM the trial's skills folder,
     and whether each skill in ~/.claude/skills can be loaded (it must not)
-  * skill arm: files above the trial that would add context (run_agent_eval
-    refuses those trials)
+  * files above the trial that would add context (run_agent_eval refuses
+    those trials, in every arm)
+  * which plugins load (Claude Code's own "@builtin" ones are expected; one
+    from the user's settings or a claude.ai sync is a leak) and whether any
+    hook runs (the CLI is run with --include-hook-events)
+  * a second run with a stand-in USER config folder (CLAUDE_CONFIG_DIR, a
+    temporary folder) whose settings.json hooks every event with an echo of a
+    random marker, and a scripted tool call: no hook may run and the marker
+    may reach no request. The real user settings are never touched.
 
   py -3.11 eval/agent_eval/preflight.py                           # today's gate arm
   py -3.11 eval/agent_eval/preflight.py --config bare --no-experts
@@ -35,6 +42,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -44,6 +52,12 @@ import run_agent_eval as R  # noqa: E402
 import score as S  # noqa: E402
 
 MEMORY_MARKER = "(user's auto-memory"     # how the CLI introduces MEMORY.md
+BUILTIN_PLUGIN_SUFFIX = "@builtin"         # init event: Claude Code's own plugins
+# The hook events the stand-in user config hooks (ticket 67): the ones that run
+# in a one-prompt trial with one tool call. SessionStart and UserPromptSubmit
+# output becomes context; PreToolUse/PostToolUse/Stop run around the call.
+PROBE_HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
+                     "Stop")
 LISTING_MARKER = "skills are available for use with the Skill tool"
 _LISTED_RE = re.compile(r"^- ([A-Za-z0-9][A-Za-z0-9:_.-]*)(?::|$)", re.MULTILINE)
 
@@ -135,9 +149,37 @@ def _texts(body: dict) -> tuple[str, str]:
     return sys_text, "\n".join(msg_texts)
 
 
+def _init_event(transcript_lines: list) -> dict:
+    for ln in transcript_lines:
+        try:
+            ev = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(ev, dict) and ev.get("type") == "system" and ev.get("subtype") == "init":
+            return ev
+    return {}
+
+
+def _hooks_run(transcript_lines: list) -> list:
+    """Hook events that ran (the CLI's --include-hook-events lines)."""
+    out = set()
+    for ln in transcript_lines:
+        try:
+            ev = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(ev, dict) and ev.get("type") == "system" \
+                and str(ev.get("subtype", "")).startswith("hook_"):
+            out.add(ev.get("hook_event") or ev.get("hook_name") or "?")
+    return sorted(out)
+
+
 def analyse(first_request: dict | None, transcript_lines: list,
-            skills_root: Path | None, staged: list, user_skills: list) -> dict:
-    """The verdict from the first main-loop request body and the transcript."""
+            skills_root: Path | None, staged: list, user_skills: list, *,
+            requests: list | None = None, hook_marker: str | None = None) -> dict:
+    """The verdict from the first main-loop request body and the transcript.
+    `requests` (every request body) and `hook_marker` (the stand-in user
+    config's marker): whether a hook's output reached any request."""
     body = (first_request or {}).get("body") or {}
     sys_text, msg_text = _texts(body)
     listed, block = [], ""
@@ -154,6 +196,12 @@ def analyse(first_request: dict | None, transcript_lines: list,
                  for name in staged}
     user_loaded = sorted({x["skill"] for x in loads
                           if x["ok"] and x["skill"] in user_skills and x["skill"] not in staged})
+    plugins = [p for p in (_init_event(transcript_lines).get("plugins") or [])
+               if isinstance(p, dict)]
+    builtin = sorted(p.get("name") or "?" for p in plugins
+                     if str(p.get("source", "")).endswith(BUILTIN_PLUGIN_SUFFIX))
+    loaded = sorted(p.get("source") or p.get("name") or "?" for p in plugins
+                    if not str(p.get("source", "")).endswith(BUILTIN_PLUGIN_SUFFIX))
     report = {
         "request_seen": first_request is not None,
         "auto_memory_in_context": MEMORY_MARKER in sys_text + msg_text
@@ -166,7 +214,16 @@ def analyse(first_request: dict | None, transcript_lines: list,
         "staged_without_description": no_description,
         "skill_list_chars": len(block),
         "user_skills_loadable": user_loaded,
+        "builtin_plugins": builtin,
+        "plugins_loaded": loaded,
+        "hooks_run": _hooks_run(transcript_lines),
     }
+    if hook_marker is not None:
+        # The whole body, not only its text parts: a tool hook's output may
+        # sit inside a tool_result. The marker is random, so a hit is a hit.
+        report["hook_output_in_context"] = any(
+            hook_marker in json.dumps((r or {}).get("body") or {})
+            for r in (requests or []))
     leaks = []
     if not report["request_seen"]:
         leaks.append("no request reached the stand-in: nothing was checked")
@@ -183,8 +240,27 @@ def analyse(first_request: dict | None, transcript_lines: list,
     if skills_root and no_description:
         leaks.append("a staged skill is listed without its description, so the arm tests "
                      f"less than the skill: {no_description} (skill list {len(block)} characters)")
+    if loaded:
+        leaks.append(f"plugins from user settings or a claude.ai sync load: {loaded}")
+    if report["hooks_run"]:
+        leaks.append(f"hooks from settings run in the trial: {report['hooks_run']}")
+    if report.get("hook_output_in_context"):
+        leaks.append("hook output from user settings reached the model's context")
     report["leaks"] = leaks
     return report
+
+
+def write_stand_in_user_config(folder: Path, marker: str) -> Path:
+    """A stand-in user config folder (for CLAUDE_CONFIG_DIR) whose settings.json
+    hooks each PROBE_HOOK_EVENTS event with `echo <marker>-<event>` (valid in
+    the shells Claude Code runs hooks in). Returns the folder."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    hooks = {ev: [{"matcher": "*", "hooks": [
+        {"type": "command", "command": f"echo {marker}-{ev}"}]}] for ev in PROBE_HOOK_EVENTS}
+    (folder / "settings.json").write_text(json.dumps({"hooks": hooks}, indent=2),
+                                          encoding="utf-8")
+    return folder
 
 
 def user_skill_names(home: Path | None = None) -> list:
@@ -194,30 +270,23 @@ def user_skill_names(home: Path | None = None) -> list:
 
 
 # ---------------------------------------------------------------------------
-def preflight(arm: "R.Arm", timeout_s: int = 180, keep: bool = False) -> dict:
-    cfg = R.load_config()
-    trial = R.RUNS_DIR / f"_preflight-{time.strftime('%Y%m%d-%H%M%S')}" / "probe"
+def _run_cli(arm: "R.Arm", cfg: dict, trial: Path, script: list, timeout_s: int,
+             config_dir: Path | None = None) -> tuple:
+    """One CLI run of the arm's harness command against the stand-in:
+    (first main-loop request, every request, transcript lines)."""
     work = trial / "work"
-    work.mkdir(parents=True)
-    staged = sorted(Path(d).name for d in arm.skill_dirs) if arm.skills else []
-    cwd = R.stage_skills(arm.skill_dirs, trial) if arm.skills else work
-    skills_root = R.skills_root_for(trial) if arm.skills else None
+    cwd = trial / R.SKILLS_HOME if arm.skills else work
     mcp = trial / "mcp.empty.json"
-    mcp.write_text('{"mcpServers": {}}', encoding="utf-8")
-    users = user_skill_names()
-    script = []
-    if arm.skills:
-        script += [{"tool": "Skill", "input": {"skill": n}} for n in staged]
-        script += [{"tool": "Skill", "input": {"skill": n}} for n in users if n not in staged]
-    script.append({"text": "done"})
     srv, port, requests = start_stand_in(script, cfg["model_id"])
     cmd = R.model_cli_command(R._cli_exe(cfg), cfg["model_id"], mcp, {"id": "preflight"},
                               False, arm.guided, skills=arm.skills, experts=arm.experts,
-                              run_dir=work)
+                              run_dir=work) + ["--include-hook-events"]
     env = R._subprocess_env()
     env.update({"ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port}",
                 "ANTHROPIC_API_KEY": "sk-ant-preflight-not-a-real-key",
                 "CLAUDE_CODE_MAX_RETRIES": "0"})
+    if config_dir is not None:
+        env["CLAUDE_CONFIG_DIR"] = str(config_dir)
     try:
         proc = subprocess.run(cmd, input="Preflight check: reply with one word.",
                               capture_output=True, text=True, encoding="utf-8",
@@ -230,10 +299,46 @@ def preflight(arm: "R.Arm", timeout_s: int = 180, keep: bool = False) -> dict:
         srv.shutdown()
     first = next((r for r in requests
                   if (r["body"] or {}).get("model") == cfg["model_id"]), None)
-    report = analyse(first, stdout.splitlines(), skills_root, staged, users)
+    return first, list(requests), stdout.splitlines()
+
+
+def preflight(arm: "R.Arm", timeout_s: int = 180, keep: bool = False) -> dict:
+    cfg = R.load_config()
+    trial = R.RUNS_DIR / f"_preflight-{time.strftime('%Y%m%d-%H%M%S')}" / "probe"
+    work = trial / "work"
+    work.mkdir(parents=True)
+    staged = sorted(Path(d).name for d in arm.skill_dirs) if arm.skills else []
+    if arm.skills:
+        R.stage_skills(arm.skill_dirs, trial)
+    skills_root = R.skills_root_for(trial) if arm.skills else None
+    (trial / "mcp.empty.json").write_text('{"mcpServers": {}}', encoding="utf-8")
+    users = user_skill_names()
+    script = []
+    if arm.skills:
+        script += [{"tool": "Skill", "input": {"skill": n}} for n in staged]
+        script += [{"tool": "Skill", "input": {"skill": n}} for n in users if n not in staged]
+    script.append({"text": "done"})
+    first, _, lines = _run_cli(arm, cfg, trial, script, timeout_s)
+    report = analyse(first, lines, skills_root, staged, users)
+
+    # The same command with hooks on every event in a stand-in user config,
+    # and one tool call so the tool hooks have something to run around.
+    marker = f"PREFLIGHT-HOOK-{uuid.uuid4().hex[:12]}"
+    conf = write_stand_in_user_config(trial.parent / "user_config", marker)
+    probe_script = [{"tool": "ToolSearch", "input": {"query": "select:Read"}},
+                    {"text": "done"}]
+    p_first, p_requests, p_lines = _run_cli(arm, cfg, trial, probe_script, timeout_s,
+                                            config_dir=conf)
+    probe = analyse(p_first, p_lines, skills_root, [], [], requests=p_requests,
+                    hook_marker=marker)
+    report["user_settings_probe"] = {k: probe[k] for k in (
+        "request_seen", "hooks_run", "hook_output_in_context", "plugins_loaded")}
+    report["leaks"] += [f"stand-in user settings: {x}" for x in probe["leaks"]
+                        if "hook" in x or "plugins" in x or "nothing was checked" in x]
+
     report.update({"arm": arm.describe(), "cli_version": R.identity_mod.cli_version(
         cfg.get("cli", "claude")), "context_files_above_trial":
-        R.context_leaks(trial) if arm.skills else None})
+        R.context_leaks(trial, files=R.context_files_for(arm.skills))})
     if report["context_files_above_trial"]:
         report["leaks"].append("files above the trial would add context: "
                                f"{report['context_files_above_trial']}")

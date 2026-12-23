@@ -224,7 +224,7 @@ the 19 files:
 Of the nine left, `palette_semantic_catalog.yaml` stays: the KB build reads it
 (`kb_build/ingest_palette.py`, `kb_build/harvest_palette_components.py`) and so does
 `eval/gen_coverage.py`. The other eight were listed by no expert and read by no tool or
-build; three tests read `td_operators.yaml`, `td_operators_v2.yaml` and
+build; four tests read `td_operators.yaml`, `td_operators_v2.yaml` and
 `td_file_formats.yaml` only to keep them honest (those tests went with them).
 
 | File | Size | What it was |

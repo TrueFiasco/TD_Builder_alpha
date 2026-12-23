@@ -21,6 +21,7 @@ sys.path.insert(0, str(AGENT_EVAL_DIR))
 
 import identity  # noqa: E402
 import run_agent_eval as R  # noqa: E402
+import score as S  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -175,10 +176,13 @@ def _replay_sweep_and_baseline(tmp_path, *, diverge_field, diverge_value):
     ident["model_id"] = None      # structurally None on the replay lane
     ident["cli_version"] = None
     ident["engine_code_hash"] = "engine-old"
-    baseline = {"identity": dict(ident), "scenarios": {}}
+    # One scenario compared clean, so only the identity tier can move the
+    # exit code (a compare that compares nothing exits 4, ticket 67).
+    baseline = {"identity": dict(ident), "scenarios": {"s09": {"pass_rate": 1.0}}}
     sweep_ident = dict(ident)
     sweep_ident[diverge_field] = diverge_value
-    sweep = {"lane": "replay", "identity": sweep_ident, "results": {}}
+    sweep = {"lane": "replay", "identity": sweep_ident, "results": {
+        "s09": [S.ScoreResult(scenario_id="s09", lane="replay", verdict="PASS")]}}
     baseline_path = tmp_path / "baseline.json"
     baseline_path.write_text(json.dumps(baseline), encoding="utf-8")
     args = argparse.Namespace(compare=str(baseline_path), allow_identity_drift=False)

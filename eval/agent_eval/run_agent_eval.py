@@ -29,6 +29,8 @@ Usage:
   py -3.11 eval/agent_eval/run_agent_eval.py --lane model --capture-baseline --n 5 \
       --scenario s05_palette_audio        # partial: merges with the committed baseline
   py -3.11 eval/agent_eval/run_agent_eval.py --lane replay --compare eval/agent_eval/baseline.json
+  py -3.11 eval/agent_eval/run_agent_eval.py --lane replay --compare eval/agent_eval/baseline.json \
+      --min-compared 5                    # the nightly's minimum (kb-full.yml)
   py -3.11 eval/agent_eval/run_agent_eval.py --lane model --scenario s05_palette_audio
   py -3.11 eval/agent_eval/run_agent_eval.py --bless <run-id>
 
@@ -105,21 +107,34 @@ AUTO_MEMORY_OFF_ENV = "CLAUDE_CODE_DISABLE_AUTO_MEMORY"
 #     setting below the trial would load THAT copy, not the one under test.
 #   * --setting-sources project drops user skills, user-enabled plugins,
 #     claude.ai-synced skills and local settings; Claude Code's own bundled
-#     skills stay. Loading a user skill then fails "Unknown skill".
+#     skills stay. Loading a user skill then fails "Unknown skill". Every arm
+#     passes it since ticket 67 (TRIAL_SETTING_SOURCES below).
 #   * Read needs no permission inside the cwd and is refused outside it. So
 #     the trial's cwd is a SKILLS HOME holding only .claude/skills: the model
 #     can read the skills' files and nothing else, and the scored run dir
 #     (work/) stays exactly where, and as empty, as in every other arm.
 SKILLS_HOME = "skills_home"
 SKILL_ARM_BUILTINS = (SKILL_TOOL, "Read")
-SKILL_ARM_SETTING_SOURCES = "project"
+# The setting sources EVERY Lane-M trial loads (ticket 67): project only, so no
+# arm loads the user's settings.json, i.e. none of its hooks, enabled plugins
+# or model settings, and no claude.ai-synced plugins. Until 2026-12 only the
+# skill arm passed it. Checked free on CLI 2.1.354 (2026-12-23, preflight.py's
+# stand-in API, no model): with the guided arm's old command, hooks in a
+# stand-in user config ran on every event and their output reached the model,
+# and the maintainer's enabled plugin and a synced plugin loaded; with this
+# value neither happens. Still loaded in every arm: Claude Code's own
+# "@builtin" plugins, which come with the CLI (cli_version is in the identity).
+TRIAL_SETTING_SOURCES = "project"
 # Files that would put text in front of the model, or settings, from ABOVE the
 # trial: CLAUDE.md is read from every parent directory, project skills,
 # commands and settings from every parent up to the repository root. None
-# exists above the runs dir today; the skill arm refuses to run if one appears
+# exists above the runs dir today; every arm refuses to run if one appears
 # (a CLAUDE.local.md is skipped by the CLI under --setting-sources project).
-CONTEXT_FILES = ("CLAUDE.md", "AGENTS.md", ".claude/CLAUDE.md", ".claude/rules",
-                 ".claude/skills", ".claude/commands", ".claude/settings.json")
+# Project skills and commands matter only to the skill arm: without the Skill
+# tool a trial is shown no skill list and loads no skill.
+CONTEXT_FILES_EVERY_ARM = ("CLAUDE.md", "AGENTS.md", ".claude/CLAUDE.md",
+                           ".claude/rules", ".claude/settings.json")
+CONTEXT_FILES = CONTEXT_FILES_EVERY_ARM + (".claude/skills", ".claude/commands")
 
 
 @dataclass(frozen=True)
@@ -206,17 +221,24 @@ def stage_skills(skill_dirs, trial_dir: Path) -> Path:
     return trial_dir / SKILLS_HOME
 
 
-def context_leaks(start: Path, stop: Path | None = None) -> list[str]:
-    """CONTEXT_FILES found in `start` or any parent of it, up to the filesystem
-    root (or up to and including `stop`, for tests). A runs dir under the home
-    folder therefore refuses: ~/.claude/skills is an ancestor's .claude/skills."""
+def context_files_for(skills: bool) -> tuple:
+    """The CONTEXT_FILES list that applies to an arm."""
+    return CONTEXT_FILES if skills else CONTEXT_FILES_EVERY_ARM
+
+
+def context_leaks(start: Path, stop: Path | None = None,
+                  files: tuple = CONTEXT_FILES) -> list[str]:
+    """`files` (default: the skill arm's CONTEXT_FILES) found in `start` or any
+    parent of it, up to the filesystem root (or up to and including `stop`, for
+    tests). A skill-arm runs dir under the home folder therefore refuses:
+    ~/.claude/skills is an ancestor's .claude/skills."""
     start = Path(start).resolve()
     chain = [start, *start.parents]
     if stop is not None:
         stop = Path(stop).resolve()
         chain = chain[:chain.index(stop) + 1] if stop in chain else chain
     return [(d / rel).as_posix() for d in chain
-            for rel in CONTEXT_FILES if (d / rel).exists()]
+            for rel in files if (d / rel).exists()]
 
 
 # ---------------------------------------------------------------------------
@@ -613,15 +635,16 @@ def model_cli_command(exe: str, model_id: str, cfg_path: Path, scenario: dict,
                       live: bool, guided: bool, *, skills: bool = False,
                       experts: bool = True, run_dir: Path | None = None) -> list:
     """The `claude -p` argv for one Lane-M trial. With skills=False and
-    experts=True this is the gate lane's command (tests pin it).
+    experts=True this is the gate lane's command (tests pin it). Every arm
+    loads project settings only (TRIAL_SETTING_SOURCES): no user hooks,
+    plugins or model settings.
 
     experts=False: get_expert_prompt leaves --allowedTools and joins
     --disallowedTools, which removes it from the model's context.
     skills=True (cwd = the skills home): the Skill tool and Read join the
     available built-ins, Skill is allowed, Read is allowed under the cwd's
     .claude/skills (already the CLI's default inside its cwd; the rule makes
-    it explicit), the KB roots are denied to Read, only project settings load
-    (--setting-sources project: no user skills, plugins or synced skills), and
+    it explicit), the KB roots are denied to Read, and
     nothing is pasted (guided must be False). A scenario's opted-in run-dir
     tools then name `run_dir` absolutely (builtin_tool_flags)."""
     extra_allowed, denied = builtin_tool_flags(scenario, kb_deny_roots(),
@@ -646,9 +669,8 @@ def model_cli_command(exe: str, model_id: str, cfg_path: Path, scenario: dict,
            "--output-format", "stream-json", "--verbose",
            "--mcp-config", str(cfg_path), "--strict-mcp-config",
            "--tools", tools,
-           "--allowedTools", ",".join(allowed), "--disallowedTools", ",".join(denied)]
-    if skills:
-        cmd += ["--setting-sources", SKILL_ARM_SETTING_SOURCES]
+           "--allowedTools", ",".join(allowed), "--disallowedTools", ",".join(denied),
+           "--setting-sources", TRIAL_SETTING_SOURCES]
     if guided:
         cmd += ["--append-system-prompt", GUIDANCE_PATH.read_text(encoding="utf-8")]
     return cmd
@@ -664,15 +686,14 @@ def run_model_once(scenario: dict, trial_dir: Path, cfg: dict, model_id: str,
     stage_fixtures(scenario, work)
     prompt = template_prompt(scenario, work, tvars)
     (trial_dir / "prompt.txt").write_text(prompt, encoding="utf-8")
-    # Skill arm: the CLI runs from the skills home (see SKILLS_HOME), and
-    # refuses to run at all if anything above the trial would add context.
+    # Skill arm: the CLI runs from the skills home (see SKILLS_HOME). Every
+    # arm refuses to run at all if anything above the trial would add context.
     cwd = stage_skills(skills, trial_dir) if skills else work
     refused = None
-    if skills:
-        leaks = context_leaks(trial_dir)
-        if leaks:
-            refused = ("skill arm refused: these files above the trial would reach "
-                       f"the model: {', '.join(leaks)}")
+    leaks = context_leaks(trial_dir, files=context_files_for(bool(skills)))
+    if leaks:
+        refused = ("refused: these files above the trial would reach the model: "
+                   f"{', '.join(leaks)}")
 
     # Live-surface scenarios also register td-builder-live and allow its tools;
     # offline scenarios keep the fixed 18-tool surface (hermeticity unchanged).
@@ -1251,7 +1272,23 @@ def capture_baseline(args, cfg, sweep: dict, scenarios: list):
               f"measurements — restore from git if unintended.")
 
 
+# --compare's exit code when it compared fewer scenarios than --min-compared
+# (ticket 67). With no --min-compared the minimum is 1: a compare that
+# compared nothing is never green. Until 2026-12 `compared 0, skipped 21`
+# exited 0, and the nightly showed green.
+EXIT_TOO_FEW_COMPARED = 4
+DEFAULT_MIN_COMPARED = 1
+
+
 def compare_against(args, sweep: dict) -> int:
+    """Diff the sweep's verdicts against a baseline. Exit 0 clean, 1 a
+    regression (baseline pass rate 1.0, now FAIL), 3 refused (identity drift),
+    4 fewer scenarios compared than the minimum (EXIT_TOO_FEW_COMPARED).
+
+    A scenario is COMPARED only when it was scored now (PASS or FAIL) and the
+    baseline holds a pass rate for it. One the baseline has no pass rate for
+    (s18: blessed trace, never captured) is replayed and shown, but nothing is
+    compared, so it can never be a regression and is not counted."""
     prior = json.loads(Path(args.compare).read_text(encoding="utf-8"))
     fields = identity_mod.AGENT_IDENTITY_FIELDS
     if sweep["lane"] == "replay":
@@ -1307,8 +1344,9 @@ def compare_against(args, sweep: dict) -> int:
               f"{warn_unknown} — unknown, proceeding (stamped at next capture).")
 
     combined = {sid: combine_verdict(t) for sid, t in sweep["results"].items()}
+    minimum = getattr(args, "min_compared", None) or DEFAULT_MIN_COMPARED
     print(f"\nDELTA vs {args.compare}:")
-    regressions, compared, skipped = [], 0, 0
+    regressions, compared, skipped, no_rate = [], 0, 0, []
     for sid in sorted(combined):
         pr = (prior.get("scenarios") or {}).get(sid, {}).get("pass_rate")
         cur = combined[sid]
@@ -1317,7 +1355,11 @@ def compare_against(args, sweep: dict) -> int:
             skipped += 1
             marker = "  (skipped: not compared)"
         elif cur in ("PASS", "FAIL"):
-            compared += 1
+            if pr is None:
+                no_rate.append(sid)
+                marker = "  (no pass rate in the baseline: not compared)"
+            else:
+                compared += 1
         if pr == 1.0 and cur == "FAIL":
             marker = "  <-- REGRESSION vs 5/5 baseline"
             regressions.append(sid)
@@ -1327,8 +1369,19 @@ def compare_against(args, sweep: dict) -> int:
     print(f"\ncompared {compared}, skipped {skipped}, "
           f"regressions {len(regressions)}"
           + (f": {', '.join(regressions)}" if regressions else ""))
+    if no_rate:
+        print(f"not compared, no pass rate in the baseline: {', '.join(no_rate)} "
+              f"(a capture that records them makes them count)")
+    if compared < minimum:
+        # Also when it found a regression: the regression stays in the line
+        # above, and the workflow annotates both.
+        print(f"TOO FEW COMPARED: {compared} compared, the minimum is {minimum} "
+              f"(--min-compared). The scenarios above that were skipped, errored "
+              f"or have no baseline pass rate did not count.")
+        return EXIT_TOO_FEW_COMPARED
     # A regression is a red result, not a footnote: exit 1 (main keeps the
-    # worst of this and the sweep's own code: 3 refused > 2 error > 1 red).
+    # worst of this and the sweep's own code: 4 too few > 3 refused > 2 error
+    # > 1 red; 3 never meets 4, a refused compare counts nothing).
     return 1 if regressions else 0
 
 
@@ -1400,6 +1453,11 @@ def main():
     ap.add_argument("--capture-baseline", action="store_true")
     ap.add_argument("--compare", default=None,
                     help="prior baseline.json to diff against (refuses on identity mismatch)")
+    ap.add_argument("--min-compared", type=int, default=None, metavar="N",
+                    help="(with --compare) exit 4 when fewer than N scenarios were "
+                         "compared with the baseline (default 1: a compare that "
+                         "compared nothing is red). The nightly passes the number "
+                         "a runner without TouchDesigner compares (kb-full.yml)")
     ap.add_argument("--allow-identity-drift", action="store_true")
     ap.add_argument("--bless", default=None, metavar="RUN_ID",
                     help="promote a passing model run's tool sequences to traces/")
@@ -1426,6 +1484,12 @@ def main():
     ap.add_argument("--no-stage", action="store_true",
                     help="skip staging the human report to New KB build/Output")
     args = ap.parse_args()
+    if args.min_compared is not None:
+        if not args.compare:
+            ap.error("--min-compared needs --compare")
+        if args.min_compared < 1:
+            ap.error("--min-compared must be at least 1: a compare that compared "
+                     "nothing is never green")
 
     cfg = load_config()
     if args.bless:

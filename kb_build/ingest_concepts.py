@@ -41,7 +41,9 @@ def _concept_to_ops(idn: C.Identity) -> dict[str, list[str]]:
 HYDRATE = " [hydrate: operators.json#concepts]"
 LEAD_CHARS = 300             # the model-written stubs run 140-309 characters
 _MIN_TEXT = 20               # fewer characters than this is not text ("Coming soon")
-_REDIRECT = re.compile(r"^Redirect to:")
+# "Redirect to:" is a resolved redirect page; "1. REDIRECT X" is `#REDIRECT [[X]]` left
+# as wiki text, which renders as a one-item numbered list.
+_REDIRECT = re.compile(r"^(?:Redirect to:|(?:\d+\.\s*)?REDIRECT\s)")
 _CATEGORY_ONLY = re.compile(r"^The following \d+ pages are in this category, out of \d+ total\.$")
 _SYSTEM_PAGES = ("Talk:", "MediaWiki:")
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")

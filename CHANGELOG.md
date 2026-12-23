@@ -33,7 +33,7 @@
   - *Every page with real text has a search entry.* The concept entries are one-line stubs
     a model wrote once from an older page list; 159 page names had none. Such a page now
     gets `CONCEPT: <page> — <its first sentences>` from its own text (no model is called):
-    248 new entries on the current corpus. Redirects, empty pages, bare category listings,
+    247 new entries on the current corpus. Redirects, empty pages, bare category listings,
     wiki talk and system pages and second copies get none, and the build prints the count
     of each.
   - *`sources.lock.json` names what was read.* `ingest_operators` and `ingest_build` no

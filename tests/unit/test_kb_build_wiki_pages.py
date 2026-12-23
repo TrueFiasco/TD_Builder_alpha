@@ -235,6 +235,15 @@ def test_the_build_says_what_it_skipped_and_why(wiki, concepts):
         assert part in line, line
 
 
+def test_a_redirect_written_as_wiki_text_is_a_redirect_too():
+    """`#REDIRECT [[X]]` left unresolved renders as a one-item numbered list."""
+    for text in ("Redirect to:", "Redirect to:\n\n- New Name",
+                 "1. REDIRECT Experimental:Palette:cornerPinPOP Ext"):
+        assert ingest_concepts.page_skip_reason(_rec("X", "X.htm", text)) == "redirect", text
+    assert ingest_concepts.page_skip_reason(
+        _rec("X", "X.htm", "Redirecting a signal is done with a Switch.")) is None
+
+
 def test_an_entry_is_a_short_lead_cut_at_a_sentence(concepts):
     long = ("First sentence of the page. " + "Second sentence is here. " * 20).strip()
     rows, _ = ingest_concepts.page_rows([_rec("Long Page", "Long_Page.htm", long)], {}, {}, words)

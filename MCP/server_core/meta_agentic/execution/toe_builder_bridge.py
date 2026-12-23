@@ -1647,8 +1647,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # shared with containers via _param_lines() so a geometry/base COMP applies its
         # `parameters` the same way an operator does (BUG 2).
         parm_lines = ["?"]
-        parm_lines += self._param_lines(self._writer_params(op, params, own=own_params),
-                                        td_type, op_type, full_path, container_path, name)
+        parm_lines += self._param_lines(
+            self._writer_params(op, {k: v for k, v in params.items()
+                                     if str(k).lower() not in docked_wiring},
+                                own=own_params, linked=sorted(docked_wiring)),
+            td_type, op_type, full_path, container_path, name)
         parm_lines += custom_lines + list_lines
 
         # Wire host -> its docked children (callbacks/pixeldat/computedat/dat/...). Raw =
@@ -1664,6 +1667,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         given = self._given(op)       # the text of the operator that links this DAT
         if isinstance(given, str):
             script = given
+            of = self._parts.defaulted.get(id(op))
+            if of is not None:
+                self._adjusted[f"{name}: given without text, so it holds the default text "
+                               f"of the helper DAT of '{of}'"] = True
         if file_link:
             script = self._apply_file_link(op, name, file_link, script, parm_lines, td_type)
 
@@ -1952,12 +1959,19 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                              f"skipping auto-dock of {spec['suffix']}")
                 continue
             child_rel = f"{container_path}/{child}"
-            written = self.project_dir / f"{child_rel}.n"
-            if written.exists():
-                # The design's own DAT of that name, listed before this operator: it is
-                # not written over, but it is linked, as it is when listed after (its
-                # files then replace the helper's). An operator that is no DAT is not.
-                if hp and not set_to and written.read_text(encoding="utf-8").startswith("DAT:"):
+            # The design's own node of the helper's name, wherever it stands in the list:
+            # a DAT is the helper and is linked, anything else is not (tickets 160, 167).
+            # No helper is written then, not even one the design's node would replace:
+            # its .text, or in a linked build its file, would stay behind.
+            helper = (f"DAT:{spec['dat']}" if spec["dat"] in ("text", "table", "info")
+                      else f"{family}:{spec['dat']}")     # a POP's DMX Map is a POP
+            own = parts.token_beside(op, child) if parts is not None else None
+            no_dat = parts.no_dat_beside(op, child) if own not in (None, helper) else None
+            if no_dat:
+                self._warn_no_helper(host_name, child, no_dat, spec)
+                continue
+            if own is not None or (self.project_dir / f"{child_rel}.n").exists():
+                if hp and not set_to:
                     wiring[hp] = child
                 continue
             ix, iy = _LAYOUT.docked_position(position, i)
@@ -2058,6 +2072,18 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         DAT (a GLSL TOP) so a TOP's pixel `shader` is never duplicated into its compute
         DAT -- the caller passes allow_generic=not has_pixel (see _write_docked_dats)."""
         return _PARTS.docked_text(op, role, allow_generic)[1]
+
+    def _warn_no_helper(self, host_name: str, child: str, taken: str, spec: dict):
+        """Say that an operator has no helper DAT because its name is taken (ticket 167)."""
+        hp, dat = spec.get("host_param"), spec["dat"]
+        kind = {"text": "Text DAT", "table": "Table DAT", "info": "Info DAT"}.get(
+            dat, f"helper of type {dat}")
+        what = f"{kind} for \"{hp}\"" if hp else kind
+        self._warn(
+            f"'{host_name}' has no {what}: the build names it '{child}', and the design "
+            f"gives that name to a {taken}. Give that one another name and the build "
+            f"makes the helper"
+            + (f", or set \"{hp}\" to a DAT of your own." if hp else "."))
 
     def _write_docked_info_dat(self, host_name: str, container_path: str, host_position: list):
         """Emit a docked Info DAT for a GLSL op (F6).

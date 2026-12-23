@@ -1,0 +1,10 @@
+{
+  "_about": "Which files of the how-to skill each scenario's task should make a skill-arm model read, by the rows of the map in Agents/td-builder-howto/SKILL.md. Advisory: ab_report.py compares it with what each trial read; it never changes a verdict. Kept out of the scenario files because a baseline record is tied to its scenario's version. A scenario that is not listed has no expectation. A test holds every name here to a file of the skill's folder that the map links.",
+  "skill": "td-builder-howto",
+  "scenarios": {
+    "s02_top_feedback": ["offline.md"],
+    "s04_instancing": ["offline.md"],
+    "s06_glsl_top": ["offline.md", "glsl.md"],
+    "s07_glsl_pop": ["offline.md", "glsl.md", "pops-and-rendering.md"]
+  }
+}

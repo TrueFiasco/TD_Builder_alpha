@@ -1181,6 +1181,22 @@ def _relative_inside(p: Path, root: Path) -> str | None:
     return None
 
 
+def skill_file_name(target, skills_root: Path) -> str | None:
+    """A Read target as the uptake record names it: its path relative to the
+    trial's skills folder ("td-builder-howto/glsl.md"), or None outside it.
+    Claude Code resolves a relative path against its cwd, the skills home two
+    folders up: Read('.claude/skills/<skill>/x.md') returns the file (CLI
+    2.1.354, stand-in API, 2026-12-23), and is named like an absolute read of
+    it. A relative path that finds nothing there keeps the name the model
+    typed, so a guessed file name stays readable in the record."""
+    p = Path(str(target))
+    if not p.is_absolute():
+        rel = _relative_inside(skills_root.resolve().parents[1] / p, skills_root)
+        if rel is not None:
+            return rel
+    return _relative_inside(p, skills_root)
+
+
 def _as_int(value, default: int) -> int:
     try:
         return int(value)
@@ -1224,7 +1240,7 @@ def guidance_uptake(run: NormalizedRun, skills_root: Path | None = None) -> dict
         if tc.name != "Read":
             continue
         target = tc.args.get("file_path")
-        rel = (_relative_inside(Path(str(target)), skills_root)
+        rel = (skill_file_name(target, skills_root)
                if target and skills_root is not None else None)
         if rel is None:
             other_reads += 1

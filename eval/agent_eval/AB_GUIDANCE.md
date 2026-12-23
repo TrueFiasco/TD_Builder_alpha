@@ -27,20 +27,31 @@ Two more cells exist and stay comparable with history: `--config guided` with
 the expert tool on is **today's gate arm** (the arm `baseline.json` was
 captured with), and `--config bare` alone is "none + experts".
 
-`--skill-dir` is repeatable. To try a candidate layout, point it at the
-folders of that layout, for example a core skill plus domain skills:
-`--skill-dir candidates/core --skill-dir candidates/glsl --skill-dir candidates/python`.
-Each folder needs a `SKILL.md`; it is copied whole (minus `.git` and
-`__pycache__`) to `.claude/skills/<folder name>/`. A skill that points to its
-own reference files by relative path works: the model gets Read for the skill
-folders. It gets no Glob, Grep or Bash, so a skill must name its files rather
-than ask the model to look around.
+`--skill-dir` names a skill folder with a `SKILL.md`; the folder is copied
+whole (minus `.git` and `__pycache__`) to `.claude/skills/<folder name>/`.
+
+- **One folder** (today's layout, since ticket 112):
+  `--skill-dir Agents/td-builder-howto`. Loading the skill puts its `SKILL.md`
+  in front of the model, a short core with a map; the files beside it arrive
+  only when the model reads them. Which ones it read, and when, is what
+  "Which files were read" below counts. To try another text or split of the
+  same skill, put it in a folder of the same name (`candidates/a/td-builder-howto`),
+  so its files are counted under the same names.
+- **Several skills**: the flag is repeatable, for example
+  `--skill-dir candidates/core --skill-dir candidates/glsl`. Each is a skill of
+  its own in the model's skill list, with its own description.
+
+A skill that points to its own files by relative path works: the model gets
+Read for the skill folders. It gets no Glob, Grep or Bash, so a skill must name
+its files rather than ask the model to look around.
 
 ### Commands
 
 First, free: check what each arm's model would see on the Claude Code you
 have now (no model, see "What each arm's model sees"). Exit 0 means nothing
-outside the arm reaches the model:
+outside the arm reaches the model and, in the skill arm, that the model can
+read every Markdown file of each skill under test (one scripted Read per file;
+a refused or missing one is named, with Claude Code's answer):
 
 ```powershell
 py -3.11 eval/agent_eval/preflight.py --config skills --skill-dir Agents/td-builder-howto
@@ -200,7 +211,7 @@ Every model-lane trial, in any arm, writes `advisory.guidance` into its
 | `skill_loads` | every Skill call: `skill`, `turn`, `ok`, and `from_trial_skills` (the CLI's "Base directory for this skill" line, checked against the trial's skills folder) |
 | `skills_loaded` | distinct skills loaded successfully |
 | `first_skill_load_turn` | turn of the first successful load |
-| `skill_file_reads` | Read calls inside the skills folder: `file` (relative), `turn`, `ok` |
+| `skill_file_reads` | Read calls inside the skills folder: `file` (`<skill folder>/<path>`, whether the model gave an absolute path or one relative to its working folder), `turn`, `ok`. A relative path that finds no file keeps the name the model typed |
 | `other_reads` | Read calls anywhere else (all refused by the CLI; one that returned content books ERROR) |
 | `expert_fetches` | every `get_expert_prompt` call: `expert`, `phase`, `part` (tool defaults filled in), `turn`, `ok`, and `parts` (the N of "part k of N") |
 | `experts_fetched` | distinct expert/phase pairs fetched successfully |
@@ -208,7 +219,8 @@ Every model-lane trial, in any arm, writes `advisory.guidance` into its
 
 A turn is one model response (the CLI streams each content block of a response
 as its own event under one message id; they count once). `report.json` also
-carries `arm` (`config`, `experts`, `skills`), and the identity block of a
+carries `arm` (`config`, `experts`, `skills`, and in the skill arm `skill_files`,
+every Markdown file the skills have), and the identity block of a
 skill-arm run gains `skills` (folder names) and `skills_hash` (every file of
 every skill folder), and `experts: "off"` with `--no-experts`. These are
 stamped only when an arm is on, so today's runs and the committed baseline
@@ -218,6 +230,44 @@ or with other skill files, refuses like any identity drift.
 A skill loaded from outside the trial's skills folder books ERROR (that would
 be a user or plugin skill shadowing the one under test). A Skill call in any
 other arm is still a tool leak and books ERROR, as before.
+
+## Which files were read
+
+For skill-arm runs `ab_report.py` prints three more tables (with `--json`:
+`skill_files`, `failed_skill_file_reads` and `trial_files` in each row). Add
+`--by-scenario` to see each file on the tasks that call for it.
+
+**Skill files**: one row per file of the skill, also for a file nobody opened.
+
+| Column | Meaning |
+|---|---|
+| `n` | trials that gave a verdict (PASS or FAIL) |
+| `read` | of those, trials that read the file |
+| `early` | of those, trials that read it before their first `td_build_project` call. A read in the same response as the build is not early: the model had not seen the text. In a trial without a build every read is |
+| `expected` | trials whose task calls for the file |
+| `missed` | expected, and never read |
+| `extra` | read, though the task does not call for it |
+| `E.read` | ERROR trials that read it. The other columns leave ERROR trials out, so a trial that broke down is never a miss |
+
+`SKILL.md` itself arrives with the Skill call; it has a row only when a trial
+also read it with Read.
+
+**Reads that failed**: the names the model tried and did not get. A guessed
+name is a file the model expected the skill to have.
+
+**Per trial**: the expected files it read, the expected files it did not read,
+what else it read (`glsl.md@6 late` = turn 6, after the first build) and the
+experts it fetched.
+
+What a task calls for is in `expected_skill_files.json`, scenario by scenario,
+by the rows of the map in the skill's `SKILL.md`. It is advisory: no verdict,
+baseline or compare reads it. It is a file of its own because a baseline record
+is tied to its scenario's `version`. Three cases are not a miss, and the report
+says which it is: a scenario that is not listed ("no expectation"), a run made
+before `skill_files` was recorded ("skill's files not recorded", all of round
+2), and a skill that has no file of that name. A harness test fails when a
+listed file is not in the skill's folder or its map no longer links it, so a
+renamed file is changed here in the same pull request.
 
 ## Cost
 
@@ -235,7 +285,9 @@ landed inside its estimate):
 |---|---|---|
 | `guidance.md` (pasted) | 4.9 KB, ~1.2k tokens | about $0.01 |
 | skill list in the skill arm (bundled skills' descriptions) | ~8 KB, ~2k tokens | about $0.02 |
-| `td-builder-howto` once loaded | 40.8 KB, ~10k tokens | about $0.09 |
+| `td-builder-howto` once loaded, one file (round 2, before ticket 112) | 41.9K characters, 11,866 tokens measured | about $0.11 |
+| `td-builder-howto` once loaded, the core (since ticket 112) | 15.0K characters, ~4.2k tokens | about $0.04 |
+| one of the core's files, when read | 1.6K to 7.9K characters, ~0.5k to 2.2k tokens | about $0.01 to $0.02 |
 | one expert part (at most 24 KB; experts are 16 to 67 KB, 1 to 3 parts) | ~6k tokens | about $0.05 per part |
 | auto-memory, now removed (`MEMORY.md` plus the memory instructions) | ~31 KB, ~8k tokens | saves about $0.07 |
 
@@ -250,7 +302,15 @@ Those four (s02, s04, s06, s07) have guided medians of $0.27, $0.43, $0.22 and
 $0.39. All four arms once: about $6 to $6.6. One full pass of the 17 baseline
 scenarios: about $5 to $5.6 for none or pasted, $6.7 to $7.3 for skill, more
 with experts. The arms may also change the number of turns, which these
-estimates cannot know; that is part of what the A/B measures.
+estimates cannot know; that is part of what the A/B measures. Round 2 did
+measure it on those four, with the one-file skill of before ticket 112 (12
+trials per arm): on average $0.28 a trial for none, $0.38 for pasted, $0.53 for
+skill and $0.55 for skill + experts. Its dearest trial cost $1.20.
+
+`--spend-cap` is checked after each trial: the trial that crosses it is the last
+one that runs, and the rest are booked ERROR. So set it below your real limit by
+the price of one dear trial. A trial cut off at its time limit reports no cost,
+and the cap counts it as $0; none of round 2's 48 was.
 
 The costs are the CLI's own estimate (`total_cost_usd`); on a Claude
 subscription they count against the plan's usage allowance, not money. Hold

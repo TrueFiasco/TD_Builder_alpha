@@ -110,6 +110,8 @@ def test_a_compiled_operator_reads_ok(answers, name, op):
 # ---- a shader DAT that is not there or is empty is named, compile error or not -------
 
 def test_a_top_whose_pixel_dat_is_gone_names_it_and_keeps_the_compile_error(answers):
+    """The compute DAT is there and is not named as a source to edit: the Info DAT text
+    says the pixel stage was compiled, so the compute stage is not in use (ticket 135)."""
     assert answers("glsl.measured_top_dat_missing") == "\n".join([
         f"{MISSING}: `{G}top_missing` (glslTOP)",
         "  `pixeldat` names `top_missing_pixel`, and no such DAT exists.",
@@ -121,7 +123,6 @@ def test_a_top_whose_pixel_dat_is_gone_names_it_and_keeps_the_compile_error(answ
         "**Warnings:**",
         "  - Warning: Invalid path for node \"top_missing_pixel\" referenced by parameter "
         f"\"Pixel Shader\" ({G}top_missing)",
-        f"  source: {G}top_missing_compute",
     ])
 
 
@@ -134,7 +135,6 @@ def test_a_top_whose_pixel_dat_is_empty_names_it_and_keeps_the_compile_error(ans
         "  - " + NO_PIXEL,
         "**Op errors:**",
         f"  - Error: A pixel shader must be specified. ({G}top_empty)",
-        f"  source: {G}top_empty_compute",
     ])
 
 
@@ -246,6 +246,16 @@ def test_the_file_form_of_a_shader_that_compiles_says_all_ok(answers):
 
 # ---- the receipt after an edit -------------------------------------------------------
 
+# These replies came from MCP API 1.16.0. A receipt carries no Info DAT text, so for a
+# component older than 1.18.0 the client cannot tell which stage runs, and says so
+# (ticket 135).
+OLDER_STAGE = (
+    "This webserver component is older than MCP API 1.18.0 and reads the shader DAT of every "
+    "stage. A GLSL TOP runs its pixel stage or its compute stage (parameter Mode) and does "
+    "not use the DAT of the other: if the DAT named here is of the stage that does not run, "
+    "it is not what is wrong. get_glsl_status tells which stage was compiled.")
+
+
 def test_the_receipt_names_a_missing_shader_that_came_with_a_compile_error(answers):
     assert answers("update.measured_top_dat_emptied") == "\n".join([
         "Updated 1 parameters, read back as asked.",
@@ -254,12 +264,14 @@ def test_the_receipt_names_a_missing_shader_that_came_with_a_compile_error(answe
         "`pixeldat`) is empty. TouchDesigner also reports a compile error, so this is not a "
         "pass:",
         "  - " + NO_PIXEL,
+        OLDER_STAGE,
     ])
     assert answers("update.measured_top_dat_missing").splitlines()[2:] == [
         f"{MISSING} on `{G}top_missing` after this edit: `pixeldat` names "
         "`top_missing_pixel`, and no such DAT exists. TouchDesigner also reports a compile "
         "error, so this is not a pass:",
         "  - " + NO_PIXEL,
+        OLDER_STAGE,
     ]
     text = answers("update.measured_pop_dat_emptied")
     assert f"{MISSING} on `{G}pop_empty` after this edit: `{G}pop_empty_compute`" in text

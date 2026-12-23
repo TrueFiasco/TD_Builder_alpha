@@ -83,7 +83,7 @@
   TouchDesigner whose file tools the repo uses, and two expectations that had gone stale
   unseen are corrected against the shipped files. It also records a fault it found, as an
   expected failure: the parser reads an on/off switch as a number and drops its saved
-  value.
+  value (fixed since, ticket 75).
 - **A `.toe` build embeds its shader text by default** (ticket 72; behaviour change, owner
   ruling 2026-12-23: "Embed by default"). A `.toe` built with no `standalone` key is now
   one self-contained file, as a `.tox` already was: its docked shader, script and table
@@ -632,6 +632,15 @@
   Still open: a `.toe` build does not read `"parent"` (it writes the operator at the top
   level and says nothing), and an expression listed at design level that sets a docked
   DAT's parameter is not yet seen by the planner; both belong to ticket 59.
+- **A registered component's on/off switches keep their saved values** (ticket 75).
+  `register_component` read a switch as a number from 0 to 1, so a saved `on` or `off` was
+  dropped with a warning, and a switch without a saved value came back as `0` or `1`. A
+  switch now has its own type (`"type_class": "toggle"`) and its default is `on` or `off`,
+  the words TouchDesigner saves; one set by an expression keeps the expression. In the
+  palettes of 2025.33070 and 2025.33550 the lost values go from 225 to 0, and no other
+  kind of parameter reads differently. A component you registered earlier keeps its old
+  record until you register it again. The shipped KB does not change: the palette harvest
+  does not use this parser.
 - **A nightly replay compare that compared too little is red** (ticket 67). It exited 0
   on `compared 0, skipped 21`. `--compare` now exits 4 when fewer scenarios were
   compared than `--min-compared` (default 1), and the nightly passes 5, the number a

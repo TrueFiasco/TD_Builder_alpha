@@ -878,6 +878,36 @@
   - *Tests:* `tests/engine/test_starting_values.py`, 138 tests on a small KB of their own
     (82 of them need no KB). Two hold the rules against the tracked values of the KB
     half (`kb_build/corrections_data/starting-values-2025.33550.json`).
+- **A design that names no point or layer gets the list a new operator starts with**
+  (ticket 102; build code and data, it takes effect with a KB that holds
+  `starts_with_blocks`, which neither the published KB 0.2.2 nor any KB built before this
+  change does, so no built file changes until a KB built after it is in use). A Line POP
+  made in TouchDesigner has two points, at (0, 0, 0) and (1, 1, 0). A Point POP and a
+  Primitive POP have one point, a Layer Mix TOP one layer. A built file held none of them
+  when the design named none (ticket 92, TouchDesigner 2025.33550: read one call after the
+  operator was made, by script and from a built file). Both builders now write the list as
+  if the design had named it.
+  - *From the measurement, nothing typed in.* `kb_build/gen_starting_values.py` keeps the
+    number of blocks the measurement read on each new operator, 262 sequences on 107
+    operators, under `blocks` in `corrections_data/starting-values-2025.33550.json`. Every
+    KB build writes it on the operator's record as `starts_with_blocks` (`{"pt": 2}`).
+    Where a field of a block starts is the `starts_at` of its parameter, as before: Line
+    POP `pt1posx` and `pt1posy`, 1.0.
+  - *One call.* `core/starting_values.py` (`blocks`) reads both, `core/item_lists.py`
+    (`starting`) gives the list, and the builders write it where they write the list of a
+    design that names its items. Only the four lists above are written: they are the ones
+    a file has to state. The other sequences on the record TouchDesigner makes with the
+    operator (the `const` block of a Constant CHOP).
+  - *Whole or not at all.* The fields of a starting point follow the operator's settings:
+    with a `color` attribute each point has its colour. Where the settings do not say for
+    certain which fields a point has, nothing is written and the file is as before: a
+    setting that is an expression or is given by its label, an attribute whose storage
+    the builder does not know, a field that starts at an expression.
+  - *Unchanged:* a design that names an item gets exactly its own list. Every design
+    builds to the same bytes on a KB without the field.
+  - *Tests:* `tests/engine/test_starting_blocks.py`, 87 tests on a small KB of their own
+    (59 of them need no KB), and 18 more in `tests/unit/test_kb_starting_values.py` for
+    the generator, the tracked file and the KB build.
 
 ### Added
 - **Does the model read the skill's side files? Yes, on offline builds** (ticket 123; a

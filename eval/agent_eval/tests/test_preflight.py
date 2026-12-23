@@ -89,9 +89,10 @@ def test_skill_arm_clean(tmp_path):
 
 def test_skill_arm_with_user_and_plugin_skills_leaks(tmp_path):
     root = tmp_path / "skills_home" / ".claude" / "skills"
+    user = tmp_path / "u" / ".claude" / "skills"     # absolute on every OS
     lines = [_init(tools=["ToolSearch", "Skill", "Read"]),
-             *_load("m1", "t1", "td-builder-howto", base="C:\\u\\.claude\\skills\\td-builder-howto"),
-             *_load("m2", "t2", "td-tutorial-captures", base="C:\\u\\.claude\\skills\\td-tutorial-captures")]
+             *_load("m1", "t1", "td-builder-howto", base=str(user / "td-builder-howto")),
+             *_load("m2", "t2", "td-tutorial-captures", base=str(user / "td-tutorial-captures"))]
     r = P.analyse(_req(LISTING, tools=("Skill", "Read")), lines, root, ["td-builder-howto"],
                   ["td-builder-howto", "td-tutorial-captures"])
     assert r["plugin_skills_listed"] == ["mattpocock-skills:tdd"]

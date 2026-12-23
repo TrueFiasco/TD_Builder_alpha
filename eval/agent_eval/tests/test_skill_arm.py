@@ -440,10 +440,13 @@ def test_replay_runs_carry_no_uptake_record(tmp_path):
 
 def test_a_skill_loaded_from_outside_the_trial_is_a_leak(tmp_path):
     root = tmp_path / "skills_home" / ".claude" / "skills"
+    # A user-level copy: an absolute path on every OS (a "C:\\..." string is
+    # a relative name on Linux, which the hermetic ubuntu lane runs).
+    outside = tmp_path / "home" / ".claude" / "skills" / "td-builder-howto"
     lines = [T.init(),
              *T.call("m1", "t1", "Skill", {"skill": "td-builder-howto"}),
              T.result("t1", "Launching skill: td-builder-howto"),
-             T.skill_text("C:\\Users\\someone\\.claude\\skills\\td-builder-howto"),
+             T.skill_text(str(outside)),
              T.end()]
     res = _score(_scenario(expect={"trace": []}), lines, tmp_path / "work", root)
     assert res.verdict == "ERROR"

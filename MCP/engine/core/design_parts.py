@@ -529,7 +529,7 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                     f"\"{field}\" as a list: no build writes it. Give it as one string.")
                 continue
             link_par = spec.get("host_param")
-            given = params.get(link_par) if link_par else None
+            given = _design.value_of(params, link_par) if link_par else None
             link = _values.plain(given)
             what = (f"'{node.name}' carries the text of its {role or 'helper'} DAT in "
                     f"\"{field}\"")
@@ -819,9 +819,10 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
     if own:
         params.update(own)
     host = glsl_uniforms.uniform_host(token)
-    if token == "CHOP:sopto" and "attribscope" not in params and "attscope" not in params:
+    named = {str(k).lower() for k in params}
+    if token == "CHOP:sopto" and not named & {"attribscope", "attscope"}:
         params["attribscope"] = "P"
-    if host == "POP" and "outputattrs" not in params:
+    if host == "POP" and "outputattrs" not in named:
         params["outputattrs"] = "P"
     if host == "TOP":
         uniforms, problems = glsl_uniforms.check_uniforms(raw.get("uniforms"), name)
@@ -834,8 +835,9 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
                 before = {n.name for n in (level[:level.index(node)] if node in level else ())
                           if not written_token(n).startswith("DAT:")}
                 linked = [spec["host_param"] for slot, spec in enumerate(specs.get(token) or [])
-                          if spec.get("host_param") and not given.get(spec["host_param"])
+                          if spec.get("host_param")
+                          and not _design.value_of(given, spec["host_param"])
                           and docked.get(slot) not in before]
             wired = set(linked) | {"pixeldat", "shader_dat"}
-            params = {k: v for k, v in params.items() if k not in wired}
+            params = {k: v for k, v in params.items() if str(k).lower() not in wired}
     return params

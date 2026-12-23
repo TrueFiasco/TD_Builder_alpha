@@ -261,7 +261,7 @@ class FormatConverter:
                                                 written_at, entries)
 
         # Extract connections from per-operator inputs (existing path)
-        connections = self._extract_connections_from_operators(operators)
+        connections = self._extract_connections_from_operators(operators, metadata.root_comp)
         # ... and in step with it where each of them is written (ticket 157)
         wire_places = [entries.get(id(inp)) for op in operators for inp in op.inputs]
 
@@ -302,6 +302,13 @@ class FormatConverter:
         # depth) is kept for the reference stage (its path) and the semantic stage (its
         # operator type; not its parameters, see _nested_operators).
         network.declared_paths = declared_paths(builder_json, metadata.root_comp, as_tox)
+        # The helper DATs the build docks to them (``g_pixel`` beside a GLSL TOP ``g``) and
+        # knows by name (core/wires.py): a wire may come from one, and none goes into one.
+        network.docked_paths = {
+            f"/{metadata.root_comp}/{path}"
+            for path, host in _node_layout.docked_paths(builder_json, as_tox=as_tox).items()
+            if _wires.names_an_operator(path.split("/")[-1], (host,),
+                                        _node_layout.load_docked_specs())}
         # The custom parameters each top-level operator declares, by its path: its own
         # parameters, which the semantic stage must not take for unknown ones.
         network.custom_par_names = {
@@ -831,8 +838,10 @@ class FormatConverter:
 
         return node
 
-    def _extract_connections_from_operators(self, operators: List[Operator]) -> List[Connection]:
+    def _extract_connections_from_operators(self, operators: List[Operator],
+                                            root_comp: str = "project1") -> List[Connection]:
         """Extract connections from operator inputs."""
+        paths = {operator.path for operator in operators}
         connections = []
         for operator in operators:
             for inp in operator.inputs:
@@ -842,8 +851,13 @@ class FormatConverter:
                     # Relative - resolve to parent
                     if operator.parent:
                         source_path = f"{operator.parent}/{source_path}"
-                    else:
+                    elif f"/{source_path}" in paths or source_path.startswith(f"{root_comp}/"):
                         source_path = f"/{source_path}"
+                    else:
+                        # An operator given by its name alone has the path "/<name>". What
+                        # is no such operator (a component's Out op, a docked helper DAT)
+                        # is named from the root, as a wire in "connections" names it.
+                        source_path = f"/{root_comp}/{source_path}"
 
                 connections.append(Connection(
                     source=source_path,

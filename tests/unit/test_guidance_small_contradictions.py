@@ -86,14 +86,19 @@ def test_critic_prose_uses_the_same_pass_marks():
 def test_critique_patterns_uses_the_configs_pass_marks():
     """The critic's config lists critique_patterns.yaml as its expertise, whose
     approval_thresholds still passed creative and technical reviews at 0.65 where the
-    config passes them at 0.75 (ticket 133, item 5)."""
+    config passes them at 0.75 (ticket 133, item 5), and final approval at 0.95 with
+    each criterion at 0.9 where the config says 0.75 and 0.6 (decided for ticket 132:
+    the config's numbers, those of ticket 28)."""
     cfg = yaml.safe_load(_read(AGENTS / "experts" / "critic" / "config.yaml"))["review_types"]
     patterns = yaml.safe_load(_read(AGENTS / "expertise" / "critique_patterns.yaml"))
     marks = patterns["approval_thresholds"]
-    # final_approval is not held here: 0.95 there ("high bar for rigorous testing"),
-    # 0.75 in the config; which is meant is not decided (pull request of ticket 133).
-    for name in ("creative_review", "technical_review"):
-        assert marks[name]["overall_threshold"] == cfg[name]["overall_threshold"], name
+    assert set(marks) == set(cfg), "the two files name different review types"
+    for name, review in cfg.items():
+        assert marks[name]["overall_threshold"] == review["overall_threshold"], name
+        wanted = {c["name"]: c["threshold"] for c in review["criteria"]}
+        for item in marks[name]["required_criteria"]:
+            for criterion, mark in item.items():
+                assert mark == wanted.get(criterion), f"{name}: {criterion}"
 
 
 # --- 2. one name for shader / DAT text ----------------------------------------

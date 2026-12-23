@@ -2255,6 +2255,14 @@
   callbacks DAT in TouchDesigner too, but its text has not been read, so a built one
   still has none. A test goes over all 61 operators of the KB with a `callbacks`
   parameter and holds the reason for each of the eight without an entry.
+- **A design's own helper DAT is linked wherever it stands in the list** (ticket 160). A
+  design may bring its own DAT for an operator's code and name it by the convention, such
+  as `script1_callbacks` for `script1`. Listed after the operator it was linked; listed
+  before it, and without `callbacks` set, the build reported success and wrote no link, so
+  the operator never ran that code. Both orders now write the same parameter file, for
+  every helper with a link parameter (callbacks, shader, rules and table DATs), in a
+  `.toe` and a `.tox`, inside a component as well. A link the design sets is kept, and an
+  operator of that name that is no DAT is not linked when it comes first.
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

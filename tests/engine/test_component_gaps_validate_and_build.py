@@ -1,0 +1,185 @@
+"""Ticket 74, the smaller gaps: two places where td_validate and the build read a
+component differently, each now one reading.
+
+  a wire into a component that has no In ops
+      The build refuses it when it writes the component. td_validate judged such a wire
+      only at the top level (with another sentence); inside a container or a component
+      it said nothing, so a design td_validate passed stopped in the build. The rule is
+      now one of the shared wire rules (``core/wires.py``), which both walk at every depth.
+  a component operator that gives no name
+      The build names it ``container``; the layout planner looked it up as ``op<index>``,
+      found no place for it and the build wrote it at [0, 0], on top of the first node.
+
+KB-free: none of these builds writes a parameter.
+"""
+import copy
+import sys
+from pathlib import Path
+
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+import bootstrap  # noqa: E402
+bootstrap.setup()
+
+from core import node_layout, wires  # noqa: E402
+from core.format_converter import DesignError, FormatConverter  # noqa: E402
+
+
+def _top(name, **kw):
+    return {"name": name, "type": "null", "family": "TOP", **kw}
+
+
+def _in(name="in1"):
+    return {"name": name, "type": "in", "family": "TOP"}
+
+
+def _comp(kids, name="c", **kw):
+    return {"name": name, "type": "base", "family": "COMP", "operators": kids, **kw}
+
+
+def _build(tmp_path, design, tox=False):
+    out = Path(tmp_path) / ("tox" if tox else "toe")
+    out.mkdir(parents=True, exist_ok=True)
+    if tox:
+        from meta_agentic.execution.tox_builder import ToxBuilder
+        b = ToxBuilder(str(out), verbose=False)
+        b._collapse_tox = lambda name: None
+        b.build_tox(copy.deepcopy(design), "p")
+    else:
+        from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+        b = ToeBuilderBridge(out, verbose=False)
+        b._collapse = lambda name: None
+        b.build_from_design(copy.deepcopy(design), "p")
+    return b
+
+
+def _validate_refusal(design):
+    """The sentences td_validate refuses a design with before its stages run, or []."""
+    try:
+        FormatConverter().from_builder(copy.deepcopy(design))
+    except DesignError as e:
+        return list(e.problems)
+    return []
+
+
+def _build_refusal(tmp_path, design, tox=False):
+    try:
+        _build(tmp_path, design, tox)
+    except ValueError as e:
+        return str(e)
+    return ""
+
+
+# ---------------------------------------------------------------------------
+# A wire into a component with no In ops
+# ---------------------------------------------------------------------------
+_WIRE = [{"from": "a", "to": "c"}]
+NO_IN_OPS = {
+    "at the top level": {"operators": [_top("a"), _comp([_top("x")])], "connections": _WIRE},
+    "in a container": {"containers": [{
+        "name": "box", "operators": [_top("a"), _comp([_top("x")])], "connections": _WIRE}]},
+    "in a component operator": {"operators": [
+        _comp([_top("a"), _comp([_top("x")])], name="box", connections=_WIRE)]},
+    "into a container, nested": {"containers": [{
+        "name": "box", "operators": [_top("a")],
+        "containers": [{"name": "c", "operators": [_top("x")]}], "connections": _WIRE}]},
+    "into a container with nothing in it": {
+        "operators": [_top("a")], "containers": [{"name": "c"}], "connections": _WIRE},
+    "two levels down": {"containers": [{"name": "outer", "containers": [{
+        "name": "box", "children": [_top("a"), _comp([_top("x")])], "connections": _WIRE}]}]},
+}
+_SENTENCE = ("Cannot wire 'a' -> 'c' into component 'c': 'c' contains no In operators, so it "
+             "has no inputs. Add an In op inside 'c' and wire to it.")
+
+
+@pytest.mark.parametrize("where", list(NO_IN_OPS))
+def test_a_wire_into_a_component_with_no_in_ops_is_refused_by_both(tmp_path, where):
+    design = NO_IN_OPS[where]
+    assert wires.design_wire_problems(design) == [_SENTENCE]
+    assert _validate_refusal(design) == [_SENTENCE]
+    for tox in (False, True):
+        assert _build_refusal(tmp_path, design, tox) == _SENTENCE
+
+
+def test_it_is_said_once_for_a_component_however_many_wires_reach_it():
+    design = {"containers": [{"name": "box", "operators": [
+        _top("a"), _top("b"), _comp([_top("x")])],
+        "connections": [{"from": "a", "to": "c"}, {"from": "b", "to": "c"}]}]}
+    assert wires.design_wire_problems(design) == [_SENTENCE]
+
+
+@pytest.mark.parametrize("design", [
+    # the component has an In op
+    {"containers": [{"name": "box", "operators": [_top("a"), _comp([_in(), _top("x")])],
+                     "connections": _WIRE}]},
+    # children under "network", the In op among them
+    {"operators": [_top("a"), {"name": "c", "type": "base", "family": "COMP",
+                               "network": {"operators": [_in()]}}], "connections": _WIRE},
+    # a component with nothing inside is an ordinary operator: the wire is written as given
+    {"operators": [_top("a"), {"name": "c", "type": "base", "family": "COMP"}],
+     "connections": _WIRE},
+], ids=["an In op", "an In op under network", "an empty component operator"])
+def test_a_wire_the_build_writes_is_not_refused(tmp_path, design):
+    assert wires.design_wire_problems(design) == []
+    assert _validate_refusal(design) == []
+    for tox in (False, True):
+        assert _build(tmp_path, design, tox).wires_written == 1
+
+
+def test_a_parent_of_the_parent_form_is_left_to_the_build(tmp_path):
+    """Its children are the operators that name it, which the wire rules do not read, so
+    they do not claim it has no In ops. The .tox build stops on the wire in its own words."""
+    design = {"operators": [_top("a"), {"name": "c", "type": "base", "family": "COMP"},
+                            dict(_in(), parent="c")], "connections": _WIRE}
+    assert wires.design_wire_problems(design) == []
+    assert "could not be written" in _build_refusal(tmp_path, design, tox=True)
+
+
+@pytest.mark.parametrize("design", [
+    {"containers": [{"name": "box", "operators": [_top("a"), _comp([_top("x")])],
+                     "connections": [{"from": "a", "to": "c", "to_input": 0}]}]},
+    # an operator's own "inputs" list numbers its wires by their place in it
+    {"containers": [{"name": "box", "operators": [_top("a"), _comp([_top("x")], inputs=["a"])]}]},
+], ids=["to_input", "the operator's own inputs"])
+def test_a_numbered_wire_keeps_its_own_sentence(design):
+    """A wire that asks for an input by number was refused at every depth already."""
+    problems = wires.design_wire_problems(design)
+    assert len(problems) == 1 and "no In ops, so it takes no wires" in problems[0]
+
+
+# ---------------------------------------------------------------------------
+# A component operator that gives no name
+# ---------------------------------------------------------------------------
+def _nameless(**kw):
+    return {"type": "base", "family": "COMP", "operators": [_top("x")], **kw}
+
+
+@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
+def test_a_component_without_a_name_gets_the_place_a_named_one_gets(tmp_path, tox):
+    ops = [_top("a"), _top("b"), None, _top("d")]
+    nameless = {"operators": [o or _nameless() for o in ops]}
+    named = {"operators": [o or _nameless(name="container") for o in ops]}
+    b1, b2 = _build(tmp_path / "1", nameless, tox), _build(tmp_path / "2", named, tox)
+    assert b1._placed == b2._placed
+    assert tuple(b1._placed[""]["container"][:2]) != (0, 0)
+    assert not [w for w in b1.build_warnings if w.startswith("Advisory")]
+    assert node_layout.design_layout(nameless, as_tox=tox) == b1._placed
+
+
+def test_inside_a_container_too(tmp_path):
+    design = {"containers": [{"name": "box", "operators": [_top("a"), _nameless(), _top("d")]}]}
+    b = _build(tmp_path, design)
+    assert [n for n in b._placed["box"]] == ["a", "container", "d"]
+    places = [tuple(t[:2]) for t in b._placed["box"].values()]
+    assert len(set(places)) == 3
+    assert node_layout.design_layout(design) == b._placed
+
+
+def test_a_position_the_design_gives_is_kept(tmp_path):
+    design = {"operators": [_top("a"), _nameless(position=[900, -300])]}
+    b = _build(tmp_path, design)
+    assert tuple(b._placed[""]["container"][:2]) == (900, -300)

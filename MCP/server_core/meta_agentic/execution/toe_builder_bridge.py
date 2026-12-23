@@ -2429,10 +2429,9 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             return
         name, in_names = entry["name"], entry["in_names"]
         if not in_names:
-            raise ValueError(
-                f"Cannot wire {inbound[0]['label']} into component '{name}': '{name}' "
-                f"contains no In operators, so it has no inputs. Add an In op inside "
-                f"'{name}' and wire to it.")
+            # the shared wire rules say this before anything is written (core/wires.py);
+            # kept for a wire that reaches the component another way
+            raise ValueError(_WIRES.no_in_ops(name, inbound[0]['label']))
         assign = {n: [] for n in in_names}
         bare = []
         for w in inbound:

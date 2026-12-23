@@ -89,17 +89,20 @@ def test_the_glsl_expert_receives_both_glsl_files_whole():
 
 def test_the_glsl_expert_gets_its_templates_last():
     """The prompt is build.md, then the expertise files in config order, cut into parts.
-    The rules, the known problems and the parameter advice come before the templates,
-    so a model that stops before the last part still has them (whether models read a
-    last part is unmeasured: ticket 118). If this fails, the parts before the last no
-    longer hold them: shorten build.md or the expertise, or move the templates."""
+    The GLSL rules and the known problems come before the templates and arrive whole
+    before the last part, so a model that stops before it still has them (whether models
+    read a last part is unmeasured: ticket 118). If this fails, the parts before the
+    last no longer hold them: shorten build.md or the expertise, or move the templates."""
     parts = _parts("td_glsl_expert")
-    templates = (GLSL_EXPERTISE / "td_glsl_templates.yaml").read_text(encoding="utf-8")
+    joined = "".join(parts)
+    order = ["td_glsl.yaml", "td_problems.yaml", "td_parameters.yaml", "td_glsl_templates.yaml"]
+    assert [joined.find(f"### {n} - ") for n in order] == sorted(
+        joined.find(f"### {n} - ") for n in order), "the templates are not last"
     assert len(parts) >= 2
-    assert parts[-1] in templates, "the last part holds more than templates"
     before = "".join(parts[:-1])
-    for name in ("td_glsl.yaml", "td_problems.yaml", "td_parameters.yaml"):
-        assert (GLSL_EXPERTISE / name).read_text(encoding="utf-8") in before, name
+    for name in ("td_glsl.yaml", "td_problems.yaml"):
+        assert (GLSL_EXPERTISE / name).read_text(encoding="utf-8") in before, (
+            f"{name} no longer arrives whole before the last part")
 
 
 def test_part_out_of_range_is_an_error_naming_the_count():

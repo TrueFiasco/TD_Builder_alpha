@@ -191,7 +191,7 @@ def test_what_is_no_object_at_all_is_left_to_the_caller():
 # ---------------------------------------------------------------------------
 
 def _converted(design):
-    return FormatConverter().from_builder(copy.deepcopy(design))
+    return FormatConverter(registry=object()).from_builder(copy.deepcopy(design))
 
 
 def _refused(design):

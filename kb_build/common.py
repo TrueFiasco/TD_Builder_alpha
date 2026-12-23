@@ -415,6 +415,8 @@ PARAM_RULES: dict[tuple[str, str, str], str] = {
         "WRITE RULE: to write an attribute in the shader (e.g. P[id] = ...), that "
         "attribute must be selected here — set outputattrs='P' to write P[id]; "
         "otherwise the shader fails to compile with \"'P' : undeclared identifier\". "
+        "Selecting a name does not make the attribute: if the input points do not carry "
+        "it, writing it fails the same way. "  # T94 fact 4, 33550 only
         "An attribute made on the Create Attributes page can be written without being "
         "listed here.",  # last sentence: T43 F28, 33550 only
     ("POP", "GLSL Advanced POP", "ptoutputattrs"):
@@ -674,7 +676,10 @@ OP_SUMMARY_NOTES: dict[tuple[str, str], str] = {
         # C4 25; T45 F3, F4, F20, F21, F26, F27, 33550 only
     ("CHOP", "Feedback CHOP"):
         "NOTE: on its first cook it has no channels, so seed the loop.",  # C4 19
-    ("TOP", "GLSL TOP"): _GLSL_TOP_INPUTS,
+    ("TOP", "GLSL TOP"): _GLSL_TOP_INPUTS + (  # T94 fact 5, 33550 only; Multi TOP not tried
+        " A pixel shader needs its own out vec4 fragColor; line: TouchDesigner does not "
+        "declare it, and without it the compile fails with \"'fragColor' : undeclared "
+        "identifier\"."),
     ("TOP", "GLSL Multi TOP"): _GLSL_TOP_INPUTS,
     ("MAT", "GLSL MAT"):
         "NOTE: these built-ins need no declaration: uTDMats[], uTDCamInfos[], uTDLights[], "
@@ -711,11 +716,16 @@ OP_SUMMARY_NOTES: dict[tuple[str, str], str] = {
         "NOTE: " + _LOOP_STEPS + " An attribute added inside a running loop appears on the "
         "next frame; one removed stays, with its last values, until startpulse or "
         "initializepulse.",
-    ("POP", "GLSL POP"):  # T43 F25, F27
+    ("POP", "GLSL POP"):  # T43 F25, F27; then T94 facts 1 to 3, 33550 only
         "NOTE: a new one docks <name>_compute, a stub that writes nothing, and <name>_info. "
         "Make new attributes on the Create Attributes page. Declaring an attribute's storage "
         "buffer by hand (layout(std430) buffer ...) compiles with no warning, but no "
-        "attribute appears and the writes are lost.",
+        "attribute appears and the writes are lost. "
+        "P is a float3: read it into a vec3 and write a vec3, as a vec4 fails to compile "
+        "(cannot convert). There is no TDTime and no TDNumPts(): count with TDNumElements() "
+        "and bring time in as a uniform on the Vectors page. TouchDesigner sets the "
+        "workgroup size itself: leave local_size out, as a layout line that sets it again "
+        "can fail with \"cannot change previously set size\".",
     ("MAT", "Point Sprite MAT"):  # T43 F5
         "NOTE: it also draws the point primitives of a POP, sized by pointsize and by the "
         "POP's PointScale attribute (pointscaleattrib). A Constant MAT draws them too, at a "

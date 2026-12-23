@@ -745,6 +745,20 @@ _ROWS = (
         readme="leaves them out of the receipt after an edit",
         has_example={"compiler_errors": ["ERROR: Types must match:\nvertex stage: vec2 v"]},
         lacks_example={"compiler_errors": ["ERROR: Types must match:"]}),
+    # ---- 1.20.0 --------------------------------------------------------------
+    Capability(
+        key="result_always_ends", since="1.20.0", kind="cannot_tell",
+        tools=("execute_python_script", "exec_node_method", "get_td_node_parameters"),
+        shows="nothing: with an object whose two parts hold a reference to it an older "
+              'component never answers and TouchDesigner hangs, and with one such part it '
+              'answers "Internal server error" though the script ran',
+        readme="never comes back from a value that leads back to itself twice"),
+    Capability(
+        key="operators_in_a_result", since="1.20.0", kind="cannot_tell",
+        tools=("execute_python_script", "exec_node_method"),
+        shows="nothing the client says: an older component gives an operator inside a list "
+              "with every one of its parameters, each evaluated for it",
+        readme="evaluates every parameter of every operator in a list"),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

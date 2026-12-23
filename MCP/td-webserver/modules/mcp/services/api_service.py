@@ -26,7 +26,7 @@ import td
 import tdu  # B16 — expose tdu helpers (Color, Position, Vector, Dependency, ...) to user scripts
 from utils.logging import log_message
 from utils.result import error_result, success_result
-from utils.serialization import safe_serialize
+from utils.serialization import ValueReader, cut_middle, exception_words, read_value
 from utils.td_errors import (
 	ENGINE_BLIND_NOTE,
 	KINDS as FINDING_KINDS,
@@ -218,17 +218,6 @@ def _cooking_off_refusal(path, properties) -> Optional[Result]:
 		"A script (execute_python_script) could still do it; do not: ask the user.",
 		{"protected": bridge},
 	)
-
-
-def _exception_words(error: BaseException) -> str:
-	"""``ZeroDivisionError: division by zero``; the type alone when the exception has
-	no text, or its text cannot be made."""
-	name = type(error).__name__
-	try:
-		said = str(error)
-	except BaseException:  # noqa: BLE001
-		said = ""
-	return f"{name}: {said}" if said else name
 
 
 def _legal_form(name: str) -> Optional[str]:
@@ -1300,18 +1289,6 @@ _SCRIPT_HEAD_CHARS = 120
 _SCRIPT_ID_RE = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
 
 
-def _cut_middle(text: str, cap: int) -> tuple:
-	"""``(text, None)`` when it fits; else its start and end with a note between
-	them, and the original length."""
-	total = len(text)
-	if total <= cap:
-		return text, None
-	tail = cap // 8
-	head = cap - tail
-	note = f"\n[... {total - cap} of {total} characters left out here ...]\n"
-	return text[:head] + note + text[total - tail:], total
-
-
 class _NoContextSentinel:
 	"""B16 — placeholder for `me` and `parent` in exec_python_script.
 
@@ -2098,7 +2075,7 @@ class TouchDesignerApiService(IApiService):
 			for name, text in texts.items():
 				if not text:
 					continue
-				shown, total = _cut_middle(text, SCRIPT_FIELD_CAPS[name])
+				shown, total = cut_middle(text, SCRIPT_FIELD_CAPS[name])
 				if total is not None:
 					cut[name] = {"kept": SCRIPT_FIELD_CAPS[name], "of": total}
 					kept[name] = shown
@@ -2963,7 +2940,7 @@ class TouchDesignerApiService(IApiService):
 		# generator with a fault in it raises there), the edit is recorded.
 		processed_result, unread = self._read_result(result)
 		log_message(
-			f"Method: {method_name}, args: {args}, kwargs: {kwargs}, result: {processed_result}",
+			f"Method: {method_name}, args: {args}, kwargs: {kwargs}",
 			LogLevel.DEBUG,
 		)
 		log_message(
@@ -3518,9 +3495,10 @@ class TouchDesignerApiService(IApiService):
 			eval_error = None
 			try:
 				value = par.eval()
-				if isinstance(value, td.OP):
-					value = value.path
-				params_dict[par.name] = value
+				# A custom parameter can hold any Python object (ticket 189).
+				params_dict[par.name] = (
+					value.path if isinstance(value, td.OP) else read_value(value, td)
+				)
 			except Exception as e:
 				eval_error = str(e)
 				params_dict[par.name] = f"<Error: {eval_error}>"
@@ -3713,113 +3691,25 @@ class TouchDesignerApiService(IApiService):
 		try:
 			return self._process_method_result(result), None
 		except BaseException as unread:  # noqa: BLE001
-			return None, _exception_words(unread)
+			return None, exception_words(unread)
 
 	def _process_method_result(self, result: Any) -> Any:
+		"""A script's ``result`` or a method's return value as data JSON can carry, read
+		by ``ValueReader`` up to its limits (``utils/serialization.py``).
+
+		Two things are said of the value itself and not of one inside it: an operator
+		comes with its parameters, and what can be stepped through (a generator, a range,
+		an Enum class) is read step by step, each under its name or number.
 		"""
-		Process method result based on its type to make it JSON serializable
-
-		Args:
-		    result: Result value to process
-
-		Returns:
-		    Processed value that can be serialized to JSON
-		"""
-		if isinstance(result, (int, float, str, bool)) or result is None:
-			return result
-
-		if isinstance(result, (list, tuple)):
-			processed_list = []
-			for item in result:
-				processed_list.append(self._process_item(item))
-			return processed_list
-
-		if isinstance(result, dict):
-			processed_dict = {}
-			for key, value in result.items():
-				processed_dict[key] = self._process_item(value)
-			return processed_dict
-
-		try:
-			result_dict = {}
-			for item in result:
-				processed = self._process_item(item)
-				if hasattr(item, "name"):
-					result_dict[item.name] = processed
-				else:
-					result_dict[f"item_{len(result_dict)}"] = processed
-			return result_dict
-		except TypeError:
-			return self._process_item(result)
-
-	def _process_item(self, item: Any) -> Any:
-		"""
-		Process individual item from a result for JSON serialization
-
-		Args:
-		    item: Item to process
-
-		Returns:
-		    Processed item that can be serialized to JSON
-		"""
-		if isinstance(item, (int, float, str, bool)) or item is None:
-			return item
-
-		# Containers recurse FIRST. They must never reach td.op(): from the webserver's
-		# context td.op(<dict/list/tuple>) resolves to an unrelated operator.
-		if isinstance(item, dict):
-			return {
-				(k if isinstance(k, str) else str(k)): self._process_item(v)
-				for k, v in item.items()
-			}
-		if isinstance(item, (list, tuple, set, frozenset)):
-			return [self._process_item(v) for v in item]
-
-		# numpy: scalars -> plain numbers, arrays -> shape/dtype (no text dump).
-		if type(item).__module__ == "numpy" or type(item).__module__.startswith("numpy."):
-			if hasattr(item, "shape") and getattr(item, "ndim", 0) > 0:
-				return f"<ndarray shape={tuple(item.shape)} dtype={item.dtype}>"
-			if hasattr(item, "item"):
-				try:
-					return item.item()
-				except Exception:
-					pass
-
-		# An operator is only ever recognised by type, never by asking td.op().
-		if hasattr(td, "OP") and isinstance(item, td.OP):
-			if getattr(item, "valid", True):
-				return self._get_node_summary(item)
-			return str(item)
-
-		if hasattr(td, "Par") and isinstance(item, td.Par):
-			try:
-				value = item.eval()
-				if hasattr(td, "OP") and isinstance(value, td.OP):
-					return value.path
-				return self._process_item(value)
-			except Exception as e:
-				return f"<Error: {str(e)}>"
-
-		if not callable(item) and hasattr(item, "name"):
-			return str(item)
-
-		if hasattr(item, "eval") and callable(item.eval):
-			try:
-				value = item.eval()
-				if hasattr(td, "OP") and isinstance(value, td.OP):
-					return value.path
-				return value
-			except Exception as e:
-				log_message(
-					f"Error evaluating parameter {item.name if hasattr(item, 'name') else 'unknown'}: {str(e)}",
-					LogLevel.DEBUG,
-				)
-				return f"<Error: {str(e)}>"
-
-		try:
-			return safe_serialize(item)
-		except Exception:
-			return str(item)
+		reader = ValueReader(td)
+		if result is None or isinstance(result, (int, float, str, list, tuple, dict)):
+			return reader.read(result)
+		steps = reader.steps_of(result)
+		if steps is not None:
+			return reader.read_steps(steps)
+		if reader.is_a(result, "OP") and getattr(result, "valid", True):
+			return self._get_node_summary(result)
+		return reader.read(result)
 
 
 api_service = TouchDesignerApiService()

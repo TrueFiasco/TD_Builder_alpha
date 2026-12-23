@@ -193,6 +193,13 @@ errors"). Nothing in those answers shows it, so nothing is said there:
 And it calls a GLSL operator whose cooking is off ok when the last compile was, also
 after its shader was broken since. Nothing in the answer shows that either.
 
+A component older than 1.20.0 never comes back from a value that leads back to itself
+twice (see "How much of a result is read"): a script whose last line is an extension
+with two helper objects that hold a reference to it hangs TouchDesigner. It also reads
+a generator without an end for ever, and evaluates every parameter of every operator in
+a list that a script or a method returns. Nothing in the client says so: swap the
+component, and until then end a script with a text, a number or a list of names.
+
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
 `tests/unit/test_bridge_contract.py` checks two things about this section: a version
@@ -660,6 +667,32 @@ method) ran, that what it changed is in the project, and not to run it again for
 the result. Before 1.16.0 the caller got "Handler execution error", the session
 was not marked as changed and nothing was kept, though the script's edits had
 landed.
+
+## How much of a result is read
+
+A script's `result`, a method's return value and the value of one parameter are read on
+TouchDesigner's main thread. Since MCP API 1.20.0 that always ends (`ValueReader` in
+`modules/utils/serialization.py`):
+
+- **A Python object is shown by its attributes, once.** Where it comes again the answer
+  names the place that shows it: an extension with a helper that holds a reference to it
+  reads `{"player": {"ext": "<MainExt, already shown at the top>"}}`. An older component
+  walked into it again and again. With one such helper the answer was "Internal server
+  error" for a script that had run; with two TouchDesigner never came back.
+- **There is a limit:** 100,000 values, 1,000,000 characters of text and 50 levels of
+  lists and objects inside each other. A list that was cut ends with how many items are
+  missing, a dict or a generator with the entry `<not read>`, and a long text keeps its
+  start and its end. A generator without an end is read up to the limit.
+- **An operator inside a list, a dict or an object** comes as `path`, `name` and
+  `opType`. An older component evaluated every parameter of every one:
+  `findChildren()` as the last line of a script cooked its way through the project. One
+  operator alone still comes with its parameters.
+- **A module, a class, a function and an exception** are given by their text. A module
+  alone (`op('text1').module` as the last line) gives the names it defines.
+
+Numbers, texts, lists and dicts come out as before. A custom parameter that holds an
+object nobody can read says so (`<Odd, could not be read (ValueError: ...)>`) and leaves
+the other parameters of the node readable.
 
 ## One reader for errors
 

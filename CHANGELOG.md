@@ -1216,6 +1216,24 @@
     KB 0.2.2 carries no such record, so on it nothing would be refused.
   - On the staged KB for 2025.33550 the rule writes no wrong entry for 86,297 spelled labels
     (482 refused), and for 27,561 position numbers it writes 25,800 and refuses 1,761.
+- **Live bridge, MCP API 1.20.0** (tickets 189 to 193 and 197, the component's side; rebuilt
+  `mcp_webserver_base.tox`, swap or reload the component as the README says). An older
+  component does none of this, and the client says so only where a part below names it.
+  - **Reading a script's result always ends** (ticket 189). A script whose last line was an
+    extension with two helper objects that each hold a reference to it hung TouchDesigner for
+    good, and with one such helper the answer was "Internal server error" though the script
+    had run. The same went for a method's return value and for a custom parameter that holds
+    such an object. An object is now shown once, and where it comes again the answer names the
+    place that shows it. A value is read up to 100,000 values, 1,000,000 characters of text and
+    50 levels, and the answer says how much is missing; before, a generator without an end was
+    read for ever.
+    - An operator inside a list, a dict or an object comes as `path`, `name` and `opType`. Before,
+      a list of 300 operators with 60 parameters each evaluated 18,000 of them. One operator
+      alone still comes with its parameters.
+    - A module, a class, a function and an exception are given by their text (before, a DAT
+      module with one function gave 77,331 characters, and an exception an empty object). A
+      Python object that has a `name` is shown by its attributes like any other.
+    - Numbers, texts, lists and dicts come out as before.
 - **Live bridge, MCP API 1.19.0: a GLSL COMP that does not compile is an error in the error
   tools, and a compiler error keeps the lines that name what is wrong** (ticket 165; rebuilt
   `mcp_webserver_base.tox`, swap or reload the component as the README says).

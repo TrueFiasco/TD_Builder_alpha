@@ -301,7 +301,7 @@ def test_an_entry_that_is_no_value_is_left_out_and_never_stops_a_build(start):
     # operators that get no helper)
     ("CHOP:script", "callbacks", "HELPER"),
     ("POP:script", "callbacks", "HELPER"),
-    # a field of a sequence block: ticket 102
+    # a field of a sequence block: TouchDesigner makes the block itself (ticket 102)
     ("POP:line", "pt1posx", "ITEM"),
     ("POP:line", "pt1posy", "ITEM"),
     # a menu TouchDesigner fills from the machine

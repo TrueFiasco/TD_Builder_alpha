@@ -51,16 +51,13 @@ LOST_BEFORE = [
     ("geoCOMP", None), ("geocomp", None), ("geoComp", None),
     ("cameraCOMP", None), ("lightCOMP", None), ("nullCOMP", None), ("windowCOMP", None),
     ("replicatorCOMP", None), ("replicatorcomp", None),
-    ("particlesgpu", None),             # the alias table's only COMP that no list named
 ]
 SPELLINGS = KEPT_BEFORE + LOST_BEFORE
 _IDS = [f"{t}+{f}" if f else t for t, f in SPELLINGS]
-# The operator each spelling names, by the name the KB lists it under. ``particlesgpu`` is
-# a word of the alias table alone (the KB has no such operator): its token is the table's.
+# The operator each spelling names, by the name the KB lists it under.
 OPERATOR = {"base": "Base COMP", "container": "Container COMP", "geo": "Geometry COMP",
             "geometry": "Geometry COMP", "camera": "Camera COMP", "light": "Light COMP",
             "null": "Null COMP", "window": "Window COMP", "replicator": "Replicator COMP"}
-NOT_IN_THE_KB = {"particlesgpu": op_types.OP_TYPE_MAP["particlesgpu"]}
 
 
 def _word(kind):
@@ -80,8 +77,6 @@ def _kb_tokens(path):
 def _kb_token(kind):
     """The KB's build token of the operator a spelling names, read from the KB's data."""
     word = _word(kind)
-    if word in NOT_IN_THE_KB:
-        return NOT_IN_THE_KB[word]
     from paths import KB_OPERATORS
     return _kb_tokens(KB_OPERATORS)[OPERATOR[word]]
 

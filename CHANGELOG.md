@@ -1351,6 +1351,21 @@
   writes them; the Render TOP case stays so until the built file has been tried in
   TouchDesigner. `docs/KNOWN_ISSUES.md` loses the row "Four component wire rules only the
   build applies".
+
+  Measured on 3,872 designs (the test suite's, the two reviews', 255 hand-written), each
+  through `td_validate` and both builders before and after: 388 moved. Before, 70
+  designs passed `td_validate` and were refused by the builder for one of the six
+  component wire rules; after, none, and no design is refused by `td_validate` for such
+  a rule and built. `td_validate` now refuses those 70; 297 designs it refused already,
+  and it says the wire rules it had left to the builder as well. 17 designs it had
+  refused are valid, and all 17 were built before and are built now: 14 for the first
+  wire into a conversion operator, 3 for `"from": "noise1/out1"` on a plain operator.
+  Two hold the same sentences in another order. In 138 designs the
+  builder's refusal changed, in its words or in what it left on disk: it names the
+  component by its path, and in 52 of them it refuses before a file is written, where it
+  had stopped part-way. No built file changed, and no design moved between built and
+  refused. The operator count in the answer moved for 1,259 of the 4,416 builds that
+  wrote a file (634 as a `.toe`, 625 as a `.tox`).
 - **`td_validate` reads a node's type and level the way the build does** (ticket 65).
   The layout planner decides where a node with no position goes and how much room the
   helper DATs docked under it need, and `td_validate` reads the same plan to name

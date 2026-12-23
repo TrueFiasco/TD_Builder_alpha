@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Ticket 178, PROOF ONLY, never merged. One lane of the proof job of .github/workflows/ci.yml.
-#   LANE   time-N | herm-N | order-SEED | hermorder-SEED | measure-N | files | pack-N | gc-on | gc-freeze | hermgc-on | hermgc-freeze | tmpf-N | hermtmpf-N | both-SEED | asserts-head | asserts-base
+#   LANE   hermpair-N | pair-N | time-N | herm-N | order-SEED | hermorder-SEED | measure-N | files | pack-N | gc-on | gc-freeze | hermgc-on | hermgc-freeze | tmpf-N | hermtmpf-N | both-SEED | asserts-head | asserts-base
 #   FILES  the touched test files (for the lane "files")
 # The commit to test is the working folder; the plugins are in $RUNNER_TEMP/t178, the commit to
 # compare with in $RUNNER_TEMP/base. Results go to $RUNNER_TEMP/out.
@@ -30,6 +30,15 @@ case "$LANE" in
   both-*)     T178_SEED="${LANE#*-}" T178_ASSERTS="$OUT/asserts-head.json" python -m pytest $ALL -q -p t178_order -p t178_asserts -o enable_assertion_pass_hook=true ; bad=$? ;;
   asserts-head) T178_ASSERTS="$OUT/asserts-head.json" python -m pytest $ALL -q -p t178_asserts -o enable_assertion_pass_hook=true ; bad=$? ;;
   asserts-base) cd "$RUNNER_TEMP/base" && T178_ASSERTS="$OUT/asserts-base.json" python -m pytest $ALL -q -p t178_asserts -o enable_assertion_pass_hook=true ; bad=$? ;;
+  hermpair*|pair*)   # both commits in turn on this one machine
+    case "$LANE" in hermpair*) M="$NOKB"; N=2 ;; *) M="requires_kb or not requires_kb"; N=1 ;; esac
+    for i in $(seq 1 $N); do
+      for which in before after; do
+        [ $which = before ] && D="$RUNNER_TEMP/base" || D="$PWD"
+        ( cd "$D" && python -m pytest $ALL -m "$M" -q -p t178_sums > "$OUT/$which-$i.txt" 2>&1 ) || { bad=1; tail -60 "$OUT/$which-$i.txt"; }
+        grep -E "^SUMS| in [0-9.]+s" "$OUT/$which-$i.txt" | sed "s/^/PAIR $which $i: /"
+      done
+    done ;;
   files)
     for f in $FILES; do
       echo "== by itself: $f"

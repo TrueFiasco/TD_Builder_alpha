@@ -49,6 +49,12 @@ the build in one sentence (ticket 88; the build said these alone before):
   * a wire from a component into itself (``into_itself``).
 A component with nothing listed inside it (a Geometry COMP wired to a Render TOP) is not
 judged here; nor is the parent a ``.tox`` design names with ``"parent"``.
+
+Where a wire is (ticket 157): the place the caller wrote it, for td_validate's
+``location`` and in brackets after the build's sentence. ``connections[N].from`` / ``.to``
+for an entry of the design's own list, ``operators[K].inputs[M]`` for a wire written on an
+operator (``inputs_at``; the entry names one operator, so no end is added); inside a
+component both by its path: ``/project1/c.connections[N].to``, ``/project1/c/b.inputs[M]``.
 """
 from __future__ import annotations
 
@@ -77,12 +83,59 @@ natural_key = _design.natural_key
 connector_key = _design.connector_key
 _number = _design.whole_number
 
+_INPUTS_ENTRY = re.compile(r"\.inputs\[\d+\]$")
 _IN_SUFFIX = re.compile(r"in(?:put)?(\d*)")
 _OUT_SUFFIX = re.compile(r"out(?:put)?\d*")
 
 
 def label(src, dst) -> str:
     return f"'{src}' -> '{dst}'"
+
+
+def inputs_at(design) -> Callable[[dict, int], Optional[str]]:
+    """A function: (a top-level node, M) -> where entry M of its ``inputs`` stands in
+    ``design`` as the caller wrote it (``operators[1].inputs[0]``, ``containers[0].inputs[0]``),
+    or None for any other node. ``design`` is the one the caller gave, before a component
+    described twice is joined (core/design.py ``joined``): the joined node is a copy, and is
+    known by its ``inputs`` list, so a list that came from the ``containers`` entry is named
+    there."""
+    by_node: Dict[int, str] = {}
+    by_list: Dict[int, str] = {}
+    for key in ("operators", "containers"):
+        nodes = design.get(key) if isinstance(design, dict) else None
+        for i, node in enumerate(nodes if isinstance(nodes, list) else []):
+            if isinstance(node, dict):
+                by_node.setdefault(id(node), f"{key}[{i}]")
+                if isinstance(node.get("inputs"), list):
+                    by_list.setdefault(id(node["inputs"]), f"{key}[{i}]")
+
+    def at(node, m, _alive=design):    # the ids hold while the design does
+        where = by_node.get(id(node)) or by_list.get(id(node.get("inputs")))
+        return where and f"{where}.inputs[{m}]"
+    return at
+
+
+def place_of(entry: Optional[str], end: Optional[str] = None) -> Optional[str]:
+    """The place of one end (``"from"`` or ``"to"``) of the wire written at ``entry``."""
+    if not entry or not end or _INPUTS_ENTRY.search(entry):
+        return entry
+    return f"{entry}.{end}"
+
+
+def connection_place(network, idx: int, end: Optional[str] = None) -> str:
+    """``place_of`` for wire ``idx`` of the list td_validate judges. A network read from a
+    builder design carries the caller's entry for each (``wire_places``, set by
+    core/format_converter.py): its list holds the operators' own wires first. Any other
+    network's list is the caller's own."""
+    places = getattr(network, "wire_places", None) or []
+    entry = places[idx] if idx < len(places) else None
+    return place_of(entry or f"connections[{idx}]", end)
+
+
+def with_place(sentence: str, entry: Optional[str], end: Optional[str] = None) -> str:
+    """A refusal with the wire's place in brackets, as an operator type's has it."""
+    place = place_of(entry, end)
+    return f"{sentence.rstrip('.')} ({place})." if place else sentence
 
 
 def _keys(keys) -> str:
@@ -173,7 +226,8 @@ def read_wire(conn, where: str) -> Tuple[Optional[dict], Optional[str]]:
 
 
 def read_op_inputs(op: dict, where: str) -> Tuple[List[dict], List[str]]:
-    """An operator's own ``inputs`` list -> (wires into it, problems)."""
+    """An operator's own ``inputs`` list -> (wires into it, problems). ``"at"`` is a wire's
+    place in that list."""
     items = op.get("inputs")
     if items is None or items == []:
         return [], []
@@ -191,7 +245,8 @@ def read_op_inputs(op: dict, where: str) -> Tuple[List[dict], List[str]]:
                 problems.append(f"{w} is empty. Name the source operator, or write null "
                                 f"to leave input {i} empty.")
                 continue
-            wires.append({"from": item, "to": name, "input": i, "label": label(item, name)})
+            wires.append({"from": item, "to": name, "input": i, "label": label(item, name),
+                          "at": i})
             continue
         if not isinstance(item, dict):
             problems.append(f"{w} must be a source operator name or an object, e.g. "
@@ -211,7 +266,8 @@ def read_op_inputs(op: dict, where: str) -> Tuple[List[dict], List[str]]:
         if problem:
             problems.append(problem)
             continue
-        wires.append({"from": src, "to": name, "input": number, "label": label(src, name)})
+        wires.append({"from": src, "to": name, "input": number, "label": label(src, name),
+                      "at": i})
     return wires, problems
 
 

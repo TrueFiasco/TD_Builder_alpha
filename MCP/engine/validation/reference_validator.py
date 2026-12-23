@@ -10,6 +10,7 @@ sys.path.insert(0, str(PathLib(__file__).parent.parent))
 from typing import List, Dict, Any, Set
 from core.format_converter import declared_paths
 from core.models import ValidationError, StageReport, TDNetwork
+from core.wires import connection_place
 
 
 class ReferenceValidator:
@@ -121,7 +122,7 @@ class ReferenceValidator:
                     stage="reference",
                     severity="error",
                     message=f"Connection source '{source}' does not exist",
-                    location=f"connections[{idx}].from",
+                    location=connection_place(network_json, idx, "from"),
                     suggestion="Check operator path spelling or create the operator"
                 ))
 
@@ -131,7 +132,7 @@ class ReferenceValidator:
                     stage="reference",
                     severity="error",
                     message=f"Connection target '{target}' does not exist",
-                    location=f"connections[{idx}].to",
+                    location=connection_place(network_json, idx, "to"),
                     suggestion="Check operator path spelling or create the operator"
                 ))
 

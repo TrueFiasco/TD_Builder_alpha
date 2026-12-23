@@ -230,7 +230,7 @@ def test_inputs_given_in_a_containers_entry_are_named_there(tools):
     """A component the design describes twice is one node to both tools; the place stays
     the one the caller wrote."""
     design = {"operators": [_op("a"), _op("fx", type_name="base", family="COMP")],
-              "containers": [{"name": "k", "operators": [_op("n")]},
+              "containers": [{"name": "k", "type": "base", "operators": [_op("n")]},
                              {"name": "fx", "inputs": ["zzz"],
                               "operators": [_op("in1", type_name="in")]}]}
     located = [place for message, place in tools.places(design) if "zzz" in message]

@@ -4,12 +4,16 @@ Parameter Name Resolver for TouchDesigner Builder.
 This module resolves user-friendly parameter names to TD internal names
 using the KB data as source of truth.
 
+The name step itself (the alias table, the KB-derived name map, resolve_param_name)
+lives in the engine since ticket 104: MCP/engine/core/param_names.py, where a check of
+a design reads it too. This module keeps its public names and asks the engine. The
+menu value map and resolve_menu_value are still here.
+
 Author: TERRY (Tool Manager)
 Date: 2024-12-23
 Purpose: Fix BUG-001 by auto-generating correct param mappings from KB
 """
 
-import json
 import re
 from pathlib import Path
 from typing import Optional, Dict
@@ -37,15 +41,14 @@ KB_PATH = _kb_operators_path()
 
 # Cache for loaded KB data
 _kb_cache: Optional[Dict] = None
-_param_cache: Dict[str, Dict[str, str]] = {}
 
 
 def _load_kb() -> Dict:
-    """Load the knowledge base data."""
+    """Load the knowledge base data: the one parsed copy the name step reads too
+    (core/param_names.load_kb)."""
     global _kb_cache
     if _kb_cache is None:
-        with open(KB_PATH, 'r', encoding='utf-8') as f:
-            _kb_cache = json.load(f)
+        _kb_cache = _engine_names().load_kb(KB_PATH)
     return _kb_cache
 
 
@@ -78,211 +81,62 @@ def _get_operator_short_name(op_name: str) -> str:
     return name.lower().replace(' ', '_').replace('-', '_')
 
 
-def _build_param_map(op_name: str, family: str) -> Dict[str, str]:
-    """Build parameter mapping for a specific operator."""
-    kb = _load_kb()
-
-    param_map = {}
-
-    for operator in kb.get('operators', []):
-        if operator.get('name', '').lower() == op_name.lower():
-            params = operator.get('parameters', [])
-
-            # PASS 1 — code IDENTITIES (code -> code). These WIN: a real TD param code
-            # must always resolve to itself, never be shadowed by another param's
-            # display-name. (Several ops carry multiple params whose display normalizes
-            # to the same token, e.g. Camera COMP has codes s / scale / ps / pscale all
-            # labelled "Scale"/"Uniform Scale"; without identity precedence the user's
-            # real `scale` was remapped to `ps` and dropped.)
-            for param in params:
-                code = param.get('code', '')
-                if code:
-                    param_map[code.lower()] = code
-
-            # PASS 2 — display-name aliases, only where they don't shadow a real code.
-            for param in params:
-                code = param.get('code', '')
-                display_name = param.get('display_name', '')
-                if not code or not display_name:
-                    continue
-                norm = display_name.lower().replace(' ', '').replace('-', '').replace('_', '')
-                if norm and norm not in param_map:
-                    param_map[norm] = code
-                # Also add without trailing numbers for user convenience (gap-fill only).
-                norm_no_num = re.sub(r'\d+$', '', norm)
-                if norm_no_num and norm_no_num not in param_map:
-                    param_map[norm_no_num] = code
-
-            break
-
-    return param_map
-
-
-def _get_op_key(op_type: str, family: str) -> str:
-    """Get cache key for operator."""
-    return f"{op_type.lower()}_{family.lower()}"
-
-
-def _kb_op_name(op_type: str, op_family: str) -> str:
-    """Build the KB operator-name lookup key from a td_create-style op_type.
-
-    Strips a trailing family suffix so "renameCHOP" yields "Rename Chop" (matched
-    case-insensitively against the KB's "Rename CHOP") and not the title()-mangled
-    "Renamechop Chop". A bare-family op_type ("CHOP") names no specific operator;
-    return the family alone so the KB lookup misses cleanly instead of on a
-    nonsense "Chop Chop" key. Both resolve_param_name and get_all_aliases MUST
-    build their _param_cache entries through this helper: they share the cache,
-    so a divergent key construction lets whichever runs first poison the other.
-    """
-    _ot = op_type
-    for _fam in ("CHOP", "TOP", "SOP", "COMP", "DAT", "MAT", "POP"):
-        if _ot.lower().endswith(_fam.lower()) and len(_ot) > len(_fam):
-            _ot = _ot[:-len(_fam)]
-            break
-    if _ot.lower() == op_family.lower():
-        return op_family
-    return f"{_ot} {op_family}".replace('_', ' ').strip().title()
-
-
 # ============================================================================
-# USER-FRIENDLY ALIASES
-# These are explicit overrides for common user inputs that don't match
-# display names exactly. Manually curated based on common usage patterns.
-#
-# INVARIANT: an alias TARGET must be a real TD parameter code. An alias whose
-# target does not exist silently DROPS the parameter (the builder emits a bogus
-# code TD ignores on load). W3a removed three stale blocks that violated this —
-# each remapped a real code onto a non-existent one, proven against the live-TD
-# capture (build gate Track A):
-#   trim_chop  start/end/source -> t0start/t0end/t0source  (Trim CHOP uses start/end)
-#   blur_top   size/filtersize  -> filterwidth             (Blur TOP uses size)
-#   hsvadjust  hueoffset        -> hueoff                   (HSV Adjust uses hueoffset)
-# When adding an alias, verify the target against operator_ground_truth params.
+# THE NAME STEP
+# The alias table (USER_FRIENDLY_ALIASES), the KB-derived name map and
+# resolve_param_name live in the engine: MCP/engine/core/param_names.py (ticket
+# 104). The names below are the ones this module always had; each asks the engine.
 # ============================================================================
 
-USER_FRIENDLY_ALIASES = {
-    # LFO CHOP - common abbreviations
-    "lfo_chop": {
-        "freq": "frequency",
-        "amp": "amp",  # already correct
-        "type": "wavetype",
-    },
+_engine_names_module = None
 
-    # Level TOP - users say "brightness" meaning brightness1 (Pre page)
-    "level_top": {
-        "brightness": "brightness1",  # Primary brightness (Pre page)
-        "gamma": "gamma1",  # Primary gamma (Pre page)
-        # brightness2/gamma2 are on Post page, less commonly used
-    },
 
-    # Noise TOP/CHOP - common abbreviations
-    "noise_top": {
-        "amp": "amp",
-        "amplitude": "amp",
-        "harmonics": "harmon",
-        "roughness": "rough",
-        "exponent": "exp",
-    },
-    "noise_chop": {
-        "amp": "amp",
-        "amplitude": "amp",
-        "harmonics": "harmon",
-        "roughness": "rough",
-        "exponent": "exp",
-    },
+def _engine_names():
+    """The engine's core/param_names.py: the module the builder already holds
+    (toe_builder_bridge._import_engine_core), else found the way the builder finds an
+    engine module -- as ``core.param_names``, or by file path under the package name
+    ``td_builder_core`` when no engine ``core`` is importable."""
+    global _engine_names_module
+    if _engine_names_module is None:
+        import importlib
+        import importlib.util
+        mod = None
+        for package in ("core", "td_builder_core"):
+            held = _sys.modules.get(f"{package}.param_names")
+            if held is not None and hasattr(held, "resolve_param_name"):
+                mod = held
+                break
+        if mod is None:
+            try:
+                mod = importlib.import_module("core.param_names")
+                if not hasattr(mod, "resolve_param_name"):
+                    mod = None
+            except Exception:  # noqa: BLE001 -- no engine on the path, or a foreign 'core'
+                mod = None
+        if mod is None:
+            alias = "td_builder_core"
+            if alias not in _sys.modules:
+                folder = Path(__file__).resolve().parents[3] / "engine" / "core"
+                spec = importlib.util.spec_from_file_location(
+                    alias, str(folder / "__init__.py"),
+                    submodule_search_locations=[str(folder)])
+                pkg = importlib.util.module_from_spec(spec)
+                _sys.modules[alias] = pkg
+                try:
+                    spec.loader.exec_module(pkg)
+                except BaseException:
+                    _sys.modules.pop(alias, None)
+                    raise
+            mod = importlib.import_module(f"{alias}.param_names")
+        _engine_names_module = mod
+    return _engine_names_module
 
-    # Transform TOP
-    "transform_top": {
-        "scale": "sx",  # When user says "scale", they usually mean uniform scale
-        "scalex": "sx",
-        "scaley": "sy",
-        "translatex": "tx",
-        "translatey": "ty",
-        "rotatex": "rx",
-        "rotatey": "ry",
-        "rotatez": "rz",
-    },
 
-    # Composite TOP
-    "composite_top": {
-        "operation": "operand",
-        "op": "operand",
-    },
-
-    # Constant CHOP
-    "constant_chop": {
-        "name0": "const0name",
-        "value0": "const0value",
-        "name1": "const1name",
-        "value1": "const1value",
-        "name2": "const2name",
-        "value2": "const2value",
-        "name3": "const3name",
-        "value3": "const3value",
-    },
-
-    # Audio Device In CHOP
-    "audio_device_in_chop": {
-        "numchans": "channels",
-        "numchannels": "channels",
-    },
-    "audiodevin_chop": {
-        "numchans": "channels",
-        "numchannels": "channels",
-    },
-
-    # Math CHOP
-    "math_chop": {
-        "combine": "combine",
-        "matchby": "matchby",
-    },
-
-    # Circle TOP
-    "circle_top": {
-        "radius": "radius1",
-    },
-
-    # CHOP To TOP
-    "chopto_top": {
-        "colormap": "colormap",
-    },
-
-    # Null TOP - reference parameter
-    "null_top": {
-        "top": "top",
-        "input": "top",
-    },
-
-    # Select CHOP - reference parameter
-    "select_chop": {
-        "chop": "chop",
-        "input": "chop",
-    },
-
-    # Feedback TOP
-    "feedback_top": {
-        "targetop": "top",
-        "target": "top",
-    },
-
-    # Kaleidoscope TOP
-    "kaleidoscope_top": {
-        "numcopies": "copies",
-        "copies": "copies",
-    },
-
-    # Displace TOP
-    "displace_top": {
-        "displaceamplitude": "displaceweight",
-        "amplitude": "displaceweight",
-    },
-
-    # Bloom TOP
-    "bloom_top": {
-        "strength": "bloomstrength",
-        "threshold": "bloomthresh",
-    },
-}
+def __getattr__(name):
+    """USER_FRIENDLY_ALIASES: the engine's table, under the name it always had here."""
+    if name == "USER_FRIENDLY_ALIASES":
+        return _engine_names().USER_FRIENDLY_ALIASES
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def resolve_param_name(op_type: str, op_family: str, user_param: str) -> str:
@@ -310,28 +164,7 @@ def resolve_param_name(op_type: str, op_family: str, user_param: str) -> str:
         >>> resolve_param_name("noise", "TOP", "amplitude")
         'amp'
     """
-    op_key = _get_op_key(op_type, op_family)
-    param_lower = user_param.lower().strip()
-
-    # 1. Check user-friendly aliases first (highest priority)
-    if op_key in USER_FRIENDLY_ALIASES:
-        aliases = USER_FRIENDLY_ALIASES[op_key]
-        if param_lower in aliases:
-            return aliases[param_lower]
-
-    # 2. Check if it's already a valid TD param name (identity)
-    # Build KB param map if not cached
-    if op_key not in _param_cache:
-        _param_cache[op_key] = _build_param_map(_kb_op_name(op_type, op_family), op_family)
-
-    kb_map = _param_cache.get(op_key, {})
-
-    # Check if param is in KB mappings
-    if param_lower in kb_map:
-        return kb_map[param_lower]
-
-    # 3. Return original if no mapping found
-    return user_param
+    return _engine_names().resolve_param_name(op_type, op_family, user_param)
 
 
 def get_all_aliases(op_type: str, op_family: str) -> Dict[str, str]:
@@ -340,21 +173,7 @@ def get_all_aliases(op_type: str, op_family: str) -> Dict[str, str]:
 
     Returns combined dict of user-friendly aliases and KB-derived mappings.
     """
-    op_key = _get_op_key(op_type, op_family)
-
-    result = {}
-
-    # Add KB mappings
-    if op_key not in _param_cache:
-        _param_cache[op_key] = _build_param_map(_kb_op_name(op_type, op_family), op_family)
-
-    result.update(_param_cache.get(op_key, {}))
-
-    # Add user-friendly aliases (override KB)
-    if op_key in USER_FRIENDLY_ALIASES:
-        result.update(USER_FRIENDLY_ALIASES[op_key])
-
-    return result
+    return _engine_names().get_all_aliases(op_type, op_family)
 
 
 # ============================================================================

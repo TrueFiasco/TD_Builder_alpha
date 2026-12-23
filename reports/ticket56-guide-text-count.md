@@ -13,7 +13,7 @@
 | Stored text | 2,188,549 characters in all. Median 1,436, mean 3,078, 90th percentile 7,066, largest 52,252. |
 | Pages longer than one answer (24 KB) | 8 |
 | Read by the server | **No.** Nothing under `MCP/` loads the `concepts` list (nor `classes`). The server reads only `operators` from `operators.json`. |
-| What search returns for a page | A one-line stub of 140–309 characters (median 224), written by a model from the page's first 1,500 characters. The stubs exist for 394 of the 553 names; **159 names have no search entry at all.** |
+| What search returns for a page | A one-line stub of 140–309 characters (median 224), written by a model from the page's first 1,500 characters. The stubs exist for 395 of the 553 names; **158 names have no search entry at all.** |
 | Stub: build choice or accident | **Both.** The one-liner was chosen on purpose, as a short search entry meant to point back to the full page. The step that returns the full page was never built. (§3) |
 | What the stored text lost | Against the wiki HTML it keeps **56 %** of the article text (median page 70 %). List items: 164 of 7,002 kept. Code blocks: 31 of 844 kept. Table cells: at most 692 of 3,119 kept. Section headings survive; what sits under them in lists, tables or code does not. (§4) |
 | The ten authoring guides (`Write a GLSL TOP` …) | These are a different path: they are indexed section by section, but each section is cut at 1,200 characters. 35 of 123 sections are cut, so 60,492 of 151,844 characters never reach the index. No tool returns the rest. (§3) |
@@ -84,7 +84,7 @@ Calls were made in-process for 15 pages (Extensions, Storage, Dependency, TDStor
 
 ## 3. Build choice or accident
 
-**The concept stub was chosen on purpose.** `kb_build/ingest_concepts.py:28-40` writes one chunk per term of `New KB build/Resources/haiku_output/concept_semantic_descriptions.yaml` (543 terms, written once by `META_AGENTIC_TOOL/batch_concept_semantics.py` in the first commit, `77de8214`). That script asked Claude 3.5 Haiku for "embedding-friendly summaries from long concept pages" and gave it only the first 1,500 characters of each page. The page text in `operators.json` never enters the index. 149 of the 543 terms are not page names at all (vocabulary such as `.tog` or `10-Bit Color Displays`). 159 page names have no term.
+**The concept stub was chosen on purpose.** `kb_build/ingest_concepts.py:28-40` writes one chunk per term of `New KB build/Resources/haiku_output/concept_semantic_descriptions.yaml` (543 terms, written once by `META_AGENTIC_TOOL/batch_concept_semantics.py` in the first commit, `77de8214`). That script asked Claude 3.5 Haiku for "embedding-friendly summaries from long concept pages" and gave it only the first 1,500 characters of each page. The page text in `operators.json` never enters the index. 148 of the 543 terms are not page names at all (vocabulary such as `.tog` or `10-Bit Color Displays`). 158 page names have no term. (Corrected on 2026-12-23: first counted as 149 and 159 with another name comparison; these are the KB build's own, `kb_build/common.py` `_norm`. On the names ticket 73's re-read gives, 124 terms are not a page and 270 page names have no term.)
 
 **Returning the page was planned and never built.** Every concept chunk ends in `[hydrate: operators.json#concepts]`. `KB/README.md` and `docs/KB_CONTENTS.md:37` say the condensed chunks "hydrate from `operators.json` at query time", and `kb_build/build_kb.py:431` writes the same into the manifest. The server fills in a hit's text only for operator hits (`_hydrate_hit_params`, `MCP/server_core/mcp_server.py:3213-3224`), and that fills in parameters. No code reads `#concepts`. So the shortening itself was deliberate; the missing way back to the full text is the accident.
 
@@ -159,7 +159,7 @@ get_operator_info(operator_name="Write a GLSL Material")   → the clean .md gui
 get_operator_info(operator_name="Write a GLSL Material", part=2)
 ```
 
-The rules: an operator name still answers as an operator, exactly as today. A name that is not an operator answers as the page of that name, before the "not found" answer. `guide:<name>` always means the page; it is needed only for the 82 names an operator also answers. An operator answer whose name is also a page gets one pointer field, `"guide_page": "get_operator_info('guide:Particle')"`. The not-found answer gets `guide_suggestions`, close page names, so the 159 pages without a search entry can still be reached by name.
+The rules: an operator name still answers as an operator, exactly as today. A name that is not an operator answers as the page of that name, before the "not found" answer. `guide:<name>` always means the page; it is needed only for the 82 names an operator also answers. An operator answer whose name is also a page gets one pointer field, `"guide_page": "get_operator_info('guide:Particle')"`. The not-found answer gets `guide_suggestions`, close page names, so the 158 pages without a search entry can still be reached by name.
 
 ### The answer
 
@@ -191,7 +191,7 @@ In `MCP/server_core/mcp_server.py`:
 1. **`list_tools`, `get_operator_info` entry (lines 1989–2017).** Add one sentence to the description, along the lines of "A guide or concept page name ('Extensions', 'Palette:lister'; 'guide:<name>' when an operator has the same name) returns that page's text, in parts over the ~24 KB answer budget." Add `part` (integer, minimum 1, default 1), copied from `query_graph`'s.
 2. **New helpers next to `_paged_answer`.** `_guide_pages()` builds the page index once, lazily. It keys each record by name, folded to lower case, and by file stem (`Palette-lister` → `Palette:lister`); the 131 `COMP` records are keyed by file stem only. It drops redirects and empty records, keeps the first of identical duplicates, and puts the three `.md` guides (`paths.KB_WIKI_SUPPL`) ahead of their records. `_guide_answer(name, arguments)` builds the shape above and pages it.
 3. **`get_operator_info` handler (lines 3346–3459).** Read a `guide:` prefix first. Before the not-found answer (line 3361), try the page index. Add `guide_suggestions` to the not-found answer, and `guide_page` to both operator branches when the name is also a page.
-4. **`hybrid_search` handler (lines 3194–3237), inside the existing hit loop.** Replace `[hydrate: operators.json#concepts]` with `[page: get_operator_info('<term>')]` when the term is a page, and drop it when it is not (149 terms). Add the same call to `guide` hits, which carry `meta.guide_name`. This adds about 20 bytes per concept hit.
+4. **`hybrid_search` handler (lines 3194–3237), inside the existing hit loop.** Replace `[hydrate: operators.json#concepts]` with `[page: get_operator_info('<term>')]` when the term is a page, and drop it when it is not (148 terms). Add the same call to `guide` hits, which carry `meta.guide_name`. This adds about 20 bytes per concept hit.
 
 Outside `mcp_server.py`:
 

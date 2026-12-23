@@ -3,6 +3,25 @@
 ## Unreleased
 
 ### Changed
+- **KB build: a page's search entry holds its written stub and the call that reads it**
+  (ticket 56, after ticket 73; build code only, takes effect at the next KB rebuild, no KB
+  was built here). `kb_build/ingest_concepts.page_stub` takes the stub of the tracked
+  `KB/guide_stubs.json` first (source `guide_stub`; never shortened), looked up by the
+  record's `file` with the server's own rule, so an entry and the page's answer carry the
+  same stub. The entry ends in `[read: get_operator_info(operator_name='guide:<page>')]`
+  in place of `[hydrate: operators.json#concepts]`; a term that is no page, a redirect and
+  an empty page point nowhere. The lock (`sources.lock.json`) names `KB/guide_stubs.json`.
+  On the real inputs, read again as the second build reads them: 790 concept rows, same ids
+  in the same order; every text changes at its end, and 652 take a written stub (405 stub
+  terms that are a page, all 247 page entries). Every call resolves on the server.
+  - *One stub rule for every file.* A stub is used only for the page whose title it names
+    (a second copy's "(file)" suffix aside), at build and at answer time. A help copy can
+    put another page in a file: in the build's copy `Palette-webSvg.htm` holds the
+    Palette:SVG page, and now takes that page's stub, not the one written for webSvg. The
+    rule that a named file kept its stub whatever its title is gone; on today's KB no stub
+    moves.
+  - *A search hit of a rebuilt KB* keeps the text the build wrote; its call becomes the
+    `read` field, so a hit has one shape on today's KB and on a rebuilt one.
 - **KB build: guide and page text reaches search** (ticket 73; build code only, takes
   effect at the next KB rebuild, no KB was built here). Five faults ticket 56's count found:
   - *Authoring guides are split, not cut.* Every section of the ten `Write a …` guides was
@@ -83,7 +102,7 @@
   TouchDesigner whose file tools the repo uses, and two expectations that had gone stale
   unseen are corrected against the shipped files. It also records a fault it found, as an
   expected failure: the parser reads an on/off switch as a number and drops its saved
-  value.
+  value (fixed since, ticket 75).
 - **A `.toe` build embeds its shader text by default** (ticket 72; behaviour change, owner
   ruling 2026-12-23: "Embed by default"). A `.toe` built with no `standalone` key is now
   one self-contained file, as a `.tox` already was: its docked shader, script and table
@@ -675,6 +694,15 @@
   Still open: a `.toe` build does not read `"parent"` (it writes the operator at the top
   level and says nothing), and an expression listed at design level that sets a docked
   DAT's parameter is not yet seen by the planner; both belong to ticket 59.
+- **A registered component's on/off switches keep their saved values** (ticket 75).
+  `register_component` read a switch as a number from 0 to 1, so a saved `on` or `off` was
+  dropped with a warning, and a switch without a saved value came back as `0` or `1`. A
+  switch now has its own type (`"type_class": "toggle"`) and its default is `on` or `off`,
+  the words TouchDesigner saves; one set by an expression keeps the expression. In the
+  palettes of 2025.33070 and 2025.33550 the lost values go from 225 to 0, and no other
+  kind of parameter reads differently. A component you registered earlier keeps its old
+  record until you register it again. The shipped KB does not change: the palette harvest
+  does not use this parser.
 - **A nightly replay compare that compared too little is red** (ticket 67). It exited 0
   on `compared 0, skipped 21`. `--compare` now exits 4 when fewer scenarios were
   compared than `--min-compared` (default 1), and the nightly passes 5, the number a

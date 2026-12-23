@@ -140,7 +140,8 @@ def coerce_meta(meta: dict) -> dict:
 # moviePlayer: two) and by type (multi-component pars repeat
 # (<int> <default> <""×n>) groups). The parser is type-aware and CONSERVATIVE:
 # it extracts name/label/page/order, menu token+label pairs (tokens VERBATIM),
-# a best-effort default, and min/max for the simple single-component layout;
+# a best-effort default (on/off for a switch), and min/max for the simple
+# single-component number layout;
 # anything it cannot prove degrades to {name, label[, page]} with a warning —
 # a registration NEVER fails over an exotic par line.
 #
@@ -156,6 +157,13 @@ _INT_RE = re.compile(r"^-?\d+$")
 # default slot for structurally-ambiguous lines — everything else is structural).
 _PULSE_TYPECODES = {772804869}
 _STRING_TYPECODES = {772804868, 772804877, 772804880}
+
+# An on/off switch is known by the low byte of its typecode: the other bytes say how
+# many values it has, whether an enable expression or a help text follows, and which
+# save format wrote it (every style: STYLES in MCP/engine/core/custom_pars.py). The
+# definition stores its value as 0 or 1, the .parm file as off or on.
+_TOGGLE_STYLE = 0x03
+_SWITCH_VALUES = {"0": "off", "1": "on", "off": "off", "on": "on"}
 
 
 # Quote-aware tokenizer: [(token, was_quoted)] — the engine's parm_quoted_fields
@@ -213,7 +221,8 @@ def _parse_cparm_tail(tail: List[str], tail_q: List[bool]):
 def _extract_default(rec: dict, V: List[str], VQ: List[bool], typecode: int,
                      menu: List[dict]) -> Optional[str]:
     """Best-effort default (+ min/max/type_class) from the value fields V.
-    Mutates rec; returns a warning string or None."""
+    Mutates rec; returns a warning string or None. A switch's default is the word
+    'on' or 'off', as TouchDesigner saves it, and it has no min/max."""
     if menu:
         rec["type_class"] = "menu"
         rec["menu"] = menu
@@ -245,6 +254,16 @@ def _extract_default(rec: dict, V: List[str], VQ: List[bool], typecode: int,
 
     if typecode in _PULSE_TYPECODES:
         rec["type_class"] = "pulse"
+        return None
+    if typecode & 0xFF == _TOGGLE_STYLE:
+        rec["type_class"] = "toggle"
+        if nonempty:                             # a switch holds no text: an expression
+            rec["default"], rec["default_is_expression"] = nonempty[-1], True
+            return None
+        value = _SWITCH_VALUES.get(V[k]) if k >= 0 else None
+        if value is None:
+            return f".cparm par '{rec['name']}': no on/off default recognized"
+        rec["default"] = value
         return None
     if nonempty or typecode in _STRING_TYPECODES:
         rec["type_class"] = "string"
@@ -435,6 +454,14 @@ def custom_parameters_from_skeleton(skeleton: dict) -> Tuple[List[dict], List[st
             continue
         ov = overrides.get(rec["name"])
         if ov is not None:
+            if rec.get("type_class") == "toggle":
+                ov = _SWITCH_VALUES.get(ov, ov)
+                if ov not in ("on", "off"):
+                    rec.pop("default", None)
+                    rec.pop("default_is_expression", None)
+                    warnings.append(f"custom par '{rec['name']}': saved value {ov!r} "
+                                    f"is not on or off — default omitted")
+                    continue
             if rec.get("type_class") == "number" and not _NUM_RE.match(ov):
                 # a number par cannot hold a word: never commit an impossible
                 # record (number with default 'off') — omit, and say so

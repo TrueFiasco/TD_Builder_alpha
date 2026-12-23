@@ -320,11 +320,36 @@ def test_a_rebuilt_record_named_by_its_source_file_finds_its_stub():
     assert pages.stub(pages.resolve("beta"))[0] == "beta stub. Read when beta."
 
 
-def test_a_named_file_keeps_its_stub_when_the_rebuilt_page_title_changes():
+def test_a_file_whose_page_title_changed_never_keeps_the_stub_of_its_old_title():
+    """One rule for every file, the one the KB build follows too: a stub only for the
+    page whose title it names. The page opens with its first words until a stub is written."""
     stubs = {"pages": {"Binding.htm": _entry("Binding", "binding stub. Read when binding.")}}
     rec = _record("Parameter Binding", "Binding.htm", [_sec("Main", 30, "b")])
     pages = gp.GuidePages([rec], stubs, None)
-    assert pages.stub(pages.resolve("Parameter Binding"))[0].startswith("binding stub")
+    stub, note = pages.stub(pages.resolve("Parameter Binding"))
+    assert not stub.startswith("binding stub") and note
+
+
+def test_a_file_that_now_holds_another_page_takes_that_pages_stub():
+    """The build's help copy: Palette-webSvg.htm holds the Palette:SVG page."""
+    stubs = {"pages": {"Palette-SVG.htm": _entry("Palette:SVG", "SVG stub. Read when SVG."),
+                       "Palette-webSvg.htm": _entry("Palette:webSvg", "webSvg stub. Read when web.")}}
+    recs = [_record("Palette:SVG", "Palette-SVG.htm", [_sec("Main", 30, "s")]),
+            _record("Palette:SVG", "Palette-webSvg.htm", [_sec("Main", 30, "s")])]
+    pages = gp.GuidePages(recs, stubs, None)
+    copy = [p for p in pages.pages if p.key == "Palette-webSvg.htm"][0]
+    assert copy.title == "Palette:SVG"
+    assert pages.stub(copy)[0] == "SVG stub. Read when SVG."
+
+
+def test_a_second_copy_keeps_the_stub_written_under_its_suffixed_name():
+    stubs = {"pages": {"EXR.htm": _entry("OpenEXR", "EXR stub. Read when EXR."),
+                       "OpenEXR.htm": _entry("OpenEXR (OpenEXR)", "Second stub. Read when EXR.")}}
+    recs = [_record("OpenEXR", "EXR.htm", [_sec("Main", 30, "e")]),
+            _record("OpenEXR", "OpenEXR.htm", [_sec("Main", 30, "e")])]
+    pages = gp.GuidePages(recs, stubs, None)
+    assert [pages.stub(p)[0] for p in pages.pages] == ["EXR stub. Read when EXR.",
+                                                        "Second stub. Read when EXR."]
 
 
 # --- hybrid_search: the stub and the real call, not the dead pointer -----------
@@ -356,6 +381,43 @@ def test_search_hits_show_the_stub_and_name_the_real_call(monkeypatch):
     assert guide["read"] == "get_operator_info(operator_name='guide:Write a GLSL TOP', section=3)"
     assert recipe["read"] == "get_operator_info(operator_name='guide:Write a GLSL TOP')"
     assert "hydrate" not in nowhere["content"] and "read" not in nowhere
+
+
+# --- a rebuilt KB: the entry already holds the stub and the call -----------------
+_REBUILT = ("CONCEPT: Extensions — The stub the build wrote. Related operators: Base COMP. "
+            "NOTE: a checked fact. [read: get_operator_info(operator_name='guide:Extensions')]")
+
+
+def test_a_hit_from_the_rebuilt_kb_gives_the_same_answer_as_one_from_todays():
+    """Today's entry: a model's line and a dead pointer, rewritten at answer time. A rebuilt
+    entry already holds its stub and the call: its text is left as the build wrote it (no
+    second stub) and the call is the read field, so the answer has one shape on both KBs."""
+    pages = gp.GuidePages.load(RECORDS)
+    today = {"content": ("CONCEPT: Extensions — An old one-line definition. Related operators: "
+                         "Base COMP. NOTE: a checked fact. [hydrate: operators.json#concepts]"),
+             "metadata": {"type": "concept", "term": "Extensions"}}
+    rebuilt = {"content": _REBUILT, "metadata": {"type": "concept", "term": "Extensions"}}
+    for hit in (today, rebuilt):
+        gp.rewrite_hit(hit, pages)
+        assert hit["read"] == "get_operator_info(operator_name='guide:Extensions')"
+        assert "[read:" not in hit["content"] and "hydrate" not in hit["content"]
+        assert hit["content"].endswith(" Related operators: Base COMP. NOTE: a checked fact.")
+    assert today["content"].startswith("CONCEPT: Extensions — Extensions: Python classes on a COMP.")
+    assert rebuilt["content"] == _REBUILT.split(" [read: ")[0]
+
+
+def test_a_rebuilt_hit_is_left_alone_however_often_it_is_rewritten():
+    pages = gp.GuidePages.load(RECORDS)
+    hit = {"content": _REBUILT, "metadata": {"type": "concept", "term": "Extensions"}}
+    gp.rewrite_hit(hit, pages)
+    once = json.dumps(hit, sort_keys=True)
+    gp.rewrite_hit(hit, pages)
+    assert json.dumps(hit, sort_keys=True) == once
+    # a rebuilt entry of a term that is no page carries no pointer and stays as it is
+    plain = {"content": "CONCEPT: .tog — A geometry file.", "metadata": {"type": "concept", "term": ".tog"}}
+    gp.rewrite_hit(plain, pages)
+    assert plain == {"content": "CONCEPT: .tog — A geometry file.",
+                     "metadata": {"type": "concept", "term": ".tog"}}
 
 
 # --- the tool says how to use it; the count stays 18 ----------------------------

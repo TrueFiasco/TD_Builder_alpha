@@ -570,6 +570,12 @@
   `query_graph params` short form say the values come from the machine and how to read them
   live. A test fails if any tracked data file lists such values again. The fetched KB
   (`kb-v0.2.2`) still carries them until the next rebuild.
+- **The digest of the KB's menu lists is held to what real lists contain** (ticket 137; tests
+  only, the definition is unchanged and so is every digest). The function exists twice, in the
+  KB build and in the engine. Its written-out example had no entry with a space at an end, a
+  tab, a slash, a repeat, a number or an unsorted order, so a copy that treated one of these
+  differently passed the test and gave another digest on a real KB. A second example holds
+  them, and both copies are tested against one file, `tests/menus_digest_example.py`.
 - **The KB says what is known about its menu lists** (ticket 95; build code and data only,
   takes effect at the next KB rebuild, no KB was built here). For a check of menu values that
   is still to come; nothing reads the new fields yet.

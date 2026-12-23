@@ -96,6 +96,8 @@ built yet. Today only `machine_menu` is read, by the server's answers. In the `m
   changed a list since, and the first two fields say nothing about it. **This definition is
   frozen.** The check cannot import the KB build and computes the digest with a second copy of
   the function: changed here alone, it makes the check treat every list as not compared.
+  `tests/menus_digest_example.py` writes the hashed text out; the tests of both copies are held
+  to it.
 
 On a parameter: `machine_menu` (TouchDesigner fills the menu from the machine; no list, no
 default) and `keeps_any_word` (TouchDesigner keeps a word that is not on the list, so none is

@@ -347,6 +347,32 @@ def enrich_tuplets(operators: list[dict]) -> int:
     return injected
 
 
+# Texts used by more than one entry below (ticket 05).
+# C4 8: only a person can use the dialog; the pulse itself was never tried live.
+_OUTPUTSHADER_DIALOG = (
+    "Never pulse outputshader from a script: it opens a dialog (which then builds a "
+    "GLSL MAT and its DATs), and an open dialog blocks every later request.")
+# C4 27: measured on a Constant MAT; blending is off by default on every material.
+_ALPHA_NEEDS_BLENDING = (
+    "An opacity below 1 shows only with blending on (it is off by default); with it "
+    "off the surface simply overwrites what is behind it.")
+
+
+def _fromop_rule(watched: str) -> str:
+    """The rule for an Execute DAT's fromop (C4 29); ``watched`` says which
+    parameter does pick the watched operator."""
+    return (f"{watched} fromop and executeloc affect Tscript only, not where a Python "
+            f"callback's op() looks.")
+
+
+# C4 9, 10: the wiki guide holds these; get_operator_info did not.
+_GLSL_TOP_INPUTS = (
+    "NOTE: inputs are grouped into one sampler array per texture type (sTD2DInputs, "
+    "sTD3DInputs, sTD2DArrayInputs, sTDCubeInputs), not by wire number: with a 2D, a 3D "
+    "and a 2D input wired, sTD2DInputs[1] is the third wire. sTDNoiseMap, uTDPass and "
+    "uTDOutputInfo are provided, do not declare them. With mode='compute' write the "
+    "output with TDImageStoreOutput() and read it with TDImageLoadOutput().")
+
 # Grounded param write-rules the wiki param text omits but a builder MUST know.
 # Applied to the registry param descriptions (-> staged operators.json ->
 # get_operator_info / get_parameter_detail) and surfaced verbatim in the
@@ -380,6 +406,44 @@ PARAM_RULES: dict[tuple[str, str, str], str] = {
     ("CHOP", "Speed CHOP", "timeslice"):
         "Continuous accumulation requires Time Slice ON (the live default, verified "
         "2026-07-02) — turning it off breaks accumulation across frames.",
+    # --- ticket 05: facts checked against the KB or live on 2025.33550. "C4 n" is the
+    # row of the check; "33550 only" was seen on that build alone. ---
+    ("CHOP", "Shuffle CHOP", "method"):
+        "method='spliteveryn' with nval=2 puts even and odd samples into two channels.",  # C4 22
+    ("CHOP", "Null CHOP", "cooktype"):
+        "With cooktype='selective' the operators after the Null recook only when its "
+        "values change. The chain above it still cooks as often as before.",  # C4 19
+    ("TOP", "Feedback TOP", "format"):
+        "Set narrower than the chain (8-bit in a 32-bit float loop), the loop clamps "
+        "without a warning. The default 'useinput' takes the format of the Target TOP, "
+        "which is safe.",  # C4 14
+    ("TOP", "GLSL Multi TOP", "npasses"):
+        "Each pass after the first gets the previous output as input 0; uTDPass counts "
+        "the passes from 0.",  # C4 2
+    ("POP", "GLSL POP", "npasses"):
+        "Each pass works on the result of the one before: a shader adding 1 to P with "
+        "npasses=3 added 3, with prevpassoutput on and also off.",  # C4 2, 33550 only
+    ("MAT", "PBR MAT", "outputshader"): _OUTPUTSHADER_DIALOG,
+    ("MAT", "Phong MAT", "outputshader"): _OUTPUTSHADER_DIALOG,
+    ("MAT", "Constant MAT", "alpha"): _ALPHA_NEEDS_BLENDING,
+    ("MAT", "Point Sprite MAT", "alpha"): _ALPHA_NEEDS_BLENDING,
+    ("MAT", "Wireframe MAT", "alpha"): _ALPHA_NEEDS_BLENDING,
+    ("MAT", "PBR MAT", "alphafront"): _ALPHA_NEEDS_BLENDING,
+    ("MAT", "Phong MAT", "alphafront"): _ALPHA_NEEDS_BLENDING,
+    ("DAT", "Text DAT", "language"):
+        "A Text DAT made by script starts at language='text' (plain text), so set "
+        "'python' or 'glsl' when making a code DAT.",  # C4 28, 33550 only
+    ("DAT", "CHOP Execute DAT", "fromop"):
+        _fromop_rule("Not the CHOP this DAT watches: that is chop."),
+    ("DAT", "DAT Execute DAT", "fromop"):
+        _fromop_rule("Not the DAT this DAT watches: that is dat."),
+    ("DAT", "OP Execute DAT", "fromop"):
+        _fromop_rule("Not the operator this DAT watches: that is op."),
+    ("DAT", "Parameter Execute DAT", "fromop"):
+        _fromop_rule("Not the operator this DAT watches: that is op."),
+    ("DAT", "Panel Execute DAT", "fromop"):
+        _fromop_rule("Not the panel this DAT watches: that is panels."),
+    ("DAT", "Execute DAT", "fromop"): _fromop_rule("This DAT watches no operator."),
 }
 
 # Op-level summary notes (appended to the operator summary): live-behavior facts
@@ -388,10 +452,54 @@ OP_SUMMARY_NOTES: dict[tuple[str, str], str] = {
     ("COMP", "Geometry COMP"):
         "NOTE: a live-created Geometry COMP ships with a default torus1 child "
         "(render flag ON) that renders/instances alongside your geometry — destroy "
-        "it after live-create. Offline-built .tox geos have no torus1.",  # PROB-017
+        "it after live-create. Offline-built .tox geos have no torus1. "  # PROB-017
+        "POPs made by script inside it start with render and display off: turn render on "
+        "for the output POP, or the render stays empty with no error.",  # C4 4, 33550 only
     ("POP", "Delete POP"):
         "NOTE: downstream reads can be stale by one cook after changing this op "
         "live — force-cook the reader (cook(force=True)) before trusting counts.",
+    # --- ticket 05: see the note on ticket 05 in PARAM_RULES ---
+    ("CHOP", "Lookup CHOP"):
+        "NOTE: input 0 is the index, input 1 the table; index1 and index2 set the index "
+        "range that spans the table. The default cyclic='auto' can treat a plain table as "
+        "cyclic: 0.5 into an 11-sample ramp from 0 to 10 gave 5.5, not 5. Set cyclic='no' "
+        "for an ordinary table.",  # C4 21
+    ("CHOP", "Math CHOP"):
+        "NOTE: the Mult-Add page gives (input + preoff) * gain + postoff. chanop='len' gives "
+        "the length of the channels as a vector (3, 4, 0 gives 5).",  # C4 20
+    ("CHOP", "Function CHOP"):
+        "NOTE: func='atan2' and func='pow' take two inputs. Input 0 is the y value (atan2) "
+        "or the base (pow); input 1 is the x value or the exponent.",  # C4 20
+    ("CHOP", "Expression CHOP"):
+        "NOTE: it evaluates every sample in Python: on 20,000 samples about 90 times the "
+        "cost of a Math CHOP doing the same sum, up to about 175 times with a conditional. "
+        "Use a Math or Function CHOP where one does the job.",  # C4 24
+    ("CHOP", "Timer CHOP"):
+        "NOTE: segments can come from a table (segdat); with deferpars on, parameter "
+        "changes wait for the next Initialize. ondone picks what happens at the end: "
+        "donothing, reinit, restart or restartnoinit. Its callbacks DAT has onInitialize "
+        "(return a number above 0 to be called again that many frames later), onStart, "
+        "whileTimerActive, onDone and others. Chain timers by pulsing the next one's "
+        "start.",  # C4 25
+    ("CHOP", "Feedback CHOP"):
+        "NOTE: on its first cook it has no channels, so seed the loop.",  # C4 19
+    ("TOP", "GLSL TOP"): _GLSL_TOP_INPUTS,
+    ("TOP", "GLSL Multi TOP"): _GLSL_TOP_INPUTS,
+    ("MAT", "GLSL MAT"):
+        "NOTE: these built-ins need no declaration: uTDMats[], uTDCamInfos[], uTDLights[], "
+        "uTDEnvLights[], TDCameraIndex(), TDCheckDiscard(), TDFog(), TDDither(), "
+        "TDLightingPBR(), TDEnvLightingPBR().",  # C4 7; lights and PBR: the wiki guide only
+    ("MAT", "PBR MAT"): "NOTE: " + _OUTPUTSHADER_DIALOG,
+    ("MAT", "Phong MAT"): "NOTE: " + _OUTPUTSHADER_DIALOG,
+    ("TOP", "Script TOP"):
+        "NOTE: copyNumpyArray() from outside onCook fails unless the TOP is locked, or "
+        "modoutsidecook is on and the TOP has cooked once since.",  # C4 30, 33550 only
+    ("COMP", "Annotate COMP"):  # C4 38, 33550 only
+        "NOTE: its text is in Titletext and Bodytext; its size is the node's nodeWidth and "
+        "nodeHeight, not a parameter. With Mode='networkbox' it becomes a utility operator, "
+        "invisible to op(), .children and a plain findChildren(): "
+        "findChildren(includeUtility=True) finds it, and destroy() works. create() did not "
+        "keep the name asked for ('ann' became 'annotate1'), so read the name back.",
 }
 
 # Registry python_class corrections. First two live-verified 2026-07-02

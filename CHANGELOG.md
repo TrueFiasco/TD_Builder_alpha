@@ -76,6 +76,19 @@
   source parameter when the design leaves it unset; references and exports are written
   as parameters of the target, never as `connections`; `td_validate` runs 6 blocking
   checks and 1 advisory.
+- **Checked TouchDesigner facts are KB notes, recipes and concept notes** (ticket 05).
+  28 facts confirmed in the KB or on a running 2025.33550 are now build inputs, and
+  arrive at the next KB build (none was built for this change). Notes on one operator or
+  parameter, met in `get_operator_info` or `get_parameter_detail`: Lookup, Math,
+  Function, Shuffle, Expression, Timer, Null and Feedback CHOP; Feedback, GLSL, GLSL
+  Multi and Script TOP; GLSL POP; GLSL, PBR and Phong MAT, and the opacity of five
+  materials; Text DAT and the Execute DATs; Annotate and Geometry COMP. Six recipes,
+  found by `hybrid_search`: render a POP in a Geometry COMP, instance from a POP,
+  component inputs, a 3D feedback loop, a GLSL Material in one DAT, POP motion without a
+  shader. Notes on the concepts Cook, Optimized Python Expressions and Pattern Matching.
+  The build drops a note whose operator or parameter name it does not know without a
+  word, so a test now fails on one, and a concept note without its concept stops the
+  build.
 - **The KB build reads its expertise text from the tracked files** (ticket 53).
   `td_network_patterns.yaml` and `palette_semantic_catalog.yaml` now come from
   `Agents/expertise/` of the checkout the build runs from, not from the untracked June 2026

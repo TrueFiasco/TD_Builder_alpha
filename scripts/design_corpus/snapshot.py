@@ -11,8 +11,10 @@ For each design the snapshot holds
   toe, tox   for a ``.toe`` build and a ``.tox`` build, the sha256 of every file written
              (the node files, the ``.toc``, linked shader files, the record of what was
              written), the warnings, the adjusted lines, the wire count, where each node
-             was placed, the sentence a refused build stops with, and whether the build
-             changed the design it was given.
+             was placed, what the answer says the built file needs beside it
+             (``files_needed``, tickets 72 and 128; absent for a checkout before ticket
+             72), the sentence a refused build stops with, and whether the build changed
+             the design it was given.
 No TouchDesigner program runs: the collapse step is left out, so the files compared are
 the expanded folder the builder writes.
 
@@ -137,6 +139,8 @@ def take(repo: Path, rows, work: Path, parts=PARTS, progress=None) -> dict:
             res["wires_written"] = b.wires_written
             res["placed"] = {s: [[n, list(t)] for n, t in tiles.items()]
                              for s, tiles in b._placed.items()}
+            if hasattr(b, "files_needed"):
+                res["files_needed"] = b.files_needed()
         except Exception as e:  # noqa: BLE001 -- the refusal is the answer
             res["exception"] = f"{type(e).__name__}: {e}"
         res["files"] = tree(out)

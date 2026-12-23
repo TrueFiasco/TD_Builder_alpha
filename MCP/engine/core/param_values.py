@@ -1,19 +1,62 @@
 """How one parameter value of a design is read.
 
-The two steps the builder applies to a value before it writes the parameter, moved here
-as they are from ``toe_builder_bridge.py`` (ticket 104) so that a check of a design reads
-a value with the code the build writes it with:
+The two steps the builder applies to a value before it writes the parameter are here
+(ticket 104) so that a check of a design reads a value with the code the build writes it
+with:
 
   ``value_and_expr(owner, name, value)``
       one value of a design -> (value, expression or None, may be promoted)
   ``is_expression(text, *names)``
       whether a plain text is written as an expression
 
+And the one definition of ``{"raw": X}``, a value the design asks to have written as it is
+(ticket 105): one text or one number, alone in its object. No map, no repair and no
+judgement touches it; the name of the parameter is resolved like any other.
+
+  ``plain(value)``                    the value a reader should read: X for the raw form
+  ``is_raw(value)``                   whether it is the raw form
+  ``raw_problem(owner, name, value)`` the sentence for a form that is not well made
+
 Nothing else is here, and nothing is read: no KB, no file.
 """
 from __future__ import annotations
 
 import re
+from typing import Any, Optional
+
+RAW = "raw"
+
+
+def is_raw(value) -> bool:
+    """``{"raw": X}`` with X one text or one number."""
+    return (isinstance(value, dict) and set(value) == {RAW}
+            and isinstance(value[RAW], (str, int, float)) and not isinstance(value[RAW], bool))
+
+
+def plain(value) -> Any:
+    """X for ``{"raw": X}``; any other value as it is. For a reader that asks what a
+    parameter's value says (a connector's place, the DAT a link names)."""
+    return value[RAW] if is_raw(value) else value
+
+
+def raw_problem(owner, pname, value) -> Optional[str]:
+    """What is wrong with a value that uses ``raw`` in another way than ``{"raw": X}``, as
+    the sentence td_validate and the build refuse the design with; None for a well-made
+    form and for every value that does not use it."""
+    if not isinstance(value, dict) or is_raw(value):
+        return None
+    inside = value.get("value")
+    if RAW not in value and not (isinstance(inside, dict) and RAW in inside):
+        return None
+    inner = value.get(RAW)
+    more = (' For a toggle write true or false itself, or {"raw": "on"}.'
+            if isinstance(inner, bool) else
+            " For a list, write each component as its own value."
+            if isinstance(inner, (list, tuple)) else "")
+    return (f"'{owner}': parameter '{pname}' is {str(value)[:80]}. {{\"raw\": ...}} stands alone "
+            f"and holds one text or one number, which is written as it is: "
+            f"{{\"raw\": \"word\"}} or {{\"raw\": 3}}.{more}")
+
 
 # Auto-promotion of plain-string params to mode-49 expressions. The old check was a
 # loose substring list ('ext.', 'me.', 'op(', ...) that corrupted constant file paths:
@@ -43,10 +86,16 @@ def is_expression(value: str, *param_names: str) -> bool:
 def value_and_expr(owner, pname, v) -> tuple:
     """One parameter value of a design -> (value, expression or None, may be promoted).
     A value is written plainly, as {"expr": ...} / {"expression": ...}, or the way
-    td_convert gives it ({"value": ..., "mode": "constant"|"expression"}). Any other
-    object would land in the file as its own Python text, so it fails the build."""
+    td_convert gives it ({"value": ..., "mode": "constant"|"expression"}). {"raw": X} is X,
+    never an expression. Any other object would land in the file as its own Python text,
+    so it fails the build."""
     if not isinstance(v, dict):
         return v, None, True
+    if is_raw(v):
+        return v[RAW], None, False
+    problem = raw_problem(owner, pname, v)
+    if problem:
+        raise ValueError(problem)
     mode, value = str(v.get("mode") or "").lower(), v.get("value")
     expr = v.get("expr") or v.get("expression")
     if not expr and mode in ("expression", "expr") and isinstance(value, str):

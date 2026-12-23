@@ -20,6 +20,7 @@ import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import design as _design
+from . import param_values as _values
 
 MAX_ITEMS = 10000  # more is a typo in a number; a Grid or Point Generator POP makes many points
 POINT_POPS = {"POP:line", "POP:point", "POP:primitive"}
@@ -99,6 +100,7 @@ _DIVIDED = {"defpersegment": True, **dict.fromkeys(
 
 def _plain(value) -> str:
     """A setting as text; _EXPRESSION when only TouchDesigner can say what it is."""
+    value = _values.plain(value)
     if isinstance(value, dict):
         if value.get("expr") or value.get("expression") \
                 or str(value.get("mode") or "").lower() in ("expression", "expr"):
@@ -243,8 +245,9 @@ def take(td_type: str, params: Dict[str, Any], owner: str):
             rest[code] = value
             continue
         m = re.match(rf"{base}(\d*)(.*)$", str(code), re.I | re.S)
-        inner = value.get("value") if isinstance(value, dict) and not (
-            value.get("expr") or value.get("expression")) else value
+        inner = _values.plain(value)
+        if isinstance(inner, dict) and not (inner.get("expr") or inner.get("expression")):
+            inner = inner.get("value")
         if not m.group(1):
             number = str(int(inner) if isinstance(inner, float) and inner.is_integer()
                          else inner).strip()

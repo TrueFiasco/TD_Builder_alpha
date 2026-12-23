@@ -228,6 +228,59 @@ def test_the_hints_of_another_operator_change_nothing(svc, monkeypatch):
     assert r["success"] is False and node.par.antialias.writes == []
 
 
+# Ticket 135, from ticket 108's live try 11 (2025.33550). Two menus have a default of
+# their own that their own list lacks: the Remap TOP's ``interp`` ("zero") and the GLSL
+# TOP's ``glslversion``. The rule accepts a menu's own default (owner's ruling, ticket
+# 07 question 6: it is never refused). TouchDesigner then holds what a new operator of
+# that type holds, which is another word and not the menu's first entry. So the value
+# is written, it counts as checked, nothing counts as repaired, and the read back
+# names the word TouchDesigner holds.
+def _remap():
+    return _Node("Remap", "TOP", "remap1",
+                 interp=_Par("interp", ["nearest", "linear", "mipmap"], val="mipmap",
+                             default="zero", converts={"zero": "linear"}))
+
+
+def test_a_menu_s_own_default_its_list_lacks_is_written_and_the_read_back_says_what_is_held(
+        svc, monkeypatch):
+    node = _remap()
+    d = update(svc, monkeypatch, node, {"interp": "zero"})["data"]
+    assert node.par.interp.writes == ["zero"], "the menu's own default was not written as asked"
+    assert d["updated"] == ["interp"] and d["failed"] == []
+    assert d["menuChecked"] == 1 and d["menuRepaired"] == {}
+    assert d["readBackChecked"] == 1 and d["readBackDiffers"] == {"interp": "linear"}
+
+
+def test_the_same_word_on_a_menu_whose_default_is_another_is_refused(svc, monkeypatch):
+    """It is the default that is accepted, not the word."""
+    node = _remap()
+    node.par.interp.default = "linear"
+    r = update(svc, monkeypatch, node, {"interp": "zero"})
+    assert r["success"] is False and node.par.interp.writes == []
+
+
+def test_a_script_gets_the_same_answer_for_a_menu_s_own_default(svc, monkeypatch):
+    node = _remap()
+    assert api.set_menu(node, "interp", "zero") == "zero"
+    assert node.par.interp.writes == ["zero"] and node.par.interp.val == "linear"
+
+
+# Ticket 159, measured on 2025.33550: a component's own custom menu keeps no word its list
+# lacks. Set by script, nothing is raised and the next call reads the first entry, for a
+# list typed in and for one that comes from a table. So it is judged like any other menu.
+@pytest.mark.parametrize("words, before", [
+    (["one", "two", "three"], "two"), (["red", "green", "blue"], "green")])
+def test_a_component_s_own_custom_menu_is_judged_like_any_other(svc, monkeypatch, words, before):
+    par = _Par("Fixedmenu", words, val=before, default=words[0])
+    par.isCustom = True
+    node = _Node("Base", "COMP", "custom1", Fixedmenu=par)
+    r = update(svc, monkeypatch, node, {"Fixedmenu": "zz_other_word"})
+    assert r["success"] is False and par.writes == [] and par.val == before
+    assert "'Fixedmenu' has no word 'zz_other_word'" in r["error"] and words[1] in r["error"]
+    assert update(svc, monkeypatch, node, {"Fixedmenu": words[2]})["data"]["menuChecked"] == 1
+    assert par.val == words[2]
+
+
 # --- written as today: nothing is judged ---------------------------------------------
 def _as_today(svc, monkeypatch, node, name, value, **more):
     d = update(svc, monkeypatch, node, {name: value}, **more)["data"]
@@ -247,6 +300,33 @@ def test_a_text_menu_takes_any_text(svc, monkeypatch):
 def test_a_menu_without_entries_is_written_as_today(svc, monkeypatch, words):
     node = _Node("Level", "TOP", "level1", chanmask=_Par("chanmask", words, val=15))
     _as_today(svc, monkeypatch, node, "chanmask", "zz")
+
+
+def test_a_menu_with_no_list_at_all_is_written_as_today_by_each_way_in(svc, monkeypatch):
+    """Ticket 135, from ticket 108's live try 12 (2025.33550): one parameter of the
+    Movie File Out TOP has the style ``Menu`` and no list at all (``menuNames`` and
+    ``menuLabels`` are None, not empty). There is nothing to judge a value by: the
+    update tool, the create tool's parameters and the script helper write it as
+    before MCP API 1.17.0."""
+    def movie_out():
+        par = _Par("stylemenu", None, None, val="held")
+        assert par.menuNames is None and par.menuLabels is None and par.style == "Menu"
+        return _Node("Movie File Out", "TOP", "moviefileout1", stylemenu=par)
+
+    node = movie_out()
+    d = _as_today(svc, monkeypatch, node, "stylemenu", "anyword")
+    assert node.par.stylemenu.val == "anyword" and d["readBackDiffers"] == {}
+    node = movie_out()
+    assert api.set_menu(node, "stylemenu", "anyword") == "anyword"
+    assert node.par.stylemenu.writes == ["anyword"]
+    node = movie_out()
+    monkeypatch.setattr(api.td, "op", lambda path: _Parent(node))
+    monkeypatch.setattr(api, "_child_named", lambda parent, name: None)
+    report = svc.create_node("/project1", "moviefileoutTOP", "moviefileout1",
+                             parameters={"stylemenu": "anyword"})["data"]["parameters"]
+    assert node.par.stylemenu.writes == ["anyword"]
+    assert report["set"] == ["stylemenu"] and report["failed"] == []
+    assert report["menuChecked"] == 0 and report["menuRepaired"] == {}
 
 
 def test_a_menu_of_numbers_is_written_as_today(svc, monkeypatch):

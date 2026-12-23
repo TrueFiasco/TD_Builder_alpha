@@ -667,6 +667,40 @@ _ROWS = (
         readme="judges menu values by another rule",
         has_example={"menuRule": 1}, lacks_example={"menuRule": 0},
         context={"ours": 1, "theirs": 0, "older": "the component"}),
+    Capability(
+        key="script_save_folder", since="1.18.0", kind="cannot_tell",
+        tools=("execute_python_script",),
+        shows="nothing: the reply of a script that was let through is the same",
+        readme="reads a script's later relative `project.save` path only in the folder "
+               "of the last save before it, also when that save may not have run"),
+    Capability(
+        key="glsl_stage_in_use", since="1.18.0", kind="does_it_here",
+        tools=("get_glsl_status",),
+        shows='a GLSL status has no "unused_shader_pars", and lists the shader DAT of a '
+              "stage the operator's Mode does not run: the client reads which stage was "
+              "compiled from the Info DAT text the status carries, and leaves the DATs "
+              "of the other one out",
+        present=_has_key("unused_shader_pars"),
+        readme="counts the shader DAT of a stage a GLSL TOP does not run",
+        has_example={"is_glsl": True, "shader_pars": ["pixeldat", "vertexdat"],
+                     "unused_shader_pars": ["computedat"]},
+        lacks_example={"is_glsl": True,
+                       "shader_pars": ["pixeldat", "vertexdat", "computedat"]}),
+    Capability(
+        key="glsl_receipt_stage_in_use", since="1.18.0", kind="says",
+        tools=("create_td_node", "update_td_node_parameters"),
+        shows='the GLSL receipt after an edit has no "unused_shader_pars" and names a '
+              "shader DAT that is not there or is empty, of an operator that has the "
+              "DATs of a pixel stage and of a compute stage",
+        present=_has_key("unused_shader_pars"),
+        sentence=("This webserver component is older than MCP API 1.18.0 and reads the "
+                  "shader DAT of every stage. A GLSL TOP runs its pixel stage or its "
+                  "compute stage (parameter Mode) and does not use the DAT of the other: "
+                  "if the DAT named here is of the stage that does not run, it is not "
+                  "what is wrong. get_glsl_status tells which stage was compiled."),
+        readme="names it as missing in the receipt after an edit",
+        has_example={"is_glsl": True, "unused_shader_pars": ["computedat"]},
+        lacks_example={"is_glsl": True}),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

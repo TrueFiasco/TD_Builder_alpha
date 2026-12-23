@@ -19,6 +19,19 @@
   the recipe "A component driven by an extension". The file grows from 1,595 to 3,325
   characters. `SKILL.md`, the always-on rules, the experts and `td_python.yaml` are
   unchanged, and no Timer line is added (the owner's answer of 23 December).
+- **The GLSL expert receives its whole expertise** (ticket 118, the old ticket 55;
+  expertise data, the expert's config and tests; no skill text, no KB build input). The
+  expert loader cuts each expertise file at 16,000 characters, and
+  `Agents/expertise/td_glsl.yaml` was 29,088, so the GLSL expert got a little over half.
+  The file is split by top-level key, whole blocks moved and no line changed: `td_glsl.yaml`
+  keeps the rules (overview, built-ins, what TouchDesigner declares itself, anti-patterns,
+  known problems, 13,534 characters) and the new `td_glsl_templates.yaml` holds the
+  templates, custom-uniform patterns, recipes and the reserved-word list (15,553). The
+  expert's config lists both, the templates last, so the rules, `td_problems.yaml` and
+  `td_parameters.yaml` all arrive in part 2 of the three-part prompt and part 3 holds only
+  templates. Whether a model reads a third part is unmeasured. The entry leaves
+  `KNOWN_CUT`; new hermetic tests hold both files whole across the parts and the
+  templates last.
 - **GLSL POP facts the second skills A/B round got wrong** (ticket 94; guidance and KB
   notes only, the notes take effect at the next KB rebuild, no KB was built here). Five of
   the eight GLSL POP trials booked PASS hold a shader that does not compile on 2025.33550.
@@ -321,6 +334,14 @@
   rule names the file that holds it, and `SKILL.md` no longer says to read "this whole file".
   Its session-start steps are for a project open in TouchDesigner, not for an offline build.
   `offline.md` names `td-network-analysis` for a project file the agent did not build.
+- **The how-to skill says why a POP or a material renders nothing** (ticket 119, the waiting
+  halves of tickets 42 to 44 and part of 05). `pops-and-rendering.md` gains: a POP made by a
+  script inside a Geometry COMP starts with its render flag off; points without primitives are
+  not drawn; what to check when a PBR or Phong render is black; never pulse `outputshader` from
+  a script; read an instancing field name from the source's own list; `delayed=True` on a read;
+  attributes are looked up by name. `live.md` says a wrong menu word set by a script lands on
+  the first entry with no error. Each fact was seen on 2025.33550, and the silent failures have
+  a KB note that takes effect at the next KB rebuild.
 - **The skill names the expert prompts** (ticket 20): `td-builder-howto` lists the six
   experts, what each is for and when to fetch it, and a test keeps the table, the expert
   folders and `get_expert_prompt` in step. Its manual GLSL compile check and old-name
@@ -647,6 +668,22 @@
 - **An overlap advisory in `td_validate` and `td_build_project`** (ticket 17, offline
   half): they name nodes that would overlap once built, docked helper DATs included
   (advisory, never an error).
+- **The rule for menu values, and an index of the KB's menu lists** (ticket 106, part A; two
+  new engine modules that nothing calls yet, so no build and no `td_validate` answer changes).
+  A menu parameter takes one of the menu's words; designs often hold its label, a position or
+  a misspelt word.
+  - `MCP/engine/core/menu_rule.py` judges one value. It writes the menu's own word only where
+    that is certain: an old word, another case, the whole label, the same letters and digits
+    (`hard_light` for `hardlight`), or a position no entry contradicts. Anything else is
+    refused with the menu's words and labels, the likely word if there is one, and
+    `{"raw": ...}` as the way to write the value unchecked. Render TOP `antialias` 4 is
+    refused: position 4 is `aa16`, and an entry `aa4` exists.
+  - `MCP/engine/core/menu_index.py` finds the KB's record for a node's parameter, also under
+    an old parameter name. It computes `menus_digest` again (ticket 95), and only a list the
+    KB build compared with TouchDesigner, unchanged since, lets the rule refuse. The published
+    KB 0.2.2 carries no such record, so on it nothing would be refused.
+  - On the staged KB for 2025.33550 the rule writes no wrong entry for 86,297 spelled labels
+    (482 refused), and for 27,561 position numbers it writes 25,800 and refuses 1,761.
 - **A skill installer with a manifest and a drift check** (ticket 23):
   `scripts/install_skills.py` (`install`/`update`, `check`, `uninstall`) copies every
   `Agents/<folder>/SKILL.md` and the files beside it, writes `.td-builder-skills.json`
@@ -670,6 +707,23 @@
   maps that could be lost (untracked, unpushed or outside git). `--check` exits 1 when
   the page is older than a ticket file or would read differently; `--offline` skips
   GitHub and says so on the page.
+  - *A blocker is a ticket number of up to three digits*, alone or in a list ("tickets 87,
+    84 and 104"). "After ticket 84" in the status line of an open ticket counts too, so
+    "ready-for-agent after tickets 84 and 88" is ready only when both are done. A longer
+    number, a date or a commit hash is never read as a ticket or a pull request.
+  - *An open ticket that waits says `blocked` beside its status* and is not under "Can
+    start now". One that says blocked while everything it waits for is done is flagged.
+  - *A status that starts with `needs-owner`, or says "asked of the owner", is the
+    owner's*; "the owner decided" is not a question. Tickets are in number order, 11
+    before 104.
+  - *A done ticket shows which acceptance criteria it did not meet.* An unticked line can end
+    in one result: ` — **partly:** …`, `**not met:**`, `**moved:** ticket N`, `**dropped:**`
+    or `**not checked:**`, each with its reason. The card lists those lines (dropped ones
+    are only counted), a moved one with the ticket it went to and that ticket's state, and
+    the warning says how many of each kind. The block "Done, with criteria still open" near
+    the top puts the most unmet first. Two results on one line, a result on a ticked line
+    and a move to no known ticket are flagged. A ticket that is not done keeps its plain
+    fraction.
 - **Each live edit is one undo step in TouchDesigner.** The webserver component wraps
   every edit it serves (create, update and delete through the node tools,
   `exec_node_method`, one whole `execute_python_script` call) in an undo block, so the
@@ -1273,10 +1327,11 @@
   binding, and a custom parameter's default binding. `register_component` joined them, so
   a bound parameter came back as `op('./a').par.X op('./a').par.X`, which is not valid
   Python. The mode number of the saved line says which texts are there and which mode is
-  in use, and the record now holds one: the binding of a bound parameter, else the first
-  text saved. A line the mode number does not account for is still reported whole. In the
-  palettes of 2025.33070 and 2025.33550 this changes 35 parameters of 4 components (34
-  were doubled, one tripled) and nothing else. The default is still marked as an
+  in use, and the record now holds one: the binding of a bound parameter, else its
+  expression (since ticket 124 a parameter at its constant reports the constant). A line
+  the mode number does not account for is still reported whole. In the palettes of
+  2025.33070 and 2025.33550 this changes 35 parameters of 4 components (34 were doubled,
+  one tripled) and nothing else. The default is still marked as an
   expression; the record has no field that says "binding", and none was added. Register a
   component again to refresh its record. The shipped KB does not change.
 - **A nightly replay compare that compared too little is red** (ticket 67). It exited 0
@@ -1374,6 +1429,21 @@
     and in one it did not, and exits 1. This is the `SKILL.md` copied alone over the old one.
   The tests grow their own skill folders in pytest's temporary folders; none reads or
   writes a real skills folder.
+- **The setup pages describe the how-to skill as a folder** (ticket 117; docs only). Since
+  tickets 112 and 113 the skill is `SKILL.md`, a core whose table "Which file to read" names the
+  file beside it each task needs, and the pages still linked `SKILL.md` alone as the skill. They
+  now link the folders `Agents/td-builder-howto/` and `Agents/td-network-analysis/` and name the
+  core and its table, not a fixed list of files, so a new file needs no page edit.
+  - The pages for Claude Desktop, Cursor and ChatGPT Desktop say what a client without skills
+    needs: the whole folder, or `SKILL.md` and the files its table names for the work at hand.
+    Given `SKILL.md` alone, the model has the core and a table pointing at files it cannot
+    read; the servers' always-on rules still arrive.
+  - The Claude Code page adds, by the installer's commands: start a new session after an
+    update (a loaded skill stays in a running session as it was); a hand copy of the old
+    one-file skill has only `SKILL.md`, `check` lists what it lacks, and `--adopt` takes it
+    over; a personal copy wins over a project copy of the same name, so an old personal copy
+    hides a newer project one.
+  - `Agents/README.md` no longer lists the skill's files by name.
 - **A rebuild into a OneDrive folder works** (ticket 71). Every build leaves its
   working folder `<name>.toe.dir` / `<name>.tox.dir` and its `.toc` beside the output
   (the agent-eval scorer and the builder tests read them; that stays as it was), and the
@@ -1436,6 +1506,23 @@
   (`value:`) and one `audio_reactive_visuals` range reached the KB as `op.param=` with
   nothing after; they arrive at the next KB build. A test fails when a recipe's setting
   comes out empty.
+- **A parameter of a registered component that sits at its constant reports the
+  constant** (ticket 124; review of pull request 162, finding 43). TouchDesigner keeps
+  the text of an expression or a binding that is switched off, beside the value in use.
+  `register_component` took any such text for the parameter's default expression and did
+  not give the value: `Stringfieldwidth` of the palette's `masterStringField` read
+  "default expression: None" where it is 119. The mode number of the saved line says
+  which one is in use. Read live in TouchDesigner 2025.33550 on parameters of three
+  palette components and on a copy with one parameter per mode: `eval()` gave the
+  constant on every one whose mode number says constant, and the text on the expression
+  and the binding that are in use. The record now holds the value in use. The unused
+  text is left out: it has no effect until someone switches the parameter's mode. A
+  colour or another parameter of several values had no default as soon as one of its
+  pieces had such a text; it now has one when all its pieces are at their constants. In
+  the palette of 2025.33070 and in that of 2025.33550 this changes 483 parameters of 95
+  components each: 274 held an unused text (464 or 465 were marked as an expression, 190
+  or 191 are now) and 209 had no default. Nothing else in a record changes. Register a
+  component again to refresh its record. The shipped KB does not change.
 - **The designer's build prompt no longer points at the operator index** (ticket 62):
   that index was quarantined with `td_operators_v2.yaml`; the sentence now says what the
   KB covers and how it marks retired operators, as `plan.md` does. A test fails if an

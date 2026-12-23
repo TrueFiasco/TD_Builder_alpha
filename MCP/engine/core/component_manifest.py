@@ -109,6 +109,15 @@ _PARM_TEXT_BITS = (0x10, 0x200, 0x200000)
 _PARM_BINDING_BIT = 0x200
 
 
+def _parm_text_in_use(td_mode) -> bool:
+    """Does the parameter run on a text saved after its constant? The last two bits of the
+    mode number are the mode in use: 0 constant, 1 expression, 2 export, 3 binding. In
+    constant mode TouchDesigner uses the constant and only keeps the text (ticket 124,
+    read live in 2025.33550), and an exported parameter runs on neither. A line without a
+    mode number says nothing: the text counts, as before."""
+    return td_mode is None or td_mode & 3 in (1, 3)
+
+
 def _parm_driving_text(texts, td_mode) -> str:
     """The one text that drives a parameter, from the texts saved after its constant
     (ticket 90: joined, a bound parameter read "X X", which is no Python). The binding
@@ -278,8 +287,9 @@ def manifest_from_tox(tox_path, timeout_s: int = EXTERNAL_MANIFEST_TIMEOUT_S) ->
     `interface_files` (W7 Δ7) carries the interface COMP's raw `.cparm` text (custom
     parameter DEFINITIONS live there) and its `.parm` VALUES (plain strings; non-default
     saved values live there) so the user-component engine can parse custom parameters
-    without a second toeexpand. Multi-component/indexed .parm values are omitted
-    (conservative).
+    without a second toeexpand. `parm_expressions` holds the expression or binding of the
+    parameters that run on one; a text saved beside a constant in use is not in it.
+    Multi-component/indexed .parm values are omitted (conservative).
 
     NOTE: the offline manifest name-sorts inputs/outputs — it is a NAME authority only,
     never a connector-index authority (index order ≠ name order on real comps)."""
@@ -361,14 +371,14 @@ def manifest_from_tox(tox_path, timeout_s: int = EXTERNAL_MANIFEST_TIMEOUT_S) ->
                     parm_values[pname] = _parm_effective_constant(
                         raw, first_field_only=True)
                     # AM4: a field after the constant is the par's expression
-                    # (or bind) text; the constant is only TD's last cached
-                    # value. Presence of that field decides, not the mode in use;
-                    # the mode number only picks one text out of several.
+                    # (or bind) text. While the par runs on it, the constant is
+                    # only TD's last cached value; in constant mode it is the
+                    # other way round and the text is left out (ticket 124).
                     fields = parm_quoted_fields(raw)
-                    if len(fields) >= 2:
+                    td_mode = getattr(pval, "td_mode", None)
+                    if len(fields) >= 2 and _parm_text_in_use(td_mode):
                         parm_expressions[pname] = _parm_driving_text(
-                            [f for f, _q in fields[1:]],
-                            getattr(pval, "td_mode", None))
+                            [f for f, _q in fields[1:]], td_mode)
                 # indexed/dict component values: omitted (conservative)
 
         return {

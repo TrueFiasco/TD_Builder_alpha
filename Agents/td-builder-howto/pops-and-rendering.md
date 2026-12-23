@@ -1,4 +1,4 @@
-# POPs: reading points and feedback loops
+# POPs, instancing and materials
 
 Part of `td-builder-howto`. [SKILL.md](SKILL.md) says when to read this file.
 
@@ -14,12 +14,33 @@ The POP is never behind: `op('pop1').points('P', startIndex=0, count=5)` and `op
 
 Symptom of hitting this: your fix obviously worked (you verified it in the script that set it) but the POP to CHOP still shows the old value.
 
+The reads (`points()`, `prims()`, `verts()`, `bounds()`, `numPoints()`, `numPrims()`, `numVerts()`) make TouchDesigner wait for the graphics card. With `delayed=True` it does not wait: a call hands over its result at the next call.
+
+`pointAttributes`, `vertAttributes` and `primAttributes` are looked up by name: `op('pop1').pointAttributes['P']`. An index gives `None`, with no error. An attribute is an object: `.size` is its number of components (there is no `numComps`), beside `.name`, `.type` and `.default`. The list `points()` returns cannot be sliced; wrap it in `list()` first (seen on 2025.33550 only).
+
 ## Feedback POPs — drive them yourself, then hand off
 
-A Feedback POP loop steps once per frame in which something cooks its end (a viewed render, a reader). Nothing pulling it: it does not advance; several `cook(force=True)` in one frame add no step (seen on 2025.33550 only). Two phases:
+A Feedback POP or Particle POP loop steps once per frame in which something cooks its end (a viewed render, a reader). Nothing pulling it: it does not advance; several `cook(force=True)` in one frame add no step (seen on 2025.33550 only). Two phases:
 
 **During the task — you drive the controls yourself.** Every feedback POP has two pulse params, `initializepulse` (snapshot the input and wait) and `startpulse` (begin the loop), and one toggle, `play` (on by default; off pauses the loop). Pulse via script (`op('fb').par.initializepulse.pulse()`, then `op('fb').par.startpulse.pulse()`), make sure `play` is on (`op('fb').par.play = True`; do not pulse it, a pulse holds it on for one frame only), keep something pulling the loop's end every frame (a viewed render, or a frame-start Execute DAT cooking the end Null), then verify state with `poptoCHOP`. Do not tell the user to press anything mid-task.
 
 **At hand-off — point the user at the interactive control.** The convention is keys `1`/`2`/`3` → `initializepulse`/`startpulse`/`play` (key 3 flips the toggle). Before telling the user to press them, check whether a keyboard CHOP wired to these controls already exists in the project. If it does, use the convention. If it doesn't, **search the KB for a feedback POP + keyboard-wiring exemplar** (`find_operator_examples('keyboardinCHOP')`, `find_similar_networks` with the right keywords) — the exemplar is the source of truth for the create-and-wire tool calls. If the KB has no such exemplar, tell the user it's missing rather than improvising, and fall back to telling them how to drive the controls from a Text DAT (`op('fb').par.initializepulse.pulse()` etc.). Flag the missing exemplar — it's worth adding to the KB.
 
 You cannot read keyboard input via the MCP. Keys 1/2/3 are for the user after hand-off, not your input channel.
+
+## POPs that draw nothing
+
+Both leave the render empty and report nothing (seen on 2025.33550 only):
+
+- **A POP made by a script inside a Geometry COMP starts with its render flag off.** Switch it on for the output POP: `op('geo1/null1').render = True`. The display flag is not needed.
+- **Points without primitives are not drawn.** `op('pop1').numPrims()` is 0 then. How an operator makes point primitives is in the KB: `hybrid_search('render the points of a POP')`.
+
+## Instancing: read the field names from the source
+
+A field parameter of a Geometry COMP (`instancetx` and the others) takes a name its source offers. Before you set one, read the names: `op('geo1').par.instancetx.menuNames` lists them as soon as `instanceop` is set, in the same script too. The KB says what the names look like for each kind of source, not which ones yours has (seen on 2025.33550 only).
+
+## Materials and lights
+
+**A PBR or Phong render that is black or nearly black, with no warning:** check that the render has a light (with none, both materials are black), that `metallic` on the PBR MAT is 0 unless the surface is a metal (at its default 1, a point light alone leaves it nearly black), and that an Environment Light COMP has a map in `envlightmap` (without one it adds no light). Seen on 2025.33550 only; more causes: `hybrid_search('black or empty render')`.
+
+**Never pulse `outputshader` on a PBR MAT or Phong MAT from a script.** It opens a dialog, and a dialog opened by a script stops every later answer (rule 3, `live.md`).

@@ -434,15 +434,16 @@ def custom_parameters_from_skeleton(skeleton: dict) -> Tuple[List[dict], List[st
     """Custom parent parameters with EFFECTIVE defaults: the .cparm definition
     default, overridden by the interface COMP's saved .parm value when the .tox
     carries a non-default (values live in .parm, definitions in .cparm). A par
-    whose saved line carries an expression records that expression as its
-    default (default_is_expression), never the cached constant beside it."""
+    that runs on an expression records that expression as its default
+    (default_is_expression), never the cached constant beside it. A par at its
+    constant records the constant, also when a text is saved beside it."""
     files = skeleton.get("interface_files") or {}
     text = files.get("cparm")
     if not text:
         return [], []
     _pages, pars, warnings = parse_cparm(text)
     overrides = files.get("parm_values") or {}
-    # AM4: pars whose saved .parm line carries an expression (or bind) field.
+    # AM4: pars that run on the expression (or binding) of their saved .parm line.
     # Their constant is TD's stale cache of the last value, never the truth.
     exprs = files.get("parm_expressions") or {}
     declared = {rec["name"] for rec in pars}

@@ -51,6 +51,14 @@ def _is_component_node(node: Dict[str, Any]) -> bool:
     return bool(node.get("palette") or node.get("external_tox") or node.get("externaltox"))
 
 
+def _root_comp(meta: Dict[str, Any]) -> str:
+    """The name of the root component the design's ``meta`` gives, or ``project1``, which
+    is what the build writes: ``null``, a number or a list there ended the walk over the
+    nodes inside the components, and none of them was judged (ticket 145)."""
+    root = meta.get("root_comp")
+    return root if isinstance(root, str) and root.strip() else "project1"
+
+
 def _key_not_text(node: Dict[str, Any]) -> Optional[str]:
     """``"type"`` or ``"family"`` when a node gives it and it is not text, else None."""
     for key in ("type", "family"):
@@ -183,7 +191,7 @@ class FormatConverter:
         metadata = Metadata(
             project_name=meta.get("project_name", "untitled"),
             mode=meta.get("mode", "toe"),
-            root_comp=meta.get("root_comp", "project1")
+            root_comp=_root_comp(meta)
         )
 
         written_at = _wires.inputs_at(builder_json)    # before two descriptions are joined
@@ -240,7 +248,7 @@ class FormatConverter:
                                                 written_at, entries)
 
         # Extract connections from per-operator inputs (existing path)
-        connections = self._extract_connections_from_operators(operators)
+        connections = self._extract_connections_from_operators(operators, metadata.root_comp)
         # ... and in step with it where each of them is written (ticket 157)
         wire_places = [entries.get(id(inp)) for op in operators for inp in op.inputs]
 
@@ -281,6 +289,13 @@ class FormatConverter:
         # depth) is kept for the reference stage (its path) and the semantic stage (its
         # operator type; not its parameters, see _nested_operators).
         network.declared_paths = declared_paths(builder_json, metadata.root_comp, as_tox)
+        # The helper DATs the build docks to them (``g_pixel`` beside a GLSL TOP ``g``) and
+        # knows by name (core/wires.py): a wire may come from one, and none goes into one.
+        network.docked_paths = {
+            f"/{metadata.root_comp}/{path}"
+            for path, host in _node_layout.docked_paths(builder_json, as_tox=as_tox).items()
+            if _wires.names_an_operator(path.split("/")[-1], (host,),
+                                        _node_layout.load_docked_specs())}
         # The custom parameters each top-level operator declares, by its path: its own
         # parameters, which the semantic stage must not take for unknown ones.
         network.custom_par_names = {
@@ -417,7 +432,8 @@ class FormatConverter:
         family that is none. A palette / external .tox reference states no type to judge."""
         if _is_component_node(node):
             return None
-        label = f"{where} ('{node.get('path') or node.get('name')}')"
+        name = node.get("path") or node.get("name")
+        label = f"{where} ('{name}')" if name else where
         for key in ("type", "family"):
             if node.get(key) is not None and not isinstance(node.get(key), str):
                 return (f"{label}: \"{key}\" must be a string, e.g. \"type\": \"TOP:noise\" or "
@@ -429,13 +445,9 @@ class FormatConverter:
                     f"disagree. Give the family once, e.g. \"type\": \"{prefix}:"
                     f"{type_str.split(':', 1)[1]}\".")
         if not family_str:
-            return (f"{label} has no operator family. Give \"type\": \"TOP:noise\" (or \"type\": "
-                    f"\"noise\" with \"family\": \"TOP\"); a palette component takes "
-                    f"\"palette\": \"<name>\" and an external .tox \"external_tox\": "
-                    f"\"<file>.tox\", with no type.")
+            return _design_parts.no_family(label)
         if family_str not in _FAMILIES:
-            return (f"{label}: '{family_str}' is not an operator family. Use one of "
-                    f"{', '.join(_FAMILIES)}, e.g. \"type\": \"TOP:noise\".")
+            return _design_parts.not_a_family(label, family_str, _FAMILIES)
         return None
 
     def _types_not_text(self, builder_json, top_level, root_comp: str,
@@ -514,26 +526,35 @@ class FormatConverter:
         unreadable: List[Dict[str, Any]] = []
         operators: List[Dict[str, Any]] = []
         top_level = []
-        for where, node, problem, about_type in self._top_level(builder_json):
+        for at, (where, node, problem, about_type) in enumerate(self._top_level(builder_json)):
             top_level.append(node)
+            if problem and not about_type and isinstance(node, dict) \
+                    and not _is_component_node(node):
+                # Ticket 145: an operator with no usable name. The build writes it all the
+                # same (``op1``), so its type is judged all the same.
+                problem = self._type_problem(node, where)
+                about_type = bool(problem)
             if problem:
                 if about_type:
                     unreadable.append({"message": problem, "stated": node.get("type")})
                 continue
             family, type_name = self._top_level_type(node)
-            name = str(node.get("path") or node.get("name")).strip("/")
+            name = str(node.get("path") or node.get("name") or f"op{at}").strip("/") or f"op{at}"
             operators.append({"path": "/" + name, "name": name.split("/")[-1],
                               "family": family, "type": type_name, "parameters": {},
                               "location": where, "stated": node.get("type")})
-        unreadable.extend(self._types_not_text(
-            builder_json, top_level, meta.get("root_comp", "project1"), meta))
+        root_comp = _root_comp(meta)
+        unreadable.extend(self._types_not_text(builder_json, top_level, root_comp, meta))
         try:
             as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
                       and _design.uses_parent_form(builder_json))
-            nested = self._nested_operators(builder_json, top_level,
-                                            meta.get("root_comp", "project1"), as_tox)
-        except Exception:  # noqa: BLE001 -- a design no reader can walk: the build names it
+            nested = self._nested_operators(builder_json, top_level, root_comp, as_tox)
+        except Exception as fault:  # noqa: BLE001 -- not judged is refused, never passed
             nested = []
+            unreadable.append({"message": (
+                "The operators inside the components of this design could not be read, so "
+                f"their types were not checked ({type(fault).__name__}: {fault})."),
+                "stated": None})
         return unreadable, operators + nested
 
     def _nested_operators(self, builder_json, converted, root_comp: str,
@@ -544,7 +565,9 @@ class FormatConverter:
         node states (read as a top-level node's are), else those of the token the builder
         writes for it; a container that gives no type is a Container COMP, a palette or
         external .tox placeholder a Base COMP. A node whose type cannot be read at all is
-        not judged here: ``_types_not_text`` has the sentence for it.
+        not judged here: ``_types_not_text`` has the sentence for a type that is not text,
+        ``design_parts.settle`` for a missing type and a family that is none. Both tools
+        ask both.
 
         ``"parameters"`` is always empty: the semantic stage looks every name it is given
         up in the KB's parameter list, and that check stays at the top level until the
@@ -574,8 +597,8 @@ class FormatConverter:
                 placed = family not in _FAMILIES or not type_name or ":" in type_name
                 if placed:
                     family, _, type_name = node.token.partition(":")
-                if family not in _FAMILIES or not type_name:
-                    continue
+                if family not in _FAMILIES or not type_name.strip():
+                    continue    # design_parts.settle has the sentence for it
             out.append({"path": "/" + node.path, "name": node.name, "family": family,
                         "type": type_name, "parameters": {},
                         "custom_parameters": sorted(_declared_custom_names(raw)),
@@ -659,7 +682,7 @@ class FormatConverter:
         type_name = type_str
 
         # Get flags (with defaults)
-        flags_data = node.get("flags", {})
+        flags_data = node.get("flags") or {}    # no object: design_parts.settle refused it
         flags = Flags(
             display=flags_data.get("display", False),
             render=flags_data.get("render", False),
@@ -807,8 +830,10 @@ class FormatConverter:
 
         return node
 
-    def _extract_connections_from_operators(self, operators: List[Operator]) -> List[Connection]:
+    def _extract_connections_from_operators(self, operators: List[Operator],
+                                            root_comp: str = "project1") -> List[Connection]:
         """Extract connections from operator inputs."""
+        paths = {operator.path for operator in operators}
         connections = []
         for operator in operators:
             for inp in operator.inputs:
@@ -818,8 +843,13 @@ class FormatConverter:
                     # Relative - resolve to parent
                     if operator.parent:
                         source_path = f"{operator.parent}/{source_path}"
-                    else:
+                    elif f"/{source_path}" in paths or source_path.startswith(f"{root_comp}/"):
                         source_path = f"/{source_path}"
+                    else:
+                        # An operator given by its name alone has the path "/<name>". What
+                        # is no such operator (a component's Out op, a docked helper DAT)
+                        # is named from the root, as a wire in "connections" names it.
+                        source_path = f"/{root_comp}/{source_path}"
 
                 connections.append(Connection(
                     source=source_path,

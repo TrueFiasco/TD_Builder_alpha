@@ -2356,6 +2356,30 @@
   every helper with a link parameter (callbacks, shader, rules and table DATs), in a
   `.toe` and a `.tox`, inside a component as well. A link the design sets is kept, and an
   operator of that name that is no DAT is not linked when it comes first.
+- **A conversion operator wired from a component reads that component** (ticket 168, review
+  finding 58). The build turns the first wire into a conversion operator (`sopto`, `topto`
+  and `datto` CHOP, `chopto` TOP, SOP and DAT, `sopto` DAT) into its source parameter. It
+  kept only the last part of the source's path: a wire from `shape`, or from
+  `shape/out1`, gave `op('out1')`, which is another operator at that level or none. The
+  build answered SUCCESS, and inside a component `td_validate` called the design valid.
+  - The parameter gets the path the operator sees the source by, `op('shape/out1')`, at
+    any depth, in a `.toe` and a `.tox`. A source above the operator keeps its way up
+    (`op('../b')`).
+  - `td_validate` calls such a wire valid at the top level too, when the Out op is of the
+    family the operator reads. It refused it there ("Cannot connect SOP to CHOP").
+  - A wire and a source parameter that name two operators (`b` wired in, `"sop": "b2"`)
+    are refused by both tools in one sentence. The parameter won before and the wire was
+    lost without a word. With the same operator in both it builds as before. An
+    expression is judged only when it is `op('...')`; a SOP wired into a CHOP to SOP is
+    that operator's real input and is no second source.
+  - The rules are in `MCP/engine/core/wires.py` (`seen_from`, `source_named`,
+    `two_sources`), where both tools ask.
+  - Measured on 3,096 designs, each through `td_validate` and both builders before and
+    after: all 1,431 of the corpus with a conversion operator or a wire from a component,
+    every fourth of the rest, and the 42 hand-written ones for conversion operators. The
+    only built files that differ are those of 28 of the 33 designs written for this
+    change. 41 designs are refused now for two sources: 39 made at random, 2 written for
+    it.
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

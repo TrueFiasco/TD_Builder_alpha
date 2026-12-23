@@ -175,6 +175,10 @@ class LogicalValidator:
             return False
         if self._are_families_compatible(sf, tf):
             return False
+        # From a component's Out op into a conversion operator that reads its family: the
+        # build turns the wire into the operator's source parameter (ticket 168).
+        if heads[1] not in components and sf == self._converts_from(operator_map[target]):
+            return False
         return ValidationError(
             code="INCOMPATIBLE_CONNECTION_TYPES",
             stage="logical",

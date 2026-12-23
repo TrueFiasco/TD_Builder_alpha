@@ -388,10 +388,12 @@
   - *Operator types are checked at every depth.* `td_validate` looked up the type of a
     top-level operator only; a made-up type inside a container or a component is now an
     error too, named by its path.
-  - *A wire that repeats a reference.* A Render TOP wired from the geometry it also names
-    is accepted. That held for `"parameters": {"geometry": "geo1"}` and not for the same
+  - *A wire that repeats a reference.* The wire rules take a wire into an operator
+    without inputs as the reference it repeats (a Render TOP wired from the geometry it
+    also names). They did so for `"parameters": {"geometry": "geo1"}` and not for the same
     reference written as an expression (the operator's `expressions`, or an expression
-    listed apart), which `td_validate` and the build both refused.
+    listed apart), which `td_validate` and the build refused with "takes no inputs". Both
+    spellings now get one answer.
   - *Input counts go by the type the builder writes.* `td_validate` asked with the family
     the design states, so an operator whose type names no family was never judged: two
     `glsl_mat` operators wired together inside a component passed `td_validate` and were

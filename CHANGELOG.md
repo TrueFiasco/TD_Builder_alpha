@@ -2245,6 +2245,16 @@
   (248 of those exports lose an unused text), and 2,063 expressions lose a second text
   or the end of their constant. The skill `td-network-analysis` says what the value of a
   `reference` is and where its driver is named. `mode='full'` is unchanged.
+- **A built Script POP and glTF In COMP come with their callbacks DAT** (ticket 103).
+  Made in TouchDesigner, both have a Text DAT docked below them that their `callbacks`
+  parameter names. The builder's table (`KB/docked_dats.json`) had no entry for them, so
+  a Script POP built offline had nowhere to put its code. Both join the table, with the
+  text TouchDesigner 2025.33550 gives a new one (read live, compared by checksum). Code
+  in a design's `callbacks` field goes in that DAT, and a design that names its own DAT
+  gets no second one. `get_operator_info` now lists the DAT for both. Art-Net DAT has a
+  callbacks DAT in TouchDesigner too, but its text has not been read, so a built one
+  still has none. A test goes over all 61 operators of the KB with a `callbacks`
+  parameter and holds the reason for each of the eight without an entry.
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

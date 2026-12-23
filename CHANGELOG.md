@@ -3,6 +3,26 @@
 ## Unreleased
 
 ### Changed
+- **GLSL POP facts the second skills A/B round got wrong** (ticket 94; guidance and KB
+  notes only, the notes take effect at the next KB rebuild, no KB was built here). Five of
+  the eight GLSL POP trials booked PASS hold a shader that does not compile on 2025.33550.
+  The GLSL expert's `build.md` showed `v[id] = ...` with the comment "'v' selected in Output
+  Attributes", which reads as if selecting were enough: it is not, the input points must
+  carry the attribute (or it is made on the Create Attributes page). The file now says so
+  beside each write, and adds four facts where its templates show the pattern: `P` is a
+  `vec3`, not a `vec4`; there is no `TDTime` and no `TDNumPts()` (count with
+  `TDNumElements()`, bring time in as a uniform); TouchDesigner sets the workgroup size,
+  which depends on the graphics card, so a `layout(local_size_x = ...) in;` line with
+  another size fails; a GLSL TOP pixel shader declares `out vec4 fragColor;` itself. Two
+  notes of its boids example are corrected too: `TDIn_Nebr` returns a `uint`, not a float,
+  and a `TDIn_` name keeps the attribute's case. The same facts go into the KB notes of the
+  GLSL POP, its `outputattrs` parameter and the GLSL TOP (`kb_build/common.py`). Each fact
+  was proven once in TouchDesigner 2025.33550 with a shader of two or three lines, compile
+  result read from the Info DAT, and every `td_glsl.yaml` template and every GLSL POP code
+  block of the expert file still compiles there. The always-on rules and the skill are
+  unchanged. New hermetic checks in `tests/unit/test_expertise_glsl_and_parameters.py` hold
+  the expert's GLSL POP code to these facts and every template that writes `fragColor` to
+  its declaration.
 - **KB build: a page's search entry holds its written stub and the call that reads it**
   (ticket 56, after ticket 73; build code only, takes effect at the next KB rebuild, no KB
   was built here). `kb_build/ingest_concepts.page_stub` takes the stub of the tracked

@@ -34,7 +34,7 @@ py -3.11 eval/run_eval.py --backend enhanced --repeats 5 \
 | `gen_corrections.py` | — | regenerates that file from the approved edit list and the measurement (`--check`); for a later build also from what it changed (`--previous-measured`) |
 | `machine_menus.py` | — | drops the values of menus TouchDesigner fills from the machine (addresses, fonts, devices) and marks them `machine_menu`; used by both of the above |
 | `td_stubs.py` / `opsnippets.py` | — | read Python facts and OPSnippets examples from the installed TouchDesigner |
-| `wiki_html.py` | — | one parse for every wiki page the build reads: paragraphs, list items, table rows and code blocks as plain text; the table of contents, edit links and glossary tooltips are not text |
+| `wiki_html.py` | — | one parse for every wiki page the build reads: paragraphs, list items, table rows and code blocks as plain text; the table of contents, edit links, glossary tooltips, the box that links a category's pages, the build picker and the wiki's own error messages are not text |
 | `wiki_pages.py` | — | page records (`concepts`): their own names and their whole text, read again from the corpus HTML each build |
 | `chunking.py` | — | splits long text into chunks the embedding model reads whole (256 tokens), counted with the model's tokenizer |
 | `ingest_palette.py` | 6.4 | `block_overview` / `block_usecase` / `block_io` |

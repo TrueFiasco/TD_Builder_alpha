@@ -14,6 +14,10 @@ list of blocks in reading order:
 Not text of the article, and skipped: the table of contents, the "[edit]"
 links, citation marks, scripts and styles, and the glossary tooltips the wiki
 appends to a page (their definitions used to be copied into the page text).
+So are three things the wiki's templates put at the end of a page: the box that
+links every page of the page's category (the same 3,000 characters on each of
+133 palette pages), the "TouchDesigner Build:" picker with its paragraph, and
+an error message of the wiki itself.
 
 Ticket 73: the earlier parsers kept paragraphs only. List items, code blocks
 and table cells were dropped, and the guide parser lost every line after a
@@ -30,7 +34,10 @@ _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "me
          "param", "source", "track", "wbr"}
 # Elements whose whole content is not article text.
 _SKIP_TAGS = {"script", "style"}
-_SKIP_CLASSES = {"mw-editsection", "mw-lingo-tooltip", "mw-lingo-definition", "toc", "reference"}
+# "error" is how MediaWiki marks a message of its own (a template that failed).
+_SKIP_CLASSES = {"mw-editsection", "mw-lingo-tooltip", "mw-lingo-definition", "toc", "reference",
+                 "error"}
+_NAV_CELL = "navBox"         # the heading cell of the box that links a category's pages
 # Block-level containers: their start and end close the paragraph being read.
 _BLOCK_TAGS = {"p", "div", "blockquote", "center", "section", "figure", "figcaption",
                "dl", "dt", "dd", "hr", "caption"}
@@ -103,7 +110,8 @@ class _Parser(HTMLParser):
         self.blocks: list[Block] = []
         self.has_toc = False
         self.redirect = False
-        self._skip: list | None = None      # [tag, depth] while inside skipped content
+        # [tag, depth, the end of it also ends a table] while inside skipped content
+        self._skip: list | None = None
         self._buf: list[str] = []           # text of the paragraph / list item being read
         self._li: tuple[int, str] | None = None   # (depth, marker) when _buf is a list item
         self._lists: list[list] = []        # open lists: [tag, items so far]
@@ -143,7 +151,16 @@ class _Parser(HTMLParser):
                 self._skip[1] += 1
             return
         if tag not in _VOID and self._skipped(tag, attrs):
-            self._skip = [tag, 1]
+            self._skip = [tag, 1, False]
+            return
+        if tag == "select":                  # the build picker: its paragraph is its label
+            if self._li is None and self._cell is None and self._head is None:
+                self._buf = []
+            self._skip = [tag, 1, False]
+            return
+        if (tag in ("th", "td") and self._table
+                and _NAV_CELL in (dict(attrs).get("class") or "").split()):
+            self._skip = ["table", 1, True]  # the rest of this table is the box
             return
         if "redirectMsg" in (dict(attrs).get("class") or ""):
             self.redirect = True
@@ -192,7 +209,12 @@ class _Parser(HTMLParser):
             if tag == self._skip[0]:
                 self._skip[1] -= 1
                 if self._skip[1] == 0:
+                    ends_table = self._skip[2]
                     self._skip = None
+                    if ends_table:
+                        self._table -= 1
+                        if not self._table:
+                            self._row = self._cell = None
             return
         if self._cell is not None:
             if tag == "table" and self._table > 1:

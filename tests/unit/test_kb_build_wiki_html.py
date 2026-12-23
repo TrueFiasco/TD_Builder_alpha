@@ -143,3 +143,42 @@ def test_a_cell_keeps_the_list_inside_it():
            '<li>two</li></ul></td></tr></table></div>')
     rows = [b.text for b in W.parse(raw).blocks if b.kind == "row"]
     assert rows == ["mode | one two"]
+
+
+# The end of a palette page as the wiki writes it: the build picker, then the
+# box that links every page of the category. Neither is text of the article.
+NAV_PAGE = """<div class="mw-parser-output">
+<h2><span class="mw-headline" id="Operator_Outputs">Operator Outputs</span></h2>
+<ul><li>Output 0 - A CHOP with one channel per note.</li></ul><p><br>
+TouchDesigner Build: <select onchange="location=this.value;"><option value="a">Latest\\n<option
+ value="b">2023.11280<option value="c">2022.24140</select><span class="error">Error while
+ fetching data from URL http://example.invalid/api.php : no answer.</span></p>
+<table><tbody><tr><th class="navBox"><span class="mw-lingo-term">Palette</span>
+</th></tr><tr><td><span class="catList navigation-not-searchable"><a href="x">Palette </a></span>&bull;
+<span class="catList navigation-not-searchable"><a href="y">Palette:arcBallCamera </a></span>&bull;
+<span class="catList navigation-not-searchable"><a href="z">Palette:bloom </a></span></td></tr></tbody></table>
+<p>A last line of the article.</p>
+<table><tbody><tr><th>Par</th><th>Meaning</th></tr><tr><td>Note</td><td>pitch</td></tr></tbody></table>
+</div>"""
+
+
+def test_the_box_that_links_every_page_of_a_category_is_not_text():
+    """133 palette pages ended in the same 3,000 characters of page names."""
+    text = W.render(W.parse(NAV_PAGE).blocks)
+    assert "arcBallCamera" not in text and "\u2022" not in text
+    assert "Palette" not in text
+    # the page's own text around the box, and a real table after it, are kept
+    assert text == ("Operator Outputs\n\n- Output 0 - A CHOP with one channel per note.\n\n"
+                    "A last line of the article.\n\nPar | Meaning\nNote | pitch")
+
+
+def test_the_build_picker_and_a_wiki_error_message_are_not_text():
+    text = W.render(W.parse(NAV_PAGE).blocks)
+    for junk in ("TouchDesigner Build", "Latest", "2023.11280", "Error while", "example.invalid"):
+        assert junk not in text, junk
+
+
+def test_a_wiki_error_message_alone_is_not_text():
+    page = ('<div class="mw-parser-output"><p>Real text. <span class="error">Error while fetching '
+            'data from URL http://example.invalid/x</span> More text.</p></div>')
+    assert W.render(W.parse(page).blocks) == "Real text. More text."

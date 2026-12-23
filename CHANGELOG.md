@@ -24,6 +24,10 @@
     The build now reads each page again from the wiki HTML of the build corpus
     (`kb_build/wiki_pages.py`; nothing is downloaded) and stores list items, code blocks
     and table rows as plain text, without the tooltip text the old parse had copied in.
+    Three things the wiki's templates put at the end of a page are left out too: the box
+    that links every page of a category (the same 3,000 characters on each of 133 palette
+    pages), the "TouchDesigner Build:" picker, and the wiki's own error messages (three
+    stored pages held a failed-request message in place of their text).
     676 of 711 records are read again and 7 second copies follow them; the other 28 (no
     page file, or a numbered file that is another page in this corpus) keep their old text
     and are counted in the build output and in `metadata.concept_pages`.

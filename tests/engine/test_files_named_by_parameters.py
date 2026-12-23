@@ -72,6 +72,45 @@ def test_the_list_has_its_shape():
     assert DATA.read_text(encoding="utf-8") == gen.gen_corrections.dumps(data)
 
 
+# TouchDesigner gives these the style File, and the operator writes the file (ticket 180).
+WRITERS = [("CHOP", "midiout"), ("COMP", "gltfout"), ("POP", "alembicout"), ("POP", "fileout")]
+
+
+def test_an_operator_that_writes_its_file_takes_none():
+    ops = json.loads(DATA.read_text(encoding="utf-8"))["operators"]
+    assert sorted(gen.WRITES) == [(f"{family}:{kind}", "file") for family, kind in WRITERS]
+    for token, code in gen.WRITES:
+        assert ops[token][code] == "FileSave" and fp.style(token, code) is None, token
+        assert gen.WRITES[token, code], "each has its reason"
+        assert f"{token} {code}" in gen.ABOUT["not as measured"], token
+
+
+def _measured(style):
+    kb = {"operators": [{"type": "operator", "name": "Lamp Out TOP", "family": "TOP"},
+                        {"type": "operator", "name": "Lamp In TOP", "family": "TOP"}]}
+    pars = {"file": {"style": style}} if style else {"play": {"style": "Toggle"}}
+    return {"td_build": "099.2025.33550", "operators": {
+        "Lamp Out TOP": {"pars": pars}, "Lamp In TOP": {"pars": {"file": {"style": "File"}}}}}, kb
+
+
+def test_a_new_measurement_keeps_the_exceptions(monkeypatch):
+    monkeypatch.setattr(gen, "WRITES", {("TOP:lampout", "file"): "The lamp file to export."})
+    measured, kb = _measured("File")
+    assert gen.generate(measured, {}, {}, kb)["operators"] == {
+        "TOP:lampin": {"file": "File"}, "TOP:lampout": {"file": "FileSave"}}
+
+
+@pytest.mark.parametrize("style, match", [
+    ("FileSave", r"TOP:lampout file: TouchDesigner gives it the style FileSave now"),
+    (None, r"TOP:lampout file: the measurement does not list it"),
+])
+def test_an_exception_that_fits_the_measurement_no_more_is_refused(monkeypatch, style, match):
+    monkeypatch.setattr(gen, "WRITES", {("TOP:lampout", "file"): "The lamp file to export."})
+    measured, kb = _measured(style)
+    with pytest.raises(ValueError, match=match):
+        gen.generate(measured, {}, {}, kb)
+
+
 def test_a_stray_word_is_counted():
     data = json.loads(DATA.read_text(encoding="utf-8"))
     for spoil in (lambda d: d["operators"].__setitem__("TOP:moviefilein", {"file": "Str"}),
@@ -209,6 +248,15 @@ def test_a_movie_file_in_with_a_file_names_it(tmp_path, tox):
         "a web address", "empty"])
 def test_what_names_no_file_of_the_project_is_not_listed(tmp_path, tox, op):
     b = _build(tmp_path, [op], tox)
+    assert b.files_needed() == SELF_CONTAINED.format("p.tox" if tox else "p.toe")
+
+
+@pytest.mark.requires_kb
+@BOTH
+@pytest.mark.parametrize("family, kind", WRITERS)
+def test_a_file_the_operator_writes_is_not_listed(tmp_path, tox, family, kind):
+    b = _build(tmp_path, [{"name": "a", "type": kind, "family": family,
+                           "parameters": {"file": "out/take1.dat"}}], tox)
     assert b.files_needed() == SELF_CONTAINED.format("p.tox" if tox else "p.toe")
 
 

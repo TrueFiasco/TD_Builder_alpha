@@ -5,7 +5,8 @@ the codes of the parameters TouchDesigner 2025.33550 gives the style File, Folde
 FileSave, each with its style. kb_build/gen_file_parameters.py writes it from a
 measurement of that build. The list ships with the engine, so the build needs no knowledge
 base to say which files a built file names; the KB build reads the same file. Style
-FileSave (a file the operator writes) is passed over here: nothing has to carry it.
+FileSave (a file the operator writes) is passed over here: nothing has to carry it. Four
+writers TouchDesigner gives the style File are FileSave in the list (its ``_about``).
 
   ``style(token, code)``   "File", "Folder" or None.
   ``named(style, value, default=None)``

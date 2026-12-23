@@ -194,6 +194,8 @@ def create_node(**kwargs) -> Result:
         - nodeName: Optional. Name for the new node.
         - nodeX, nodeY: Optional. Whole numbers; place the node (and its docked
           children) at creation.
+        - menuHints, menuRaw: Optional. What the caller knows about the menu values
+          in ``parameters`` (MCP API 1.17.0; api_service._MenuWrites).
     """
     log_message(f"create_node called with kwargs: {kwargs}", LogLevel.DEBUG)
 
@@ -223,6 +225,8 @@ def create_node(**kwargs) -> Result:
         parameters=parameters,
         node_x=body.get("nodeX"),
         node_y=body.get("nodeY"),
+        menu_hints=body.get("menuHints"),
+        menu_raw=body.get("menuRaw"),
     )
 
 
@@ -233,6 +237,8 @@ def update_node(**kwargs) -> Result:
     Request body:
         - nodePath: Required. Path to the node.
         - properties: Required. Dict of property name-value pairs.
+        - menuHints, menuRaw: Optional. What the caller knows about the menu values
+          in ``properties`` (MCP API 1.17.0; api_service._MenuWrites).
     """
     log_message(f"update_node called with kwargs: {kwargs}", LogLevel.DEBUG)
 
@@ -253,7 +259,12 @@ def update_node(**kwargs) -> Result:
             "error": "Missing required parameter: properties (must be object)"
         }
 
-    return api_service.update_node(node_path, properties)
+    return api_service.update_node(
+        node_path,
+        properties,
+        menu_hints=body.get("menuHints"),
+        menu_raw=body.get("menuRaw"),
+    )
 
 
 def delete_node(**kwargs) -> Result:

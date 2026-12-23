@@ -62,6 +62,13 @@ def test_compare_names_what_changed():
     assert compare.verdict_changes(before, after) == {("validate", "valid", "refused"): ["k"]}
     refused = {"k": dict(after["k"], toe={"exception": "ValueError: no", "files": {}})}
     assert ("toe", "built", "refused") in compare.verdict_changes(before, refused)
+    # the type check td_build_project makes before it builds is a part of its own
+    typed = {"k": dict(before["k"], types={"refused": [], "unknown_types": []})}
+    stopped = {"k": dict(before["k"], types={"refused": ["Operator type 'TOP:x' does not exist"],
+                                             "unknown_types": ["TOP:x"]})}
+    assert set(compare.compare(typed, stopped)["k"]) == {"types"}
+    assert compare.verdict_changes(typed, stopped) == {("types", "accepted", "refused"): ["k"]}
+    assert compare.types_verdict({"missing": "before ticket 84"}) == "missing"
 
 
 @pytest.mark.requires_kb
@@ -92,3 +99,10 @@ def test_a_snapshot_is_the_same_twice_and_shows_a_build(tmp_path):
     assert any(path.endswith("/x.n") and "/c/" in path for path in comp["tox"]["files"])
     assert not any("work_one" in json.dumps(entry) for entry in snaps[0].values())
     assert compare.validate_verdict(snaps[0][by_source["refused"]]["validate"]) == "refused"
+    # the tool's type check: nothing to say of the first two, td_validate's sentence for
+    # the operator that has no type and no family
+    assert plain["types"] == comp["types"] == {"refused": [], "unknown_types": [],
+                                              "design_changed": False}
+    stopped = snaps[0][by_source["refused"]]["types"]
+    assert compare.types_verdict(stopped) == "refused"
+    assert "operators[0] ('a') has no operator family" in stopped["refused"][0]

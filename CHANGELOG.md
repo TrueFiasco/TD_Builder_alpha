@@ -1279,8 +1279,9 @@
     `td_build_project` such a type reaches them only inside a component operator, and
     there only as `glsl`, `glslmulti` or `timer`. At the top level both tools refuse a
     type with no family; `glsl_top`, `glsltop` and `glslTop` at any place, and every one
-    of these types in a `containers` entry, are refused by the build tool's own type
-    check before the builder runs, while `td_validate` calls them valid (ticket 84).
+    of these types in a `containers` entry, were refused by the build tool's own type
+    check before the builder ran, while `td_validate` called them valid. Since ticket 84
+    the tool has no check of its own and builds them inside a component.
   - *With `KB/docked_dats.json` missing* the builder fell back to a built-in table (the
     GLSL TOP) and the planner to nothing. There is one loader and one fallback now.
   - *A `.tox` design that uses `"parent"`.* The `.tox` builder puts such an operator
@@ -1313,6 +1314,63 @@
   Still open: a `.toe` build does not read `"parent"` (it writes the operator at the top
   level and says nothing), and an expression listed at design level that sets a docked
   DAT's parameter is not yet seen by the planner; both belong to ticket 59.
+- **`td_build_project` judges an operator type as `td_validate` does** (ticket 84).
+  The build tool had a type check of its own in front of the builder. It walked a design
+  by its own rule, so the two tools gave two answers for one design, in both directions:
+  - *Refused by the tool, valid in `td_validate`.* A type with no family inside a
+    component that the builder places on a real operator: `glsl_top`, `glsltop`,
+    `glslTop` in a Base COMP, every such type in a `containers` entry, `timer` in a
+    container named `audio_in`. The tool answered "Unknown operator types — not in
+    registry".
+  - *Built by the tool, refused by `td_validate`.* A type with no family that the builder
+    places on an operator that does not exist: `timer` in a Base COMP became `TOP:timer`,
+    the answer was SUCCESS and the file held a token no operator has. The same for a
+    `containers` entry of a made-up type, a type with a capital letter the registry does
+    not have (`"type": "Base", "family": "comp"`), and a top-level operator with no type.
+
+  The tool's walk is gone. It asks what `td_validate` asks: the nodes of the one design
+  reader (`core/design.py`), each with the type the design states or, when it states no
+  family, the token the builder writes for it (`core/op_types.py`), judged by the
+  semantic stage's own rule (`ValidationPipeline.type_findings`). A refusal is
+  `td_validate`'s sentence, with the place it points at: "Operator type 'TOP:timer' does
+  not exist (/project1/logic/t.type)." `unknown_types` names the types refused, and the
+  hint says which word of the design became that token: "'timer' names no family, so the
+  builder would write TOP:timer for it."
+
+  The rule, decided with this change because both tools had to give one answer: a type
+  with no family inside a component or a `containers` entry is accepted when the operator
+  the builder writes for it exists, and refused when it does not. At the top level a type
+  with no family stays refused. The tool description says so (the skill is not longer).
+  The other choice, refusing every type with no family, would have turned designs
+  `td_validate` calls valid today into refusals, 43 of them in the tests.
+
+  One more answer moved in `td_validate`: a `"type"` or `"family"` that is not text
+  (`true`, a list, a number) below the top level. `td_validate` called the design valid
+  and left the node to the build; the tool's old walk refused it, and without that walk
+  the builder stopped on it with an internal error. Both tools now give the sentence a
+  top-level node gets, with the node's place: "'c/x': "type" must be a string, …".
+
+  Measured on every operator word with no family (458 KB words and the 145 alias-table
+  names, 603 in all) in three places, through both tools. Before: in a Base COMP the tool
+  built 279 words `td_validate` refused, into a file with a token no operator has, and
+  refused 108 it called valid; in a `containers` entry the tool refused 300 valid ones,
+  in an entry named `audio_in` 316. Now every word gets one answer in both tools, and
+  every refusal is `td_validate`'s sentence. No `td_validate` answer moved for these
+  words, and no token where both built.
+  Measured on 3,712 designs (the tests' 1,144, 3 replay traces, 208 hand-written, one per
+  operator from Track A, 12 stored A/B builds, the review's 1,676): no built file
+  differs. The tool's type answer moved for 143: 117 it refused pass the type check now
+  (47 of them build; the builder stops on the other 70 for a fault of another kind), and
+  26 it passed are refused (18 top-level operators with no family, 6 types that do not
+  exist, 1 operator with a family and no type, 1 type that is not text). `td_validate`
+  gives the new not-text sentence for 39
+  designs, 8 of which it called valid. After the change the tool refuses a type exactly
+  when `td_validate` has a type sentence in 3,711 designs; the one left is a design
+  `td_validate` cannot read at all (`"flags"` as a list), before and after.
+  Still two answers, not about a type: `td_validate` stops at the first fault of a
+  design's form and says the type sentence once that is gone, while the tool says the
+  type first; and `td_validate` refuses an operator with no `"name"`, which the build
+  writes as `op0`.
 - **A guide page no longer hides the operator a name stands for, and a bad stub file no
   longer breaks the lookup** (ticket 85; review of pull request 146, findings 24 and 25).
   `get_operator_info` answered a name the KB knows only from example networks with the

@@ -103,6 +103,20 @@ def test_file_without_status_is_not_a_ticket():
     ("04, 05, 23 (TD upgrade gate)", ["04", "05", "23"], ""),
     ("runs AFTER the TD upgrade gate t23", ["23"], ""),
     ("A model-run budget you approve.", [], "A model-run budget you approve."),
+    # three-digit numbers, and every number of a list
+    ("ticket 104 (`param_values.py` is made there)", ["104"], ""),
+    ("tickets 107 and 108; ticket 113 for where the text goes", ["107", "108", "113"], ""),
+    ("tickets 87, 84, 88 and 97 in the same files; nothing in behaviour", ["84", "87", "88", "97"], ""),
+    ("tickets 9, 10, and 104", ["09", "10", "104"], ""),
+    ("104, 105", ["104", "105"], ""),
+    ("104, 105 (the same files)", ["104", "105"], ""),
+    ("[104](104-steps.md) only", ["104"], ""),
+    ("runs after t104", ["104"], ""),
+    ("part A: None. Part B: tickets 104 and 105", ["104", "105"], ""),
+    ("ticket 104, 23 December 2026", ["104"], ""),        # not ticket 23
+    ("ticket 104, 5 March", ["104"], ""),
+    ("ticket 12 may change the same file", ["12"], ""),
+    ("ticket 1040", [], "ticket 1040"),                   # longer than a ticket number
 ])
 def test_blocker_parsing(raw, refs, text):
     blockers, left = TB.parse_blockers(raw)
@@ -115,6 +129,13 @@ def test_pr_detection_ignores_board_row_ids():
     assert TB.find_prs("PR #48 MERGED, [PR 55](https://x/pull/55)") == [48, 55]
 
 
+def test_pr_detection_does_not_read_a_commit_as_a_number():
+    assert TB.find_prs("merged (pull request 153, 839c8349; one registry)") == [153]
+    assert TB.find_prs("merged (pull request 160, 99393360; both notes)") == [160]
+    assert TB.find_prs("merged (pull requests 157, 999a1c74, and 159, 19308de0: compiled)") == [157, 159]
+    assert TB.find_prs("pull requests 137, 141 and 146") == [137, 141, 146]
+
+
 @pytest.mark.parametrize("status,cat", [
     ("ready-for-agent", "ready"),
     ("needs-triage", "needs owner"),
@@ -125,6 +146,21 @@ def test_pr_detection_ignores_board_row_ids():
     ("checking half done 2026-12-19", "in progress"),
     ("done: merged 2026-12-19 (was: in review)", "done"),
     ("open", "open"),
+    # the owner's
+    ("needs-owner: asked 2026-12-23 (one builder; or leave it)", "needs owner"),
+    ("**needs owner**: a model run", "needs owner"),
+    ("open: asked of the owner 2026-12-23", "needs owner"),
+    ("open: not yet asked of the owner", "open"),
+    # a decision the owner has made is not a question any more
+    ("done 2026-12-23: half merged; the owner decided no line for it", "done"),
+    ("done: asked of the owner, who said no", "done"),
+    ("ready-for-agent after tickets 84 and 88: the owner decided the way", "ready"),
+    ("open \u2014 owner decide", "needs owner"),
+    # blocked is not work in progress
+    ("blocked: after 104", "open"),
+    ("blocked: after ticket 84, which is in review", "open"),
+    ("open: blocked, after ticket 104", "open"),
+    ("blocked, deferred by owner 2026-07-18", "parked"),
 ])
 def test_classify(status, cat):
     assert TB.classify(status, has_pr=False) == cat
@@ -180,6 +216,55 @@ def test_blockers_cleared_and_can_start():
     assert b.blockers[0]["cleared"] is True and TB.can_start(b)
     assert c.blockers[0]["cleared"] is False and not TB.can_start(c)
     assert not TB.can_start(d)
+
+
+def _ticket(num, status, blocked=""):
+    text = f"# {num} \u2014 t\n\n**Status:** {status}\n" + (f"\n**Blocked by:** {blocked}\n" if blocked else "")
+    return TB.parse_ticket_text(text, f"{num}-t.md", "m", "x")
+
+
+def test_a_three_digit_blocker_is_that_ticket_and_no_other():
+    # 10 and 04 are done: reading "104" as either would clear the blocker
+    done = [_ticket("10", "done"), _ticket("04", "done")]
+    waits, steps = _ticket("105", "open", "ticket 104"), _ticket("104", "open")
+    TB.verify([*done, waits, steps], None)
+    assert [(b["label"], b["exists"], b["cleared"]) for b in waits.blockers] == [("104", True, False)]
+    assert waits.waiting and not TB.can_start(waits)
+    assert not steps.waiting and TB.can_start(steps)
+
+
+def test_ready_after_other_tickets_is_ready_only_when_they_are_done():
+    def run(state_88):
+        ts = [_ticket("84", "done"), _ticket("88", state_88),
+              _ticket("97", "ready-for-agent: one session, after its tickets 84 and 88", "None. Same files."),
+              _ticket("98", "ready-for-agent", "84, 88")]
+        TB.verify(ts, None)
+        return ts[2:]
+    for t in run("in progress"):
+        assert t.category == "ready" and t.verified == "open" and t.waiting and not TB.can_start(t)
+    for t in run("done"):
+        assert t.verified == "ready" and not t.waiting and TB.can_start(t)
+
+
+def test_a_status_line_names_blockers_only_while_the_ticket_is_open():
+    assert [b["ref"] for b in _ticket("01", "open: waits for tickets 112 and 116").blockers] == ["112", "116"]
+    assert [b["ref"] for b in _ticket("01", "blocked, after ticket 107 (part B)", "ticket 107").blockers] == ["107"]
+    assert _ticket("01", "done: merged after ticket 84").blockers == []
+    assert _ticket("01", "in progress: carried on after ticket 84").blockers == []
+    assert _ticket("01", "open (was: open, after ticket 84)").blockers == []
+
+
+def test_blocked_without_a_number_cannot_start():
+    t = _ticket("07", "blocked: until the next release is out")
+    TB.verify([t], None)
+    assert t.verified == "open" and t.waiting and not TB.can_start(t)
+
+
+def test_blocked_by_finished_tickets_only_is_flagged():
+    a, b = _ticket("104", "done"), _ticket("105", "open: blocked, after ticket 104", "ticket 104")
+    TB.verify([a, b], None)
+    assert not b.waiting and TB.can_start(b)
+    assert b.flags == ["says blocked, but everything it waits for is done"]
 
 
 def test_open_with_every_box_ticked_is_flagged():
@@ -251,6 +336,23 @@ def test_generate_then_check(tmp_path, capsys):
     # --check: the page was generated offline, so it is not counted as current
     assert TB.main(["--config", str(cfg), "--check", "--offline"]) == 1
     assert "without checking GitHub" in capsys.readouterr().out
+
+
+def test_page_shows_blocked_and_orders_by_number(tmp_path):
+    cfg = _config(tmp_path)
+    issues = tmp_path / "map" / "issues"
+    for name, status in (("11-c", "open"), ("104-d", "ready-for-agent"), ("105-e", "blocked: after ticket 104"),
+                         ("12-f", "needs-owner: which of the two?"), ("106-g", "needs-owner: and here?")):
+        (issues / f"{name}.md").write_text(f"# {name[:-2]} \u2014 T{name}\n\n**Status:** {status}\n", encoding="utf-8")
+    assert TB.main(["--config", str(cfg), "--offline", "--quiet"]) == 0
+    page = (tmp_path / "out" / "board.html").read_text(encoding="utf-8")
+    data = json.loads(page.split("<script type='application/json' id='data'>")[1].split("</script>")[0])
+    assert {t["num"]: t["waiting"] for t in data["tickets"]}["105"] is True
+    assert sum(t["waiting"] for t in data["tickets"]) == 1
+    owner, rest = page.split("Decisions waiting for the owner (3)")[1].split("Can start now (2)")
+    start = rest.split("Stale ticket files")[0]
+    assert owner.index("T12-f") < owner.index("T106-g")
+    assert start.index("T11-c") < start.index("T104-d") and "T105-e" not in start
 
 
 def test_check_fails_when_a_ticket_changes(tmp_path, capsys, monkeypatch):

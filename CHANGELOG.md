@@ -670,6 +670,15 @@
   maps that could be lost (untracked, unpushed or outside git). `--check` exits 1 when
   the page is older than a ticket file or would read differently; `--offline` skips
   GitHub and says so on the page.
+  - *A blocker is a ticket number of up to three digits*, alone or in a list ("tickets 87,
+    84 and 104"). "After ticket 84" in the status line of an open ticket counts too, so
+    "ready-for-agent after tickets 84 and 88" is ready only when both are done. A longer
+    number, a date or a commit hash is never read as a ticket or a pull request.
+  - *An open ticket that waits says `blocked` beside its status* and is not under "Can
+    start now". One that says blocked while everything it waits for is done is flagged.
+  - *A status that starts with `needs-owner`, or says "asked of the owner", is the
+    owner's*; "the owner decided" is not a question. Tickets are in number order, 11
+    before 104.
 - **Each live edit is one undo step in TouchDesigner.** The webserver component wraps
   every edit it serves (create, update and delete through the node tools,
   `exec_node_method`, one whole `execute_python_script` call) in an undo block, so the

@@ -11,7 +11,7 @@ import sys
 from pathlib import Path as PathLib
 sys.path.insert(0, str(PathLib(__file__).parent.parent))
 
-from typing import Dict, Any
+from typing import Dict, Any, List
 from datetime import datetime
 
 from core.models import ValidationReport, StageReport, TDNetwork
@@ -160,6 +160,41 @@ class ValidationPipeline:
             summary=summary,
             stages=stages
         )
+
+    def type_findings(self, converter, builder_json: Any) -> List[Dict[str, Any]]:
+        """Every operator type of a builder design that ``validate`` refuses, for a caller
+        that asks about the types alone: td_build_project, before it builds (ticket 84:
+        one judgement of an operator type for both tools).
+
+        What is judged is what ``validate`` judges: the nodes the build writes
+        (``FormatConverter.operator_types``: core/design.py, with the token
+        core/op_types.py gives a node that states no family), by the semantic stage's own
+        rule. One finding per refused type:
+
+          message   the sentence ``validate`` reports for it
+          location  where the semantic stage points (None for a top-level node whose
+                    type cannot be read: its sentence names the node)
+          type      the type no operator has: as the design wrote it when it cannot be
+                    read, else the ``FAMILY:type`` judged (None when there is none to name)
+          placed    the design named no family and the type judged is the token the
+                    builder writes for it; ``stated`` is the word the design wrote
+
+        Unlike ``validate`` after ``from_builder`` this does not stop at another fault
+        of the design's form; see ``FormatConverter.operator_types``."""
+        unreadable, operators = converter.operator_types(builder_json)
+        found = [{"message": u["message"], "location": None, "placed": False,
+                  "stated": u.get("stated"),
+                  "type": None if u.get("stated") is None else str(u["stated"]).strip()}
+                 for u in unreadable]
+        for operator in operators:
+            for error in self.semantic_validator.type_errors([operator]):
+                unknown = error.code == "UNKNOWN_OPERATOR_TYPE"
+                found.append({
+                    "message": error.message, "location": error.location,
+                    "type": f"{operator['family']}:{operator['type']}" if unknown else None,
+                    "placed": bool(unknown and operator.get("placed")),
+                    "stated": operator.get("stated")})
+        return found
 
     def validate_stage(self, stage_name: str, network_json: Dict[str, Any]) -> StageReport:
         """

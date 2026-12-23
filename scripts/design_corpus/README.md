@@ -56,18 +56,22 @@ py -3.11 scripts/design_corpus/compare.py <scratch>/before.json <scratch>/after.
 
 It prints the count of identical designs, each design that differs with every value that changed, and
 the verdicts that moved: designs `td_validate` now refuses or now passes, designs a build now refuses
-or now builds. Put the counts and each intended difference in the pull request.
+or now builds, designs whose operator types `td_build_project` now refuses or now accepts. Put the
+counts and each intended difference in the pull request.
 
 ## What a snapshot holds
 
-It runs `td_validate`'s converter and stages and the two builder classes. It does not run the type
-check `td_build_project` makes before a build (`mcp_server._unknown_types`), which refuses an unknown
-type or a missing family: a design the snapshot shows as built can still be one the tool refuses.
+It runs `td_validate`'s converter and stages, the two builder classes, and the type check
+`td_build_project` makes before it calls a builder (`ValidationPipeline.type_findings`, ticket 84). The
+builds are the builder classes' own: a design that part `toe` shows as built is one the tool refuses
+when part `types` holds a sentence. A checkout from before ticket 84 has no such check to ask, and its
+`types` part says so.
 
 For each design: the full `td_validate` answer (valid or not, every error and warning with its stage, or
-the sentence the design is refused with), and for each of the two builds the sha256 of every file
-written, the warnings, the adjusted lines, the wire count, where every node was placed, the sentence a
-refused build stops with, and whether the build changed the design it was given.
+the sentence the design is refused with); the sentences the type check refuses it with and the types it
+names; and for each of the two builds the sha256 of every file written, the warnings, the adjusted
+lines, the wire count, where every node was placed, the sentence a refused build stops with, and whether
+the build changed the design it was given.
 
 ## The Track A gate, before and after
 

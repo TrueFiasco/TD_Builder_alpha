@@ -10,7 +10,10 @@ does not do: the MCP API version that added it, what in a reply shows it, and th
 sentence the client then says. The client never reads the version number to decide:
 the rows marked ``stamped=False`` arrived while the version stamp stayed 1.4.1, so the
 number cannot tell those components apart. Every check looks at the reply
-(``present``). The client asks with ``has``, ``note_for`` and ``sentence``.
+(``present``). The client asks with ``has``, ``note_for`` and ``sentence``, at the
+place where it reads that part of the reply: a row's check is the only test of its
+field. A test fails for a row with a check that no call in the client names, and
+for one whose check, turned round, changes no recorded answer.
 
 A row is one of five kinds:
 
@@ -36,9 +39,13 @@ sends it, and hands a reply that says success to ``answer``. ``answer`` gets the
 whole reply (``{"success": ..., "data": ...}``), the arguments and what was sent,
 and returns the content blocks. A reply that says no becomes ``"<failed>: <the
 reason>"``, or what ``refused`` returns. A tool that needs more than one request
-(``capture_op_viewer``) keeps a hand-written ``exchange`` instead.
+(``capture_op_viewer``) keeps a hand-written ``exchange`` instead. The exchange is
+handed its row and takes the route, the wait and the failure words from it. Its
+requests are written out by hand: the first is the row's request plus the names in
+``also_sends``, and a test holds every recorded request of the tool to the row.
 
-**Adding an argument to a tool** is one ``Arg`` line in its row. If the webserver
+**Adding an argument to a tool** is one ``Arg`` line in its row (for a tool with a
+hand-written exchange, also a line in each request the exchange builds). If the webserver
 route is one of the twelve in ``openapi.yaml``, declare the parameter there too and
 rebuild the component (the schema is built into it);
 ``tests/unit/test_bridge_contract.py`` names the row if you forget.
@@ -51,7 +58,9 @@ where this module cannot be imported; a test compares it with the rows).
 **Adding something a new component does and an older one does not**: a row in
 ``CAPABILITIES`` with the version, and a sentence in the "older than" paragraph of
 that version in ``MCP/td-webserver/README.md``. A test checks that every README
-paragraph has a row and that each row's ``readme`` words stand in its paragraph.
+paragraph has a row and that each row's ``readme`` words stand in its paragraph. It
+does not read the clauses: a clause added to a paragraph that already has a row
+fails nothing, so its row is added by hand.
 
 Checked by tests, not generated: ``MCP/live_tool_risk.json``, ``openapi.yaml``, the
 webserver's ``*_ROUTES`` tables and the README's version paragraphs. They are files
@@ -128,11 +137,12 @@ _ROWS = (
     # ---- 1.5.0 ---------------------------------------------------------------
     Capability(
         key="embedded_modules", since="1.5.0", kind="says", tools=ALL_TOOLS,
-        shows="HTTP 404 whose body is not a JSON error",
+        shows="HTTP 404 whose body is not a JSON error: TouchDesigner's bare 404, where a "
+              "current component whose modules did not load answers 503 with the reason",
         present=lambda body, status=None, **_: not (status == 404 and not _json_error(body)),
         sentence=("the webserver component is loaded but its Python modules were not found. "
                   "The `.tox` must sit beside its `modules` folder."),
-        readme="no embedded copy",
+        readme="no embedded copy and no 503 message",
         has_example='{"error": "Node not found"}', lacks_example="<html>Not Found</html>",
         context={"status": 404}),
     Capability(
@@ -216,7 +226,9 @@ _ROWS = (
         key="node_counts", since="1.5.0", stamped=False, kind="does_it_here",
         tools=("get_td_nodes",),
         shows="no returnedCount/totalCount/truncated: the client counts the list it got",
-        present=lambda payload, **_: "returnedCount" in payload and "totalCount" in payload,
+        # A component sends both counts or neither. A reply with one of them has counts:
+        # the client takes that one and counts the other from the list.
+        present=lambda payload, **_: "returnedCount" in payload or "totalCount" in payload,
         has_example={"nodes": [], "returnedCount": 0, "totalCount": 0},
         lacks_example={"nodes": []}),
     # ---- 1.6.0 ---------------------------------------------------------------
@@ -326,6 +338,12 @@ _ROWS = (
         key="local_only_lock", since="1.8.0", kind="cannot_tell", tools=ALL_TOOLS,
         shows="nothing: an older component keeps its port open to the network",
         readme="ignores `TD_BUILDER_LIVE_LOCAL_ONLY`"),
+    Capability(
+        key="local_only_lock_at_start", since="1.8.0", kind="cannot_tell", tools=ALL_TOOLS,
+        shows="nothing: 1.8.0 code from disk under an older callbacks DAT refuses other "
+              "machines' callers, but moves the port to 127.0.0.1 only when its first "
+              "request arrives, and prints no line about it at start",
+        readme="moves the port to `127.0.0.1` only when its first request arrives"),
     # ---- 1.9.0 ---------------------------------------------------------------
     Capability(
         key="undo_steps", since="1.9.0", kind="says", tools=EDIT_TOOLS,
@@ -384,7 +402,8 @@ _ROWS = (
                   "sent every parameter, so the filter and paging were applied here, and it does "
                   "not say what drives a bound or exported parameter (bindExpr, exportOP, "
                   "exportSource). Swap the component to see them."),
-        readme="sends every parameter of a node",
+        readme="does not say what drives a bound or exported parameter and sends every "
+               "parameter of a node",
         has_example={"properties": {}, "parameterCount": 0}, lacks_example={"properties": {}}),
     Capability(
         key="cook_age", since="1.11.0", kind="says", tools=("get_top_info",),
@@ -614,7 +633,8 @@ _ROWS = (
               "not say that no parameter names a DAT. Such an operator reads as no "
               "compile result, or as the compile error TouchDesigner reports for it",
         present=_has_key("shader_pars"),
-        readme="does not say that a shader DAT is empty",
+        readme="does not say that a shader DAT is empty, or which shader DAT parameters "
+               "an operator has",
         has_example={"is_glsl": True, "shader_pars": ["computedat"]},
         lacks_example={"is_glsl": True}),
 )
@@ -714,13 +734,17 @@ class LiveTool:
     aliases: Mapping = field(default_factory=dict)   # other spellings taken for an argument
     hints: Mapping = field(default_factory=dict)     # what to say for a wrong argument name
     wire_order: Tuple[str, ...] = ()  # wire names that go first, where the order differs
-    exchange: Optional[Callable] = None      # a hand-written exchange (more than one request)
+    exchange: Optional[Callable] = None      # (row, arguments) -> content blocks: a
+    #                                          hand-written exchange (more than one request)
+    also_sends: Tuple[str, ...] = ()  # names such an exchange adds to what the arguments give
 
     def __post_init__(self):
         assert self.risk in RISKS, f"{self.name}: unknown risk class {self.risk!r}"
         assert self.method in ("GET", "POST", "PATCH", "DELETE"), self.name
         assert self.answer is not None or self.exchange is not None, (
             f"{self.name}: a tool needs an answer function or an exchange")
+        assert self.exchange is not None or not self.also_sends, (
+            f"{self.name}: only a hand-written exchange adds names of its own")
         for arg in self.args:
             assert arg.send in ("always", "or", "given", "truthy"), (self.name, arg.name)
 
@@ -778,7 +802,8 @@ def read_timeout(tool: LiveTool, sent: Mapping) -> float:
 
 def wire_names(tool: LiveTool) -> Tuple[str, ...]:
     """Every name the tool can put into a query or a body."""
-    return tuple(arg.wire_name for arg in tool.args if arg.wire_name and not arg.in_path)
+    return tuple(arg.wire_name for arg in tool.args
+                 if arg.wire_name and not arg.in_path) + tool.also_sends
 
 
 def risk_operations(tools) -> dict:

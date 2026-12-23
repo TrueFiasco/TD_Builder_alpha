@@ -18,6 +18,22 @@
   state on `self`, which every re-init empties. The file goes from 13,491 to 15,230
   characters, under the 16,000 at which the expert loader cuts a file, so it still arrives
   whole; the Python expert's build prompt stays two parts.
+- **How-to skill: the Python lines that waited for the split** (ticket 120, the skill half
+  of ticket 46 and part of ticket 05; guidance text only). `Agents/td-builder-howto/python.md`
+  gains two sections and a title that names them. *Extensions*: an extension that failed to
+  build shows only in the component's `scriptErrors()`, while `errors()` and `warnings()`
+  stay empty. The two causes are named, `ext0object` in expression mode and an exception in
+  `__init__`, with the check to make after setting one up (`comp.extensions` holds a `None`
+  for a block that did not build). *Time and name patterns in a script*:
+  `absTime.stepSeconds` is the real time since the last frame, `absTime.step` counts frames
+  and a component's time object has no `step`; `tdu.match` is not the matcher of a CHOP's
+  pattern parameter, and a pattern written for the wrong one gives a wrong set of channels
+  with no error. Every line comes from a check in TouchDesigner 2025.33550 (rows F5 and F22
+  of ticket 46's evidence, rows 11 and 23 of ticket 04's) and says that it was seen on that
+  build only. The KB already holds the two extension facts: the note on `ext0object` and
+  the recipe "A component driven by an extension". The file grows from 1,595 to 3,325
+  characters. `SKILL.md`, the always-on rules, the experts and `td_python.yaml` are
+  unchanged, and no Timer line is added (the owner's answer of 23 December).
 - **The GLSL expert receives its whole expertise** (ticket 118, the old ticket 55;
   expertise data, the expert's config and tests; no skill text, no KB build input). The
   expert loader cuts each expertise file at 16,000 characters, and
@@ -98,6 +114,26 @@
     calls, 127 without, on build two's inputs; no entry the server rewrites), and on
     today's KB the `COMP` hit no longer points at a page of 10 characters. Build code
     takes effect at the next KB rebuild; no KB was built here.
+- **KB build: a stub file with no stub in it stops the build** (ticket 125; review finding 44
+  of pull request 163; build code only, no KB built). The changelog of ticket 85 says the
+  KB build stops on a `KB/guide_stubs.json` of the wrong shape. On 12 of the 41 shapes the
+  review tried it ran instead, with no stub, and printed nothing about it: `[]`, `""`, `0`,
+  `false`, `null`, `{}`, a `"pages"` of `0`, `""`, `[]` or `{}`, every entry under another
+  key, and the entries with no `"pages"` key around them. Such a build writes every page's
+  first sentences in place of its written stub, and its lines read as on a good file.
+  - The build now stops on all twelve. It also stops on a file whose entries have no stub
+    text (the field renamed). The message names the file and what it holds in place of
+    stubs. For the last two hand edits it says that the `"pages"` key is missing and which
+    key comes first.
+  - The build prints one line more: how many written stubs the file gave, and how many
+    search entries carry one. On the real records and today's file it reads `714 written
+    stubs in guide_stubs.json; 663 search entries carry one`.
+  - On the review's 41 shapes the build now stops on 33. It builds with all 714 stubs on
+    the other 8: the real file, and seven with one odd field in one entry.
+  - The server does not change: it reads such a file as before, goes on without stubs and
+    says so in one line.
+  - A test that made a build with no written stubs gave it `{"pages": {}}`. It now gives a
+    file with one stub, for a page none of its records is.
 - **KB build: guide and page text reaches search** (ticket 73; build code only, takes
   effect at the next KB rebuild, no KB was built here). Five faults ticket 56's count found:
   - *Authoring guides are split, not cut.* Every section of the ten `Write a …` guides was
@@ -212,6 +248,40 @@
   by the same rule as the error tools; on 2025.33550 a walk from the root left them out
   already (measured: 847 operators both ways), so its answers are the same there.
   `GLSL COMPILE FAILED` and `GLSL COMPILE OK` read as before.
+- **The live client asks its table of older components for every row, and three texts say
+  what the code does** (ticket 96; findings 39 to 42 of the code review of 23 December
+  2026; the live client, its tests and texts; no component change, MCP API stays 1.16.0).
+  `MCP/live_client/bridge_contract.py` holds what an older webserver component lacks,
+  one row each, 43 of them with a check of the reply. For 14 of the 43 the client never
+  asked the row: it tested the same field with code of its own, so the table was a second
+  copy and an edit of such a row changed no answer. The client now asks each of the 14 at
+  the place where it reads that part of the reply. Three new tests hold all 43 rows: a
+  call in the client names the row; the row has a recorded reply from an older component
+  beside one from a current component (eleven recorded cases added, 816 in all); and with
+  the row's check turned round, the answer to one of the two is another one. On the client
+  as it was, that last test fails for each of the 14.
+  **No answer changed.** The 805 answers recorded before are the same. Beyond them, the
+  client as it was and the client now were each given every recorded reply with one field
+  taken out or made the wrong type (31,956 inputs): they sent the same requests and gave
+  the same answers. One row's check changed to keep it so: the row for the counts of a
+  node list asked for both `returnedCount` and `totalCount`, where the client takes
+  either and counts a missing one from the list. A component sends both or neither.
+  `capture_op_viewer` is the one tool whose exchange is written out by hand, and its row
+  did not describe it: the row said a 20 s wait, "Failed", and `format` and `quality` sent
+  only when given, where the exchange waits 60 s, says "Capture failed", always sends both
+  and adds `phase`, `handle` and `primed_bytes`. The row now says what happens
+  (`also_sends` lists the three names), the exchange takes the route, the wait and the
+  failure words from its row, and a test compares every recorded request of the tool with
+  the row. The requests are the same, byte for byte.
+  The webserver README said each clause about an older component has a row and that a test
+  fails until it has one. The test checks less: that a version paragraph has a row of that
+  version, and that each row's words stand in its paragraph. The README says that now. Four
+  clauses that no row held are in a row: "no 503 message" (1.5.0), the 1.8.0 code from disk
+  under an older callbacks DAT (a row of its own), what drives a bound or exported
+  parameter (1.11.0), and which shader DAT parameters an operator has (1.16.0).
+  The entry of ticket 81 below and a comment in `kb_build/user_components.py` said a button
+  has no default. A button that a saved expression or binding sets keeps that expression
+  as its default; both texts say so now, and the reader itself is unchanged.
 - **The guard on KB notes checks the names and menu words inside the texts** (review of 23
   December, findings 11 and 12; build inputs and tests only). Until now a wrong menu word or
   a misspelt parameter in a note passed. Now every operator a note or recipe is keyed to,
@@ -692,6 +762,21 @@
   skill (name against folder, links that leave the skill folder, description limits,
   size budget). Fixing a known fault means deleting its entry in
   `scripts/skill_lint_rules.json`.
+- **The skill lint learns that a skill is a folder** (ticket 114, guidance restructure
+  draft C; lint and tests only, no guidance text). Seven rules, each with its reason and
+  its own switch in `scripts/skill_lint_rules.json`: every other Markdown file of a skill
+  folder may hold 16,000 characters (`file-budget`); the default `SKILL.md` budget is
+  16,000 characters, not 20,000, from the measured 3.5 characters a token; every file
+  beside `SKILL.md` is linked from `SKILL.md` itself, no longer "reached" through another
+  file (`linked-from-skill`, in place of `file-reached`); a link's `#section` names a
+  heading of its file (`link-anchor`); `SKILL.md` has the "Which file to read" table and
+  every other file has exactly one row in it with a first cell that says something
+  (`map`); a file beside `SKILL.md` of more than 100 lines lists its `##` sections in its
+  first 20 lines (`table-of-contents`); a line of 80 characters or more may not stand in
+  two files of one skill (`repeated-line`, one home per fact). On the folder as ticket 112
+  left it the rules found two faults (`reference.md` had no table of contents; seven domain
+  files opened with the same 93-character line); ticket 113 had removed both, so the lint
+  passes on `main` with no known faults.
 - **A setup page for Claude Code** (`docs/SETUP/claude-code.md`): both servers with
   `claude mcp add`, the token, the local-only lock, installing the skill, a first check
   and removal. Every command on it was run on Windows; it says what was not run.
@@ -1245,8 +1330,9 @@
     `td_build_project` such a type reaches them only inside a component operator, and
     there only as `glsl`, `glslmulti` or `timer`. At the top level both tools refuse a
     type with no family; `glsl_top`, `glsltop` and `glslTop` at any place, and every one
-    of these types in a `containers` entry, are refused by the build tool's own type
-    check before the builder runs, while `td_validate` calls them valid (ticket 84).
+    of these types in a `containers` entry, were refused by the build tool's own type
+    check before the builder ran, while `td_validate` called them valid. Since ticket 84
+    the tool has no check of its own and builds them inside a component.
   - *With `KB/docked_dats.json` missing* the builder fell back to a built-in table (the
     GLSL TOP) and the planner to nothing. There is one loader and one fallback now.
   - *A `.tox` design that uses `"parent"`.* The `.tox` builder puts such an operator
@@ -1279,6 +1365,63 @@
   Still open: a `.toe` build does not read `"parent"` (it writes the operator at the top
   level and says nothing), and an expression listed at design level that sets a docked
   DAT's parameter is not yet seen by the planner; both belong to ticket 59.
+- **`td_build_project` judges an operator type as `td_validate` does** (ticket 84).
+  The build tool had a type check of its own in front of the builder. It walked a design
+  by its own rule, so the two tools gave two answers for one design, in both directions:
+  - *Refused by the tool, valid in `td_validate`.* A type with no family inside a
+    component that the builder places on a real operator: `glsl_top`, `glsltop`,
+    `glslTop` in a Base COMP, every such type in a `containers` entry, `timer` in a
+    container named `audio_in`. The tool answered "Unknown operator types — not in
+    registry".
+  - *Built by the tool, refused by `td_validate`.* A type with no family that the builder
+    places on an operator that does not exist: `timer` in a Base COMP became `TOP:timer`,
+    the answer was SUCCESS and the file held a token no operator has. The same for a
+    `containers` entry of a made-up type, a type with a capital letter the registry does
+    not have (`"type": "Base", "family": "comp"`), and a top-level operator with no type.
+
+  The tool's walk is gone. It asks what `td_validate` asks: the nodes of the one design
+  reader (`core/design.py`), each with the type the design states or, when it states no
+  family, the token the builder writes for it (`core/op_types.py`), judged by the
+  semantic stage's own rule (`ValidationPipeline.type_findings`). A refusal is
+  `td_validate`'s sentence, with the place it points at: "Operator type 'TOP:timer' does
+  not exist (/project1/logic/t.type)." `unknown_types` names the types refused, and the
+  hint says which word of the design became that token: "'timer' names no family, so the
+  builder would write TOP:timer for it."
+
+  The rule, decided with this change because both tools had to give one answer: a type
+  with no family inside a component or a `containers` entry is accepted when the operator
+  the builder writes for it exists, and refused when it does not. At the top level a type
+  with no family stays refused. The tool description says so (the skill is not longer).
+  The other choice, refusing every type with no family, would have turned designs
+  `td_validate` calls valid today into refusals, 43 of them in the tests.
+
+  One more answer moved in `td_validate`: a `"type"` or `"family"` that is not text
+  (`true`, a list, a number) below the top level. `td_validate` called the design valid
+  and left the node to the build; the tool's old walk refused it, and without that walk
+  the builder stopped on it with an internal error. Both tools now give the sentence a
+  top-level node gets, with the node's place: "'c/x': "type" must be a string, …".
+
+  Measured on every operator word with no family (458 KB words and the 145 alias-table
+  names, 603 in all) in three places, through both tools. Before: in a Base COMP the tool
+  built 279 words `td_validate` refused, into a file with a token no operator has, and
+  refused 108 it called valid; in a `containers` entry the tool refused 300 valid ones,
+  in an entry named `audio_in` 316. Now every word gets one answer in both tools, and
+  every refusal is `td_validate`'s sentence. No `td_validate` answer moved for these
+  words, and no token where both built.
+  Measured on 3,712 designs (the tests' 1,144, 3 replay traces, 208 hand-written, one per
+  operator from Track A, 12 stored A/B builds, the review's 1,676): no built file
+  differs. The tool's type answer moved for 143: 117 it refused pass the type check now
+  (47 of them build; the builder stops on the other 70 for a fault of another kind), and
+  26 it passed are refused (18 top-level operators with no family, 6 types that do not
+  exist, 1 operator with a family and no type, 1 type that is not text). `td_validate`
+  gives the new not-text sentence for 39
+  designs, 8 of which it called valid. After the change the tool refuses a type exactly
+  when `td_validate` has a type sentence in 3,711 designs; the one left is a design
+  `td_validate` cannot read at all (`"flags"` as a list), before and after.
+  Still two answers, not about a type: `td_validate` stops at the first fault of a
+  design's form and says the type sentence once that is gone, while the tool says the
+  type first; and `td_validate` refuses an operator with no `"name"`, which the build
+  writes as `op0`.
 - **A guide page no longer hides the operator a name stands for, and a bad stub file no
   longer breaks the lookup** (ticket 85; review of pull request 146, findings 24 and 25).
   `get_operator_info` answered a name the KB knows only from example networks with the
@@ -1286,10 +1429,11 @@
   `pointtransform` gave a palette component page and no word of Chroma Key TOP, Optical
   Flow TOP, Point Generator POP or Point Transform TOP. A name that is a documented
   operator's name or TouchDesigner type written without its spaces now answers with that
-  operator, whose `guide_page` names the page (seven names on KB 0.2.2, with `artnet`,
-  `cubemap` and `nvidiaflow`); a name of several operators (`leapmotion`, `oculusrift`)
-  answers with the page and an `operators` list holding the call of each. A build token
-  does not count: `comp` is still the COMP page, not Composite TOP (`TOP:comp`). The 38
+  operator, whose `guide_page` names the page (eight names on KB 0.2.2, with `artnet`,
+  `cubemap`, `nvidiaflow` and `Socket.IO`, which now gives SocketIO DAT; this said seven
+  until the review of 23 December counted `Socket.IO`); a name of several operators
+  (`leapmotion`, `oculusrift`) answers with the page and an `operators` list holding the
+  call of each. A build token does not count: `comp` is still the COMP page, not Composite TOP (`TOP:comp`). The 38
   names still answered by a page alone are listed in `tests/unit/test_guide_pages_kb.py`,
   so a KB rebuild that moves one fails there; KB build two moves none. A
   `KB/guide_stubs.json` that is valid JSON of another shape (a list, a text, a number,
@@ -1315,7 +1459,10 @@
   another save format it read a number from 0 to 1 and dropped the saved text with a
   warning. It now goes by the part of the code that holds the type, with the same table
   the builder writes from. Buttons read as `pulse` or `momentary` and headings as
-  `header`, without a default; text and references read as `string`. Text that looks like
+  `header`, without a default unless a saved expression or binding sets them: such a
+  button keeps the expression as its default (17 of the 938 buttons of the installed
+  palette, counted by the code review of 23 December 2026). Text and references read as
+  `string`. Text that looks like
   a number stays text (`2025.31310` came back as `2025.3131`). In the palette of
   2025.33550, 453 buttons and headers and 560 text fields were read as numbers and 216
   saved values were dropped (2025.33070: 453, 561 and 217); all are 0 now, and no number,

@@ -87,8 +87,37 @@ class SemanticValidator:
             "custom_parameters": list(custom_parameters or [])
         }
 
+    def type_errors(self, operators: List[Dict[str, Any]]) -> List[ValidationError]:
+        """What is wrong with the family and the type of each operator: the first part of
+        what ``validate`` reports for it, and all of it that td_build_project asks before
+        it builds (ticket 84: one judgement of an operator type for both tools)."""
+        return [error for index, operator in enumerate(operators)
+                for error in self._type_errors(operator, index)[0]]
+
     def _validate_operator(self, operator: Dict[str, Any], index: int) -> List[ValidationError]:
         """Validate single operator."""
+        errors, family = self._type_errors(operator, index)
+        if errors:
+            return errors  # Can't validate parameters without operator spec
+        path = operator.get("path", f"operator[{index}]")
+        where = operator.get("location") or f"operators[{index}]"
+        type_name = operator.get("type", "")
+
+        # Validate parameters
+        parameters = operator.get("parameters", {})
+        if parameters:
+            # A COMP's own custom parameters (customPars) are set like built-in ones and
+            # are in no KB list. On another family they have no effect and declare nothing.
+            custom = (set(operator.get("custom_parameters") or ())
+                      if family == OperatorFamily.COMP else set())
+            param_errors = self._validate_parameters(family, type_name, parameters, index, path,
+                                                     where, custom)
+            errors.extend(param_errors)
+
+        return errors
+
+    def _type_errors(self, operator: Dict[str, Any], index: int):
+        """(the errors of an operator's family and type, its family when it has one)."""
         errors = []
         path = operator.get("path", f"operator[{index}]")
         where = operator.get("location") or f"operators[{index}]"
@@ -105,7 +134,7 @@ class SemanticValidator:
                 path=path,
                 suggestion="Add family: CHOP, TOP, SOP, DAT, COMP, MAT, or POP"
             ))
-            return errors  # Can't continue without family
+            return errors, None  # Can't continue without family
 
         try:
             family = OperatorFamily(family_str)
@@ -119,7 +148,7 @@ class SemanticValidator:
                 path=path,
                 suggestion="Use one of: CHOP, TOP, SOP, DAT, COMP, MAT, POP"
             ))
-            return errors
+            return errors, None
 
         # Validate operator type
         type_name = operator.get("type", "")
@@ -133,7 +162,7 @@ class SemanticValidator:
                 path=path,
                 suggestion="Add operator type (e.g., 'noise', 'render', etc.)"
             ))
-            return errors
+            return errors, family
 
         # Check if operator exists in registry
         if not self.registry.validate_operator_type(family, type_name):
@@ -151,20 +180,8 @@ class SemanticValidator:
                 path=path,
                 suggestion=suggestion
             ))
-            return errors  # Can't validate parameters without operator spec
 
-        # Validate parameters
-        parameters = operator.get("parameters", {})
-        if parameters:
-            # A COMP's own custom parameters (customPars) are set like built-in ones and
-            # are in no KB list. On another family they have no effect and declare nothing.
-            custom = (set(operator.get("custom_parameters") or ())
-                      if family == OperatorFamily.COMP else set())
-            param_errors = self._validate_parameters(family, type_name, parameters, index, path,
-                                                     where, custom)
-            errors.extend(param_errors)
-
-        return errors
+        return errors, family
 
     def _validate_parameters(self, family: OperatorFamily, type_name: str,
                             parameters: Dict[str, Any], op_index: int, op_path: str,

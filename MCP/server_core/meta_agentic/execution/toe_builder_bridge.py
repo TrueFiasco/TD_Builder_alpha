@@ -277,6 +277,12 @@ _LAYOUT = _import_engine_core("node_layout", "auto_positions")
 _PARTS = _import_engine_core("design_parts", "settle")
 # Where a new operator starts on a parameter the design leaves out (ticket 101).
 _STARTS = _import_engine_core("starting_values", "write")
+# The parameter writer's steps (ticket 104): how a value is read, the name a parameter is
+# written under, and which values reach the menu step. A check of a design's menu values
+# reads the same three modules, so it judges what the build writes.
+_VALUES = _import_engine_core("param_values", "value_and_expr")
+_NAMES = _import_engine_core("param_names", "written_name")
+_MENU = _import_engine_core("menu_values", "menu_step")
 TILE_W, TILE_H = _LAYOUT.TILE_W, _LAYOUT.TILE_H
 COMP_TILE_W, COMP_TILE_H = _LAYOUT.COMP_TILE_W, _LAYOUT.COMP_TILE_H
 
@@ -584,29 +590,10 @@ def _py_str_literal(s: str) -> str:
     return "'" + str(s).replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
-# Auto-promotion of plain-string params to mode-49 expressions. The old check was a
-# loose substring list ('ext.', 'me.', 'op(', ...) that corrupted constant file paths:
-# 'C:/components/text.tox' contains 'ext.', 'Tools/theme.tox' contains 'me.' -- both
-# were silently emitted as Python expressions and the external tox never loaded. The
-# lookbehind excludes identifier, filename and path characters (the ``\\`` covers
-# ``C:\`` paths -- load-bearing, do not simplify away), so a TD global only counts
-# when it starts a token: 'me.time.frame' promotes, 'theme.tox' does not.
-_EXPR_TOKEN_RE = re.compile(
-    r"(?<![A-Za-z0-9_./\\:])"
-    r"(?:(?:op|parent|chop)\s*\(|(?:me|parent|mod|ext|iop|ipar|tdu|absTime)\.)"
-)
-
-# File-path params are never auto-promoted, even for values that START with a TD
-# global token ('ext.assets/x.tox', 'me.tox'). Explicit {"expr": ...} remains the
-# escape hatch for expression-driven paths (e.g. app.samplesFolder-relative loads).
-_NEVER_EXPR_PARAMS = {"externaltox"}
-
-
-def _is_expression(value: str, *param_names: str) -> bool:
-    """True when a plain string param value should auto-promote to a mode-49 expression."""
-    if any(n.lower() in _NEVER_EXPR_PARAMS for n in param_names):
-        return False
-    return bool(_EXPR_TOKEN_RE.search(value))
+# Auto-promotion of plain-string params to mode-49 expressions: whether a plain text is
+# written as an expression. The rule (a TD global at the start of a token; a file path
+# such as externaltox never) is core/param_values.py's since ticket 104.
+_is_expression = _VALUES.is_expression
 
 
 # Where shader/script text goes. Owner ruling, ticket 72 (2026-12-23, "Embed by
@@ -616,7 +603,8 @@ def _is_expression(value: str, *param_names: str) -> bool:
 # whole project. Design-level "standalone": false links each file RELATIVELY with
 # syncfile + loadonstart instead; TD resolves a relative `file` against the folder of
 # the OPEN project. Never an absolute path from either (ticket 17, still in force).
-_DAT_FILE_LINK_PARAMS = ("file", "syncfile", "loadonstart")
+# The three link parameters of a DAT (file, syncfile, loadonstart) and the rule that
+# takes them out of its parameters are in core/param_names.py (take_file_link).
 
 # Which design fields carry the text of an op's docked DAT, by the DAT's role
 # (core/design_parts.py, which td_validate reads too).
@@ -770,26 +758,25 @@ class ToeBuilderBridge:
         (core/design.py)."""
         return _DESIGN.merged_params(op, self._design_exprs.get(id(op)))
 
-    @staticmethod
-    def _value_and_expr(owner, pname, v) -> tuple:
-        """One parameter value of a design -> (value, expression or None, may be promoted).
-        A value is written plainly, as {"expr": ...} / {"expression": ...}, or the way
-        td_convert gives it ({"value": ..., "mode": "constant"|"expression"}). Any other
-        object would land in the file as its own Python text, so it fails the build."""
-        if not isinstance(v, dict):
-            return v, None, True
-        mode, value = str(v.get("mode") or "").lower(), v.get("value")
-        expr = v.get("expr") or v.get("expression")
-        if not expr and mode in ("expression", "expr") and isinstance(value, str):
-            expr, value = value, 0
-        if expr:
-            return (0 if value is None else value), expr, False
-        if value is None or isinstance(value, dict):
-            raise ValueError(
-                f"'{owner}': parameter '{pname}' is {str(v)[:80]}. Write the value itself, "
-                f"or {{\"expr\": \"absTime.seconds\"}} for an expression; give each "
-                f"component of a vector its own parameter or write a list.")
-        return value, None, mode != "constant"
+    # One parameter value of a design -> (value, expression or None, may be promoted);
+    # an object that is no value fails the build. core/param_values.py (ticket 104).
+    _value_and_expr = staticmethod(_VALUES.value_and_expr)
+
+    def _writer_params(self, op: dict, worked_out: dict, own=None, linked=None) -> dict:
+        """The dictionary the parameter writer (_param_lines) gets for ``op``:
+        core/design_parts.writer_params, the one working-out a check of a design's menu
+        values reads too (ticket 104). ``own`` is what this build added at write time (a
+        conversion operator's source from its first wire), ``linked`` the link parameters
+        it pointed at docked DATs.
+
+        ``worked_out`` is what this build's own steps left of the parameters. It is
+        written only by a direct call that settled no design (a test calling
+        _write_operator), where there is no node to ask about."""
+        parts = getattr(self, "_parts", None)
+        node = parts.design.node_of(op) if parts is not None else None
+        if node is None:
+            return worked_out
+        return _PARTS.writer_params(node, parts, own=own, linked=linked)
 
     def _warn_unread_keys(self, nodes, known=None):
         """Name every key of an operator or container the builder does not read."""
@@ -1159,7 +1146,8 @@ end
         custom, container_params, custom_lines = self._custom_pars(
             container, name, td_type, self._parameters(container))
         parm_lines = ["?"]
-        parm_lines += self._param_lines(container_params, td_type, container.get("type", "container"),
+        parm_lines += self._param_lines(self._writer_params(container, container_params),
+                                        td_type, container.get("type", "container"),
                                         container_path, parent_path, name)
         parm_lines += custom_lines
         parm_lines.append("?")
@@ -1220,60 +1208,27 @@ end
         `parameters` dict: ground-truth validation + name resolution, vector/indexed
         expansion, expression detection and the expression-map overlay. Shared by
         _write_operator and _write_container so COMP containers apply their `parameters`
-        (instancing/instanceop/instancetx.../material) the same way operators do (BUG 2)."""
+        (instancing/instanceop/instancetx.../material) the same way operators do (BUG 2).
+
+        Which way each parameter goes (a list form, a name that is no parameter, the name
+        it is written under, whether it runs on an expression) is decided by the walk in
+        core/menu_values.py, which a check of a design's menu values walks too (ticket
+        104). What is written for each is decided here."""
         lines = []
 
-        # Sibling-collision guard: the set of codes the design fed verbatim. A fed code
-        # whose KB alias remaps it onto ANOTHER fed sibling (e.g. Group POP `group` ->
-        # `grname`, which is also fed) is a spurious remap — emitting both writes the same
-        # .parm line twice and TD's last-wins parse silently zeroes the real value. When
-        # that happens we keep the code as-is (identity). Normal single-form aliasing
-        # (only the display name fed, not the real code) is untouched.
-        fed_codes_lower = {str(k).lower() for k in params}
-
-        for param_name, param_value in params.items():
-            param_value, inline_expression, promote = self._value_and_expr(
-                name, param_name, param_value)
+        # resolve_param_name is looked up here, at call time: the KB-derived resolver
+        # (param_name_resolver, which asks core/param_names.py).
+        for entry in _MENU.entries(params, td_type, op_type, name, resolve=resolve_param_name):
+            param_name, param_value = entry.given, entry.value
             # Handle resolution specially
-            if param_name.lower() == "resolution" and isinstance(param_value, (list, tuple)):
+            if entry.kind == _MENU.RESOLUTION:
                 lines.append(_parm_line("resolutionw", 0, param_value[0]))
                 lines.append(_parm_line("resolutionh", 0, param_value[1]))
                 continue
 
-            # Handle vector parameter expansion: t, r, s, p, pivot → tx/ty/tz, rx/ry/rz, etc.
-            vector_params = {
-                # 3-component vectors (XYZ)
-                't': ['tx', 'ty', 'tz'],
-                'r': ['rx', 'ry', 'rz'],
-                's': ['sx', 'sy', 'sz'],
-                'p': ['px', 'py', 'pz'],
-                'pivot': ['pivotx', 'pivoty', 'pivotz'],
-                # NOTE: 'scale' intentionally NOT expanded -- on many ops (Camera COMP,
-                # Transform COMP, ...) `scale` is a SCALAR "Uniform Scale" param; mapping it
-                # to sx/sy/sz clobbered/dropped it (gate finding). Use 's' for a 3-vector.
-                'translate': ['tx', 'ty', 'tz'],
-                'rotate': ['rx', 'ry', 'rz'],
-                'center': ['centerx', 'centery', 'centerz'],
-                'size': ['sizex', 'sizey', 'sizez'],
-                # 4-component vectors (RGBA)
-                'color': ['colorr', 'colorg', 'colorb', 'colora'],
-                'rgb': ['colorr', 'colorg', 'colorb'],
-                'rgba': ['colorr', 'colorg', 'colorb', 'colora'],
-                'bgcolor': ['bgcolorr', 'bgcolorg', 'bgcolorb', 'bgcolora'],
-                # 2-component vectors (UV, WH)
-                'uv': ['u', 'v'],
-                'offset': ['offsetx', 'offsety'],
-            }
-            # Indexed params: fromrange, torange, const, fills → fromrange1/2, torange1/2, etc.
-            indexed_params = {
-                'fromrange': 'fromrange',
-                'torange': 'torange',
-                'const': 'const',
-                'fills': 'fills',
-            }
-            if param_name.lower() in vector_params and isinstance(param_value, (list, tuple)) and len(param_value) > 1:
-                component_names = vector_params[param_name.lower()]
-                for i, comp_name in enumerate(component_names):
+            # Handle vector parameter expansion: t, r, s, p, pivot -> tx/ty/tz, rx/ry/rz, etc.
+            if entry.kind == _MENU.VECTOR:
+                for i, comp_name in enumerate(entry.names):
                     if i < len(param_value):
                         comp_value, expr, auto = self._value_and_expr(
                             name, comp_name, param_value[i])
@@ -1287,9 +1242,9 @@ end
                             lines.append(_parm_line(comp_name, 0, td_value))
                 continue
 
-            # Handle indexed params like fromrange: [0, 1] → fromrange1: 0, fromrange2: 1
-            if param_name.lower() in indexed_params and isinstance(param_value, (list, tuple)):
-                base_name = indexed_params[param_name.lower()]
+            # Handle indexed params like fromrange: [0, 1] -> fromrange1: 0, fromrange2: 1
+            if entry.kind == _MENU.INDEXED:
+                base_name = entry.names[0]
                 for i, val in enumerate(param_value):
                     indexed_name = f"{base_name}{i+1}"
                     val, expr, auto = self._value_and_expr(name, indexed_name, val)
@@ -1302,37 +1257,16 @@ end
                         lines.append(_parm_line(indexed_name, 0, td_value))
                 continue
 
-            # Extract family from TD type (e.g., "CHOP:analyze" -> "CHOP")
-            family = td_type.split(":")[0] if ":" in td_type else None
-
-            # BUG-001 FIX: Use KB-derived param name resolver
-            # Correctly maps user-friendly names to TD internal names
-            op_type_short = op_type.split(':')[-1] if ':' in op_type else op_type
-            td_param_name = resolve_param_name(op_type_short, family or "", param_name)
-
-            # Sibling-collision guard (see fed_codes_lower above): if the resolver remapped
-            # this code onto a DIFFERENT code the design also fed verbatim, honor the code
-            # as given rather than duplicate the sibling's .parm line.
-            if (td_param_name != param_name
-                    and str(td_param_name).lower() in fed_codes_lower
-                    and str(td_param_name).lower() != str(param_name).lower()):
-                td_param_name = param_name
-
-            if re.search(r"\s", str(td_param_name)):
+            if entry.kind == _MENU.NO_LABEL:
                 # no parameter of TouchDesigner has a space in its name: the line would be junk
                 self._warn(f"'{name}': no parameter with the label '{param_name}' was found, so "
                            f"it was left out. Use the parameter's own name "
                            f"(get_operator_info lists them).")
                 continue
 
-            # {"expr": "...", "value": ...} was taken apart above (_value_and_expr).
-            if promote and isinstance(param_value, str):
-                # Auto-detect expression strings containing TD Python patterns; both
-                # the raw and resolved names are checked against _NEVER_EXPR_PARAMS
-                # so constant file paths (externaltox) are never promoted.
-                if _is_expression(param_value, param_name, td_param_name):
-                    inline_expression = param_value
-                    param_value = 0  # Default value for expression parameters
+            # The name the parameter is written under (BUG-001: the KB-derived resolver,
+            # then the sibling rule) and the expression it runs on, given or detected.
+            td_param_name = entry.written
 
             # Resolve the value to TD's serialized form (menu label -> internal value,
             # bool -> on/off). The former ground_truth.py param-schema validation layer was
@@ -1342,7 +1276,7 @@ end
             # the shipped KB — the single source of truth. See quarantine/README.md.
             td_value = resolve_menu_value(td_param_name, param_value)
 
-            expression = inline_expression
+            expression = entry.expression
             if expression:
                 # Mode 49 = Python expression (mode 17 is for CHOP expressions).
                 lines.append(_parm_line(td_param_name, 49, td_value, expression))
@@ -1579,6 +1513,9 @@ end
         # Conversion operators (sopToCHOP, chopToTOP, etc.) need explicit source
         # parameter. If wired but param not set, auto-populate from first input.
         # =================================================================
+        # What this build adds to the parameters at write time, which no reading of the
+        # design alone gives: handed to core/design_parts.writer_params (_writer_params).
+        own_params = {}
         if td_type in CONVERSION_OP_REQUIRED_PARAMS and inputs:
             req_info = CONVERSION_OP_REQUIRED_PARAMS[td_type]
             req_param = req_info["required"]
@@ -1590,7 +1527,7 @@ end
                 source_name = source_path.split("/")[-1] if "/" in source_path else source_path
                 # REGRESSION FIX: Wrap in op('...') for expression mode (mode 49)
                 # Conversion operator params (dat, sop, chop, top) need expression syntax
-                params[req_param] = f"op('{source_name}')"
+                params[req_param] = own_params[req_param] = f"op('{source_name}')"
                 self.log(f"    Auto-populated {name}.{req_param} = op('{source_name}') from wire input")
 
         # =================================================================
@@ -1647,14 +1584,15 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # mutating the caller's design dict.
         if is_glsl_top and glsl_uniforms:
             self._build_glsl_parm(op, full_path, docked_wiring, glsl_uniforms,
-                                  params, td_type, container_path)
+                                  params, td_type, container_path, own_params)
             return  # Skip regular parm generation
 
         # Build .parm file content using ground truth validation. The per-param loop is
         # shared with containers via _param_lines() so a geometry/base COMP applies its
         # `parameters` the same way an operator does (BUG 2).
         parm_lines = ["?"]
-        parm_lines += self._param_lines(params, td_type, op_type, full_path, container_path, name)
+        parm_lines += self._param_lines(self._writer_params(op, params, own=own_params),
+                                        td_type, op_type, full_path, container_path, name)
         parm_lines += custom_lines + list_lines
 
         # Wire host -> its docked children (callbacks/pixeldat/computedat/dat/...). Raw =
@@ -1726,18 +1664,12 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         """The points of a Line/Point/Primitive POP and the layers of a Layer Mix TOP:
         -> (.cparm text or None, the other parameters, .parm lines). The rules are
         engine/core/item_lists.py's, which td_validate shares."""
-        if _ITEM_LISTS.is_item(td_type, "pt" if td_type.startswith("POP:") else "lay"):
-            # a field may be given by its label ("Position"), like any other parameter
-            fam, _, kind = td_type.partition(":")
-            found = {c: resolve_param_name(kind, fam, c) for c in params
-                     if isinstance(c, str) and re.search(r"[A-Z /]", c)
-                     and not _ITEM_LISTS.is_item(td_type, c)}
-            found = {c: code for c, code in found.items() if _ITEM_LISTS.is_item(td_type, code)}
-            for c, code in found.items():
-                if code in params:
-                    raise ValueError(f"'{name}': '{c}' and '{code}' are the same parameter; "
-                                     f"give it once.")
-            params = {found.get(c, c): v for c, v in params.items()}
+        # a field may be given by its label ("Position"), like any other parameter
+        # (core/param_names.item_list_names, which core/design_parts.writer_params asks too)
+        params, twice = _NAMES.item_list_names(td_type, params, resolve_param_name)
+        if twice:
+            raise ValueError(f"'{name}': '{twice[0]}' and '{twice[1]}' are the same "
+                             f"parameter; give it once.")
         cparm, rest, values, errors, warnings = _ITEM_LISTS.take(td_type, params, name)
         if errors:
             raise ValueError(" ".join(errors))
@@ -1811,15 +1743,13 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         `file` + `sync`, or the parameters route `file`/`syncfile`/`loadonstart` --
         and check the path. Returns {"path", "sync"} or None. The link params are
         removed from `params` (a local copy) so _param_lines never emits them; the
-        caller writes them itself (linked build) or drops them (standalone)."""
-        taken = {}
-        for key in list(params):
-            if str(key).lower() in _DAT_FILE_LINK_PARAMS:
-                taken[str(key).lower()] = params.pop(key)
+        caller writes them itself (linked build) or drops them (standalone). Which
+        parameters are taken, and when they are put back, is core/param_names.py's rule
+        (take_file_link), which core/design_parts.writer_params asks too."""
+        taken = _NAMES.take_file_link(params, op.get("file"))
+        if taken is None:
+            return None  # nothing to link (or an expression form)
         path = op.get("file") or taken.get("file")
-        if not path or not isinstance(path, str):
-            params.update(taken)  # nothing to link (or an expression form): unchanged
-            return None
         rel = _checked_relative_file(name, path, self.output_dir)
         sync = _truthy(op.get("sync")) or _truthy(taken.get("syncfile", False))
         return {"path": rel, "sync": sync}
@@ -2061,7 +1991,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self.log(f"    [F6] Auto-added docked Info DAT '{host_name}_info' -> {host_name}")
 
     def _build_glsl_parm(self, op: dict, full_path: str, docked_wiring: dict,
-                         uniforms: list, params: dict, td_type: str, container_path: str):
+                         uniforms: list, params: dict, td_type: str, container_path: str,
+                         own_params: dict = None):
         """Build .parm file for GLSL TOP with uniforms.
 
         GLSL TOP uniforms use special format in .parm files (Bug #8 fix):
@@ -2105,9 +2036,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # Other parameters, written the way every operator's are: expressions, vectors and
         # names included.
         wired = set(docked_wiring or {}) | {"pixeldat", "shader_dat"}
-        lines += self._param_lines({k: v for k, v in params.items() if k not in wired}, td_type,
-                                   op.get("type", "glsl"), full_path, container_path,
-                                   op.get("name", ""))
+        lines += self._param_lines(
+            self._writer_params(op, {k: v for k, v in params.items() if k not in wired},
+                                own=own_params, linked=sorted(docked_wiring or {})),
+            td_type, op.get("type", "glsl"), full_path, container_path, op.get("name", ""))
         for pname in wired - {"pixeldat", "shader_dat"}:
             lines.append(_parm_line(pname, 0, params[pname]))
 

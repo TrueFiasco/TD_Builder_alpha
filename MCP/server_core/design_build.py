@@ -262,8 +262,9 @@ def the_design_itself(design_like):
     and the Table DAT was built empty. A design inside any other key (``"network"``,
     ``"design"``) was built as an empty project with SUCCESS. The sentences are
     ``core/design.wrapper_problems``, the ones td_validate gives. A design-level
-    ``palette`` key keeps its own sentence (``reject_design_level_palette``)."""
-    if not isinstance(design_like, dict) or "palette" in design_like:
+    ``palette`` key keeps its own sentence (``reject_design_level_palette``), and so does
+    an empty object (``no_design_given``)."""
+    if not isinstance(design_like, dict) or not design_like or "palette" in design_like:
         return design_like, None
     from core import design as design_reader
     problems = design_reader.wrapper_problems(design_like)

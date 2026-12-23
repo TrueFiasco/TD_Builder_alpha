@@ -1,0 +1,35 @@
+{
+ "_about": "Two project.save calls of one script, measured on TouchDesigner 2025.33550 on 23 December 2026 (ticket 135) in a separate TouchDesigner on a small test project: first to another folder, then a relative path. <dir> stands for the test folder. Each save wrote the asked number plus one, as with the Increment Filename preference on (the preference itself was not read). The process was started in a folder of its own, <dir>/cwd, where nothing landed.",
+ "build": "2025.33550",
+ "before": {
+  "folder": "<dir>/start",
+  "name": "t135_saveprobe.toe",
+  "process_folder": "<dir>/start"
+ },
+ "first": {
+  "asked": "<dir>/other/zz_first.1.toe",
+  "returned": true,
+  "after": {
+   "folder": "<dir>/other",
+   "name": "zz_first.2.toe",
+   "process_folder": "<dir>/other"
+  },
+  "new_files": [
+   "other/zz_first.2.toe",
+   "other/zz_first.toe"
+  ]
+ },
+ "second": {
+  "asked": "zz_second.1.toe",
+  "returned": true,
+  "after": {
+   "folder": "<dir>/other",
+   "name": "zz_second.2.toe",
+   "process_folder": "<dir>/other"
+  },
+  "new_files": [
+   "other/zz_second.2.toe",
+   "other/zz_second.toe"
+  ]
+ }
+}

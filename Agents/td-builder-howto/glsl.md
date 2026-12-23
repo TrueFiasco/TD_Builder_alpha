@@ -16,6 +16,8 @@ woven into the surrounding tools so a failure is hard to miss:
   `op.warnings()` too, and PROMOTE a GLSL compile-failure warning to an **error**
   (listed first) — so "any errors?" after a shader edit no longer answers 0.
   They list a Python callback that raised too: [python.md](python.md#script-operators).
+  **Not for a GLSL COMP:** one that does not compile has no error and no warning, so these
+  three call it clean. Call `get_glsl_status` on it (seen on 2025.33550 only).
 - `update_td_node_parameters` auto-appends the compile status to its receipt when the
   edit touched a GLSL op (or a shader-source DAT) — you don't have to remember to check.
 
@@ -26,11 +28,36 @@ recompiles on its next cook, and no mutation receipt exists for a file edit. Cal
 GLSL op fed by a DAT synced to that file, force-cooks them (so the recompile actually
 happens), and reports each one's status in one call.
 
-**Without the tool** (it does the same): after ANY edit to a GLSL TOP or GLSL POP, read its Info DAT (`op('<node>_info').text`) for errors and warnings in the same pass, and read `op('<node>').warnings()` separately. The script is under [Checking a GLSL compile by hand](#checking-a-glsl-compile-by-hand). The Info DAT is the source of truth for compile status.
+**Without the tool** (it does the same): after ANY edit to a GLSL TOP, GLSL POP or GLSL COMP, read its Info DAT (`op('<node>_info').text`) for errors and warnings in the same pass, and read `op('<node>').warnings()` separately. The script is under [Checking a GLSL compile by hand](#checking-a-glsl-compile-by-hand). The Info DAT is the source of truth for compile status.
 
 - `ERROR:` / `Compile Failed`: fatal, the shader is not running. Fix it before anything else.
 - `WARNING:`: not fatal, but read them (an unassigned uniform, a deprecated feature, type narrowing) and surface them to the user even when there are no errors.
 - **"Compiled Successfully" in the Info DAT + non-empty `op.warnings()` is a silent failure.** The Info DAT carries the compile output; `op.warnings()` the op's parameter and binding warnings. Typical cause: a uniform assigned on the wrong UI page (Constants instead of Vectors on a GLSL TOP), an unbound sampler. The shader runs; the uniform you assigned silently reads as 0 (GLSL TOP; on a GLSL MAT its value is undefined, seen on 2025.33550 only). Surface `op.warnings()` to the user whenever it is populated, even on a clean compile.
+
+## A small GLSL TOP pixel shader
+
+Start from this text. (The KB's `glslTOP` example gives the operators and their settings, not the text of its shaders.)
+
+```glsl
+// No #version line, and do not declare vUV, sTD2DInputs or uTDOutputInfo: TouchDesigner adds them.
+uniform float uGain;   // you declare it, and set it on the Vectors page: vec0name = 'uGain', vec0valuex
+out vec4 fragColor;    // you declare it
+void main() {
+    vec2 uv = vUV.st;                  // 0 to 1; vUV is a vec3
+    vec2 size = uTDOutputInfo.res.zw;  // width and height in pixels; .xy holds 1/width and 1/height
+    vec2 p = (uv - 0.5) * vec2(size.x / size.y, 1.0);
+    vec4 color = vec4(vec3(step(length(p), 0.25) * uGain), 1.0);
+    fragColor = TDOutputSwizzle(color);  // RGBA: no change; an alpha-only (one-channel) format stores red as alpha without it
+}
+```
+
+With an input wired, sample it: `texture(sTD2DInputs[0], uv)`. `uTD2DInfos` exists only then; with no input it is an undeclared identifier. A uniform that is declared but not set on a page reads 0, and only `op.warnings()` says so.
+
+In an open project the text goes into the DAT that the operator's `pixeldat` names. In a design for `td_build_project` it goes into the operator's `shader` field, and the value into its `uniforms`: `[{"name": "uGain", "value": 1.0}]`.
+
+On 2025.33550 `op.sample()` gives red again as its fourth value (a GLSL TOP and a Constant TOP; no other build was read): read alpha with `op.numpyArray()`.
+
+For a larger shader, a compute shader or any GLSL POP, load the GLSL expert first: `get_expert_prompt(expert_name="td_glsl_expert", phase="build")`.
 
 ## Checking a GLSL compile by hand
 

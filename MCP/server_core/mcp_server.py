@@ -207,12 +207,25 @@ AVAILABLE_EXPERTS = {
 # not in it (a file the tool can never return reaches no agent).
 EXPERT_PHASES = ("build", "plan", "self_improve")
 
-def _load_expert_expertise(expert_name: str, per_file_cap: int = 16000,
-                           total_cap: int = 48000) -> str:
-    """Load the curated expertise YAMLs an expert declares in its config.yaml
-    `expertise_inputs:` and return them as an appendable prompt block (Round-4 #3 slice).
+# The two limits of _load_expert_expertise, in characters. A file past the first is cut
+# with a "[truncated ...]" line; a file that would take the block past the second is
+# left out with "further expertise omitted". Neither happens to a listed file today:
+# a long file is split by section instead (tickets 118 and 130), and
+# tests/unit/test_expert_prompt_parts.py fails when one would happen again.
+EXPERTISE_FILE_CAP = 16000
+EXPERTISE_TOTAL_CAP = 72000  # 48,000 until ticket 130, which left four files unsent
 
-    Size-capped so a big catalogue cannot blow the prompt; the MCP tools
+
+def _load_expert_expertise(expert_name: str, per_file_cap: int = EXPERTISE_FILE_CAP,
+                           total_cap: int = EXPERTISE_TOTAL_CAP) -> str:
+    """Load the curated expertise YAMLs an expert declares in its config.yaml
+    `expertise_inputs:` and return them as an appendable prompt block (Round-4 #3 slice),
+    in the order the config lists them.
+
+    The block can be far longer than one answer: get_expert_prompt sends a long prompt
+    in parts (ANSWER_MAX_BYTES each, see _expert_prompt_part) that the agent fetches
+    one call at a time, so the limits here guard against a runaway catalogue, not the
+    size of an answer. Since ticket 130 every listed file arrives whole. The MCP tools
     (get_operator_info / find_operator_examples / hybrid_search) remain the source for
     exhaustive operator/param facts."""
     config_path = EXPERTS_DIR / expert_name / "config.yaml"
@@ -2001,6 +2014,22 @@ def _operator_count(design, as_tox: bool) -> int:
         return len(ops) if isinstance(ops, list) else 0
 
 
+def _validate_finding(found) -> dict:
+    """One error or warning of td_validate's answer: the validator's stage, message and
+    severity, and where it is (``location``) when the validator says where.
+
+    Ticket 144: the answer had the three fields alone, so an operator of a type that
+    does not exist was named by no name and no path. ``location`` is the validator's own
+    (``ValidationError.location``) and the place td_build_project writes in brackets
+    after the same sentence (``_type_refusal``): ``/project1/c/n1.type`` for a node inside
+    a component, ``operators[1].type`` at the top level, ``connections[0].to`` for a
+    wire. A finding the validator gives no location has no such field."""
+    said = {"stage": found.stage, "message": found.message, "severity": found.severity}
+    if found.location:
+        said["location"] = found.location
+    return said
+
+
 def _with_table_data(design_like, table_data):
     """(the design with the rows of the tool's ``table_data`` argument in it, None), or
     (None, an ERROR envelope) when one table gets two different sets of rows.
@@ -2924,10 +2953,6 @@ async def list_tools() -> list[Tool]:
     return tools
 
 
-# TD parameter modes (the integer stored in a .parm line; see lossless_parser
-# _parse_parameters). 0=constant, 1=expression, 2=export/reference, 3=bind.
-_TD_PARM_MODE = {0: "constant", 1: "expression", 2: "reference", 3: "bind"}
-
 _SEQ_PARAM_RE = re.compile(r"^(\D*?)(\d+)(.*)$")
 
 # toeexpand hang-guard (Round-3 Stream 2). Generous: the MCP client's own ~45s tool-call
@@ -3025,6 +3050,7 @@ def _collapse_seq_params(params, family_threshold: int = 2, keep_per_family: int
 # without a circular import (this module imports ToeBuilderBridge). Re-exported under the
 # original name — tests and the harvest script read `_component_manifest` off this module.
 from core.component_manifest import component_manifest as _component_manifest  # noqa: E402
+from core.component_manifest import saved_parameter as _saved_parameter  # noqa: E402
 
 
 SUMMARY_TREE_DEPTH = 3  # component-tree levels shown when a summary is over budget
@@ -3339,12 +3365,7 @@ def _summarize_td_network(network) -> dict:
         params = []
         for pname, pval in (op.parameters or {}).items():
             if isinstance(pval, ParameterValue):
-                label = _TD_PARM_MODE.get(
-                    pval.td_mode, "expression" if pval.expression else "constant"
-                )
-                value = pval.value if label == "constant" else (
-                    pval.expression if pval.expression is not None else pval.value
-                )
+                label, value = _saved_parameter(pval)
             else:
                 label, value = "constant", pval
             params.append({"name": pname, "value": value, "mode": label})
@@ -4299,10 +4320,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     "valid": report.valid,
                     "total_errors": report.total_errors,
                     "total_warnings": report.total_warnings,
-                    "errors": [{"stage": e.stage, "message": e.message, "severity": e.severity}
-                              for e in report.get_errors()],
-                    "warnings": [{"stage": w.stage, "message": w.message, "severity": w.severity}
-                                for w in report.get_warnings()]
+                    "errors": [_validate_finding(e) for e in report.get_errors()],
+                    "warnings": [_validate_finding(w) for w in report.get_warnings()]
                 }
 
                 if verbose:

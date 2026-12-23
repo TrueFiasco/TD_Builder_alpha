@@ -1917,13 +1917,231 @@ def _position_to_wire(key: str):
     return to_wire
 
 
+# =============================================================================
+# MENU VALUES (ticket 108, MCP API 1.17.0)
+# =============================================================================
+# The webserver component judges a value for a menu before it writes it, with
+# TouchDesigner's own list at that moment and the engine's rule (its copy of
+# MCP/engine/core/menu_rule.py). The client's part is small:
+#
+#   * ``{"raw": value}`` goes out as the plain value, with its name in ``menuRaw``:
+#     the component writes it as it is, and an older component, which reads no
+#     ``menuRaw``, writes the plain value as it always did.
+#   * ``menuHints``: what the KB knows about the menus being written that
+#     TouchDesigner's own list cannot say (a menu's old words, that the machine fills
+#     it, that it keeps any word). The client does not know the operator's type on an
+#     update, so it sends every row of the table that names a parameter of the call,
+#     cut down to those parameters; the component takes its own row.
+#   * the answer: a line for each value written as another word than the one asked,
+#     and what an older component, or one with another rule, leaves open.
+#
+# The table is read from KB/operators.json at the first write that carries a value
+# the component judges, once per process: 2 to 3 s and a peak of some 340 MB that is
+# released (measured in the live server at full machine load, 23 December 2026; a
+# worker thread gains nothing, the parse holds the interpreter). Not at start: there
+# it would delay the tool list of every session, also those that never write.
+
+ENGINE_MODULE = "td_builder_live_"      # the engine modules loaded here are sys.modules[this + name]
+
+
+def _engine_core(name: str):
+    """A module of ``MCP/engine/core`` that needs only the standard library at import
+    (``menu_index``, ``menu_rule``), loaded by path once for the process: the live
+    server has neither the engine nor the repository root on its path. None when it
+    cannot be loaded, which stops no write."""
+    key = ENGINE_MODULE + name
+    module = sys.modules.get(key)
+    if module is None:
+        path = Path(__file__).resolve().parents[1] / "engine" / "core" / f"{name}.py"
+        try:
+            spec = importlib.util.spec_from_file_location(key, path)
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[key] = module
+            spec.loader.exec_module(module)
+        except Exception:  # noqa: BLE001 - hints and the rule's number are advice
+            sys.modules.pop(key, None)
+            return None
+    return module
+
+
+def _kb_operators_file() -> Path:
+    """``paths.KB_OPERATORS``: the repository's ``paths.py`` is read by path, so
+    TD_BUILDER_ROOT counts here as everywhere."""
+    root = Path(__file__).resolve().parents[2]
+    try:
+        spec = importlib.util.spec_from_file_location(ENGINE_MODULE + "paths", root / "paths.py")
+        paths = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(paths)
+        return Path(paths.KB_OPERATORS)
+    except Exception:  # noqa: BLE001
+        return root / "KB" / "operators.json"
+
+
+def _menu_hints() -> dict:
+    """``{operator key: {"old": {parameter: {old word: current word}}, "machine":
+    [parameter, ...], "any": [parameter, ...]}}`` from the installed KB
+    (``menu_index.live_hints``, which reads the file once and keeps the table). Empty
+    without a KB, and on a KB whose records carry no marks (0.2.2)."""
+    index = _engine_core("menu_index")
+    if index is None:
+        return {}
+    try:
+        return index.live_hints(_kb_operators_file())
+    except Exception:  # noqa: BLE001 - a write goes out without hints rather than not at all
+        return {}
+
+
+def _menu_rule() -> Optional[int]:
+    """The number of the rule this client has (``menu_rule.RULE_VERSION``), which the
+    offline build judges by; None when the file cannot be loaded."""
+    rule = _engine_core("menu_rule")
+    return getattr(rule, "RULE_VERSION", None)
+
+
+def _is_raw(value) -> bool:
+    """``{"raw": value}``: write the value as it is, unjudged."""
+    return isinstance(value, dict) and set(value) == {"raw"}
+
+
+def _plain_values(values):
+    """``(values with each {"raw": value} replaced by its value, the names that were
+    raw)``; anything that is not an object comes back as it is."""
+    if not isinstance(values, dict):
+        return values, []
+    raw = [name for name, value in values.items() if _is_raw(value)]
+    if not raw:
+        return values, raw
+    return {name: (value["raw"] if _is_raw(value) else value)
+            for name, value in values.items()}, raw
+
+
+def _constant_value(value):
+    """The plain value a write sets: itself, or the constant object's (spelled ``val``
+    or ``value``). ``_NOT_CONSTANT`` for an expression, a bind, an export."""
+    if isinstance(value, dict):
+        if "mode" in value and str(value["mode"]).upper() == "CONSTANT":
+            return value.get("val", value.get("value"))
+        return _NOT_CONSTANT
+    return value
+
+
+_NOT_CONSTANT = object()
+
+
+def _judged(value) -> bool:
+    """Whether the component's rule judges this value on a menu: a text or a number,
+    plain or as the constant object (true and false are no numbers here)."""
+    value = _constant_value(value)
+    return isinstance(value, (str, int, float)) and not isinstance(value, bool)
+
+
+def _word_or_position(value) -> bool:
+    """Whether a value can be meant as a menu's word or its position: a text or a
+    whole number."""
+    value = _constant_value(value)
+    return isinstance(value, (str, int)) and not isinstance(value, bool)
+
+
+def _plain_properties(value, arguments: dict):
+    return _plain_values(value)[0]
+
+
+def _makes_menu_raw(argument: str):
+    """``menuRaw``: the names the call wrote as ``{"raw": value}``."""
+    def make(arguments: dict, sent: dict):
+        return _plain_values(arguments.get(argument))[1] or bridge_contract.SKIP
+    return make
+
+
+def _makes_menu_hints(argument: str):
+    """``menuHints``: the rows of the KB's table that name a parameter this call sets
+    to a value the component judges, cut down to those parameters. The table is not
+    read for a call that has no such value."""
+    def make(arguments: dict, sent: dict):
+        values, raw = _plain_values(arguments.get(argument))
+        if not isinstance(values, dict):
+            return bridge_contract.SKIP
+        names = {name for name, value in values.items()
+                 if name not in raw and _judged(value)}
+        if not names:
+            return bridge_contract.SKIP
+        table = _menu_hints()
+        hints = {}
+        for key, row in (table.items() if isinstance(table, dict) else ()):
+            if not isinstance(row, dict):
+                continue
+            cut = {}
+            old = row.get("old")
+            if isinstance(old, dict):
+                words = {name: old[name] for name in old if name in names}
+                if words:
+                    cut["old"] = words
+            for mark in ("machine", "any"):
+                marked = row.get(mark)
+                if isinstance(marked, list):
+                    marked = [name for name in marked if name in names]
+                    if marked:
+                        cut[mark] = marked
+            if cut:
+                hints[key] = cut
+        return hints or bridge_contract.SKIP
+    return make
+
+
+def _menu_rule_note(result: dict, values) -> str:
+    """The sentence for a component that judges by another rule than this client has,
+    where a text or a whole number was at stake; else ""."""
+    ours = _menu_rule()
+    if ours is None or not any(map(_word_or_position, values)):
+        return ""
+    theirs = result.get("menuRule")
+    newer = isinstance(theirs, int) and not isinstance(theirs, bool) and theirs > ours
+    said = bridge_contract.note_for(
+        "menu_rule_current", result, ours=ours, theirs=theirs,
+        older="this client" if newer else "the component")
+    return "\n" + said if said else ""
+
+
+def _menu_notes(result: dict, values) -> str:
+    """What the menu check adds to a write's answer. ``values`` are the plain values
+    that were written (never those marked raw).
+
+    A line for each value written as another word than the one asked. Where a text or
+    a whole number was written: that a component older than MCP API 1.17.0 does not
+    check menu values, or that the component's rule is not this client's. Nothing
+    when no menu was involved, so those answers are what they were before."""
+    out = ""
+    repaired = result.get("menuRepaired")
+    for name, how in (repaired.items() if isinstance(repaired, dict) else ()):
+        if not isinstance(how, dict):
+            continue
+        asked = how.get("asked")
+        asked = repr(asked) if isinstance(asked, str) else str(asked)
+        out += f"\n{name}: {asked} written as {how.get('written')!r} ({how.get('by')})."
+    if not bridge_contract.has("menu_check", result):
+        if any(map(_word_or_position, values)):
+            out += "\n" + bridge_contract.sentence("menu_check")
+        return out
+    return out + _menu_rule_note(result, values)
+
+
+def _written(sent: dict, argument: str, names) -> list:
+    """The plain values a write set under ``names``, leaving out those marked raw."""
+    values = sent.get(argument)
+    if not isinstance(values, dict) or not isinstance(names, list):
+        return []
+    raw = sent.get("menuRaw") or ()
+    return [values[name] for name in names
+            if isinstance(name, str) and name in values and name not in raw]
+
+
 def _create_parameters(value, arguments: dict):
     if not isinstance(value, dict):
         return bridge_contract.Refusal(
             f"parameters must be an object of name: value, got {type(value).__name__}. "
             "Nothing was created."
         )
-    return value
+    return _plain_values(value)[0]
 
 
 def _create_position_note(node: dict, asked: dict) -> str:
@@ -1980,7 +2198,8 @@ def _answer_create_td_node(data: dict, arguments: dict, sent: dict):
     path = node.get("path", "unknown")
     text = f"Created node: {name} ({op_type}) at {path}"
     text += _create_name_note(arguments.get("node_name"), node)
-    text += _create_parameters_note(node.get("parameters"), parameters, path)
+    text += _create_parameters_note(node.get("parameters"), sent.get("parameters", parameters),
+                                    path, sent)
     text += _create_position_note(node, position)
     if bridge_contract.has("glsl_sidecars", node):
         text += _glsl_sidecar_note(node["glsl_sidecars"])
@@ -2017,11 +2236,11 @@ def _read_back_note(result: dict, asked, partial: bool = False) -> str:
     return "\n".join(lines)
 
 
-def _create_parameters_note(report, asked=None, path: str = "the node") -> str:
+def _create_parameters_note(report, asked=None, path: str = "the node", sent=None) -> str:
     """create_td_node with ``parameters`` (ticket 09): the same read-back as
     update_td_node_parameters. Names each parameter not set (the node stays), and
     values read back differently. An older component that sends no report is said
-    to be older."""
+    to be older. ``sent`` is the request, for what the menu check adds (ticket 108)."""
     if not bridge_contract.has("create_parameter_report", report):
         if asked:
             return "\n" + bridge_contract.sentence("create_parameter_report", path=path)
@@ -2045,7 +2264,7 @@ def _create_parameters_note(report, asked=None, path: str = "the node") -> str:
             out += ", read back as asked."
         else:  # a component from 1.6.0 to 1.10.0 reads back without the count
             out += "."
-    return out
+    return out + _menu_notes(report, _written(sent or {}, "parameters", set_names))
 
 
 def _partial_update_text(node_path: str, updated: list, failed: list) -> str:
@@ -2071,11 +2290,17 @@ def _update_refused(data: dict, arguments: dict):
         # Refused before anything was written (the webserver component).
         return None
     asked = arguments["properties"]
+    values, raw = _plain_values(asked)
     asked = ", ".join(map(str, asked)) if isinstance(asked, dict) else repr(asked)
-    return (
+    text = (
         f"Failed: {_why(data)}\nNothing was set on {arguments['node_path']} "
         f"(asked: {asked}). Check the names with get_td_node_parameters."
     )
+    if bridge_contract.has("menu_check", data) and isinstance(values, dict):
+        # Refused by a component that judges menu values: say so if its rule is
+        # not this client's.
+        text += _menu_rule_note(data, [v for name, v in values.items() if name not in raw])
+    return text
 
 
 def _answer_update_td_node_parameters(data: dict, arguments: dict, sent: dict):
@@ -2086,7 +2311,8 @@ def _answer_update_td_node_parameters(data: dict, arguments: dict, sent: dict):
     text = f"Updated {len(updated)} parameters"
     if failed:
         text = _partial_update_text(arguments["node_path"], updated, failed)
-    text += _read_back_note(result, arguments["properties"], partial=bool(failed))
+    text += _read_back_note(result, sent["properties"], partial=bool(failed))
+    text += _menu_notes(result, _written(sent, "properties", updated))
     if bridge_contract.has("glsl_receipt", result):
         text += _glsl_status_note(result["glslStatus"])
     text += _edit_notes(result)
@@ -2863,8 +3089,8 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             "Pass nodeX/nodeY to place the node at creation (docked helpers move with "
             "it); the reply states the position the node really has. Pass parameters "
             "to set starting values in the same call; they are read back like "
-            "update_td_node_parameters, and a name the node lacks is listed as not set "
-            "(the node stays). A node_name that "
+            "update_td_node_parameters, with the same check of menu values, and a name "
+            "the node lacks is listed as not set (the node stays). A node_name that "
             "already exists in the parent (any type) is refused: nothing is created and "
             "the reply names the node there, its type and path; use it or choose another "
             "name (a retry after a timeout is told the first attempt made it).",
@@ -2898,6 +3124,8 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
                 )
             }, to_wire=_create_parameters),
         ),
+        makes={"menuRaw": _makes_menu_raw("parameters"),
+               "menuHints": _makes_menu_hints("parameters")},
         error_check=_create_scope,
         aliases={"name": "node_name", "properties": "parameters"},
         hints={"position": "use nodeX and nodeY"},
@@ -2916,6 +3144,11 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             "GLSL-affecting writes get a compile-status receipt; if the checked GLSL op "
             "has no Info DAT, a persistent <name>_info is created and docked to it; on a "
             "GLSL POP it also names any outputattrs entry its output does not have. "
+            "A value for a menu is checked against the menu's own words in the running "
+            "TouchDesigner before it is written: a label, another case or a position is "
+            "written as the word (the reply says so); any other value is NOT written and "
+            "comes back as not set, with the menu's words. {\"raw\": value} writes a "
+            "value unchecked. "
             "Refused on the TD Builder webserver component this tool talks through and "
             "anything inside it (nothing is changed; reading them works).",
         args=(
@@ -2926,8 +3159,10 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             Arg("properties", {
                 "type": "object",
                 "description": "Parameter name-value pairs to update"
-            }, required=True, send="always"),
+            }, required=True, send="always", to_wire=_plain_properties),
         ),
+        makes={"menuRaw": _makes_menu_raw("properties"),
+               "menuHints": _makes_menu_hints("properties")},
         error_check=_update_scope,
         hints={"parameters": "the argument is `properties` (a JSON object of name: value)"},
         answer=_answer_update_td_node_parameters,

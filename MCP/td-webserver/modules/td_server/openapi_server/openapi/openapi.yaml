@@ -2,7 +2,7 @@
   "info": {
     "description": "OpenAPI schema for generating TouchDesigner API client code",
     "title": "TouchDesigner API",
-    "version": "1.16.0"
+    "version": "1.17.0"
   },
   "openapi": "3.0.0",
   "servers": [
@@ -157,6 +157,18 @@
                   "parameters": {
                     "type": "object",
                     "description": "Parameter values to set on the new node in the same step, as name: value (optional)"
+                  },
+                  "menuHints": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "description": "What the caller's KB knows about the operator's menus that TouchDesigner's own lists cannot say (optional, MCP API 1.17.0): {operator label and family in lower-case letters and digits: {\"old\": {parameter: {old word: current word}}, \"machine\": [parameter], \"any\": [parameter]}}. Anything else is ignored"
+                  },
+                  "menuRaw": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Names of parameters whose value is written as it is, without the menu check (optional, MCP API 1.17.0)"
                   }
                 }
               }
@@ -352,6 +364,18 @@
                   "properties": {
                     "additionalProperties": true,
                     "type": "object"
+                  },
+                  "menuHints": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "description": "What the caller's KB knows about the operator's menus that TouchDesigner's own lists cannot say (optional, MCP API 1.17.0): {operator label and family in lower-case letters and digits: {\"old\": {parameter: {old word: current word}}, \"machine\": [parameter], \"any\": [parameter]}}. Anything else is ignored"
+                  },
+                  "menuRaw": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Names of parameters whose value is written as it is, without the menu check (optional, MCP API 1.17.0)"
                   }
                 }
               }

@@ -22,7 +22,10 @@ build, not a saved file: do not use them here.
      COMP at `tz` 5, a Render TOP at 1280 by 720; `get_operator_info` lists them in
      `new_operator_starts_at` where the KB has them) and the unchanged parts of a
      vector (`tx` 0 beside that `tz`).
-     `mode` is `constant`, `expression`, `reference` or `bind`.
+     `mode` is `constant`, `expression`, `reference` or `bind`. A `reference` is
+     driven by an export, and its `value` is only the one saved in the file: the
+     same operator's `custom_data.exports` (step 3), if the file has it, names
+     the CHOP or DAT that drives it.
    - `connections[]`: `from`, `to`, `source_output`, `target_input`.
    - `foreign_refs[]` (`path`, `param`, `ref`) and `manifest` (`inputs`,
      `outputs`, `interface_path`, `summary`).

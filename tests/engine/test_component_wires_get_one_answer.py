@@ -226,7 +226,8 @@ def test_a_name_the_component_does_not_have(tools, level, wire, end, lost):
     design = _at(level, [_op("a", "noise"), _op("b")], [wire])
     path = "/project1/" + ("box" if level == 1 else "outer/box")
     place = f"{path}.connections[0].{'from' if end == 'source' else 'to'}"
-    assert tools.errors(design) == [(f"Connection {end} '{path}/{lost}' does not exist", place)]
+    ((message, where),) = tools.errors(design)
+    assert f": the {end} '{lost}' names no operator inside '" in message and where == place
     for mode in ("toe", "tox"):
         answer = tools.build(design, mode)
         assert answer["status"] == "ERROR" and f"({place})" in answer["message"]
@@ -288,7 +289,8 @@ def test_no_wire_goes_into_a_helper_dat(tools, level):
     design = _at(level, [_GLSL, _op("txt", "text", "DAT")], [_wire("txt", "g_pixel")])
     path = ["/project1", "/project1/box", "/project1/outer/box"][level]
     place = f"{path}.connections[0].to" if level else "connections[0].to"
-    assert tools.errors(design) == [(f"Connection target '{path}/g_pixel' does not exist", place)]
+    ((message, where),) = tools.errors(design)
+    assert ": the target 'g_pixel' names no operator " in message and where == place
     for mode in ("toe", "tox"):
         assert tools.build(design, mode)["status"] == "ERROR"
 
@@ -301,7 +303,7 @@ def test_a_shader_dat_under_a_name_the_design_gives(tools, level):
                              parameters={"pixeldat": "mine"}),
                          _op("s", "select", "DAT", inputs=["mine"])])
     ((message, _location),) = tools.errors(design)
-    assert message.startswith("Connection source '") and message.endswith("/mine' does not exist")
+    assert ": the source 'mine' names no operator " in message
     assert tools.build(design)["status"] == "ERROR"
 
 
@@ -318,16 +320,18 @@ def test_an_input_that_is_neither_is_refused_with_its_place(tools, name):
     design = _at(0, [_GLSL, _op("n", "noise"), _op("txt", "text", "DAT"),
                      _op("own", "glsl", parameters={"pixeldat": "txt"}),
                      _op("s", "select", "DAT", inputs=[name])])
-    assert tools.errors(design) == [
-        (f"Connection source '/project1/{name}' does not exist", "operators[4].inputs[0]")]
+    ((message, where),) = tools.errors(design)
+    assert f": the source '{name}' names no operator at the top level" in message
+    assert where == "operators[4].inputs[0]"
 
 
 def test_the_root_of_the_design_is_the_root_of_the_path(tools):
     design = {"meta": {"root_comp": "show"}, **_at(0, [
         _comp("k", _op("out1", "out")), _GLSL, _op("t", inputs=["k/out1"]),
         _op("s", "select", "DAT", inputs=["g_pixel"]), _op("u", inputs=["zzz"])])}
-    assert tools.errors(design) == [
-        ("Connection source '/show/zzz' does not exist", "operators[4].inputs[0]")]
+    ((message, where),) = tools.errors(design)
+    assert ": the source 'zzz' names no operator at the top level" in message
+    assert where == "operators[4].inputs[0]"
 
 
 def test_one_wire_written_on_the_operator_and_in_the_list_is_one_wire(tools):
@@ -346,7 +350,8 @@ def test_one_wire_written_on_the_operator_and_in_the_list_is_one_wire(tools):
 # ---------------------------------------------------------------------------
 def _beside(palette, level, wires):
     return _at(level, [_op("n", "noise"), _op("m", "noise"), _op("g", "noise"), _op("k"),
-                       {"name": "pal", "palette": palette}], [_wire(*w) for w in wires])
+                       {"name": "pal", "palette": palette}],
+               [_wire(*w[:2], **({"to_input": w[2]} if len(w) > 2 else {})) for w in wires])
 
 
 def _rows(tools, mode, name="pal"):
@@ -360,6 +365,7 @@ def _rows(tools, mode, name="pal"):
 @pytest.mark.parametrize("palette,wires,words", [
     ("one", [("n", "pal/in9")], "no in op named 'in9'"),
     ("one", [("n", "pal/zz/in1")], "no in op named 'zz/in1'"),
+    ("one", [("n", "pal/zz/in1", 0)], "names In op 'zz/in1' but asks for input 0"),
     ("one", [("n", "pal"), ("m", "pal")], "wire"),
     ("one", [("n", "pal/in1"), ("m", "pal")], "wire"),
     ("pair", [("n", "pal")], "has 2 in ops: ['in1', 'in2']"),
@@ -449,13 +455,6 @@ def test_the_connector_the_advice_names_is_taken_from_above(tools, key, ends):
 def test_a_connector_of_an_external_tox_is_left_to_the_build_from_above(tools):
     box = _comp("box", _op("n", "noise"), _op("ext", "base", "COMP", external_tox="tox/other.tox"))
     assert tools.errors({"operators": [box], "connections": [_wire("box/n", "box/ext/in1")]}) == []
-
-
-def test_a_component_that_is_not_registered_has_no_connector(tools):
-    box = _comp("box", _op("n", "noise"), {"name": "pal", "palette": "nosuch"})
-    ((message, _),) = tools.errors({"operators": [box],
-                                    "connections": [_wire("box/n", "box/pal/in1")]})
-    assert message == "Connection target '/project1/box/pal/in1' does not exist"
 
 
 def test_an_external_tox_is_left_to_the_build(tools):

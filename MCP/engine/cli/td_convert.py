@@ -131,8 +131,9 @@ Exit codes:
 
     except Exception as e:
         print(f"Error: Conversion failed: {e}", file=sys.stderr)
-        import traceback
-        traceback.print_exc(file=sys.stderr)
+        if not getattr(e, "problems", None):  # a refused design is no fault of the program
+            import traceback
+            traceback.print_exc(file=sys.stderr)
         return 2
 
     # Format JSON

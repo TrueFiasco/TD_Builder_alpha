@@ -280,6 +280,13 @@
   counting begins and not at the end, jumping to Done does not advance `cycles` on a timer
   that does not cycle, and TouchDesigner does not call an extension's `onParValueChange`
   by itself.
+- **The Lister and TreeLister notes fit what the embedding model reads** (ticket 82; build
+  inputs only, read by the next rebuild). With its stub and its call the Lister's search
+  entry was 285 word pieces long and the TreeLister's 347; the model reads 254 of a text and
+  ignores the rest without a word. They are 253 and 254 now. No fact is lost: six parameter
+  names that left the Lister note are in the Lister recipes, and what the TreeLister note
+  said about JSON and the input modes is a new recipe, `tree_lister_json`. A test counts
+  every concept entry that has a note, and every recipe, with the model's own tokenizer.
 - **The KB build reads its expertise text from the tracked files** (ticket 53).
   `td_network_patterns.yaml` and `palette_semantic_catalog.yaml` now come from
   `Agents/expertise/` of the checkout the build runs from, not from the untracked June 2026
@@ -918,6 +925,27 @@
   Still open: a `.toe` build does not read `"parent"` (it writes the operator at the top
   level and says nothing), and an expression listed at design level that sets a docked
   DAT's parameter is not yet seen by the planner; both belong to ticket 59.
+- **A guide page no longer hides the operator a name stands for, and a bad stub file no
+  longer breaks the lookup** (ticket 85; review of pull request 146, findings 24 and 25).
+  `get_operator_info` answered a name the KB knows only from example networks with the
+  page of that name alone: `chromakey`, `opticalflow`, `pointgenerator` and
+  `pointtransform` gave a palette component page and no word of Chroma Key TOP, Optical
+  Flow TOP, Point Generator POP or Point Transform TOP. A name that is a documented
+  operator's name or TouchDesigner type written without its spaces now answers with that
+  operator, whose `guide_page` names the page (seven names on KB 0.2.2, with `artnet`,
+  `cubemap` and `nvidiaflow`); a name of several operators (`leapmotion`, `oculusrift`)
+  answers with the page and an `operators` list holding the call of each. A build token
+  does not count: `comp` is still the COMP page, not Composite TOP (`TOP:comp`). The 38
+  names still answered by a page alone are listed in `tests/unit/test_guide_pages_kb.py`,
+  so a KB rebuild that moves one fails there; KB build two moves none. A
+  `KB/guide_stubs.json` that is valid JSON of another shape (a list, a text, a number,
+  `{"pages": 7}`) broke every `get_operator_info` and `hybrid_search` call, and an entry
+  that is not an object broke its page. Such a file now counts as missing: operators
+  answer, every page answers with its first words and one line on stderr names the file;
+  a bad entry counts as no stub for its page alone. The KB build stops on such a file, as
+  on a missing one. Four stubs shared a run of eight words with the page text the KB build
+  now reads (pull request 143) and are reworded: `Palette:convolve`, `Palette:mesh` (which
+  no longer says its shapes are not listed), `Render Flag` and `SRT`.
 - **A registered component's on/off switches keep their saved values** (ticket 75).
   `register_component` read a switch as a number from 0 to 1, so a saved `on` or `off` was
   dropped with a warning, and a switch without a saved value came back as `0` or `1`. A
@@ -939,6 +967,17 @@
   saved values were dropped (2025.33070: 453, 561 and 217); all are 0 now, and no number,
   switch or menu reads differently. Register a component again to refresh its record. The
   shipped KB does not change.
+- **A bound parameter of a registered component reports its expression once** (ticket 90).
+  TouchDesigner can save up to three texts after a parameter's value: its expression, its
+  binding, and a custom parameter's default binding. `register_component` joined them, so
+  a bound parameter came back as `op('./a').par.X op('./a').par.X`, which is not valid
+  Python. The mode number of the saved line says which texts are there and which mode is
+  in use, and the record now holds one: the binding of a bound parameter, else the first
+  text saved. A line the mode number does not account for is still reported whole. In the
+  palettes of 2025.33070 and 2025.33550 this changes 35 parameters of 4 components (34
+  were doubled, one tripled) and nothing else. The default is still marked as an
+  expression; the record has no field that says "binding", and none was added. Register a
+  component again to refresh its record. The shipped KB does not change.
 - **A nightly replay compare that compared too little is red** (ticket 67). It exited 0
   on `compared 0, skipped 21`. `--compare` now exits 4 when fewer scenarios were
   compared than `--min-compared` (default 1), and the nightly passes 5, the number a

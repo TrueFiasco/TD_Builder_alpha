@@ -138,6 +138,20 @@ def with_place(sentence: str, entry: Optional[str], end: Optional[str] = None) -
     return f"{sentence.rstrip('.')} ({place})." if place else sentence
 
 
+def names_an_operator(name: str, names, docked_specs: Optional[dict]) -> bool:
+    """True when ``name`` is one of ``names`` (the operators of a scope), or a helper DAT
+    the builder docks onto one (``<host><suffix>``, e.g. glsl1_pixel). ``docked_specs`` is
+    core/node_layout.py ``load_docked_specs``' answer."""
+    if name in names:
+        return True
+    suffixes = {"_info"}
+    for specs in (docked_specs or {}).values():
+        for spec in specs or []:
+            if isinstance(spec, dict) and spec.get("suffix"):
+                suffixes.add(spec["suffix"])
+    return any(name == host + sfx for host in names for sfx in suffixes)
+
+
 def _keys(keys) -> str:
     return ", ".join(repr(k) for k in keys) + (" is" if len(keys) == 1 else " are")
 
@@ -487,7 +501,9 @@ def design_wire_problems(design: dict,
                          component_inputs: Optional[Callable[[dict], Any]] = None,
                          input_limits: Optional[Callable[[dict, Optional[str]], Any]] = None,
                          notes: Optional[List[str]] = None,
-                         listed: Optional[Dict[int, dict]] = None) -> List[str]:
+                         listed: Optional[Dict[int, dict]] = None,
+                         missing: Optional[List[dict]] = None,
+                         docked_specs: Optional[dict] = None) -> List[str]:
     """Every wire problem in a builder design, at any depth: wires that cannot be read,
     two wires on one input, an input number a component does not have, a wire that
     enters or leaves a component the design defines other than through its In and Out
@@ -501,7 +517,13 @@ def design_wire_problems(design: dict,
     ``notes``, when given, receives one hint per operator with fewer wires than it needs.
     ``listed`` is the map of the expressions listed apart from their operators
     (core/design.py ``listed_expressions``; read here when not given): a parameter set that
-    way counts like any other."""
+    way counts like any other.
+    ``missing``, when given, receives each end of a wire written inside a component that
+    names no operator there: {"entry": where the wire is written, "end": "from" or "to",
+    "path": what it names}, both paths below the top level. The build stops on such a wire
+    (``toe_builder_bridge._settle_wire``, ``_raise_on_unwritten_wires``). A wire of the
+    design's own list is the reference stage's to judge, whatever it reaches.
+    ``docked_specs``: see ``names_an_operator``."""
     problems: List[str] = []
     if not isinstance(design, dict):
         return problems
@@ -558,6 +580,11 @@ def design_wire_problems(design: dict,
             """... and as the wire wrote it: a wire written in a list above this one
             names the components on the way down."""
             return w.get("prefix", "") + name
+
+        def names_nothing(w, end, parts):
+            if missing is not None and w.get("entry") and parts[0] != "..":
+                missing.append({"entry": w["entry"], "end": end,
+                                "path": "/".join([scope_label, *parts])})
         if top:
             for o in ops:  # the "parent" form: named parents are containers too
                 if o.get("parent"):
@@ -569,12 +596,13 @@ def design_wire_problems(design: dict,
             if problem:
                 problems.append(problem)
             elif w:
-                wires.append(w)
+                wires.append(w if top else dict(w, entry=f"{prefix}[{i}]"))
         for o in ops + nested:
             where = f"'{o.get('name')}'" + ("" if top else f" in '{scope_label}'")
             got, probs = read_op_inputs(o, f"operator {where}")
             problems.extend(probs)
-            wires.extend(got)
+            wires.extend(got if top else (
+                dict(w, entry=f"{scope_label}/{o.get('name')}.inputs[{w['at']}]") for w in got))
         groups: Dict[str, List[dict]] = {}
         carry: Dict[str, List[dict]] = {}
         claims: Dict[tuple, Dict[str, dict]] = {}
@@ -583,6 +611,8 @@ def design_wire_problems(design: dict,
             s = [p for p in w["from"].split("/") if p]
             d = [p for p in w["to"].split("/") if p]
             if not s or not d or s[0] == "..":
+                if s and d and d[0] not in nodes:
+                    names_nothing(w, "to", d)
                 uncounted.update(d)
                 continue
             for parts in (s, d):
@@ -594,6 +624,8 @@ def design_wire_problems(design: dict,
                     dict(w, **{"from": "/".join(s[1:]), "to": "/".join(d[1:]),
                                "prefix": written(w, s[0]) + "/"}))
                 continue
+            if missing is not None and not names_an_operator(s[0], nodes, docked_specs):
+                names_nothing(w, "from", s)
             # A wire joins operators that share a parent. The build found each of the
             # faults below as it wrote the component; said here, in its words,
             # td_validate says them too, at any depth and before a file is written. A
@@ -606,6 +638,7 @@ def design_wire_problems(design: dict,
                                                   written(w, s[0])))
             node = nodes.get(d[0])
             if node is None:
+                names_nothing(w, "to", d)
                 uncounted.update(d)
                 continue  # an unknown name: the build and the reference stage say so
             if d[0] in defined and s == [d[0]]:

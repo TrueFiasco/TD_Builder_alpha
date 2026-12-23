@@ -210,6 +210,20 @@ def test_two_components_deep(tools):
     assert "(/project1/c/d.connections[0].to)" in tools.build(design)["message"]
 
 
+def test_a_source_above_the_component_does_not_hide_its_target(tools):
+    design = _nested([_op("a")], [_wire("../first", "zzz")])
+    assert tools.places(design) == [
+        ("Connection target '/project1/c/zzz' does not exist", "/project1/c.connections[0].to")]
+    assert "(/project1/c.connections[0].to)" in tools.build(design)["message"]
+
+
+def test_both_tools_take_the_root_from_the_design(tools):
+    design = {"meta": {"root_comp": "show"}, **_nested([_op("a")], [_wire("a", "zzz")])}
+    assert tools.places(design) == [
+        ("Connection target '/show/c/zzz' does not exist", "/show/c.connections[0].to")]
+    assert "(/show/c.connections[0].to)" in tools.build(design)["message"]
+
+
 # ---------------------------------------------------------------------------
 # Which entry of "inputs"
 # ---------------------------------------------------------------------------

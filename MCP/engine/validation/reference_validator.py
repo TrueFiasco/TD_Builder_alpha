@@ -107,6 +107,17 @@ class ReferenceValidator:
         def inside_component(p) -> bool:
             return bool(p) and any(p.startswith(r) for r in component_roots)
 
+        def missing_end(end, path, place):
+            what = "source" if end == "from" else "target"
+            errors.append(ValidationError(
+                code=f"MISSING_CONNECTION_{what.upper()}",
+                stage="reference",
+                severity="error",
+                message=f"Connection {what} '{path}' does not exist",
+                location=place,
+                suggestion="Check operator path spelling or create the operator"
+            ))
+
         # Validate connections
         for idx, connection in enumerate(connections_data):
             source = connection.get("from") or connection.get("source")
@@ -117,24 +128,15 @@ class ReferenceValidator:
                 target = None
 
             if source and source not in operator_paths:
-                errors.append(ValidationError(
-                    code="MISSING_CONNECTION_SOURCE",
-                    stage="reference",
-                    severity="error",
-                    message=f"Connection source '{source}' does not exist",
-                    location=connection_place(network_json, idx, "from"),
-                    suggestion="Check operator path spelling or create the operator"
-                ))
+                missing_end("from", source, connection_place(network_json, idx, "from"))
 
             if target and target not in operator_paths:
-                errors.append(ValidationError(
-                    code="MISSING_CONNECTION_TARGET",
-                    stage="reference",
-                    severity="error",
-                    message=f"Connection target '{target}' does not exist",
-                    location=connection_place(network_json, idx, "to"),
-                    suggestion="Check operator path spelling or create the operator"
-                ))
+                missing_end("to", target, connection_place(network_json, idx, "to"))
+
+        # ... and the ones written inside a component, which from_builder keeps apart: the
+        # build stops on them (ticket 157).
+        for lost in getattr(network_json, "nested_missing_ends", None) or ():
+            missing_end(lost["end"], lost["path"], lost["place"])
 
         # Validate children references (optional - warning only)
         for idx, operator in enumerate(operators_data):

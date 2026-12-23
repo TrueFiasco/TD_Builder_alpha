@@ -2355,15 +2355,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
 
     def _names_an_operator(self, name: str, names: dict) -> bool:
         """True when `name` is an operator of the scope, or a helper DAT the builder docks
-        onto one (`<host><suffix>`, e.g. glsl1_pixel)."""
-        if name in names:
-            return True
-        suffixes = {"_info"}
-        for specs in (_load_docked_dats() or {}).values():
-            for spec in specs or []:
-                if isinstance(spec, dict) and spec.get("suffix"):
-                    suffixes.add(spec["suffix"])
-        return any(name == host + sfx for host in names for sfx in suffixes)
+        onto one: the rule td_validate shares (core/wires.py)."""
+        return _WIRES.names_an_operator(name, names, _load_docked_dats())
 
     def _sort_scope_wires(self, scope_name, conns, children: dict, names: dict,
                           carriers=(), path=""):

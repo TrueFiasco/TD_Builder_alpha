@@ -211,10 +211,12 @@ class FormatConverter:
         except Exception:  # noqa: BLE001 -- lists that cannot be walked set nothing
             registry_cache["listed"] = {}
         input_notes: List[str] = []
+        missing_ends: List[dict] = []
         problems.extend(part_problems)
         problems.extend(_wires.design_wire_problems(
             builder_json, lambda node: self._wire_component_inputs(node, registry_cache),
-            self._wire_input_limits, input_notes))
+            self._wire_input_limits, input_notes, missing=missing_ends,
+            docked_specs=_node_layout.load_docked_specs()))
         if problems:
             raise DesignError(problems)
 
@@ -258,6 +260,12 @@ class FormatConverter:
         # Where the caller wrote each of ``connections``: the stages name a wire by it
         # (core/wires.py connection_place), never by its place in this list.
         network.wire_places = wire_places
+        # The wires inside a component are not in ``connections``: the ends of them that
+        # name no operator, for the reference stage (path, end, place).
+        network.nested_missing_ends = [
+            {"end": m["end"], "path": f"/{metadata.root_comp}/{m['path']}",
+             "place": _wires.place_of(f"/{metadata.root_comp}/{m['entry']}", m["end"])}
+            for m in missing_ends]
         # A design whose operators name a "parent" is read the way the .tox builder groups
         # them, unless it says it is a .toe (meta.mode), which does not read "parent".
         as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"

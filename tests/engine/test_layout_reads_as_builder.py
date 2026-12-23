@@ -214,7 +214,7 @@ def test_the_planner_loaded_by_file_reads_a_node_the_same():
                 assert by_file.design_layout(design, as_tox=tox) == \
                     node_layout.design_layout(design, as_tox=tox)
         # One copy of each sibling, the one the builder's own by-file import would hold.
-        assert {"td_builder_core.op_types", "td_builder_core.wires"} <= set(sys.modules)
+        assert {"td_builder_core.op_types", "td_builder_core.design"} <= set(sys.modules)
     finally:
         for k in [k for k in sys.modules if k.startswith("td_builder_")]:
             del sys.modules[k]

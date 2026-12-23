@@ -20,7 +20,7 @@ import bootstrap  # noqa: E402
 bootstrap.setup()
 
 from core import design as reader  # noqa: E402
-from core import input_limits, wires  # noqa: E402
+from core import input_limits, node_layout, wires  # noqa: E402
 from core.format_converter import FormatConverter  # noqa: E402
 
 
@@ -157,6 +157,58 @@ def test_td_validate_lists_a_component_s_connectors_in_connector_order():
     assert [c["name"] for c in face["inputs"]] == ["in2", "in1"]
     assert [c["family"] for c in face["inputs"]] == ["CHOP", "TOP"]
     assert [c["name"] for c in face["outputs"]] == ["out2", "out1"]
+
+
+# ---------------------------------------------------------------------------
+# The layout planner: the merged parameters decide a docked helper
+# ---------------------------------------------------------------------------
+def _shader(node=None, **level):
+    """A GLSL TOP `g` (the builder docks g_pixel, g_info and g_compute beside it unless the
+    design points it at its own DAT), a second one after it, and a DAT to point at."""
+    return dict({"operators": [
+        dict({"name": "g", "type": "glsl", "family": "TOP"}, **(node or {})),
+        {"name": "g2", "type": "glsl", "family": "TOP"},
+        {"name": "mine", "type": "text", "family": "DAT"}],
+        "connections": [{"from": "g", "to": "g2"}]}, **level)
+
+
+_LISTED_PIXEL = [{"operator": "g", "param": "pixeldat", "expression": "op('mine')"}]
+DOCKS = {
+    # case: (the design, is g_pixel docked)
+    "nothing set": (_shader(), True),
+    "params": (_shader({"params": {"pixeldat": "mine"}}), False),
+    "parameters": (_shader({"parameters": {"pixeldat": "mine"}}), False),
+    "an expression on the node": (_shader({"expressions": {"pixeldat": "op('mine')"}}), False),
+    "an expression listed apart": (_shader(expressions=_LISTED_PIXEL), False),
+    "params, emptied by parameters": (_shader({"params": {"pixeldat": "mine"},
+                                               "parameters": {"pixeldat": ""}}), True),
+}
+
+
+@pytest.mark.parametrize("case", list(DOCKS))
+def test_the_planner_leaves_room_for_the_helpers_the_builder_docks(tmp_path, case):
+    """The planner asked its own three keys whether a design sets the parameter a docked
+    DAT stands for; the builder asks its merged parameters. They disagreed on an
+    expression listed apart and on a value ``parameters`` empties."""
+    design, docked = DOCKS[case]
+    b = _builder(tmp_path)
+    b.build_from_design(copy.deepcopy(design), "p")
+    assert ("g_pixel" in b._placed[""]) is docked
+    predicted = node_layout.design_layout(design)
+    assert {s: list(t.items()) for s, t in predicted.items()} == \
+        {s: list(t.items()) for s, t in b._placed.items()}
+    assert node_layout.design_layout_findings(design) == \
+        [w for w in b.build_warnings if w.startswith("Advisory")]
+
+
+def test_a_component_operator_without_a_name_is_planned_as_it_is_written(tmp_path):
+    design = {"operators": [{"name": "a", "type": "null", "family": "TOP"},
+                            {"type": "base", "family": "COMP", "operators": [
+                                {"name": "in1", "type": "in", "family": "TOP"}]}]}
+    b = _builder(tmp_path)
+    b.build_from_design(copy.deepcopy(design), "p")
+    assert node_layout.design_layout(design) == b._placed
+    assert list(b._placed["container"]) == ["in1"]
 
 
 def test_the_builder_s_conversion_table_is_the_one_td_validate_reads():

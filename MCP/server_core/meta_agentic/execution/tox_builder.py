@@ -43,7 +43,7 @@ class ToxBuilder(ToeBuilderBridge):
         self.project_dir = self._fresh_working_folder(self._artifact)
         self.toc_entries = []
         self._placed = {}
-        self._plan_layout(_LAYOUT.with_parent_groups(network), component_name)
+        self._plan_layout(network, component_name, _LAYOUT.with_parent_groups(network))
 
         self._build_connection_map(network.get("connections", []))
         # BUG-3: prime component interfaces before ANY op writes (design order is

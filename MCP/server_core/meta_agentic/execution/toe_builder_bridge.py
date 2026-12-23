@@ -728,11 +728,18 @@ class ToeBuilderBridge:
             ops, _, nested = _DESIGN.children(node)
             self._warn_unread_keys(list(ops) + list(nested), known)
 
-    def _plan_layout(self, network: dict, root: str):
+    def _plan_layout(self, network: dict, root: str, grouped: dict = None):
         """Where every node with no position goes (core/node_layout.py, ticket 19): the
-        same places td_validate predicts. ``root`` is the path the top level is written in."""
-        self._auto = _LAYOUT.auto_positions(network, _load_docked_dats(),
-                                            _LAYOUT.builder_type, root)
+        same places td_validate predicts. ``root`` is the path the top level is written
+        in; ``grouped`` is the design with its ``"parent"`` form regrouped (the .tox
+        builder), laid out in place of ``network``."""
+        try:    # an expression listed apart can set the parameter a docked DAT stands for
+            listed = _DESIGN.listed_expressions(network, self._listed_roots())[0]
+        except Exception:  # noqa: BLE001 -- _sort_expressions names what is wrong
+            listed = {}
+        self._auto = _LAYOUT.auto_positions(network if grouped is None else grouped,
+                                            _load_docked_dats(), _LAYOUT.builder_type, root,
+                                            listed)
         self._auto_root = root
 
     def _auto_default(self, node: dict, parent_path: str, name, fallback) -> list:

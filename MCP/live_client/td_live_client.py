@@ -1762,9 +1762,10 @@ def _create_name_note(asked, node: dict) -> str:
 def _answer_create_td_node(data: dict, arguments: dict, sent: dict):
     """Create a new operator under a parent path."""
     parameters = arguments.get("parameters")
-    # What the call asked about the node beyond its type and name: nodeX, nodeY and
-    # parameters as sent. The position note reads "asked" from it, as it always did.
-    position = {key: sent[key] for key in ("nodeX", "nodeY", "parameters") if key in sent}
+    # The position the call asked for, as sent. Parameters are not a position
+    # (ticket 79): counted in, a create with parameters only was told that its
+    # position was not applied.
+    position = {key: sent[key] for key in ("nodeX", "nodeY") if key in sent}
     node = data["data"]
     name = node.get("name", "unknown")
     op_type = node.get("type", "unknown")
@@ -1973,7 +1974,14 @@ def _answer_execute_python_script(data: dict, arguments: dict, sent: dict):
     """
     result = data["data"]
     text = f"## Script Execution Result\n\n"
-    if result.get("result") is not None:
+    if result.get("resultError"):
+        # The script ran, and reading its `result` raised (a generator with a fault
+        # in it). Not a failed call: its edits are in the project.
+        text += (f"**Result**: could not be read ({result['resultError']}). The script "
+                 "ran to its end, so what it changed is in the project: do not run it "
+                 "again for the result. Give `result` a plain value (a number, a text, "
+                 "a list or a dict of those).\n")
+    elif result.get("result") is not None:
         text += f"**Result**: {result['result']}\n"
     if result.get("stdout"):
         text += f"\n**Stdout**:\n```\n{result['stdout']}\n```\n"
@@ -2000,6 +2008,11 @@ def _answer_exec_node_method(data: dict, arguments: dict, sent: dict):
     # `undo` is said in words only when the edit is not an undo step.
     payload = {k: v for k, v in payload.items() if k != "undo"}
     text = json.dumps(payload, indent=2)
+    if payload.get("resultError"):
+        text += ("\nThe method ran, so what it changed is in the project: do not call it "
+                 "again for the result. Its return value could not be read "
+                 f"({payload['resultError']}); call it in execute_python_script and "
+                 "return a plain value.")
     text += _edit_notes(data["data"])
     return [TextContent(type="text", text=_cut_answer(
         text, advice=_METHOD_CUT_ADVICE))]

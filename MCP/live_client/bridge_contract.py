@@ -542,6 +542,47 @@ _ROWS = (
         shows="nothing: an older component lists each line of an error of several lines "
               "as its own entry",
         readme="lists every line of an error of several lines as its own entry"),
+    Capability(
+        key="compile_failure_beside_a_failed_callback", since="1.15.0", kind="cannot_tell",
+        tools=("get_cook_errors", "get_error_summary", "get_python_exceptions"),
+        shows="nothing: an older component drops a GLSL compile-failure record on a "
+              "callbacks DAT, or on the operator it is docked to, whose text holds the "
+              "failed callback's exception line",
+        readme="drops a compile-failure record that repeats a failed callback"),
+    Capability(
+        key="warning_of_a_gone_operator", since="1.15.0", kind="cannot_tell",
+        tools=("get_td_node_errors",),
+        shows="nothing: an older component tests a warning that names an operator which "
+              "is gone, as a repeat of a failed callback, by the path of the node asked for",
+        readme="by the path of the node asked for"),
+    # ---- 1.16.0 --------------------------------------------------------------
+    Capability(
+        key="cooking_off_refused", since="1.16.0", kind="cannot_tell",
+        tools=("update_td_node_parameters",),
+        shows="nothing: an older component switches allowCooking off on a component "
+              "that holds it, and its port closes",
+        readme="switches `allowCooking` off on a component that holds it"),
+    Capability(
+        key="script_saves_in_order", since="1.16.0", kind="cannot_tell",
+        tools=("execute_python_script",),
+        shows="nothing: an older component judges every project.save of a script with "
+              "the Increment Filename preference as read before the script, each against "
+              "the disk as it was then",
+        readme="judges every `project.save` of a script with the Increment Filename "
+               "preference as it was before the script"),
+    Capability(
+        key="script_save_none_refused", since="1.16.0", kind="cannot_tell",
+        tools=("execute_python_script",),
+        shows="nothing: an older component lets a script's project.save(None) through",
+        readme="lets `project.save(None)` through"),
+    Capability(
+        key="unread_result_answered", since="1.16.0", kind="cannot_tell",
+        tools=("execute_python_script", "exec_node_method"),
+        shows='nothing: an older component answers "Handler execution error" and records '
+              "no edit when a script's result or a method's return value raises while it "
+              "is read",
+        readme="records no edit when a script's `result` or a method's return value "
+               "cannot be read"),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

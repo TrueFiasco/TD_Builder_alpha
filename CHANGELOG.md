@@ -560,6 +560,84 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **Live bridge, MCP API 1.16.0: cooking stays on above the component, the save guard
+  reads a script in order, and a result that cannot be read is an answer** (ticket 79;
+  owner ruling of 23 December 2026 and the code review of that day, findings 17, 18, 19
+  and 21; rebuilt `mcp_webserver_base.tox`, swap or reload the component as the README
+  says). Every answer that changes:
+  - `update_td_node_parameters` refuses to switch `allowCooking` off on a component that
+    holds the webserver component (with the default install `/`): `Refused: /project1
+    contains the TD Builder webserver component …, which this tool talks through.
+    Switching allowCooking off there stops the webserver: its port closes and no tool can
+    switch cooking on again. When a person does, the component starts fresh: its record
+    of this session's edits, its restore point record and the kept script results are
+    gone. Nothing was changed: no parameter of this call was written. Send the call again
+    without allowCooking. A script (execute_python_script) could still do it; do not: ask
+    the user.` Before, the edit was done and the port closed (measured on 2025.33550).
+    Switching cooking on there, other parameters of such a component, and cooking off on
+    any other component are not refused.
+  - `execute_python_script`, the save guard: it read the Increment Filename preference
+    once, before the script, and judged every `project.save` with it, each against the
+    disk as it was then. It now reads the saves in the order the script runs them.
+    - **Allowed again** (1.15.0 refused it, with a sentence that was not true for it): a
+      script that sets `ui.preferences['general.inc'] = 0`, saves `show.3.toe` beside an
+      existing `show.4.toe` and puts the value back. That save writes exactly the name
+      asked.
+    - **Refused now:** a script that sets the preference to 1 and then saves, while the
+      preference read 0 before (`… while TouchDesigner's Increment Filename preference is
+      on (the script sets it to 1 before this save) a save writes the number after the
+      one asked.`); a save after a change of the preference the guard cannot follow (in a
+      branch, a loop or a function, or to a value that is not a number written out), which
+      then counts as on (`project.save('show.3.toe') could land on …show.4.toe, which
+      already exists: while TouchDesigner's Increment Filename preference is on a save
+      writes the number after the one asked, and this script changes the preference in a
+      way this check cannot follow.`); the same new file saved twice in one script
+      (`project.save('snap.1.toe') targets …snap.1.toe, which an earlier project.save in
+      this script writes: the file exists by then, …`); a relative path that exists in
+      the folder an earlier save of the script moved the project to; and
+      `project.save(None)` or `path=None` (`project.save(None) is taken as a save with no
+      path, which is not allowed in execute_python_script: it can open TouchDesigner's
+      overwrite dialog. Whether TouchDesigner takes None as no path was not measured; it
+      is refused to be safe.`).
+    - No refusal names a preference value the script had changed by then. The three
+      refusals of 1.15.0 keep their text for the scripts they fitted.
+  - `execute_python_script` and `exec_node_method`, a result that raises while it is read
+    (a generator with a fault in it): the caller got `Handler execution error`, the
+    session was not marked as changed, no edit was recorded and nothing was kept, though
+    the script had run to its end. Now the edit is recorded and the output kept; the
+    component's answer has `result` null and `resultError` with the reason, and the kept
+    record has the outcome `ok` with the reason under `error`. The script tool says
+    `**Result**: could not be read (ZeroDivisionError: integer division or modulo by
+    zero). The script ran to its end, so what it changed is in the project: do not run it
+    again for the result. Give `result` a plain value (a number, a text, a list or a dict
+    of those).`; the method tool says `The method ran, so what it changed is in the
+    project: do not call it again for the result. Its return value could not be read (…);
+    call it in execute_python_script and return a plain value.`
+  - `create_td_node` (the client; found by ticket 60): "a position was asked for" was read
+    from `nodeX`, `nodeY` **and** `parameters`. A create with parameters and no position
+    was told `The webserver did not apply nodeX/nodeY; place it with …` by a current
+    component, and `⚠️ Not placed: … an older version that ignores nodeX/nodeY` by an
+    older one. It now reads `Landed at (x, y), not placed. Pass nodeX/nodeY in the
+    creating call to place a node …`, and for an older component `Position not reported
+    by this webserver. …`, as for a create that asked for neither.
+  - **Two answer changes of MCP API 1.15.0 that its entry does not list** (ticket 61; the
+    review found them on 1,500 stand-in networks; both need text that is unlikely on a
+    real network). `get_cook_errors`, `get_error_summary` and `get_python_exceptions`
+    leave out an error or warning that only repeats a failed callback; 1.14.0 left out a
+    record of any kind there, and since 1.15.0 a GLSL compile-failure record on the
+    callbacks DAT, or on the operator it is docked to, is kept, and the counts go up
+    with it. `get_td_node_errors` tests a warning that names an operator which no longer
+    exists as such a repeat by the path it names; 1.14.0 tested it by the path of the
+    node asked for, so such a warning can now be shown where it was left out, or left
+    out where it was shown.
+  - Recorded answers (`tests/fixtures/live_answers/answers.json`): four new cases
+    (`update.refused_cooking_off`, `script.result_not_read`, `method.result_not_read`,
+    `status.kept_script_result_not_read`) and two changed ones
+    (`create.parameters_set`, `create.older_no_position_only_parameters_asked`).
+  - `MCP/td-webserver/README.md` has the steps to reload the component in an open project
+    (the Re-Init Network pulse) with the check that the version changed, and
+    `MCP/live_client/bridge_contract.py` has six new rows (four for 1.16.0, two for the
+    unlisted changes of 1.15.0).
 - **A script's `project.save` is checked against the file TouchDesigner really writes**
   (ticket 64; webserver component MCP API 1.15.0). `execute_python_script` refuses a
   `project.save()` that could open TouchDesigner's overwrite dialog, which stops every

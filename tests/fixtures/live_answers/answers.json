@@ -2596,7 +2596,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Created node: noise1 (noiseTOP) at /project1/noise1\n2 parameters set, read back as asked.\nLanded at (200, -100), not placed. The webserver did not apply nodeX/nodeY; place it with place(op('/project1/noise1'), x, y) in execute_python_script."
+    "text": "Created node: noise1 (noiseTOP) at /project1/noise1\n2 parameters set, read back as asked.\nLanded at (200, -100), not placed. Pass nodeX/nodeY in the creating call to place a node (docked helpers move with it), or move it now with place(op('/project1/noise1'), x, y) in execute_python_script."
    }
   ]
  },
@@ -3001,7 +3001,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Created node: noise1 (noiseTOP) at /project1/noise1\n1 parameter set, read back as asked.\n⚠️ Not placed: this webserver did not report a position, so it is an older version that ignores nodeX/nodeY. Place the node (and its docked helpers) with place(op('/project1/noise1'), x, y) in execute_python_script."
+    "text": "Created node: noise1 (noiseTOP) at /project1/noise1\n1 parameter set, read back as asked.\nPosition not reported by this webserver. Place the node with nodeX/nodeY in the creating call, or with place(op('/project1/noise1'), x, y) in execute_python_script."
    }
   ]
  },
@@ -3344,6 +3344,24 @@
    {
     "type": "text",
     "text": "Failed: Refused: /project1/mcp_webserver_base is the webserver component."
+   }
+  ]
+ },
+ "update.refused_cooking_off": {
+  "input": "13c82b91b439f1c0",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1\",\"properties\":{\"allowCooking\":false}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": true,
+  "content": [
+   {
+    "type": "text",
+    "text": "Failed: Refused: /project1 contains the TD Builder webserver component /project1/mcp_webserver_base, which this tool talks through. Switching allowCooking off there stops the webserver. Nothing was changed."
    }
   ]
  },
@@ -3777,6 +3795,24 @@
    {
     "type": "text",
     "text": "## Script Execution Result\n\n**Result**: done\n\n**Stdout**:\n```\na\n\n```\n\n**Stderr**:\n```\nwarned\n\n```\n\nFollow agent: network editor pane1 now shows /project1/noise1."
+   }
+  ]
+ },
+ "script.result_not_read": {
+  "input": "2b31bb5b90a8ee68",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/td/server/exec",
+    "body": "{\"script\":\"print('edit done')\\nresult = (1 // 0 for _ in range(2))\",\"script_id\":\"5c1d0a7e\"}",
+    "read_timeout": 120.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "## Script Execution Result\n\n**Result**: could not be read (ZeroDivisionError: integer division or modulo by zero). The script ran to its end, so what it changed is in the project: do not run it again for the result. Give `result` a plain value (a number, a text, a list or a dict of those).\n\n**Stdout**:\n```\nedit done\n\n```\n"
    }
   ]
  },
@@ -4383,6 +4419,24 @@
    {
     "type": "text",
     "text": "{\n  \"restorePoint\": {\n    \"status\": \"ok\"\n  },\n  \"result\": [\n    1,\n    2,\n    3\n  ],\n  \"nodePath\": \"/project1/noise1\",\n  \"method\": \"cook\"\n}"
+   }
+  ]
+ },
+ "method.result_not_read": {
+  "input": "9c886006b4cea0c5",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/td/nodes/exec",
+    "body": "{\"nodePath\":\"/project1/noise1\",\"method\":\"cook\",\"args\":[],\"kwargs\":{}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "{\n  \"restorePoint\": {\n    \"status\": \"ok\"\n  },\n  \"result\": null,\n  \"nodePath\": \"/project1/noise1\",\n  \"method\": \"cook\",\n  \"resultError\": \"ZeroDivisionError: integer division or modulo by zero\"\n}\nThe method ran, so what it changed is in the project: do not call it again for the result. Its return value could not be read (ZeroDivisionError: integer division or modulo by zero); call it in execute_python_script and return a plain value."
    }
   ]
  },
@@ -5348,6 +5402,24 @@
    {
     "type": "text",
     "text": "## Kept script result\n\n**Script** `ab12cd34`: `boom()`\n**Ran**: started 10:00:02, took 1.5 s, outcome error\n\n**Error**: Script execution failed: boom\n\n{\n  \"last_mutation_seq\": 42,\n  \"last_mutation\": {\n    \"seq\": 42,\n    \"tool\": \"create_node\",\n    \"outcome\": \"ok\"\n  },\n  \"api_dirty_since_snapshot\": true,\n  \"explicit_snapshot\": null,\n  \"implicit_snapshot\": {\n    \"status\": \"ok\",\n    \"age_s\": 120\n  },\n  \"last_script\": {\n    \"id\": \"5c1d0a7e\",\n    \"outcome\": \"ok\"\n  },\n  \"kept_script_ids\": [\n    \"5c1d0a7e\"\n  ]\n}"
+   }
+  ]
+ },
+ "status.kept_script_result_not_read": {
+  "input": "c8ed88560c63cb8c",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/td/server/mutation_status?script_id=last",
+    "body": null,
+    "read_timeout": 120.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "## Kept script result\n\n**Script** `5c1d0a7e`: `result = 1 + 1`\n**Ran**: started 10:00:01, took 0.02 s, outcome ok, mutation_seq 42\n\n**Error**: The script ran to its end, but its result could not be read: ZeroDivisionError: integer division or modulo by zero\n\n**Stdout**:\n```\nedit done\n\n```\n\n{\n  \"last_mutation_seq\": 42,\n  \"last_mutation\": {\n    \"seq\": 42,\n    \"tool\": \"create_node\",\n    \"outcome\": \"ok\"\n  },\n  \"api_dirty_since_snapshot\": true,\n  \"explicit_snapshot\": null,\n  \"implicit_snapshot\": {\n    \"status\": \"ok\",\n    \"age_s\": 120\n  },\n  \"last_script\": {\n    \"id\": \"5c1d0a7e\",\n    \"outcome\": \"ok\"\n  },\n  \"kept_script_ids\": [\n    \"5c1d0a7e\"\n  ]\n}"
    }
   ]
  },

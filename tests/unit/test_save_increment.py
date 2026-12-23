@@ -762,6 +762,9 @@ def test_a_script_that_switches_the_preference_on_and_saves_is_refused(td_like, 
     "ui.preferences['general.inc'] = int('0')",                     # not a number written out
     "ui.preferences['general.inc'] -= 2",
     "key = 'general.inc'\nui.preferences[key] = 0",                 # which preference?
+    "ui.preferences.resetToDefaults()",
+    # a handler ran after however much of the body ran
+    "try:\n    ui.preferences['general.inc'] = 0\n    op('/nothing').par.x\nexcept Exception:\n    pass",
 ])
 def test_a_change_of_the_preference_the_guard_cannot_follow_counts_as_on(
         td_like, tmp_path, change):
@@ -774,6 +777,25 @@ def test_a_change_of_the_preference_the_guard_cannot_follow_counts_as_on(
     assert "show.4.toe" in r["error"] and "cannot follow" in r["error"]
     assert "(it is" not in r["error"]      # no value is named that the script may have changed
     assert 'save_td_project(mode="increment")' in r["error"]
+
+
+def test_a_save_in_a_handler_is_judged_without_a_value_once_the_body_sets_the_preference(
+        td_like, tmp_path):
+    script = ("try:\n    ui.preferences['general.inc'] = 0\n    project.save('<dir>/a.1.toe')\n"
+              "except Exception:\n    project.save('<dir>/show.3.toe')\n")
+    r, proj = _script_save(td_like, tmp_path, script, {"show.4.toe": b"the user's show.4"},
+                           prefs=_Prefs(value=0))
+    assert r["success"] is False and proj.calls == []
+    assert "show.4.toe" in r["error"] and "cannot follow" in r["error"]
+
+
+def test_a_number_set_in_finally_is_the_value_after_the_try(td_like, tmp_path):
+    script = ("try:\n    ui.preferences['general.inc'] = 2\nfinally:\n"
+              "    ui.preferences['general.inc'] = 0\nproject.save('<dir>/show.3.toe')\n")
+    r, proj = _script_save(td_like, tmp_path, script, {"show.4.toe": b"the user's show.4"},
+                           prefs=_Prefs(value=2))
+    assert r["success"] is True, r.get("error")
+    assert proj.name == "show.3.toe"
 
 
 def test_a_save_in_a_function_is_not_followed_when_the_script_sets_the_preference(

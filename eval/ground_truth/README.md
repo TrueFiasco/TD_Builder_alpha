@@ -150,6 +150,12 @@ Both lists are pinned as allowlists in `scripts/census_guard.py`, with anti-rot
 checks: an entry that stops being a hole (or a fossil) is itself a finding, so
 the lists cannot silently accumulate dead names.
 
+The same script pins the KB's menu lists per family (`MENU_PINS`) and the menus
+whose default is not on their own list (`KNOWN_DEFAULTS_OFF_LIST`). A KB rebuild
+moves these numbers; the change that publishes it updates them. Look at a drop
+before you accept it: a family that lost its lists looks like a family with
+nothing to report.
+
 ## Provenance and licensing
 
 - **TD build pin:** `099.2025.33550`, recorded **inside** `td_census.json` (not

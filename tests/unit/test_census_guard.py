@@ -1,4 +1,5 @@
-"""Census <-> KB <-> ground-truth reconciliation (board GT7) -- checks (c), (d), (e).
+"""Census <-> KB <-> ground-truth reconciliation (board GT7) -- checks (c), (d), (e) --
+and the KB's menu lists, check (f).
 
 REQUIRES THE KB, in two ways that must BOTH be respected:
 
@@ -135,6 +136,70 @@ def test_len_kb_operators_is_the_only_honest_entry_count():
 
 
 # --------------------------------------------------------------------------
+# (f) the KB's menu lists (menu-token ticket 12). Each case goes through run_all,
+# the whole guard: what matters is that a hollowed-out KB cannot pass it.
+# --------------------------------------------------------------------------
+def _with_menus(family: str, edit, limit: int | None = None) -> list[dict]:
+    """The KB list with `edit` applied to the first `limit` menus of one family that
+    have a list of two words or more (all of them by default)."""
+    out, done = [], 0
+    for o in _kb_operators():
+        params = []
+        for p in o.get("parameters") or []:
+            if (o["family"] == family and p.get("type") == "menu"
+                    and len(p.get("menuNames") or []) > 1
+                    and (limit is None or done < limit)):
+                p, done = {**p, **edit(p)}, done + 1
+            params.append(p)
+        out.append({**o, "parameters": params})
+    assert done, f"no {family} menu to change"
+    return out
+
+
+@pytest.mark.parametrize("family", sorted(G.FAMILY_PINS))
+def test_a_family_that_lost_its_menu_lists_is_caught(family):
+    kb = _with_menus(family, lambda p: {"menuNames": [], "menuLabels": []})
+    findings = G.run_all(CENSUS, kb, GT)
+    assert any(f"{family} without list" in f for f in findings), findings
+
+
+def test_one_list_cut_short_is_caught():
+    kb = _with_menus("TOP", lambda p: {"menuNames": p["menuNames"][:1],
+                                       "menuLabels": p["menuLabels"][:1],
+                                       "default": p["menuNames"][0]}, limit=1)
+    findings = G.run_all(CENSUS, kb, GT)
+    assert len(findings) == 1 and "TOP words" in findings[0], findings
+
+
+def test_a_menu_that_lost_its_type_is_caught():
+    kb = _with_menus("DAT", lambda p: {"type": None}, limit=1)
+    findings = G.run_all(CENSUS, kb, GT)
+    assert any("DAT unknown type: pinned at" in f for f in findings), findings
+
+
+def test_a_default_that_is_not_on_its_list_is_caught_and_named():
+    kb = _with_menus("SOP", lambda p: {"default": "no such word"}, limit=1)
+    findings = G.run_all(CENSUS, kb, GT)
+    assert len(findings) == 1 and "('SOP', " in findings[0], findings
+    assert "not a known case" in findings[0]
+
+
+def test_a_repaired_default_has_to_leave_the_known_list():
+    fixed = ("TOP", "Remap TOP", "interp")
+    kb = [{**o, "parameters": [
+              {**p, "default": p["menuNames"][0]}
+              if (o["family"], o["name"], p.get("code")) == fixed else p
+              for p in o.get("parameters") or []]} for o in _kb_operators()]
+    findings = G.run_all(CENSUS, kb, GT)
+    assert len(findings) == 1 and str(fixed) in findings[0], findings
+    assert "remove it from KNOWN_DEFAULTS_OFF_LIST" in findings[0]
+
+
+def test_the_menu_lists_of_the_kb_in_use_are_the_pinned_ones():
+    assert G.check_menu_data(_kb_operators()) == []
+
+
+# --------------------------------------------------------------------------
 # NEGATIVES -- red-green, kept in CI forever
 # --------------------------------------------------------------------------
 def test_an_unlisted_census_only_operator_is_caught():
@@ -174,7 +239,7 @@ def test_a_wrong_count_is_caught():
     assert any("656" in f and "655" in f for f in G.check_counts(c, _kb_operators(), GT))
 
 
-def test_self_test_harness_reports_all_six_mutations_red():
+def test_self_test_harness_reports_every_mutation_red():
     """The guard's own red-green demonstration, run as a test so the receipts in
     the PR are not a one-off transcript."""
     assert G.self_test(CENSUS, _kb_operators(), GT) == 0

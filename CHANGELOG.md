@@ -103,6 +103,14 @@
   `warnings` that the `shaders/` folder there is no longer used; it does not delete it.
   Links stay relative, never absolute (ticket 17). The `td_build_project` description, the
   skill's error table and the GLSL expert prompts say the same.
+- **The KB's menu lists are guarded** (menu-token ticket 12). `scripts/census_guard.py`
+  checked which operators the KB holds and nothing about their menus, so a KB in which a
+  whole family had lost its lists passed every test. It now also pins, for each family,
+  the menus, the menus without a list, the words in those lists, the parameters of
+  unknown type and the text fields that offer words. It fails when words and labels do
+  not pair up, and when a default is not on its own list, except for twelve known ones; a
+  repaired one has to leave that list. The change that publishes a KB rebuild updates the
+  numbers, as it does the operator counts. `--self-test` covers twelve changes (was six).
 - **Edits are named once, and a refused wire says what TouchDesigner kept** (tickets 58
   and 62; MCP API 1.13.1, rebuilt `mcp_webserver_base.tox`). The edit record
   `get_mutation_status` reports (`last_mutation.tool`) now uses the tool's name, as the

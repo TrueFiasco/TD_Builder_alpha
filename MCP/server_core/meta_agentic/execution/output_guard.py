@@ -57,6 +57,11 @@ class OutputGuard:
         return {a: {r: h for r, h in files.items() if isinstance(h, str)}
                 for a, files in builds.items() if isinstance(a, str) and isinstance(files, dict)}
 
+    def recorded(self) -> list:
+        """Paths (relative to the output folder) the record says builds of this artifact
+        wrote, the artifact itself included. Empty without a readable record."""
+        return sorted(self._read_record().get(self.artifact, {}))
+
     def _known(self, rel: str, digest: str) -> bool:
         return any(files.get(rel) == digest for files in self._read_record().values())
 

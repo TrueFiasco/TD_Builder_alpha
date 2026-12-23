@@ -1527,6 +1527,11 @@
   writes them; the Render TOP case stays so until the built file has been tried in
   TouchDesigner. `docs/KNOWN_ISSUES.md` loses the row "Four component wire rules only the
   build applies".
+  Not in this change, and older than it: a design wrapped as `{"network_design": {...}}`
+  is read whole by the build, while `td_validate` judges only its operator types, so a
+  wire rule, rows given twice or two operators of one name are valid there and refused
+  by the build. Found by this change's corpus comparison (three of the review's
+  designs); `docs/KNOWN_ISSUES.md` has a row for it now.
 
   Measured on 3,872 designs (the test suite's, the two reviews', 255 hand-written), each
   through `td_validate` and both builders before and after: 388 moved. Before, 70

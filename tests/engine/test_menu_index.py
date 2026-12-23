@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import collections
 import copy
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -29,6 +30,7 @@ import corrections  # noqa: E402  (the KB build's half of the digest)
 import paths  # noqa: E402
 from core import menu_index as MI  # noqa: E402
 from core import menu_rule as R  # noqa: E402
+from menus_digest_example import EXAMPLES  # noqa: E402
 
 BUILD = "099.2025.33550"
 
@@ -189,25 +191,17 @@ def test_a_change_beside_the_lists_keeps_the_mark():
 
 
 # --- the digest ---------------------------------------------------------------------
-FROZEN = [
-    {"name": "Lamp TOP", "parameters": [
-        {"code": "mode", "menuNames": ["soft", "\u00e9"], "menuLabels": ["Soft", "\u00c9"]},
-        {"code": "text"}, {"code": "bare", "menuNames": ["a"]},
-        {"code": "empty", "menuNames": [], "menuLabels": []}]},
-    {"name": "Plain DAT"},
-    {"name": "Old DAT", "parameters": [{"code": "mode", "menuLabels": ["Up"]}]}]
-
-
-@pytest.mark.parametrize("operators", [_operators(), FROZEN, []])
+@pytest.mark.parametrize("operators", [_operators(), []])
 def test_the_digest_is_the_kb_builds(operators):
     """The engine cannot import the KB build, so the function exists twice."""
     assert MI.menus_digest(operators) == corrections.menus_digest(operators)
 
 
-def test_the_digest_definition_is_frozen():
-    """The written-out example of tests/unit/test_kb_menu_marks.py. Do not adapt it."""
-    assert MI.menus_digest(FROZEN) == ("ee0edd5b1313cb75edd8ea1c236ea30c"
-                                       "61ac295065fa6fec710c162a3a0c7b1a")
+@pytest.mark.parametrize("operators, text, sha256", EXAMPLES.values(), ids=EXAMPLES)
+def test_the_digest_definition_is_frozen(operators, text, sha256):
+    """The KB build's copy is held to the same examples in tests/unit/test_kb_menu_marks.py."""
+    assert hashlib.sha256(text.encode("ascii")).hexdigest() == sha256
+    assert MI.menus_digest(operators) == sha256
 
 
 # --- reading the installed file -----------------------------------------------------

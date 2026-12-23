@@ -167,8 +167,7 @@ class FormatConverter:
             TDNetwork in Extended format
         """
         if not isinstance(builder_json, dict):
-            raise DesignError(["The design must be an object such as "
-                               f'{{"operators": [{_OPERATOR_FORM}], "connections": []}}.'])
+            raise DesignError([_design.not_an_object(builder_json)])
         # Ticket 151: the design itself, out of its "network_design" wrapper, as both
         # builders take it; a wrapper no build would read whole is a refusal.
         wrapper = _design.wrapper_problems(builder_json)

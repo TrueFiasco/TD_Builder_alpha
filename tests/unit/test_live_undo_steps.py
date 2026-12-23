@@ -474,8 +474,11 @@ def test_exec_node_method_is_one_step(svc, ui, ops):
 
 
 def test_exec_node_method_that_raises_closes_its_block(svc, ui, ops):
-    with pytest.raises(RuntimeError):
-        svc.exec_node_method("/project1/noise1", "fail", [], {})
+    r = svc.exec_node_method("/project1/noise1", "fail", [], {})
+    assert r["success"] is False
+    assert r["error"].startswith(
+        "/project1/noise1.fail() raised RuntimeError: method failed half way\n"
+        "What ran before the error is one undo step in TouchDesigner, 'TD Builder: ")
     assert ui.undo.open_block is None
     assert ui.undo.undoStack[0] == "TD Builder: exec_node_method /project1/noise1.fail()"
     assert svc._last_mutation["outcome"] == "error"

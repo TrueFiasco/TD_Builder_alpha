@@ -1447,6 +1447,84 @@ class _NoContextSentinel:
 		return f"<unavailable: {self._name}>"
 
 
+# --- where a script failed (ticket 193, MCP API 1.20.0) ------------------------------
+_SCRIPT_FILE = "<exec_python_script>"  # the file name a script is compiled under
+_SOURCE_LINE_MAX = 80
+# Python's own library. The line of the project that called into it is what can be repaired.
+_LIBRARY = os.path.normcase(os.path.dirname(os.path.abspath(contextlib.__file__))) + os.sep
+
+
+def _places_of(error, namespace) -> list:
+	"""``(file, line, function)`` of the calls on the way to ``error``, the outermost first.
+
+	The file is None for the script itself, whose functions share its ``namespace``; other
+	code goes by the name Python has for it (a Text DAT's module by the DAT's path). Left
+	out are Python's own library and all that runs inside a helper of this component
+	(``place``, ``set_menu``). A line comes once in a row: a comprehension stands on its own
+	line, and a function that calls itself would fill the list."""
+	places = []
+	step = error.__traceback__.tb_next if error.__traceback__ else None  # the first is exec()
+	while step is not None and step.tb_frame.f_globals is not globals():
+		code, file = step.tb_frame.f_code, step.tb_frame.f_code.co_filename
+		if file == _SCRIPT_FILE:
+			own = step.tb_frame.f_globals is namespace
+			file = None if own else "an earlier script"
+		elif file.startswith("<") or os.path.normcase(file).startswith(_LIBRARY):
+			step = step.tb_next
+			continue
+		if not places or places[-1][:2] != (file, step.tb_lineno):
+			places.append((file, step.tb_lineno, code.co_name))
+		step = step.tb_next
+	return places
+
+
+def _shown_place(place, lines) -> str:
+	"""``line 2 in read(): `return d['speed']` `` in the script, ``line 4 in read() of
+	/project1/speeds`` elsewhere."""
+	file, number, function = place
+	text = f"line {number}" + ("" if function.startswith("<") else f" in {function}()")
+	if file is not None:
+		return f"{text} of {file}"
+	source = lines[number - 1].strip() if 0 < number <= len(lines) else ""
+	if len(source) > _SOURCE_LINE_MAX:
+		source = source[:_SOURCE_LINE_MAX].rstrip() + "..."
+	return f"{text}: `{source}`" if source else text
+
+
+def _script_error(error, script: str, namespace) -> str:
+	"""The error text of a script that raised: what Python says, then the kind of the error
+	and its place, on the first line.
+
+	``Script execution failed: 'speed' (KeyError at line 2 in read(): `return d['speed']`,
+	called at line 4: `x = read({})`)``. What Python says stays at the front: the live client
+	looks there for a name that is not defined, also a client older than this component."""
+	places = _places_of(error, namespace)
+	lines = re.split(r"\r\n|\r|\n", script)  # as Python counts them; splitlines() knows more ends
+	where = ""
+	if places:
+		where = f"at {_shown_place(places[-1], lines)}"
+	if len(places) > 1:
+		where += f", called at {_shown_place(places[-2], lines)}"
+	if len(places) > 2:
+		where += (f", {'called' if len(places) == 3 else 'started'} at "
+				  f"{_shown_place(places[0], lines)}")
+	if not isinstance(error, Exception):  # SystemExit, KeyboardInterrupt
+		return (
+			f"Script execution failed: the script raised {error!r}. That only stopped the "
+			"script: TouchDesigner was not closed and the connection still works."
+			+ (f" (A{where[1:]})" if where else "")
+		)
+	kind = f"{type(error).__name__} {where}".rstrip()
+	try:
+		said = str(error)
+	except BaseException:  # noqa: BLE001 - an exception whose text cannot be made
+		said = ""
+	if not said:  # a bare ``assert``
+		return f"Script execution failed: {kind}"
+	first, line_end, rest = said.partition("\n")
+	return f"Script execution failed: {first} ({kind}){line_end}{rest}"
+
+
 _PLAIN_VALUE_TYPES = (str, int, float, bool, type(None))
 _PLAIN_STRING_MAX = 200
 
@@ -3047,18 +3125,21 @@ class TouchDesignerApiService(IApiService):
 		if not callable(method):
 			return error_result(f"{method} is not a callable method")
 
+		raised = None
 		with undo_steps.step(
 			td.ui, "exec_node_method", f"{path}.{method_name}()"
 		) as undo_report:
 			try:
 				result = method(*args, **kwargs)
-			except Exception:
-				# R1: the method may have mutated the graph before raising — flag the
-				# session dirty (NO seq bump) so recovery state stays honest, then let
-				# the exception propagate to the controller's error path unchanged.
-				# The undo block closes on the way out (utils/undo.py).
-				self._record_failed_mutation("exec_node_method", _path_now(node, path))
-				raise
+			except BaseException as e:  # noqa: BLE001 - SystemExit too: it would leave no answer
+				raised = e
+		if raised is not None:
+			# R1: the method may have mutated the graph before raising — flag the
+			# session dirty (NO seq bump) so recovery state stays honest.
+			self._record_failed_mutation("exec_node_method", _path_now(node, path))
+			return error_result(
+				f"{path}.{method_name}() raised {exception_words(raised)}"
+				+ undo_steps.failure_note(undo_report))
 
 		# Ticket 79: the method has run. Whatever reading its return value does (a
 		# generator with a fault in it raises there), the edit is recorded.
@@ -3215,7 +3296,7 @@ class TouchDesignerApiService(IApiService):
 			ast.fix_missing_locations(tree)
 
 		try:
-			code = compile(tree, "<exec_python_script>", "exec")
+			code = compile(tree, _SCRIPT_FILE, "exec")
 		except SyntaxError as exec_error:
 			return error_result(f"Script execution failed: {str(exec_error)}")
 
@@ -3256,14 +3337,7 @@ class TouchDesignerApiService(IApiService):
 				# it is the only field guaranteed to reach the client on an error path.
 				partial_stdout = stdout_capture.getvalue()
 				partial_stderr = stderr_capture.getvalue()
-				if isinstance(exec_error, Exception):
-					message = f"Script execution failed: {str(exec_error)}"
-				else:
-					message = (
-						f"Script execution failed: the script raised {exec_error!r}. "
-						"That only stopped the script: TouchDesigner was not closed "
-						"and the connection still works."
-					)
+				message = _script_error(exec_error, script, local_vars)
 				message += undo_steps.failure_note(undo_report)
 				self._keep_script_result(
 					script_id, script, started, time.perf_counter() - clock, "error",

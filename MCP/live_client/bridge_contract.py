@@ -779,6 +779,12 @@ _ROWS = (
         shows="nothing: the viewer an older component leaves behind is a node in the project, "
               "and no answer names it",
         readme="viewer of a capture whose second request never came stays"),
+    Capability(
+        key="script_error_place", since="1.20.0", kind="cannot_tell",
+        tools=("execute_python_script", "exec_node_method", "get_mutation_status"),
+        shows="nothing the client says: an older component's error text is what Python says "
+              "alone, without the kind of the error and the line",
+        readme="has neither the kind of the error nor its line"),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

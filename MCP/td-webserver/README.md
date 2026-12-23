@@ -201,7 +201,8 @@ a list that a script or a method returns. An edit deletes a parameter's expressi
 the new text comes under another key than `expr` (see "Expressions, binds and
 constants"), and takes a path as a pattern: it changes the first node that matches (see
 "The node an edit names"). The viewer of a capture whose second request never came stays
-in the project and is saved with it. Nothing in the client says so: swap the component, and until
+in the project and is saved with it. A failed script's error has neither the kind of the
+error nor its line (see "A script that fails"). Nothing in the client says so: swap the component, and until
 then end a script with a text, a number or a list of names, and write an expression as
 `{"mode": "expression", "expr": "..."}`.
 
@@ -719,6 +720,33 @@ stderr) keeps its start and end, and `cut` says how long it was. The client's
 timeout message names the id, so a script that finished after the client stopped
 waiting is collected instead of run again. The records live in memory and go when
 the component reloads.
+
+## A script that fails
+
+Since MCP API 1.20.0 the first line of the answer holds what Python says, the kind of the
+error and its place:
+
+```
+Script execution failed: 'speed' (KeyError at line 2 in read(): `return d['speed']`, called at line 4: `x = read({})`)
+```
+
+- For an error inside a function of the script it names the line inside and the line that
+  called it; on a longer way also the line of the script where it started.
+- For an error in a module of the project it names the module as Python does, a Text DAT by
+  its path: `KeyError at line 4 in read() of /project1/speeds, called at line 2: ...`.
+- Python's own library and the component's helpers (`place`, `set_menu`) are left out: the
+  line that called them is the one to repair.
+- `raise SystemExit` is answered with its line too. A syntax error reads as before; Python
+  puts the line into its text.
+
+What Python says stands at the front, because the live client looks for a name that is not
+defined there and adds how to import it. An older component gave that text alone: `'speed'`
+for a `KeyError`, nothing at all for a bare `assert`, and never a line.
+
+A method called with `exec_node_method` that raises is answered with its name and the kind
+of the error (`/project1/noise1.cook() raised TypeError: ...`). "Handler argument mismatch"
+now means only that: a request whose arguments do not fit. Before, every `TypeError` read
+like that, also one from deep inside a call.
 
 ## A result that cannot be read
 

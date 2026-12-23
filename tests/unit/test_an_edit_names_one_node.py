@@ -244,8 +244,7 @@ def test_a_method_that_fails_is_recorded_under_the_real_path(service, network):
         raise ValueError("no")
 
     network.nodes["/project1/noise1"].broken = broken
-    with pytest.raises(ValueError):
-        service.exec_node_method("project1/noise1/", "broken", [], {})
+    assert service.exec_node_method("project1/noise1/", "broken", [], {})["success"] is False
     assert last_edit(service)["target"] == "/project1/noise1"
     assert last_edit(service)["outcome"] == "error"
 

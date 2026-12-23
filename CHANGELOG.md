@@ -1256,6 +1256,17 @@
     by the next `capture_op_viewer`, of whatever operator, once it is a minute old, and before
     `save_td_project(mode="increment")` writes. The second request works only on a viewer that
     the first one made, and a viewer that cannot be removed is written to the log.
+  - **An error in a script names its kind and its line** (ticket 193): `Script execution failed:
+    'speed' (KeyError at line 12: `x = d['speed']`)`. Before, the answer was "Script execution
+    failed: 'speed'" for that, had nothing after the colon for a bare `assert`, and never a
+    line. For a function of the script the line that called it is named too, for a module of
+    the project its DAT or file and line.
+    - A method called with `exec_node_method` that raises is answered with its name and the
+      kind of the error. "Handler argument mismatch" is said only when the arguments of a
+      request do not fit; before, every `TypeError` read like that. Every other error of a
+      request names its kind.
+    - A refused name's legal form reaches the client as a field of its own (`legalName`), not
+      only in the text.
 - **Live bridge, MCP API 1.19.0: a GLSL COMP that does not compile is an error in the error
   tools, and a compiler error keeps the lines that name what is wrong** (ticket 165; rebuilt
   `mcp_webserver_base.tox`, swap or reload the component as the README says).

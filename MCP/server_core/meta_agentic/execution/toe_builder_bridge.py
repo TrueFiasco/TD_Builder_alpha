@@ -19,7 +19,8 @@ from typing import Dict, List, Any, Optional
 import yaml
 import logging
 
-from .param_name_resolver import resolve_param_name, resolve_menu_value, kb_lists_parameter
+from .param_name_resolver import (resolve_param_name, resolve_menu_value, kb_lists_parameter,
+                                  kb_parameter_default)
 from .output_guard import OutputGuard
 from . import working_folder
 
@@ -277,6 +278,8 @@ _LAYOUT = _import_engine_core("node_layout", "auto_positions")
 _PARTS = _import_engine_core("design_parts", "settle")
 # Where a new operator starts on a parameter the design leaves out (ticket 101).
 _STARTS = _import_engine_core("starting_values", "write")
+# Which parameters name a file or a folder, measured on 2025.33550 (ticket 128).
+_FILES = _import_engine_core("file_parameters", "style")
 # The parameter writer's steps (ticket 104): how a value is read, the name a parameter is
 # written under, and which values reach the menu step. A check of a design's menu values
 # reads the same three modules, so it judges what the build writes.
@@ -1327,6 +1330,7 @@ end
             else:
                 # Mode 0 = constant
                 lines.append(_parm_line(td_param_name, 0, td_value))
+                self._note_named_file(name, td_type, td_param_name, td_value)
             if isinstance(param_value, (list, tuple)) and not expression:
                 self._warn(f"'{name}': '{param_name}' was given a list, which the builder cannot "
                            f"split for this parameter; it was written as the text "
@@ -1744,27 +1748,66 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # and the ones a warning already names (_report_unused_files leaves those out).
         self._unused_files = []
         self._files_spoken_for = set()
+        # Ticket 128: what the design's own constants name in a parameter of style File
+        # or Folder, {path: (style, not relative, [the operator and parameter, ...])}.
+        self._named_files = {}
+
+    def _note_named_file(self, name: str, td_type: str, code: str, value, style=None):
+        """Ticket 128: record a constant the design gives a File or Folder parameter.
+        Called with the design's own values only: an expression, a parameter the design
+        leaves out (and so ticket 101's starting values) and the lines the builder writes
+        itself (a DAT's file link, an external_tox) never come here. A built-in
+        parameter's style is the measured list's, and its declared default (the KB's) is
+        not a file of the design; a custom parameter passes the style it was declared
+        with."""
+        default = None
+        if style is None:
+            style = _FILES.style(td_type, code)
+            default = kb_parameter_default(td_type, code) if style else None
+        found = _FILES.named(style, value, default)
+        if found is None:
+            return
+        path, absolute = found
+        owners = self._named_files.setdefault(path, (style, absolute, []))[2]
+        if f"{name} {code}" not in owners:
+            owners.append(f"{name} {code}")
 
     def files_needed(self) -> str:
         """Ticket 72, for the build answer: what must travel with the built file. A
         standalone build (the default) needs nothing beyond component files the design
-        loads by path; a linked build ("standalone": false) lists every file it links."""
+        loads by path; a linked build ("standalone": false) lists every file it links.
+        Ticket 128: and every file or folder a parameter of the design names (Movie File
+        In TOP `file`, Folder DAT `rootfolder`), a path that is not relative apart; one
+        that ticket 72 already lists is not named twice."""
         art = self._artifact or "the built file"
         linked = sorted(set(self._linked_files))
         comps = sorted({str(c.get("tox")) for c in self.external_components
                         if not str(c.get("tox", "")).startswith("palette:")})
-        if not linked and not comps:
+        listed = set(linked) | {c.replace("\\", "/") for c in comps}
+        named = {p: e for p, e in sorted(self._named_files.items()) if p not in listed}
+        if not linked and not comps and not named:
             return (f"none: {art} is self-contained (shader, script and table text "
                     f"embedded, no file linked)")
+        where = (f"beside {art}" if art.endswith(".toe")
+                 else f"beside the .toe that loads {art}")
         parts = []
         if linked:
             folders = sorted({p.split("/")[0] + "/" if "/" in p else p for p in linked})
-            where = (f"beside {art}" if art.endswith(".toe")
-                     else f"beside the .toe that loads {art}")
             parts.append(f"{', '.join(repr(f) for f in folders)} {where}, holding the "
                          f"{len(linked)} file(s) it links by relative path: {', '.join(linked)}")
         if comps:
             parts.append(f"the component file(s) it loads by path: {', '.join(comps)}")
+        for absolute, how in ((False, f"by relative path, {where}"),
+                              (True, "by a path that is not relative, which a copy of the "
+                                     "project on another machine does not find (copy them "
+                                     "into the project folder and name them by relative "
+                                     "path)")):
+            items = [(f"the folder '{p}'" if style == "Folder" else f"'{p}'")
+                     + f" ({', '.join(owners)})"
+                     for p, (style, absl, owners) in named.items() if absl is absolute]
+            if items:
+                parts.append(f"the {len(items)} file(s) and folder(s) its parameters name "
+                             f"{how}: {', '.join(items)}")
         return "; ".join(parts)
 
     def _report_unused_files(self):
@@ -3094,6 +3137,17 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             self._warn(_CUSTOM_PARS.no_effect_message(name, td_type))
             return None, params, []
         lines = [_parm_line(code, mode, value, expr) for code, mode, value, expr in entries]
+        # Ticket 128: a custom parameter declared with style file or folder names a file
+        # with the value the design gives it, else with the default the design declares;
+        # an expression names none known before it runs.
+        for p in pars:
+            style = {"file": "File", "folder": "Folder"}.get(p["style"])
+            if style is None:
+                continue
+            given = [(value, expr) for code, _mode, value, expr in entries if code == p["name"]]
+            value, expr = given[0] if given else (p["defaults"][0][1], None)
+            if expr is None:
+                self._note_named_file(name, td_type, p["name"], value, style)
         return (pars, pages), rest, lines
 
     def _write_custom_parameters(self, comp_path: str, pars: list, pages: list):

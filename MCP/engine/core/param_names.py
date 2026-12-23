@@ -61,16 +61,14 @@ def load_kb(path=None) -> dict:
     return _kb_cache[key]
 
 
-def codes_of(td_type: str, kb: Optional[dict] = None) -> Dict[str, tuple]:
+def codes_of(td_type: str) -> Dict[str, tuple]:
     """The parameters the KB lists for the operator whose build token is ``td_type``
     ("DAT:webserver"): {name in lower case: the codes spelled so}. Two codes under one name
     are two parameters that differ only by case (Annotate COMP ``opviewer``, ``Opviewer``).
     A record without a token (Annotate, Button and Slider COMP in KB 0.2.2) is found by the
-    one made from its name (``menu_index.entry_key``).
-    ``kb`` is the parsed KB, by default ``load_kb()``."""
+    one made from its name (``menu_index.entry_key``)."""
     global _codes_by_token, _codes_from
-    if kb is None:
-        kb = load_kb()
+    kb = load_kb()
     if _codes_from is not kb:
         found: Dict[str, Dict[str, tuple]] = {}
         operators = kb.get('operators', []) or []

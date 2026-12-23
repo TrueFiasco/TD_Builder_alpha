@@ -77,7 +77,7 @@ def glsl_util():
 def test_the_info_dat_texts_read_as_the_live_component_read_them(glsl_util, measured):
     """Every measured Info DAT text, through the two pure readers, gives the
     ``compiled`` and ``compile_failed`` the live component sent with it."""
-    for name, reply in measured["mcp_api_1_16_0"].items():
+    for name, reply in {**measured["mcp_api_1_16_0"], **measured["mcp_api_1_18_0"]}.items():
         log = reply["compiler_log"]
         assert glsl_util.says_compiled(log) is reply["compiled"], name
         assert bool(glsl_util.scan_compiler_log(log)) is reply["compile_failed"], name
@@ -110,6 +110,8 @@ def test_a_compiled_operator_reads_ok(answers, name, op):
 # ---- a shader DAT that is not there or is empty is named, compile error or not -------
 
 def test_a_top_whose_pixel_dat_is_gone_names_it_and_keeps_the_compile_error(answers):
+    """The compute DAT is there and is not named as a source to edit: the Info DAT text
+    says the pixel stage was compiled, so the compute stage is not in use (ticket 135)."""
     assert answers("glsl.measured_top_dat_missing") == "\n".join([
         f"{MISSING}: `{G}top_missing` (glslTOP)",
         "  `pixeldat` names `top_missing_pixel`, and no such DAT exists.",
@@ -121,7 +123,6 @@ def test_a_top_whose_pixel_dat_is_gone_names_it_and_keeps_the_compile_error(answ
         "**Warnings:**",
         "  - Warning: Invalid path for node \"top_missing_pixel\" referenced by parameter "
         f"\"Pixel Shader\" ({G}top_missing)",
-        f"  source: {G}top_missing_compute",
     ])
 
 
@@ -134,7 +135,6 @@ def test_a_top_whose_pixel_dat_is_empty_names_it_and_keeps_the_compile_error(ans
         "  - " + NO_PIXEL,
         "**Op errors:**",
         f"  - Error: A pixel shader must be specified. ({G}top_empty)",
-        f"  source: {G}top_empty_compute",
     ])
 
 
@@ -246,6 +246,16 @@ def test_the_file_form_of_a_shader_that_compiles_says_all_ok(answers):
 
 # ---- the receipt after an edit -------------------------------------------------------
 
+# These replies came from MCP API 1.16.0. A receipt carries no Info DAT text, so for a
+# component older than 1.18.0 the client cannot tell which stage runs, and says so
+# (ticket 135).
+OLDER_STAGE = (
+    "This webserver component is older than MCP API 1.18.0 and reads the shader DAT of every "
+    "stage. A GLSL TOP runs its pixel stage or its compute stage (parameter Mode) and does "
+    "not use the DAT of the other: if the DAT named here is of the stage that does not run, "
+    "it is not what is wrong. get_glsl_status tells which stage was compiled.")
+
+
 def test_the_receipt_names_a_missing_shader_that_came_with_a_compile_error(answers):
     assert answers("update.measured_top_dat_emptied") == "\n".join([
         "Updated 1 parameters, read back as asked.",
@@ -254,12 +264,14 @@ def test_the_receipt_names_a_missing_shader_that_came_with_a_compile_error(answe
         "`pixeldat`) is empty. TouchDesigner also reports a compile error, so this is not a "
         "pass:",
         "  - " + NO_PIXEL,
+        OLDER_STAGE,
     ])
     assert answers("update.measured_top_dat_missing").splitlines()[2:] == [
         f"{MISSING} on `{G}top_missing` after this edit: `pixeldat` names "
         "`top_missing_pixel`, and no such DAT exists. TouchDesigner also reports a compile "
         "error, so this is not a pass:",
         "  - " + NO_PIXEL,
+        OLDER_STAGE,
     ]
     text = answers("update.measured_pop_dat_emptied")
     assert f"{MISSING} on `{G}pop_empty` after this edit: `{G}pop_empty_compute`" in text
@@ -282,6 +294,69 @@ def test_the_receipt_of_a_syntax_error_is_a_failed_compile(answers):
 def test_the_receipt_of_a_compiled_shader_says_ok(answers):
     assert answers("update.measured_top_compiled").splitlines()[2] == (
         f"✅ GLSL compile OK on `{G}top_ok`.")
+
+
+# ---- ticket 135's live run on the same build, MCP API 1.18.0 -------------------------
+
+T = "/tdb135/glsl/"
+
+
+@pytest.mark.parametrize("name, op, unused", [
+    ("top_compute_dat_missing", "top_gone` (glslTOP)", ["computedat"]),
+    ("top_compute_dat_emptied", "top_empty` (glslTOP)", ["computedat"]),
+    ("top_compute_mode_pixel_dat_missing", "top_compute` (glslTOP)",
+     ["pixeldat", "vertexdat", "pdat", "vdat"]),
+    ("multi_compute_dat_missing", "multi_gone` (glslmultiTOP)", ["computedat"]),
+    ("comp_compiled", "comp_ok` (glslCOMP)", []),
+    ("mat_compiled", "mat_ok` (glslMAT)", []),
+])
+def test_the_dat_of_the_stage_that_does_not_run_leaves_a_compiled_operator_ok(
+        answers, measured, name, op, unused):
+    """Finding 47 on real operators, and a healthy GLSL COMP."""
+    assert measured["mcp_api_1_18_0"][name]["unused_shader_pars"] == unused
+    assert answers(f"glsl.measured_1_18_{name}") == f"{OK}: `{T}{op}"
+
+
+def test_a_syntax_error_names_the_pixel_dat_and_not_the_deleted_compute_dat(answers):
+    lines = answers("glsl.measured_1_18_top_syntax_error_compute_dat_missing").splitlines()
+    assert lines[0] == f"{FAILED}: `{T}top_error` (glslTOP)"
+    assert [ln for ln in lines if "source:" in ln] == [f"  source: {T}top_error_pixel"]
+
+
+def test_a_glsl_comp_with_a_syntax_error_is_a_failed_compile_though_it_reports_nothing(
+        answers, measured):
+    """TouchDesigner gives a GLSL COMP neither an error nor a warning for it: only the
+    Info DAT says so."""
+    reply = measured["mcp_api_1_18_0"]["comp_syntax_error"]
+    assert reply["errors"] == [] and reply["warnings"] == []
+    text = answers("glsl.measured_1_18_comp_syntax_error")
+    assert text.startswith(f"{FAILED}: `{T}comp_ok` (glslCOMP)")
+    assert "'tdbNotDeclared' : undeclared identifier" in text
+
+
+@pytest.mark.parametrize("name, error", [
+    ("mat_link_types_differ", "ERROR: Linking vertex and fragment stages: Types must match:"),
+    ("mat_link_input_nobody_writes",
+     "ERROR: Linking vertex and fragment stages: Input 'vTdbNobody' in fragment shader has "
+     "no corresponding output in vertex shader."),
+])
+def test_a_mat_whose_stages_compile_and_whose_link_fails_is_a_failed_compile(
+        answers, measured, name, error):
+    """Its Info DAT says "Compiled Successfully" for both stages, then names the link."""
+    log = measured["mcp_api_1_18_0"][name]["compiler_log"]
+    assert log.count("Compiled Successfully") == 2 and "Shader Link Results:\n" + error in log
+    text = answers(f"glsl.measured_1_18_{name}")
+    assert text.startswith(FAILED + ": ") and "  - " + error in text
+
+
+@pytest.mark.parametrize("name", [
+    "top_compute_dat_missing", "top_syntax_error_compute_dat_missing",
+    "top_compute_mode_pixel_dat_missing"])
+def test_the_client_answers_the_same_for_the_older_component_s_reply(answers, measured, name):
+    """1.15.0 sends the DAT of the other stage as well; the client leaves it out."""
+    older = measured["mcp_api_1_15_0"][name]
+    assert [s["dat"] for s in older["shader_sources"]].count(None) == 1
+    assert answers(f"glsl.measured_older_{name}") == answers(f"glsl.measured_1_18_{name}")
 
 
 # ---- the same operators, as the installed MCP API 1.15.0 answered about them ---------

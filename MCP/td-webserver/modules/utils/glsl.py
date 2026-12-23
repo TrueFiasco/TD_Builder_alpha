@@ -47,6 +47,38 @@ GLSL_OPTYPE_MARKER = "glsl"
 SHADER_SOURCE_PARS = ("pixeldat", "vertexdat", "computedat", "pdat", "vdat",
                       "gdat", "ptcomputedat", "vertcomputedat", "primcomputedat")
 
+# Ticket 135: a GLSL TOP and a GLSL Multi TOP have the DATs of two kinds of stage, a
+# pixel DAT with a vertex DAT and a compute DAT, and run one kind by their Mode
+# parameter. The menu's words on 2025.33550 (KB build of 23 December 2026), each with
+# the parameters of the kind it does NOT run. ``pdat`` and ``vdat`` are the older
+# names of the same two DATs on a GLSL TOP (measured 2026-07-14).
+PIXEL_STAGE_PARS = ("pixeldat", "vertexdat", "pdat", "vdat")
+COMPUTE_STAGE_PARS = ("computedat",)
+_NOT_RUN_IN_MODE = {"vertexpixel": COMPUTE_STAGE_PARS, "compute": PIXEL_STAGE_PARS}
+
+
+def unused_shader_pars(op) -> list:
+    """The shader DAT parameters of ``op`` that belong to a stage its Mode does not
+    run, in the order of ``SHADER_SOURCE_PARS``. Empty for an operator that has not
+    both kinds of stage, has no Mode parameter, or whose Mode is a word this check
+    does not know: nothing is left out then."""
+    pars = getattr(op, "par", None)
+    has = [name for name in SHADER_SOURCE_PARS if getattr(pars, name, None) is not None]
+    if not (set(has) & set(PIXEL_STAGE_PARS) and set(has) & set(COMPUTE_STAGE_PARS)):
+        return []
+    mode = getattr(pars, "mode", None)
+    if mode is None:
+        return []
+    try:
+        word = mode.eval()
+    except Exception:  # noqa: BLE001 - stub/odd pars: fall back to .val
+        try:
+            word = getattr(mode, "val", None)
+        except Exception:  # noqa: BLE001
+            word = None
+    not_run = _NOT_RUN_IN_MODE.get(word if isinstance(word, str) else "", ())
+    return [name for name in has if name in not_run]
+
 # op.warnings() compile-failure banner. TD phrases it "The GLSL Shader has compile
 # errors (...)"; match the stable "compile error(s)"/"compile failed" core so
 # minor wording drift still trips it.

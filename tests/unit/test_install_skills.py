@@ -605,6 +605,220 @@ def test_removing_a_file_never_leaves_the_folder_or_walks_past_it(tmp_path):
     assert not folder.exists() and (tmp_path / "skills").is_dir()
 
 
+# --------------------------------------------------------------------------- a skill that grew into a folder (ticket 115)
+#
+# The how-to skill becomes a short SKILL.md with domain files beside it, and
+# reference.md is folded into them. These tests grow the fake alpha-skill the
+# same way: they never need the real new files.
+
+ALPHA_CORE = """---
+name: alpha-skill
+description: test skill one, now a core and domain files
+---
+
+# Alpha
+
+Read [GLSL](domain/glsl.md) before a shader and [Python](domain/python.md) before a script.
+"""
+
+
+def grow_alpha(repo: Path) -> None:
+    """The one-file alpha-skill (SKILL.md + reference.md) becomes a core that
+    links two domain files; reference.md is folded into them."""
+    _write(repo / "Agents" / "alpha-skill" / "SKILL.md", ALPHA_CORE)
+    _write(repo / "Agents" / "alpha-skill" / "domain" / "glsl.md", "glsl detail\n")
+    _write(repo / "Agents" / "alpha-skill" / "domain" / "python.md", "python detail\n")
+    (repo / "Agents" / "alpha-skill" / "reference.md").unlink()
+
+
+def test_skill_md_is_written_last(capsys, repo, target, monkeypatch):
+    grow_alpha(repo)
+    written = []
+    real = I._atomic_write
+
+    def recording(path, data):
+        written.append(path.relative_to(target).as_posix())
+        real(path, data)
+
+    monkeypatch.setattr(I, "_atomic_write", recording)
+    rc, out = run(capsys, repo, target, "install", "--skill", "alpha-skill")
+    assert rc == 0, out
+    assert written == ["alpha-skill/domain/glsl.md", "alpha-skill/domain/python.md",
+                       "alpha-skill/SKILL.md", I.MANIFEST_NAME]
+
+
+def test_a_managed_one_file_copy_updates_to_the_folder(capsys, repo, target):
+    run(capsys, repo, target, "install", "--skill", "alpha-skill")
+    grow_alpha(repo)
+
+    rc, out = run(capsys, repo, target, "check", "--skill", "alpha-skill")
+    assert rc == 1
+    assert "new in the repo: domain/glsl.md, domain/python.md" in out
+    assert "gone from the repo: reference.md" in out
+
+    rc, out = run(capsys, repo, target, "install", "--skill", "alpha-skill")
+    assert rc == 0, out
+    assert "alpha-skill: updated" in out and "removed (not in the repo): reference.md" in out
+    installed = target / "alpha-skill"
+    assert sorted(p.relative_to(installed).as_posix() for p in installed.rglob("*")
+                  if p.is_file()) == ["SKILL.md", "domain/glsl.md", "domain/python.md"]
+    rc, out = run(capsys, repo, target, "check", "--skill", "alpha-skill")
+    assert rc == 0 and "No drift." in out
+
+
+def test_a_failed_second_write_leaves_the_old_skill_md(capsys, repo, target, monkeypatch):
+    run(capsys, repo, target, "install", "--skill", "alpha-skill")
+    old_core = (target / "alpha-skill" / "SKILL.md").read_bytes()
+    old_entry = manifest(target)["skills"]["alpha-skill"]
+    grow_alpha(repo)
+
+    real = I._atomic_write
+    calls = []
+
+    def second_fails(path, data):
+        calls.append(path.name)
+        if len(calls) == 2:
+            raise PermissionError("locked")
+        real(path, data)
+
+    monkeypatch.setattr(I, "_atomic_write", second_fails)
+    rc, out = run(capsys, repo, target, "install", "--skill", "alpha-skill")
+    assert rc == 1
+    assert "alpha-skill: writing failed at domain/python.md (locked)" in out
+    assert "the copy still has its old SKILL.md" in out
+    assert "run install again with --force" in out
+    assert (target / "alpha-skill" / "SKILL.md").read_bytes() == old_core
+    assert (target / "alpha-skill" / "reference.md").is_file()  # removals come after SKILL.md
+    assert manifest(target)["skills"]["alpha-skill"] == old_entry
+
+    monkeypatch.setattr(I, "_atomic_write", real)
+    rc, out = run(capsys, repo, target, "install", "--skill", "alpha-skill", "--force")
+    assert rc == 0, out
+    rc, out = run(capsys, repo, target, "check", "--skill", "alpha-skill")
+    assert rc == 0 and "No drift." in out
+
+
+def test_a_failed_first_install_leaves_no_skill_md(capsys, repo, target, monkeypatch):
+    grow_alpha(repo)
+    real = I._atomic_write
+
+    def core_fails(path, data):
+        if path.name == "SKILL.md":
+            raise PermissionError("locked")
+        real(path, data)
+
+    monkeypatch.setattr(I, "_atomic_write", core_fails)
+    rc, out = run(capsys, repo, target, "install", "--skill", "alpha-skill")
+    assert rc == 1
+    assert "writing failed at SKILL.md (locked)" in out
+    assert "is not there yet, so the folder is not loaded as a skill" in out
+    assert "--adopt alpha-skill" in out
+    assert not (target / "alpha-skill" / "SKILL.md").exists()
+
+
+def test_check_names_the_files_a_hand_copied_one_file_folder_lacks(capsys, repo, target):
+    grow_alpha(repo)
+    _write(target / "alpha-skill" / "SKILL.md", ALPHA_SKILL)      # the old one-file skill
+    _write(target / "alpha-skill" / "my-notes.md", "mine\n")
+    rc, out = run(capsys, repo, target, "check", "--skill", "alpha-skill")
+    assert rc == 1
+    assert "alpha-skill: NOT OURS" in out
+    assert "its SKILL.md differs from the repo" in out
+    assert "it lacks 2 of the repo's 3 files: domain/glsl.md, domain/python.md" in out
+    assert "it has 1 file(s) the repo does not: my-notes.md" in out
+
+
+def test_check_names_a_hand_copied_file_that_differs(capsys, repo, target):
+    _write(target / "alpha-skill" / "SKILL.md", ALPHA_SKILL)
+    _write(target / "alpha-skill" / "reference.md", "an older reference\n")
+    rc, out = run(capsys, repo, target, "check", "--skill", "alpha-skill")
+    assert rc == 1
+    assert "other files that differ from the repo: reference.md" in out
+    assert "lacks" not in out
+
+
+def test_adopt_removes_the_files_the_repo_does_not_have(capsys, repo, target):
+    grow_alpha(repo)
+    hand = target / "alpha-skill"
+    _write(hand / "SKILL.md", ALPHA_SKILL)
+    _write(hand / "reference.md", ALPHA_REFERENCE)           # folded in the repo
+    _write(hand / "old" / "notes.md", "old notes\n")
+    before = _snapshot(hand)
+
+    rc, out = run(capsys, repo, target, "install", "--adopt", "alpha-skill", "--dry-run")
+    assert rc == 0, out
+    assert "would remove (not in the repo, kept in the zip): old/notes.md, reference.md" in out
+    assert _snapshot(hand) == before
+
+    rc, out = run(capsys, repo, target, "install", "--adopt", "alpha-skill", "--skill",
+                  "alpha-skill")
+    assert rc == 0, out
+    assert "alpha-skill: adopted and updated" in out
+    assert "removed (not in the repo, kept in the zip): old/notes.md, reference.md" in out
+    assert not (hand / "reference.md").exists() and not (hand / "old").exists()
+    zips = list((target / I.BACKUP_DIR_NAME).glob("alpha-skill-*.zip"))
+    assert len(zips) == 1
+    with zipfile.ZipFile(zips[0]) as z:
+        assert {n: z.read(n) for n in z.namelist()} == {
+            f"alpha-skill/{rel}": data for rel, data in before.items()}
+    rc, out = run(capsys, repo, target, "check", "--skill", "alpha-skill")
+    assert rc == 0 and "No drift." in out
+
+
+def test_adopt_keeps_a_file_whose_name_differs_only_in_case(capsys, repo, target):
+    """On Windows REFERENCE.md and reference.md are one file: the write replaces
+    it, and removing "REFERENCE.md" afterwards would remove the new file."""
+    _write(target / "alpha-skill" / "SKILL.md", ALPHA_SKILL)
+    _write(target / "alpha-skill" / "REFERENCE.md", "an older reference\n")
+    rc, out = run(capsys, repo, target, "install", "--adopt", "alpha-skill", "--skill",
+                  "alpha-skill")
+    assert rc == 0, out
+    expected = I.render_file(I.discover_skills(repo)[0][0], "reference.md",
+                             ALPHA_REFERENCE.encode("utf-8"), None, None)[0]
+    assert (target / "alpha-skill" / "reference.md").read_bytes() == expected
+    rc, out = run(capsys, repo, target, "check", "--skill", "alpha-skill")
+    assert rc == 0, out
+
+
+def test_check_reports_a_linked_file_that_is_not_there(capsys, repo, target):
+    run(capsys, repo, target, "install")
+    # The new SKILL.md copied alone over the installed one-file skill.
+    (target / "alpha-skill" / "SKILL.md").write_bytes(ALPHA_CORE.encode("utf-8"))
+    rc, out = run(capsys, repo, target, "check")
+    assert rc == 1
+    assert ("alpha-skill: DRIFT - EDITED after the install: SKILL.md; "
+            "SKILL.md links 2 file(s) the folder does not have: domain/glsl.md, "
+            "domain/python.md") in out
+    assert "beta-skill: matches the repo" in out
+
+
+def test_check_reports_a_missing_linked_file_in_a_copy_it_did_not_install(
+        capsys, repo, target):
+    _write(target / "alpha-skill" / "SKILL.md", ALPHA_CORE)
+    _write(target / "alpha-skill" / "domain" / "glsl.md", "glsl detail\n")
+    rc, out = run(capsys, repo, target, "check", "--skill", "alpha-skill")
+    assert rc == 1
+    assert "alpha-skill: NOT OURS" in out
+    assert "SKILL.md links 1 file(s) the folder does not have: domain/python.md" in out
+
+
+def test_only_links_that_stay_in_the_folder_count(tmp_path):
+    folder = tmp_path / "s"
+    _write(folder / "here.md", "x\n")
+    _write(folder / "sub" / "deep.md", "x\n")
+    _write(folder / "SKILL.md", "\n".join([
+        "[ok](here.md) [ok too](./sub/deep.md#part) [space](sub%2Fdeep.md)",
+        "[gone](gone.md) [gone deeper](sub/../missing.md#x) ![a picture](pic.png)",
+        "[out](../../docs/RULES.md) [web](https://example.com/a.md) [anchor](#top)",
+        "`docs/NON_NEGOTIABLES.md` in the TD Builder repo",
+        "```",
+        "[in code](not-there.md)",
+        "```",
+    ]))
+    assert I.missing_linked_files(folder) == ["gone.md", "missing.md", "pic.png"]
+    assert I.missing_linked_files(tmp_path / "no-such-folder") == []
+
+
 # --------------------------------------------------------------------------- guards
 
 def test_a_failed_write_is_reported_and_the_other_skills_are_still_recorded(

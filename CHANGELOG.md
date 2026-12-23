@@ -3,6 +3,21 @@
 ## Unreleased
 
 ### Changed
+- **How-to skill: a `.tox` that names a newer build, loaded by a script** (ticket 126, from
+  ticket 100's measurement; guidance text only). Rule 3 in
+  `Agents/td-builder-howto/live.md`, which holds the rule on dialogs a script opens, gains
+  one bullet: in TouchDesigner 2025.33070 a script's `loadTox()` on a `.tox` whose file
+  names build 2025.33550 stops inside `loadTox()` on a "File load version conflict" window,
+  and nothing after that line runs until someone answers it. Before a script loads a `.tox`
+  that came from somewhere else, the agent asks which TouchDesigner saved it, and has the
+  user drag the file in when that is newer than the running one or not known.
+  `errors-and-symptoms.md` gains one row (a live tool stops answering right after
+  `loadTox()`) that points to the rule, and `docs/KNOWN_ISSUES.md` one row with the pair of
+  builds and the limits of the measurement: one pair of builds, a script inside a project
+  file and not a request through the live server, a `.tox` this project built with its
+  build line set to the newer number. `SKILL.md` and `docs/NON_NEGOTIABLES.md` are not
+  changed. `live.md` goes from 12,824 to 13,737 characters and `errors-and-symptoms.md`
+  from 7,557 to 7,873, each under the 16,000 a file beside `SKILL.md` may hold.
 - **The Python expert's extension patterns** (ticket 120, the expertise half of ticket 46;
   expertise data only, no skill text, no KB build input). `Agents/expertise/td_python.yaml`
   gains what a live check on TouchDesigner 2025.33550 found about extensions and the KB

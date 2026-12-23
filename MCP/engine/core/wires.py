@@ -303,47 +303,55 @@ def out_suffix(segment) -> bool:
     return bool(_OUT_SUFFIX.fullmatch(str(segment)))
 
 
-def which_in_op(comp: str, in_names: List[str], lbl: str) -> str:
+# In the sentences below ``comp`` names the component (by its path when it is not at the
+# top level) and ``written`` is that component as the wire wrote it: the example is then
+# right for the list the wire stands in.
+
+def which_in_op(comp: str, in_names: List[str], lbl: str,
+                written: Optional[str] = None) -> str:
     """A wire that names no In op, into a component where it does not have the only In op
     to itself."""
     return (f"Cannot wire {lbl} into component '{comp}': '{comp}' has {len(in_names)} In "
             f"ops: {in_names}. Name the target explicitly, e.g. \"to\": "
-            f"\"{comp}/{in_names[0]}\".")
+            f"\"{written or comp}/{in_names[0]}\".")
 
 
-def not_an_in_op(lbl: str, comp: str, in_names: List[str]) -> str:
+def not_an_in_op(lbl: str, comp: str, in_names: List[str],
+                 written: Optional[str] = None) -> str:
     """A wire that names an operator inside a component that is not one of its In ops."""
     has = in_names if in_names else "none \u2014 add an In op inside it"
     return (f"Connection {lbl} reaches inside component '{comp}', but a wire enters a "
             f"component only through one of its In ops. '{comp}' In ops: {has}. Use "
-            f"\"to\": \"{comp}/{in_names[0] if in_names else '<In op>'}\".")
+            f"\"to\": \"{written or comp}/{in_names[0] if in_names else '<In op>'}\".")
 
 
-def not_an_out_op(lbl: str, comp: str, out_names: List[str]) -> str:
+def not_an_out_op(lbl: str, comp: str, out_names: List[str],
+                  written: Optional[str] = None) -> str:
     """A wire whose source is inside a component and is not one of its Out ops."""
     return (f"Connection {lbl} takes its source from inside component '{comp}', but a wire "
             f"leaves a component only through one of its Out ops. '{comp}' Out ops: "
-            f"{out_names}. Use \"from\": \"{comp}/<Out op>\", adding an Out op inside "
-            f"'{comp}' if needed.")
+            f"{out_names}. Use \"from\": \"{written or comp}/<Out op>\", adding an Out op "
+            f"inside '{comp}' if needed.")
 
 
 def _who(consumer) -> str:
     return f"'{consumer}'" if consumer else "consumer"
 
 
-def which_out_op(consumer, comp: str, out_names: List[str]) -> str:
+def which_out_op(consumer, comp: str, out_names: List[str],
+                 written: Optional[str] = None) -> str:
     """A wire that names no Out op, out of a component with several."""
     return (f"Cannot wire {_who(consumer)} from component '{comp}': a component is never "
             f"itself a data source; name its Out op. '{comp}' has {len(out_names)} Out ops: "
             f"{out_names}. Use an explicit source, e.g. \"from\": "
-            f"\"{comp}/{out_names[0]}\".")
+            f"\"{written or comp}/{out_names[0]}\".")
 
 
-def no_out_ops(consumer, comp: str) -> str:
+def no_out_ops(consumer, comp: str, written: Optional[str] = None) -> str:
     """A wire out of a component the design defines with no Out ops."""
     return (f"Cannot wire {_who(consumer)} from component '{comp}': a component is never "
             f"itself a data source, and '{comp}' contains no Out operators. Add an Out op "
-            f"inside '{comp}' and wire from it, e.g. \"from\": \"{comp}/out1\".")
+            f"inside '{comp}' and wire from it, e.g. \"from\": \"{written or comp}/out1\".")
 
 
 def into_itself(lbl: str, comp: str) -> str:
@@ -485,6 +493,15 @@ def design_wire_problems(design: dict,
                 io[name] = tuple([e["name"] for e in found]
                                  for found in _design.connectors(nodes[name], listed))
             return io[name]
+
+        def path_of(name):
+            """A node of this list by its path below the top level."""
+            return name if top else f"{scope_label}/{name}"
+
+        def written(w, name):
+            """... and as the wire wrote it: a wire written in a list above this one
+            names the components on the way down."""
+            return w.get("prefix", "") + name
         if top:
             for o in ops:  # the "parent" form: named parents are containers too
                 if o.get("parent"):
@@ -518,29 +535,32 @@ def design_wire_problems(design: dict,
             if len(s) > 1 and len(d) > 1 and s[0] == d[0] and s[0] in inside:
                 # both ends inside one component: judged with that component's wires
                 carry.setdefault(s[0], []).append(
-                    dict(w, **{"from": "/".join(s[1:]), "to": "/".join(d[1:])}))
+                    dict(w, **{"from": "/".join(s[1:]), "to": "/".join(d[1:]),
+                               "prefix": written(w, s[0]) + "/"}))
                 continue
             # A wire joins operators that share a parent. The build found each of the
             # faults below as it wrote the component; said here, in its words,
-            # td_validate says them too, at any depth and before a file is written.
+            # td_validate says them too, at any depth and before a file is written. A
+            # wire with a fault at its source is still judged at its target: once the
+            # source is put right the wire arrives there.
             if s[0] in defined and len(s) > 1:
                 outs = in_out(s[0])[1]
                 if len(s) > 2 or s[1] not in outs:
-                    problems.append(not_an_out_op(w["label"], s[0], outs))
-                    continue
+                    problems.append(not_an_out_op(w["label"], path_of(s[0]), outs,
+                                                  written(w, s[0])))
             node = nodes.get(d[0])
             if node is None:
                 uncounted.update(d)
                 continue  # an unknown name: the build and the reference stage say so
             if d[0] in defined and s == [d[0]]:
-                problems.append(into_itself(w["label"], d[0]))
+                problems.append(into_itself(w["label"], path_of(d[0])))
                 continue
             if len(s) == 1 and s[0] in defined and s[0] != d[0]:
                 outs = in_out(s[0])[1]
                 if len(outs) != 1:  # one Out op: the build takes it
-                    problems.append(which_out_op(d[0], s[0], outs) if outs
-                                    else no_out_ops(d[0], s[0]))
-                    continue
+                    source = path_of(s[0]), written(w, s[0])
+                    problems.append(which_out_op(d[0], source[0], outs, source[1]) if outs
+                                    else no_out_ops(d[0], *source))
             n = w["input"]
             if d[0] in inside or node.get("palette") or node.get("external_tox") \
                     or node.get("externaltox"):
@@ -565,7 +585,8 @@ def design_wire_problems(design: dict,
                         problems.append(no_in_ops(d[0], w["label"]))
                     continue
                 elif enters and (len(d) > 2 or (named and named not in in_out(d[0])[0])):
-                    problems.append(not_an_in_op(w["label"], d[0], in_out(d[0])[0]))
+                    problems.append(not_an_in_op(w["label"], path_of(d[0]), in_out(d[0])[0],
+                                                 written(w, d[0])))
                     continue
                 elif enters and len(d) == 1:
                     bare.setdefault(d[0], []).append(w)
@@ -630,7 +651,8 @@ def design_wire_problems(design: dict,
             # A wire that names no In op takes the only one, when no other wire has it.
             ins = in_out(comp)[0]
             if len(ins) != 1 or len(ws) != 1 or claims.get((comp, ins[0])):
-                problems.append(which_in_op(comp, ins, ws[0]["label"]))
+                problems.append(which_in_op(path_of(comp), ins, ws[0]["label"],
+                                            written(ws[0], comp)))
         for (comp, in_op), by_src in claims.items():
             if len(by_src) > 1:
                 shown = comp if top else f"{scope_label}/{comp}"
@@ -647,4 +669,4 @@ def design_wire_problems(design: dict,
          design.get("containers") or [], True, [])
     if notes is not None:
         notes.extend(hint for name, hint in short if name not in uncounted)
-    return problems
+    return list(dict.fromkeys(problems))  # one wire written twice is one sentence

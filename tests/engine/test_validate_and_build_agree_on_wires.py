@@ -108,13 +108,15 @@ TWO_OUT = _comp("b", [_op("x"), _out("out1"), _out("out2")])
 ONE_OUT = _comp("b", [_op("x"), _out("out1")])
 NO_OUT = _comp("b", [_op("x")])
 
-SEVERAL_IN = ("Cannot wire {wire} into component 'b': 'b' has {n} In ops: {ins}. Name the "
-              "target explicitly, e.g. \"to\": \"b/in1\".")
-SEVERAL_OUT = ("Cannot wire '{to}' from component 'b': a component is never itself a data "
-               "source; name its Out op. 'b' has 2 Out ops: ['out1', 'out2']. Use an "
+# <b> stands for the component by its path ('b', 'outer/b', 'far/outer/b': the list the
+# wire stands in decides); the wire and the example are as that list writes them.
+SEVERAL_IN = ("Cannot wire {wire} into component '<b>': '<b>' has {n} In ops: {ins}. Name "
+              "the target explicitly, e.g. \"to\": \"b/in1\".")
+SEVERAL_OUT = ("Cannot wire '{to}' from component '<b>': a component is never itself a data "
+               "source; name its Out op. '<b>' has 2 Out ops: ['out1', 'out2']. Use an "
                "explicit source, e.g. \"from\": \"b/out1\".")
-NO_OUT_OPS = ("Cannot wire 'z' from component 'b': a component is never itself a data "
-              "source, and 'b' contains no Out operators. Add an Out op inside 'b' and "
+NO_OUT_OPS = ("Cannot wire 'z' from component '<b>': a component is never itself a data "
+              "source, and '<b>' contains no Out operators. Add an Out op inside '<b>' and "
               "wire from it, e.g. \"from\": \"b/out1\".")
 
 # label -> (the operators, the wires, the one sentence both tools give)
@@ -138,28 +140,32 @@ REFUSED = {
     "no Out op named, no Out ops": ([NO_OUT, _op("z")], [_wire("b", "z")], NO_OUT_OPS),
     "an operator inside that is not an In op": (
         [_op("a"), ONE_IN], [_wire("a", "b/x")],
-        "Connection 'a' -> 'b/x' reaches inside component 'b', but a wire enters a "
-        "component only through one of its In ops. 'b' In ops: ['in1']. Use \"to\": "
+        "Connection 'a' -> 'b/x' reaches inside component '<b>', but a wire enters a "
+        "component only through one of its In ops. '<b>' In ops: ['in1']. Use \"to\": "
         "\"b/in1\"."),
     "an In op two levels inside": (
         [_op("a"), _comp("b", [_comp("deep", [_in("in1")])])], [_wire("a", "b/deep/in1")],
-        "Connection 'a' -> 'b/deep/in1' reaches inside component 'b', but a wire enters a "
-        "component only through one of its In ops. 'b' In ops: none \u2014 add an In op "
-        "inside it. Use \"to\": \"b/<In op>\"."),
+        "Connection 'a' -> 'b/deep/in1' reaches inside component '<b>', but a wire enters "
+        "a component only through one of its In ops. '<b>' In ops: none \u2014 add an In "
+        "op inside it. Use \"to\": \"b/<In op>\"."),
     "a source inside that is not an Out op": (
         [ONE_OUT, _op("z")], [_wire("b/x", "z")],
-        "Connection 'b/x' -> 'z' takes its source from inside component 'b', but a wire "
-        "leaves a component only through one of its Out ops. 'b' Out ops: ['out1']. Use "
-        "\"from\": \"b/<Out op>\", adding an Out op inside 'b' if needed."),
+        "Connection 'b/x' -> 'z' takes its source from inside component '<b>', but a wire "
+        "leaves a component only through one of its Out ops. '<b>' Out ops: ['out1']. Use "
+        "\"from\": \"b/<Out op>\", adding an Out op inside '<b>' if needed."),
     "an Out op two levels inside": (
         [_comp("b", [_comp("deep", [_out("out1")])]), _op("z")], [_wire("b/deep/out1", "z")],
-        "Connection 'b/deep/out1' -> 'z' takes its source from inside component 'b', but "
-        "a wire leaves a component only through one of its Out ops. 'b' Out ops: []. Use "
-        "\"from\": \"b/<Out op>\", adding an Out op inside 'b' if needed."),
+        "Connection 'b/deep/out1' -> 'z' takes its source from inside component '<b>', "
+        "but a wire leaves a component only through one of its Out ops. '<b>' Out ops: []. "
+        "Use \"from\": \"b/<Out op>\", adding an Out op inside '<b>' if needed."),
     "a component into itself": (
         [_comp("b", [_in("in1"), _out("out1")])], [_wire("b", "b")],
-        "Connection 'b' -> 'b' wires component 'b' into itself."),
+        "Connection 'b' -> 'b' wires component '<b>' into itself."),
 }
+
+# where the list stands -> the path of a component 'b' in it
+ABOVE = {"at the top level": "", "in a base COMP": "outer/", "in a containers entry": "outer/",
+         "two levels down": "far/outer/"}
 
 PLACES = {
     "at the top level": lambda ops, wires: {"operators": ops, "connections": wires},
@@ -175,6 +181,7 @@ PLACES = {
 @pytest.mark.parametrize("label", sorted(REFUSED))
 def test_both_tools_refuse_the_wire_in_one_sentence(server, tmp_path, label, place):
     ops, wires, sentence = REFUSED[label]
+    sentence = sentence.replace("<b>", ABOVE[place] + "b")
     design = PLACES[place](copy.deepcopy(ops), copy.deepcopy(wires))
     verdict = _validate(server, design)
     assert verdict["valid"] is False, verdict
@@ -225,7 +232,42 @@ def test_every_wire_rule_is_said_by_the_shared_rules(server):
     for label, (ops, conns, sentence) in sorted(REFUSED.items()):
         problems = wires.design_wire_problems({"operators": copy.deepcopy(ops),
                                                "connections": copy.deepcopy(conns)})
-        assert sentence in problems, (label, problems)
+        assert sentence.replace("<b>", "b") in problems, (label, problems)
+
+
+def test_the_example_names_the_component_as_the_wire_wrote_it(server, tmp_path):
+    """A wire written in the list above the component both its ends are in: the sentence
+    names the component by its path, and the example is right for the list it stands in."""
+    design = {"operators": [_comp("outer", [copy.deepcopy(TWO_OUT), _op("z")])],
+              "connections": [_wire("outer/b", "outer/z")]}
+    sentence = ("Cannot wire 'z' from component 'outer/b': a component is never itself a "
+                "data source; name its Out op. 'outer/b' has 2 Out ops: ['out1', 'out2']. "
+                "Use an explicit source, e.g. \"from\": \"outer/b/out1\".")
+    assert sentence in _messages(_validate(server, design))
+    assert sentence in _build(server, tmp_path, design)["message"]
+    design["connections"] = [_wire("outer/b/out1", "outer/z")]
+    assert _validate(server, design)["valid"] is True
+    assert _build(server, tmp_path, design)["status"] == "SUCCESS"
+
+
+def test_a_wire_with_a_fault_at_its_source_is_still_judged_at_its_target(server, tmp_path):
+    """Both faults in one answer: the source is not an Out op, and the target has no input."""
+    design = {"operators": [copy.deepcopy(ONE_OUT), _op("c", "TOP", "moviefilein")],
+              "connections": [_wire("b/x", "c")]}
+    said = _messages(_validate(server, design))
+    answer = _build(server, tmp_path, design)
+    for start in ("Connection 'b/x' -> 'c' takes its source from inside component 'b'",
+                  "Connection 'b/x' -> 'c' is wire 1 into it"):
+        assert [m for m in said if m.startswith(start)], (start, said)
+        assert start in answer["message"], (start, answer["message"])
+
+
+def test_one_wire_written_twice_is_one_sentence(server, tmp_path):
+    design = {"operators": [copy.deepcopy(NO_OUT), _op("z")],
+              "connections": [_wire("b/x", "z"), {"source": "b/x", "target": "z"}]}
+    said = [m for m in _messages(_validate(server, design)) if "takes its source" in m]
+    assert len(said) == 1, said
+    assert _build(server, tmp_path, design)["message"].count("takes its source") == 1
 
 
 def test_a_component_with_nothing_inside_is_left_to_the_stage_that_knows_it(server, tmp_path):

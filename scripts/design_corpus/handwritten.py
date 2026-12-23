@@ -542,6 +542,21 @@ def _component_wire_shapes():
         out[f"conversion/first wire into {kind} {family}"] = {
             "operators": [op("src", *source), op("conv", family, kind)],
             "connections": [{"from": "src", "to": "conv"}]}
+    # a wire written in the list above the component both its ends are in
+    out["comp wires/no Out op named, written from above"] = {
+        "operators": [comp("outer", [comp("b", outs("out1", "out2")), op("z")])],
+        "connections": [{"from": "outer/b", "to": "outer/z"}]}
+    out["comp wires/an Out op named, written from above"] = {
+        "operators": [comp("outer", [comp("b", outs("out1", "out2")), op("z")])],
+        "connections": [{"from": "outer/b/out1", "to": "outer/z"}]}
+    # two faults on one wire: both are said
+    out["comp wires/not an Out op, into an operator with no input"] = {
+        "operators": [comp("b", [op("x")] + outs("out1")), op("c", "TOP", "moviefilein")],
+        "connections": [{"from": "b/x", "to": "c"}]}
+    # one wire written twice: one sentence
+    out["comp wires/one faulty wire written twice"] = {
+        "operators": [comp("b", [op("x")]), op("z")],
+        "connections": [{"from": "b/x", "to": "z"}, {"source": "b/x", "target": "z"}]}
     out["conversion/a TOP into sopto CHOP"] = {
         "operators": [op("src", "TOP", "noise"), op("conv", "CHOP", "sopto")],
         "connections": [{"from": "src", "to": "conv"}]}

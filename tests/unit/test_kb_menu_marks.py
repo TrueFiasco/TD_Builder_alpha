@@ -11,7 +11,9 @@ second one when somebody rewrites a list.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
+import re
 import sys
 import types
 from pathlib import Path
@@ -118,6 +120,34 @@ def test_a_result_file_that_does_not_fit_is_refused(result_file, text, match):
     result_file.write_text(text, encoding="utf-8")
     with pytest.raises(K.CorrectionError, match=match):
         K.load(TRACKED)
+
+
+def test_the_tracked_result_file_fits_the_corrections_and_is_in_the_lock(tmp_path):
+    path = K.any_word_path(TRACKED)
+    result = json.loads(path.read_text(encoding="utf-8"))["keeps_any_word"]
+    data, measured = K.load(TRACKED)
+    unknown = {f"{name}: {code}" for name, codes in result.items() for code in codes
+               if code not in measured.get(name, ())}
+    assert not unknown, "the corrections do not know these"
+    marks = data["keeps_any_word"]
+    assert {n: marks[n] for n in result} == {n: sorted(c) for n, c in result.items()}
+    assert set(marks) - set(result) == {"Ouster TOP"}, "not tried again; it keeps its four"
+    build_kb.write_sources_lock(K.input_paths(TRACKED), tmp_path, TRACKED)
+    lock = json.loads((tmp_path / "sources.lock.json").read_text(encoding="utf-8"))
+    assert [r["sha256"] for r in lock["inputs"] if Path(r["path"]).name == path.name] == [
+        hashlib.sha256(path.read_bytes()).hexdigest()]
+
+
+def test_the_tracked_result_file_holds_names_only():
+    """Files of a measurement stay outside the repository: they hold the machine's values.
+    This one is tracked because it has none, so nothing may join it unnoticed."""
+    doc = json.loads(K.any_word_path(TRACKED).read_text(encoding="utf-8"))
+    menus, not_in_kb = doc.pop("keeps_any_word"), doc.pop("not_in_kb")
+    assert doc == {"td_build": TRACKED, "ticket": 93, "control_word": "zz_not_a_word"}
+    assert all(re.fullmatch(r"[A-Za-z ]+ (CHOP|COMP|DAT|MAT|POP|SOP|TOP)", n) for n in menus)
+    assert all(re.fullmatch(r"[a-z]+(CHOP|COMP|DAT|MAT|POP|SOP|TOP)", n) for n in not_in_kb)
+    codes = [c for group in (menus, not_in_kb) for cs in group.values() for c in cs]
+    assert all(re.fullmatch(r"[a-z][a-z0-9]*", c) for c in codes)
 
 
 # --- what the lists were compared with ----------------------------------------------

@@ -254,3 +254,107 @@ def test_no_real_page_gets_a_stub_written_about_another_page():
         if rec.get("text_source"):
             assert G._bare(written_for) == G._bare(rec["name"]), (rec["file"], rec["name"], written_for)
     assert took > 600
+
+
+# --- review finding 36: one rule for the page of an entry, in the build and at answer time ---
+# The build looked a term's page up by the record's name, and called a page of fewer than
+# twenty characters empty; the server looked it up by every name the page answers to, and
+# called only a page with no text at all empty. In build two the server rewrote 13 of the
+# 138 entries the build had left without a call: 11 palette components the term file names
+# without "Palette:", and COMP and Category:Attributes (10 and 9 characters of text).
+def _hit(row):
+    return {"content": row["text"], "metadata": dict(row["meta"])}
+
+
+def test_a_term_the_server_reads_as_a_page_gets_that_pages_stub_and_call(tmp_path, monkeypatch):
+    recs = [_rec("Palette:rgbContrast", "Palette-rgbContrast.htm",
+                 "The rgbContrast COMP sets the contrast of each colour channel.")]
+    by_id = _built(tmp_path, monkeypatch, recs,
+                   {"Palette-rgbContrast.htm": _entry("Palette:rgbContrast", "Contrast per channel.")},
+                   "rgbContrast: A model's line.\n")
+    assert by_id["concept:rgbcontrast"]["text"] == (
+        f"CONCEPT: rgbContrast — Contrast per channel.{_read('Palette:rgbContrast')}")
+
+
+def test_a_page_of_almost_no_text_gets_no_call_and_the_server_leaves_its_entry(tmp_path, monkeypatch):
+    recs = [_rec("COMP", "COMP.htm", "COMP stub.")]           # 10 characters, as in the help copy
+    pages = {"COMP.htm": _entry("COMP", "Components hold networks.")}
+    by_id = _built(tmp_path, monkeypatch, recs, pages, "COMP: A model's line.\n")
+    row = by_id["concept:comp"]
+    assert row["text"] == "CONCEPT: COMP — A model's line."
+    hit = _hit(row)
+    G.rewrite_hit(hit, G.GuidePages(recs, {"pages": pages}, None))
+    assert hit == _hit(row)
+    # one rule: a page has text to read with twenty characters or more, not a redirect
+    p = G.GuidePages(recs, {"pages": pages}, None).resolve("COMP")
+    assert p is not None and p.kind not in G.NO_TEXT and not G.has_text(p)
+    assert IC.page_skip_reason(recs[0]) == "empty"
+
+
+def test_the_server_rewrites_no_entry_the_build_wrote(tmp_path, monkeypatch):
+    """Every entry a build writes, of every kind of page: one that ends in a call keeps its
+    text and the call becomes its read field; one without a call is left as it is."""
+    recs = [_rec("Palette:rgbaDelay", "Palette-rgbaDelay.htm", "The rgbaDelay COMP delays each channel."),
+            _rec("Extensions", "Extensions.htm", "Extensions are Python classes on a COMP."),
+            _rec("COMP", "COMP.htm", "COMP stub."),
+            _rec("Category:Attributes", "Category-Attributes.htm", "Attributes"),
+            _rec("Old Name", "Old_Name.htm", "Redirect to:"),
+            _rec("OpenEXR", "EXR.htm", "OpenEXR is a file format."),
+            _rec("OpenEXR", "OpenEXR.htm", "OpenEXR is a file format."),
+            _rec("Keyboard UI", "Keyboard_UI.htm", "All characters are accepted."),
+            _rec("Palette:lister", "Palette-lister.htm", "The lister COMP shows rows.")]
+    pages = {"Palette-rgbaDelay.htm": _entry("Palette:rgbaDelay", "Delays per channel."),
+             "Extensions.htm": _entry("Extensions", "Python classes on a COMP."),
+             "COMP.htm": _entry("COMP", "Components hold networks."),
+             "EXR.htm": _entry("OpenEXR", "EXR stub.")}
+    yaml_text = ("rgbaDelay: A model's line.\nExtensions: Classes.\nCOMP: A component.\n"
+                 "Category:Attributes: A list.\nOld Name: Was renamed.\n.tog: A geometry file.\n"
+                 "lister: A list component.\n")
+    by_id = _built(tmp_path, monkeypatch, recs, pages, yaml_text)
+    server = G.GuidePages(recs, {"pages": pages}, None)
+    called = set()
+    for rid, row in by_id.items():
+        hit = _hit(row)
+        G.rewrite_hit(hit, server)
+        m = G._READ.search(row["text"])
+        if m:
+            called.add(rid)
+            assert hit["content"] == row["text"][:m.start()] and hit["read"] == m.group(1), rid
+            page = server.entry_page(m.group(1).split("guide:", 1)[1].rsplit("'", 1)[0])
+            assert page is not None, rid
+            if server.entry(page).get("stub"):        # a written stub: the one the server serves
+                assert server.stub(page)[0] in row["text"], rid
+        else:
+            assert hit == _hit(row), rid
+    assert called >= {"concept:rgbadelay", "concept:extensions", "concept:lister",
+                      "concept:palette_rgbadelay", "concept:keyboard_ui"}
+    assert not called & {"concept:comp", "concept:category_attributes", "concept:old_name",
+                         "concept:tog"}
+
+
+@pytest.mark.requires_kb
+def test_the_server_rewrites_no_entry_a_build_writes_from_the_real_records(monkeypatch):
+    """The concept step alone, in memory, over the real records and term file: every entry
+    without a call is one the server leaves as it is, every call reads a page with text."""
+    reg = Path(C.SHIPPED_KB) / "operators.json"
+    terms = C.HAIKU / "concept_semantic_descriptions.yaml"
+    if not reg.is_file() or not Path(C.WIKI_DOCS).is_dir() or not terms.is_file():
+        pytest.skip("needs the main tree's KB, the build's help copy and the term file")
+    import wiki_pages
+    concepts = json.loads(reg.read_text(encoding="utf-8"))["concepts"]
+    wiki_pages.refresh(concepts, C.WIKI_DOCS)
+    rows = IC.build(types.SimpleNamespace(operators=[], concepts=concepts), count=words)
+    server = G.GuidePages(concepts, json.loads(IC.GUIDE_STUBS.read_text(encoding="utf-8")), G.SUPPL_DIR)
+    rewritten, dead, called = [], [], 0
+    for row in rows:
+        hit = _hit(row)
+        G.rewrite_hit(hit, server)
+        m = G._READ.search(row["text"])
+        if m:
+            called += 1
+            if server.entry_page(m.group(1).split("guide:", 1)[1].rsplit("'", 1)[0]) is None:
+                dead.append(row["id"])
+        elif hit != _hit(row):
+            rewritten.append(row["id"])
+    assert rewritten == [] and dead == []
+    assert called > 600

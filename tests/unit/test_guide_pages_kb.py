@@ -201,3 +201,56 @@ def test_every_page_marked_not_useful_keeps_a_stub_and_returns_its_text(pages):
         assert pages.entry(p)["stub"].strip(), p.page
         d = _ask(operator_name="guide:" + p.page, section=1)
         assert d["text"] or len(p.sections[0][1]) == 0, p.page
+
+
+# --- the search entries of the KB's own index (ticket 86, review finding 36) -------------
+@pytest.fixture(scope="module")
+def entries():
+    """The concept entries of the KB's word index: (text, metadata), as the search has them."""
+    import kb_integrity
+    data, verdict = kb_integrity.load_verified_pickle(KB / "lexical_index" / "bm25.pkl", KB)
+    if data is None:
+        pytest.fail(f"the KB's word index does not load: {verdict.reason}")
+    return [(t, dict(m)) for t, m in zip(data["texts"], data["metas"]) if (m or {}).get("type") == "concept"]
+
+
+def _read_page(text: str):
+    m = srv.guide_pages._READ.search(text)
+    return m.group(1).split("guide:", 1)[1].rsplit("'", 1)[0] if m else None
+
+
+def test_the_server_leaves_every_entry_of_a_rebuilt_kb_as_the_build_wrote_it(entries, pages):
+    """One rule for the page of an entry (finding 36): an entry that ends in the call keeps
+    its text and the call becomes its read field; one the build left without a call is not
+    pointed at a page at answer time. Build two, made before the rule, fails it on 11."""
+    if not any(_read_page(t) for t, _ in entries):
+        pytest.skip("this KB was built before its entries ended in the call (KB 0.2.2): "
+                    "the server reads every concept hit by its term")
+    rewritten = []
+    for text, meta in entries:
+        hit = {"content": text, "metadata": dict(meta)}
+        srv.guide_pages.rewrite_hit(hit, pages)
+        m = srv.guide_pages._READ.search(text)
+        if m:
+            assert hit["read"] == m.group(1) and hit["content"] == text[:m.start()], meta["term"]
+        elif "read" in hit or hit["content"] != text:
+            rewritten.append(meta["term"])
+    assert rewritten == []
+
+
+def test_every_page_a_search_entry_reads_answers_by_name(entries, pages):
+    """Concept entries rank lower in the search (ticket 86); none leaves the index, and the
+    page each one reads answers get_operator_info(operator_name='guide:<page>')."""
+    assert len(entries) > 500
+    read = set()
+    for text, meta in entries:
+        name = _read_page(text)
+        page = pages.entry_page(name) if name else pages.entry_page(str(meta.get("term") or ""))
+        assert page is not None or name is None, (meta["term"], name)
+        if page is not None:
+            read.add(page.page)
+    palette = {n for n in read if n.startswith("Palette:")}
+    assert len(read) > 300 and len(palette) > 40
+    for name in sorted(read):
+        d = _ask(operator_name="guide:" + name)
+        assert d.get("found") and d.get("page") == name and d.get("stub"), name

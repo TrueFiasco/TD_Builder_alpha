@@ -478,8 +478,13 @@ def test_one_record_shape_for_every_kind():
         "read": {"errors": 3, "warnings": 2, "script": 1},
         "engine_comps": _ENGINES,
         "engine_unread": ["/project1/engine2"],
+        "glsl_unread": [],
         "unread": {},
     })
+    # ... and the failed compile only an Info DAT tells of, on a GLSL COMP (ticket 165)
+    comp = tree.add("/project1/glslcomp1", "glslCOMP")
+    tree.add("/project1/glslcomp1_info", "infoDAT", dock=comp, text=COMPILE_LOG)
+    got = td_errors.collect(tree.op("/project1"), tree)
     assert sorted({f["kind"] for f in got["findings"]}) == sorted(td_errors.KINDS)
     assert all(list(f) == list(F_MATH) for f in got["findings"])
 

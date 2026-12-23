@@ -29,6 +29,7 @@ from utils.result import error_result, success_result
 from utils.serialization import safe_serialize
 from utils.td_errors import (
 	ENGINE_BLIND_NOTE,
+	GLSL_BLIND_NOTE,
 	KINDS as FINDING_KINDS,
 	collect as collect_findings,
 	component_path,
@@ -2425,9 +2426,9 @@ class TouchDesignerApiService(IApiService):
 		A view over ``utils.td_errors.collect`` (ticket 61), which reads them. Asked for
 		a path, this tool answers for all of it, TouchDesigner's own /ui and /sys
 		included when the path holds them. ``errors`` lists GLSL compile failures first
-		(TouchDesigner reports them as warnings; they are errors here so they cannot be
-		missed), then Engine COMPs, failed Python callbacks and the entries of
-		errors(); ``warnings`` holds the rest of warnings().
+		(TouchDesigner reports them as warnings, and for a GLSL COMP not at all; they are
+		errors here so they cannot be missed), then Engine COMPs, failed Python callbacks
+		and the entries of errors(); ``warnings`` holds the rest of warnings().
 		"""
 
 		node = td.op(node_path)
@@ -2460,6 +2461,9 @@ class TouchDesignerApiService(IApiService):
 				entry = {**(at(f) if f["found"] else asked),
 						 "message": glsl_failure_text(f["message"]),
 						 "severity": "error", "isGlslCompileFailure": True}
+			elif f["kind"] == "glsl_info":
+				entry = {**at(f), "message": glsl_failure_text(f["message"]),
+						 "severity": "error", "isGlslCompileFailure": True}
 			elif f["kind"] == "engine":
 				entry = {**at(f), "message": f["message"], "severity": "error"}
 			else:  # a failed Python callback
@@ -2467,7 +2471,8 @@ class TouchDesignerApiService(IApiService):
 						 "severity": "error", "isCallbackError": True}
 			by_kind[f["kind"]].append(entry)
 
-		errors_out = (by_kind["glsl_compile"] + by_kind["engine"] + by_kind["script"]
+		glsl_failures = by_kind["glsl_compile"] + by_kind["glsl_info"]
+		errors_out = (glsl_failures + by_kind["engine"] + by_kind["script"]
 					  + by_kind["error"])
 		warnings_list = by_kind["warning"]
 		data = {
@@ -2480,8 +2485,12 @@ class TouchDesignerApiService(IApiService):
 			"warningCount": len(warnings_list),
 			"hasWarnings": bool(warnings_list),
 			"warnings": warnings_list,
-			"glslCompileFailureCount": len(by_kind["glsl_compile"]),
+			"glslCompileFailureCount": len(glsl_failures),
 		}
+		# GLSL COMPs about whose shader nothing could be read: they are not clean.
+		if collected["glsl_unread"]:
+			data["glslNotChecked"] = collected["glsl_unread"]
+			data["glslNote"] = GLSL_BLIND_NOTE
 		# Engine COMPs: the loaded component runs in another process, so the errors of
 		# its operators are not visible here; the answer says so.
 		if collected["engine_comps"]:

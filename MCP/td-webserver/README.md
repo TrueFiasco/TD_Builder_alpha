@@ -186,6 +186,10 @@ also leaves them out of the receipt after an edit, which carries no Info DAT tex
 There the client adds `This webserver component is older than MCP API 1.19.0 and
 leaves out the lines after an error that ends in a colon: get_glsl_status shows
 them.`
+It also calls a GLSL COMP whose shader does not compile clean in
+`get_td_node_errors`, `get_cook_errors` and `get_error_summary` (see "One reader for
+errors"). Nothing in those answers shows it, so nothing is said there:
+`get_glsl_status` on the GLSL COMP names the error with any component.
 
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
@@ -670,6 +674,18 @@ the same fields (`kind`, `path`, `named`, `found`, `name`, `op_type`, `message`,
 the operators a shader file feeds leaves `/ui` and `/sys` out by the same rule; on
 TouchDesigner 2025.33550 `op('/').findChildren()` left them out already, so that
 search scans the same operators as before.
+
+Since MCP API 1.19.0 it also reads the Info DAT docked to a GLSL COMP. On
+TouchDesigner 2025.33550 a GLSL COMP whose shader does not compile has no error, no
+warning and no script error; only that Info DAT holds the compiler's lines. The
+three error tools now list it first, as a GLSL compile failure with those lines (ten
+at most), and it counts as an error in `get_error_summary`. The Info DAT is read as
+it stands: none is made and nothing is cooked. It holds results only for the stages
+that were compiled, so the DAT of a stage that does not run is not judged. A GLSL
+COMP without an Info DAT, or with one that holds no compile result, is named as not
+checked (`glslNotChecked` in `get_td_node_errors`, `glsl_not_checked` in the notes of
+the other two), with the advice to call `get_glsl_status`. The GLSL COMPs come from
+the same walk over the components that finds the Engine COMPs.
 
 Two more answers differ from 1.14.0, both on input that is unlikely on a real
 network (found by the code review of 2026-12-23 on 1,500 stand-in networks, not

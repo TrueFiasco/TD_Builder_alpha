@@ -1203,12 +1203,17 @@ def _engine_notes(payload: dict) -> dict:
 
 
 def _engine_note_lines(notes: dict) -> list:
-    """One line when Engine COMPs are in scope: what these tools cannot see."""
-    engines = notes.get("engine_comps") or []
-    if not engines:
-        return []
-    shown = ", ".join(engines[:5]) + (f" and {len(engines) - 5} more" if len(engines) > 5 else "")
-    return [f"\nEngine COMP(s) here: {shown}. {notes.get('engine_note', '')}".rstrip()]
+    """What these tools cannot see: one line when Engine COMPs are in scope, and one
+    when a GLSL COMP's compile result could not be read (MCP API 1.19.0)."""
+    lines = []
+    for title, key, note in (("Engine COMP(s) here", "engine_comps", "engine_note"),
+                             ("GLSL COMP(s) not checked", "glsl_not_checked", "glsl_note")):
+        paths = notes.get(key) or []
+        if paths:
+            shown = ", ".join(paths[:5]) + (f" and {len(paths) - 5} more" if len(paths) > 5
+                                            else "")
+            lines.append(f"\n{title}: {shown}. {notes.get(note, '')}".rstrip())
+    return lines
 
 
 def _answer_get_cook_errors(data: dict, arguments: dict, sent: dict):

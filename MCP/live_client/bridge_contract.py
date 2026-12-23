@@ -707,6 +707,13 @@ _ROWS = (
         readme="names it as missing in the receipt after an edit",
         has_example={"is_glsl": True, "unused_shader_pars": ["computedat"]},
         lacks_example={"is_glsl": True}),
+    # ---- 1.19.0 --------------------------------------------------------------
+    Capability(
+        key="glsl_comp_errors", since="1.19.0", kind="cannot_tell",
+        tools=("get_cook_errors", "get_error_summary", "get_td_node_errors"),
+        shows="nothing: an older component calls a GLSL COMP whose shader does not compile "
+              "clean, as TouchDesigner does; get_glsl_status reads it",
+        readme="calls a GLSL COMP whose shader does not compile clean"),
     Capability(
         key="glsl_error_lines", since="1.19.0", kind="does_it_here",
         tools=("get_glsl_status",),

@@ -833,6 +833,24 @@
    }
   ]
  },
+ "cook_errors.glsl_not_checked": {
+  "input": "1c938ce8f00c8505",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/errors/cook?include_interface=false",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "No cook errors found in the project.\n\nGLSL COMP(s) not checked: /project1/glsl1. TouchDesigner reports no error for a GLSL COMP whose shader does not compile, and for these no compile result could be read: call get_glsl_status on each."
+   }
+  ]
+ },
  "cook_errors.cut": {
   "input": "ee66ca3230a845ec",
   "events": [
@@ -884,6 +902,24 @@
    {
     "type": "text",
     "text": "## Error Summary (0 total)\n"
+   }
+  ]
+ },
+ "summary.glsl_not_checked": {
+  "input": "25892e775539a606",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/errors/summary?include_interface=false",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "## Error Summary (8 total)\n\n💀 **FATAL**: 1\n❌ **ERROR**: 2\n⚠️ **WARNING**: 1\nℹ️ **INFO**: 4\n5 more from TouchDesigner's own interface (/ui, /sys) left out; pass include_interface=true to see them.\n\nEngine COMP(s) here: /project1/engine1. Not read inside.\n\nGLSL COMP(s) not checked: /project1/glsl1, /project1/glsl2, /project1/glsl3, /project1/glsl4, /project1/glsl5 and 2 more. TouchDesigner reports no error for a GLSL COMP whose shader does not compile, and for these no compile result could be read: call get_glsl_status on each."
    }
   ]
  },

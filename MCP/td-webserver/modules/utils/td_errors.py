@@ -33,6 +33,12 @@ with plain stand-ins.
   only in ``scriptErrors()`` of the DAT that holds the callback, once as
   "Error:" and once more as "Warning:". It is the DAT's last failure and goes
   away when the callback next runs cleanly or the DAT's text is edited.
+* ``glsl_result`` reads the Info DAT docked to a GLSL COMP. TouchDesigner reports a
+  shader that does not compile as a warning on a GLSL TOP and as an error on a GLSL
+  MAT, and not at all on a GLSL COMP: ``errors()``, ``warnings()`` and
+  ``scriptErrors()`` stay empty, and only the Info DAT holds the compiler's lines
+  (measured on 2025.33550, ticket 165). The Info DAT is read as it stands: none is
+  made and nothing is cooked for it.
 """
 
 from typing import Any, Dict, List, Optional, Tuple
@@ -41,6 +47,8 @@ from utils.glsl import (
 	is_compile_failure_message,
 	is_glsl_family,
 	is_glsl_specific_compile_message,
+	says_compiled,
+	scan_compiler_log,
 )
 
 # TouchDesigner's own interface networks: not part of what the user builds.
@@ -182,18 +190,69 @@ def engine_message(status: Dict[str, Any]) -> str:
 	)
 
 
-def find_engine_comps(scope: Any, td_module: Any) -> List[Any]:
-	"""Every Engine COMP at or under ``scope``. Never raises."""
-	found: List[Any] = []
+def _components(scope: Any, td_module: Any, recurse: bool) -> List[Any]:
+	"""``scope``, and with ``recurse`` every COMP under it: one walk for the Engine
+	COMPs and the GLSL COMPs. Never raises."""
+	found: List[Any] = [scope]
 	try:
-		if is_engine_comp(scope):
-			found.append(scope)
 		comp_type = getattr(td_module, "COMP", None)
-		if comp_type is not None and hasattr(scope, "findChildren"):
-			found.extend(c for c in scope.findChildren(type=comp_type) if is_engine_comp(c))
+		if recurse and comp_type is not None and hasattr(scope, "findChildren"):
+			found.extend(scope.findChildren(type=comp_type))
 	except Exception:  # noqa: BLE001
 		pass
 	return found
+
+
+# --- the GLSL operators TouchDesigner reports no failed compile for ----------------
+
+# Measured on 2025.33550: see the module's docstring.
+SILENT_GLSL_TYPES = ("glslCOMP",)
+
+GLSL_BLIND_NOTE = (
+	"TouchDesigner reports no error for a GLSL COMP whose shader does not compile, and "
+	"for these no compile result could be read: call get_glsl_status on each."
+)
+
+_GLSL_LINES_SHOWN = 10
+
+
+def is_silent_glsl_op(op: Any) -> bool:
+	return str(getattr(op, "OPType", "") or "") in SILENT_GLSL_TYPES
+
+
+def glsl_result(op: Any) -> Dict[str, Any]:
+	"""What the Info DAT docked to ``op`` says about its shader, read as it stands.
+
+	Returns ``{"path", "info", "errors", "read"}``: ``errors`` are the compiler's
+	errors; ``read`` is False when there is no Info DAT or it holds neither an error
+	nor "Compiled Successfully". Only a stage the operator compiled is in the text, so
+	the DAT of a stage that does not run is not judged. Never raises.
+	"""
+	result: Dict[str, Any] = {
+		"path": str(getattr(op, "path", "")), "info": None, "errors": [], "read": False}
+	try:
+		info = next((d for d in (getattr(op, "docked", None) or [])
+					 if str(getattr(d, "OPType", "")) == "infoDAT"), None)
+		if info is None:
+			return result
+		result["info"] = str(getattr(info, "path", ""))
+		text = str(info.text or "")
+		result["errors"] = scan_compiler_log(text)
+		result["read"] = bool(result["errors"]) or says_compiled(text)
+	except Exception:  # noqa: BLE001 - a status read must never break an error tool
+		pass
+	return result
+
+
+def glsl_result_message(result: Dict[str, Any]) -> str:
+	"""The error text for a GLSL operator whose Info DAT alone says that the compile
+	failed: where that stands, then the compiler's errors."""
+	errors = result["errors"]
+	lines = [f"the operator reports no error itself; its Info DAT {result['info']} says:"]
+	lines.extend(errors[:_GLSL_LINES_SHOWN])
+	if len(errors) > _GLSL_LINES_SHOWN:
+		lines.append(f"and {len(errors) - _GLSL_LINES_SHOWN} more")
+	return "\n".join(lines)
 
 
 # --- failed Python callbacks (scriptErrors) ---------------------------------------
@@ -296,15 +355,16 @@ def repeats_script_error(source: Any, message: Any, entries: List[Dict[str, Any]
 # --- the collector -------------------------------------------------------------------
 
 # The kinds of a finding. ``glsl_compile`` is a WARNING of TouchDesigner's that says a
-# shader did not compile (errors() stays empty for it); ``engine`` is an error channel
+# shader did not compile (errors() stays empty for it); ``glsl_info`` is a failed compile
+# that only the Info DAT docked to a GLSL COMP tells of; ``engine`` is an error channel
 # of an Engine COMP's docked Info CHOP; ``script`` is a failed Python callback.
-KINDS = ("error", "warning", "glsl_compile", "engine", "script")
+KINDS = ("error", "warning", "glsl_compile", "glsl_info", "engine", "script")
 
 _GLSL_FAILURE_PREFIX = "GLSL COMPILE FAILURE: "
 
 
 def glsl_failure_text(message: Any) -> str:
-	"""How the error tools write a finding of kind ``glsl_compile``."""
+	"""How the error tools write a finding of kind ``glsl_compile`` or ``glsl_info``."""
 	return f"{_GLSL_FAILURE_PREFIX}{message}"
 
 
@@ -382,8 +442,9 @@ def collect(
 	Returns::
 
 	    {"findings": [...],       # in this order: errors(), warnings() (a compile
-	                              # failure where the warning stood), Engine COMPs,
-	                              # failed callbacks
+	                              # failure where the warning stood), GLSL COMPs whose
+	                              # Info DAT holds errors, Engine COMPs, failed
+	                              # callbacks
 	     "left_out": [...],       # findings in TouchDesigner's own interface (/ui,
 	                              # /sys); they are in "findings" instead with
 	                              # include_interface=True
@@ -391,6 +452,7 @@ def collect(
 	                              # held, before any was dropped or left out
 	     "engine_comps": [...],   # every Engine COMP in scope, by path
 	     "engine_unread": [...],  # those whose state could not be read
+	     "glsl_unread": [...],    # GLSL COMPs with no Info DAT or no compile result in it
 	     "unread": {source: why}} # a source that raised: "errors", "warnings"
 
 	One finding, whatever its kind::
@@ -399,7 +461,7 @@ def collect(
 	     "path":      the operator it is at,
 	     "named":     the path as TouchDesigner's text named it; None when the text
 	                  named none (the finding is then put at ``scope``) and for
-	                  kind "engine",
+	                  the kinds "glsl_info" and "engine",
 	     "found":     False when the operator named is not there any more,
 	     "name", "op_type":  of that operator; "" when it is not there,
 	     "message":   the whole finding; its lines are kept together, joined with
@@ -430,15 +492,35 @@ def collect(
 		read["warnings"] = len(entries)
 		found.extend(e for e in entries if e["kind"] in wanted)
 
+	comps = (_components(scope, td_module, recurse)
+			 if wanted & {"glsl_info", "engine"} else [])
+
+	# GLSL COMPs: a shader that does not compile is in none of TouchDesigner's reports.
+	glsl_unread: List[str] = []
+	if "glsl_info" in wanted:
+		# Named already, should another build report it as it does for a GLSL TOP.
+		named = {f["path"] for f in found if is_compile_failure_message(f["message"])}
+		for op in comps:
+			if not is_silent_glsl_op(op) or str(getattr(op, "path", "")) in named:
+				continue
+			result = glsl_result(op)
+			if result["errors"]:
+				found.append({
+					"kind": "glsl_info", "path": result["path"], "named": None, "found": True,
+					"name": str(getattr(op, "name", "") or ""),
+					"op_type": str(getattr(op, "OPType", "") or ""),
+					"message": glsl_result_message(result), "docked_to": None,
+				})
+			elif not result["read"]:
+				glsl_unread.append(result["path"])
+
 	# Engine COMPs: the loaded component runs in another process, so its operators'
 	# errors are not in errors()/warnings(). What TouchDesigner offers here is the
 	# docked Info CHOP's error channels.
 	engine_comps: List[str] = []
 	engine_unread: List[str] = []
 	if "engine" in wanted:
-		engines = find_engine_comps(scope, td_module) if recurse else (
-			[scope] if is_engine_comp(scope) else [])
-		for engine in engines:
+		for engine in (c for c in comps if is_engine_comp(c)):
 			status = engine_status(engine)
 			engine_comps.append(status["path"])
 			if status["raised"]:
@@ -476,5 +558,6 @@ def collect(
 		"read": read,
 		"engine_comps": engine_comps,
 		"engine_unread": engine_unread,
+		"glsl_unread": glsl_unread,
 		"unread": unread,
 	}

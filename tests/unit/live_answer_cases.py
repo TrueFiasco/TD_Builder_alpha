@@ -321,6 +321,14 @@ case("cook_errors.older_no_matched_count", "get_cook_errors", {},
 case("cook_errors.older_no_engine_notes", "get_cook_errors", {},
      D(without(COOK_ERRORS, "notes")),
      lacks="engine_notes", twin="cook_errors.listed")
+# Ticket 165: GLSL COMPs whose Info DAT is not there or holds no compile result.
+_GLSL_NOTES = {
+    "glsl_not_checked": ["/project1/glsl1"],
+    "glsl_note": ("TouchDesigner reports no error for a GLSL COMP whose shader does not "
+                  "compile, and for these no compile result could be read: call "
+                  "get_glsl_status on each.")}
+case("cook_errors.glsl_not_checked", "get_cook_errors", {},
+     D({"errors": [], "matched_count": 0, "interface_left_out": 0, "notes": _GLSL_NOTES}))
 case("cook_errors.cut", "get_cook_errors", {},
      D(plus(COOK_ERRORS, errors=[{"source": f"/project1/op{i}", "severity": "error",
                                   "message": "m" * 200} for i in range(20)])),
@@ -337,6 +345,9 @@ SUMMARY = {"summary": {"error": {"count": 2}, "warning": {"count": 1}, "info": {
 case("summary.counted", "get_error_summary", {}, D(SUMMARY))
 case("summary.nothing", "get_error_summary", {"include_interface": True},
      D({"summary": {}, "total_count": 0, "interface_left_out": 0, "notes": {}}))
+case("summary.glsl_not_checked", "get_error_summary", {},
+     D(plus(SUMMARY, notes=plus(SUMMARY["notes"], **dict(
+         _GLSL_NOTES, glsl_not_checked=[f"/project1/glsl{n}" for n in range(1, 8)])))))
 case("summary.older", "get_error_summary", {},
      D(without(SUMMARY, "interface_left_out", "notes")),
      lacks="summary_interface_count", twin="summary.counted")

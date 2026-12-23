@@ -26,6 +26,7 @@ import td
 from utils.logging import log_message
 from utils.td_errors import (
     ENGINE_BLIND_NOTE,
+    GLSL_BLIND_NOTE,
     collect,
     glsl_failure_text,
     is_interface_path,
@@ -61,6 +62,7 @@ _RECORD_KIND = {
     "error": "op_errors",
     "warning": "op_warnings",
     "glsl_compile": "glsl_compile_failure",
+    "glsl_info": "glsl_compile_failure",
     "engine": "engine_status",
     "script": "script_error",
 }
@@ -169,6 +171,8 @@ class ErrorMonitorService:
                 severity = "warning"
             elif kind == "glsl_compile":
                 message = glsl_failure_text(message)
+        elif kind == "glsl_info":
+            message = glsl_failure_text(message)
         elif kind == "script":
             record["docked_to"] = finding["docked_to"]
             message = script_error_text(finding)
@@ -211,7 +215,8 @@ class ErrorMonitorService:
         repeats a failed callback is dropped (the callback's record carries the
         whole traceback), and records with the same source, message and absframe
         are one. ``notes`` says what was read: how many Error DATs, how many
-        entries errors() and warnings() held, the Engine COMPs in scope.
+        entries errors() and warnings() held, the Engine COMPs in scope, the GLSL
+        COMPs whose compile result could not be read.
         """
         scope_op = td.op(scope_path) if scope_path else td.root
         notes: Dict[str, Any] = {
@@ -249,6 +254,9 @@ class ErrorMonitorService:
                 notes["engine_note"] = ENGINE_BLIND_NOTE
             if collected["engine_unread"]:
                 notes["engine_status_unread"] = collected["engine_unread"]
+            if collected["glsl_unread"]:
+                notes["glsl_not_checked"] = collected["glsl_unread"]
+                notes["glsl_note"] = GLSL_BLIND_NOTE
             notes["script_errors"] = collected["read"]["script"]
 
             # An Error DAT row that says what a failed callback says is dropped,

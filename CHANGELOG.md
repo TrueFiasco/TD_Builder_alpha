@@ -1179,6 +1179,21 @@
     KB 0.2.2 carries no such record, so on it nothing would be refused.
   - On the staged KB for 2025.33550 the rule writes no wrong entry for 86,297 spelled labels
     (482 refused), and for 27,561 position numbers it writes 25,800 and refuses 1,761.
+- **Live bridge, MCP API 1.19.0: a GLSL COMP that does not compile is an error in the error
+  tools, and a compiler error keeps the lines that name what is wrong** (ticket 165; rebuilt
+  `mcp_webserver_base.tox`, swap or reload the component as the README says).
+  - On TouchDesigner 2025.33550 a GLSL COMP whose shader does not compile has no error, no
+    warning and no script error. `get_td_node_errors`, `get_cook_errors` and
+    `get_error_summary` called it clean. They now read the Info DAT docked to it and list the
+    failure first, as a GLSL compile failure, with the compiler's lines. No Info DAT is made
+    and nothing is cooked for it. A GLSL COMP without an Info DAT, or whose Info DAT holds no
+    compile result, is named as not checked, with the advice to call `get_glsl_status`. An
+    older component says nothing of it.
+  - `get_glsl_status` and the receipt after an edit: an `ERROR:` line keeps the indented
+    lines right after it. For a varying with another type in each stage of a GLSL MAT the
+    answer ended at `Types must match:`; now the varying and its two types follow. With an
+    older component the client takes those lines from the Info DAT text of the status; a
+    receipt carries no such text, so there it says that they are left out.
 - **Live bridge, MCP API 1.18.0: the folder a script's relative save is read in, and the
   GLSL stage in use** (ticket 135: findings 46 and 47 of the code review of range 8, both
   of which came in with 1.16.0; rebuilt `mcp_webserver_base.tox`, swap or reload the

@@ -243,45 +243,11 @@ def _warn_default_top(op_type: str, internal_name: str) -> None:
 def load_conversion_op_expertise() -> dict:
     """Load conversion operator requirements from expertise file.
 
-    This makes the builder self-improving - update the YAML to change behavior.
+    This makes the builder self-improving - update the YAML to change behavior. Read by
+    core/input_limits.py, with its built-in defaults when the file cannot be read, so
+    td_validate takes a conversion operator's first wire the way the build does.
     """
-    expertise_file = EXPERTISE_DIR / "td_network_building.yaml"
-    conversion_ops = {}
-
-    try:
-        if expertise_file.exists():
-            with open(expertise_file, 'r', encoding='utf-8') as f:
-                expertise = yaml.safe_load(f)
-
-            # Find the conversion operator params rule
-            for rule in expertise.get("build_rules", []):
-                if "conversion_operator_params" in rule:
-                    for op_name, op_info in rule["conversion_operator_params"].items():
-                        td_type = op_info.get("td_type", "")
-                        required = op_info.get("required_param", "")
-                        desc = op_info.get("description", "")
-                        if td_type and required:
-                            conversion_ops[td_type] = {
-                                "required": required,
-                                "description": desc
-                            }
-                    break
-    except Exception as e:
-        logger.warning(f"Could not load expertise: {e}, using defaults")
-
-    # Fallback defaults if expertise not loaded
-    if not conversion_ops:
-        conversion_ops = {
-            "CHOP:sopto": {"required": "sop", "description": "SOP operator path to convert"},
-            "CHOP:topto": {"required": "top", "description": "TOP operator path to convert"},
-            "CHOP:datto": {"required": "dat", "description": "DAT operator path to convert"},
-            "TOP:chopto": {"required": "chop", "description": "CHOP operator path to convert"},
-            "SOP:chopto": {"required": "chop", "description": "CHOP operator path to convert"},
-            "DAT:chopto": {"required": "chop", "description": "CHOP operator path to convert"},
-            "DAT:sopto": {"required": "sop", "description": "SOP operator path to convert"},
-        }
-
-    return conversion_ops
+    return _INPUT_LIMITS.conversion_params(reload=True)
 
 
 # Load once at module init, can be reloaded by calling load_conversion_op_expertise()
@@ -2185,12 +2151,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         sets its source parameter (BUG-013, CONVERSION_OP_REQUIRED_PARAMS)."""
         if self._is_comp_with_children(node):
             return None
-        token = self._map_op_type(str(node.get("type", "null")), scope_name or "",
-                                  node.get("family"))
-        got = _INPUT_LIMITS.limits_for_token(token)
-        if not got:
-            return None
-        return got + ((CONVERSION_OP_REQUIRED_PARAMS.get(token) or {}).get("required"),)
+        return _INPUT_LIMITS.limits_for_node(node, scope_name)
 
     def _component_inputs(self, node: dict):
         """(In op names in connector order, index authority, tox) of a palette or

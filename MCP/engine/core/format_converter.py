@@ -642,16 +642,12 @@ class FormatConverter:
 
     def _wire_input_limits(self, node: Dict[str, Any], scope_name=None):
         """(OPType, minimum, maximum inputs, source parameter set from the first wire or
-        None) of an ordinary operator for the shared wire rules, from its type read as the
-        operator registry reads it (``FAMILY:type``, a build token or the display-derived
-        type); None when not known (never judged)."""
+        None) of an ordinary operator for the shared wire rules, by the token the builder
+        writes for it: the answer the builder gets (core/input_limits.py); None when not
+        known (never judged)."""
         if _is_component_node(node):
             return None
-        family_str, type_str = self._split_family(node)
-        if not family_str or not type_str:
-            return None
-        got = _input_limits.limits_for_token(f"{family_str}:{type_str}")
-        return got + (_input_limits.reference_param(got[0]),) if got else None
+        return _input_limits.limits_for_node(node, scope_name)
 
     def _wire_component_inputs(self, node: Dict[str, Any], registry_cache: Dict[str, Any]):
         """(In op names in connector order, index authority, tox) of a registered palette

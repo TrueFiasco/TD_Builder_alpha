@@ -5,10 +5,11 @@
 (``minInputs`` / ``maxInputs``) by scripts/capture_op_inputs.py; 9999 = no limit. It
 ships with the engine, so the check needs no knowledge base.
 
-A design names a type in several spellings; each side resolves it the way it already
-does (the builder through ``map_op_type``, td_validate through the operator registry) and
-asks here with the result:
+A design names a type in several spellings. The builder and td_validate both ask with the
+node itself, and the answer goes by the token the builder writes for it (core/design.py):
 
+  * ``limits_for_node(node, scope name)`` -- (OPType, minimum, maximum, the source
+    parameter a conversion operator's first wire sets, or None).
   * ``limits_for_token("POP:pointgen")`` -- a ``FAMILY:type`` token. A token the knowledge
     base records (as ``build_token`` or as the registry's display-derived type) is taken
     to its operator's OPType through that operator's TouchDesigner class name or display
@@ -17,9 +18,9 @@ asks here with the result:
 
 A conversion operator TouchDesigner gives no inputs (``soptoCHOP``, ``choptoTOP``, ...)
 takes its source as a parameter; the builder sets that parameter from the operator's first
-wire (the ``conversion_operator_params`` the builder reads from
-Agents/expertise/td_network_building.yaml). ``reference_param(optype)`` names that
-parameter, and the wire rules then accept that one wire.
+wire (the ``conversion_operator_params`` of Agents/expertise/td_network_building.yaml,
+read here by ``conversion_params``, with built-in defaults when that file cannot be
+read). The wire rules then accept that one wire.
 
 Anything not found answers None: an operator type this file does not know (a newer
 TouchDesigner) is never judged. COMPs answer None too: their inputs are their In ops,
@@ -28,9 +29,14 @@ judged by the component check (core/wires.py).
 from __future__ import annotations
 
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Dict, Optional, Tuple
+
+from . import design as _design
+
+logger = logging.getLogger(__name__)
 
 DATA = Path(__file__).with_name("op_inputs.json")
 NO_LIMIT = 9999
@@ -135,31 +141,75 @@ def limits_for_token(token) -> Optional[Tuple[str, int, int]]:
     return _answer(found)
 
 
+# The conversion operators and the source parameter each takes its first wire as, when the
+# expertise file cannot be read or lists none.
+CONVERSION_DEFAULTS = {
+    "CHOP:sopto": {"required": "sop", "description": "SOP operator path to convert"},
+    "CHOP:topto": {"required": "top", "description": "TOP operator path to convert"},
+    "CHOP:datto": {"required": "dat", "description": "DAT operator path to convert"},
+    "TOP:chopto": {"required": "chop", "description": "CHOP operator path to convert"},
+    "SOP:chopto": {"required": "chop", "description": "CHOP operator path to convert"},
+    "DAT:chopto": {"required": "chop", "description": "CHOP operator path to convert"},
+    "DAT:sopto": {"required": "sop", "description": "SOP operator path to convert"},
+}
+
+_conversions: Optional[Dict[str, dict]] = None
 _refs: Optional[Dict[str, str]] = None
 
 
-def reference_param(optype) -> Optional[str]:
-    """The source parameter the builder sets from a conversion operator's first wire
-    (``soptoCHOP`` -> ``"sop"``), read from the expertise file the builder reads; None
-    for any other operator or when that file cannot be read."""
-    global _refs
-    if _refs is None:
-        _refs = {}
+def conversion_params(reload: bool = False) -> Dict[str, dict]:
+    """{builder token: {"required": parameter, "description": text}} of the conversion
+    operators, whose first wire the builder turns into that parameter: the
+    ``conversion_operator_params`` of Agents/expertise/td_network_building.yaml, or
+    ``CONVERSION_DEFAULTS`` when the file cannot be read or lists none. The builder and
+    td_validate read the one answer."""
+    global _conversions, _refs
+    if _conversions is None or reload:
+        found: Dict[str, dict] = {}
         try:
             import yaml
             from paths import REPO_ROOT  # lazy: repo-root module
             path = REPO_ROOT / "Agents" / "expertise" / "td_network_building.yaml"
-            rules = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get(
-                "build_rules", [])
-            for rule in rules:
-                if isinstance(rule, dict) and "conversion_operator_params" in rule:
-                    for info in (rule["conversion_operator_params"] or {}).values():
-                        if isinstance(info, dict) and info.get("td_type") \
-                                and info.get("required_param"):
-                            got = limits_for_token(str(info["td_type"]))
-                            if got:
-                                _refs[got[0]] = str(info["required_param"])
-                    break
-        except Exception:  # noqa: BLE001 - unreadable: no wire is taken as a reference
-            _refs = {}
+            if path.exists():
+                expertise = yaml.safe_load(path.read_text(encoding="utf-8"))
+                for rule in expertise.get("build_rules", []):
+                    if "conversion_operator_params" in rule:
+                        for info in rule["conversion_operator_params"].values():
+                            td_type = info.get("td_type", "")
+                            required = info.get("required_param", "")
+                            if td_type and required:
+                                found[td_type] = {"required": required,
+                                                  "description": info.get("description", "")}
+                        break
+        except Exception as e:  # noqa: BLE001 - unreadable: the defaults
+            logger.warning(f"Could not load expertise: {e}, using defaults")
+            found = {}
+        _conversions = found or {k: dict(v) for k, v in CONVERSION_DEFAULTS.items()}
+        _refs = None
+    return _conversions
+
+
+def reference_param(optype) -> Optional[str]:
+    """The source parameter the builder sets from a conversion operator's first wire
+    (``soptoCHOP`` -> ``"sop"``), from ``conversion_params``; None for any other operator."""
+    global _refs
+    if _refs is None:
+        refs: Dict[str, str] = {}
+        for token, info in conversion_params().items():
+            got = limits_for_token(str(token))
+            if got:
+                refs[got[0]] = str(info["required"])
+        _refs = refs
     return _refs.get(optype) if isinstance(optype, str) else None
+
+
+def limits_for_node(node: dict, scope_name=None):
+    """(OPType, minimum, maximum inputs, source parameter set from the first wire or None)
+    of an ordinary operator of a design, by the token the builder writes for it in the
+    container called ``scope_name`` (core/design.py); None when that type is not known
+    here (never judged). Raises what the token resolver raises on a type it cannot read."""
+    token = _design.token(node, scope_name or "")
+    got = limits_for_token(token)
+    if not got:
+        return None
+    return got + ((conversion_params().get(token) or {}).get("required"),)

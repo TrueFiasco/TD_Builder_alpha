@@ -295,3 +295,98 @@ def test_build_adds_page_entries_after_the_stub_entries(tmp_path, monkeypatch, w
     assert set(ids[2:]) == {"concept:chop", "concept:keyboard_ui", "concept:palette_bitwignote",
                             "concept:palette_movieplayer", "concept:top"}
     assert len(ids) == len(set(ids))
+
+
+# ---------------------------------------------------------------------------
+# the ONE function a page's stub text comes from (page in, stub out)
+# ---------------------------------------------------------------------------
+HYDRATE = " [hydrate: operators.json#concepts]"
+STUBS_YAML = ("Instance: A copy of geometry drawn many times.\n"
+              "camSchnappr COMP: Projector calibration tool.\n"
+              ".tog: A geometry file.\n")
+
+
+def _built(tmp_path, monkeypatch, concepts, stubs_yaml=STUBS_YAML):
+    haiku = tmp_path / "haiku_output"
+    haiku.mkdir()
+    (haiku / "concept_semantic_descriptions.yaml").write_text(stubs_yaml, encoding="utf-8")
+    monkeypatch.setattr(C, "HAIKU", haiku)
+    monkeypatch.setattr(ingest_concepts, "CONCEPT_NOTES", {}, raising=False)
+    idn = types.SimpleNamespace(operators=[], concepts=concepts)
+    return {r["id"]: r for r in ingest_concepts.build(idn, count=words)}
+
+
+def test_the_stub_of_a_page_is_the_one_it_has_or_else_its_own_first_sentences():
+    page = _rec("Instance", "Instance.htm", "An instance is a copy.\n\n- It is cheap to draw.")
+    assert ingest_concepts.page_stub(page, "A copy of geometry drawn many times.") == (
+        "A copy of geometry drawn many times.", ingest_concepts.STUB_WRITTEN)
+    mechanical = ("An instance is a copy. - It is cheap to draw.", ingest_concepts.STUB_FROM_PAGE)
+    assert ingest_concepts.page_stub(page) == mechanical
+    assert ingest_concepts.page_stub(page, "") == mechanical        # an empty stub is no stub
+    assert ingest_concepts.STUB_FROM_PAGE == "wiki_page"            # the value entries already carry
+
+
+def test_every_page_entry_takes_its_stub_from_that_one_function(tmp_path, monkeypatch, wiki, concepts):
+    """The seam for a later source of stubs keyed by the record's `file`
+    (ticket 56): one change inside page_stub reaches the entry of a page that
+    has a stub and the entry of a page that has none. A term that is no page
+    keeps its own text."""
+    asked = []
+
+    def plugged(rec, existing=None):
+        asked.append((rec["file"], existing))
+        return f"Stub for {rec['file']}.", "plugged"
+
+    monkeypatch.setattr(ingest_concepts, "page_stub", plugged)
+    wiki_pages.refresh(concepts, wiki)
+    by_id = _built(tmp_path, monkeypatch, concepts)
+
+    # a page with a stub: same id, same spelling of its name, the text from the one function
+    assert by_id["concept:instance"]["text"] == f"CONCEPT: Instance — Stub for Instance.htm.{HYDRATE}"
+    assert by_id["concept:camschnappr_comp"]["text"] == (
+        f"CONCEPT: camSchnappr COMP — Stub for Palette-camSchnappr.htm.{HYDRATE}")
+    # a page with none
+    assert by_id["concept:chop"]["text"] == f"CONCEPT: CHOP — Stub for CHOP.htm.{HYDRATE}"
+    assert by_id["concept:chop"]["meta"]["entry_source"] == "plugged"
+    # a term that is no page is not a page's stub
+    assert by_id["concept:tog"]["text"] == f"CONCEPT: .tog — A geometry file.{HYDRATE}"
+
+    assert ("Instance.htm", "A copy of geometry drawn many times.") in asked
+    assert ("CHOP.htm", None) in asked
+    files = [f for f, _ in asked]
+    assert sorted(files) == ["CHOP.htm", "Instance.htm", "Keyboard_UI.htm", "Palette-bitwigNote.htm",
+                             "Palette-camSchnappr.htm", "Palette-moviePlayer.htm", "TOP.htm"]
+
+
+def test_a_stub_two_records_share_goes_to_the_one_with_text(tmp_path, monkeypatch):
+    asked = []
+
+    def plugged(rec, existing=None):
+        asked.append((rec["file"], existing))
+        return existing or "none", "plugged"
+
+    monkeypatch.setattr(ingest_concepts, "page_stub", plugged)
+    concepts = [_rec("Instance", "index_7.htm", "Redirect to:"),
+                _rec("Instance", "Instance.htm", "An instance is a copy.")]
+    _built(tmp_path, monkeypatch, concepts, "Instance: A copy of geometry drawn many times.\n")
+    assert asked == [("Instance.htm", "A copy of geometry drawn many times.")]
+
+
+def test_only_the_lead_made_from_the_page_is_shortened_to_fit(monkeypatch):
+    """A lead is the start of a page whose whole text is in the record, so it
+    may be shortened. A stub from anywhere else is a written text: never cut here."""
+    monkeypatch.setattr(chunking, "EMBED_TEXT_TOKENS", 12)
+    written = "one two three four five six seven eight nine ten eleven twelve."
+    monkeypatch.setattr(ingest_concepts, "page_stub", lambda rec, existing=None: (written, "plugged"))
+    rows, _ = ingest_concepts.page_rows([_rec("Page", "Page.htm", "Some text of the page.")],
+                                        {}, {}, words)
+    assert written in rows[0]["text"]
+
+
+def test_reading_the_pages_again_leaves_every_file_value_as_it_was(wiki, concepts):
+    """`file` is what other data is filed under (ticket 56's stubs): no rename
+    and no copy may touch it, and no two records share one."""
+    before = [c["file"] for c in concepts]
+    assert len(set(before)) == len(before)
+    wiki_pages.refresh(concepts, wiki)
+    assert [c["file"] for c in concepts] == before

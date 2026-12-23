@@ -35,7 +35,10 @@
     gets `CONCEPT: <page> — <its first sentences>` from its own text (no model is called):
     247 new entries on the current corpus. Redirects, empty pages, bare category listings,
     wiki talk and system pages and second copies get none, and the build prints the count
-    of each.
+    of each. The stub text of every page's entry now comes out of one function,
+    `ingest_concepts.page_stub` (page record in, stub out): the stub the stubs file holds,
+    else the page's first sentences. Ticket 56's written stubs plug in there, looked up
+    by the record's `file`.
   - *`sources.lock.json` names what was read.* `ingest_operators` and `ingest_build` no
     longer pin `KB/operators.json`, which neither opens; the lock names the registry the
     build loaded, and now also the page files it read again.

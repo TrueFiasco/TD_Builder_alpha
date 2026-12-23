@@ -94,9 +94,12 @@ file that is its page; a record with no file, or whose numbered file (`index_46.
 another page in this corpus, keeps its old text and is counted (`metadata.concept_pages`).
 Every page with real text and no stub term gets a search entry made from its first
 sentences; the build prints how many pages it gave none (redirects, empty pages, bare
-category listings, wiki talk and system pages, second copies). Each section's `INPUTS`
-lists only the files that section opens itself: what the Identity read is pinned by
-`build_kb`.
+category listings, wiki talk and system pages, second copies). The stub text of every
+page's entry, written or made from the page, comes out of one function,
+`ingest_concepts.page_stub` (page record in, stub out): a new source of stubs goes there.
+The record's `file` is the key to file such data under: every record has one, no two share
+one, and no rename touches it. Each section's `INPUTS` lists only the files that section
+opens itself: what the Identity read is pinned by `build_kb`.
 
 Not yet implemented: §6.8 curriculum `lesson_pattern` (needs `expand_toe_file`
 on the curriculum `.tox`; the howto metric is already met by §6.6 recipes).

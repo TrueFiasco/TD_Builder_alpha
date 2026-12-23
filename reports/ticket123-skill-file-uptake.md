@@ -35,6 +35,23 @@ Round 2 ran the same arm with the one-file skill (`ticket31-ab-round-2.md`).
 - **The one FAIL (s02, trial 1)** is the model's: it wired feedback, level, composite where the task asks for feedback, composite, level. The build holds what the design said.
 - **A PASS does not mean the shader compiles.** The six GLSL builds were not opened in TouchDesigner.
 
+## What the stored builds hold
+
+**No stored build names an operator by a word the knowledge base does not have.** Until #168, a design that gave a type as TouchDesigner's type name and no family (`geometryCOMP` without `"family": "COMP"`) got a word TouchDesigner does not know (`COMP:geometry` for `COMP:geo`). Such an operator loads as an empty Base COMP, with no error on it. Both runs used a builder from before that fix. So on 23 December 2026 all their stored builds were expanded, and the word of each of their 389 operators was compared with the 647 build words of KB 0.2.2, which both runs used.
+
+| Builds with an unknown word | s02 | s04 | s06 | s07 |
+|---|---|---|---|---|
+| Round 2, no guidance | 0 of 3 | 0 of 3 | 0 of 3 | 0 of 3 |
+| Round 2, pasted text | 0 of 3 | 0 of 3 | 0 of 3 | 0 of 3 |
+| Round 2, skill | 0 of 3 | 0 of 3 | 0 of 3 | 0 of 3 |
+| Round 2, skill and experts | 0 of 3 | 0 of 3 | 0 of 3 | 0 of 2 |
+| This run, skill and experts | 0 of 3 | 0 of 3 | 0 of 3 | 0 of 3 |
+
+- **No verdict changes, here or in round 2.** Every s04 build booked PASS holds its Geometry COMP as `COMP:geo`. The trial missing from the table is round 2's ERROR, which built nothing.
+- **Why there is none:** 25 operators in these designs are given by type name, and each one has its family beside it.
+- **The seven s04 failures of round 2 are another fault.** They hold `geo1` as `COMP:container`, a word TouchDesigner knows, and were booked FAIL.
+- **The scan can find one:** `COMP:geometry`, put into a copy of an s04 build and collapsed again, was reported.
+
 ## Where the saving went
 
 | Average per trial | Round 2 | Now | Effect on cost |

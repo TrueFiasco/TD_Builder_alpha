@@ -32,6 +32,11 @@
   parameter to its handler whatever the schema declares, so no route answers differently;
   `mcp_webserver_base.tox` was rebuilt because it carries the schema. A project gets the
   corrected file with its next component swap; there is no reason to swap for this alone.
+  Checked on TouchDesigner 2025.33550: all 24 tools through the client as it was and
+  through the new one, against the rebuilt component on its own port (29 calls each).
+  Both sent the same requests, and each, given the other's raw replies, gave the other's
+  answer byte for byte. Against the installed 1.14.0 component the new client's 21 calls
+  carried no "older component" sentence.
 - **KB build: guide and page text reaches search** (ticket 73; build code only, takes
   effect at the next KB rebuild, no KB was built here). Five faults ticket 56's count found:
   - *Authoring guides are split, not cut.* Every section of the ten `Write a …` guides was

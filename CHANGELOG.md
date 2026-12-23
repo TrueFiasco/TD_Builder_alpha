@@ -1443,6 +1443,14 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **The live tools never send the bridge token through a proxy** (ticket 182). With a proxy
+  set in the environment (`HTTP_PROXY`, `ALL_PROXY`) or switched on in the Windows settings,
+  each live call went to that proxy first, in plain text, with the token and the script in
+  it, even for TouchDesigner on the same machine. The live client and the three scripts that
+  talk to a running TouchDesigner now always connect directly. If your machine had a proxy
+  set while you used the live tools, make a new token: delete `~/.td_builder/api_token`
+  (and clear `TD_API_TOKEN` if you set it), then restart TouchDesigner and the client.
+  A TouchDesigner that was reached only through a proxy needs an SSH tunnel now.
 - **The skill lint sees every file of a skill folder, and installs nothing it did not see**
   (ticket 147, code review of 23 December 2026, finding 52; lint, installer and tests, no
   guidance text). The folder rules of ticket 114 read `.md` files only, so a `.txt`,

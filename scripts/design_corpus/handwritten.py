@@ -428,4 +428,48 @@ def designs() -> dict:
         "operators": [dict(table, rows=rows)], "table_data": {"t": [["x"], ["9"]]}}
     out["rows/in the table and the same rows in table_data"] = {
         "operators": [dict(table, rows=rows)], "table_data": {"t": rows}}
+
+    # --- ticket 83: a parameter name under "params", by where the node stands -----------
+    # the rows of the push review's finding 22, and a component's own custom parameters
+    def noise(**kw):
+        return {"name": "n1", "type": "noise", "family": "TOP", **kw}
+
+    def base(name="b", **kw):
+        return {"name": name, "type": "base", "family": "COMP", **kw}
+    speed = [{"name": "Speed", "type": "float", "default": 1}]
+    for word in ("nosuchpar", "pageindex"):
+        par = {word: 1}
+        out[f"param name/{word} in a containers entry"] = {
+            "containers": [{"name": "box", "operators": [noise(params=par)]}]}
+        out[f"param name/{word} on a child of a component"] = {
+            "operators": [base(operators=[noise(params=par)])]}
+        out[f"param name/{word} on a grandchild"] = {
+            "operators": [base(operators=[base("c", operators=[noise(params=par)])])]}
+        out[f"param name/{word} on a containers entry itself"] = {
+            "containers": [{"name": "box", "params": par, "operators": [noise()]}]}
+        out[f"param name/{word} at the top of a design in network_design"] = {
+            "network_design": {"operators": [noise(params=par)]}}
+        out[f"param name/{word} at the top level"] = {"operators": [noise(params=par)]}
+        out[f"param name/{word} under parameters, nested"] = {
+            "operators": [base(operators=[noise(parameters=par)])]}
+        out[f"param name/{word} under parameters, top level"] = {
+            "operators": [noise(parameters=par)]}
+    out["param name/a declared custom parameter, nested, params"] = {
+        "operators": [base(operators=[base("b2", customPars=speed, params={"Speed": 2})])]}
+    out["param name/a declared custom parameter, nested, parameters"] = {
+        "operators": [base(operators=[base("b2", customPars=speed,
+                                           parameters={"Speed": 2})])]}
+    out["param name/a declared custom parameter, top level, params"] = {
+        "operators": [base("b2", customPars=speed, params={"Speed": 2})]}
+    out["param name/a declared custom parameter, top level, parameters"] = {
+        "operators": [base("b2", customPars=speed, parameters={"Speed": 2})]}
+    out["param name/each value of a declared rgb parameter"] = {
+        "operators": [base("b2", customPars=[{"name": "Tint", "type": "rgb"}],
+                           params={"Tintr": 0.5, "Tintb": 1})]}
+    out["param name/a name the component does not declare"] = {
+        "operators": [base("b2", customPars=speed, params={"Speed": 2, "Gain": 1})]}
+    out["param name/a bad value of a declared custom parameter"] = {
+        "operators": [base("b2", customPars=speed, params={"Speed": "fast"})]}
+    out["param name/custom parameters on an operator that is no component"] = {
+        "operators": [noise(customPars=speed, params={"Speed": 2})]}
     return out

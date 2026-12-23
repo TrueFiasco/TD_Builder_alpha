@@ -91,16 +91,22 @@ def add(path: Path, rows) -> int:
 
 
 TEST_PATHS = ("tests/engine", "tests/unit", "eval/agent_eval/tests")
+# Left out of the recorded run: importing it opens a connection to a running
+# TouchDesigner (port 9981) before any marker is read. Its tests are ``live_td`` anyway.
+NEVER_IMPORTED = ("tests/engine/test_td_census_live.py",)
 
 
 def record_tests(path: Path, repo: Path) -> int:
-    """Run the tests that build or validate designs with the recorder; the designs added."""
+    """Run the tests that build or validate designs with the recorder; the designs added.
+    Nothing is sent to a running TouchDesigner: the ``live_td`` tests are deselected and
+    the one test file that connects when it is imported is not collected."""
     before = len(corpus_recorder.read_ids(path))
     env = dict(os.environ, TD_CORPUS_OUT=str(path), TD_CORPUS_REPO=str(repo),
                PYTHONPATH=os.pathsep.join(
                    [str(HERE)] + [p for p in [os.environ.get("PYTHONPATH")] if p]))
     subprocess.run([sys.executable, "-m", "pytest", "-p", "corpus_recorder",
                     *[p for p in TEST_PATHS if (repo / p).is_dir()],
+                    *[f"--ignore={p}" for p in NEVER_IMPORTED if (repo / p).is_file()],
                     "-m", "not live_td", "-q", "-p", "no:cacheprovider"],
                    cwd=str(repo), env=env, check=False)
     return len(corpus_recorder.read_ids(path)) - before

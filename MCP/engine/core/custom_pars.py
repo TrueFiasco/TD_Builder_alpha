@@ -393,6 +393,27 @@ def check_custom_pars(op, op_name):
     return pars, order, []
 
 
+def declared_names(op) -> set:
+    """The parameter names an operator's custom parameters declare: each parameter's
+    name and, for one with several values, the name of each value (``Tint`` of style
+    rgb also gives ``Tintr``, ``Tintg``, ``Tintb``). These are the names a COMP's
+    ``params`` may set beside the built-in ones (``value_entries`` reads them).
+
+    A declaration with a fault is an error of its own (``check_custom_pars``): its names
+    are then given as written, so they are not reported as unknown on top of it."""
+    if not isinstance(op, dict) or not has_custom_pars(op):
+        return set()
+    pars, _pages, problems = check_custom_pars(op, str(op.get("name") or "?"))
+    if not problems:
+        return {p["name"] + s for p in pars for s in ("",) + tuple(p["suffixes"])}
+    try:
+        flat, _pages = _flatten(op)
+    except _Bad:
+        return set()
+    return {entry["name"] for entry, _page in flat
+            if isinstance(entry, dict) and isinstance(entry.get("name"), str)}
+
+
 # ---------------------------------------------------------------------------
 # Writing
 # ---------------------------------------------------------------------------

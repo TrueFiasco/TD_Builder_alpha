@@ -902,6 +902,22 @@
   `new_operator_starts_at`. A value that names an operator a built file may not hold says so.
   Where the KB has no such field both answers stay as they were: for the 65 device and window
   operators that were not measured, and for the whole of KB 0.2.2. No tool description changes.
+- **The KB says which parameters take a file or a folder** (ticket 139; build code, data and two
+  lookup answers; takes effect with the next KB rebuild, no KB is rebuilt or published here).
+  Movie File In TOP `file` had the type "string" like any text, so an agent had to guess from the
+  name that the rule about assets applies. The KB build now writes TouchDesigner's own style word
+  beside the type, as `file_style`, on 113 parameters of 100 operators: 103 `File`, 5 `Folder`, 5
+  `FileSave`. The type itself does not change, so nothing that reads it does either.
+  - `get_parameter_detail` says it in `file_note`, and the short `get_operator_info` lists the
+    parameters in `file_parameters`: "takes a file", "takes a folder", or "names a file the
+    operator writes". With a KB that lacks the field (0.2.2) both answer as before.
+  - One list for the builder and the KB: the build reads `MCP/engine/core/file_parameters.json`
+    (ticket 128) and stops when it is missing, is for another TouchDesigner build, or names a
+    parameter the registry lacks. A test compares the KB in use with it.
+  - That list gains the five `FileSave` parameters under their own style word. The builder passes
+    them over, so `files_needed` does not change. Four operators write their `file` although
+    TouchDesigner gives it the style `File` (MIDI Out CHOP, glTF Out COMP, File Out POP, Alembic
+    Out POP): they stay as measured and say "takes a file".
 - **The documents no longer say the live bridge cannot be kept to this machine.**
   Three places said the Web Server DAT binds every interface and cannot be
   restricted. Measured on TouchDesigner 2025.33070: left blank, its Local Address
@@ -2231,6 +2247,18 @@
   no type, 6 for a type on an operator with no name, 1 for a `containers` entry with an
   empty type, 1 for the parent. Of 116 different designs that models sent in stored runs,
   none. The built files differ only for the words the alias table lost or corrected.
+- **`td_validate`'s answer for a design that cannot be read stops at the answer budget and
+  says so** (ticket 169; finding 60 of the review of pull requests 210 and 213). That
+  answer had a stop of its own: 50 sentences, whatever their size, and no word about the
+  rest. 80 wrong wires into a component with 24 In ops answered with 32,415 bytes, where a
+  session reads 24,576 whole, and left 30 of the 80 out unsaid. It now goes through the
+  stop every other answer has: the sentences that fit, and `not_listed` for the rest. An
+  answer that fits lists every sentence, also past 50.
+  A sentence about a component's connectors names the first eight In or Out ops and says
+  how many more there are, in `td_validate` and in the build (`MCP/engine/core/wires.py`).
+  No component of the shipped palette has more than six. The design above now answers with
+  24,384 bytes, 62 sentences and "18 more". The 1,850 answers of ticket 150's 925 designs
+  (130 of them for a design that cannot be read) are byte for byte the same.
 - **`td_build_project` judges an operator type as `td_validate` does** (ticket 84).
   The build tool had a type check of its own in front of the builder. It walked a design
   by its own rule, so the two tools gave two answers for one design, in both directions:

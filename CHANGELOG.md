@@ -103,7 +103,9 @@
   Python and UI experts' prompts are byte for byte unchanged. `KNOWN_CUT` is empty; new
   hermetic tests record the part count of every expert and phase and fail when a listed
   file would be cut or left out. Whether a model reads a fourth or fifth part is
-  unmeasured.
+  unmeasured. `Agents/README.md` said 10 of the 11 expertise files reach a prompt; it is 16 of
+  the 17, and `tests/unit/test_expert_guidance_reachable.py` now holds that count to the
+  configs (review finding 53).
 - **GLSL POP facts the second skills A/B round got wrong** (ticket 94; guidance and KB
   notes only, the notes take effect at the next KB rebuild, no KB was built here). Five of
   the eight GLSL POP trials booked PASS hold a shader that does not compile on 2025.33550.

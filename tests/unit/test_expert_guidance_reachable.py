@@ -17,6 +17,7 @@ Hermetic: reads the expert configs and the tool's own schema. No KB.
 from __future__ import annotations
 
 import asyncio
+import re
 import sys
 from pathlib import Path
 
@@ -138,3 +139,17 @@ def test_no_expert_prompt_or_skill_names_the_operator_index():
              for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
              if "operator index" in line.lower() or "td_operators_v2" in line]
     assert named == [], "guidance names the quarantined operator index: " + ", ".join(named)
+
+
+def test_the_agents_readme_counts_the_files_a_prompt_gets():
+    """Agents/README.md says how many expertise files reach a prompt ("N of the M"). The
+    count went stale after two splits (review finding 53); this holds it to the configs."""
+    text = (REPO / "Agents" / "README.md").read_text(encoding="utf-8")
+    m = re.search(r"under `expertise_inputs` to its prompt: (\d+) of the (\d+)\b", text)
+    assert m, "the README's sentence changed: change this test with it"
+    files = sorted(p.name for p in EXPERTISE.glob("*.yaml"))
+    listed = [f for f in files if f in _listed_by()]
+    said = (int(m.group(1)), int(m.group(2)))
+    assert said == (len(listed), len(files)), (
+        f"Agents/README.md says {said[0]} of the {said[1]}; the configs list "
+        f"{len(listed)} of the {len(files)}")

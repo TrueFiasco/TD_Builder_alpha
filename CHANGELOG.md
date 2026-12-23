@@ -2215,6 +2215,41 @@
   Still open: a `.toe` build does not read `"parent"` (it writes the operator at the top
   level and says nothing), and an expression listed at design level that sets a docked
   DAT's parameter is not yet seen by the planner; both belong to ticket 59.
+- **Every operator a build writes has its type judged; `"flags"` that is no object is
+  refused; the alias table names no operator TouchDesigner lacks** (tickets 143 and 145;
+  behaviour change). Since ticket 84 the build asks `td_validate`'s own judgement of a
+  type, and that judgement left out nodes the builder still wrote. Both tools refuse
+  these now, in one sentence that starts with the node's place in the design
+  (`operators[0].operators[2] ('x')`), before a file is written:
+  - *A nested operator with no `"type"`*, or with a family and no type. Both tools built
+    it as a Null CHOP nobody asked for; at the top level it has always been refused.
+  - *A family that is none, or an empty type,* on a nested operator or a `containers`
+    entry: the file said `TOPS:noise`, or `TOP:`. An entry that leaves `"type"` out is a
+    Container COMP, as before.
+  - *A made-up type on a top-level operator that has no name* (written as `op1`), and any
+    made-up type inside a component when `meta.root_comp` was `null`, a number or a list.
+    Such a `root_comp` reads as `project1` now; `td_validate` ended in a Python error on
+    it for a right design too.
+  - *A `.tox` design whose `"parent"` is no component:* an In SOP some operator names as
+    its parent was written as `COMP:inSOP`.
+  - *`"flags"` as a list, a text or a number.* `td_validate` ended in a Python error, or
+    passed it below the top level; the build ended in an internal error with part of its
+    folder on disk. The form is `"flags": {"viewer": true}`. `"flags": null` means no
+    flags to both tools.
+
+  The first four are refusals `td_build_project` made before ticket 84, or never made.
+  *The alias table* (`core/op_types.py`) loses 16 words for operators that do not exist
+  (`blend_top`, `level_chop`, `particlesgpu`, ...): both tools refuse them as before, by
+  name. `audioosc` is the Audio Oscillator CHOP (`CHOP:audioosci`) and builds. A test
+  walks the table against the KB, and another reads every design the repository holds and
+  fails when a node of one that builds carries a type the KB does not know.
+
+  Measured on 6,303 designs (the test suite's, the reviews', the hand-written ones with
+  115 new shapes for this), through `td_validate`, the type check and both builders before
+  and after. Of the designs that existed, 11 no longer build: 3 for a nested operator with
+  no type, 6 for a type on an operator with no name, 1 for a `containers` entry with an
+  empty type, 1 for the parent. Of 116 different designs that models sent in stored runs,
+  none. The built files differ only for the words the alias table lost or corrected.
 - **`td_validate`'s answer for a design that cannot be read stops at the answer budget and
   says so** (ticket 169; finding 60 of the review of pull requests 210 and 213). That
   answer had a stop of its own: 50 sentences, whatever their size, and no word about the

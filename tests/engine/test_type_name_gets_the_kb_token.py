@@ -155,13 +155,14 @@ def test_a_name_the_alias_table_places_gets_the_kb_token(small_kb):
 
 
 def test_the_designs_own_word_is_asked_when_the_tables_word_is_not_the_kbs(monkeypatch):
-    """``audiooscillator`` -> ``CHOP:audioosc`` in the table. The KB has no ``audioosc``;
-    it has the operator under the design's own word."""
-    assert op_types.OP_TYPE_MAP["audiooscillator"] == "CHOP:audioosc"
+    """The table's word for ``audiooscillator`` was ``audioosc``, which the KB does not
+    have; it has the operator under the design's own word. (Ticket 143 corrected that
+    entry; the rule still holds for the next wrong one.)"""
+    monkeypatch.setitem(op_types.OP_TYPE_MAP, "audiooscillator", "CHOP:audioosc")
     monkeypatch.setattr(op_types, "_BUILD_TOKEN_INDEX", {
         ("CHOP", "audiooscillator"): "CHOP:audioosci", ("CHOP", "audioosci"): "CHOP:audioosci"})
     assert op_types.resolve("audiooscillator") == "CHOP:audioosci"
-    assert op_types.resolve("audioosc") == "CHOP:audioosc"      # the KB has no such name
+    assert op_types.resolve("audioosc") == "CHOP:audioosci"     # by its own entry
 
 
 def test_a_name_the_container_places_gets_the_kb_token(small_kb):
@@ -480,7 +481,7 @@ def test_no_alias_table_entry_gives_another_word_for_an_operator_the_kb_has():
     their own for an operator the KB has."""
     index = op_types.load_build_token_index()
     tokens = set(index.values())
-    assert len(op_types.OP_TYPE_MAP) >= 200
+    assert len(op_types.OP_TYPE_MAP) >= 189    # 205 less the 16 that ticket 143 took out
     wrong = []
     for key in op_types.OP_TYPE_MAP:
         got = op_types.resolve(key)

@@ -205,3 +205,114 @@ def test_the_metadata_names_the_build_only_where_the_field_is(tmp_path, starts):
 def test_a_starting_value_that_does_not_fit_the_registry_stops_the_build(code, match):
     with pytest.raises(K.CorrectionError, match=match):
         _apply(_registry(), {code: {"val": 1}})
+
+
+# --- the blocks of a new operator (ticket 102) ----------------------------------------
+def _with_blocks(**blocks) -> dict:
+    """A measurement of four operators, each with what ``blocks`` says was read."""
+    measured = _measured(tz=_differs({"val": 5.0}))
+    measured["operators"]["lampTOP"]["blocks"] = {"script": {"pt": 2, "attr": 1},
+                                                  "offline": {"attr": 1}}
+    for optype, label in (("plainDAT", "Plain DAT"), ("oddCHOP", "Odd CHOP"),
+                          ("bareSOP", "Bare SOP")):
+        measured["operators"][optype] = {"label": label, "differs": {},
+                                         "declared_expression": {}, **blocks.get(optype, {})}
+    return measured
+
+
+def test_the_generator_keeps_the_blocks_a_new_operator_was_read_with():
+    doc, _ = G.generate(_with_blocks(
+        plainDAT={"blocks": {"script": {}, "offline": {}}},                 # no sequence
+        oddCHOP={"blocks": {"script": {"!error": "tdError"}, "offline": None}},
+        bareSOP={"blocks": {"script": None, "offline": {"const": 1}}}), [])
+    # every sequence read on the new operator, whatever a built file held
+    assert doc["blocks"] == {"Lamp TOP": {"attr": 1, "pt": 2}}
+    assert list(doc) == ["_about", "td_build", "operators", "blocks"]
+    assert "blocks" in doc["_about"]
+    assert _starts(doc) == {"tz": {"val": 5.0}}
+
+
+@pytest.mark.parametrize("read", [{"pt": "2"}, {"pt": 2.5}, {"pt": True}, {"pt": -1},
+                                  {"pt": None}, {"": 1}], ids=repr)
+def test_a_block_count_that_is_no_whole_number_stops_the_generator(read):
+    with pytest.raises(ValueError, match="Plain DAT"):
+        G.generate(_with_blocks(plainDAT={"blocks": {"script": read, "offline": {}}}), [])
+
+
+def test_the_generator_says_how_many_blocks_it_kept(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "measured.json"
+    source.write_text(json.dumps(_with_blocks()), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["gen", "--measured", str(source), "--out-dir",
+                                      str(tmp_path)])
+    assert G.main() == 0
+    assert "the blocks of 2 sequences on 1 operators" in capsys.readouterr().out
+    text = (tmp_path / K.starting_values_path(TRACKED).name).read_text(encoding="utf-8")
+    assert '    "Lamp TOP": {"attr":1,"pt":2}\n' in text, "one operator on a line"
+
+
+def test_the_tracked_blocks_name_every_list_a_builder_has_to_write():
+    """The four lists a file must state (ticket 92, "Sequences"): TouchDesigner makes
+    their blocks only when the operator first cooks."""
+    data, measured, _ = _tracked()
+    blocks = data[K.STARTS_WITH]
+    assert {name: blocks[name][seq] for name, seq in (
+        ("Line POP", "pt"), ("Point POP", "pt"), ("Primitive POP", "pt"),
+        ("Layer Mix TOP", "lay"))} == {"Line POP": 2, "Point POP": 1, "Primitive POP": 1,
+                                       "Layer Mix TOP": 1}
+    assert not [name for name in blocks if name not in measured]
+    for name, counts in blocks.items():
+        assert counts and all(isinstance(seq, str) and seq and type(n) is int and n >= 0
+                              for seq, n in counts.items()), name
+
+
+def test_a_tracked_file_without_blocks_is_read_as_before(tmp_path, monkeypatch):
+    doc = json.loads(K.starting_values_path(TRACKED).read_text(encoding="utf-8"))
+    doc.pop("blocks", None)
+    path = tmp_path / K.starting_values_path(TRACKED).name
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    monkeypatch.setattr(K, "starting_values_path", lambda td_build: path)
+    data, _ = K.load(TRACKED)
+    assert data[K.STARTS_WITH] == {} and len(data[K.STARTS_AT]) == 135
+
+
+def _apply_blocks(ops, blocks, starts=None):
+    data = {"td_build": TRACKED, "operators": {}, "starts_at": {"Lamp TOP": starts or {}},
+            K.STARTS_WITH: blocks}
+    return K.apply(ops, data, {}, param_description=lambda t, c: None, summary=lambda p: None,
+                   page_of=lambda f, n: None, in_census=lambda f, n: True)[0]
+
+
+def test_the_build_writes_the_blocks_on_the_operators_record():
+    ops, before = _registry(), _registry()
+    counts = _apply_blocks(ops, {"Lamp TOP": {"pt": 2, "attr": 1}})
+    assert ops[0] == {**before[0], "starts_with_blocks": {"pt": 2, "attr": 1}}
+    assert ops[1] == before[1] and counts[K.STARTS_WITH] == 1
+    once = copy.deepcopy(ops)
+    assert _apply_blocks(ops, {"Lamp TOP": {"pt": 2, "attr": 1}})[K.STARTS_WITH] == 0
+    assert ops == once
+
+
+@pytest.mark.parametrize("blocks, match", [
+    ({"Gone TOP": {"pt": 1}}, r"starts_with_blocks: Gone TOP is not in the registry"),
+    ({"Lamp TOP": {"pt": "2"}}, r"starts_with_blocks: Lamp TOP\.pt is not a number of blocks"),
+    ({"Lamp TOP": {"pt": True}}, r"Lamp TOP\.pt is not a number of blocks"),
+    ({"Lamp TOP": {"pt": -1}}, r"Lamp TOP\.pt is not a number of blocks"),
+    ({"Lamp TOP": []}, r"starts_with_blocks: Lamp TOP has no blocks"),
+    ({"Lamp TOP": {}}, r"starts_with_blocks: Lamp TOP has no blocks"),
+])
+def test_blocks_that_do_not_fit_the_registry_stop_the_build(blocks, match):
+    with pytest.raises(K.CorrectionError, match=match):
+        _apply_blocks(_registry(), blocks)
+
+
+def test_the_metadata_names_the_build_for_blocks_alone(tmp_path):
+    ops = _registry()
+    _apply_blocks(ops, {"Lamp TOP": {"pt": 2}})
+    source = tmp_path / "source.json"
+    source.write_text(json.dumps({"operators": _registry()}), encoding="utf-8")
+    idn = types.SimpleNamespace(raw={"operators": ops}, operators=ops, source_path=source,
+                                menu_record={"menus_digest": K.menus_digest(ops)})
+    build_kb.stage_registry(idn, tmp_path, TRACKED, wiki_pages.refresh([], C.WIKI_DOCS))
+    kb = json.loads((tmp_path / "operators.json").read_text(encoding="utf-8"))
+    assert kb["metadata"]["starts_measured_on"] == TRACKED
+    assert kb["operators"][0]["starts_with_blocks"] == {"pt": 2}

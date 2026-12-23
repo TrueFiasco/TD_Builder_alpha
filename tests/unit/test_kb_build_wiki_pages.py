@@ -282,6 +282,8 @@ def test_build_adds_page_entries_after_the_stub_entries(tmp_path, monkeypatch, w
         "Instance: A copy of geometry drawn many times.\n"
         "camSchnappr COMP: Projector calibration tool.\n", encoding="utf-8")
     monkeypatch.setattr(C, "HAIKU", haiku)
+    # the checked notes of ticket 05 need their terms in the stub file: not this test's subject
+    monkeypatch.setattr(ingest_concepts, "CONCEPT_NOTES", {}, raising=False)
     wiki_pages.refresh(concepts, wiki)
     idn = types.SimpleNamespace(operators=[], concepts=concepts)
     rows = ingest_concepts.build(idn, count=words)

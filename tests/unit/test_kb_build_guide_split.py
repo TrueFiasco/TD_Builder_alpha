@@ -12,6 +12,7 @@ chunks were longer. A section is now split into parts the model reads whole.
 from __future__ import annotations
 
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -235,6 +236,29 @@ def test_an_intro_longer_than_the_overview_gets_its_own_chunks(tmp_path, monkeyp
     seen = " ".join(r["text"] for r in intro_rows).split()
     assert all(w in seen for w in intro.split())
     assert all(r["meta"]["section"] == "Introduction" for r in intro_rows)
+
+
+def test_asking_for_the_counter_loads_nothing(monkeypatch):
+    """A section with nothing to size (no page records, in a test or in CI) must
+    not need the model or the `transformers` package."""
+    def _boom(model_id):
+        raise AssertionError("tokenizer loaded before any text was counted")
+    monkeypatch.setattr(chunking, "_tokenizer", _boom)
+    count = chunking.token_counter()
+    with pytest.raises(AssertionError):
+        count("now it is needed")
+
+
+def test_a_tokenizer_that_cannot_be_loaded_stops_the_build(monkeypatch):
+    class _Auto:
+        @staticmethod
+        def from_pretrained(name):
+            raise OSError(f"{name} is not in the local cache")
+    monkeypatch.setitem(sys.modules, "transformers", types.SimpleNamespace(AutoTokenizer=_Auto))
+    chunking._tokenizer.cache_clear()
+    with pytest.raises(RuntimeError, match="tokenizer of the embedding model"):
+        chunking.token_counter()("text")
+    chunking._tokenizer.cache_clear()
 
 
 def test_real_tokenizer_counts_without_the_models_own_marks():

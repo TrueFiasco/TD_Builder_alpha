@@ -40,11 +40,11 @@ def squash(s: str) -> str:
 
 @functools.lru_cache(maxsize=None)
 def _tokenizer(model_id: str):
-    from transformers import AutoTokenizer
     name = model_id if "/" in model_id else f"sentence-transformers/{model_id}"
     try:
+        from transformers import AutoTokenizer
         return AutoTokenizer.from_pretrained(name)
-    except Exception as e:                      # not cached and no network, or no such model
+    except Exception as e:      # not installed, not cached and no network, or no such model
         raise RuntimeError(
             f"cannot load the tokenizer of the embedding model {name} ({e!r}); the build "
             f"needs it to size the guide chunks") from e
@@ -52,11 +52,12 @@ def _tokenizer(model_id: str):
 
 def token_counter(model_id: str = C.MODEL_ID) -> Callable[[str], int]:
     """count(text) -> the number of word pieces the embedding model makes of
-    ``text``, without its start and end marks (compare with EMBED_TEXT_TOKENS)."""
-    tok = _tokenizer(model_id)
-
+    ``text``, without its start and end marks (compare with EMBED_TEXT_TOKENS).
+    The tokenizer is loaded at the first count, so a build that has no text to
+    size needs neither the model nor the `transformers` package."""
     def count(text: str) -> int:
-        return len(tok.encode(text, add_special_tokens=False, truncation=False, verbose=False))
+        return len(_tokenizer(model_id).encode(
+            text, add_special_tokens=False, truncation=False, verbose=False))
     return count
 
 

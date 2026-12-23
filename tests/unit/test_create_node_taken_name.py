@@ -204,7 +204,17 @@ def test_client_refusal_is_a_failure_that_names_the_node(monkeypatch):
     assert isinstance(out, live.LiveFailure)
     text = out[0].text
     assert "/project1/noise1" in text and "noiseTOP" in text and "another name" in text
-    assert "already exists" in text  # what a retry after a timeout is told
+    assert "already exists" in text
+
+
+def test_retry_after_a_timeout_is_told_the_node_exists(monkeypatch):
+    """The two calls of a retry, in order: the first times out, the second is told
+    of the node the first one made."""
+    out1, _ = _create(monkeypatch, [httpx.ReadTimeout("timed out")])
+    assert isinstance(out1, live.LiveFailure)
+    out2, _ = _create(monkeypatch, [_REFUSAL])
+    assert isinstance(out2, live.LiveFailure)
+    assert "already exists" in out2[0].text and "/project1/noise1" in out2[0].text
 
 
 def test_client_says_an_older_component_added_a_number(monkeypatch):

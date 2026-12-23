@@ -258,7 +258,7 @@ class FormatConverter:
         # Same reason for GLSL `uniforms`: judged on the design, at any depth, by the rule
         # set the builder uses (core/glsl_uniforms.py); the td_rules stage reports them.
         network.uniform_findings = design_uniform_findings(builder_json)
-        network.custom_par_findings = design_custom_par_findings(builder_json)
+        network.custom_par_findings = design_custom_par_findings(builder_json, as_tox)
         network.item_list_findings = design_item_list_findings(builder_json, as_tox=as_tox)
         # Operators wired below the inputs they need: a hint, never an error.
         network.input_findings = input_notes

@@ -383,8 +383,7 @@ def auto_positions(design: dict, docked_specs: Optional[dict] = None,
     docked_specs = load_docked_specs() if docked_specs is None else docked_specs
     if not isinstance(design, dict):
         return {}
-    if isinstance(design.get("network_design"), dict):
-        design = design["network_design"]
+    design = _design.network_of(design)
     if listed is None:
         listed = _listed(design, root)
     scopes: Dict[tuple, list] = {}          # scope -> [(name, node, is_container)]

@@ -158,11 +158,14 @@ class TDClient:
         token = _resolve_token()
         if token:
             headers["Authorization"] = f"Bearer {token}"
+        # trust_env=False: never through a proxy of the environment or the Windows
+        # settings, which would receive the token and every script in plain text.
         self._client = httpx.AsyncClient(
             base_url=self.base_url,
             timeout=httpx.Timeout(self._read_timeout, connect=5.0),
             headers=headers or None,
             verify=_tls_context(),
+            trust_env=False,
         )
         return self
 

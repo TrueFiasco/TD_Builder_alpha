@@ -18,6 +18,7 @@ spelling here. ``geometryCOMP`` and ``cameraCOMP`` kept their children in a node
 ``COMP:geometry`` and ``COMP:camera``, where the KB says ``COMP:geo`` and ``COMP:cam``.
 """
 import copy
+import functools
 import json
 import sys
 from pathlib import Path
@@ -68,15 +69,21 @@ def _word(kind):
     return word[:-4] if word.endswith("comp") and len(word) > 4 else word
 
 
+@functools.lru_cache(maxsize=None)
+def _kb_tokens(path):
+    """{operator name: build token}, read from the KB's data. Once: it is 36 MB, and the
+    tests below ask for a token more than a hundred times."""
+    with open(path, "r", encoding="utf-8") as f:
+        return {o.get("name"): o.get("build_token") for o in json.load(f)["operators"]}
+
+
 def _kb_token(kind):
     """The KB's build token of the operator a spelling names, read from the KB's data."""
     word = _word(kind)
     if word in NOT_IN_THE_KB:
         return NOT_IN_THE_KB[word]
     from paths import KB_OPERATORS
-    with open(KB_OPERATORS, "r", encoding="utf-8") as f:
-        tokens = {o.get("name"): o.get("build_token") for o in json.load(f)["operators"]}
-    return tokens[OPERATOR[word]]
+    return _kb_tokens(KB_OPERATORS)[OPERATOR[word]]
 
 
 @pytest.fixture

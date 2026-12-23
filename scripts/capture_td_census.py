@@ -151,7 +151,9 @@ def _exec_in_td(script: str, timeout: float = 120.0) -> dict:
     if token:
         req.add_header("Authorization", f"Bearer {token}")
 
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    # Straight to TouchDesigner: a proxy would receive the token and the script.
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with direct.open(req, timeout=timeout) as resp:
         body = json.loads(resp.read().decode("utf-8"))
 
     if not body.get("success"):

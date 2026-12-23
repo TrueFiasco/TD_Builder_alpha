@@ -320,6 +320,19 @@ def test_an_input_number_goes_to_the_palette_component_of_its_own_level(tmp_path
 
 
 @BOTH
+@pytest.mark.parametrize("loaded", ["external_tox"], indirect=True)
+def test_a_refused_input_number_names_the_in_ops_of_its_own_level(tmp_path, loaded, mode):
+    """The connector order of an external_tox component is not known, so a number is refused
+    with its In ops by name: those of this ``f``, not of the first one in the design."""
+    level = dict(_comp("a", [_op("n", "noise"), loaded("f", "two")]),
+                 connections=[{"from": "n", "to": "f", "to_input": 1}])
+    design = _top([_comp("a", [loaded("f", "one")]), _comp("x", [level])])
+    with pytest.raises(ValueError) as said:
+        _write(tmp_path / "out", design, mode)
+    assert "twoIn0" in str(said.value) and "oneIn" not in str(said.value)
+
+
+@BOTH
 @pytest.mark.parametrize("deep", [False, True], ids=["top level", "in a component"])
 def test_an_unknown_palette_name_is_refused_with_the_operators_name(tmp_path, monkeypatch, mode,
                                                                     deep):

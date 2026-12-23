@@ -584,6 +584,9 @@
   - *The answer* of `td_build_project` says `starting_values_written` when the count is
     above 0. With a KB without the field it has the text it had, and so has every built
     file. `td_validate` is unchanged.
+  - *Tests:* `tests/engine/test_starting_values.py`, 138 tests on a small KB of their own
+    (82 of them need no KB). Two hold the rules against the tracked values of the KB
+    half (`kb_build/corrections_data/starting-values-2025.33550.json`).
 
 ### Added
 - **The KB's guide pages reach the agent** (ticket 56; owner ruling 2026-12-23: "stub by

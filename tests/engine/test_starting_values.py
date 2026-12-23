@@ -404,6 +404,123 @@ def test_a_file_of_another_shape_is_left_alone(text):
 
 
 # --------------------------------------------------------------------------------------
+# The values the KB build writes (the KB half of the ticket)
+# --------------------------------------------------------------------------------------
+
+# kb_build/corrections.py writes this file's values on the parameter records, as they are.
+THE_DATA = _REPO_ROOT / "kb_build" / "corrections_data" / "starting-values-2025.33550.json"
+
+# Of its 199 values on 135 operators, the 17 a build never writes.
+LEFT_OUT_OF_THE_DATA = {
+    "Animation COMP": {"opviewer": "INSIDE"},
+    "Annotate COMP": {"opviewer": "INSIDE", "ext0object": "BUILT_IN", "clone": "BUILT_IN",
+                      "encloseops": "BUILT_IN", "layerzone": "BUILT_IN"},
+    "Button COMP": {"clone": "BUILT_IN"},
+    "Field COMP": {"top": "INSIDE"},
+    "Slider COMP": {"top": "INSIDE", "clone": "BUILT_IN"},
+    "Table COMP": {"attributes": "INSIDE", "tableattributes": "INSIDE", "tablerows": "INSIDE",
+                   "tablecols": "INSIDE"},
+    "Time COMP": {"clone": "BUILT_IN"},
+    "Line POP": {"pt1posx": "ITEM", "pt1posy": "ITEM"},
+}
+WRITTEN_PER_FAMILY = {"CHOP": 88, "COMP": 41, "TOP": 35, "DAT": 17, "MAT": 1}
+
+
+def _the_data() -> dict:
+    return json.loads(THE_DATA.read_text(encoding="utf-8"))
+
+
+def test_each_value_of_the_kb_half_is_written_or_left_out_for_a_reason():
+    """The rules of this module against the real values, read as a registry of their own
+    (no build tokens: the operator's name gives the token)."""
+    data = _the_data()
+    records = [{"name": name, "family": name.rsplit(" ", 1)[1],
+                "parameters": [{"code": code, "starts_at": start}
+                               for code, start in parameters.items()]}
+               for name, parameters in data["operators"].items()]
+    got = starts.load({"metadata": {"starts_measured_on": data["td_build"]},
+                       "operators": records})
+    assert got.measured_on == "099.2025.33550"
+    token = {record["name"]: starts.token_of(record) for record in records}
+
+    left_out = {name: {code: getattr(starts, why) for code, why in codes.items()}
+                for name, codes in LEFT_OUT_OF_THE_DATA.items()}
+    assert {name: got.left_out[token[name]] for name in data["operators"]
+            if token[name] in got.left_out} == left_out
+    written = {}
+    for name, parameters in data["operators"].items():
+        codes = set(parameters) - set(LEFT_OUT_OF_THE_DATA.get(name, ()))
+        assert set(got.values.get(token[name], {})) == codes, name
+        family = name.rsplit(" ", 1)[1]
+        written[family] = written.get(family, 0) + len(codes)
+    assert {family: n for family, n in written.items() if n} == WRITTEN_PER_FAMILY
+    assert sum(WRITTEN_PER_FAMILY.values()) == 182 and len(got.values) == 132
+
+    # every value the KB marks as pointing at an operator is among the ones left out
+    marked = {(name, code) for name, parameters in data["operators"].items()
+              for code, start in parameters.items() if "points_at" in start}
+    assert len(marked) == 13
+    assert marked <= {(name, code) for name, codes in LEFT_OUT_OF_THE_DATA.items()
+                      for code in codes}
+    # and the only expressions a build writes read TouchDesigner's own colours
+    assert {(t, code): expr for t, values in got.values.items()
+            for code, (_, expr) in values.items() if expr} == {
+        ("COMP:parameter", f"bgcolor{c}"): f"ui.colors['parms.dialog.bg'][{i}]"
+        for i, c in enumerate("rgb")}
+
+
+@pytest.fixture(scope="module")
+def kb_with_the_data(tmp_path_factory):
+    """The KB in use with the values laid over it, as the KB build lays them, and one
+    node for each of their operators: (the KB file, the nodes, {node: operator name})."""
+    from paths import KB_OPERATORS
+    data = _the_data()
+    kb = json.loads(Path(KB_OPERATORS).read_text(encoding="utf-8"))
+    nodes, operator_of = [], {}
+    for record in kb["operators"]:
+        mine = data["operators"].get(record.get("name"))
+        if not mine or record["name"] in operator_of.values():
+            continue
+        for parameter in record["parameters"]:
+            if parameter.get("code") in mine:
+                parameter["starts_at"] = mine[parameter["code"]]
+        name = "".join(c for c in record["name"].lower() if c.isalnum()) + "1"
+        family = record["family"]
+        if record.get("build_token"):
+            nodes.append(_node(name, record["build_token"]))
+        else:       # the three the published KB has no build token for
+            nodes.append(_node(name, record["name"][:-len(family)].strip().lower(),
+                               family=family))
+        operator_of[name] = record["name"]
+    return _kb_file(tmp_path_factory.mktemp("kb_with_the_data"), kb), nodes, operator_of
+
+
+@pytest.mark.requires_kb
+@BOTH
+def test_a_design_holding_every_operator_of_the_kb_half(tmp_path, monkeypatch,
+                                                        kb_with_the_data, tox):
+    """One design that holds all 135 operators and sets nothing: 182 values are written,
+    the same by both builders, each once."""
+    path, nodes, operator_of = kb_with_the_data
+    data = _the_data()["operators"]
+    assert len(nodes) == len(data) == 135
+    monkeypatch.setattr(bridge._STARTS, "kb_source", lambda: path)
+
+    b, top = _build(tmp_path, {"operators": copy.deepcopy(nodes)}, tox)
+    per_family = {}
+    for name, operator in operator_of.items():
+        left_out = set(LEFT_OUT_OF_THE_DATA.get(operator, ()))
+        got = set(_parm(top, name))            # (fails on a name written twice)
+        assert set(data[operator]) - left_out <= got, operator
+        assert not left_out & got, operator
+        family = operator.rsplit(" ", 1)[1]
+        per_family[family] = per_family.get(family, 0) + len(set(data[operator]) - left_out)
+    assert {family: n for family, n in per_family.items() if n} == WRITTEN_PER_FAMILY
+    assert b.starting_values == 182
+    assert b.build_warnings == []
+
+
+# --------------------------------------------------------------------------------------
 # Both builders
 # --------------------------------------------------------------------------------------
 

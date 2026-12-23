@@ -773,6 +773,12 @@ _ROWS = (
         shows="nothing the client says: an older component changes the first node a pattern "
               "matches and gives the path back as it was sent",
         readme="takes a path as a pattern: it changes the first node that matches"),
+    Capability(
+        key="left_viewers_removed", since="1.20.0", kind="cannot_tell",
+        tools=("capture_op_viewer", "save_td_project"),
+        shows="nothing: the viewer an older component leaves behind is a node in the project, "
+              "and no answer names it",
+        readme="viewer of a capture whose second request never came stays"),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

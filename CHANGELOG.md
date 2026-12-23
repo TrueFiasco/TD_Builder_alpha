@@ -1250,6 +1250,12 @@
     pattern or a space in it is now refused, with up to ten nodes it matches. The answer and the
     edit record hold the node's own path, after a rename the new one. `exec_node_method` answers
     with the `path` too. The reading tools take patterns as before.
+  - **A capture leaves no viewer in the project** (ticket 192). `capture_op_viewer` makes a
+    temporary Op Viewer TOP beside the operator and removes it with its second request. When
+    that request never came, the viewer stayed and was saved with the project. It is now removed
+    by the next `capture_op_viewer`, of whatever operator, once it is a minute old, and before
+    `save_td_project(mode="increment")` writes. The second request works only on a viewer that
+    the first one made, and a viewer that cannot be removed is written to the log.
 - **Live bridge, MCP API 1.19.0: a GLSL COMP that does not compile is an error in the error
   tools, and a compiler error keeps the lines that name what is wrong** (ticket 165; rebuilt
   `mcp_webserver_base.tox`, swap or reload the component as the README says).

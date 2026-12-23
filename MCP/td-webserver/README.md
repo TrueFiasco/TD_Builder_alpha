@@ -200,7 +200,8 @@ a generator without an end for ever, and evaluates every parameter of every oper
 a list that a script or a method returns. An edit deletes a parameter's expression when
 the new text comes under another key than `expr` (see "Expressions, binds and
 constants"), and takes a path as a pattern: it changes the first node that matches (see
-"The node an edit names"). Nothing in the client says so: swap the component, and until
+"The node an edit names"). The viewer of a capture whose second request never came stays
+in the project and is saved with it. Nothing in the client says so: swap the component, and until
 then end a script with a text, a number or a list of names, and write an expression as
 `{"mode": "expression", "expr": "..."}`.
 
@@ -478,6 +479,25 @@ against TouchDesigner's `families`: an unknown family is refused with the list,
 an unknown type with the nearest names and the types under the parent. A
 filtered answer adds `filter` and `leftOut` (matched but cut by `limit`); an
 answer without a filter is unchanged.
+
+## The temporary viewer of a capture
+
+`capture_op_viewer` shows a POP, SOP, MAT or COMP through an Op Viewer TOP it makes beside
+the operator (`temp_opviewer_capture_<name>`). That takes two requests, because the viewer
+needs a frame before it has a picture: the first makes the viewer, the second reads the
+picture and removes it. Since MCP API 1.20.0 the component remembers the viewers it made
+(`modules/utils/temp_viewers.py`):
+
+- The second request works on one of them and on nothing else.
+- A viewer nobody came back for (the client was closed, the wait ran out) is removed by the
+  next `capture_op_viewer`, of whatever operator, once it was not used for a minute. A
+  younger one is left alone, because another capture may be going on.
+- `save_td_project(mode="increment")` removes them all before it writes the file. A capture
+  that was going on is told to start again.
+
+An older component left such a viewer in the project until the same operator was captured
+again. After a reload of the component or a restart the list is empty; a viewer from before
+is removed at the next capture of the same operator, by its name.
 
 ## Overlapping nodes in the layout capture
 

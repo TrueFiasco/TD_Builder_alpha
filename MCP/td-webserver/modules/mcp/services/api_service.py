@@ -39,6 +39,7 @@ from utils.td_errors import (
 )
 from utils import follow as follow_editor
 from utils import menu_rule
+from utils import temp_viewers
 from utils import undo as undo_steps
 from utils.td_wires import wires_into
 from utils.types import LogLevel, Result
@@ -2005,9 +2006,10 @@ class TouchDesignerApiService(IApiService):
 		beside it, and the project moves to that file (owner ruling: intended). Only a
 		save that cannot raise a dialog is attempted: an explicit path that does not
 		exist, with the next number up free too. Refuses an untitled project, a missing
-		folder, and a target that exists. Pre-save checks only warn. After saving, the
-		file really written is read back from project.name/project.folder; if it is
-		not on disk, the save failed.
+		folder, and a target that exists. Pre-save checks only warn. The viewers of
+		captures still going on are taken out first, so they are not saved. After
+		saving, the file really written is read back from project.name/project.folder;
+		if it is not on disk, the save failed.
 		"""
 		try:
 			folder = td.project.folder
@@ -2042,6 +2044,7 @@ class TouchDesignerApiService(IApiService):
 				"overwrite dialog. Nothing was saved."
 			)
 
+		temp_viewers.remove_all()
 		warnings, complete = _pre_save_warnings(_SAVE_CHECK_SECONDS)
 
 		def same(a, b):

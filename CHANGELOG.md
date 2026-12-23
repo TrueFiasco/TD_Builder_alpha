@@ -2220,7 +2220,19 @@
   source in `inputs` that names nothing is now called by its path under the root
   (`/project1/zzz`, before `/zzz`), as one in `connections` always was.
 
-  @@MEASURED@@
+  Measured through `td_validate`'s handler and the builders. The review's 1,595 designs
+  have one answer each: 51 were still valid and not built after ticket 157, none is now,
+  and the 320 that build are valid as before. On 4,800 random designs with palette
+  components and helper DATs, 252 moved from valid to refused, none of which was built,
+  and 38 from refused to valid: 33 of them are built, the other five are wires into a
+  palette component (next paragraph). The 1,850 answers of ticket 150's 925 designs are
+  byte for byte the same.
+  Not changed: a wire into a *palette* component follows rules of its own, and 186 of the
+  4,800 are still valid and not built, all of them such wires. Most are an `inputs` entry,
+  or a wire with an input number, into a palette component inside a component given as an
+  operator: the build refuses it though nothing is wrong with it. The same design under
+  `containers` builds. The rest name one wire twice, give the one input two sources, or
+  name a place inside the palette component that is not there.
 - **`td_validate` reads a node's type and level the way the build does** (ticket 65).
   The layout planner decides where a node with no position goes and how much room the
   helper DATs docked under it need, and `td_validate` reads the same plan to name

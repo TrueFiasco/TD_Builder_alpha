@@ -79,6 +79,31 @@
   templates. Whether a model reads a third part is unmeasured. The entry leaves
   `KNOWN_CUT`; new hermetic tests hold both files whole across the parts and the
   templates last.
+- **Every expert receives each expertise file it lists, whole** (ticket 130; expertise
+  data, three experts' configs and prompts, one loader default and tests; no skill text; the
+  KB build reads the same five pattern rows). The loader cut three more files at 16,000
+  characters: `td_network_patterns.yaml` (49,627, read by network_builder and td_designer;
+  the `chop_instancing` correction of pull request 119 sat at character 28,596, past the
+  cut), and the critic's `critique_patterns.yaml` (18,717) and `creative_vision.yaml`
+  (16,741). Each is split by top-level section the way ticket 118 split `td_glsl.yaml`, no
+  line changed. `td_network_patterns.yaml` keeps the workflows, anti-patterns,
+  co-occurrence and topology (13,784); three new files hold the design patterns:
+  `td_design_patterns_operators.yaml` (single operators), `td_design_patterns_systems.yaml`
+  (feedback, audio, CHOP instancing, render, control panel, data display) and
+  `td_design_patterns_scripting.yaml` (DAT to CHOP, GLSL, Python, references, Select CHOP).
+  The critic's prebuilt reviews and feedback templates move to
+  `critique_prebuilt_and_feedback.yaml` and `creative_prebuilt_review.yaml`. The configs
+  list the new files last, after what prevents failures.
+
+  The loader's limit for the whole expertise block rises from 48,000 to 72,000 characters
+  (`EXPERTISE_TOTAL_CAP` in `MCP/server_core/mcp_server.py`): at 48,000 the split would
+  have left four files unsent. One answer's size is unchanged; three experts' prompts are
+  longer and come in more parts (network_builder 2 to 4 for plan and build, 2 to 3 for
+  self_improve; td_designer 2 to 4, 3 to 5 and 2 to 3; the critic stays at 3). The GLSL,
+  Python and UI experts' prompts are byte for byte unchanged. `KNOWN_CUT` is empty; new
+  hermetic tests record the part count of every expert and phase and fail when a listed
+  file would be cut or left out. Whether a model reads a fourth or fifth part is
+  unmeasured.
 - **GLSL POP facts the second skills A/B round got wrong** (ticket 94; guidance and KB
   notes only, the notes take effect at the next KB rebuild, no KB was built here). Five of
   the eight GLSL POP trials booked PASS hold a shader that does not compile on 2025.33550.

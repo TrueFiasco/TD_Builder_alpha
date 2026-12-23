@@ -114,28 +114,32 @@ def _parm_effective_constant(raw: str, first_field_only: bool = False) -> str:
 # in the wrong place (text that goes on right after a closing quote).
 _PARM_TEXT_BITS = (0x10, 0x200, 0x200000)
 _PARM_BINDING_BIT = 0x200
-# The last two bits are the mode in use, by the names expand_toe_file's summary gives them.
-_PARM_MODES = ("constant", "expression", "reference", "bind")
+
+
+def _parm_mode(td_mode) -> str:
+    """The mode in use: the last two bits of the mode number, 0 to 3. The names are the ones
+    expand_toe_file's summary shows and the td-network-analysis skill explains; "reference"
+    is an exported parameter. The one place that reads these bits (ticket 134)."""
+    return ("constant", "expression", "reference", "bind")[td_mode & 3]
 
 
 def _parm_text_in_use(td_mode) -> bool:
-    """Does the parameter run on a text saved after its constant? The last two bits of the
-    mode number are the mode in use: 0 constant, 1 expression, 2 export, 3 binding. In
-    constant mode TouchDesigner uses the constant and only keeps the text (ticket 124,
-    read live in 2025.33550), and an exported parameter runs on neither. A line without a
-    mode number says nothing: the text counts, as before."""
-    return td_mode is None or td_mode & 3 in (1, 3)
+    """Does the parameter run on a text saved after its constant? Only in expression and
+    binding mode. In constant mode TouchDesigner uses the constant and only keeps the text
+    (ticket 124, read live in 2025.33550), and an exported parameter runs on neither. A line
+    without a mode number says nothing: the text counts, as before."""
+    return td_mode is None or _parm_mode(td_mode) in ("expression", "bind")
 
 
 def _parm_driving_text(texts, td_mode) -> str:
     """The one text that drives a parameter, from the texts saved after its constant
     (ticket 90: joined, a bound parameter read "X X", which is no Python). The binding
-    when the parameter is bound (last two mode bits 3), else the first text saved. When
-    the mode number does not account for the texts, nothing is dropped: all, joined."""
+    when the parameter is bound, else the first text saved. When the mode number does not
+    account for the texts, nothing is dropped: all, joined."""
     bits = [b for b in _PARM_TEXT_BITS if (td_mode or 0) & b]
     if len(texts) < 2 or len(texts) != len(bits):
         return " ".join(texts)
-    if td_mode & 3 == 3 and _PARM_BINDING_BIT in bits:
+    if _parm_mode(td_mode) == "bind" and _PARM_BINDING_BIT in bits:
         return texts[bits.index(_PARM_BINDING_BIT)]
     return texts[0]
 
@@ -153,7 +157,7 @@ def saved_parameter(pval):
     if td_mode is None:                              # not from a .parm file
         return ("expression", text) if text else ("constant", value)
     in_use = _parm_text_in_use(td_mode)
-    mode = _PARM_MODES[td_mode & 3]
+    mode = _parm_mode(td_mode)
     own = "constant" if in_use else mode             # the name for a constant given back
     if not text:
         return own, value
@@ -161,12 +165,15 @@ def saved_parameter(pval):
     bits = sum(1 for b in _PARM_TEXT_BITS if td_mode & b)
     if not bits:                                     # no text saved: all of it is the constant
         return own, raw
-    fields = _parm_field_spans(raw)
-    if not in_use or len(fields) < 2:
-        return own, raw[:fields[0][3]]
-    texts = [raw[start:end] for _f, _q, start, end in fields[1:]]
-    if len(texts) != bits:                           # not split as written: nothing dropped
-        return mode, raw[fields[1][2]:]
+    # The parser's cut is right unless it fell inside a quoted constant. Code that only
+    # begins with a quote ('a'+str(b)) is no quoted field: TouchDesigner does not wrap it.
+    cut = max(len(value), _parm_field_spans(raw)[0][3])
+    constant, text = raw[:cut], raw[cut:].strip()
+    if not in_use or not text:
+        return own, constant
+    texts = [text[start:end] for _f, _q, start, end in _parm_field_spans(text)]
+    if bits == 1 or len(texts) != bits:              # one text, or not split as written
+        return mode, text
     return mode, _parm_driving_text(texts, td_mode)
 
 

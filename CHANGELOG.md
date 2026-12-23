@@ -1637,6 +1637,24 @@
   that index was quarantined with `td_operators_v2.yaml`; the sentence now says what the
   KB covers and how it marks retired operators, as `plan.md` does. A test fails if an
   expert prompt, an expertise file or a skill names the operator index.
+- **The summary of `expand_toe_file` says what a parameter runs on** (ticket 134). It
+  looked the whole mode number of a saved line up in a table of 0 to 3, so a parameter
+  that sits at its constant with an old expression saved beside it was reported as that
+  expression: `alignorder` of the palette's `masterStringField` came back as
+  `-me.nodeY`, and TouchDesigner gives 0. The label now comes from the last two bits of
+  the number, by the rule `register_component` follows since ticket 124, in one function
+  both use. `constant` gives the constant and no text; `expression` gives the
+  expression; a binding is `bind`, with the text that drives it, where it was
+  `expression`; an exported parameter is `reference`, with the value saved in the file,
+  where it was `constant`, `reference` or an expression that is not in use. Two smaller
+  faults go with it: a value with a space (`"My value"`) was cut at the space and its
+  second half reported as an expression, and a line with two texts was reported with
+  both joined, as in ticket 90. On the 2025.33550 palette 27,736 of 457,223 saved
+  parameters read differently: 16,566 constants lose an unused text, 2,313 constants
+  with a space are whole again, 3,237 bindings and 3,555 exports get their own label
+  (248 of those exports lose an unused text), and 2,063 expressions lose a second text
+  or the end of their constant. The skill `td-network-analysis` says what the value of a
+  `reference` is and where its driver is named. `mode='full'` is unchanged.
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

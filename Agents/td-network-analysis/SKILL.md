@@ -18,7 +18,10 @@ build, not a saved file: do not use them here.
    - `operators[]`: `path`, `op_type` (`FAMILY:token`, e.g. `TOP:glsl`), and
      `params[]` with `name`, `value`, `mode`. Only parameters changed from their
      default are in the file, so every entry is a choice someone made.
-     `mode` is `constant`, `expression`, `reference` or `bind`.
+     `mode` is `constant`, `expression`, `reference` or `bind`. A `reference` is
+     driven by an export, and its `value` is only the one saved in the file: the
+     same operator's `custom_data.exports` (step 3), if the file has it, names
+     the CHOP or DAT that drives it.
    - `connections[]`: `from`, `to`, `source_output`, `target_input`.
    - `foreign_refs[]` (`path`, `param`, `ref`) and `manifest` (`inputs`,
      `outputs`, `interface_path`, `summary`).

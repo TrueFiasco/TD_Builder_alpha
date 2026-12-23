@@ -56,6 +56,9 @@ def _saved(tmp_path, line) -> dict:
     # a constant is shown as the file has it, quotes included, like one without a text
     pytest.param(f'{0x50} "My value" me.par.A', '"My value"', id="constant-with-a-space"),
     pytest.param(f'{0x50} "" me.par.A', '""', id="empty-constant"),
+    # not a quoted field: code that begins with a quote, which TouchDesigner does not wrap
+    pytest.param(f"{0x30} 'a'+str(me.digits) 'b'+str(me.digits)", "'a'+str(me.digits)",
+                 id="constant-that-begins-with-a-quote"),
 ])
 def test_a_text_that_is_not_in_use_is_not_the_value(tmp_path, line, constant):
     assert _saved(tmp_path, line) == {"name": "Try", "value": constant, "mode": "constant"}
@@ -76,8 +79,13 @@ def test_a_constant_without_a_text_is_whole(tmp_path, line, constant):
     pytest.param(f"{0x40000D1} 119 me.par.A", "me.par.A", id="custom-parameter"),
     pytest.param(f"{0x31} on \"me.par.A if me.par.B else 0\"",
                  '"me.par.A if me.par.B else 0"', id="text-with-spaces"),
-    # the mode number says one text and the line splits into more: shown whole
-    pytest.param(f"{0x11} 0 'a'+str(me.digits)", "'a'+str(me.digits)", id="glued-to-a-quote"),
+    # code that begins with a quote is no quoted field: one text is never split
+    pytest.param(f"{0x11} 0 'a'+str(me.digits)", "'a'+str(me.digits)",
+                 id="text-that-begins-with-a-quote"),
+    pytest.param(f"{0x31} 'a'+str(me.digits) 'b'+str(me.digits)", "'b'+str(me.digits)",
+                 id="both-begin-with-a-quote"),
+    pytest.param(f'{0x31} "one two" \'b\'+str(me.digits)', "'b'+str(me.digits)",
+                 id="constant-with-a-space-and-a-text-that-begins-with-a-quote"),
     # was: `value" me.par.A`
     pytest.param(f'{0x11} "My value" me.par.A', "me.par.A", id="constant-with-a-space"),
     # was: both texts, `me.par.A parent.C.par.Old`
@@ -119,3 +127,10 @@ def test_the_summary_and_register_component_share_the_rule(monkeypatch, tmp_path
     assert "default_is_expression" not in source
     assert _saved(tmp_path, f"{0x11} 0 me.par.A")["value"] == "0"
     assert not hasattr(srv, "_TD_PARM_MODE")
+
+
+@pytest.mark.parametrize("bits, name", enumerate(["constant", "expression", "reference", "bind"]))
+def test_the_label_is_the_last_two_bits_whatever_the_others_say(bits, name):
+    for others in (0, 0x10, 0x40, 0x200, 0x40000D0, 0x1C200240):
+        assert cm._parm_mode(others | bits) == name
+        assert cm._parm_text_in_use(others | bits) is (name in ("expression", "bind"))

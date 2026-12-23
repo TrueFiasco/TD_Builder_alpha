@@ -69,6 +69,20 @@
   Not changed: how a page is returned to an agent (ticket 56), the stub entries, and every
   other section's chunks. The next rebuild moves `chunk_count`, the `guides` and `concepts`
   counts of `KB/manifest.json` and `collection_count` in `eval/baseline.json`.
+- **KB build: a page record follows another page only when it is that page** (ticket 89,
+  from the review of pull request 143; build code only, no KB was built here). A page
+  record that could not be read again from its wiki file took the text, and a shared name,
+  of the first record whose old text was the same. The 2025 parse gave different pages the
+  same text (17 texts, 39 records), so with one page file missing a record came out as a
+  copy of another page: `Category:Troubleshooting` with the text of `Category:GLSL`. Not
+  reachable with today's wiki folder. The same old text is no longer enough. The record
+  must also carry the page's own first heading as its name, or that name under
+  `Experimental:`, or sit in a numbered file (`index_59.htm`) with the same styled title
+  and a text no other page holds. Otherwise it keeps its old text and is counted as
+  before. The build prints each copied record, the file it follows and why. A second pass
+  over its own result changes nothing (one `copy_of` field flipped), and a record read
+  again from its own page drops a `copy_of` an earlier pass left. With today's folder the
+  711 page records come out as they did, the seven copies among them.
 - **Each live tool is declared once, and what an older webserver component lacks is one
   table** (ticket 60; the live client, and the schema file inside the webserver
   component; MCP API stays 1.15.0).
@@ -769,11 +783,81 @@
   - *A `.tox` build of a design whose `operators` holds something that is not an object*
     stops with a sentence that names the list, where it raised an `AttributeError`.
 
-  Not in this change: the unknown-parameter-name check still reads `params` on top-level
+  Five more answers of `td_validate` changed with it and were not listed when it was
+  merged (the push review of 23 December found them; each makes it agree with the
+  build):
+  - *A wire to a node the builder does not write* is refused ("Connection target
+    '/project1/c/a' does not exist"), as the build refused it already.
+  - *GLSL uniform errors* are no longer given for an operator the builder does not
+    write.
+  - *The top-level operators of a design wrapped in `network_design`* get the type
+    check: a made-up type there was valid and is an error.
+  - *An In op with no name counts as an input.* A wire to input 1 of a component with
+    two nameless In ops was refused by both tools with "has no In ops"; it is valid and
+    the build writes it.
+  - *A type spelled with capitals* (`TOP:Noise`, `Noise` with `top`, `Movie File In`
+    with `TOP`) is refused inside a component as it was at the top level; the build
+    tool refused it already.
+
+  Not in this change: the unknown-parameter-name check reads `params` on top-level
   operators only. Pointed at `parameters` as it is, it would refuse 639 of the 669 Track A
   designs for parameters that exist in TouchDesigner and are missing from the KB's
   parameter lists (`pageindex` and 208 others), so it waits for those lists to come from
-  measurement. The menu-value check (stage 3 of the ticket) waits for its own ticket.
+  measurement. *Correction:* as merged, the change did run that check below the top
+  level, on every node that gives `params`, against this paragraph. Ticket 83 (its entry
+  follows) took that back out. The menu-value check (stage 3 of the ticket) waits for
+  its own ticket.
+- **`td_validate` checks parameter names at the top level only again, and knows a
+  component's own parameters** (ticket 83). `td_validate` reports a parameter name the
+  KB does not list for an operator: "Parameter 'nosuchpar' does not exist for TOP:noise".
+  It reads the `params` spelling of a top-level operator. The one-reader change (ticket
+  59) handed every other node the builder writes to that check with its `params` too.
+  So the check ran on every nested operator, on a `containers` entry itself and on the
+  top-level operators of a design wrapped in `network_design`, while its changelog entry
+  said it did not. A design that was valid, and that builds the same bytes, was refused:
+  a Noise TOP inside a component with `"params": {"pageindex": 1}`. The owner ruled on
+  the question that day (23 December 2026): the check is not widened until the KB's
+  parameter lists come from measurement. Today's lists miss 209 names TouchDesigner has,
+  and the check on every spelling would refuse 639 of the 669 Track A designs.
+  - *Below the top level no parameter name is reported.* A nested node is still handed
+    on for its operator type, so a made-up type is an error at every depth; it is handed
+    on without parameters. A made-up name below the top level passes unseen, as it did
+    before ticket 59 and as it does under `parameters` at every depth. The warning for a
+    renamed parameter is not given there either.
+  - *At the top level nothing changes.* A name under `params` the KB does not list is an
+    error; under `parameters` it is not read.
+  - *A custom parameter a component declares* (`customPars`, `custom_pars`,
+    `customPages`) is the component's own. Set under `params` it was reported as
+    unknown, "Parameter 'Speed' does not exist for COMP:base", at the top level for as
+    long as custom parameters have been built and below it since ticket 59, though the
+    build writes it. It is not reported now, and neither is a value of a parameter that
+    has several (`Tint` of style rgb: `Tint`, `Tintr`, `Tintg`, `Tintb`). A name the
+    component does not declare is still unknown. So is one on an operator that is not a
+    COMP, where custom parameters have no effect. A bad value gives the one error about
+    the value.
+
+  Measured on 3,549 designs through `td_validate`, a `.toe` build and a `.tox` build,
+  before and after (`scripts/design_corpus/`): the 1,794 of ticket 78, the 1,676 of the
+  push review, 79 from this ticket's tests and hand-written shapes. No built file
+  differs. 3,389 `td_validate` answers are identical and 160 differ, by one thing: 610
+  "does not exist" errors are gone. No error or warning is new and no other message is
+  gone. 64 designs were refused for this alone and are valid again (26 of the review's,
+  38 of the new ones). 96 are still refused for another reason: 91 of the review's, 4
+  new, and one older test design whose top-level component gives its declared custom
+  parameter a bad value (the value's error stays, the "does not exist" beside it is
+  gone).
+  The review counted 88 of its designs that the one-reader change moved from valid to
+  refused, 38 of them for a parameter name alone; all 38 reproduce on that commit. 26
+  are valid again. The other 12 have no parameter-name error left and are refused for
+  what two later changes report: an operator type inside a component (2, since ticket
+  74 reads the children of every component) and a part no build would write (10, ticket
+  78: 7 two nodes of one name, 3 operators listed inside an operator that is no
+  component). None of the 88 has a parameter-name error left. On the 334 of the
+  review's designs that reach the semantic stage today, the parameter-name errors are
+  the ones the review recorded before the one-reader change, less 8 that named a
+  component's declared `Speed`.
+  Widening the check stays with ticket 59, stage 3: after the rebuilt KB is in use and
+  the Track A designs are measured again. `docs/KNOWN_ISSUES.md` has the row.
 - **A build no longer leaves a part of the design out and answers SUCCESS** (ticket 78).
   In the second skills A/B round (48 model trials) 11 of the 12 failed trials, in every
   arm, had one cause: the design named the right part, `td_build_project` left it out
@@ -877,6 +961,12 @@
     said nothing. They are now built 480 apart with no overlap. The same held for a
     family the builder takes from the container's name (a `timer` inside `audio_in` is a
     Timer CHOP with a docked callbacks DAT): the next node now starts 160 on, not 150.
+    *Correction:* this is what the builder and the planner do. Through
+    `td_build_project` such a type reaches them only inside a component operator, and
+    there only as `glsl`, `glslmulti` or `timer`. At the top level both tools refuse a
+    type with no family; `glsl_top`, `glsltop` and `glslTop` at any place, and every one
+    of these types in a `containers` entry, are refused by the build tool's own type
+    check before the builder runs, while `td_validate` calls them valid (ticket 84).
   - *With `KB/docked_dats.json` missing* the builder fell back to a built-in table (the
     GLSL TOP) and the planner to nothing. There is one loader and one fallback now.
   - *A `.tox` design that uses `"parent"`.* The `.tox` builder puts such an operator

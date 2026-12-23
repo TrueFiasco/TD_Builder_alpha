@@ -15,6 +15,7 @@ from .models import (
 )
 from .operator_registry import OperatorRegistry
 from .glsl_uniforms import design_uniform_findings
+from .custom_pars import declared_names as _declared_custom_names
 from .custom_pars import design_custom_par_findings
 from .item_lists import design_item_list_findings
 from . import design as _design
@@ -269,8 +270,13 @@ class FormatConverter:
         # Only the top-level operators become Operators above. Every other node the builder
         # writes (core/design.py reads them: containers and what is inside them, at any
         # depth) is kept for the reference stage (its path) and the semantic stage (its
-        # operator type).
+        # operator type; not its parameters, see _nested_operators).
         network.declared_paths = declared_paths(builder_json, metadata.root_comp, as_tox)
+        # The custom parameters each top-level operator declares, by its path: its own
+        # parameters, which the semantic stage must not take for unknown ones.
+        network.custom_par_names = {
+            operator.path: sorted(names) for node, operator in zip(nodes, operators)
+            for names in [_declared_custom_names(node)] if names}
         network.nested_operators = self._nested_operators(
             builder_json, nodes, metadata.root_comp, as_tox)
         # Same reason for GLSL `uniforms`: judged on the design, at any depth, by the rule
@@ -372,19 +378,26 @@ class FormatConverter:
                           as_tox: bool) -> List[Dict[str, Any]]:
         """Every node the builder writes that is not one of the ``converted`` top-level
         nodes, as the semantic stage reads an operator: {"path", "name", "family", "type",
-        "parameters", "location"}. Family and type are the ones the node states (read as
-        a top-level node's are), else those of the token the builder writes for it; a
-        container that gives no type is a Container COMP, a palette or external .tox
-        placeholder a Base COMP. A node whose type cannot be read at all is left to the
-        build, which names it. Parameters are the ones under ``"params"``, the spelling
-        this stage reads at the top level too."""
+        "parameters", "custom_parameters", "location"}. Family and type are the ones the
+        node states (read as a top-level node's are), else those of the token the builder
+        writes for it; a container that gives no type is a Container COMP, a palette or
+        external .tox placeholder a Base COMP. A node whose type cannot be read at all is
+        left to the build, which names it.
+
+        ``"parameters"`` is always empty: the semantic stage looks every name it is given
+        up in the KB's parameter list, and that check stays at the top level until the
+        lists come from measurement (owner ruling, 23 December 2026; ticket 83). They miss
+        209 names TouchDesigner has, such as ``pageindex``, so a nested operator's valid
+        parameters would be refused. The day the check is widened (ticket 59, stage 3),
+        the parameters go here; ``"custom_parameters"`` already names the node's own
+        declared ones, which are never unknown."""
         seen = {id(n) for n in converted}
         out: List[Dict[str, Any]] = []
         for node in _design.read(builder_json, as_tox=as_tox, root=root_comp).in_design_order():
             raw = node.raw
             if id(raw) in seen:
                 continue
-            family, type_name, params = "", "", {}
+            family, type_name = "", ""
             if node.kind == "parent" or _is_component_node(raw):
                 family, type_name = "COMP", "base"
             else:
@@ -398,10 +411,9 @@ class FormatConverter:
                     family, _, type_name = node.token.partition(":")
                 if family not in _FAMILIES or not type_name:
                     continue
-                if isinstance(raw.get("params"), dict):
-                    params = self._deserialize_parameters(raw["params"])
             out.append({"path": "/" + node.path, "name": node.name, "family": family,
-                        "type": type_name, "parameters": params,
+                        "type": type_name, "parameters": {},
+                        "custom_parameters": sorted(_declared_custom_names(raw)),
                         "location": "/" + node.path})
         return out
 

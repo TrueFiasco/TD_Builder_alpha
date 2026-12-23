@@ -169,6 +169,12 @@ class FormatConverter:
         if not isinstance(builder_json, dict):
             raise DesignError(["The design must be an object such as "
                                f'{{"operators": [{_OPERATOR_FORM}], "connections": []}}.'])
+        # Ticket 151: the design itself, out of its "network_design" wrapper, as both
+        # builders take it; a wrapper no build would read whole is a refusal.
+        wrapper = _design.wrapper_problems(builder_json)
+        if wrapper:
+            raise DesignError(wrapper)
+        builder_json = _design.network_of(builder_json)
         meta = builder_json.get("meta") or {}
         if not isinstance(meta, dict):
             meta = {}
@@ -483,6 +489,7 @@ class FormatConverter:
         what could be read."""
         if not isinstance(builder_json, dict):
             return [], []
+        builder_json = _design.network_of(builder_json)
         meta = builder_json.get("meta")
         if not isinstance(meta, dict):
             meta = {}

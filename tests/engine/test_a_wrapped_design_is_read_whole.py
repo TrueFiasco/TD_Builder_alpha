@@ -406,6 +406,22 @@ def test_a_design_inside_a_key_no_tool_reads_is_refused_by_both_tools(
 
 @pytest.mark.requires_kb
 @BOTH_MODES
+@pytest.mark.parametrize("key", NOT_READ)
+def test_the_wrapper_is_refused_before_the_rows_of_the_argument_are_looked_at(
+        server, tmp_path, key, mode):
+    """One sentence from both tools, whatever else is wrong: the rows of the argument
+    name a table that the tools cannot see either."""
+    design, rows = {key: {"operators": [_table()]}}, {"t": [["a"]]}
+    sentence = reader.wrapper_problems(design)[0]
+    assert [e["message"] for e in _validate(server, design, table_data=rows)["errors"]] \
+        == [sentence]
+    said, files = _build(server, tmp_path, design, mode, table_data=rows)
+    assert said["status"] == "ERROR" and said["message"] == sentence, said
+    assert files == {}
+
+
+@pytest.mark.requires_kb
+@BOTH_MODES
 @BOTH_ROUTES
 @pytest.mark.parametrize("label", list(LISTS_NOTHING))
 def test_an_object_that_lists_nothing_to_build_is_refused_by_both_tools(

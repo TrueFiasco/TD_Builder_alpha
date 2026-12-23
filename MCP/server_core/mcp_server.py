@@ -2041,6 +2041,29 @@ def _validate_finding(found) -> dict:
     return said
 
 
+def _the_design_itself(design_like):
+    """(the design out of its ``{"network_design": {...}}`` wrapper, None), or (None, an
+    ERROR envelope) for a wrapper no build would read whole.
+
+    Ticket 151: the builders took a design out of that wrapper, and everything in front
+    of them here did not: the rows of the ``table_data`` argument were put on the wrapper
+    and the Table DAT was built empty. A design inside any other key (``"network"``,
+    ``"design"``) was built as an empty project with SUCCESS. The sentences are
+    ``core/design.wrapper_problems``, the ones td_validate gives. A design-level
+    ``palette`` key keeps its own sentence (``_reject_design_level_palette``)."""
+    if not isinstance(design_like, dict) or "palette" in design_like:
+        return design_like, None
+    from core import design as design_reader
+    problems = design_reader.wrapper_problems(design_like)
+    if problems:
+        return None, {
+            "status": "ERROR",
+            "message": " ".join(problems),
+            "hint": "td_validate gives the same answer before a build.",
+        }
+    return design_reader.network_of(design_like), None
+
+
 def _with_table_data(design_like, table_data):
     """(the design with the rows of the tool's ``table_data`` argument in it, None), or
     (None, an ERROR envelope) when one table gets two different sets of rows.
@@ -2081,6 +2104,14 @@ async def _run_build(network_design, design, table_data, project_name, output_di
     # accepts a flat design).
     if not network_design and mode == "toe" and design:
         network_design = dict(design)
+    # Ticket 151: the design itself from here on, so the table rows, the palette guard,
+    # the builder and the counts of the answer all read one object.
+    if network_design:
+        network_design, werr = _the_design_itself(network_design)
+    else:
+        design, werr = _the_design_itself(design)
+    if werr:
+        return werr
     # Ticket 78: the rows of the `table_data` argument go into whichever design is built,
     # so network.get("table_data") sees them on every route.
     if network_design:
@@ -4300,12 +4331,15 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
 
                 # Ticket 88: the rows of the `table_data` argument, read as the build
                 # reads them (the same merge, the same refusal).
-                if format_layer == "builder":
-                    inner = network_json.get("network_design") \
-                        if isinstance(network_json, dict) else None
+                # Ticket 151: the design itself first, out of its "network_design"
+                # wrapper, as the build takes it. A wrapper no build would read whole
+                # is left as it is: from_builder refuses it below, as the build does
+                # before it looks at any rows.
+                from core import design as design_reader
+                if format_layer == "builder" and not design_reader.wrapper_problems(network_json):
+                    network_json = design_reader.network_of(network_json)
                     merged, refused = _with_table_data(
-                        inner if isinstance(inner, dict) else network_json,
-                        arguments.get("table_data"))
+                        network_json, arguments.get("table_data"))
                     if refused:
                         return [TextContent(type="text", text=json.dumps({
                             "valid": False, "total_errors": 1, "total_warnings": 0,
@@ -4313,8 +4347,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                                         "severity": "error"}],
                             "warnings": [],
                         }))]
-                    network_json = ({**network_json, "network_design": merged}
-                                    if isinstance(inner, dict) else merged)
+                    network_json = merged
 
                 # Convert to TDNetwork if needed. 'extended' exists only as the
                 # in-memory TDNetwork hub — there is no Extended JSON (de)serializer,

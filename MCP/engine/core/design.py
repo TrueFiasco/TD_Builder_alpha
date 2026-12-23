@@ -77,12 +77,86 @@ REMARK_KEYS = ("id", "role", "purpose", "reason", "comment", "comments", "note",
 # The child rule
 # --------------------------------------------------------------------------------------
 
+# The lists a design gives its nodes and wires in. An object with none of them names
+# nothing to build.
+DESIGN_LISTS = ("operators", "containers", "connections")
+# What a build reads at the top of a design and would lose beside the wrapper.
+_BESIDE_THE_WRAPPER = DESIGN_LISTS + ("table_data", "expressions")
+_DESIGN_FORM = ('{"operators": [{"name": "noise1", "type": "noise", "family": "TOP"}], '
+                '"connections": []}')
+_WRAPPERS_READ = 8  # more wrappers around one design than this are not looked through
+
+
 def network_of(design: dict) -> dict:
     """The design itself, taken out of the ``{"network_design": {...}}`` wrapper some
-    callers pass."""
-    if isinstance(design, dict) and isinstance(design.get("network_design"), dict):
-        return design["network_design"]
+    callers pass, however often it is wrapped (both builders looked through two)."""
+    for _ in range(_WRAPPERS_READ):
+        if not (isinstance(design, dict) and isinstance(design.get("network_design"), dict)):
+            break
+        design = design["network_design"]
     return design
+
+
+def _kind_of(value) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true or false"
+    if isinstance(value, (int, float)):
+        return "a number"
+    if isinstance(value, str):
+        return "text"
+    if isinstance(value, list):
+        return "a list"
+    return type(value).__name__
+
+
+def wrapper_problems(design) -> List[str]:
+    """The sentences for a design no build would read whole because of what it is wrapped
+    in (ticket 151). Both builders and ``FormatConverter.from_builder`` ask this before
+    anything else, so td_validate and a build refuse the same designs in the same words:
+
+      - ``"network_design"`` that is no object;
+      - a part of a design (``operators``, ``table_data``, ...) beside ``network_design``:
+        only what is inside would be built;
+      - an object that holds none of ``operators``, ``containers``, ``connections``. The
+        sentence names the key the design is inside when there is one (``"network"``, the
+        name of td_validate's own argument, is the likely one). Both tools called such a
+        design valid and built an empty project.
+
+    ``{"operators": []}`` is a design that is meant to be empty and is no problem. What is
+    no object at all is left to the caller, which has its own sentence for it."""
+    if not isinstance(design, dict):
+        return []
+    level = design
+    for _ in range(_WRAPPERS_READ):
+        if "network_design" not in level:
+            break
+        inner = level["network_design"]
+        if not isinstance(inner, dict):
+            return [f'"network_design" must be an object such as {_DESIGN_FORM}; '
+                    f'it is {_kind_of(inner)}.']
+        beside = [key for key in _BESIDE_THE_WRAPPER if level.get(key)]
+        if beside:
+            names = ", ".join(f'"{key}"' for key in beside)
+            return [f'The design holds {names} beside "network_design": a build reads only '
+                    f'what is inside "network_design", so '
+                    f'{"it" if len(beside) == 1 else "they"} would not be built. Put the '
+                    'whole design in one place.']
+        level = inner
+    if any(key in level for key in DESIGN_LISTS):
+        return []
+    inside = [key for key, value in level.items()
+              if isinstance(value, dict)
+              and (any(k in value for k in DESIGN_LISTS) or "network_design" in value)]
+    if inside:
+        return [f'The design is inside "{inside[0]}", a key neither td_validate nor a build '
+                f'reads: nothing of it would be built. Pass the design itself, {_DESIGN_FORM}.']
+    held = ", ".join(f'"{key}"' for key in list(level)[:6])
+    return ['The design lists no "operators", "containers" or "connections" ('
+            + (f"it holds {held}" if held else "it is empty")
+            + f'): nothing would be built. Write it as {_DESIGN_FORM}; a design that is '
+              'meant to be empty is {"operators": []}.']
 
 
 def children(node: dict) -> Tuple[list, list, list]:

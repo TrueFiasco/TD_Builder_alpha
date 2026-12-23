@@ -546,8 +546,9 @@ def design_wire_problems(design: dict,
     ``missing``, when given, receives each end of a wire, at any depth, that names no
     operator: {"entry": where the wire is written (inside a component a path below the top
     level), "end": "from" or "to", "nested": whether the entry is such a path, "sentence":
-    ``no_such_operator``}. The build stops on it before a file is written; td_validate's
-    reference stage reports it.
+    ``no_such_operator``, "written": whether the build writes the wire as it stands}. The
+    build stops on any other before a file is written; td_validate's reference stage reports
+    them all.
     ``docked_specs``: see ``names_an_operator``. ``written_at``: ``inputs_at`` of the design
     as the caller wrote it, for the wires written on a top-level operator."""
     problems: List[str] = []
@@ -610,12 +611,12 @@ def design_wire_problems(design: dict,
             names the components on the way down."""
             return w.get("prefix", "") + name
 
-        def names_nothing(w, end, name):
+        def names_nothing(w, end, name, written_so=False):
             if missing is None or name == "..":
                 return
             said = no_such_operator(w["label"], end, name, scope_label, [*nodes, *guests])
             if all(m["sentence"] != said for m in missing):    # a wire written twice: once
-                missing.append({"entry": w.get("entry"), "end": end,
+                missing.append({"entry": w.get("entry"), "end": end, "written": written_so,
                                 "nested": w.get("nested", False), "sentence": said})
         by_parent: Dict[str, List[str]] = {}
         if top:
@@ -661,11 +662,13 @@ def design_wire_problems(design: dict,
                                "prefix": written(w, s[0]) + "/"}))
                 continue
             if missing is not None and s[0] not in guests:
-                if not names_an_operator(s[0], nodes, docked_specs):
+                if s[0] not in by_parent and not names_an_operator(s[0], nodes, docked_specs):
                     names_nothing(w, "from", s[0])
-                elif s[0] in nodes and s[0] not in inside and not is_reference(nodes[s[0]]) \
+                elif top and s[0] in nodes and s[0] not in inside \
+                        and not is_reference(nodes[s[0]]) \
                         and (len(s) > 2 or (len(s) == 2 and not out_suffix(s[1]))):
-                    names_nothing(w, "from", "/".join(s))    # 'noise1/x': nothing is in it
+                    # 'noise1/x': nothing is in it. The build writes the wire as it stands.
+                    names_nothing(w, "from", "/".join(s), written_so=True)
             # A wire joins operators that share a parent. The build found each of the
             # faults below as it wrote the component; said here, in its words,
             # td_validate says them too, at any depth and before a file is written. A

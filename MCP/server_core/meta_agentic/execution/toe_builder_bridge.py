@@ -2205,7 +2205,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at)
         problems += [_WIRES.with_place(
             m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],
-            m["end"]) for m in missing]
+            m["end"]) for m in missing if not m["written"]]
         if problems:
             more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
             raise ValueError(" ".join(problems[:3]) + more)

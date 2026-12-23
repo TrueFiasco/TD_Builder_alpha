@@ -115,6 +115,8 @@ def kind_of(value) -> str:
         return "text"
     if isinstance(value, list):
         return "a list"
+    if isinstance(value, dict):
+        return "an object"
     return type(value).__name__
 
 

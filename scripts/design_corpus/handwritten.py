@@ -427,7 +427,11 @@ def designs() -> dict:
         out[f"path/{label}/top"] = {"operators": [comp, null("n")],
                                     "connections": [{"from": "n", **wire}]}
     for label, rows in (("a list", [["a", 1]]), ("text", "a b"), ("an empty list", []),
-                        ("null", None), ("right", {"t": [["a", 1]]})):
+                        ("null", None), ("right", {"t": [["a", 1]]}),
+                        ("JSON as text", '{"t": [["a"]]}'), ("a number as rows", {"t": 5}),
+                        ("zero as rows", {"t": 0}), ("true as rows", {"t": True}),
+                        ("an object as rows", {"t": {"a": 1}}), ("null rows", {"t": None}),
+                        ("no rows", {"t": []}), ("an empty object as rows", {"t": {}})):
         out[f"table_data/{label}"] = {"operators": [{"name": "t", "type": "DAT:table"}],
                                       "table_data": rows}
     # --- docked DATs -----------------------------------------------------------------

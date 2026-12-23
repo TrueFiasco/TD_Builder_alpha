@@ -29,7 +29,7 @@ What ``settle`` refuses:
       with an empty type, a parent of the ``"parent"`` form that is no component. (An
       operator of the top level has its sentence from td_validate's own check of a type,
       which td_build_project asks too.)
-  ``"flags"`` that is no object; ``"table_data"`` that is no object.
+  ``"flags"`` that is no object; ``"table_data"`` that is no object of rows.
   an operator with no name
       The build wrote it as ``op0``, a name no wire of the design can know. A
       ``containers`` entry that leaves the name out is named ``container``.
@@ -264,12 +264,18 @@ def no_name(where: str) -> str:
 
 def table_data_problem(value) -> Optional[str]:
     """What is wrong with a ``"table_data"``, in the design or as the tools' argument, or
-    None. Its rows were left out without a word when it was no object (ticket 153)."""
-    if not value or isinstance(value, dict):
-        return None
-    return (f"\"table_data\" is {_design.kind_of(value)}. Write it as an object of "
-            f"{{table name: rows}}, e.g. \"table_data\": {{\"table1\": "
-            f"[[\"name\", \"value\"], [\"a\", 1]]}}.")
+    None. Its rows were left out without a word when it was no object, and those of a table
+    that gives no list and no text (ticket 153)."""
+    if value and not isinstance(value, dict):
+        return (f"\"table_data\" is {_design.kind_of(value)}. Write it as an object of "
+                f"{{table name: rows}}, e.g. \"table_data\": {{\"table1\": "
+                f"[[\"name\", \"value\"], [\"a\", 1]]}}.")
+    for name, rows in (value or {}).items():
+        if not (rows is None or rows == {} or isinstance(rows, (list, str))):
+            return (f"\"table_data\" gives '{name}' {_design.kind_of(rows)} and no rows. "
+                    f"Write them as a list of rows, e.g. \"{name}\": "
+                    f"[[\"name\", \"value\"], [\"a\", 1]].")
+    return None
 
 
 def no_family(label: str) -> str:

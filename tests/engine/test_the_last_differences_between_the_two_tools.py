@@ -10,7 +10,8 @@ one design differently, or unclearly.
   3. A wire sentence never holds an empty name (``'comp1//op3'``).
   4. A wire sentence names a nested component by its path, also the two that said its bare
      name: a component with no In ops, and an input number a component does not have.
-  5. ``table_data`` that is no object: refused. Its rows were left out without a word.
+  5. ``table_data`` that is no object (a list, JSON as text), and a table of it whose rows
+     are no rows (``{"t": 5}``): refused. The rows were left out without a word.
 """
 import asyncio
 import copy
@@ -150,6 +151,30 @@ def test_the_build_says_the_same_with_the_place_and_writes_nothing(case, tox, tm
         f"{said.rstrip('.')} ({place})." for said, place in _sentences(rows))
 
 
+STILL_WRITTEN = {
+    "from inside an operator": (
+        {"operators": [T("a"), T("b")], "connections": [W("a/x", "b")]},
+        ["Connection 'a/x' -> 'b': the source 'a/x' names no operator at the top level, so "
+         "TouchDesigner would drop the wire. Operators there: ['a', 'b']."]),
+    "from inside an operator, in a component": (
+        {"operators": [B("c", T("a"), T("b"), connections=[W("a/x", "b")])]}, []),
+    "from a parent that is only named": (
+        {"operators": [T("a", parent="p"), T("b", parent="p")],
+         "connections": [W("p", "b")]}, []),
+}
+
+
+@BOTH
+@pytest.mark.parametrize("case", list(STILL_WRITTEN))
+def test_a_source_the_build_writes_as_it_stands_still_builds(case, tox, tmp_path):
+    """Ticket 153 moves no design from built to refused for a wire. td_validate answers these
+    as before, the first in the new sentence."""
+    design, said = STILL_WRITTEN[case]
+    assert [sentence for sentence, _ in _references(design)] == said
+    _build(tmp_path, design, tox)
+    assert _files(tmp_path)
+
+
 def test_a_design_with_no_operator_at_all_says_none():
     design = {"operators": [], "connections": [W("x", "y")]}
     said = [s for s, _ in _references(design)]
@@ -283,7 +308,8 @@ def test_at_the_top_level_the_name_is_the_path(case):
 # ---------------------------------------------------------------------------
 
 TABLE = {"operators": [{"name": "t", "type": "DAT:table"}]}
-ROWS = {"a list": [["a", 1]], "text": "a b", "a number": 3}
+ROWS = {"a list": [["a", 1]], "text": '{"t": [["a"]]}', "a number": 3}
+NO_ROWS = {"a number": 5, "a number (zero)": 0, "true or false": True, "an object": {"a": 1}}
 
 
 @pytest.mark.parametrize("value", list(ROWS))
@@ -296,7 +322,20 @@ def test_table_data_in_the_design_that_is_no_object_is_refused(value, tmp_path):
         assert _stopped(tmp_path, design, tox) == said[0]
 
 
-@pytest.mark.parametrize("value", [None, {}, []], ids=["null", "no tables", "an empty list"])
+@pytest.mark.parametrize("value", list(NO_ROWS))
+def test_a_table_whose_rows_are_no_rows_is_refused(value, tmp_path):
+    design = {**TABLE, "table_data": {"t": NO_ROWS[value]}}
+    said = _refused(design)
+    kind = value.partition(" (")[0]
+    assert said == [f'"table_data" gives \'t\' {kind} and no rows. Write them as a list of '
+                    f'rows, e.g. "t": [["name", "value"], ["a", 1]].']
+    for tox in (False, True):
+        assert _stopped(tmp_path, design, tox) == said[0]
+
+
+@pytest.mark.parametrize("value", [None, {}, [], {"t": None}, {"t": []}, {"t": {}}, {"t": ""}],
+                         ids=["null", "no tables", "an empty list", "null rows", "no rows",
+                              "an empty object as rows", "empty text as rows"])
 def test_table_data_with_nothing_in_it_loses_nothing(value):
     assert design_parts.settle({**copy.deepcopy(TABLE), "table_data": value}).problems == []
 
@@ -345,6 +384,10 @@ THROUGH = {
         {**TABLE, "table_data": {"t": [["b", 2]]}}, {"table_data": [["a", 1]]},
         '"table_data" is a list'),
     "5 in the design": ({**TABLE, "table_data": [["a", 1]]}, {}, '"table_data" is a list'),
+    "5 JSON as text": (TABLE, {"table_data": '{"t": [["a"]]}'}, '"table_data" is text'),
+    "5 no rows": (TABLE, {"table_data": {"t": 5}}, "\"table_data\" gives 't' a number"),
+    "5 no rows, in the design": ({**TABLE, "table_data": {"t": 5}}, {},
+                                 "\"table_data\" gives 't' a number"),
 }
 
 

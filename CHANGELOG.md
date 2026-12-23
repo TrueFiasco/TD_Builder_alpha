@@ -3,6 +3,38 @@
 ## Unreleased
 
 ### Changed
+- **A built file writes the parameters its build number would otherwise start elsewhere**
+  (ticket 100; behaviour change for parameters a design leaves out). TouchDesigner fills a
+  parameter a file leaves out the way the build named in the file's `.build` did, and every
+  built `.toe` and `.tox` says `build 2025.31760`. TouchDesigner 2025.33550 then started 12
+  parameters of 8 operators at that older build's value, not at the declared default. A
+  design that sets one still wins. Now:
+  - **7 are written with the declared default whenever the design leaves them out**:
+    - Web Server DAT `minprotocol` `tls12` (was `tls10`);
+    - Lag CHOP `snap` on (was off);
+    - Extrude POP `axis` `z` (was `normal`);
+    - SOP to POP `polygons` `fiveandmoretoclosedlinestrip` (was `ignore`);
+    - Alembic In POP `indexunit` `seconds` (was `fraction`), `loadtype` `nextframe` (was
+      `immediate`) and `sampleratemode` `filefps` (was `custom`).
+  - **2, new in 2025.33550, are written only when the KB in use lists them on that
+    operator**: Sphere POP `legacyorient` off (was on) and Point File In POP `splatformat`
+    `auto` (was `none`). KB 0.2.2 describes 2025.33070 and does not list them, so with it
+    there is no line. A user with a KB newer than their TouchDesigner gets a "Skipping
+    unrecognized parameter" warning on each built Sphere POP and Point File In POP, the
+    general price of a KB newer than the program.
+  - **3 cannot be written**: Texture Map POP `outsidenearfaru`, `outsidenearfarv` and
+    `outsidenearfarw` (declared -1) start at 0. Under the older number, 2025.33550 sets them
+    to 0 after loading whatever the file says, a value the design gives included. A design
+    that sets one gets one warning in the build's answer that TouchDesigner will not keep it
+    from this file and that it has to be set after loading.
+
+  The number itself stays 2025.31760, now written from one place for both builders. It is
+  not raised to the KB's or the newest build: TouchDesigner 2025.33070 opens a file that
+  says 2025.33550 only after a "File load version conflict" dialog ("Proceed with load?",
+  OK or Cancel) that holds the load until someone answers it. A script's `loadTox()` of
+  such a `.tox` stops on the same dialog. That dialog is why the number must never be
+  newer than the TouchDesigner that opens the file. A comment at the number lists what
+  to measure before it is ever raised.
 - **The Python expert's extension patterns** (ticket 120, the expertise half of ticket 46;
   expertise data only, no skill text, no KB build input). `Agents/expertise/td_python.yaml`
   gains what a live check on TouchDesigner 2025.33550 found about extensions and the KB
@@ -134,6 +166,33 @@
     says so in one line.
   - A test that made a build with no written stubs gave it `{"pages": {}}`. It now gives a
     file with one stub, for a page none of its records is.
+- **Eight small gaps from the check of every done ticket's criteria** (ticket 133).
+  - **Guide pages, server:** a `KB/guide_stubs.json` nested too deep for Python's JSON
+    reader raised `RecursionError`, and every `get_operator_info` call answered "internal
+    error". It now counts as missing, like any file that cannot be read: operators answer,
+    pages answer with their first words, and one line on stderr names the file.
+  - **KB build, recipes:** a new recipe, `speed_control_smooth`, takes effect at the next KB
+    build. It says that time multiplied by a speed jumps whenever the control moves and
+    nothing reports it, and that the control goes into a Speed CHOP whose output is used
+    instead. It is 116 word pieces, so the embedding model reads it whole. It is written
+    from the Speed CHOP's KB record, which explains the integration but not the jump. This
+    is the KB home of ticket 25's salvaged line; the skill's `ui.md` has had the line
+    since ticket 122.
+  - **Critic expertise:** `Agents/expertise/critique_patterns.yaml` now passes creative and
+    technical reviews at 0.75, as the critic's `config.yaml` does (it said 0.65), and a test
+    holds the two together. Its `final_approval` (0.95) still differs from the config's
+    0.75; which one is meant is not decided here.
+  - **How-to skill:** the failed-callback paragraph moved from `glsl.md` to a "Script
+    operators" section of `python.md`, the file `SKILL.md` sends a Script operator to. It
+    points to the Script operator rows of `errors-and-symptoms.md`; `glsl.md` keeps a
+    one-line pointer to it. `SKILL.md` is unchanged.
+  - **Documents:** `MCP/td-webserver/README.md` says why a POP's values come through
+    `get_top_info` and not a new tool (ticket 41). `kb_build/README.md` names the folder it
+    no longer reads in the same sentence (ticket 53).
+  - **Tests:** `get_cook_performance` is tested with one operator of each of the seven
+    families, each family filter giving its own (ticket 40); the old test had three.
+  - **Already right:** the KB build has read a recipe's `value:` since ticket 58. No key
+    parameter of the patterns file comes out empty, so nothing changed there.
 - **KB build: guide and page text reaches search** (ticket 73; build code only, takes
   effect at the next KB rebuild, no KB was built here). Five faults ticket 56's count found:
   - *Authoring guides are split, not cut.* Every section of the ten `Write a …` guides was
@@ -710,6 +769,12 @@
   through `td_build_project`" now says it is about `.toe`/`.tox` files: on the
   live server it read as forbidding scripts. Session primers and the two builder
   expert prompts match.
+- **Two sentences on what a saved file holds** (ticket 138; guidance text only). The analysis
+  skill said that every parameter in a file is a choice someone made, and
+  `docs/TOE_FORMAT_LEARNINGS.md` that TouchDesigner writes no parameter at its default. Both
+  now speak of the declared default and name what else is in a file: the value a new operator
+  starts with, where that is another one (a Camera COMP at `tz` 5), and the unchanged parts of
+  a vector, which TouchDesigner writes together with the changed one.
 - **A parameter a design leaves out starts where a new operator starts** (ticket 101, the
   builder half; it takes effect with a KB that holds `starts_at`, which the published KB
   0.2.2 does not, so no build changes until the next KB is in use). TouchDesigner gives a

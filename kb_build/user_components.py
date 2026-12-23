@@ -158,8 +158,10 @@ _INT_RE = re.compile(r"^-?\d+$")
 # values it has, whether an enable expression or a help text follows, and which save
 # format wrote it, so the whole code never decides. The table is the builder's own
 # (STYLES in MCP/engine/core/custom_pars.py). Menus and numbers are not listed here:
-# their lines are told apart by structure. A button or a header holds no value; a
-# reference (to an operator, a file, a folder) is text.
+# their lines are told apart by structure. A button or a header holds no value, so
+# no saved constant becomes its default; one that a saved expression or binding sets
+# keeps that expression as its default (custom_parameters_from_skeleton looks at the
+# expressions first). A reference (to an operator, a file, a folder) is text.
 _CLASS_OF_STYLE = {
     code: {"none": style, "toggle": "toggle", "text": "string"}[kind]
     for style, (code, _layout, _suffixes, kind, _count) in _STYLES.items()

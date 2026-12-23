@@ -34,6 +34,21 @@
     under the same name and in the same order. The 38 values a check of the design alone
     does not see are the sources a build gives a conversion operator from its first wire,
     each an expression.
+- **The engine reads the KB's operator list once** (ticket 178; no table and no answer
+  changes). Four modules take a table of their own out of `KB/operators.json` (36 MB): the
+  operator registry, the grounding check of `td_validate`, the index of build tokens and
+  the index of input limits. Each parsed the whole file for it, and every further registry
+  and grounding check parsed it again: twice when the server starts, twice more at the
+  first design, and some 400 times in one run of the tests.
+  - `MCP/engine/core/kb_operators.py` reads the list once for a process and keeps the texts
+    the four need, a tenth of the file, as tuples that no reader can change. The parsed
+    file is let go as before. A file that changed on disk is read again.
+  - A process needs 1.7 s of processor time for the four tables instead of 6.9 s, and
+    0.2 s for a further checker instead of 3.2 s (measured on a busy computer).
+  - The whole parsed file, which the parameter names come from (`param_names.load_kb`),
+    is still a reading of its own.
+  - Proof: the four tables of the KB in use (669 operators, 21,400 parameters) before and
+    after, with every text and in the same order, are the same byte for byte.
 - **A design may give a parameter value as `{"raw": X}`: X is written as it is** (ticket 105,
   menu check slice 3). No map, no repair and no judgement touches X, and it is never taken
   for an expression; the parameter's name is resolved like any other. The build names every
@@ -939,6 +954,8 @@
   file". `kb_build/gen_file_parameters.py` now holds the four as exceptions, each with its reason,
   and lists them as `FileSave`; it refuses a new measurement that one of them no longer fits. The
   help of all 103 `File` parameters was read for more of the kind: none.
+  A `file:///C:/...` address (Web Render TOP `url`) counted as a web address, so the answer said
+  "self-contained"; it is listed as a file outside the project now.
 - **The documents no longer say the live bridge cannot be kept to this machine.**
   Three places said the Web Server DAT binds every interface and cannot be
   restricted. Measured on TouchDesigner 2025.33070: left blank, its Local Address
@@ -1098,8 +1115,9 @@
     the component (`./back` on a Slider COMP) or a component of TouchDesigner's own
     (`op.TDTox...`, `/sys/...`); an expression that reads an extension (`me.EncloseOPs` on
     an Annotate COMP); the link to a helper DAT (`callbacks`: the docking table writes it
-    with the DAT); a field of a sequence block (the points of a Line POP, ticket 102); a
-    parameter marked `machine_menu`; a value equal to the declared default. A palette
+    with the DAT); a field of a sequence block (the points of a Line POP: TouchDesigner
+    makes the block itself once the operator may cook, ticket 102); a parameter marked
+    `machine_menu`; a value equal to the declared default. A palette
     component and an `external_tox` placeholder get none, and neither does a node the build
     makes itself (the root, a helper DAT).
   - *On the values of the KB half* (199 on 135 operators, measured on TouchDesigner
@@ -2433,6 +2451,21 @@
   itself and gave no `location`. The tool and the command line now use one function,
   `validate_finding` in `MCP/engine/api/validate.py`. The command line lists every finding:
   it writes to a terminal or a file.
+- **`td_validate.py --json` answers with JSON when a design is refused before its checks**
+  (ticket 181; the command line only). For an operator without a type, a value no build
+  reads or a wrapper no build reads it printed one sentence on the error channel and
+  nothing on the output, so a script that reads the output got nothing. It now prints what
+  the `td_validate` tool answers, `valid` false and one error per sentence, and ends with 1
+  like any other design with errors. 2 stays for a command that could not check: a file
+  that is missing or not JSON, no knowledge base. Without `--json` the sentence and its
+  code 2 are as they were.
+  - The launchers of `td_validate.py` and `td_convert.py` in `Tools/offline Builder tools`
+    handed no exit code on and ended with 0 whatever happened, with and without `--json`.
+    They end with the command's code.
+  - A design whose `meta` is no object is checked, as the tool checks it. The command line
+    stopped on it with "Validation failed".
+  - The answer has one function for the tool and the command line
+    (`api/validate.py::refused_answer`); the tool's answers do not change.
 - **`td_validate` lists its messages in one order** (ticket 162; the tool and its command
   line). The JSON schema library checks an operator's parameter names as a set, so a design
   with two parameter values it cannot take, such as `{"x": 1}` twice on one operator, got
@@ -2749,6 +2782,36 @@
   callbacks DAT in TouchDesigner too, but its text has not been read, so a built one
   still has none. A test goes over all 61 operators of the KB with a `callbacks`
   parameter and holds the reason for each of the eight without an entry.
+- **A parameter named in another letter case keeps the design's value** (ticket 156). A Web
+  Server DAT with `"MinProtocol": "tls13"` was built with two lines, `MinProtocol 0 tls13`
+  and the builder's own `minprotocol 0 tls12`, and no warning. TouchDesigner 2025.33550 does
+  not read a built-in parameter under another letter case at all (seen on a SOP to POP), so
+  the design's value was lost, with the second line or without it. The build found an
+  operator's parameter list by a name made from its type word, which misses 261 operators of
+  KB 0.2.2 ("Web Server DAT", "Alembic In POP"); on those any such name went into the file as
+  given.
+  - *Now* the list is found by the operator's build token, for every operator of the KB. A
+    name that is one of its parameters but for the letter case is written under the
+    parameter's own name, once, with the design's value, and the build's `adjusted` lines
+    say so (`web1: MinProtocol written as minprotocol`). So are the five parameters new in
+    2025.33550 that the builder has measured itself and KB 0.2.2 does not list. A name
+    spelled exactly is never changed (Annotate COMP has `opviewer` and `Opviewer`; the
+    second was written as another `opviewer` line), a name that fits two is written as
+    given, and a component's own custom parameter keeps its capital letter beside a
+    built-in one of the same name.
+  - *The builder's own values* no longer replace a design's: a name it looks for itself is
+    found in any letter case (`attribscope` on a SOP to CHOP, `outputattrs` on a GLSL POP,
+    the links `pixeldat`, `computedat` and `callbacks`, and `connectorder`, which decides
+    the In op a wire reaches). `"Callbacks": "my_dat"` on a Script CHOP was built pointing
+    at an empty helper DAT.
+  - *No built file holds a parameter twice.* Of two values for one parameter (`Period` and
+    `period`, or `t` and `tx`) the last is written and a warning names both; a value and its
+    expression under two spellings are one line that holds both, and an empty link beside
+    the helper DAT the build docks is one line. The Texture Map POP warning about
+    values TouchDesigner will not keep now sees a name in any letter case.
+  - *Not changed:* a name that matches no parameter is still written as given, and
+    `td_validate` still reports a name in another letter case under `params` of a top-level
+    operator.
 - **A design's own helper DAT is linked wherever it stands in the list** (ticket 160). A
   design may bring its own DAT for an operator's code and name it by the convention, such
   as `script1_callbacks` for `script1`. Listed after the operator it was linked; listed
@@ -2760,6 +2823,30 @@
   linked when it comes first. The engine's own reading of what the build writes
   (`design_parts.writer_params`) follows the same rule, and the row about this fault is
   gone from `docs/KNOWN_ISSUES.md`.
+- **A conversion operator wired from a component reads that component** (ticket 168, review
+  finding 58). The build turns the first wire into a conversion operator (`sopto`, `topto`
+  and `datto` CHOP, `chopto` TOP, SOP and DAT, `sopto` DAT) into its source parameter. It
+  kept only the last part of the source's path: a wire from `shape`, or from
+  `shape/out1`, gave `op('out1')`, which is another operator at that level or none. The
+  build answered SUCCESS, and inside a component `td_validate` called the design valid.
+  - The parameter gets the path the operator sees the source by, `op('shape/out1')`, at
+    any depth, in a `.toe` and a `.tox`. A source above the operator keeps its way up
+    (`op('../b')`).
+  - `td_validate` calls such a wire valid at the top level too, when the Out op is of the
+    family the operator reads. It refused it there ("Cannot connect SOP to CHOP").
+  - A wire and a source parameter that name two operators (`b` wired in, `"sop": "b2"`)
+    are refused by both tools in one sentence. The parameter won before and the wire was
+    lost without a word. With the same operator in both it builds as before. An
+    expression is judged only when it is `op('...')`; a SOP wired into a CHOP to SOP is
+    that operator's real input and is no second source.
+  - The rules are in `MCP/engine/core/wires.py` (`seen_from`, `source_named`,
+    `two_sources`), where both tools ask.
+  - Measured on 3,096 designs, each through `td_validate` and both builders before and
+    after: all 1,431 of the corpus with a conversion operator or a wire from a component,
+    every fourth of the rest, and the 42 hand-written ones for conversion operators. The
+    only built files that differ are those of 28 of the 33 designs written for this
+    change. 41 designs are refused now for two sources: 39 made at random, 2 written for
+    it.
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

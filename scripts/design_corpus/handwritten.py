@@ -906,6 +906,31 @@ def designs() -> dict:
         op("d1", "text", "DAT", parameters={"SyncFile": True, "language": "glsl"})]}
     out["writer/the file parameter of an operator that is no DAT"] = {"operators": [
         op("m1", "moviefilein", "TOP", parameters={"file": "a.mov", "play": False})]}
+    # --- ticket 156: a parameter named in another letter case, or given twice -----------
+    for kind, family, name, value in (
+            ("webserver", "DAT", "MinProtocol", "tls13"), ("sopto", "POP", "Polygons", "ignore"),
+            ("alembicin", "POP", "LoadType", "immediate"),
+            ("texturemap", "POP", "Outsidenearfaru", 0.5),
+            ("noise", "TOP", "PERIOD", 2), ("sopto", "CHOP", "AttribScope", "N"),
+            ("glsl", "POP", "OutputAttrs", "N"), ("glsl", "TOP", "PixelDat", "own1"),
+            ("script", "CHOP", "Callbacks", "own1"), ("line", "POP", "PT0POSX", 2)):
+        out[f"letter case/{name} of a {kind} {family}"] = {"operators": [
+            op("n1", kind, family, parameters={name: value}),
+            op("own1", "text", "DAT", text="# x")]}
+    out["letter case/a GLSL TOP with uniforms and its own pixel DAT"] = {"operators": [
+        op("n1", "glsl", "TOP", parameters={"PixelDat": "own1", "ComputeDat": ""},
+           uniforms=[{"name": "uTime", "type": "float", "value": 1.0}]),
+        op("own1", "text", "DAT", text="// x")]}
+    out["letter case/a component's own parameter named like a built-in one"] = {"operators": [
+        op("c1", "container", "COMP", customPars=[{"name": "Opacity", "type": "float"}],
+           parameters={"Opacity": 0.3, "opacity": 0.7, "Display": False})]}
+    out["letter case/one parameter given twice"] = {"operators": [
+        op("n1", "noise", "TOP", parameters={"Period": 5, "period": 3, "t": [1, 2, 3], "tx": 9}),
+        op("w1", "webserver", "DAT", parameters={"minprotocol": "tls13", "MinProtocol": "tls11"})]}
+    out["letter case/an empty link to a helper DAT"] = {"operators": [
+        op("g1", "glsl", "TOP", parameters={"pixeldat": ""})]}
+    out["letter case/the two viewers of an Annotate COMP"] = {"operators": [
+        op("a1", "annotate", "COMP", parameters={"opviewer": "a", "Opviewer": "b"})]}
     out["writer/list items beside another parameter"] = {"operators": [
         op("l1", "line", "POP", parameters={"pt0pos": [1, 2, 3], "pt1posx": 4, "numpts": 2})]}
     out["writer/a list field by its label"] = {"operators": [
@@ -1160,6 +1185,32 @@ def _component_wire_shapes():
         "operators": [op("s1", "SOP", "sphere"), op("s2", "SOP", "sphere"),
                       op("conv", "CHOP", "sopto")],
         "connections": [{"from": "s1", "to": "conv"}, {"from": "s2", "to": "conv"}]}
+    # a component as the source, and a source parameter beside the wire (ticket 168)
+    for family, kind, (sf, st) in (("CHOP", "sopto", ("SOP", "sphere")),
+                                   ("CHOP", "topto", ("TOP", "noise")),
+                                   ("CHOP", "datto", ("DAT", "table")),
+                                   ("TOP", "chopto", ("CHOP", "noise")),
+                                   ("SOP", "chopto", ("CHOP", "noise")),
+                                   ("DAT", "chopto", ("CHOP", "noise")),
+                                   ("DAT", "sopto", ("SOP", "sphere"))):
+        for src in ("shape", "shape/out1"):
+            ops = [comp("shape", [op("gen", sf, st), op("out1", sf, "out")]),
+                   op("conv", family, kind)]
+            level = {"operators": ops, "connections": [{"from": src, "to": "conv"}]}
+            out[f"conversion/{src} into {kind} {family}"] = level
+            out[f"conversion/{src} into {kind} {family}, one level down"] = {
+                "operators": [dict(comp("x", ops), connections=level["connections"])]}
+    for label, value in (("the same operator", "s1"), ("another operator", "s2"),
+                         ("another operator, an expression", "op('s2')"),
+                         ("an expression that names no one operator", "me.name")):
+        out[f"conversion/a wire and a parameter, {label}"] = {
+            "operators": [op("s1", "SOP", "sphere"), op("s2", "SOP", "sphere"),
+                          op("conv", "CHOP", "sopto", parameters={"sop": value})],
+            "connections": [{"from": "s1", "to": "conv"}]}
+    out["conversion/a SOP into chopto SOP beside its chop"] = {
+        "operators": [op("g", "SOP", "grid"), op("n", "CHOP", "noise"),
+                      op("conv", "SOP", "chopto", parameters={"chop": "n"})],
+        "connections": [{"from": "g", "to": "conv"}]}
     out["count/four levels deep"] = {
         "operators": [op("a"), comp("b", [op("x"), comp("deep", [op("y"), op("z")])])],
         "containers": [{"name": "box", "children": [op("k")], "containers": [

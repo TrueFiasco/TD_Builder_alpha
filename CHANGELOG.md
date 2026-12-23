@@ -900,6 +900,21 @@
   `offline.md` gains one line: a parameter a design leaves out starts where a new operator
   starts, if the KB in use records that, with the two answer fields that say so
   (`new_operator_starts_at`, `default_note`). A test holds both names against the server's code.
+- **The how-to skill has a small GLSL TOP shader to start from** (ticket 155, from ticket
+  148; guidance text and one test, no tool changes). Since ticket 148 the skill sends a
+  small pixel shader away from the GLSL expert, and none of its files said what such a
+  shader must not miss: the output is declared by the shader, the coordinate is `vUV.st`,
+  no `#version` line, the colour goes through `TDOutputSwizzle()`, the size is
+  `uTDOutputInfo.res.zw`, a uniform is declared and set on the Vectors page. The KB does
+  not say it either: the `glslTOP` example holds its operators and their settings, in
+  full as in short form, and not the text of its shaders. `glsl.md` gains one section, a
+  shader of ten lines with these facts as its remarks, where its text goes in an open
+  project and in a design, and when to load the expert: for a larger shader, a compute
+  shader or any GLSL POP. The expert's prompt stays the home of the facts:
+  `tests/unit/test_skill_glsl_top_skeleton.py` reads all eleven of ticket 132's list
+  (`TOP_MUST_NOT_MISS`) out of part 1 of it and fails when either side changes alone, or
+  when the list grows and the skill does not. `SKILL.md` and the experts table are
+  unchanged. No model run has compared the skill with and without the section.
 - **Two sentences of the how-to skill agree with the rule and the tool they speak of** (ticket
   146, from the code review of 2026-12-23; guidance text and tests only). `layout.md` says how
   "start at `(0, 0)`" goes with the always-on "never (0,0)": the rule means an operator left

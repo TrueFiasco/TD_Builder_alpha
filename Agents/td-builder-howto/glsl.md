@@ -32,6 +32,29 @@ happens), and reports each one's status in one call.
 - `WARNING:`: not fatal, but read them (an unassigned uniform, a deprecated feature, type narrowing) and surface them to the user even when there are no errors.
 - **"Compiled Successfully" in the Info DAT + non-empty `op.warnings()` is a silent failure.** The Info DAT carries the compile output; `op.warnings()` the op's parameter and binding warnings. Typical cause: a uniform assigned on the wrong UI page (Constants instead of Vectors on a GLSL TOP), an unbound sampler. The shader runs; the uniform you assigned silently reads as 0 (GLSL TOP; on a GLSL MAT its value is undefined, seen on 2025.33550 only). Surface `op.warnings()` to the user whenever it is populated, even on a clean compile.
 
+## A small GLSL TOP pixel shader
+
+Start from this text. (The KB's `glslTOP` example gives the operators and their settings, not the text of its shaders.)
+
+```glsl
+// No #version line, and do not declare vUV, sTD2DInputs or uTDOutputInfo: TouchDesigner adds them.
+uniform float uGain;   // you declare it, and set it on the Vectors page: vec0name = 'uGain', vec0valuex
+out vec4 fragColor;    // you declare it
+void main() {
+    vec2 uv = vUV.st;                  // 0 to 1; vUV is a vec3
+    vec2 size = uTDOutputInfo.res.zw;  // width and height in pixels; .xy holds 1/width and 1/height
+    vec2 p = (uv - 0.5) * vec2(size.x / size.y, 1.0);
+    vec4 color = vec4(vec3(step(length(p), 0.25) * uGain), 1.0);
+    fragColor = TDOutputSwizzle(color);  // puts the channels right in a one- or two-channel pixel format
+}
+```
+
+With an input wired, sample it: `texture(sTD2DInputs[0], uv)`. `uTD2DInfos` exists only then; with no input it is an undeclared identifier. A uniform that is declared but not set on a page reads 0, and only `op.warnings()` says so.
+
+In an open project the text goes into the DAT that the operator's `pixeldat` names. In a design for `td_build_project` it goes into the operator's `shader` field, and the value into its `uniforms`: `[{"name": "uGain", "value": 1.0}]`.
+
+For a larger shader, a compute shader or any GLSL POP, load the GLSL expert first: `get_expert_prompt(expert_name="td_glsl_expert", phase="build")`.
+
 ## Checking a GLSL compile by hand
 
 ```python

@@ -1987,6 +1987,22 @@ def _type_refusal(design: Dict) -> Optional[dict]:
     }
 
 
+def _validate_finding(found) -> dict:
+    """One error or warning of td_validate's answer: the validator's stage, message and
+    severity, and where it is (``location``) when the validator says where.
+
+    Ticket 144: the answer had the three fields alone, so an operator of a type that
+    does not exist was named by no name and no path. ``location`` is the validator's own
+    (``ValidationError.location``) and the place td_build_project writes in brackets
+    after the same sentence (``_type_refusal``): ``/project1/c/n1.type`` for a node inside
+    a component, ``operators[1].type`` at the top level, ``connections[0].to`` for a
+    wire. A finding the validator gives no location has no such field."""
+    said = {"stage": found.stage, "message": found.message, "severity": found.severity}
+    if found.location:
+        said["location"] = found.location
+    return said
+
+
 def _with_table_data(design_like, table_data):
     """(the design with the rows of the tool's ``table_data`` argument in it, None), or
     (None, an ERROR envelope) when one table gets two different sets of rows.
@@ -4264,10 +4280,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     "valid": report.valid,
                     "total_errors": report.total_errors,
                     "total_warnings": report.total_warnings,
-                    "errors": [{"stage": e.stage, "message": e.message, "severity": e.severity}
-                              for e in report.get_errors()],
-                    "warnings": [{"stage": w.stage, "message": w.message, "severity": w.severity}
-                                for w in report.get_warnings()]
+                    "errors": [_validate_finding(e) for e in report.get_errors()],
+                    "warnings": [_validate_finding(w) for w in report.get_warnings()]
                 }
 
                 if verbose:

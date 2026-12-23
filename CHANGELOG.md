@@ -356,6 +356,22 @@
   unseen are corrected against the shipped files. It also records a fault it found, as an
   expected failure: the parser reads an on/off switch as a number and drops its saved
   value (fixed since, ticket 75).
+- **`td_validate` says where each error and warning is** (ticket 144; the offline server's
+  answer only, the validator is unchanged). For an operator inside a component whose type
+  does not exist the tool answered with stage, message and severity alone: no name and no
+  path, also with `"verbose": true`. `td_build_project` names the place in brackets for the
+  same design. Every error and warning of the answer now has the validator's place in a
+  field of its own, `"location"`: `/project1/c/n1.type` for a node inside a component,
+  `operators[1].type` at the top level, `connections[0].to` for a wire. For an operator
+  type it is the place `td_build_project` writes in brackets. A finding for which the
+  validator has no place has no such field: the sentences for a design that cannot be read
+  name the node themselves. No message text changed; the tool's description and schema are
+  the same. Measured with KB 0.2.2 on 919 designs, plain and verbose (the corpus of
+  `scripts/design_corpus/` without the designs from the tests, and four invalid ones made
+  for this): each of the 1,838 answers is the former answer once `location` is taken out,
+  and 734 of them gained one. The places make the answer longer, and `td_validate` does not
+  cut its answer: forty unknown types in four components take 6,205 bytes (4,285 before),
+  and such an answer stays under the 24,576-byte answer budget up to 159 errors (233 before).
 - **A `.toe` build embeds its shader text by default** (ticket 72; behaviour change, owner
   ruling 2026-12-23: "Embed by default"). A `.toe` built with no `standalone` key is now
   one self-contained file, as a `.tox` already was: its docked shader, script and table

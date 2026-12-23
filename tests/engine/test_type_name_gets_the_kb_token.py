@@ -481,7 +481,7 @@ def test_no_alias_table_entry_gives_another_word_for_an_operator_the_kb_has():
     their own for an operator the KB has."""
     index = op_types.load_build_token_index()
     tokens = set(index.values())
-    assert len(op_types.OP_TYPE_MAP) >= 200
+    assert len(op_types.OP_TYPE_MAP) >= 189    # 205 less the 16 that ticket 143 took out
     wrong = []
     for key in op_types.OP_TYPE_MAP:
         got = op_types.resolve(key)

@@ -11,4 +11,4 @@ from cli.td_convert import main  # noqa: E402  (unified_system/cli)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

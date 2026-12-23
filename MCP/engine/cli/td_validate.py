@@ -20,7 +20,7 @@ from pathlib import Path
 UNIFIED_SYSTEM_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(UNIFIED_SYSTEM_ROOT))
 
-from api.validate import build_validation_stack, validate_finding
+from api.validate import build_validation_stack, refused_answer, validate_finding
 
 
 def main():
@@ -38,7 +38,11 @@ Examples:
 Exit codes:
   0 - Network is valid
   1 - Network has errors
-  2 - Command error (file not found, invalid JSON, etc.)
+  2 - Command error (file not found, invalid JSON, no knowledge base, etc.)
+
+A design that is refused before its checks (an operator without a type, a value no
+build reads) has errors like any other with --json: the answer on the output, code 1.
+Without --json it is one sentence on the error channel, code 2.
         """
     )
 
@@ -105,12 +109,19 @@ Exit codes:
         else:  # canonical
             network = converter.from_canonical(network_json)
     except Exception as e:
+        # A design that is refused before its checks is a verdict, and --json gives the
+        # td_validate tool's answer for it (ticket 181). Anything else is no verdict.
+        problems = getattr(e, "problems", None)
+        if args.json and problems:
+            print(json.dumps(refused_answer(problems), indent=2))
+            return 1
         print(f"Error: Failed to convert network: {e}", file=sys.stderr)
         return 2
 
     # Validate
     try:
-        project_name = network_json.get("meta", {}).get("project_name", "network")
+        meta = network_json.get("meta") if isinstance(network_json, dict) else None
+        project_name = (meta.get("project_name") if isinstance(meta, dict) else None) or "network"
         report = validator.validate(network, project_name)
     except Exception as e:
         print(f"Error: Validation failed: {e}", file=sys.stderr)

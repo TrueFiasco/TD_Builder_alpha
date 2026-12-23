@@ -186,8 +186,11 @@ def test_a_refusal_names_the_whole_way_down(tmp_path, mode):
 
 
 @BOTH
-def test_a_conversion_operator_reads_the_component_of_its_own_level(tmp_path, mode):
+def test_a_conversion_operator_reads_the_component_of_its_own_level(tmp_path, monkeypatch, mode):
     """The source parameter a wire sets goes the same way (ticket 168)."""
+    if not (_REPO_ROOT / "KB" / "operators.json").exists():     # the names of parameters
+        monkeypatch.setattr(bridge, "resolve_param_name", lambda kind, family, name: name)
+
     def level(comp):
         return [_comp(comp, [_op("g", "box", "SOP"), _op("out1", "out", "SOP")], [("g", "out1")]),
                 _op("c", "sopto", "CHOP")]

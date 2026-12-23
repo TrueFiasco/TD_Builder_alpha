@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Dict, Optional, Tuple
 
 from . import design as _design
+from . import kb_operators as _kb_operators
 
 logger = logging.getLogger(__name__)
 
@@ -83,22 +84,20 @@ def _kb_index() -> Dict[str, str]:
         return _kb
     index: Dict[str, str] = {}
     try:
-        from paths import KB_OPERATORS  # lazy: repo-root module
-        data = json.loads(Path(KB_OPERATORS).read_text(encoding="utf-8"))
-        entries = data.get("operators", [])
+        entries = _kb_operators.entries()
     except Exception:  # noqa: BLE001 - no knowledge base: only the file itself answers
-        entries = []
+        entries = ()
     resolved = []
     for o in entries:
-        if not isinstance(o, dict) or o.get("type") != "operator":
+        if o.type != "operator":
             continue
-        fam = str(o.get("family") or "").upper()
-        name = str(o.get("name") or "")
+        fam = str(o.family or "").upper()
+        name = str(o.name or "")
         if fam not in FAMILIES or not name:
             continue
         base = name[: -len(fam)].strip() if name.endswith(fam) else name
-        token = str(o.get("build_token") or "")
-        cls = str(o.get("python_class") or "")
+        token = str(o.build_token or "")
+        cls = str(o.python_class or "")
         found = None
         for cand in ((cls[: -len("_Class")] if cls.endswith("_Class") else ""), base,
                      token.split(":", 1)[1] if ":" in token else ""):

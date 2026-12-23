@@ -21,10 +21,11 @@ The order of the rules, first hit wins:
   6. the ``noiseCHOP`` form;
   7. a family guessed from the name of the container the node is in, else TOP.
 """
-import json
 import logging
 import re
 from typing import Callable, Optional
+
+from . import kb_operators as _kb_operators
 
 logger = logging.getLogger(__name__)
 
@@ -333,20 +334,17 @@ def load_build_token_index() -> dict:
     if _BUILD_TOKEN_INDEX is None:
         _BUILD_TOKEN_INDEX = {}
         try:
-            from paths import KB_OPERATORS  # lazy: no import-time repo dependency
-            with open(KB_OPERATORS, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            for o in data.get("operators", []):
-                bt = o.get("build_token")
-                fam = o.get("family")
-                name = o.get("name")
+            for o in _kb_operators.entries():
+                bt = o.build_token
+                fam = o.family
+                name = o.name
                 if not bt or not fam or not name or ":" not in bt:
                     continue
                 aliases = set()
                 base = name[: -len(fam)].strip() if name.endswith(fam) else name
                 aliases.add(alnum(base))                       # display-derived token
                 aliases.add(alnum(bt.split(":", 1)[1]))        # the build token's own type
-                tdc = o.get("python_class") or ""
+                tdc = o.python_class or ""
                 if tdc.endswith("_Class"):
                     cls_base = tdc[: -len("_Class")]
                     # strip the family only as a trailing suffix; a global replace would

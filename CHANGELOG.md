@@ -305,6 +305,14 @@
   rule names the file that holds it, and `SKILL.md` no longer says to read "this whole file".
   Its session-start steps are for a project open in TouchDesigner, not for an offline build.
   `offline.md` names `td-network-analysis` for a project file the agent did not build.
+- **The how-to skill says why a POP or a material renders nothing** (ticket 119, the waiting
+  halves of tickets 42 to 44 and part of 05). `pops-and-rendering.md` gains: a POP made by a
+  script inside a Geometry COMP starts with its render flag off; points without primitives are
+  not drawn; what to check when a PBR or Phong render is black; never pulse `outputshader` from
+  a script; read an instancing field name from the source's own list; `delayed=True` on a read;
+  attributes are looked up by name. `live.md` says a wrong menu word set by a script lands on
+  the first entry with no error. Each fact was seen on 2025.33550, and the silent failures have
+  a KB note that takes effect at the next KB rebuild.
 - **The skill names the expert prompts** (ticket 20): `td-builder-howto` lists the six
   experts, what each is for and when to fetch it, and a test keeps the table, the expert
   folders and `get_expert_prompt` in step. Its manual GLSL compile check and old-name

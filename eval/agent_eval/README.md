@@ -159,8 +159,9 @@ code + mode + value). Assertion vocabulary (closed set, in `score.py`):
 - `artifact`: `tox`/`toe` (existence + expanded `.dir`), `ops_present`/`ops_absent`
   (type + min-count), `wires` (type-adjacency), `params` (code/mode/value/
   value_contains/value_re), `parm_line_re`, `network_has` (block/regex),
-  `n_file` (first_line/re/not_re), `work_file_re` (file-backed shaders beside
-  the artifact), `min_total_ops`, `min_families`, `absent`.
+  `n_file` (first_line/re/not_re), `work_file_re` (a docked shader's text, embedded
+  in the DAT by default or in a linked file beside the artifact), `min_total_ops`,
+  `min_families`, `absent`.
 - `response` (model lane only): `must_match` / `must_not_match` over the
   assistant text.
 - `validate`: `"PASS"` runs the 7-stage `ValidationPipeline` **out-of-band** on

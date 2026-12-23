@@ -3,6 +3,25 @@
 ## Unreleased
 
 ### Changed
+- **A `.toe` build embeds its shader text by default** (ticket 72; behaviour change, owner
+  ruling 2026-12-23: "Embed by default"). A `.toe` built with no `standalone` key is now
+  one self-contained file, as a `.tox` already was: its docked shader, script and table
+  DATs hold their text, nothing is linked and no `shaders/` folder is written. Until now a
+  `.toe` linked each shader by relative path (`shaders/<op>.glsl`, sync on), needed that
+  folder beside it, and the build answer did not say so. **To get the old behaviour back,
+  put `"standalone": false` in the design**: the files are written and linked by relative
+  path with sync on, as before, in a `.toe` or a `.tox`. A DAT's own `"file"` and `"sync"`
+  link only then; in a default build its text is embedded (with no text in the design, an
+  existing file's text is read in) and `warnings` says how to link it. **A default build no
+  longer reads a hand-edited docked file** such as `shaders/<op>_pixel.glsl` when the
+  design gives no shader text: it embeds the stub shader and `warnings` names the file it
+  did not use. Put the shader in the design, or build with `"standalone": false`. Every
+  build answer now has `files_needed`: `none: <name>.toe is self-contained (…)`, or the
+  folder and every file the build links and that must stay beside the project, and any
+  component file it loads by path. A default rebuild over an earlier linked build says in
+  `warnings` that the `shaders/` folder there is no longer used; it does not delete it.
+  Links stay relative, never absolute (ticket 17). The `td_build_project` description, the
+  skill's error table and the GLSL expert prompts say the same.
 - **Edits are named once, and a refused wire says what TouchDesigner kept** (tickets 58
   and 62; MCP API 1.13.1, rebuilt `mcp_webserver_base.tox`). The edit record
   `get_mutation_status` reports (`last_mutation.tool`) now uses the tool's name, as the

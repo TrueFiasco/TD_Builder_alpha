@@ -1238,10 +1238,11 @@
   binding, and a custom parameter's default binding. `register_component` joined them, so
   a bound parameter came back as `op('./a').par.X op('./a').par.X`, which is not valid
   Python. The mode number of the saved line says which texts are there and which mode is
-  in use, and the record now holds one: the binding of a bound parameter, else the first
-  text saved. A line the mode number does not account for is still reported whole. In the
-  palettes of 2025.33070 and 2025.33550 this changes 35 parameters of 4 components (34
-  were doubled, one tripled) and nothing else. The default is still marked as an
+  in use, and the record now holds one: the binding of a bound parameter, else its
+  expression (since ticket 124 a parameter at its constant reports the constant). A line
+  the mode number does not account for is still reported whole. In the palettes of
+  2025.33070 and 2025.33550 this changes 35 parameters of 4 components (34 were doubled,
+  one tripled) and nothing else. The default is still marked as an
   expression; the record has no field that says "binding", and none was added. Register a
   component again to refresh its record. The shipped KB does not change.
 - **A nightly replay compare that compared too little is red** (ticket 67). It exited 0
@@ -1401,6 +1402,23 @@
   (`value:`) and one `audio_reactive_visuals` range reached the KB as `op.param=` with
   nothing after; they arrive at the next KB build. A test fails when a recipe's setting
   comes out empty.
+- **A parameter of a registered component that sits at its constant reports the
+  constant** (ticket 124; review of pull request 162, finding 43). TouchDesigner keeps
+  the text of an expression or a binding that is switched off, beside the value in use.
+  `register_component` took any such text for the parameter's default expression and did
+  not give the value: `Stringfieldwidth` of the palette's `masterStringField` read
+  "default expression: None" where it is 119. The mode number of the saved line says
+  which one is in use. Read live in TouchDesigner 2025.33550 on parameters of three
+  palette components and on a copy with one parameter per mode: `eval()` gave the
+  constant on every one whose mode number says constant, and the text on the expression
+  and the binding that are in use. The record now holds the value in use. The unused
+  text is left out: it has no effect until someone switches the parameter's mode. A
+  colour or another parameter of several values had no default as soon as one of its
+  pieces had such a text; it now has one when all its pieces are at their constants. In
+  the palette of 2025.33070 and in that of 2025.33550 this changes 483 parameters of 95
+  components each: 274 held an unused text (464 or 465 were marked as an expression, 190
+  or 191 are now) and 209 had no default. Nothing else in a record changes. Register a
+  component again to refresh its record. The shipped KB does not change.
 - **The designer's build prompt no longer points at the operator index** (ticket 62):
   that index was quarantined with `td_operators_v2.yaml`; the sentence now says what the
   KB covers and how it marks retired operators, as `plan.md` does. A test fails if an

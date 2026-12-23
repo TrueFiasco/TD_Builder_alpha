@@ -27,6 +27,10 @@ list lacks it.
 The value a new operator starts with, where it is not the declared default, is
 data of its own (starting_values_path, made by gen_starting_values.py); load()
 adds it and apply() writes it on the parameter as ``starts_at``.
+
+Which parameters take a file or a folder comes from the engine's own list
+(FILE_PARAMETERS, made by gen_file_parameters.py), which the builder reads too;
+apply() writes TouchDesigner's style word on the parameter as ``file_style``.
 """
 from __future__ import annotations
 
@@ -45,6 +49,12 @@ DATA_DIR = Path(__file__).resolve().parent / "corrections_data"
 ANY_WORD = "keeps_any_word"
 # On a parameter that starts elsewhere than its declared default: {"val": ...} or {"expr": ...}.
 STARTS_AT = "starts_at"
+# On a parameter that takes a file or a folder: TouchDesigner's style word for it.
+FILE_STYLE = "file_style"
+FILE_STYLES = ("File", "Folder", "FileSave")
+# {token: {parameter: style}}, a data file of the engine: the builder reads it at run time.
+FILE_PARAMETERS = (Path(__file__).resolve().parents[1] / "MCP" / "engine" / "core"
+                   / "file_parameters.json")
 
 
 class CorrectionError(ValueError):
@@ -78,7 +88,7 @@ def input_paths(td_build: str) -> list[Path]:
     """The tracked files load() reads (for sources.lock)."""
     extra = any_word_path(td_build)
     return [data_path(td_build), measured_names_path(td_build),
-            starting_values_path(td_build)] + [extra] * extra.is_file()
+            starting_values_path(td_build), FILE_PARAMETERS] + [extra] * extra.is_file()
 
 
 def _add_any_word(data: dict, path: Path) -> None:
@@ -101,19 +111,23 @@ def _add_any_word(data: dict, path: Path) -> None:
 def load(td_build: str) -> tuple[dict, dict[str, set[str]]]:
     """(corrections, {operator name: measured parameter names}) for a build.
     Raises when a file is missing or names another build. The corrections include the
-    starting values and, when any_word_path() is there, its menus that keep any word."""
+    starting values, the parameters that take a file or a folder and, when any_word_path()
+    is there, its menus that keep any word."""
     p, n, s = data_path(td_build), measured_names_path(td_build), starting_values_path(td_build)
-    for f, made_by in ((p, "gen_corrections"), (n, "gen_corrections"), (s, "gen_starting_values")):
+    for f, made_by in ((p, "gen_corrections"), (n, "gen_corrections"), (s, "gen_starting_values"),
+                       (FILE_PARAMETERS, "gen_file_parameters")):
         if not f.is_file():
             raise CorrectionError(
                 f"no KB corrections for TouchDesigner {td_build}: {f} is missing. "
                 f"Generate them with kb_build/{made_by}.py.")
-    data, starts = (json.loads(f.read_text(encoding="utf-8")) for f in (p, s))
-    for f, doc in ((p, data), (s, starts)):
+    data, starts, files = (json.loads(f.read_text(encoding="utf-8"))
+                           for f in (p, s, FILE_PARAMETERS))
+    for f, doc in ((p, data), (s, starts), (FILE_PARAMETERS, files)):
         if str(doc.get("td_build")) != str(td_build):
             raise CorrectionError(f"{f.name} is for TouchDesigner {doc.get('td_build')}, "
                                   f"the census for {td_build}")
     data[STARTS_AT] = starts["operators"]
+    data[FILE_STYLE] = files["operators"]
     if any_word_path(td_build).is_file():
         _add_any_word(data, any_word_path(td_build))
     measured: dict[str, set[str]] = {}
@@ -255,6 +269,17 @@ def _dedupe(params: list[dict]) -> int:
     return dropped
 
 
+def token_of(record: dict) -> str:
+    """The token the builder writes for a registry record: its ``build_token``, or for a
+    record without one the family and the name without its spaces."""
+    token, fam = record.get("build_token"), str(record.get("family") or "").upper()
+    if isinstance(token, str) and ":" in token:
+        return token
+    name = str(record.get("name") or "")
+    base = name[: -len(fam)] if fam and name.endswith(fam) else name
+    return f"{fam}:{re.sub(r'[^a-z0-9]', '', base.lower())}"
+
+
 def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
           param_description: Callable[[Optional[str], str], Optional[str]],
           summary: Callable[[str], Optional[str]],
@@ -275,7 +300,7 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
                              "types", "limits", "former_names", "menu_blocks", "new_operators",
                              "descriptions", "machine_menus", "updated", "menu_words",
                              "menu_words_filled", "typed_menu", "former_words", "defaults",
-                             "any_word", STARTS_AT)}
+                             "any_word", STARTS_AT, *FILE_STYLES)}
     by_key = {(o.get("family"), o.get("name")): o for o in operators}
 
     def find(fam: str, name: str, why: str) -> dict:
@@ -573,6 +598,19 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
         counts[STARTS_AT] += p.get(STARTS_AT) != start
         p[STARTS_AT] = dict(start)
 
+    # A field beside the type, which stays "string" for everything that reads it.
+    by_token: dict[str, list[dict]] = {}
+    for o in operators:
+        by_token.setdefault(token_of(o), []).extend(o.get("parameters") or [])
+    for token, codes in data.get(FILE_STYLE, {}).items():
+        for code, style in codes.items():
+            hits = [p for p in by_token.get(token, ()) if p.get("code") == code]
+            if not hits:
+                raise CorrectionError(f"{FILE_STYLE}: {token} {code} is not in the registry")
+            for p in hits:
+                counts[style] += p.get(FILE_STYLE) != style
+                p[FILE_STYLE] = style
+
     # A pointer must point somewhere real.
     for name, lc in data.get("lifecycle", {}).items():
         succ = lc.get("successor")
@@ -712,4 +750,6 @@ def summary_line(counts: dict[str, int]) -> str:
         f"  menus TouchDesigner fills from the machine, values dropped: {c['machine_menus']}",
         f"  menus that keep any word, marked: {c['any_word']}",
         f"  parameters that start elsewhere than their default: {c[STARTS_AT]}",
+        f"  parameters that take a file: {c['File']}, a folder: {c['Folder']}, "
+        f"name a file the operator writes: {c['FileSave']}",
     ])

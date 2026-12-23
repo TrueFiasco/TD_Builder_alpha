@@ -206,7 +206,13 @@ def type_refusal(design: Dict, converter, validator) -> Optional[dict]:
     sentences, each of the semantic stage's with the place it points at. A type with no
     family is refused at the top level; inside a component the builder places it, and it
     is refused when the operator it becomes does not exist.
+
+    A wrapper no build would read whole comes first (``the_design_itself``, ticket 151):
+    the types in it are not the fault to name.
     """
+    refused = the_design_itself(design)[1]
+    if refused:
+        return refused
     try:
         found = validator.type_findings(converter, design)
     except Exception:  # noqa: BLE001 -- a fault of the check itself: the builder names what it cannot write
@@ -245,6 +251,59 @@ def operator_count(design, as_tox: bool) -> int:
     except Exception:  # noqa: BLE001 -- a count never fails a build that wrote its file
         ops = design.get("operators") if isinstance(design, dict) else None
         return len(ops) if isinstance(ops, list) else 0
+
+
+def the_design_itself(design_like):
+    """(the design out of its ``{"network_design": {...}}`` wrapper, None), or (None, an
+    ERROR envelope) for a wrapper no build would read whole.
+
+    Ticket 151: the builders took a design out of that wrapper, and everything in front
+    of them here did not: the rows of the ``table_data`` argument were put on the wrapper
+    and the Table DAT was built empty. A design inside any other key (``"network"``,
+    ``"design"``) was built as an empty project with SUCCESS. The sentences are
+    ``core/design.wrapper_problems``, the ones td_validate gives. A design-level
+    ``palette`` key keeps its own sentence (``reject_design_level_palette``), and so does
+    an empty object (``no_design_given``)."""
+    if not isinstance(design_like, dict) or not design_like or "palette" in design_like:
+        return design_like, None
+    from core import design as design_reader
+    problems = design_reader.wrapper_problems(design_like)
+    if problems:
+        return None, {
+            "status": "ERROR",
+            "message": " ".join(problems),
+            "hint": "td_validate gives the same answer before a build.",
+        }
+    return design_reader.network_of(design_like), None
+
+
+def no_design_given(arguments) -> Optional[dict]:
+    """The ERROR envelope for a call of td_build_project that gives it no design, or None.
+
+    Ticket 151: such a call built an empty project and answered SUCCESS with
+    ``"operators": 0``. The likely ones hold a design where this tool does not look: under
+    ``network`` (td_validate's name for it), or its lists as arguments of their own. The
+    sentence names what the call holds. A design that is meant to be empty is
+    ``{"operators": []}`` and is built."""
+    if arguments.get("network_design") or arguments.get("design"):
+        return None
+    from core import design as design_reader
+    lists = design_reader.DESIGN_LISTS
+    under = [key for key, value in arguments.items() if isinstance(value, dict)
+             and any(name in value for name in (*lists, "network_design"))]
+    loose = [key for key in lists if key in arguments]
+    held = ""
+    if under:
+        held = f' The call holds a design under "{under[0]}", which this tool does not read.'
+    elif loose:
+        held = (" The call holds " + ", ".join(f'"{key}"' for key in loose)
+                + " as arguments of their own, which this tool does not read.")
+    return {
+        "status": "ERROR",
+        "message": ('td_build_project was given no design, so nothing would be built. Give it '
+                    f'as "network_design": {design_reader.DESIGN_FORM}.{held}'),
+        "hint": "td_validate takes the same design as its `network` argument.",
+    }
 
 
 def with_table_data(design_like, table_data):
@@ -287,6 +346,15 @@ async def run_build(network_design, design, table_data, project_name, output_dir
     # accepts a flat design).
     if not network_design and mode == "toe" and design:
         network_design = dict(design)
+    # Ticket 151: the design itself from here on, so the table rows, the palette guard,
+    # the builder and the counts of the answer all read one object.
+    if network_design:
+        network_design, werr = the_design_itself(network_design)
+    else:
+        design, werr = the_design_itself(design)
+    werr = werr or (None if network_design or design else no_design_given({}))
+    if werr:
+        return werr
     # Ticket 78: the rows of the `table_data` argument go into whichever design is built,
     # so network.get("table_data") sees them on every route.
     if network_design:

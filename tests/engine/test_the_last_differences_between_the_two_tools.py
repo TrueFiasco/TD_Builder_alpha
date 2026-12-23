@@ -175,7 +175,8 @@ STILL_WRITTEN = {
 
 
 @BOTH
-@pytest.mark.parametrize("case", list(STILL_WRITTEN))
+@pytest.mark.parametrize("case", [    # the build looks a GLSL TOP's parameter up in the KB
+    pytest.param(c, marks=pytest.mark.requires_kb) if "GLSL" in c else c for c in STILL_WRITTEN])
 def test_a_source_the_build_writes_as_it_stands_still_builds(case, tox, tmp_path):
     """Ticket 153 moves no design from built to refused for a wire. td_validate answers these
     as before, the first in the new sentence."""

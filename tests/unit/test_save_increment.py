@@ -1105,3 +1105,37 @@ def test_a_try_inside_a_try_hands_its_folders_on(td_like, tmp_path):
     (tmp_path / "sub" / "b.1.toe").write_bytes(b"the user's b.1")
     r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
     assert r["success"] is False and proj.calls == []
+
+
+# Found by running the review's 99,220 script cases again on the first form of the
+# fix: 16 of them, all a ``finally`` after a body that may have stopped short.
+
+_FINALLY = ("try:\n    op('/nothing')\n    project.save('<dir>/sub/a.1.toe')\n"
+            "finally:\n    project.save('b.1.toe')\n")
+
+
+@pytest.mark.parametrize("script", [
+    _FINALLY,
+    "try:\n" + "".join("    " + line + "\n" for line in _FINALLY.splitlines())
+    + "except Exception:\n    pass\n",
+])
+@pytest.mark.parametrize("where", ["", "sub"])
+def test_a_finally_runs_after_however_much_of_the_body_ran(td_like, tmp_path, script, where):
+    """Without a handler the body has run to its end by the time the statement AFTER
+    the ``try`` does, but not by the time its ``finally`` does: there the project can
+    be where it was, or where the body's save put it."""
+    (tmp_path / "sub").mkdir()
+    (tmp_path / where / "b.1.toe").write_bytes(b"the user's b.1")
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
+    assert r["success"] is False, "a finally was read as if its body had run to the end"
+    assert proj.calls == []
+    assert os.path.join(str(tmp_path), where, "b.1.toe") in r["error"]
+
+
+def test_after_a_finally_that_saves_nothing_the_body_has_run(td_like, tmp_path):
+    (tmp_path / "sub").mkdir()
+    script = ("try:\n    project.save('<dir>/sub/a.1.toe')\nfinally:\n    op('/nothing')\n"
+              "project.save('b.1.toe')\n")
+    r, _proj = _script_save(td_like, tmp_path, script, {"b.1.toe": b"the user's b.1"},
+                            prefs=_Prefs(value=0))
+    assert r["success"] is True, r.get("error")

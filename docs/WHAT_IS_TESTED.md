@@ -196,6 +196,25 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     returned every point of a Grid POP, with `startIndex` and `count` the five asked for; a new
     Camera COMP stands at `tz` 5, and at `tz` -5 a render of a sphere at the origin was empty.
     Not compiled on 2025.33070.
+  - The small GLSL TOP shader of the how-to skill's `glsl.md` (ticket 155, pull request 226), in a
+    scratch container deleted afterwards (nine calls, installed MCP API 1.15.0): compiled with no
+    error or warning; its uniform set on the Vectors page arrives; its disc is round, so
+    `uTDOutputInfo.res.zw` is the size in pixels. A remark beside its last code line was reworded
+    after the compile, its code was not. Its alpha first read as red, which is the reader:
+    `TOP.sample()` gives red again as its fourth value, by pixel and by `u`/`v`, and
+    `numpyArray()` holds the real alpha. One pixel each of a TOP that holds (0.1, 0.2, 0.3, 0.4),
+    from a shader with and without `TDOutputSwizzle()` and from a Constant TOP:
+
+    | Operator | Pixel format | `sample()` | `numpyArray()` |
+    |---|---|---|---|
+    | GLSL TOP, with and without the call | `rgba32float` | 0.1, 0.2, 0.3, 0.1 | 0.1, 0.2, 0.3, 0.4 |
+    | GLSL TOP, with and without the call | As created (8 bit) | 0.098, 0.2, 0.298, 0.098 | 0.098, 0.2, 0.298, 0.4 |
+    | GLSL TOP, with the call | `a32float` | 0, 0, 0, 0 | 0, 0, 0, 0.4 |
+    | GLSL TOP, without the call | `a32float` | 0, 0, 0, 0 | 0, 0, 0, 0.1 |
+    | Constant TOP, premultiply off | `rgba32float` | 0.1, 0.2, 0.3, 0.1 | 0.1, 0.2, 0.3, 0.4 |
+
+    So the call changes nothing in the two RGBA formats read, and an alpha-only format needs it.
+    Neither was read on 2025.33070.
 
 Sources: [CHANGELOG.md](../CHANGELOG.md) (the 0.2.1 section; "The knowledge base is rebuilt"; "Live
 tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-point entries);
@@ -205,7 +224,7 @@ tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-
 [reports/ticket80-eval-follow-ups.md](../reports/ticket80-eval-follow-ups.md) (section 5, the
 compile test); the descriptions of pull requests 104, 106, 107, 113, 114, 117, 119, 122, 125,
 126, 127, 129, 131, 132, 134, 137, 140, 141, 144, 151, 159, 165, 166, 170, 175, 182, 198
-(its "Measurements" section) and 218 (ticket 132's table), and the comment on pull request 192 that records ticket 101's live
+(its "Measurements" section), 218 (ticket 132's table) and 226 ("Compiled in TouchDesigner"), and the comment on pull request 192 that records ticket 101's live
 proof; [KNOWN_ISSUES.md](KNOWN_ISSUES.md) ("A built file names an older build", "Texture Map POP
 `outsidenearfaru/v/w` from a built file"). Kept
 outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written comparison with

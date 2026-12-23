@@ -1,6 +1,6 @@
 # Shaders: GLSL TOP, GLSL POP and GLSL MAT
 
-This file is part of the `td-builder-howto` skill. [SKILL.md](SKILL.md) says when to read it.
+Part of `td-builder-howto`. [SKILL.md](SKILL.md) says when to read this file.
 
 ### 2. GLSL compile errors are invisible via `.errors()`
 
@@ -29,8 +29,29 @@ recompiles on its next cook, and no mutation receipt exists for a file edit. Cal
 GLSL op fed by a DAT synced to that file, force-cooks them (so the recompile actually
 happens), and reports each one's status in one call.
 
-**Without the tool** (it does the same): after ANY edit to a GLSL TOP or GLSL POP, read its Info DAT (`op('<node>_info').text`) for errors and warnings in the same pass, and read `op('<node>').warnings()` separately. The script is in [reference.md](reference.md#checking-a-glsl-compile-by-hand). The Info DAT is the source of truth for compile status.
+**Without the tool** (it does the same): after ANY edit to a GLSL TOP or GLSL POP, read its Info DAT (`op('<node>_info').text`) for errors and warnings in the same pass, and read `op('<node>').warnings()` separately. The script is under [Checking a GLSL compile by hand](#checking-a-glsl-compile-by-hand). The Info DAT is the source of truth for compile status.
 
 - `ERROR:` / `Compile Failed`: fatal, the shader is not running. Fix it before anything else.
 - `WARNING:`: not fatal, but read them (an unassigned uniform, a deprecated feature, type narrowing) and surface them to the user even when there are no errors.
 - **"Compiled Successfully" in the Info DAT + non-empty `op.warnings()` is a silent failure.** The Info DAT carries the compile output; `op.warnings()` the op's parameter and binding warnings. Typical cause: a uniform assigned on the wrong UI page (Constants instead of Vectors on a GLSL TOP), an unbound sampler. The shader runs; the uniform you assigned silently reads as 0 (GLSL TOP; on a GLSL MAT its value is undefined, seen on 2025.33550 only). Surface `op.warnings()` to the user whenever it is populated, even on a clean compile.
+
+## Checking a GLSL compile by hand
+
+```python
+info = op('<shader_node>_info').text
+errors   = [ln for ln in info.splitlines() if 'ERROR:' in ln or 'Compile Failed' in ln]
+warnings = [ln for ln in info.splitlines() if 'WARNING:' in ln]
+print(f'errors: {len(errors)}  warnings: {len(warnings)}')
+for ln in errors:   print('  E ' + ln)
+for ln in warnings: print('  W ' + ln)
+
+node_warnings = op('<shader_node>').warnings()
+if node_warnings:
+    print('node.warnings():', node_warnings)
+```
+
+## A new GLSL operator brings its own DATs
+
+`create()` in a script also makes the operator's shader DATs, docked to it (GLSL TOP: `<name>_pixel` and `<name>_compute`; GLSL POP: `<name>_compute`; GLSL MAT: `<name>_vertex` and `<name>_pixel`), and `<name>_info`. Write into those, do not make your own.
+
+**Find the shader DAT by the operator's parameter, not by its name:** `op('glsl1').par.pixeldat.eval()`; the parameter is `computedat` on a GLSL POP, `vdat` and `pdat` on a GLSL MAT. If a DAT with the name is already there, the new one gets a `1` at the end, the parameter points at the new one, and the old DAT is used by nothing, with no warning (seen on a GLSL TOP, 2025.33550 only). `create_td_node` names the DATs in its answer.

@@ -41,7 +41,7 @@ def test_every_roster_expert_gets_expertise_injected(server):
 # One row per expert whose config once listed its YAMLs under a key the loader never
 # read, so it got none: a body key of the first file must reach the prompt. (The
 # whole-file test below looks for a file's LAST line; this one looks at its content,
-# and also holds for td_glsl.yaml, which is cut: KNOWN_CUT.)
+# and also holds for a file that is cut: KNOWN_CUT.)
 @pytest.mark.parametrize("expert,first_yaml,content_key", [
     ("network_builder", "td_network_building.yaml", "build_rules"),
     ("td_glsl_expert", "td_glsl.yaml", "builtin_uniforms"),
@@ -69,7 +69,6 @@ KNOWN_CUT = {
     ("critic", "creative_vision.yaml"),
     ("network_builder", "td_network_patterns.yaml"),
     ("td_designer", "td_network_patterns.yaml"),
-    ("td_glsl_expert", "td_glsl.yaml"),
 }
 
 

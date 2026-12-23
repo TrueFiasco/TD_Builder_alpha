@@ -163,6 +163,32 @@ def _guide_pages():
     return mod
 
 
+def _stub_text(entry: dict) -> str:
+    return " ".join(str(entry.get("stub") or "").split())
+
+
+def _why_no_stubs(doc, entries: dict) -> Optional[str]:
+    """What is wrong with a stub file that the server reads without fault but that gives
+    no stub (``entries``: its stub entries, as stub_entries reads them), or None when an
+    entry holds a stub text (ticket 125). The likely hand edits get a sentence of their
+    own: the entries under another key, with no key around them, the stub field renamed."""
+    if any(_stub_text(e) for e in entries.values()):
+        return None
+    if entries:
+        n = len(entries)
+        return ('holds no stubs: its one entry has no "stub" text' if n == 1 else
+                f'holds no stubs: none of its {n} entries has a "stub" text')
+    if isinstance(doc, dict) and doc and "pages" not in doc:
+        first = json.dumps(str(next(iter(doc))))[:60]
+        keys = (f"its one key is {first}" if len(doc) == 1 else
+                f"it has {len(doc)} other keys, the first {first}")
+        return (f'holds no stubs: it has no "pages" key ({keys}); the entries go under '
+                f'it: {{"pages": {{file: entry}}}}')
+    if isinstance(doc, dict) and "pages" in doc:
+        return f'holds no stubs: its "pages" is {json.dumps(doc["pages"])[:40]}'
+    return f"holds no stubs: its content is {json.dumps(doc)[:40]}"
+
+
 class GuideIndex:
     """The page records as the server sees them, with the stubs of KB/guide_stubs.json.
     Looked up by the record's ``file``. A page with no text to read (the server's
@@ -180,13 +206,20 @@ class GuideIndex:
 
     @classmethod
     def load(cls, concepts: Iterable[dict]) -> "GuideIndex":
-        """A stub file that is missing, not JSON or of the wrong shape stops the build
-        (ticket 85): the server goes on without stubs, a build must not."""
+        """A stub file that is missing, not JSON, of the wrong shape (ticket 85) or with
+        no stub in it (ticket 125) stops the build. The server goes on without stubs and
+        says so; a build that did would write every page's first sentences in place of
+        its stub, and its lines would read as on a good file."""
         doc = json.loads(Path(GUIDE_STUBS).read_text(encoding="utf-8"))
-        _, why = _guide_pages().stub_entries(doc)
+        entries, why = _guide_pages().stub_entries(doc)
+        why = why or _why_no_stubs(doc, entries)
         if why:
             raise ValueError(f"{GUIDE_STUBS} {why}")
         return cls(concepts, doc)
+
+    def written(self) -> int:
+        """How many entries of the stub file hold a stub text."""
+        return sum(1 for e in self.pages.stubs.values() if _stub_text(e))
 
     def page(self, rec: dict):
         """The page an entry made from ``rec`` reads: the record's own page (by its file)
@@ -234,7 +267,7 @@ def page_stub(rec: dict, existing: Optional[str] = None,
     to fit the embedding model, a written one never is.
     """
     if guide is not None:
-        written = " ".join(str(guide.entry(rec).get("stub") or "").split())
+        written = _stub_text(guide.entry(rec))
         if written:
             return written, STUB_GUIDE
     if existing:
@@ -299,6 +332,14 @@ def page_rows(concepts: Iterable[dict], stub_terms: Iterable[str], inv: dict,
     return rows, stats
 
 
+def stub_count_line(written: int, carry: int) -> str:
+    """How many stubs the stub file gave and how many search entries took one (ticket
+    125): a stub file that lost most of its stubs shows here."""
+    return (f"[concepts] {written} written {'stub' if written == 1 else 'stubs'} in "
+            f"{Path(GUIDE_STUBS).name}; {carry} search "
+            f"{'entry carries' if carry == 1 else 'entries carry'} one")
+
+
 def page_summary_line(stats: dict) -> str:
     def n(key: str, one: str, many: str) -> str:
         return f"{stats[key]} {one if stats[key] == 1 else many}"
@@ -322,12 +363,14 @@ def build(idn: C.Identity, count: Optional[Callable[[str], int]] = None) -> list
     concepts = getattr(idn, "concepts", None) or []
     guide = GuideIndex.load(concepts)
     page_of = _pages_by_name(concepts)
+    carry = 0                            # search entries that carry a written stub
     for term, definition in cs.items():
         d = " ".join(str(definition or "").split())
         page = page_of.get(C._norm(term)) or guide.record(term)
         end = ""                         # a term that is no page points nowhere
         if page is not None:             # the term is a page: its stub, from the one function
-            d = page_stub(page, d, guide)[0]
+            d, source = page_stub(page, d, guide)
+            carry += source == STUB_GUIDE
             end = guide.pointer(page)
         related = inv.get(C._norm(term), [])[:5]
         rel = f" Related operators: {', '.join(related)}." if related else ""
@@ -338,7 +381,9 @@ def build(idn: C.Identity, count: Optional[Callable[[str], int]] = None) -> list
             {"term": term, "license_tier": "public"}))
     pages, stats = page_rows(concepts, cs, inv, count or chunking.token_counter(), guide)
     rows.extend(pages)
+    carry += sum(1 for r in pages if r["meta"].get("entry_source") == STUB_GUIDE)
     print(page_summary_line(stats))
+    print(stub_count_line(guide.written(), carry))
     return rows
 
 

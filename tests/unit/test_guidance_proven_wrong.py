@@ -218,7 +218,8 @@ def test_texcoord_check_catches_the_old_template():
     assert len(texcoord_faults(old)) == 2
 
 
-@pytest.mark.parametrize("name", ["td_glsl.yaml", "td_network_patterns.yaml"])
+@pytest.mark.parametrize("name", ["td_glsl.yaml", "td_glsl_templates.yaml",
+                                  "td_network_patterns.yaml"])
 def test_texcoord_carries_the_pop_caveat(name):
     bad = texcoord_faults(_read(EXPERTISE / name))
     assert bad == [], ("TDTexCoord gives no UVs on POP geometry; say so:\n  "

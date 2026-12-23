@@ -1,20 +1,27 @@
 """The bridge contract (ticket 60): ``MCP/live_client/bridge_contract.py``.
 
 What an older webserver component lacks is one row each, with the version that
-added it and the sentence the client says. These tests hold each row to three
+added it and the sentence the client says. These tests hold each row to four
 things:
 
   * a reply without the field gives exactly the row's sentence, a reply with it
     gives none (the row's own two examples, and the client end to end on the
     cases in ``live_answer_cases.py`` that name the row);
+  * a row with a check is read by the client: a call in the client names it, it
+    has a case from an older component, and turning its check round changes the
+    answer of that case or of its twin (ticket 96);
   * a sentence that names a version names its row's version;
   * every "A component older than X" paragraph in the webserver README has a row,
-    and each row's README words stand in the paragraph of its version.
+    and each row's README words stand in the paragraph of its version. The clauses
+    of a paragraph are not read: a new clause in a paragraph that has a row fails
+    nothing here.
 
 Each live tool is one row (``LIVE_TOOLS`` in the client). These tests hold the
 rows to the files the webserver reads: ``MCP/live_tool_risk.json`` says the same
 risk class for every operation, and every row's method and route is one the
-webserver registers under the row's operation id.
+webserver registers under the row's operation id. The one tool whose exchange is
+written out by hand (``capture_op_viewer``) is held to its row by its recorded
+requests.
 
 Nothing here needs TouchDesigner or the knowledge base.
 """
@@ -26,6 +33,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 
@@ -152,11 +160,13 @@ def _answer(case_id: str) -> str:
     return "\n".join(texts)
 
 
-def test_every_row_the_client_speaks_for_has_a_case():
+def test_every_row_with_a_check_has_a_case():
+    """Not only the rows with a sentence: a part that is left out without a word, or
+    done here, is an answer too."""
     covered = {c["lacks"] for c in OLDER_CASES}
     unknown = covered - set(contract.CAPABILITIES)
     assert not unknown, f"cases name rows that do not exist: {sorted(unknown)}"
-    missing = [row.key for row in ROWS if row.sentence and row.key not in covered]
+    missing = [row.key for row in _READ if row.key not in covered]
     assert not missing, (
         f"no case in live_answer_cases.py has lacks= for {missing}: add a reply from an "
         "older component and its twin from a current one")
@@ -174,11 +184,102 @@ def test_the_client_says_the_row_s_sentence_to_an_older_component_only(case):
     else:
         # Left out, or done here, without a word: no row's sentence is in the answer
         # (a sentence is known by its words up to its first named field).
-        assert older != current
+        if row.kind == "leaves_out":
+            assert older != current, "the part is left out, so the two answers differ"
         for other in _SAYING:
             start = other.sentence.split("{", 1)[0]
             assert start not in older or start in current, (
                 f"{row.key} is a row without a sentence, yet the answer says: {start}")
+
+
+# =============================================================================
+# The client reads the table: a row's check is the only test of its field
+# =============================================================================
+
+_ASKING = ("has", "note_for")
+
+
+def _rows_the_client_names() -> dict:
+    """``{row key: {"has", "note_for", "sentence"}}``: every call in the client that
+    names a row, as ``bridge_contract.has("key", ...)``. The key may sit in a
+    conditional (``"a" if asked else "b"``): every text in the first argument counts."""
+    tree = ast.parse(harness.CLIENT_PY.read_text(encoding="utf-8"))
+    named = {}
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr in _ASKING + ("sentence",)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "bridge_contract" and node.args):
+            continue
+        keys = [n.value for n in ast.walk(node.args[0])
+                if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+        assert keys, f"td_live_client.py:{node.lineno}: write the row's key in the call itself"
+        for key in keys:
+            named.setdefault(key, set()).add(node.func.attr)
+    return named
+
+
+NAMED = _rows_the_client_names()
+
+# A row whose sentence the client says on the strength of another row's check: the
+# receipt after an edit reads "older" when ``glsl_compiled`` says the reply has no
+# "compiled" and the receipt carries no Info DAT text either. Both rows have the
+# same check; the test below holds them to it.
+_SAID_ON_ANOTHER_ROW_S_CHECK = {"glsl_receipt_compiled": "glsl_compiled"}
+
+_ASKED = [row for row in _READ if NAMED.get(row.key, set()) & set(_ASKING)]
+
+
+def test_the_client_names_only_rows_that_exist():
+    unknown = set(NAMED) - set(contract.CAPABILITIES)
+    assert not unknown, f"td_live_client.py names rows that do not exist: {sorted(unknown)}"
+    assert len(NAMED) >= 40, sorted(NAMED)       # the scan found the calls
+
+
+def test_every_row_with_a_check_is_named_by_a_call_in_the_client():
+    """Finding 41 of the code review of 23 December 2026: 14 rows carried a check the
+    client never asked. It tested those fields with code of its own, so the table was
+    a second copy and an edit of a row changed no answer."""
+    unnamed = [row.key for row in _READ if row.key not in NAMED]
+    assert not unnamed, (
+        f"no call in td_live_client.py names {unnamed}. Where the client reads that "
+        "part of the reply, ask the row (bridge_contract.has); if no reply shows the "
+        "gap, the row is kind cannot_tell and has no check")
+
+
+def test_the_one_row_whose_check_no_call_asks_shares_it_with_the_row_asked():
+    only_said = {row.key for row in _READ
+                 if row.key in NAMED and not NAMED[row.key] & set(_ASKING)}
+    assert only_said == set(_SAID_ON_ANOTHER_ROW_S_CHECK), (
+        "a row with a check is asked with has or note_for where its sentence is said; "
+        f"these are named by sentence() alone: {sorted(only_said)}")
+    for key, other in _SAID_ON_ANOTHER_ROW_S_CHECK.items():
+        row, asked = contract.CAPABILITIES[key], contract.CAPABILITIES[other]
+        assert NAMED[other] & set(_ASKING)
+        for reply in (row.has_example, row.lacks_example, asked.has_example,
+                      asked.lacks_example):
+            assert contract.has(key, reply, **row.context) == contract.has(
+                other, reply, **asked.context), (key, other, reply)
+
+
+@pytest.mark.parametrize("row", _ASKED, ids=_ids(_ASKED))
+def test_turning_a_row_s_check_round_changes_an_answer(row, monkeypatch):
+    """The proof that the client reads the row and not a copy of it: with the row's
+    check saying the opposite, the answer to its older-component case or to that
+    case's twin is another one (another text, or a failure)."""
+    ids = sorted({case_id for c in OLDER_CASES if c["lacks"] == row.key
+                  for case_id in (c["id"], c["twin"])})
+    assert ids, f"{row.key} has no case"
+    before = {case_id: harness.run_case(live, CASES[case_id]) for case_id in ids}
+    turned = dataclasses.replace(
+        row, present=lambda reply, **context: not row.present(reply, **context))
+    monkeypatch.setattr(contract, "CAPABILITIES", MappingProxyType(
+        {**contract.CAPABILITIES, row.key: turned}))
+    changed = [case_id for case_id in ids
+               if harness.run_case(live, CASES[case_id]) != before[case_id]]
+    assert changed, (
+        f"with the check of {row.key} turned round, the answers to {ids} are the same: "
+        "the client does not read this row there")
 
 
 # =============================================================================
@@ -325,6 +426,59 @@ def test_the_tools_still_written_out_by_hand_are_these():
     """Shrinks as tools move to the one runner; a tool listed here does not get a
     new argument from its row alone."""
     assert {row.name for row in TOOLS if row.exchange is not None} == HAND_WRITTEN
+
+
+def _requests(case: dict) -> list:
+    return [e for e in harness.run_case(live, case)["events"] if "method" in e]
+
+
+@pytest.mark.parametrize("name", sorted(HAND_WRITTEN))
+def test_a_hand_written_exchange_sends_what_its_row_says(name):
+    """Finding 42 of the code review of 23 December 2026: the row said a 20 s wait,
+    "Failed", and format and quality sent only when given, none of which the exchange
+    did. The exchange now takes the route, the wait and the failure words from its
+    row; its request bodies are still written out, so the recorded requests are
+    compared with the row here: the first is the row's request plus the phase, and no
+    request holds a name the row does not list."""
+    row = next(r for r in TOOLS if r.name == name)
+    names = set(contract.wire_names(row))
+    assert set(row.also_sends) <= names
+    ran, added = 0, set()
+    for case in CASES.values():
+        if case["tool"] != name:
+            continue
+        requests = _requests(case)
+        if not requests:
+            continue        # refused before anything was sent
+        ran += 1
+        for request in requests:
+            assert (request["method"], request["url"]) == (row.method, row.route), case["id"]
+            assert request["read_timeout"] == contract.read_timeout(row, {}), case["id"]
+            body = json.loads(request["body"])
+            assert set(body) <= names, (
+                f"case {case['id']}: {name} sends {sorted(set(body) - names)}, which its "
+                "row does not list (an Arg, or also_sends)")
+            added |= set(body) & set(row.also_sends)
+        route, sent = contract.build_request(row, case["arguments"])
+        assert route == row.route
+        assert json.loads(requests[0]["body"]) == {**sent, "phase": "prime"}, case["id"]
+    assert ran >= 15, f"only {ran} recorded cases of {name} send a request"
+    assert added == set(row.also_sends), (
+        f"no recorded request of {name} holds {sorted(set(row.also_sends) - added)}")
+
+
+def test_a_hand_written_exchange_words_a_refusal_as_its_row_says():
+    row = next(r for r in TOOLS if r.name == "capture_op_viewer")
+    assert row.failed == "Capture failed"
+    assert _answer("viewer.pull_refused") == f"{row.failed}: Viewer handle expired"
+    assert _answer("viewer.two_phase_never_converges").startswith(
+        f"{row.failed}: viewer never converged")
+
+
+def test_only_a_hand_written_exchange_adds_names_of_its_own():
+    assert [row.name for row in TOOLS if row.also_sends] == sorted(HAND_WRITTEN)
+    with pytest.raises(AssertionError):
+        _tool(also_sends=("phase",))
 
 
 # =============================================================================

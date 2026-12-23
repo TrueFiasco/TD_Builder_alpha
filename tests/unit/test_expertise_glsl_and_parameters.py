@@ -1,7 +1,7 @@
-"""The shader templates in td_glsl.yaml and the advice in td_parameters.yaml
+"""The shader templates of the GLSL expertise and the advice in td_parameters.yaml
 stay as they were proven live (tickets 26 and 27, 2026-12-18).
 
-Every template in td_glsl.yaml was compiled on TouchDesigner 2025.33550 in a
+Every template in the GLSL expertise was compiled on TouchDesigner 2025.33550 in a
 scratch component. Before the fix, five GLSL TOP templates did not compile:
 TouchDesigner declares vUV as a vec3, so texture(sTD2DInputs[0], vUV) has no
 matching overload; vUV.st is needed. The wiki guides ask that every colour
@@ -14,6 +14,12 @@ P is a vec3, a GLSL POP has no TDTime or TDNumPts(), TouchDesigner sets the
 workgroup size, and selecting an attribute in Output Attributes does not make
 it. It adds to the templates the line out vec4 fragColor;, which TouchDesigner
 does not declare. Each was proven once on 2025.33550.
+
+Ticket 118 (2026-12-23) splits the GLSL expertise in two, td_glsl.yaml (rules,
+built-ins, anti-patterns, known problems) and td_glsl_templates.yaml (templates,
+patterns, recipes), so that each arrives whole under the loader's 16,000-character
+cut. Templates sit in both files (an anti-pattern's good_code is one), so the
+template checks walk both.
 
 Every parameter name, menu word and default in td_parameters.yaml was looked
 up in the KB and checked live. The hermetic tests keep the names that were
@@ -34,6 +40,8 @@ yaml = pytest.importorskip("yaml", reason="pyyaml is in requirements-light")
 REPO = Path(__file__).resolve().parents[2]
 EXPERTISE = REPO / "Agents" / "expertise"
 GLSL = EXPERTISE / "td_glsl.yaml"
+GLSL_TEMPLATES = EXPERTISE / "td_glsl_templates.yaml"
+GLSL_FILES = (GLSL, GLSL_TEMPLATES)
 PARAMS = EXPERTISE / "td_parameters.yaml"
 CENSUS = json.loads(
     (REPO / "eval" / "ground_truth" / "td_census.json").read_text(encoding="utf-8"))
@@ -73,13 +81,45 @@ def _templates():
             for i, v in enumerate(node):
                 walk(v, f"{path}[{i}]")
 
-    walk(yaml.safe_load(GLSL.read_text(encoding="utf-8")), "$")
+    for f in GLSL_FILES:
+        walk(yaml.safe_load(f.read_text(encoding="utf-8")), f.name)
     return found
 
 
 def test_the_templates_are_found():
-    # A guard against the sweep going quiet: the file holds this many today.
+    # A guard against the sweep going quiet: the files hold this many today.
     assert len(_templates()) >= 15
+    assert {path.split(".", 2)[0] + ".yaml" for path, _ in _templates()} == {
+        f.name for f in GLSL_FILES}
+
+
+# ---------------------------------------------------------------------------
+# The GLSL expertise in two files (ticket 118, 2026-12-23)
+# ---------------------------------------------------------------------------
+# The expert loader cuts each expertise file at 16,000 characters
+# (_load_expert_expertise). td_glsl.yaml was 29,088 characters, so the GLSL expert got
+# a little over half of it. It was split by top-level key, whole blocks moved, no line
+# changed.
+RULES_KEYS = {"overview", "builtin_uniforms", "auto_provided_do_not_redeclare",
+              "anti_patterns", "problems"}
+TEMPLATE_KEYS = {"custom_uniforms", "glsl_reserved_words", "standalone_shader_pattern",
+                 "glsl_top", "glsl_mat", "glsl_pop", "glsl_sop", "general_glsl",
+                 "recipes", "feedbackTOP"}
+
+
+@pytest.mark.parametrize("path", GLSL_FILES, ids=lambda p: p.name)
+def test_each_glsl_file_arrives_whole(path):
+    """Under the loader's cut, with room to spare for a small addition."""
+    assert len(path.read_text(encoding="utf-8")) < 16000 - 200
+
+
+def test_the_split_keeps_each_section_in_one_place():
+    rules = yaml.safe_load(GLSL.read_text(encoding="utf-8"))
+    templates = yaml.safe_load(GLSL_TEMPLATES.read_text(encoding="utf-8"))
+    assert not set(rules) & set(templates), "a section is in both GLSL files"
+    assert RULES_KEYS <= set(rules), sorted(RULES_KEYS - set(rules))
+    assert TEMPLATE_KEYS <= set(templates), sorted(TEMPLATE_KEYS - set(templates))
+    assert "schema_version" in rules and "schema_version" not in templates
 
 
 def test_no_template_writes_a_version_line_or_redeclares_td_names():

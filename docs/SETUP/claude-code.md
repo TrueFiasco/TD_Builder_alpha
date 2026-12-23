@@ -59,9 +59,10 @@ How to set it and what it does: [`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.md), 
 **On a network you do not control** (a venue, a shared office, public Wi-Fi), switch the lock on: the connection is plain HTTP, so the token crosses the network readable. A client on another machine then reaches TouchDesigner through an SSH tunnel or a VPN.
 
 ## 4. Install the skills
-The skill [`Agents/td-builder-howto/SKILL.md`](../../Agents/td-builder-howto/SKILL.md) teaches
-Claude the TouchDesigner and TD Builder gotchas. The second,
-[`Agents/td-network-analysis/SKILL.md`](../../Agents/td-network-analysis/SKILL.md), reads a `.toe`
+The skill in [`Agents/td-builder-howto/`](../../Agents/td-builder-howto/) teaches Claude the
+TouchDesigner and TD Builder gotchas. It is a folder, not one file: `SKILL.md` is its core, and its
+table "Which file to read" names the file beside it that each task needs; the folder holds them all.
+The second, [`Agents/td-network-analysis/`](../../Agents/td-network-analysis/), reads a `.toe`
 or `.tox` you did not build and explains it, without TouchDesigner. Claude Code reads skills from the
 `skills` folder of its configuration folder: `~\.claude\skills`, or `$env:CLAUDE_CONFIG_DIR\skills`
 when that variable is set. `scripts/install_skills.py` copies both skills there and records what it
@@ -75,11 +76,20 @@ py -3.11 "$ROOT\scripts\install_skills.py" check
 - `install` copies both skills. `check` writes nothing; it ends in `No drift.` when the copy
   matches the repo.
 - The copy does not follow later changes. Run `install` again after every update of TD Builder.
+- **Start a new session after an update.** A skill that a running session has loaded stays in that
+  session as it was; only a new session reads the new files.
 - **If you copied the folders by hand** (an earlier version of this page said to), `install` leaves
-  them alone and says so. Take them over once; the old files are kept in a zip file first:
+  them alone and says so. A hand copy of the old one-file skill has only `SKILL.md`; `check` lists
+  the files it lacks. Take the folders over once; the old files are kept in a zip file first, and
+  the ones the repo no longer has are then removed:
   ```powershell
   py -3.11 "$ROOT\scripts\install_skills.py" install --adopt td-builder-howto --adopt td-network-analysis
   ```
+- **A personal copy hides a project copy.** Claude Code also reads skills from `.claude\skills` in a
+  project folder, but when both places hold a skill of the same name, the personal copy (the one
+  this script installs) wins, so an old personal copy hides a newer project copy without any sign.
+  Keep the personal copy up to date, or remove it with `uninstall`, and run `check` for each skills
+  folder you use (`--target FOLDER`).
 - What the script changes in the copy, and its other commands:
   [`Agents/README.md`](../../Agents/README.md), "Installing the skills".
 - No link in either skill leaves its folder; the skill lint fails on one. The how-to skill names

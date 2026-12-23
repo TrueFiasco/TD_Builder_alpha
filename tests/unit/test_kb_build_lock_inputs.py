@@ -56,7 +56,7 @@ class _FakeIdentity:
         self.python_class_unverified = []
         self.source_path = tmp / "build_gate" / "operators.regrounded.json"
         self.source_path.parent.mkdir(parents=True)
-        self.source_path.write_text("{}", encoding="utf-8")
+        self.source_path.write_text('{"operators": []}', encoding="utf-8")
         self.raw = {"operators": self.operators, "concepts": concepts,
                     "metadata": {"parser_version": "1.0.0-unlimited"}}
         self.tuplets_injected = self.param_rules_applied = self.docked_attached = 0

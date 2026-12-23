@@ -68,6 +68,7 @@ MCP/server_core/output/
 # in git — KB/README.md, KB/manifest.json, KB/wiki_supplemental/,
 # KB/docked_dats.json, KB/guide_stubs.json — are intentionally NOT listed here.
 KB/operators.json
+KB/operators.base.json.xz
 KB/knowledge_graph_enhanced.gpickle
 KB/docked_contents.json
 KB/vector_db/

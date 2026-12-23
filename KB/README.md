@@ -24,6 +24,7 @@ afterwards; the server reads the knowledge base only when it starts.
 | File / dir | What it is | Ships how |
 |---|---|---|
 | `operators.json` (~36 MB) | Enriched operator specs — the source of truth for validation + lookups | **fetched** |
+| `operators.base.json.xz` (~1.3 MB) | The registry the KB was built from, for the next KB build; nothing else reads it. Releases after 0.2.2 | **fetched** |
 | `knowledge_graph_enhanced.gpickle` (~9 MB) | The knowledge graph (operators, params, examples, patterns) | **fetched** |
 | `vector_db/` (~43 MB) | ChromaDB vector store — 6,549 condensed pointer chunks, embedded with **all-MiniLM-L6-v2** (local, key-free) | **fetched** |
 | `lexical_index/bm25.pkl` (~8 MB) | BM25 lexical index backing hybrid (dense + sparse) retrieval | **fetched** |

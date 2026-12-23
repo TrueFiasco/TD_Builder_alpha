@@ -56,6 +56,7 @@ class _FakeIdentity:
         self.python_class_filled = self.python_class_corrected = 0
         self.python_class_unverified = []
         self.source_path = tmp / "operators.json"
+        self.source_path.write_text('{"operators": []}', encoding="utf-8")
         self.raw = {"operators": self.operators}
         self.tuplets_injected = self.param_rules_applied = self.docked_attached = 0
         self.census = {"TOP": ["noiseTOP"]}

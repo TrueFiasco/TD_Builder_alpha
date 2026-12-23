@@ -65,7 +65,7 @@ ARMS: dict[str, dict] = {
                     "query_prefix": "",               "passage_prefix": "",          "out": "KB_gte_base"},
 }
 
-COPY_FILES = ["operators.json", "knowledge_graph_enhanced.gpickle"]
+COPY_FILES = ["operators.json", "operators.base.json.xz", "knowledge_graph_enhanced.gpickle"]
 COPY_DIRS = ["lexical_index", "models"]
 
 

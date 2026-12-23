@@ -29,7 +29,8 @@ py -3.11 eval/run_eval.py --backend enhanced --repeats 5 \
 | file | §6 | produces (meta.type) |
 |---|---|---|
 | `common.py` | — | Identity join, chunk contract, MiniLM embed + Chroma `td_unified` round-trip |
-| `build_kb.py` | — | orchestrator → `vector_db/`, `operators.json`, gpickle, `manifest.json`, `sources.lock.json` |
+| `build_kb.py` | — | orchestrator → `vector_db/`, `operators.json`, `operators.base.json.xz`, gpickle, `manifest.json`, `sources.lock.json` |
+| `base_registry.py` | — | keeps and finds the registry a build starts from (below) |
 | `corrections.py` | — | applies `corrections_data/kb_<build>.json` to the registry in `Identity.__init__` |
 | `gen_corrections.py` | — | regenerates that file from the approved edit list and the measurement (`--check`); for a later build also from what it changed (`--previous-measured`) |
 | `machine_menus.py` | — | drops the values of menus TouchDesigner fills from the machine (addresses, fonts, devices) and marks them `machine_menu`; used by both of the above |
@@ -45,6 +46,28 @@ py -3.11 eval/run_eval.py --backend enhanced --repeats 5 \
 | `ingest_guides.py` | 6.x | `guide_overview` / `guide_section` (meta.type `guide`): the ten authoring guides, a long section split into parts |
 | `ingest_concepts.py` | 6.5 | `concept` (the stub terms, then one entry for every page with real text and no stub) |
 | `ingest_build.py` | 6.9 | `build_instruction` |
+
+**The registry a build starts from.** A build changes its registry in place: notes are added,
+phrases replaced, corrections applied. Its output is no starting point for the next build: a
+note removed since would stay, a reworded one would be there twice. So each build puts the
+registry it started from, unchanged, beside its output as `operators.base.json.xz` (1.3 MB;
+`base_registry.py`). A build starts from
+`New KB build/Output/build_gate/operators.regrounded.json` when that file is there, else from
+`KB/operators.base.json.xz`. `eval/build_gate/reground_operators.py` makes the first from the
+second, so nobody has to keep it safe by hand. All ways give the same KB. A registry that a
+build wrote (its `metadata` has a `td_build`) is refused by the build and by the regrounding,
+before either writes anything.
+
+**What a publish must keep:** `operators.base.json.xz` goes into the release zip and into
+`contents` of `scripts/vector_db_release.json`; `fetch_vector_db.py` then refuses a zip without
+it. A KB built before ticket 77 has none: 0.2.2, and the first two builds for 2025.33550 (23
+December 2026). While the registry it was built from still exists, add it, before zipping, with
+`py -3.11 kb_build/base_registry.py <KB folder>`; the command checks it against the KB's
+`sources.lock.json`.
+
+Only the registry needs this. Recipes, concept notes, callback texts, guides and page texts are
+made from their sources in every build. The graph does start from the graph in `KB/`, but it
+holds no notes.
 
 **Corrections.** The registry the build reads is not tracked, so a fix made only to
 `KB/operators.json` is undone by the next build. Approved fixes are tracked data for

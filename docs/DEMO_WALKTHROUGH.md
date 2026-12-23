@@ -30,8 +30,8 @@ Expected: structured results drawn from the canonical KB
 ## 2. Build a network offline as a `.tox`
 
 Use **`td_build_project`** with a small network spec (operators + connections +
-parameters). It writes a `<project>.toe.dir/` structure offline — **no running
-TouchDesigner required**.
+parameters). It writes the packed `.toe` or `.tox`, with its unpacked folder beside it —
+**no running TouchDesigner required**, only its `toecollapse` program.
 
 Then validate and convert without TD:
 
@@ -45,13 +45,13 @@ is deps-only, so there are no `td-*` console commands):
 ```powershell
 python "Tools\offline Builder tools\td_validate.py" network.json --verbose
 python "Tools\offline Builder tools\td_convert.py"  network.json --from builder --to canonical --output out.json
-python "Tools\offline Builder tools\td_build.py"    network.json --output project.toe --verbose
-toecollapse project.toe.toc          # TD's CLI — final .toe.dir -> .toe
+python "Tools\offline Builder tools\td_build.py"    network.json --output project.toe
 ```
 
-> Use a LOSSLESS round-trip (parse an existing `.toe`, rebuild) for
-> byte-identical output. Building brand-new networks in BASIC mode has known
-> parameter-format issues — see README "Known limitations".
+`td_build.py` runs the build `td_build_project` runs: the same `network.json` gives the
+same files, and it prints the tool's answer as JSON. Look at `status` first, then at
+`warnings` and `adjusted`, which name what was left out or written differently. The exit
+code is 0 when the file is built, 1 when it is not.
 
 ## 3. Inspect it live (optional — needs TouchDesigner)
 

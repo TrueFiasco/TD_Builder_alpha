@@ -137,7 +137,7 @@ when the file is missing, is for another TouchDesigner build, or names a paramet
 lacks or one TouchDesigner fills from the machine.
 
 **Parameters that take a file or a folder** (ticket 139). Such a parameter has the type `string`,
-like any text, and beside it `file_style`, TouchDesigner's own style word: `File`, `Folder` or
+like any text, and beside it `file_style`, in TouchDesigner's style words: `File`, `Folder` or
 `FileSave` (a file the operator writes). `get_parameter_detail` and the short `get_operator_info`
 say it in words. The styles come from the one list the builder reads as well,
 `MCP/engine/core/file_parameters.json`, made by `gen_file_parameters.py` from the measurement. The
@@ -145,7 +145,9 @@ build stops when the list is missing, is for another TouchDesigner build, or nam
 registry lacks; a test compares the KB in use with the list. An operator that was not measured (a
 deprecated one, such as Font SOP) has no mark, which says nothing about it. Four operators write
 their `file` although TouchDesigner gives it the style `File`: MIDI Out CHOP, glTF Out COMP, File
-Out POP and Alembic Out POP. They are listed as measured, so their answers say "takes a file".
+Out POP and Alembic Out POP. The generator lists them as `FileSave`, each with its reason
+(`WRITES`, ticket 180), and refuses a measurement that one of them does not fit any more. A new
+Out operator is not found by itself: read the help of the `File` parameters a build adds.
 
 **Checked facts.** A fact about one operator goes in `common.OP_SUMMARY_NOTES` (read with
 `get_operator_info`) or, for one parameter, `common.PARAM_RULES` (`get_parameter_detail`);

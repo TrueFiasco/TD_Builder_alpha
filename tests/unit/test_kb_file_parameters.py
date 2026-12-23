@@ -48,7 +48,8 @@ def test_the_build_reads_the_engines_list():
 
 def test_the_list_holds_the_files_an_operator_writes_with_their_own_style_word():
     assert [t for t, c, s in _listed() if s == "FileSave"] == [
-        "CHOP:audiofileout", "CHOP:fileout", "DAT:fileout", "SOP:capture", "TOP:moviefileout"]
+        "CHOP:audiofileout", "CHOP:fileout", "CHOP:midiout", "COMP:gltfout", "DAT:fileout",
+        "POP:alembicout", "POP:fileout", "SOP:capture", "TOP:moviefileout"]
     assert {s for *_, s in _listed()} == {"File", "Folder", "FileSave"}
     assert len(_listed()) == 113
 
@@ -203,6 +204,20 @@ def ask(tmp_path, monkeypatch):
 def test_one_parameter_says_what_it_takes(ask, code, says):
     d = ask("get_parameter_detail", operator_name="Reel COMP", parameter_name=code)
     assert d["file_note"] == says and d["type"] == "string"
+
+
+@pytest.mark.parametrize("name", ["MIDI Out CHOP", "glTF Out COMP", "Alembic Out POP",
+                                  "File Out POP", "Movie File Out TOP"])
+def test_an_operator_that_writes_its_file_is_not_said_to_take_one(ask, name):
+    """From the tracked list, through the build's step, to both answers (ticket 180)."""
+    op = {"name": name, "family": name.split()[-1], "summary": "Writes.",
+          "parameters": [_p("file", "string")]}
+    _apply([op], {K.token_of(op): {"file": LISTED["operators"][K.token_of(op)]["file"]}})
+    registry = {"operators": [op]}
+    d = ask("get_parameter_detail", registry=registry, operator_name=name, parameter_name="file")
+    assert d["file_note"] == WORDS["record"]
+    d = ask("get_operator_info", registry=registry, operator_name=name)
+    assert d["file_parameters"] == {"file": WORDS["record"]}
 
 
 @pytest.mark.parametrize("code", ["label", "odd"])

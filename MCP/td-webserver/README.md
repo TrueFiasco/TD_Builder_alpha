@@ -922,6 +922,15 @@ without a Mode parameter, or with a Mode this check does not know, has nothing
 left out. The `file_path` form still finds an operator through the DAT of either
 stage.
 
+When the shader asked about by `file_path`, or just edited, is one the operator does
+not run, the client says so: NOT COMPILED, with the Mode that would run it, and then
+what the operator does run. It takes this from `unused_shader_pars`. For a component
+older than 1.18.0 it reads the stage from the Info DAT text of the status; a text that
+names no stage, and a receipt after an edit, which carries none, say nothing of it.
+The receipt after an edit checks one operator. When that one does not run the shader,
+another that does is not looked for: ask `get_glsl_status` about it, or by `file_path`
+for a shader in a file.
+
 ## Two components in one TouchDesigner
 
 Loading never depends on what is already in memory: the component reads its

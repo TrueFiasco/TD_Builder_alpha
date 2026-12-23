@@ -26,6 +26,7 @@ Date: 2024-12-27
 """
 
 import os
+import posixpath
 import re
 import sys
 import json
@@ -625,14 +626,24 @@ def _glsl_sidecar_note(sc) -> str:
     return "\n" + "\n".join(lines)
 
 
-def _glsl_status_note(gs) -> str:
+def _glsl_status_note(gs, edited: Optional[str] = None) -> str:
     """W-A3: a one-block note appended to an update_td_node_parameters receipt when
     the edit touched a shader. LOUD on a compile failure (the whole point — the
     agent did not have to remember to check); a short confirmation on success.
-    Returns "" when the mutation had nothing to do with GLSL."""
+    Returns "" when the mutation had nothing to do with GLSL. ``edited`` is the path of
+    the operator the edit was on: a shader DAT the checked operator does not run is
+    said so, and a pass of its other shader is no answer then (ticket 183)."""
     if not isinstance(gs, dict):
         return ""
     node = gs.get("checked_node", "?")
+    if _is_other_path(edited, node):
+        needed = _glsl_idle_mode(gs, {posixpath.normpath(edited)})
+        if needed:
+            note = (f"\n\n⚠️ NOT COMPILED: `{node}` does not run the shader in `{edited}`, so "
+                    f"this edit was not checked. Set its `mode` to `{needed}` to run it. If "
+                    "another operator runs this shader, call get_glsl_status on that one.")
+            return note + ("" if _glsl_verdict(gs, receipt=True) == "ok"
+                           else _glsl_status_note(gs))
     gaps = _glsl_shader_gaps(gs)
     if gs.get("compile_failed") and gaps:
         # The missing shader is the cause, so it is named first (see _glsl_verdict).
@@ -829,6 +840,39 @@ def _glsl_sources(s: dict) -> list:
         return sources
     return [src for src in sources
             if not (isinstance(src, dict) and src.get("par") in unused)]
+
+
+def _glsl_mode_for(par: str) -> str:
+    """The Mode of a GLSL TOP or Multi TOP that runs the shader DAT parameter ``par``
+    (the component's utils/glsl.py, _NOT_RUN_IN_MODE)."""
+    return "compute" if par in _GLSL_COMPUTE_STAGE_PARS else "vertexpixel"
+
+
+def _is_other_path(path, node) -> bool:
+    """Whether ``path`` is an absolute operator path, and not that of ``node``."""
+    return (isinstance(path, str) and path.startswith("/")
+            and posixpath.normpath(path) != node)
+
+
+def _glsl_idle_mode(s: dict, dats: set) -> Optional[str]:
+    """Ticket 183: the Mode that would run the shader in ``dats``, when the operator
+    names these DATs only by parameters of the stage it does not run. The component
+    found the operator through one of its shader DAT parameters, so a DAT that is not
+    among the sources of the stage in use is named by one of the others.
+
+    None when the shader runs, and when nothing tells: a component older than MCP API
+    1.18.0 sends every source, and only the Info DAT text a status carries says which
+    stage was compiled (_glsl_pars_not_in_use)."""
+    if any(isinstance(src, dict) and src.get("dat") in dats for src in _glsl_sources(s)):
+        return None
+    if bridge_contract.has("glsl_stage_in_use", s):
+        idle = list(s.get("unused_shader_pars") or [])
+    else:
+        not_in_use = _glsl_pars_not_in_use(s)
+        idle = [src["par"] for src in s.get("shader_sources") or []
+                if isinstance(src, dict) and src.get("dat") in dats
+                and src.get("par") in not_in_use]
+    return _glsl_mode_for(idle[0]) if idle else None
 
 
 def _glsl_gap_left_out(s: dict) -> bool:
@@ -1664,7 +1708,12 @@ def _answer_get_glsl_status(data: dict, arguments: dict, sent: dict):
     if "statuses" in d:
         # Each status is read here, so that a component older than MCP API 1.16.0,
         # whose "ok" only means "nothing failed", gets the same headline.
-        verdicts = [_glsl_verdict(st) for st in d.get("statuses") or []]
+        # An operator that names the file's DAT only for the stage it does not run did
+        # not compile it: what its other shader says is not this file's (ticket 183).
+        dats = set(d.get("matched_dats") or [])
+        modes = [_glsl_idle_mode(st, dats) for st in d.get("statuses") or []]
+        verdicts = ["idle" if mode else _glsl_verdict(st)
+                    for st, mode in zip(d.get("statuses") or [], modes)]
         # The component's "ok" for the file is false for a DAT the client left out as
         # one of a stage not in use (ticket 135): each status is read here anyway.
         all_ok = d.get("ok") or any(_glsl_gap_left_out(st) for st in d.get("statuses") or [])
@@ -1672,19 +1721,27 @@ def _answer_get_glsl_status(data: dict, arguments: dict, sent: dict):
         head = ("❌ GLSL COMPILE FAILED"
                 if "failed" in verdicts
                 or (d.get("compile_failed", not verdicts)
-                    and not {"missing", "cooking_off"} & set(verdicts))
+                    and not {"missing", "cooking_off", "idle"} & set(verdicts))
+                else "⚠️ THIS SHADER WAS NOT COMPILED"
+                if verdicts and all(v == "idle" for v in verdicts)
                 else "✅ ALL SHADERS COMPILE OK"
                 if all_ok and verdicts and all(v == "ok" for v in verdicts)
                 else "⚠️ NOT EVERY SHADER WAS COMPILED"
-                if any(v in ("missing", "cooking_off", "unchecked", "no_result")
+                if any(v in ("missing", "cooking_off", "idle", "unchecked", "no_result")
                        for v in verdicts)
                 else "⚠️ SHADERS COMPILE, BUT AN OP HAS ERRORS")
         lines = [f"{head} — shader file {d.get('file_path')}"]
         lines.append(f"Checked: {', '.join(d.get('checked_ops') or [])} "
                      f"(via {', '.join(d.get('matched_dats') or [])})")
-        for st in d.get("statuses") or []:
+        for st, mode in zip(d.get("statuses") or [], modes):
             lines.append("")
-            lines.extend(_glsl_status_lines(st))
+            if mode:
+                lines += [f"⚠️ NOT COMPILED: `{st.get('node_path', '?')}` "
+                          f"({st.get('op_type', '?')}) does not run this shader. Set its "
+                          f"`mode` to `{mode}` to run it.", "  What it does run:"]
+                lines.extend("  " + line for line in _glsl_status_lines(st))
+            else:
+                lines.extend(_glsl_status_lines(st))
         return [TextContent(type="text", text="\n".join(lines))]
     node = d.get("node_path", arguments.get("node_path", "?"))
     if not d.get("is_glsl"):
@@ -2460,7 +2517,7 @@ def _answer_update_td_node_parameters(data: dict, arguments: dict, sent: dict):
     text += _read_back_note(result, sent["properties"], partial=bool(failed))
     text += _menu_notes(result, _written(sent, "properties", updated))
     if bridge_contract.has("glsl_receipt", result):
-        text += _glsl_status_note(result["glslStatus"])
+        text += _glsl_status_note(result["glslStatus"], arguments["node_path"])
     text += _edit_notes(result)
     # Partly done is a failed call: what was asked did not all happen.
     return _fail(text) if failed else [TextContent(type="text", text=text)]

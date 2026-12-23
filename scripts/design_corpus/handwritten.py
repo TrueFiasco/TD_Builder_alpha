@@ -249,6 +249,75 @@ def designs() -> dict:
     out["family twice/an alias written with its family"] = {"operators": [
         {"name": "n", "type": "null_chop", "family": "CHOP"},
         {"name": "m", "type": "midiinCHOP", "family": "CHOP"}]}
+    # --- a design inside a wrapper (ticket 151) ---------------------------------------
+    def top(name, kind="noise", **kw):
+        return {"name": name, "type": kind, "family": "TOP", **kw}
+
+    table = {"name": "t", "type": "table", "family": "DAT"}
+    sound = {"operators": [top("a"), top("b", "level")],
+             "connections": [{"from": "a", "to": "b"}]}
+    rows = {
+        "a sound design": sound,
+        "a wire to an operator that does not exist":
+            {"operators": [top("a")], "connections": [{"from": "a", "to": "nosuch"}]},
+        "rows given twice":
+            {"operators": [dict(table, rows=[["a"]])], "table_data": {"t": [["b"]]}},
+        "two operators of one name": {"operators": [top("a"), top("a")]},
+        "a wire into a component with two In ops":
+            {"operators": [top("a"), {"name": "b", "type": "base", "family": "COMP",
+                                      "operators": [top("in1", "in"), top("in2", "in")]}],
+             "connections": [{"from": "a", "to": "b"}]},
+        "an operator with no name": {"operators": [{"type": "noise", "family": "TOP"}]},
+        "a made-up type": {"operators": [top("a", "nosuch")]},
+        "a made-up parameter": {"operators": [top("a", params={"nosuchpar": 1})]},
+        "a parameter the KB lacks": {"operators": [top("a", params={"pageindex": 1})]},
+        "a table with its rows in table_data":
+            {"operators": [table], "table_data": {"t": [["a", "b"], ["1", "2"]]}},
+        "a component with children":
+            {"operators": [{"name": "c", "type": "base", "family": "COMP",
+                            "operators": [top("n1"), top("n2", "level")],
+                            "connections": [{"from": "n1", "to": "n2"}]}]},
+        "the parent form":
+            {"operators": [{"name": "c", "type": "base", "family": "COMP"},
+                           top("n", parent="c")]},
+    }
+    for label, design in rows.items():
+        out[f"wrapper/in network_design/{label}"] = {"network_design": design}
+        out[f"wrapper/in network_design twice/{label}"] = \
+            {"network_design": {"network_design": design}}
+    out["wrapper/in network_design beside notes"] = {"network_design": sound, "notes": "why"}
+    out["wrapper/in network_design beside meta"] = \
+        {"network_design": rows["the parent form"], "meta": {"mode": "tox"}}
+    out["wrapper/in network_design beside a project name"] = \
+        {"network_design": sound, "project": "named_outside"}
+    out["wrapper/in network_design beside standalone"] = \
+        {"network_design": sound, "standalone": False}
+    for key in ("network", "design", "td_network"):
+        out[f"wrapper/in a key no tool reads/{key}"] = {key: sound}
+    out["wrapper/in a key no tool reads/inside network_design"] = \
+        {"network_design": {"network": sound}}
+    beside = {
+        "operators": [top("z", "null")],
+        "containers": [{"name": "box", "operators": [top("z", "null")]}],
+        "connections": [{"from": "a", "to": "b"}],
+        "table_data": {"t": [["a", "b"]]},
+        "expressions": [{"operator": "a", "parameter": "seed", "expression": "absTime.frame"}],
+    }
+    for key, value in beside.items():
+        out[f"wrapper/a part beside network_design/{key}"] = \
+            {"network_design": {"operators": [top("a"), top("b", "level"), table]}, key: value}
+    for label, value in (("a list", [top("a")]), ("text", "noise"), ("a number", 5),
+                         ("null", None)):
+        out[f"wrapper/network_design is no object/{label}"] = {"network_design": value}
+    out["wrapper/lists nothing/only a project name"] = {"project": "p"}
+    out["wrapper/lists nothing/only meta"] = {"meta": {"project_name": "p"}}
+    out["wrapper/lists nothing/only table_data"] = {"table_data": {"t": [["a"]]}}
+    out["wrapper/lists nothing/an empty object"] = {}
+    out["wrapper/lists nothing/an empty object in network_design"] = {"network_design": {}}
+    out["wrapper/empty and meant/operators"] = {"operators": []}
+    out["wrapper/empty and meant/containers"] = {"containers": []}
+    out["wrapper/empty and meant/connections"] = {"connections": []}
+    out["wrapper/empty and meant/in network_design"] = {"network_design": {"operators": []}}
     # --- docked DATs -----------------------------------------------------------------
     out["docked/glsl top with uniforms"] = {"operators": [
         _glsl("g1", uniforms={"uTime": {"expr": "absTime.seconds"}, "uCol": [1, 0.5, 0, 1]},

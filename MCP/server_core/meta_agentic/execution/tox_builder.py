@@ -30,7 +30,7 @@ class ToxBuilder(ToeBuilderBridge):
         self.log("Building TOX from TD Designer output")
         self.log("=" * 60)
 
-        network = design.get("network_design", design)
+        network = self._design_itself(design)
         component_name = component_name or network.get("project", "component")
         # Ticket 17: a .tox is a standalone component by default -- shader/script text is
         # embedded in its DATs and nothing is linked on disk (a .toe too, since ticket 72).

@@ -38,6 +38,9 @@ class ToxBuilder(ToeBuilderBridge):
         self.standalone = _truthy(network.get("standalone", True))
         self._reset_file_tracking()
         self._artifact = f"{component_name}.tox"
+        # Ticket 78: one node for a component the design describes twice, and a stop,
+        # before any file is written, on a part of the design no build would write.
+        network = self._settle(network, as_tox=True, root=component_name)
 
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.project_dir = self._fresh_working_folder(self._artifact)

@@ -3,6 +3,32 @@
 ## Unreleased
 
 ### Changed
+- **Each live tool is declared once, and what an older webserver component lacks is one
+  table** (ticket 60; the live client only: no webserver change, MCP API stays 1.15.0).
+  A live tool was written in three places in `td_live_client.py`: its schema in the tool
+  list, its handler, and the argument names the handler passed to the webserver. It is
+  now one row of `LIVE_TOOLS` (name, description, arguments, risk class, route, answer
+  function), and one runner does the exchange with TouchDesigner for 23 of the 24 tools
+  (`capture_op_viewer` takes several requests and keeps its own). Adding an argument is
+  one line in the tool's row. Every "this component is older" check, with its version and
+  its sentence, is one row of `CAPABILITIES` in the new
+  `MCP/live_client/bridge_contract.py` (49 rows, MCP API 1.5.0 to 1.15.0); the checks
+  still read the reply, never the version number. **No tool name, description, schema or
+  answer changed.** Before the client was touched, 736 calls were recorded with the
+  requests they send (every tool, every older-component case, the refusals and the
+  failures); the recording is the same after every commit
+  (`tests/fixtures/live_answers/`, checked by
+  `tests/unit/test_live_answers_recorded.py`, re-made with
+  `py -3.11 tests/unit/record_live_answers.py`). New tests in
+  `tests/unit/test_bridge_contract.py`: a reply without a row's field gives exactly that
+  row's sentence and a reply with it gives none; every version paragraph of the webserver
+  README has a row; `MCP/live_tool_risk.json` agrees with the rows (the hard-coded 24 in
+  two tests is gone); every row's route is one the webserver registers; `openapi.yaml`
+  declares what a row sends. That last check found the schema file behind the code in
+  five places, listed in the test as known gaps and not corrected here: `create_node`
+  lacks `parameters`, `get_node_errors` lacks `recurse`, `mode` is missing on the
+  class-list and module-help routes, and `info.version` says 1.6.0. The routes work;
+  only the file is behind.
 - **KB build: guide and page text reaches search** (ticket 73; build code only, takes
   effect at the next KB rebuild, no KB was built here). Five faults ticket 56's count found:
   - *Authoring guides are split, not cut.* Every section of the ten `Write a …` guides was

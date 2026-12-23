@@ -21,6 +21,7 @@ Nothing here needs TouchDesigner or the knowledge base.
 from __future__ import annotations
 
 import ast
+import dataclasses
 import json
 import re
 import sys
@@ -392,3 +393,79 @@ def test_the_openapi_version_is_a_known_gap():
     """The schema still says 1.6.0. When it is corrected to the component's
     version, make this test compare the two and delete the constant."""
     assert _openapi()["info"]["version"] == OPENAPI_VERSION_GAP
+
+
+# =============================================================================
+# An argument is one Arg line
+# =============================================================================
+
+def _tool(*args, **more):
+    return contract.LiveTool(name="t", description="", risk="READ_ONLY", operation="t",
+                             method="GET", route="/t", args=args,
+                             answer=lambda reply, arguments, sent: [], **more)
+
+
+def test_adding_an_argument_is_one_line_in_the_row():
+    """Ticket 60, criterion 1. The schema a session sees and the request both come
+    from the Arg, so a new argument is one line: nothing else names it."""
+    row = next(r for r in TOOLS if r.name == "get_td_node_errors")
+    more = dataclasses.replace(row, args=row.args + (
+        contract.Arg("depth", {"type": "integer"}, wire="maxDepth"),))
+    assert contract.input_schema(more)["properties"]["depth"] == {"type": "integer"}
+    assert contract.input_schema(more)["required"] == contract.input_schema(row)["required"]
+    assert contract.build_request(more, {"node_path": "/a", "depth": 2}) == (
+        row.route, {"nodePath": "/a", "maxDepth": 2})
+    assert contract.build_request(more, {"node_path": "/a"}) == (row.route, {"nodePath": "/a"})
+
+
+_SCHEMA = {"type": "string"}
+
+
+@pytest.mark.parametrize("arg,arguments,sent", [
+    (contract.Arg("a", _SCHEMA, send="always"), {"a": 0}, {"a": 0}),
+    (contract.Arg("a", _SCHEMA, send="always", default=None), {}, {"a": None}),
+    (contract.Arg("a", _SCHEMA, send="always", default=5), {"a": None}, {"a": None}),
+    (contract.Arg("a", _SCHEMA, send="or", default="/"), {}, {"a": "/"}),
+    (contract.Arg("a", _SCHEMA, send="or", default="/"), {"a": ""}, {"a": "/"}),
+    (contract.Arg("a", _SCHEMA), {}, {}),
+    (contract.Arg("a", _SCHEMA), {"a": None}, {}),
+    (contract.Arg("a", _SCHEMA), {"a": 0}, {"a": 0}),
+    (contract.Arg("a", _SCHEMA, send="truthy"), {"a": 0}, {}),
+    (contract.Arg("a", _SCHEMA, send="truthy"), {"a": 1}, {"a": 1}),
+    (contract.Arg("a", _SCHEMA, wire="b"), {"a": 1}, {"b": 1}),
+    (contract.Arg("a", _SCHEMA, wire=None, send="always"), {"a": 1}, {}),
+    (contract.Arg("a", _SCHEMA, to_wire=lambda value, arguments: contract.SKIP), {"a": 1}, {}),
+    (contract.Arg("a", _SCHEMA, to_wire=lambda value, arguments: value * 2), {"a": 2}, {"a": 4}),
+], ids=["always", "always-default", "always-given-none", "or-absent", "or-empty",
+        "given-absent", "given-none", "given-zero", "truthy-zero", "truthy-one",
+        "another-wire-name", "never-sent", "skipped", "changed"])
+def test_when_an_argument_is_sent(arg, arguments, sent):
+    assert contract.build_request(_tool(arg), arguments) == ("/t", sent)
+
+
+def test_an_argument_can_refuse_the_call():
+    arg = contract.Arg("a", _SCHEMA, to_wire=lambda value, arguments: contract.Refusal("no"))
+    said = contract.build_request(_tool(arg), {"a": 1})
+    assert isinstance(said, contract.Refusal) and said == "no"
+
+
+def test_an_argument_can_go_into_the_route():
+    row = dataclasses.replace(
+        _tool(contract.Arg("a", _SCHEMA, wire="aId", send="always", in_path=True),
+              contract.Arg("b", _SCHEMA)), route="/t/{aId}")
+    assert contract.build_request(row, {"a": "x", "b": 1}) == ("/t/x", {"b": 1})
+    assert contract.wire_names(row) == ("b",)       # the query or body only
+
+
+def test_a_list_or_dict_default_is_never_handed_out():
+    arg = contract.Arg("a", _SCHEMA, send="always", default=[])
+    first = contract.build_request(_tool(arg), {})[1]["a"]
+    first.append(1)
+    assert contract.build_request(_tool(arg), {})[1] == {"a": []}
+
+
+def test_the_wait_can_follow_what_is_sent():
+    row = _tool(read_timeout=lambda sent: 120.0 if sent.get("id") else 20.0)
+    assert contract.read_timeout(row, {"id": "x"}) == 120.0
+    assert contract.read_timeout(row, {}) == 20.0
+    assert contract.read_timeout(_tool(read_timeout=5.0), {}) == 5.0

@@ -8,7 +8,7 @@ written down here, once each.
 webserver component older than this client. Each row is one thing such a component
 does not do: the MCP API version that added it, what in a reply shows it, and the
 sentence the client then says. The client never reads the version number to decide:
-eight rows arrived while the version stamp stayed 1.4.1 (``stamped=False``), so the
+the rows marked ``stamped=False`` arrived while the version stamp stayed 1.4.1, so the
 number cannot tell those components apart. Every check looks at the reply
 (``present``). The client asks with ``has``, ``note_for`` and ``sentence``.
 

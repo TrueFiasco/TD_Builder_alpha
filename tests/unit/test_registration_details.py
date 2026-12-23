@@ -16,6 +16,9 @@ chromadb, no sentence-transformers.
   * ticket 75 — an on/off switch is read as a switch, and the value it was saved
            with is its default; it used to be read as a number from 0 to 1, which
            dropped every saved 'on' and 'off'.
+  * ticket 81 — buttons, headers, text and reference fields are known by the same
+           byte; most of them were read as numbers from 0 to 1, and the text saved
+           in them was dropped.
 """
 from __future__ import annotations
 
@@ -152,6 +155,99 @@ def test_a_number_from_0_to_1_is_still_a_number():
 def test_the_search_text_of_a_switch_says_on_or_off():
     by, _ = _pars([SWITCHES["plain"].format(n=0)], {"Loop": "on"})
     assert uc._format_custom_par(by["Loop"]) == "Loop (Loop Clip; default on)"
+
+
+# ---------------------------------------------------------------------------
+# Ticket 81 — buttons, headers, text and reference fields are not numbers
+#
+# Same rule as for a switch: the low byte is the type, whatever the other bits say.
+# The bytes stand here as TouchDesigner writes them, not taken from the parser's table.
+# ---------------------------------------------------------------------------
+NO_VALUE = {"pulse": 0x05, "momentary": 0x13, "header": 0x15}
+TEXT = {"str": 0x04, "object": 0x06, "sop": 0x07, "mat": 0x08, "chop": 0x09, "top": 0x0a,
+        "dat": 0x0b, "panelcomp": 0x0c, "comp": 0x0d, "op": 0x0e, "file": 0x10,
+        "folder": 0x11, "python": 0x14, "pop": 0x17}
+# (top byte, flags, text slots, what follows the order number)
+FORMS = {
+    "plain": (0x2e, 0x10, 2, ""),
+    "one text slot": (0x2e, 0x10, 1, ""),
+    "top bit": (0xae, 0x10, 2, ""),
+    "enable": (0x2e, 0x12, 2, " me.par.Play"),
+    "help": (0x2e, 0x14, 2, ' 1 "What it does."'),
+    "top bit, enable and help": (0xae, 0x16, 1, ' "me.par.Play == 1" 1 "What it does."'),
+}
+THING = {"name": "Thing", "label": "The Thing", "page": "Main"}
+
+
+def _line(byte, form="plain", text='""', expr='""'):
+    top, flags, slots, tail = FORMS[form]
+    code = int.from_bytes(bytes((top, flags, 0x11, byte)), "big", signed=True)
+    value = f"2 0 {text} {expr}" if slots == 2 else f"0 0 {text}"
+    return f'{code} Thing "The Thing" 1 1 0 0 1 1 1 {value} Main 1{tail}'
+
+
+@pytest.mark.parametrize("form", FORMS)
+@pytest.mark.parametrize("kind", NO_VALUE)
+def test_a_button_or_a_header_has_its_own_kind_and_no_default(kind, form):
+    line = _line(NO_VALUE[kind], form)
+    want = {**THING, "type_class": kind}
+    assert _pars([line]) == ({"Thing": want}, [])
+    # what TouchDesigner writes for one at rest is not a value
+    assert _pars([line], {"Thing": "0"}) == ({"Thing": want}, [])
+    assert _pars([line], {"Thing": ""}) == ({"Thing": want}, [])
+
+
+def test_a_button_set_by_an_expression_keeps_the_expression():
+    by, warns = _pars_x([_line(NO_VALUE["pulse"], "enable")], {"Thing": "0"},
+                        {"Thing": "op('in1')['go']"})
+    assert warns == []
+    assert by["Thing"] == {**THING, "type_class": "pulse", "default": "op('in1')['go']",
+                           "default_is_expression": True}
+
+
+@pytest.mark.parametrize("form", FORMS)
+@pytest.mark.parametrize("kind", TEXT)
+def test_a_text_or_reference_field_is_text(kind, form):
+    want = {**THING, "type_class": "string"}
+    assert _pars([_line(TEXT[kind], form)]) == ({"Thing": {**want, "default": ""}}, [])
+    line = _line(TEXT[kind], form, text="./target")
+    assert _pars([line]) == ({"Thing": {**want, "default": "./target"}}, [])
+    assert _pars([line], {"Thing": "../other"}) == (
+        {"Thing": {**want, "default": "../other"}}, [])
+
+
+@pytest.mark.parametrize("form", ["plain", "one text slot"])
+def test_text_that_looks_like_a_number_stays_text(form):
+    by, warns = _pars([_line(TEXT["str"], form, text="1.0")])
+    assert warns == []
+    assert by["Thing"]["default"] == "1.0"
+    by, _ = _pars([_line(TEXT["str"], form, text="1.0")], {"Thing": "2"})
+    assert by["Thing"]["default"] == "2"
+
+
+def test_a_field_defined_by_an_expression_is_marked_whatever_it_starts_with():
+    # the slot after the text holds the default expression; the usual first words
+    # (app, op, me, ...) are not needed to know it
+    expr = "\"str(op('./in1').width) + 'x'\""
+    by, warns = _pars([_line(TEXT["str"], "help", expr=expr)])
+    assert warns == []
+    assert by["Thing"]["default"] == "str(op('./in1').width) + 'x'"
+    assert by["Thing"]["default_is_expression"] is True
+
+
+def test_an_empty_slot_written_as_none_is_empty():
+    by, warns = _pars([_line(TEXT["sop"], text="None", expr="None")])
+    assert warns == []
+    assert by["Thing"] == {**THING, "type_class": "string", "default": ""}
+    by, _ = _pars([_line(TEXT["str"], text='"None"')])            # quoted: the word
+    assert by["Thing"]["default"] == "None"
+
+
+def test_a_text_field_in_an_unknown_layout_has_no_default():
+    line = _line(TEXT["str"], text="hello").replace(" 2 0 hello", " 7 2 0 hello")
+    by, warns = _pars([line])
+    assert by["Thing"] == {**THING, "type_class": "string"}
+    assert len(warns) == 1 and "'Thing'" in warns[0] and "omitted" in warns[0]
 
 
 # ---------------------------------------------------------------------------

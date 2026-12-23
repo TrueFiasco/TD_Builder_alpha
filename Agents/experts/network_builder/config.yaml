@@ -13,7 +13,10 @@ source_of_truth:
 - source: hybrid_search / query_graph / get_network_patterns
   type: curator_index
 # Expertise files this expert reads — `expertise_inputs` is the key
-# _load_expert_expertise injects (size-capped) into get_expert_prompt.
+# _load_expert_expertise injects (size-capped, 16,000 characters a file) into
+# get_expert_prompt, in this order: what prevents failures first, the design
+# patterns (examples) last. td_network_patterns.yaml is four files since ticket
+# 130 so that each arrives whole.
 expertise_inputs:
 - path: Agents/expertise/td_network_building.yaml
   purpose: Working/failing patterns, build rules, default overrides, connection and naming conventions maintained by this expert
@@ -23,7 +26,13 @@ expertise_inputs:
 - path: Agents/expertise/td_parameters.yaml
   purpose: Parameter usage patterns by operator/family
 - path: Agents/expertise/td_network_patterns.yaml
-  purpose: Pattern templates for common TD workflows
+  purpose: Workflow pattern templates, anti-patterns, co-occurrence and topology
+- path: Agents/expertise/td_design_patterns_operators.yaml
+  purpose: Design patterns, single operators (instancing, Analyze/Noise/Math CHOP, Noise/Composite TOP)
+- path: Agents/expertise/td_design_patterns_systems.yaml
+  purpose: Design patterns, systems (feedback loop, audio reactive, CHOP instancing, render pipeline, control panel, data viz)
+- path: Agents/expertise/td_design_patterns_scripting.yaml
+  purpose: Design patterns, data and scripting (DAT to CHOP, GLSL, Python, referencing, Select CHOP)
 # Expertise files this expert writes (self_improve lessons target these sections)
 expertise_outputs:
 - path: Agents/expertise/td_network_building.yaml

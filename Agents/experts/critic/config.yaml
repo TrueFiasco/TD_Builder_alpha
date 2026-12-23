@@ -7,13 +7,19 @@ created: "2025-12-16"
 description: "Validates creative and technical specifications against quality criteria, enforces approval gates before handoff"
 
 # Expertise files this expert reads
+# In this order (each file under the loader's 16,000-character cut since ticket 130):
+# the criteria and vocabulary first, the prebuilt reviews and feedback templates last.
 expertise_inputs:
   - path: "Agents/expertise/critique_patterns.yaml"
-    purpose: "Quality criteria, scoring rubrics, feedback templates"
+    purpose: "Quality criteria, common issues, approval thresholds, scoring, review states"
   - path: "Agents/expertise/creative_vision.yaml"
     purpose: "Validate mood/aesthetic choices against vocabulary"
   - path: "Agents/expertise/cg_concepts.yaml"
     purpose: "Validate algorithm choices and feasibility"
+  - path: "Agents/expertise/critique_prebuilt_and_feedback.yaml"
+    purpose: "Prebuilt-vs-custom approval criteria and feedback templates"
+  - path: "Agents/expertise/creative_prebuilt_review.yaml"
+    purpose: "Creative/CG review of prebuilt vs custom solutions"
 
 # No static source of truth - critic validates against expertise files; technical
 # operator/parameter facts come from the MCP tools (get_operator_info / hybrid_search).

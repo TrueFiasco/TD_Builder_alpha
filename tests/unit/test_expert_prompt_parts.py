@@ -69,7 +69,10 @@ def test_part_one_lists_where_each_expertise_file_starts():
 
 def _parts(expert, phase="build"):
     first = _call({"expert_name": expert, "phase": phase})
-    n = int(_HEADER.match(first.split("\n", 1)[0]).group(4))
+    head = _HEADER.match(first.split("\n", 1)[0])
+    if head is None:  # under the answer budget: one answer, no header
+        return [first]
+    n = int(head.group(4))
     return [first.split("\n", 1)[1]] + [
         _call({"expert_name": expert, "phase": phase, "part": k}).split("\n", 1)[1]
         for k in range(2, n + 1)]
@@ -103,6 +106,22 @@ def test_the_glsl_expert_gets_its_templates_last():
     for name in ("td_glsl.yaml", "td_problems.yaml"):
         assert (GLSL_EXPERTISE / name).read_text(encoding="utf-8") in before, (
             f"{name} no longer arrives whole before the last part")
+
+
+def _listed(expert):
+    yaml = pytest.importorskip("yaml")
+    cfg = yaml.safe_load((srv.EXPERTS_DIR / expert / "config.yaml").read_text(encoding="utf-8"))
+    return [REPO / item["path"] for item in cfg.get("expertise_inputs") or []]
+
+
+@pytest.mark.parametrize("expert", sorted(srv.AVAILABLE_EXPERTS))
+def test_every_listed_expertise_file_arrives_whole_across_the_parts(expert):
+    """Ticket 130: no file is cut at 16,000 characters and none is left out by the
+    loader's total limit. The hermetic twin of tests/engine/test_expert_expertise.py."""
+    joined = "".join(_parts(expert))
+    lost = [p.name for p in _listed(expert)
+            if f"### {p.name} - " not in joined or p.read_text(encoding="utf-8") not in joined]
+    assert lost == [], f"{expert} does not receive these whole: {lost}"
 
 
 def test_part_out_of_range_is_an_error_naming_the_count():

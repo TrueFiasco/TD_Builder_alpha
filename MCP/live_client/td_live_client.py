@@ -1027,6 +1027,11 @@ def _interface_params(arguments: dict) -> dict:
     return {"include_interface": "true" if arguments.get("include_interface") else "false"}
 
 
+def _interface_flag(value, arguments: dict) -> str:
+    """include_interface as the error routes read it (an older component ignores it)."""
+    return "true" if value else "false"
+
+
 def _interface_left_out_line(left_out) -> list:
     if not left_out:
         return []
@@ -1034,35 +1039,21 @@ def _interface_left_out_line(left_out) -> list:
             "left out; pass include_interface=true to see them."]
 
 
-async def get_error_summary(arguments: dict) -> Sequence[TextContent]:
+def _answer_get_error_summary(data: dict, arguments: dict, sent: dict):
     """Get error summary grouped by severity level."""
-    try:
-        async with TDClient() as client:
-            response = await client.get("/api/feedback/errors/summary",
-                                        params=_interface_params(arguments))
+    summary = data["data"]["summary"]
+    total = data["data"]["total_count"]
 
-            if response.status_code != 200:
-                return _fail(_status_message(response))
+    lines = [f"## Error Summary ({total} total)\n"]
+    for severity in ["fatal", "error", "warning", "info"]:
+        if severity in summary:
+            count = summary[severity]["count"]
+            icon = _SEVERITY_ICON[severity]
+            lines.append(f"{icon} **{severity.upper()}**: {count}")
+    lines.extend(_interface_left_out_line(data["data"].get("interface_left_out")))
+    lines.extend(_engine_note_lines(data["data"].get("notes") or {}))
 
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                summary = data["data"]["summary"]
-                total = data["data"]["total_count"]
-
-                lines = [f"## Error Summary ({total} total)\n"]
-                for severity in ["fatal", "error", "warning", "info"]:
-                    if severity in summary:
-                        count = summary[severity]["count"]
-                        icon = _SEVERITY_ICON[severity]
-                        lines.append(f"{icon} **{severity.upper()}**: {count}")
-                lines.extend(_interface_left_out_line(data["data"].get("interface_left_out")))
-                lines.extend(_engine_note_lines(data["data"].get("notes") or {}))
-
-                return [TextContent(type="text", text="\n".join(lines))]
-            return _fail(f"Failed to get summary: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    return [TextContent(type="text", text="\n".join(lines))]
 
 
 def _connection_line(conn: dict) -> str:
@@ -1212,40 +1203,25 @@ async def capture_network_layout(arguments: dict) -> Sequence[TextContent]:
         return _fail(await _failure_message(e, read_timeout=20.0))
 
 
-async def get_python_exceptions(arguments: dict) -> Sequence[TextContent]:
+def _answer_get_python_exceptions(data: dict, arguments: dict, sent: dict):
     """Get Python-specific exceptions from TouchDesigner."""
-    try:
-        async with TDClient() as client:
-            response = await client.get("/api/feedback/errors/python", params={
-                "limit": arguments.get("limit", 50), **_interface_params(arguments)
-            })
+    exceptions = data["data"]["exceptions"]
+    total = data["data"]["total_count"]
+    left_out = _interface_left_out_line(data["data"].get("interface_left_out"))
 
-            if response.status_code != 200:
-                return _fail(_status_message(response))
+    if not exceptions:
+        return [TextContent(type="text", text="\n".join(
+            ["No Python exceptions found."] + left_out))]
 
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                exceptions = data["data"]["exceptions"]
-                total = data["data"]["total_count"]
-                left_out = _interface_left_out_line(data["data"].get("interface_left_out"))
+    lines = [f"## Python Exceptions ({total} total)\n"]
+    for exc in exceptions:
+        lines.append(f"### {exc.get('type') or '?'} in `{exc.get('source')}`")
+        if exc.get("frame"):
+            lines.append(f"Frame: {exc['frame']} | Severity: {exc.get('severity')}")
+        lines.append(f"```\n{exc.get('message')}\n```\n")
+    lines.extend(left_out)
 
-                if not exceptions:
-                    return [TextContent(type="text", text="\n".join(
-                        ["No Python exceptions found."] + left_out))]
-
-                lines = [f"## Python Exceptions ({total} total)\n"]
-                for exc in exceptions:
-                    lines.append(f"### {exc.get('type') or '?'} in `{exc.get('source')}`")
-                    if exc.get("frame"):
-                        lines.append(f"Frame: {exc['frame']} | Severity: {exc.get('severity')}")
-                    lines.append(f"```\n{exc.get('message')}\n```\n")
-                lines.extend(left_out)
-
-                return [TextContent(type="text", text="\n".join(lines))]
-            return _fail(f"Failed to get exceptions: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    return [TextContent(type="text", text="\n".join(lines))]
 
 
 def _render_op_capture(result: dict) -> Sequence[Union[TextContent, ImageContent]]:
@@ -2239,29 +2215,18 @@ async def exec_node_method(arguments: dict) -> Sequence[TextContent]:
         return _fail(await _failure_message(e, read_timeout=20.0, script=True))
 
 
-async def get_td_node_errors(arguments: dict) -> Sequence[TextContent]:
+def _answer_get_td_node_errors(data: dict, arguments: dict, sent: dict):
     """Check node and descendant errors."""
-    try:
-        async with TDClient() as client:
-            params = {"nodePath": arguments["node_path"]}
-            if arguments.get("recurse") is not None:
-                params["recurse"] = arguments["recurse"]
-
-            response = await client.get("/api/nodes/errors", params=params)
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
-            return _fail(f"Failed: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
 
 
-async def get_td_classes(arguments: dict) -> Sequence[TextContent]:
+def _classes_mode(value, arguments: dict):
+    """Sent only for the two short forms; without it the webserver sends them all."""
+    mode = (value or "full").strip().lower()
+    return mode if mode in ("summary", "names") else bridge_contract.SKIP
+
+
+def _answer_get_td_classes(data: dict, arguments: dict, sent: dict):
     """List TouchDesigner Python classes.
 
     B25 — `mode` arg controls response size:
@@ -2269,22 +2234,7 @@ async def get_td_classes(arguments: dict) -> Sequence[TextContent]:
       "summary" (~150 tokens):           category counts only.
       "names"   (~1-2k tokens):          sorted name list, no descriptions.
     """
-    try:
-        mode = (arguments.get("mode") or "full").strip().lower()
-        params = {"mode": mode} if mode in ("summary", "names") else {}
-        async with TDClient() as client:
-            response = await client.get("/api/td/classes", params=params)
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
-            return _fail(f"Failed: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
 
 
 _CLASS_DETAIL_MODES = ("own", "chain", "full")
@@ -2349,7 +2299,11 @@ async def get_td_class_details(arguments: dict) -> Sequence[TextContent]:
         return _fail(await _failure_message(e, read_timeout=20.0))
 
 
-async def get_td_module_help(arguments: dict) -> Sequence[TextContent]:
+def _help_mode(value, arguments: dict) -> str:
+    return (value or "summary").strip().lower()
+
+
+def _answer_get_td_module_help(data: dict, arguments: dict, sent: dict):
     """Get Python help() for module/class.
 
     W6.2 (B35) — `mode` defaults to 'summary' (~1-3 KB, attribute list +
@@ -2357,24 +2311,7 @@ async def get_td_module_help(arguments: dict) -> Sequence[TextContent]:
     No cap on full mode; narrow your target (e.g. 'td.OP' not 'td') to
     keep response size sane.
     """
-    try:
-        mode = (arguments.get("mode") or "summary").strip().lower()
-        async with TDClient() as client:
-            response = await client.get("/api/td/modules/help", params={
-                "moduleName": arguments["target"],
-                "mode": mode,
-            })
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                return [TextContent(type="text", text=data["data"].get("helpText", "No help available"))]
-            return _fail(f"Failed: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    return [TextContent(type="text", text=data["data"].get("helpText", "No help available"))]
 
 
 def _unnumbered_lines(d: dict) -> str:
@@ -2730,9 +2667,10 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
                 "type": "boolean",
                 "default": False,
                 "description": "Also count errors in TouchDesigner's own interface (/ui, /sys); by default they are left out and counted"
-            }),
+            }, send="always", default=None, to_wire=_interface_flag),
         ),
-        exchange=get_error_summary,
+        answer=_answer_get_error_summary,
+        failed="Failed to get summary",
     ),
     LiveTool(
         name="capture_network_layout",
@@ -2762,14 +2700,15 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
                 "type": "integer",
                 "default": 50,
                 "description": "Maximum number of exceptions to return"
-            }),
+            }, send="always", default=50),
             Arg("include_interface", {
                 "type": "boolean",
                 "default": False,
                 "description": "Also list exceptions in TouchDesigner's own interface (/ui, /sys); by default they are left out and counted"
-            }),
+            }, send="always", default=None, to_wire=_interface_flag),
         ),
-        exchange=get_python_exceptions,
+        answer=_answer_get_python_exceptions,
+        failed="Failed to get exceptions",
     ),
     LiveTool(
         name="capture_op_viewer",
@@ -3117,14 +3056,14 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             Arg("node_path", {
                 "type": "string",
                 "description": "Path to node to check"
-            }, required=True),
+            }, required=True, wire="nodePath", send="always"),
             Arg("recurse", {
                 "type": "boolean",
                 "default": True,
                 "description": "Include descendant errors"
             }),
         ),
-        exchange=get_td_node_errors,
+        answer=_answer_get_td_node_errors,
     ),
     LiveTool(
         name="get_td_classes",
@@ -3140,9 +3079,9 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
                 "enum": ["full", "summary", "names"],
                 "description": "Response detail level. Default 'full' returns every class with its docstring. 'summary' returns category counts. 'names' returns a sorted name list with no descriptions.",
                 "default": "full"
-            }),
+            }, send="always", default=None, to_wire=_classes_mode),
         ),
-        exchange=get_td_classes,
+        answer=_answer_get_td_classes,
     ),
     LiveTool(
         name="get_td_class_details",
@@ -3182,15 +3121,15 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             Arg("target", {
                 "type": "string",
                 "description": "Module or class to get help for (e.g., 'td', 'td.OP', 'td.tdu')"
-            }, required=True),
+            }, required=True, wire="moduleName", send="always"),
             Arg("mode", {
                 "type": "string",
                 "enum": ["summary", "full"],
                 "default": "summary",
                 "description": "Response detail. 'summary' (default) gives a short overview; 'full' returns the complete pydoc text with no cap. For bare 'td', use summary (full would be ~35 MB)."
-            }),
+            }, send="always", default=None, to_wire=_help_mode),
         ),
-        exchange=get_td_module_help,
+        answer=_answer_get_td_module_help,
     ),
     LiveTool(
         name="save_td_project",
@@ -3296,8 +3235,62 @@ TD_LIVE_TOOLS: List[Tool] = [
 ]
 _TOOLS_BY_NAME = {t.name: t for t in TD_LIVE_TOOLS}
 
-# The function that runs each tool.
-TD_LIVE_HANDLERS = {row.name: row.exchange for row in LIVE_TOOLS}
+
+
+async def _run_tool(row: LiveTool, arguments: dict):
+    """One tool's exchange with TouchDesigner, from its row: refuse what cannot be
+    sent, send the one request, and give a reply that says success to the row's
+    answer function. Every failure is explained by the same three helpers."""
+    read_timeout = row.read_timeout if not callable(row.read_timeout) else 20.0
+    script_id = None
+    try:
+        said = row.refuse(arguments) if row.refuse is not None else None
+        if said:
+            return _fail(said)
+        request = bridge_contract.build_request(row, arguments)
+        if isinstance(request, bridge_contract.Refusal):
+            return _fail(str(request))
+        route, sent = request
+        if row.keeps_result:
+            # The webserver keeps the script's result under this id, so a timeout
+            # can name the id to collect it with instead of running it again.
+            script_id = secrets.token_hex(4)
+            sent["script_id"] = script_id
+        read_timeout = bridge_contract.read_timeout(row, sent)
+        async with TDClient(read_timeout=read_timeout) as client:
+            send = getattr(client, row.method.lower())
+            if bridge_contract.sends_body(row):
+                response = await send(route, json=sent)
+            else:
+                response = await send(route, params=sent)
+            if response.status_code != 200:
+                return _fail(_status_message(response))
+            data = response.json()
+            if data.get("success") and (row.data_optional or data.get("data")):
+                return row.answer(data, arguments, sent)
+            said = row.refused(data, arguments) if row.refused is not None else None
+            return _fail(said or f"{row.failed}: {_why(data)}")
+    except Exception as e:
+        return _fail(await _failure_message(e, read_timeout=read_timeout, script=row.script,
+                                            script_id=script_id))
+
+
+def _handler(row: LiveTool):
+    """The function that runs a tool: its hand-written exchange, or the runner."""
+    if row.exchange is not None:
+        return row.exchange
+
+    async def handler(arguments: dict):
+        return await _run_tool(row, arguments)
+
+    handler.__name__ = handler.__qualname__ = row.name
+    handler.__doc__ = row.answer.__doc__
+    return handler
+
+
+TD_LIVE_HANDLERS = {row.name: _handler(row) for row in LIVE_TOOLS}
+# Each one also under its tool's name on this module: ``td_live_client.get_td_info({})``.
+globals().update(TD_LIVE_HANDLERS)
 
 
 # =============================================================================

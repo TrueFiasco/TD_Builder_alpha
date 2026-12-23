@@ -30,6 +30,14 @@ themselves are ``LIVE_TOOLS`` in ``td_live_client.py``, beside the functions the
 point at; this module holds the types and what is derived from a row (the input
 schema, the request, the wait, the risk file's content).
 
+One runner in the client (``_run_tool``) does every tool's exchange from its row:
+it asks ``refuse``, builds the request from the arguments (``build_request``),
+sends it, and hands a reply that says success to ``answer``. ``answer`` gets the
+whole reply (``{"success": ..., "data": ...}``), the arguments and what was sent,
+and returns the content blocks. A reply that says no becomes ``"<failed>: <the
+reason>"``, or what ``refused`` returns. A tool that needs more than one request
+(``capture_op_viewer``) keeps a hand-written ``exchange`` instead.
+
 **Adding an argument to a tool** is one ``Arg`` line in its row. If the webserver
 route is one of the twelve in ``openapi.yaml``, declare the parameter there too;
 ``tests/unit/test_bridge_contract.py`` names the row if you forget.
@@ -617,13 +625,13 @@ class LiveTool:
     method: str                      # GET | POST | PATCH | DELETE
     route: str
     args: Tuple[Arg, ...] = ()
-    answer: Optional[Callable] = None        # (data, arguments, sent) -> content blocks
+    answer: Optional[Callable] = None        # (reply, arguments, sent) -> content blocks
     read_timeout: Union[float, Callable] = 20.0   # seconds; or (sent) -> seconds
     failed: str = "Failed"           # the words before TouchDesigner's reason
     # used by few tools:
-    refused: Optional[Callable] = None       # (envelope, arguments) -> the whole failure text
-    refuse_request: Optional[Callable] = None   # (sent, arguments) -> a sentence, or None
-    data_optional: bool = False      # success without data is an answer too
+    refuse: Optional[Callable] = None        # (arguments) -> why nothing is sent, or None
+    refused: Optional[Callable] = None       # (reply, arguments) -> the whole failure text, or None
+    data_optional: bool = False      # a reply that says success and holds no data is an answer too
     script: bool = False             # a timeout says the script may still be running
     keeps_result: bool = False       # goes out with a script id the result is kept under
     error_check: Optional[Callable] = None   # (arguments) -> (scope, renames_or_deletes)
@@ -677,10 +685,6 @@ def build_request(tool: LiveTool, arguments: Mapping):
             if value is SKIP:
                 continue
         (in_path if arg.in_path else sent)[arg.wire_name] = value
-    if tool.refuse_request is not None:
-        said = tool.refuse_request(sent, arguments)
-        if said:
-            return Refusal(said)
     if tool.wire_order:
         first = {k: sent[k] for k in tool.wire_order if k in sent}
         sent = {**first, **{k: v for k, v in sent.items() if k not in first}}

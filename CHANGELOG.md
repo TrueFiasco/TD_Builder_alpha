@@ -2608,10 +2608,13 @@
   parameter, and the `.text` file of the helper it replaced stayed in the built folder.
   Now neither happens, in either order, and the build's `warnings` say that `script1` has
   no Text DAT for `callbacks` because the name is taken, and by what. The same warning
-  names a missing Info DAT. A design's own DAT of the other kind (a Table DAT where the
-  helper is a Text DAT) is linked as before, and the helper's file no longer stays beside
-  it. An empty link value in the design is written as one line, the link, and no longer as
-  an empty line before it.
+  names a missing Info DAT. Where the design has its own DAT of that name, the build writes
+  no helper at all, in either order: a Table DAT in place of a Text DAT no longer has the
+  helper's `.text` beside it, and a linked build (`"standalone": false`) leaves no stub
+  file in the project folder. Such a DAT with no text from anywhere holds the text
+  TouchDesigner gives a new one, and an `adjusted` line says so; it held that text when
+  listed last and nothing when listed first. An empty link value in the design is written
+  as one line, the link, and no longer as an empty line before it.
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

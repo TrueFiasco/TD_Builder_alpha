@@ -235,7 +235,7 @@ def test_standalone_docked_shader_dats_embed_the_shader(tmp_path):
 
 def test_standalone_docked_dat_does_not_pick_up_a_stray_file(tmp_path):
     # The default output folder is shared between builds: a docked file left by an
-    # earlier project build with the same op name is not this component's text.
+    # earlier linked build with the same op name is not this component's text.
     (tmp_path / "shaders").mkdir()
     (tmp_path / "shaders" / "st_pixel.glsl").write_text("// STRAY\n", encoding="utf-8")
     _tox(tmp_path, [{"name": "st", "type": "glsl", "family": "TOP"}])

@@ -332,8 +332,8 @@ def _written_paths(builder):
 
 def test_the_paths_td_validate_knows_are_the_nodes_the_builder_writes(tmp_path):
     """A wire end is looked up among these paths. They came from a walk of td_validate's
-    own, which took both child lists of a node and the children of an operator that is
-    not a component: paths the build never makes."""
+    own, which took the children of an operator that is not a component (`n/loose`
+    here): a path the build never makes."""
     from core.format_converter import declared_paths
     design = {"operators": [
         _comp(operators=[_top("a")], children=[_top("never_written")]),

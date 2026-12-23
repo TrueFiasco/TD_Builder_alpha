@@ -14,11 +14,15 @@ A case for an older webserver component names the capability row it lacks
 reads those to check each row's sentence end to end.
 
 The replies hold the fields the client reads. They are made up: no path, name
-or value here comes from a real project.
+or value here comes from a real project. The one exception is marked "Measured":
+replies a real TouchDesigner sent about operators in a scratch container made for
+the test, kept as they came in ``tests/fixtures/glsl_status_measured/``.
 """
 from __future__ import annotations
 
 import copy
+import json
+from pathlib import Path
 
 CASES: list = []
 _IDS: set = set()
@@ -543,6 +547,22 @@ case("glsl.file_older_no_shader_said_ok", "get_glsl_status", {"file_path": _FILE
      D({"file_path": _FILE, "ok": True, "compile_failed": False,
         "checked_ops": ["/project1/glsl1"], "matched_dats": ["/project1/glsl1_pixel"],
         "statuses": [plus(without(GLSL_NO_SHADER, "compiled", "shader_pars"), ok=True)]}))
+# ---- Measured on TouchDesigner 2025.33550, 23 December 2026 (ticket 79) --------------
+# Not made up: what the component sent about GLSL operators of each family, compiled,
+# with a shader DAT destroyed, with its text emptied, with the parameter cleared.
+_MEASURED = json.loads(
+    (Path(__file__).resolve().parents[1] / "fixtures" / "glsl_status_measured"
+     / "replies_2025_33550.json").read_text(encoding="utf-8"))
+for _name, _reply in _MEASURED["mcp_api_1_16_0"].items():
+    case(f"glsl.measured_{_name}", "get_glsl_status",
+         {"node_path": _reply["node_path"]}, D(_reply))
+for _name, _reply in _MEASURED["mcp_api_1_16_0_file_path"].items():
+    case(f"glsl.measured_file_{_name}", "get_glsl_status",
+         {"file_path": _reply["file_path"]}, D(_reply))
+# The same operators as the installed MCP API 1.15.0 component answered about them.
+for _name, _reply in _MEASURED["mcp_api_1_15_0"].items():
+    case(f"glsl.measured_older_{_name}", "get_glsl_status",
+         {"node_path": _reply["node_path"]}, D(_reply))
 case("glsl.both_arguments", "get_glsl_status",
      {"node_path": "/project1/glsl1", "file_path": _FILE}, D(GLSL_OK))
 case("glsl.neither_argument", "get_glsl_status", {})
@@ -908,6 +928,26 @@ case("update.glsl_no_compile_result", "update_td_node_parameters", _EDIT_SHADER,
 case("update.glsl_compiled_op_has_errors", "update_td_node_parameters", _EDIT_SHADER,
      D(plus(UPDATED, updated=["computedat"],
             glslStatus=plus(_RECEIPT, compiled=True, shader_sources=[_PIXEL]))))
+
+
+def _receipt_of(status: dict) -> dict:
+    """The receipt the component makes of a status (``receipt_for_mutation``)."""
+    return {"checked_node": status["node_path"], "op_type": status["op_type"],
+            "is_glsl": status["is_glsl"], "ok": status["ok"],
+            "compiled": status["compiled"], "compile_failed": status["compile_failed"],
+            "compiler_errors": status["compiler_errors"][:20],
+            "warnings": status["warnings"][:20],
+            "shader_sources": status["shader_sources"],
+            "shader_pars": status["shader_pars"]}
+
+
+# Receipts made of the measured statuses: the edit is a made-up one on that operator.
+for _name in ("top_dat_missing", "top_dat_emptied", "pop_dat_emptied", "mat_dat_emptied",
+              "multi_syntax_error", "top_compiled"):
+    _status = _MEASURED["mcp_api_1_16_0"][_name]
+    case(f"update.measured_{_name}", "update_td_node_parameters",
+         {"node_path": _status["node_path"], "properties": {"seed": 2}},
+         D(plus(UPDATED, updated=["seed"], glslStatus=_receipt_of(_status))))
 # A component older than 1.16.0: the receipt has no "compiled" and no Info DAT text.
 case("update.older_glsl_compile_not_said", "update_td_node_parameters",
      {"node_path": "/project1/glsl1_pixel", "properties": {"text": "void main(){}"}},

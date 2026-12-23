@@ -229,6 +229,16 @@ def test_a_parameter_given_twice_is_written_once(tmp_path, fake_kb, mode, parame
 
 
 @both
+def test_a_value_and_its_expression_under_two_spellings_are_one_parameter(tmp_path, fake_kb,
+                                                                         mode):
+    lines, b = _built(mode, tmp_path, {"name": "n1", "type": "noise", "family": "TOP",
+                                       "parameters": {"Period": 3},
+                                       "expressions": {"period": "absTime.seconds"}})
+    assert _of(lines, "period") == ["period 49 3 absTime.seconds"]
+    assert not [w for w in b.build_warnings if "more than once" in w]
+
+
+@both
 def test_a_component_of_a_list_given_again_is_written_once(tmp_path, fake_kb, mode):
     lines, b = _built(mode, tmp_path, {"name": "n1", "type": "noise", "family": "TOP",
                                        "parameters": {"t": [1, 2, 3], "tx": 9}})

@@ -97,14 +97,20 @@ def entries(params: dict, td_type: str, op_type: str, owner: str, *, resolve=Non
     """Each parameter of ``params`` on its way into the file, in the order written, and each
     one that reaches the menu step only once: when several names of the design are the same
     parameter ("Period" and "period"), the last one is written, as TouchDesigner reads the
-    last line of a file that has two, and the others are ``TWICE`` (ticket 156). The other
+    last line of a file that has two, and the others are ``TWICE`` (ticket 156). A value and,
+    under the other name, an expression without one are no two values: the value is written
+    beside the expression, as ``design.merged_params`` keeps it under one name. The other
     arguments, and what ``strict`` does, are ``_walk``'s."""
     walked = list(_walk(params, td_type, op_type, owner, resolve=resolve, strict=strict))
     last = {entry.written: i for i, entry in enumerate(walked) if entry.kind == STEP}
     for i, entry in enumerate(walked):
-        if entry.kind == STEP and last[entry.written] != i:
-            entry = entry._replace(kind=TWICE)
-        yield entry
+        kept = last.get(entry.written, i) if entry.kind == STEP else i
+        if kept == i:
+            yield entry
+        elif walked[kept].expression and walked[kept].value == 0 and not entry.expression:
+            walked[kept] = walked[kept]._replace(value=entry.value)
+        else:
+            yield entry._replace(kind=TWICE)
 
 
 def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,

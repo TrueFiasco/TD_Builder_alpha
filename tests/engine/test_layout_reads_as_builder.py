@@ -113,6 +113,12 @@ GLSL_SPELLINGS = [
     ("glsl", "COMP"),
 ]
 _IDS = [f"{t}+{f}" if f else t for t, f in GLSL_SPELLINGS]
+# A build that writes a parameter asks the KB for the parameter's name (operators.json).
+# The builder sets one on these GLSL POPs for their docked DAT, so their builds run in the
+# KB lane; the other spellings build without the KB.
+_BUILD_NEEDS_KB = {("glslPOP", None), ("glsl", "POP"), ("glsladvanced", "POP")}
+_BUILT = [pytest.param(t, f, id=i, marks=[pytest.mark.requires_kb] if (t, f) in _BUILD_NEEDS_KB
+                       else []) for (t, f), i in zip(GLSL_SPELLINGS, _IDS)]
 
 
 def _pair(kind, family, **kw):
@@ -142,7 +148,7 @@ def test_the_reported_design_builds_without_overlap_and_validate_agrees(tmp_path
 
 
 @pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
-@pytest.mark.parametrize("kind,family", GLSL_SPELLINGS, ids=_IDS)
+@pytest.mark.parametrize("kind,family", _BUILT)
 def test_two_glsl_operators_in_a_row_never_overlap_whatever_the_spelling(
         tmp_path, kind, family, tox):
     b = _same_as_build(tmp_path, _pair(kind, family), tox)
@@ -150,7 +156,7 @@ def test_two_glsl_operators_in_a_row_never_overlap_whatever_the_spelling(
     assert all(not node_layout.overlap_groups(t) for t in b._placed.values()), b._placed
 
 
-@pytest.mark.parametrize("kind,family", GLSL_SPELLINGS, ids=_IDS)
+@pytest.mark.parametrize("kind,family", _BUILT)
 def test_given_positions_that_overlap_are_named_the_same_by_validate_and_build(
         tmp_path, kind, family):
     design = {"operators": [_op("g1", kind, family, position=[0, 0]),
@@ -158,7 +164,7 @@ def test_given_positions_that_overlap_are_named_the_same_by_validate_and_build(
     _same_as_build(tmp_path, design)
 
 
-@pytest.mark.parametrize("kind,family", GLSL_SPELLINGS, ids=_IDS)
+@pytest.mark.parametrize("kind,family", _BUILT)
 def test_inside_a_container_too(tmp_path, kind, family):
     inner = _pair(kind, family)
     design = {"operators": [{"name": "c1", "type": "base", "family": "COMP", **inner}],
@@ -167,6 +173,7 @@ def test_inside_a_container_too(tmp_path, kind, family):
     assert _advisories(b) == []
 
 
+@pytest.mark.requires_kb          # the builds write a parameter
 def test_a_design_that_sets_the_shader_dat_docks_no_helper_for_it_any_spelling(tmp_path):
     for i, key in enumerate(("parameters", "params", "expressions")):
         design = _pair("glsl_top", None, **{key: {"pixeldat": "mine"}})
@@ -393,6 +400,7 @@ def test_one_quoted_token_is_still_left_as_it_is():
     assert _td_quote_token("plain") == "plain"
 
 
+@pytest.mark.requires_kb          # the build writes a parameter
 def test_a_built_parm_line_with_two_quoted_parts_stays_one_line_of_three_tokens(tmp_path):
     design = {"operators": [{"name": "d1", "type": "text", "family": "DAT",
                              "position": [0, 0], "parameters": {"extension": '"a" + "b"'}},

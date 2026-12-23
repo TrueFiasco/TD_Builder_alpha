@@ -282,6 +282,19 @@ def expand(patterns, runs_dir: Path = RUNS_DIR) -> list:
     return out
 
 
+def env_file_note(run_id: str, report: dict) -> str | None:
+    """One line when a `.env` in the checkout gave the run's server settings."""
+    found = (report.get("identity") or {}).get("env_file")
+    if not found:
+        return None
+    names = [*found.get("settings", []), *found.get("others", [])]
+    more = found.get("names_not_shown")
+    what = ("could not be read" if found.get("unreadable")
+            else "set " + (", ".join(names) or "no name that can be shown")
+            + (f" and {more} more" if more else ""))
+    return f"{run_id}: {found['file']} in the checkout {what}; every trial's server loaded it."
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="A/B guidance arms: one row per run")
     ap.add_argument("runs", nargs="+", help="run ids or globs under runs/")
@@ -290,10 +303,13 @@ def main(argv=None) -> int:
     ap.add_argument("--runs-dir", default=None, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     runs_dir = Path(args.runs_dir) if args.runs_dir else RUNS_DIR
-    table = rows(expand(args.runs, runs_dir), runs_dir, args.by_scenario)
+    run_ids = expand(args.runs, runs_dir)
+    table = rows(run_ids, runs_dir, args.by_scenario)
     files = "" if args.json else render_files(table)
     print(json.dumps(table, indent=2) if args.json else render(table)
           + (f"\n\n{files}" if files else ""))
+    for note in filter(None, (env_file_note(r, load_run(r, runs_dir)) for r in run_ids)):
+        print(f"\n{note}", file=sys.stderr if args.json else sys.stdout)
     print("\nskill = trials that loaded a skill; early = of those, loaded before the "
           "first build; reads / failed = Read calls on skill files that worked / did not; "
           "exp.n = trials that fetched an expert. '-' = run made before the uptake record "

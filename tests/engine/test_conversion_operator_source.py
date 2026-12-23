@@ -90,10 +90,11 @@ def test_the_source_as_the_operator_sees_it(source, container, seen):
     ("b", "b"), (" ./b ", "./b"), ("/project1/b", "/project1/b"), ("shape/out1", "shape/out1"),
     ("op('b')", "b"), ('op( "../x/b" )', "../x/b"), ({"expr": "op('b')"}, "b"),
     ({"expr": "op('b').path"}, "b"), ({"value": "b", "mode": "constant"}, "b"),
+    ({"raw": "b"}, "b"),                             # written as it is: still a name
     ("", ""), ("  ", ""), (None, ""), ({"value": ""}, ""),
     # only TouchDesigner can say what these name
     ({"expr": "parent().par.Source"}, None), ("op('b' + str(me.digits))", None),
-    ("op('b').parent()", None), ("b*", None), ("b b2", None), (3, None),
+    ("op('b').parent()", None), ({"raw": "op('b')"}, None), ("b*", None), ("b b2", None), (3, None),
     ({"value": {"a": 1}}, None),                     # no value: the build says so itself
 ])
 def test_the_operator_a_source_parameter_names(value, named):
@@ -123,6 +124,7 @@ SAID = ("Connection '{src}' -> 's' and the \"sop\" parameter of '{at}' (soptoCHO
 @DEPTHS
 @pytest.mark.parametrize("value,src,shown", [
     ("b2", "b", "b2"), ("op('b2')", "b", "b2"), ({"expr": "op('b2')"}, "b", "b2"),
+    ({"raw": "b2"}, "b", "b2"),
     ("/project1/b2", "b", "/project1/b2"), ("b", "shape", "b"), ("shape/gen", "shape", "shape/gen"),
     ("out1", "shape/out1", "out1"), ("many/out1", "many/out2", "many/out1"),
     ("../b", "b", "../b"),

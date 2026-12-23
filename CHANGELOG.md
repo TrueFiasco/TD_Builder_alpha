@@ -411,6 +411,17 @@
   operators are written as TouchDesigner names them (`toptoCHOP`); placement examples
   step 150. The skill lint gained `file-reached`: every Markdown file in a skill folder
   must be reached by links from its `SKILL.md`.
+- **The how-to skill: the last lines of ticket 05, and `glsl.md` says things once** (ticket
+  122). Rule 5 says what `./name` means in a parameter, that a path that finds nothing gives a
+  warning at most, and where a relative file path starts. `layout.md` says which edges `nodeX`
+  and `nodeY` are and that a component is wider than the usual step. `glsl.md` says that a new
+  GLSL operator brings its own DATs and that its parameter, not a name, tells which one holds
+  the shader; the check by hand no longer repeats what rule 2 above it says. The core's tool
+  table names `get_top_info` for a look at a POP, and its table of files says what `live.md`,
+  `glsl.md`, `python.md` and `pops-and-rendering.md` hold now. `ui.md` gains the two lines
+  kept from the files quarantined on 2026-12-18 (ticket 25): a speed control goes through a
+  Speed CHOP, because time multiplied by a speed jumps when the control moves; and every
+  control is tried at its minimum and maximum before a piece is called done.
 - **`td-network-analysis` is a short skill with one job** (ticket 22): reading a `.toe` /
   `.tox` the agent did not build and explaining it with `expand_toe_file`, in 5,167
   characters instead of 16,285. Its folder is renamed from `Agents/td_network_analysis`

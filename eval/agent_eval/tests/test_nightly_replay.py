@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -195,18 +196,23 @@ def test_replay_restores_the_session_store_even_after_a_crash(fake_server, tmp_p
 # ---------------------------------------------------------------------------
 # the comparison: a regression is an exit code; skips are counted
 # ---------------------------------------------------------------------------
-def _compare(tmp_path, verdicts: dict, *, prior_ident=None, cur_ident=None):
+def _compare(tmp_path, verdicts: dict, *, prior_ident=None, cur_ident=None,
+             recorded=None, min_compared=None):
+    """`recorded`: the scenarios the baseline holds a pass rate for (default:
+    every scenario in `verdicts`)."""
     ident = {f: "v" for f in identity.AGENT_IDENTITY_FIELDS}
     ident.update(model_id=None, cli_version=None)
     base = {"identity": dict(prior_ident or ident),
-            "scenarios": {sid: {"pass_rate": 1.0} for sid in verdicts}}
+            "scenarios": {sid: {"pass_rate": 1.0}
+                          for sid in (verdicts if recorded is None else recorded)}}
     path = tmp_path / "baseline.json"
     path.write_text(json.dumps(base), encoding="utf-8")
     results = {sid: [S.ScoreResult(scenario_id=sid, lane="replay", verdict=v,
                                    error="why" if v == "SKIP" else None)]
                for sid, v in verdicts.items()}
     sweep = {"lane": "replay", "identity": dict(cur_ident or ident), "results": results}
-    args = argparse.Namespace(compare=str(path), allow_identity_drift=False)
+    args = argparse.Namespace(compare=str(path), allow_identity_drift=False,
+                              min_compared=min_compared)
     return R.compare_against(args, sweep)
 
 
@@ -221,6 +227,109 @@ def test_compare_clean_with_skips_exits_zero_and_counts_them(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "compared 1, skipped 1, regressions 0" in out
     assert "(skipped: not compared)" in out
+
+
+# ---------------------------------------------------------------------------
+# a compare that compared too little is red (code review 2026-12-20, finding 5)
+# ---------------------------------------------------------------------------
+def test_a_compare_that_compared_nothing_is_red(tmp_path, capsys):
+    """`compared 0, skipped 21` exited 0, so a nightly that compared nothing
+    showed green. With no --min-compared the minimum is 1."""
+    assert _compare(tmp_path, {"s01": "SKIP", "s09": "SKIP"}) == R.EXIT_TOO_FEW_COMPARED == 4
+    out = capsys.readouterr().out
+    assert "compared 0, skipped 2, regressions 0" in out
+    assert "TOO FEW COMPARED: 0 compared, the minimum is 1" in out
+
+
+def test_a_compare_below_the_stated_minimum_is_red(tmp_path, capsys):
+    assert _compare(tmp_path, {"s09": "PASS", "s14": "SKIP"}, min_compared=2) == 4
+    assert "TOO FEW COMPARED: 1 compared, the minimum is 2" in capsys.readouterr().out
+
+
+def test_a_compare_at_the_minimum_is_green(tmp_path, capsys):
+    assert _compare(tmp_path, {"s09": "PASS", "s14": "FAIL", "s01": "SKIP"},
+                    recorded=["s09", "s14"], min_compared=2) == 1     # s14: regression
+    assert _compare(tmp_path, {"s09": "PASS", "s14": "PASS", "s01": "SKIP"},
+                    min_compared=2) == 0
+    assert "TOO FEW" not in capsys.readouterr().out
+
+
+def test_too_few_compared_still_reports_the_regression(tmp_path, capsys):
+    assert _compare(tmp_path, {"s09": "FAIL"}, min_compared=2) == 4
+    out = capsys.readouterr().out
+    assert "regressions 1: s09" in out and "TOO FEW COMPARED" in out
+
+
+def test_errored_scenarios_are_not_compared(tmp_path, capsys):
+    assert _compare(tmp_path, {"s09": "ERROR", "s14": "PASS"}, min_compared=2) == 4
+    assert "compared 1, skipped 0" in capsys.readouterr().out
+
+
+def test_a_scenario_with_no_baseline_pass_rate_is_not_compared(tmp_path, capsys):
+    """s18 has a blessed trace but no record in baseline.json, so a FAIL there
+    can never be a regression; it was counted as compared all the same."""
+    assert _compare(tmp_path, {"s09": "PASS", "s18": "FAIL"}, recorded=["s09"]) == 0
+    out = capsys.readouterr().out
+    assert "compared 1, skipped 0, regressions 0" in out
+    assert "not compared, no pass rate in the baseline: s18" in out
+    assert _compare(tmp_path, {"s18": "PASS"}, recorded=[]) == 4
+
+
+@pytest.mark.parametrize("argv, why", [
+    (["--lane", "replay", "--min-compared", "3"], "--min-compared needs --compare"),
+    (["--lane", "replay", "--compare", "b.json", "--min-compared", "0"],
+     "--min-compared must be at least 1")])
+def test_min_compared_needs_compare_and_at_least_one(monkeypatch, capsys, argv, why):
+    monkeypatch.setattr(sys, "argv", ["run_agent_eval.py", *argv])
+    with pytest.raises(SystemExit) as e:
+        R.main()
+    assert e.value.code == 2 and why in capsys.readouterr().err
+
+
+def _lane_r_step() -> str:
+    text = (REPO_ROOT / ".github" / "workflows" / "kb-full.yml").read_text(encoding="utf-8")
+    return text.split("- name: Agent-eval Lane R", 1)[1].split("\n      - name:", 1)[0]
+
+
+def _nightly_minimum() -> int:
+    m = re.search(r'LANE_R_MIN_COMPARED:\s*"(\d+)"', _lane_r_step())
+    assert m, "kb-full.yml's Lane R step states no LANE_R_MIN_COMPARED"
+    return int(m.group(1))
+
+
+def test_the_nightly_passes_its_minimum_and_names_exit_four():
+    step = _lane_r_step()
+    assert '--min-compared "$LANE_R_MIN_COMPARED"' in step
+    assert re.search(r"^\s+4\) verdict=", step, re.M), "exit 4 has no verdict line"
+
+
+def test_the_nightly_minimum_is_what_a_runner_without_td_compares(
+        no_td_tools, monkeypatch, tmp_path, capsys):
+    """Every committed scenario, swept the way the nightly sweeps them on a
+    runner without TouchDesigner (replay and scoring stubbed: whatever runs
+    passes), compared with the committed baseline. The count must equal the
+    minimum kb-full.yml states: a scenario that joins or leaves the compared
+    set moves the minimum, and the count docs/CI.md and docs/WHAT_IS_TESTED.md
+    give, in the same pull request."""
+    monkeypatch.delenv("TD_EVAL_LIVE", raising=False)
+    monkeypatch.setattr(R, "_known_tool_names", lambda: frozenset(S.OFFLINE_TOOLS))
+    monkeypatch.setattr(R, "run_replay_once", lambda sc, trial_dir, tvars:
+                        (S.NormalizedRun(lane="replay"), trial_dir / "work"))
+    monkeypatch.setattr(R, "_score_one", lambda sc, run, work, cfg, skills_root=None:
+                        S.ScoreResult(scenario_id=sc["id"], lane="replay", verdict="PASS"))
+    scenarios = R.select_scenarios(argparse.Namespace(scenario=None))
+    sweep = R.run_sweep(_sweep_args(tmp_path), R.load_config(), scenarios, "replay",
+                        None, {})
+    baseline = json.loads(R.BASELINE_PATH.read_text(encoding="utf-8"))
+    sweep["identity"] = baseline["identity"]   # the count is under test, not identity
+    minimum = _nightly_minimum()
+    args = argparse.Namespace(compare=str(R.BASELINE_PATH), allow_identity_drift=False,
+                              min_compared=minimum)
+    rc = R.compare_against(args, sweep)
+    out = capsys.readouterr().out
+    compared = int(re.search(r"^compared (\d+), skipped \d+", out, re.M).group(1))
+    assert compared == minimum, out
+    assert rc == 0, out
 
 
 def test_server_version_bump_warns_instead_of_refusing(tmp_path, capsys):

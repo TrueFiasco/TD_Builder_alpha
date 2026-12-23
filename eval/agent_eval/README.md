@@ -57,11 +57,17 @@ py -3.11 eval/agent_eval/run_agent_eval.py --bless <run-id>
 
 # diff a sweep against the committed baseline (refuses on identity drift)
 py -3.11 eval/agent_eval/run_agent_eval.py --lane replay --compare eval/agent_eval/baseline.json
+
+# ...and red unless at least N scenarios were compared (the nightly passes 5)
+py -3.11 eval/agent_eval/run_agent_eval.py --lane replay --compare eval/agent_eval/baseline.json --min-compared 5
 ```
 
 Exit codes: `0` clean, `1` a gate scenario is red (FAIL), `2` the sweep itself is
 suspect (≥1 ERROR, or a spend/rate abort), `3` `--compare` refused on identity
-drift.
+drift, `4` `--compare` compared fewer scenarios than `--min-compared` (default
+1, so a compare that compared nothing is never green). A scenario counts as
+compared only when it was scored now and the baseline holds a pass rate for it;
+one without (s18: blessed trace, never captured) is listed as not compared.
 
 **A/B arms of guidance delivery** (model lane only): `--config skills
 --skill-dir <folder>` installs skill folders as the trial's own project skills
@@ -396,11 +402,17 @@ builds or expands a `.toe`/`.tox` (its trace calls `td_build_project` or
 name**, with the reason, in the summary; whether it skips is decided by
 `paths.resolve_td_tool`, never by catching an error, so a broken build on a
 machine with TouchDesigner still fails. On the hosted runner that leaves s09,
-s14, s18 and s19–s21 compared. Exit codes, each turned into a red step with an
-annotation by the workflow: `1` a scenario regressed against the baseline
-(baseline pass rate 1.0, now FAIL) or a gate scenario failed, `2` a scenario
-errored, `3` comparison refused (hard-tier identity drift); a crash is any
-other code. The full set (builds included) is compared only on a machine with
+s14 and s19–s21 compared: five, the workflow's `LANE_R_MIN_COMPARED`, passed as
+`--min-compared`. s18 is replayed too, but the baseline has no pass rate for it,
+so it is not compared and cannot fail the run until a capture records it (then
+the minimum becomes 6). `test_nightly_replay.py` sweeps the committed scenarios
+as the nightly does and fails when the count and the workflow's number differ.
+Exit codes, each turned into a red step with an annotation by the workflow:
+`1` a scenario regressed against the baseline (baseline pass rate 1.0, now
+FAIL) or a gate scenario failed, `2` a scenario errored, `3` comparison refused
+(hard-tier identity drift), `4` fewer scenarios compared than the minimum (a
+regression found in the same run is annotated too); a crash is any other
+code. The full set (builds included) is compared only on a machine with
 TouchDesigner installed. When Wave-1's KB-restore lane is on the fast `ci.yml`
 path (it currently lives in `kb-full`), Lane R can move there to gate every PR.
 
@@ -480,6 +492,23 @@ Before tagging any post-remediation release:
 
 ## Changelog
 
+- **A compare that compared too little is red; no arm loads user settings**
+  (ticket 67, 2026-12-23). `--compare` exits 4 below `--min-compared`
+  (default 1; the nightly passes 5), and a scenario the baseline has no pass
+  rate for (s18) no longer counts as compared: the nightly guards five
+  scenarios, not six. Every model-lane arm now passes `--setting-sources
+  project` (only the skill arm did) and refuses to start when a `CLAUDE.md` or
+  project settings file sits above the trial. Checked free with
+  `preflight.py`, which now also reports plugins and hooks and runs once more
+  with hooks in a stand-in user config: with the guided arm's old command
+  those hooks ran on all five events and reached the model, and the user's
+  plugins loaded; now nothing does, in any arm. The harness's tests run on
+  every pull request (`ci.yml`, hermetic lane, pass floor). The replay lane,
+  traces, `baseline.json` and the identity block are unchanged: a replay sweep
+  before and after, with TouchDesigner's file tools hidden, refused (exit 3,
+  the 24-tool `live_tool_inventory_hash`, ticket 32) both times, and with the
+  drift allowed compared 6 before and 5 after (s18 now not compared), 0
+  regressions.
 - **Auto-memory off; the skill arm; the uptake record** (2026-12-18): a trial's
   real request, sent to a local stand-in API (CLI 2.1.283, fake key, no model),
   showed every arm's first message carrying the maintainer's `MEMORY.md` for

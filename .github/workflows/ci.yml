@@ -6,7 +6,8 @@
 #   hermetic   : the KB-free subset (555 as of 2026-07-18, CI-measured) on ubuntu+windows;
 #                the runner has NO KB and NO ML deps, so a mismarked/newly-
 #                KB-hungry test fails loudly here (physical enforcement of
-#                the requires_kb marker)
+#                the requires_kb marker); plus the agent-eval harness's own
+#                tests (eval/agent_eval/tests, KB-free, own pass floor)
 #   engine-kb  : all engine+unit tests (724 as of 2026-07-18, CI-measured) with the
 #                release KB restored from cache (sha256-pinned via
 #                scripts/vector_db_release.json); still light deps —
@@ -86,6 +87,21 @@ jobs:
           test "$n" -ge 555
       - name: Hermetic tests (no KB, no ML deps)
         run: python -m pytest tests/engine tests/unit -m "not requires_kb" -q
+      # Ticket 67: the agent-eval harness's own tests (scorer, trial isolation,
+      # the nightly compare and its minimum, preflight's verdict) need no KB,
+      # no ML deps, no model and no TouchDesigner. They ran only in the nightly
+      # kb-full job, so a pull request that deleted a trial-isolation guard
+      # passed CI. Pass floor, CI-measured (the four artifact-collapse tests
+      # self-skip without TouchDesigner): a lost file or a skip-storm goes red.
+      # !cancelled(): runs, and reports, even when the step above is red.
+      - name: Agent-eval harness tests (KB-free; pass floor)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          python -m pytest eval/agent_eval/tests -q | tee agent_eval_tests.log
+          passed=$(grep -Eo '[0-9]+ passed' agent_eval_tests.log | grep -Eo '[0-9]+' | head -1)
+          echo "agent-eval harness tests passed: ${passed:-0} (floor 232)"
+          test "${passed:-0}" -ge 232
 
   engine-kb:
     name: engine-kb (windows, cached KB)

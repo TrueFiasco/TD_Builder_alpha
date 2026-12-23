@@ -160,7 +160,9 @@ The last test step of the nightly replays the blessed agent-eval traces and
 compares them with `eval/agent_eval/baseline.json`. A hosted runner has no
 TouchDesigner, so scenarios that build or expand a `.toe`/`.tox` are skipped
 by name (the tool is looked up, never inferred from an error) and the rest —
-today s09, s14, s18, s19–s21 — are compared. The step has **no**
+today s09, s14 and s19–s21, five — are compared; fewer than five fails the step
+(exit `4`, `--min-compared`), and s18, replayed too, has no pass rate in the
+baseline, so it is not compared and cannot fail the run. The step has **no**
 `continue-on-error`: until 2026-12 it died at a fixture build every night and
 still showed green. Each non-zero exit becomes an `::error` annotation and a
 red job: `1` regression or failed gate scenario, `2` a scenario errored, `3`
@@ -170,7 +172,7 @@ test step runs before it, it runs after an earlier red step (`!cancelled()`),
 and the artifact upload is `if: always()`. The verdict, the delta table and any
 identity warnings go to the step summary; `lane_r.out`/`lane_r.err` to the
 `kb-full-run` artifact. Rehearsed locally with the TouchDesigner tools hidden
-from the whole process: 6 compared, 15 skipped, exit 0, about 13 minutes on a
+from the whole process: 6 counted as compared (s18 among them), 15 skipped, exit 0, about 13 minutes on a
 loaded machine (the step took 2 minutes on the nightly while it was dying at
 s10). No secrets.
 

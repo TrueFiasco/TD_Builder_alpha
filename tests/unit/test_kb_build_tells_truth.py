@@ -31,6 +31,7 @@ for p in (str(REPO), str(REPO / "kb_build")):
 
 import build_kb  # noqa: E402
 import common as C  # noqa: E402
+import corrections  # noqa: E402
 import ingest_examples  # noqa: E402
 import rebuild_graph  # noqa: E402
 
@@ -94,6 +95,29 @@ def test_retired_operator_gets_no_invented_token(ground):
     assert idn.n_token(by["FreeD CHOP"]) is None, "freedCHOP is not creatable"
     assert idn.n_token(by["Noise CHOP"]) == "noiseCHOP"
     assert idn.n_token(by["Point POP"]) == "pointPOP"   # by name, class was null
+
+
+@pytest.mark.parametrize("record", [
+    {"summary": "Makes noise. NOTE: a note."},
+    {"parameters": [{"code": "amp", "description": "Its help. A rule."}]},
+])
+@pytest.mark.parametrize("source", ["REGROUNDED", "SHIPPED_KB"])
+def test_a_registry_that_already_holds_the_builds_notes_is_refused(ground, monkeypatch,
+                                                                   record, source):
+    """The build only adds its notes. Over the registry of an earlier build one removed since
+    would stay and a reworded one would be there twice (code review of 23 December, 12)."""
+    monkeypatch.setattr(C, "OP_SUMMARY_NOTES", {("CHOP", "Noise CHOP"): "NOTE: a note."})
+    monkeypatch.setattr(C, "PARAM_RULES", {("CHOP", "Noise CHOP", "amp"): "A rule."})
+    path = ground / "operators.json"
+    clean = {"name": "Noise CHOP", "family": "CHOP", "python_class": "noiseCHOP_Class",
+             "summary": "Makes noise.", "parameters": [{"code": "amp", "description": "Its help."}]}
+    monkeypatch.setattr(C, "REGROUNDED", path if source == "REGROUNDED" else ground / "none.json")
+    monkeypatch.setattr(C, "SHIPPED_KB", ground)
+    path.write_text(json.dumps({"operators": [clean]}), encoding="utf-8")
+    assert C.Identity().param_rules_applied == 2
+    path.write_text(json.dumps({"operators": [{**clean, **record}]}), encoding="utf-8")
+    with pytest.raises(corrections.CorrectionError, match="operators.json already holds 1 "):
+        C.Identity()
 
 
 def test_missing_token_is_listed_and_dropped_from_chunk_meta(ground):

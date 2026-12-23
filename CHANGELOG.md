@@ -88,6 +88,14 @@
   by the same rule as the error tools; on 2025.33550 a walk from the root left them out
   already (measured: 847 operators both ways), so its answers are the same there.
   `GLSL COMPILE FAILED` and `GLSL COMPILE OK` read as before.
+- **The guard on KB notes checks the names and menu words inside the texts** (review of 23
+  December, findings 11 and 12; build inputs and tests only). Until now a wrong menu word or
+  a misspelt parameter in a note passed. Now every operator a note or recipe is keyed to,
+  every parameter written as `name='word'`, quoted or bare, and every quoted menu word is
+  checked against what TouchDesigner 2025.33550 has; a word that only looks like a name is on
+  a short list with its reason. All notes and recipes so far pass unchanged. And a KB build
+  refuses to start from a registry that already holds the build's notes (a published
+  `KB/operators.json`): a removed note would stay in it, a reworded one appear twice.
 - **A failing search test on a pull request now shows red** (defect-remediation ticket
   27). The `retrieval-pr` job runs the search tests on pull requests that touch the
   search code or the KB. It was on trial: it showed green whatever the tests did. The

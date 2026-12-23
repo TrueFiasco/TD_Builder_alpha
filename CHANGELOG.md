@@ -11,6 +11,13 @@
   not pair up, and when a default is not on its own list, except for twelve known ones; a
   repaired one has to leave that list. The change that publishes a KB rebuild updates the
   numbers, as it does the operator counts. `--self-test` covers twelve changes (was six).
+- **A failing search test on a pull request now shows red** (defect-remediation ticket
+  27). The `retrieval-pr` job runs the search tests on pull requests that touch the
+  search code or the KB. It was on trial: it showed green whatever the tests did. The
+  owner's rule was that it counts after two passing runs; it has passed 58 times and
+  never failed, so `continue-on-error` is gone. It is still not a required check: a pull
+  request that does not touch those files never runs it. A new test fails when any
+  workflow hides a failure this way.
 - **A `.toe` build embeds its shader text by default** (ticket 72; behaviour change, owner
   ruling 2026-12-23: "Embed by default"). A `.toe` built with no `standalone` key is now
   one self-contained file, as a `.tox` already was: its docked shader, script and table

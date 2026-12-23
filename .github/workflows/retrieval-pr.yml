@@ -1,6 +1,8 @@
-# Retrieval-PR — path-filtered, ADVISORY pre-merge run of the retrieval suites
+# Retrieval-PR — path-filtered pre-merge run of the retrieval suites
 # (see docs/CI.md, "retrieval-pr"). Owner ruling 2026-07-18 (gate policy):
-# PATH-FILTERED, ADVISORY-FIRST.
+# path-filtered, advisory first, counting after two passing runs on pull
+# requests that matched the filter. That was met and the job counts since
+# 2026-12-23: a failure here shows red.
 #
 # Why a separate workflow and not a step: a step in an existing job can be
 # suppressed by an earlier red step (kb-full's Lane R silently never ran for
@@ -15,9 +17,6 @@
 # (floor 6), the same two suites and floors as kb-full. Retrieval eval
 # (~80 min) and acceptance stay nightly-only.
 #
-# PROMOTION (runs-based, not calendar-based): most PRs skip this workflow, and
-# skipped is not green. After it has RUN and PASSED on two PRs that actually
-# matched the path filter, delete the one line `continue-on-error: true` below.
 # Do NOT add it to branch protection's required checks while the filter is
 # workflow-level: a PR that skips it never reports the check, so a required
 # check would wait forever.
@@ -55,10 +54,9 @@ concurrency:
 
 jobs:
   retrieval-pr:
-    name: retrieval-pr (advisory, full deps + cached KB)
+    name: retrieval-pr (full deps + cached KB)
     runs-on: windows-latest
     timeout-minutes: 45
-    continue-on-error: true   # ADVISORY at bring-up; see PROMOTION above
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

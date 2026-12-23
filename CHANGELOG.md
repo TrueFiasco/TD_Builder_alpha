@@ -3,6 +3,19 @@
 ## Unreleased
 
 ### Changed
+- **The GLSL expert receives its whole expertise** (ticket 118, the old ticket 55;
+  expertise data, the expert's config and tests; no skill text, no KB build input). The
+  expert loader cuts each expertise file at 16,000 characters, and
+  `Agents/expertise/td_glsl.yaml` was 29,088, so the GLSL expert got a little over half.
+  The file is split by top-level key, whole blocks moved and no line changed: `td_glsl.yaml`
+  keeps the rules (overview, built-ins, what TouchDesigner declares itself, anti-patterns,
+  known problems, 13,534 characters) and the new `td_glsl_templates.yaml` holds the
+  templates, custom-uniform patterns, recipes and the reserved-word list (15,553). The
+  expert's config lists both, the templates last, so the rules, `td_problems.yaml` and
+  `td_parameters.yaml` all arrive in part 2 of the three-part prompt and part 3 holds only
+  templates. Whether a model reads a third part is unmeasured. The entry leaves
+  `KNOWN_CUT`; new hermetic tests hold both files whole across the parts and the
+  templates last.
 - **GLSL POP facts the second skills A/B round got wrong** (ticket 94; guidance and KB
   notes only, the notes take effect at the next KB rebuild, no KB was built here). Five of
   the eight GLSL POP trials booked PASS hold a shader that does not compile on 2025.33550.

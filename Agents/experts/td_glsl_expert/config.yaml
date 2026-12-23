@@ -17,21 +17,31 @@ source_of_truth:
     type: "curator_index"
 
 # Expertise files this expert reads — `expertise_inputs` is the key
-# _load_expert_expertise injects (size-capped) into get_expert_prompt.
+# _load_expert_expertise injects (size-capped, 16,000 characters a file) into
+# get_expert_prompt, in this order. The GLSL expertise is two files so that each
+# arrives whole (ticket 118). The prompt comes in parts (24 KiB an answer), and
+# part 1 is build.md alone, so the order here decides what reaches the later
+# parts first: the rules and known problems, then the parameter advice, and the
+# templates last.
 expertise_inputs:
   - path: "Agents/expertise/td_glsl.yaml"
-    purpose: "GLSL TOP/MAT/POP/SOP patterns, recipes, and known problems maintained by this expert"
+    purpose: "GLSL rules: built-ins, what TD declares itself, anti-patterns and known problems maintained by this expert"
   # Operator facts come from the KB tools (get_operator_info / get_parameter_detail).
   - path: "Agents/expertise/td_problems.yaml"
     purpose: "Known problems and pitfalls to avoid"
   - path: "Agents/expertise/td_parameters.yaml"
     purpose: "Parameter usage patterns by operator/family"
+  - path: "Agents/expertise/td_glsl_templates.yaml"
+    purpose: "GLSL templates: TOP/MAT/POP/SOP shaders, custom-uniform patterns, recipes, the reserved-word list"
 
 # Expertise files this expert writes (self_improve lessons target these sections)
 expertise_outputs:
   - path: "Agents/expertise/td_glsl.yaml"
-    purpose: "Record GLSL patterns, recipes, and problems from shader work"
-    sections: ["glsl_top", "glsl_mat", "glsl_pop", "glsl_sop", "general_glsl", "recipes", "problems"]
+    purpose: "Record GLSL problems from shader work"
+    sections: ["problems"]
+  - path: "Agents/expertise/td_glsl_templates.yaml"
+    purpose: "Record GLSL patterns and recipes from shader work"
+    sections: ["glsl_top", "glsl_mat", "glsl_pop", "glsl_sop", "general_glsl", "recipes"]
 
 validation:
   strict: true

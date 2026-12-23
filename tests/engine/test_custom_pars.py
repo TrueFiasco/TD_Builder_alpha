@@ -71,6 +71,10 @@ def test_every_type_reads_back_through_the_kb_parser(style):
     assert warnings == [] and pages == ["Two Words"]
     (rec,) = parsed
     assert (rec["name"], rec["label"], rec["page"]) == ("Thing", 'My "odd" label', "Two Words")
+    kind = STYLES[style][3]
+    assert rec["type_class"] == {
+        "none": style, "toggle": "toggle", "text": "string", "menu": "menu", "strmenu": "menu",
+        "number": "multi" if len(STYLES[style][2]) > 1 else "number"}[kind]
     if STYLES[style][3] in ("menu", "strmenu"):
         assert rec["menu"] == [{"token": "a", "label": "A"}, {"token": "b c", "label": "B C"}]
         assert rec["default"] == "b c"

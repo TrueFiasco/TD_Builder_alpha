@@ -668,6 +668,18 @@
   kind of parameter reads differently. A component you registered earlier keeps its old
   record until you register it again. The shipped KB does not change: the palette harvest
   does not use this parser.
+- **A registered component's buttons, headers and text fields are no longer numbers**
+  (ticket 81). `register_component` knew a button, a text field or a reference to an
+  operator or a file by a few exact codes; with an enable expression, a help text or
+  another save format it read a number from 0 to 1 and dropped the saved text with a
+  warning. It now goes by the part of the code that holds the type, with the same table
+  the builder writes from. Buttons read as `pulse` or `momentary` and headings as
+  `header`, without a default; text and references read as `string`. Text that looks like
+  a number stays text (`2025.31310` came back as `2025.3131`). In the palette of
+  2025.33550, 453 buttons and headers and 560 text fields were read as numbers and 216
+  saved values were dropped (2025.33070: 453, 561 and 217); all are 0 now, and no number,
+  switch or menu reads differently. Register a component again to refresh its record. The
+  shipped KB does not change.
 - **A nightly replay compare that compared too little is red** (ticket 67). It exited 0
   on `compared 0, skipped 21`. `--compare` now exits 4 when fewer scenarios were
   compared than `--min-compared` (default 1), and the nightly passes 5, the number a

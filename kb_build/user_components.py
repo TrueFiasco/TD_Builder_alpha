@@ -64,6 +64,7 @@ from core.component_manifest import (  # noqa: E402
     ComponentManifestError, manifest_from_tox)
 from core.component_manifest import offline_entry as _offline_entry  # noqa: E402
 from core.component_manifest import parm_quoted_fields as _parm_quoted_fields  # noqa: E402
+from core.custom_pars import STYLES as _STYLES  # noqa: E402
 
 USER_COLLECTION = "td_unified"
 
@@ -146,23 +147,26 @@ def coerce_meta(meta: dict) -> dict:
 # a registration NEVER fails over an exotic par line.
 #
 # The tail's help STRING is validated (the [1 <help>] marker form, confirmed
-# on graphPlot) but deliberately not emitted as a field yet; the extra value
-# string slot(s) semantics remain UNCONFIRMED and uninterpreted — no "help"
-# field is ever guessed from them.
+# on graphPlot) but deliberately not emitted as a field yet. The string slots after
+# a single value are its text and, in the newer save form, its default expression
+# (the line layout in MCP/engine/core/custom_pars.py); no "help" is guessed from them.
 # ---------------------------------------------------------------------------
 _NUM_RE = re.compile(r"^-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$")
 _INT_RE = re.compile(r"^-?\d+$")
 
-# Observed-typecode classes (TD 2025.32820 ground truth; used only to steer the
-# default slot for structurally-ambiguous lines — everything else is structural).
-_PULSE_TYPECODES = {772804869}
-_STRING_TYPECODES = {772804868, 772804877, 772804880}
+# What a parameter is, by the low byte of its typecode. The other bytes say how many
+# values it has, whether an enable expression or a help text follows, and which save
+# format wrote it, so the whole code never decides. The table is the builder's own
+# (STYLES in MCP/engine/core/custom_pars.py). Menus and numbers are not listed here:
+# their lines are told apart by structure. A button or a header holds no value; a
+# reference (to an operator, a file, a folder) is text.
+_CLASS_OF_STYLE = {
+    code: {"none": style, "toggle": "toggle", "text": "string"}[kind]
+    for style, (code, _layout, _suffixes, kind, _count) in _STYLES.items()
+    if kind in ("none", "toggle", "text")}
+_NO_VALUE_CLASSES = {style for style, spec in _STYLES.items() if spec[3] == "none"}
 
-# An on/off switch is known by the low byte of its typecode: the other bytes say how
-# many values it has, whether an enable expression or a help text follows, and which
-# save format wrote it (every style: STYLES in MCP/engine/core/custom_pars.py). The
-# definition stores its value as 0 or 1, the .parm file as off or on.
-_TOGGLE_STYLE = 0x03
+# A switch's definition stores its value as 0 or 1, the .parm file as off or on.
 _SWITCH_VALUES = {"0": "off", "1": "on", "off": "off", "on": "on"}
 
 
@@ -252,11 +256,12 @@ def _extract_default(rec: dict, V: List[str], VQ: List[bool], typecode: int,
     nonempty = [s for s, q in reversed(slot_pairs)
                 if s != "" and (q or s != "None")]
 
-    if typecode in _PULSE_TYPECODES:
-        rec["type_class"] = "pulse"
+    known = _CLASS_OF_STYLE.get(typecode & 0xFF)
+    if known:
+        rec["type_class"] = known
+    if known in _NO_VALUE_CLASSES:
         return None
-    if typecode & 0xFF == _TOGGLE_STYLE:
-        rec["type_class"] = "toggle"
+    if known == "toggle":
         if nonempty:                             # a switch holds no text: an expression
             rec["default"], rec["default_is_expression"] = nonempty[-1], True
             return None
@@ -265,9 +270,21 @@ def _extract_default(rec: dict, V: List[str], VQ: List[bool], typecode: int,
             return f".cparm par '{rec['name']}': no on/off default recognized"
         rec["default"] = value
         return None
-    if nonempty or typecode in _STRING_TYPECODES:
+    if known == "string":
+        # one value: 1 <6 range fields> <marker> <number> <text> [<default expression>].
+        # The text is read at its place, so one that looks like a number stays text.
+        if len(V) not in (10, 11):
+            return (f".cparm par '{rec['name']}': text layout not recognized — "
+                    f"default omitted")
+        text, expr = (["" if s == "None" and not q else s
+                       for s, q in zip(V[9:], VQ[9:])] + [""])[:2]
+        rec["default"] = text or expr
+        if (expr and not text) or _EXPR_DEFAULT_RE.match(text):
+            rec["default_is_expression"] = True             # AM5
+        return None
+    if nonempty:
         rec["type_class"] = "string"
-        rec["default"] = nonempty[0] if nonempty else ""
+        rec["default"] = nonempty[0]
         if _EXPR_DEFAULT_RE.match(rec["default"]):
             rec["default_is_expression"] = True             # AM5
         return None
@@ -453,7 +470,7 @@ def custom_parameters_from_skeleton(skeleton: dict) -> Tuple[List[dict], List[st
             rec["default_is_expression"] = True
             continue
         ov = overrides.get(rec["name"])
-        if ov is not None:
+        if ov is not None and rec.get("type_class") not in _NO_VALUE_CLASSES:
             if rec.get("type_class") == "toggle":
                 ov = _SWITCH_VALUES.get(ov, ov)
                 if ov not in ("on", "off"):

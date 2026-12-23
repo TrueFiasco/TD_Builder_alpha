@@ -186,14 +186,15 @@ def test_the_operator_facts(ask, name, parts):
     ("Panel Execute DAT", "fromop", "that is panels. fromop and executeloc affect Tscript only"),
     ("Execute DAT", "fromop", "fromop and executeloc affect Tscript only"),
     # ticket 42
+    ("Geometry COMP", "instanceop", "Correction: not only a CHOP or DAT."),
     ("Geometry COMP", "instanceop", "one copy is drawn and nothing is reported"),
     ("Geometry COMP", "instancetx", "sits at the origin, with no warning"),
     ("Geometry COMP", "instancefirstrow", "the header row counts as data"),
     ("Geometry COMP", "instancecountmode", "must have the same length"),
     ("Geometry COMP", "numinstances", "Above it the COMP errors and draws nothing"),
-    ("Geometry COMP", "instancecolormode", "material's own colour still multiplies"),
+    ("Geometry COMP", "instancecolormode", "with 'replace' too (seen with a Constant MAT)"),
     ("LFO CHOP", "timeslice", "it gives one sample"),
-    ("Noise CHOP", "channelname", "one channel, chan1, of 600 samples"),
+    ("Noise CHOP", "channelname", "10 seconds long (600 samples at 60 fps)"),
     # ticket 43
     ("GLSL POP", "outputattrs", "Create Attributes page can be written without being listed here"),
     ("GLSL POP", "initoutputattrs", "keeps what its buffer held"),
@@ -211,21 +212,22 @@ def test_the_operator_facts(ask, name, parts):
     ("Attribute POP", "notificationifexists", "warns every frame"),
     ("Math Mix POP", "comb0oper", "the order of setting them does not matter"),
     ("Math Combine POP", "comb0oper", "the order of setting them does not matter"),
-    ("Rectangle POP", "sizeu", "old name sizex"),
+    ("Rectangle POP", "sizeu", "old name sizex still sets it from a script on 2025.33550"),
     # ticket 44
     ("PBR MAT", "normalmap", "the Render TOP, not this MAT, shows a warning"),
-    ("Environment Light COMP", "envlightmap", "adds nothing at all"),
-    ("Light COMP", "attenuated", "does not dim it"),
+    ("Environment Light COMP", "envlightmap", "adds nothing at all (seen with a PBR MAT)"),
+    ("Light COMP", "attenuated", "turning it on was not tried"),
     ("GLSL MAT", "vec0name", "an undefined value, not 0"),
     ("GLSL MAT", "sampler0name", "Declare it in the shader too"),
     # ticket 45
     ("Timer CHOP", "initialize", "called again that many frames later"),
+    ("Timer CHOP", "start", "on the frame onInitialize returns 0 the order is"),
     ("Timer CHOP", "start", "From ready it does not call onInitialize, so a reset placed there"),
     ("Timer CHOP", "callbacks", "once per elapsed frame"),
     ("Timer CHOP", "delay", "whileTimerActive is not called"),
     ("Timer CHOP", "outtimerpulse", "not at the end of the length"),
     ("Timer CHOP", "outcycle", "leaves cycles at 0"),
-    ("Timer CHOP", "gotodone", "onCycle does not run"),
+    ("Timer CHOP", "gotodone", "On a timer that does not cycle"),
     ("Timer CHOP", "cycle", "onCycleStart is never called for the first cycle"),
     ("Timer CHOP", "cycleendalert", "alertDone is True only"),
     ("Timer CHOP", "ondone", "loops every 11 frames"),
@@ -279,6 +281,15 @@ def test_the_corpus_callback_that_never_fires_is_corrected():
         ingest_python.callback_rows({"onPulse": {}})
 
 
+def test_an_empty_callback_corpus(monkeypatch):
+    """It gives no rows, as before; while a correction waits for its callback it stops the
+    build, or the correction would be dropped without a word."""
+    with pytest.raises(ValueError, match="onParValueChange"):
+        ingest_python.callback_rows({})
+    monkeypatch.setattr(ingest_python, "CALLBACK_FIXES", {})
+    assert ingest_python.callback_rows({}) == []
+
+
 # --- recipes and concepts: the row's text is what search embeds and indexes --------
 @pytest.mark.parametrize("rid, job, parts", [
     ("render_pop_in_geometry", "Render a POP in a Geometry COMP",
@@ -305,7 +316,7 @@ def test_the_corpus_callback_that_never_fires_is_corrected():
     ("feedback_pop_loop", "Move points step by step", ["targetpop", "0.01 per frame"]),
     ("render_pop_points", "Render the points of a POP",
      ["points without any draw nothing", "surftype='points'", "PointScale"]),
-    ("lit_pbr_scene", "Light a scene with PBR materials", ["envlightmap", "metallic to 0", "dimmer"]),
+    ("lit_pbr_scene", "Light a scene with PBR materials", ["envlightmap", "Even at metallic 0", "dimmer"]),
     ("black_render_causes", "Black or empty render", ["No light", "Render flag off", "no primitives"]),
     ("texture_a_pop", "Put a texture on a POP",
      ["Tex need not move to the vertices", "tang='alwayscompute'", "TDTexAttrib_Tex(0)"]),
@@ -315,16 +326,17 @@ def test_the_corpus_callback_that_never_fires_is_corrected():
      ["TD_NUM_LIGHTS", "TD_NUM_ENV_LIGHTS", "camInverse[3].xyz"]),
     ("render_pop_in_geometry", "Render a POP in a Geometry COMP", ["There is no Material POP"]),
     ("timed_sequence_table", "A timed sequence from a table",
-     ["segmethod='serial'", "channelcolumns", "onSegmentEnter"]),
+     ["segmethod='serial'", "channelcolumns", "onTimerPulse at the end of that delay"]),
     ("extension_component", "A component driven by an extension",
      ["op('./MyExt').module.MyExt(me)", "Parameter Execute DAT", "scriptErrors()"]),
-    ("list_ui_which_component", "List or table UI", ["loadTox(app.paletteFolder", "no extension"]),
+    ("list_ui_which_component", "List or table UI", ["loadTox(app.paletteFolder", "loadTox gives a Base COMP", "no extension"]),
     ("lister_data", "Feed rows to a Lister",
-     ["Rawdata", "onGetRawData(info)", "case counts", "justify CENTERLEFT or CENTER"]),
+     ["inside the loaded Base COMP", "Rawdata", "onGetRawData(info)", "case counts", "justify CENTERLEFT or CENTER"]),
     ("lister_sort_filter_select", "Sort, filter and select in a Lister",
-     ["column numbers from 0", "A column name does nothing"]),
-    ("lister_callbacks_and_edits", "Lister callbacks", ["Advancedcallbacks", "Autosyncinputtable"]),
-    ("tree_lister", "Show a table as a tree", ["lowercase path column", "OpenToPath(path)"]),
+     ["inside the loaded Base COMP", "column numbers from 0", "A column name does nothing",
+      "float not tried"]),
+    ("lister_callbacks_and_edits", "Lister callbacks", ["inside the loaded Base COMP", "Advancedcallbacks", "Autosyncinputtable"]),
+    ("tree_lister", "Show a table as a tree", ["lowercase path column", "on the inner treeLister Container COMP", "OpenToPath(path)"]),
 ])
 def test_a_recipe_becomes_a_searchable_row(rid, job, parts):
     row = {r["id"]: r for r in ingest_recipes.build(None)}[f"recipe:{rid}"]

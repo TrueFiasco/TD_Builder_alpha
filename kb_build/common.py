@@ -379,7 +379,7 @@ _LOOP_STEPS = (  # T43 F18, 33550 only
     "rendering, viewing or reading it, it stands still and reports nothing; several forced "
     "cooks in one frame add no step.")
 _COMBINE_ORDER = (  # T43 F23, 33550 only
-    "A new one already has one Combine block. Its scope fields look disabled until an "
+    "A new one already has one Combine block on 2025.33550. Its scope fields look disabled until an "
     "operation is chosen, but values written before that are kept and used, so the order "
     "of setting them does not matter.")
 
@@ -390,16 +390,17 @@ _EXTENSION_RULES = {  # T46, 33550 only
         "Keep this parameter in constant mode, holding the text "
         "op('./MyExt').module.MyExt(me). In expression mode the extension fails to build "
         "and only the component's scriptErrors() says so: extensions is [None], errors() "
-        "and warnings() are empty.",
+        "and warnings() are empty (seen on a Base COMP).",
     "reinitextensions":  # F6, F11, F12, F13
         "Rarely needed: an extension is made again by itself when its DAT's text or any "
         "extension parameter changes. It is first made when it is first used, not when "
         "ext0object is set. A pulse acts inside the same script; it makes a new object, so "
-        "everything kept on self is lost, and runs the DAT's module again.",
+        "everything kept on self is lost, and runs the DAT's module again (seen on a Base "
+        "COMP).",
     "iop0op":  # F27
         "The path starts beside the component, not inside it: write './name' for an "
         "operator inside. iop.Shortcut and ipar.Shortcut work only from inside the "
-        "component; from outside use its internalOPs and internalPars.",
+        "component; from outside use its internalOPs and internalPars (seen on a Base COMP).",
 }
 
 # Grounded param write-rules the wiki param text omits but a builder MUST know.
@@ -482,7 +483,8 @@ PARAM_RULES: dict[tuple[str, str, str], str] = {
     # --- ticket 42, instancing. Seen live on 2025.33550 alone, as are tickets 43 to 46
     # below; the KB's own text also says the four kinds of source (F11). ---
     ("COMP", "Geometry COMP", "instanceop"):  # T42 F8, F11
-        "Takes a CHOP (one instance per sample), a DAT (per data row), a TOP (per pixel), or "
+        "Correction: not only a CHOP or DAT. Takes a CHOP (one instance per sample), a DAT (per "
+        "data row), a TOP (per pixel), or "
         "a SOP or POP (per point). Left empty with instancing on, one copy is drawn and "
         "nothing is reported.",
     ("COMP", "Geometry COMP", "instancetx"):  # T42 F4, F6, F7
@@ -501,13 +503,14 @@ PARAM_RULES: dict[tuple[str, str, str], str] = {
         "Below the length of the data the first ones are drawn. Above it the COMP errors and "
         "draws nothing at all.",
     ("COMP", "Geometry COMP", "instancecolormode"):  # T42 F18
-        "The material's own colour still multiplies the result, with 'replace' too.",
+        "The material's own colour still multiplies the result, with 'replace' too (seen with "
+        "a Constant MAT).",
     ("CHOP", "LFO CHOP", "timeslice"):  # T42 F17
         "A new LFO CHOP is time-sliced although the default listed here is off, so it gives "
         "one sample: used for instancing, one instance. For instance data use a Pattern CHOP.",
     ("CHOP", "Noise CHOP", "channelname"):  # T42 F17
-        "A new Noise CHOP gives one channel, chan1, of 600 samples. For instance positions "
-        "name three channels here (tx ty tz).",
+        "A new Noise CHOP gives one channel, chan1, 10 seconds long (600 samples at 60 fps). "
+        "For instance positions name three channels here (tx ty tz).",
     # --- ticket 43, POPs, 33550 only ---
     ("POP", "Sphere POP", "texture"):  # T43 F3
         "The default puts Tex on the vertices, so the points have none. A new Grid or "
@@ -552,16 +555,17 @@ PARAM_RULES: dict[tuple[str, str, str], str] = {
         "<name>_info. A separate Text DAT works here too: TDCopyIndex() still counts the "
         "copies.",
     ("POP", "Rectangle POP", "sizeu"):  # T43 F33
-        "Its old name sizex still sets it from a script.",
+        "Its old name sizex still sets it from a script on 2025.33550.",
     # --- ticket 44, materials and lights, 33550 only ---
     ("MAT", "PBR MAT", "normalmap"):  # T44 F13, F14; a Phong MAT was not tried
         "Without tangents (T) on the geometry the Render TOP, not this MAT, shows a warning, "
         "and a SOP rendered black. For a POP, a Normal POP with its Tangents Action (tang) at "
         "'alwayscompute' adds them. Without a normal map no tangents are needed.",
     ("COMP", "Environment Light COMP", "envlightmap"):  # T44 F10
-        "With no map here the light adds nothing at all.",
+        "With no map here the light adds nothing at all (seen with a PBR MAT).",
     ("COMP", "Light COMP", "attenuated"):  # T44 F4
-        "Off by default, so moving a point light away does not dim it.",
+        "As made, a point light does not dim with distance (seen live). This toggle is off by "
+        "default in the KB data; turning it on was not tried.",
     ("MAT", "GLSL MAT", "vec0name"):  # T44 F25, F26
         "Declare it in the shader too (uniform vec4 uColor;), or the compile fails with "
         "'uColor' : undeclared identifier. A uniform declared in the shader and named on no "
@@ -575,9 +579,10 @@ PARAM_RULES: dict[tuple[str, str, str], str] = {
         "number above 0 it is called again that many frames later; until it returns 0, "
         "initializing is 1, ready is 0 and onReady waits.",
     ("CHOP", "Timer CHOP", "start"):  # T45 F7, F8, F17
-        "From done, or while still initializing, it initializes first, waits until "
-        "onInitialize returns 0, and then runs onInitialize, onStart, onSegmentEnter, onReady "
-        "and onTimerPulse on one frame. From ready it does not call onInitialize, so a "
+        "From done, or while still initializing, it initializes first and waits out any "
+        "onInitialize retries; on the frame onInitialize returns 0 the order is onInitialize, "
+        "onStart, onSegmentEnter, onReady, then onTimerPulse (with a delay, onTimerPulse comes "
+        "at the end of the delay). From ready it does not call onInitialize, so a "
         "reset placed there does not run, unless a parameter changed since the last "
         "Initialize (with deferpars off). "
         "While running it restarts from 0, and the run it cut off gets no onSegmentExit and "
@@ -597,8 +602,9 @@ PARAM_RULES: dict[tuple[str, str, str], str] = {
         "Correction: for a timer that does not cycle, jumping to Done leaves cycles at 0 on "
         "2025.33550; a normal finish gives 1.",
     ("CHOP", "Timer CHOP", "gotodone"):  # T45 F16
-        "whileTimerActive runs once with fraction 1.0, then onSegmentExit and onDone with "
-        "interrupt True. onCycle does not run.",
+        "On a timer that does not cycle: whileTimerActive runs once with fraction 1.0, then "
+        "onSegmentExit and onDone with interrupt True; onCycle does not run. A cycling timer "
+        "was not tried.",
     ("CHOP", "Timer CHOP", "cycle"):  # T45 F13
         "At each wrap whileTimerActive runs with the new cycle index and fraction 0, then "
         "onCycle, then onCycleStart. onCycleStart is never called for the first cycle.",
@@ -761,8 +767,8 @@ SUMMARY_FIXES: list[tuple[str, str]] = [
      "A Geometry object with no Material assigned is drawn with a built-in lit white one, "
      "with no warning."),
     ("Every Geometry component needs a Material ( MAT ) operator to apply to the surface.",
-     "A Geometry component takes a Material ( MAT ) operator to apply to the surface; with "
-     "none it is drawn with a built-in lit white one."),
+     "A Geometry component takes a Material ( MAT ) operator to apply to the surface (with "
+     "none it is drawn with a built-in lit white one)."),
 ]
 
 

@@ -50,7 +50,8 @@ CONCEPT_NOTES: dict[str, str] = {
         "Sort Column, Set Filter Column), Selectablerows, Multiplerowselect, "
         "Dragtoreorderrows, Rowstriping, Selectedrows, Sortcols, Sortreverse, Filterstring, "
         "Filtercols, Advancedcallbacks, Lockconfigs, Configcomp. The looks (master, header, "
-        "rowSelect, button and others) are Text COMPs; the row height is the h of master. The "
+        "rowSelect, button and others) are Text COMPs, except btnImage*, which are TOPs; the row "
+        "height is the h of master. The "
         "define table holds colours as r g b a.",
     "Palette:treeLister":  # T47 F2, F6, F32
         "NOTE: treeLister.tox unpacks to a Base COMP holding treeLister (a Container COMP with "
@@ -60,7 +61,7 @@ CONCEPT_NOTES: dict[str, str] = {
         "parentPath columns), Pathseparator, Numericpath, Usedefaultroots, Roots, Showroots, "
         "Clickcornertorefresh, Hscrollbar, Vscrollbar, Alphabetizetree. JSON "
         "input is a Text DAT named in Treeinputtabledat; row ids are then tuples of keys, and "
-        "ExpandAll() raised KeyError there, while ToggleExpand(id) and Refresh() worked.",
+        "ExpandAll() raised KeyError there on 2025.33550, while ToggleExpand(id) and Refresh() worked.",
 }
 
 

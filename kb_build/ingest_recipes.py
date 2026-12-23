@@ -57,7 +57,8 @@ RECIPES = [
                 "from a Point Generator / SOP-to-POP, then render the points with a Geometry COMP "
                 "(instancing) or a POP-to-TOP. Drive the sim with the Feedback POP's two pulses: "
                 "initializepulse (Initialize), then startpulse (Start). play is a toggle (on runs the "
-                "loop, off pauses it): set it, do not pulse it. Keywords: gpu "
+                "loop, off pauses it): set it, do not pulse it. A new Feedback POP already runs; the "
+                "pulses reset and restart it. Keywords: gpu "
                 "particle, particle system, particle swarm, swarm, boids, flocking, gpu particles.",
         "ops": ["Feedback POP", "GLSL POP", "Geometry COMP"],
         "hydrate": "find_operator_examples('feedbackPOP_Class')",
@@ -324,7 +325,7 @@ RECIPES = [
         "ops": ["Feedback POP", "Transform POP", "Null POP"],
         "hydrate": "get_operator_info('Feedback POP')",
     },
-    {   # T43 F4, F5, F6
+    {   # T43 F3, F4, F5, F6
         "id": "render_pop_points",
         "title": "Render the points of a POP",
         "text": "RECIPE — Render the points of a POP. Only primitives are drawn: points without any "
@@ -344,16 +345,16 @@ RECIPES = [
                 "Camera COMP + Light COMP + Environment Light COMP -> Render TOP. Give the "
                 "Environment Light COMP a TOP in envlightmap; without a map it adds nothing. Set "
                 "metallic to 0 for anything that is not metal: at the default 1 a point light alone "
-                "gives almost black (0.08 grey against 0.30). Going from a Phong MAT to a PBR MAT "
-                "darkens the same scene to about a third, so raise the light's dimmer or add the "
-                "environment light. A point light does not fade with distance unless attenuated is "
-                "on. Keywords: pbr lighting, pbr too dark, metal looks black, environment light, "
+                "gives almost black (0.08 grey against 0.30). Even at metallic 0 a PBR MAT is about "
+                "a third as bright as a Phong MAT under the same light, so raise the light's dimmer "
+                "or add the environment light. A point light does not fade with distance as made. "
+                "Keywords: pbr lighting, pbr too dark, metal looks black, environment light, "
                 "hdri, reflections.",
         "ops": ["Geometry COMP", "PBR MAT", "Light COMP", "Environment Light COMP", "Camera COMP",
                 "Render TOP"],
         "hydrate": "get_operator_info('PBR MAT')",
     },
-    {   # T44 F1, F5, F7, F11, F14, F17; T43 F4; C4 4
+    {   # T44 F1, F5, F7, F10, F11, F14, F17; T43 F4; C4 4
         "id": "black_render_causes",
         "title": "Black or empty render: what to check",
         "text": "RECIPE — Black or empty render: what to check, as most of these give no warning. "
@@ -411,13 +412,14 @@ RECIPES = [
                 "in the units of segunits. With segmethod='serial' each segment runs its delay, "
                 "then its length. Put the names of your number columns in channelcolumns: each "
                 "becomes a channel that steps to the row's value. onSegmentEnter runs at the start "
-                "of a segment's delay, onTimerPulse at its end; at a boundary the order is onCycle, "
+                "of a segment's delay, onTimerPulse at the end of that delay; at a boundary the "
+                "order is onCycle, "
                 "onSegmentExit, onSegmentEnter, and segment_pulse is 1 for one frame. Keywords: cue "
                 "list, sequence, timeline from table, show control, steps, scenes, segments.",
         "ops": ["Table DAT", "Timer CHOP"],
         "hydrate": "get_operator_info('Timer CHOP')",
     },
-    {   # T46 F3, F5, F10, F22, F24
+    {   # T46 F3, F5, F10, F22, F24, F25
         "id": "extension_component",
         "title": "A component driven by an extension",
         "text": "RECIPE — A component driven by an extension. Inside a Base COMP make a Text DAT "
@@ -434,7 +436,7 @@ RECIPES = [
     },
     # The palette's Lister and TreeLister have no operator entry: what their users need is
     # here and in the notes on their concept rows (ingest_concepts).
-    {   # T47 F1, F2, F3
+    {   # T47 F1, F2, F3, F4, F30
         "id": "list_ui_which_component",
         "title": "List or table UI: which component, and how to get it",
         "text": "RECIPE — List or table UI: which component, and how to get it. List COMP: you write "
@@ -442,21 +444,25 @@ RECIPES = [
                 "(palette): a flat table with sort, filter, select, edit and buttons, fed from a "
                 "table or Python data. TreeLister (palette): the same with branches that open and "
                 "close. Load one into a component with comp.loadTox(app.paletteFolder + "
-                "'/UI/lister.tox'), or '/UI/treeLister.tox'. Do not rebuild one by cloning "
+                "'/UI/lister.tox'), or '/UI/treeLister.tox'. loadTox gives a Base COMP; the parameters "
+                "and methods are on the lister List COMP inside it (for a TreeLister, on the "
+                "treeLister Container COMP inside). Do not rebuild one by cloning "
                 "op.TDTox.op('lister') into a new List COMP: it gets the children and the parameters "
                 "but no extension, and nothing reports it. Keywords: list, table view, scroll list, file browser, select row, tree "
                 "view, lister, treeLister.",
         "ops": ["List COMP"],
         "hydrate": "Palette:lister",
     },
-    {   # T47 F8, F9, F10, F11, F13, F14, F15
+    {   # T47 F2, F4, F8, F9, F10, F11, F13, F14, F15
         "id": "lister_data",
         "title": "Feed rows to a Lister",
-        "text": "RECIPE — Feed rows to a Lister (palette). Three sources: a table in Inputtabledat; a "
+        "text": "RECIPE — Feed rows to a Lister (palette). The parameters are on the lister List COMP "
+                "inside the loaded Base COMP. Three sources: a table in Inputtabledat; a "
                 "Python expression in Rawdata, giving a list of dicts or of objects (ignored while "
                 "Inputtabledat is set); or, with both empty, onGetRawData(info) in the callbacks. In "
                 "colDefine a column's sourceData must match the header or key exactly (case "
-                "counts), or the column is empty and nothing says so. Row 0 is the header: "
+                "counts; tried on a table's header), or the column is empty and nothing says so. "
+                "Row 0 is the header: "
                 "Data[1] is the first data row, a dict by column name with rowObject, and table "
                 "values are text. Values seen in colDefine: sourceDataMode string, int or constant, "
                 "justify CENTERLEFT or CENTER, width a number or auto, editable 0, 1 or 2. With "
@@ -467,13 +473,15 @@ RECIPES = [
         "ops": ["List COMP", "Table DAT"],
         "hydrate": "Palette:lister",
     },
-    {   # T47 F16, F17, F18
+    {   # T47 F2, F4, F16, F17, F18
         "id": "lister_sort_filter_select",
         "title": "Sort, filter and select in a Lister",
-        "text": "RECIPE — Sort, filter and select in a Lister (palette). Sortcols and Filtercols take "
+        "text": "RECIPE — Sort, filter and select in a Lister (palette). The parameters and methods are "
+                "on the lister List COMP inside the loaded Base COMP. Sortcols and Filtercols take "
                 "column numbers from 0, separated by spaces. A column name does nothing and nothing "
-                "says so. Sortreverse reverses; a column with sourceDataMode int or float sorts as "
-                "numbers, string as text (10 before 2). Filterstring keeps the rows whose filter "
+                "says so. Sortreverse reverses; a column with sourceDataMode int sorts as "
+                "numbers (float not tried), string as text (10 before 2). Filterstring keeps the "
+                "rows whose filter "
                 "column contains the text, ignoring case. SelectRow(row) selects at once and calls "
                 "onSelectRow; Selectedrows lists the row numbers (the header is 0), "
                 "SelectedRowObjects the rows, and the DAT out_selected holds them. Keywords: lister "
@@ -481,29 +489,32 @@ RECIPES = [
         "ops": ["List COMP"],
         "hydrate": "Palette:lister",
     },
-    {   # T47 F20, F21, F23, F24
+    {   # T47 F2, F4, F20, F21, F23, F24
         "id": "lister_callbacks_and_edits",
         "title": "Lister callbacks, and writing edits back to the table",
-        "text": "RECIPE — Lister callbacks, and writing edits back to the table (palette). Each "
+        "text": "RECIPE — Lister callbacks, and writing edits back to the table (palette). The "
+                "parameters and methods are on the lister List COMP inside the loaded Base COMP. Each "
                 "callback takes one dict, info: ownerComp and callbackName always; row and rowData "
                 "in onSelectRow and onDeselectRow; also col, colName and cellText in onClick; rows "
                 "in onDeleteRows. onInitCell and onSetCellText run only with Advancedcallbacks on. "
                 "SetCellText(row, col, text) and DeleteRows([row]) change the Lister at once. They "
                 "reach the input table only with Autosyncinputtable on. An edited cell also needs "
-                "Inputtablehasheaders on, a sourceDataMode of int, float, string, version, blank or "
-                "color, and a Lister column name equal to the table's header; otherwise nothing is "
+                "Inputtablehasheaders on, a sourceDataMode the wiki text lists for this (int, float, "
+                "string, version, blank, color), and a Lister column name equal to the table's "
+                "header; otherwise nothing is "
                 "written and nothing says so. Keywords: lister callback, "
                 "onSelectRow, onClick, info dict, editable list, edit not saved.",
         "ops": ["List COMP", "Table DAT"],
         "hydrate": "Palette:lister",
     },
-    {   # T47 F29, F30, F31
+    {   # T47 F2, F29, F30, F31
         "id": "tree_lister",
         "title": "Show a table as a tree with a TreeLister",
         "text": "RECIPE — Show a table as a tree with a TreeLister (palette). Give it a table with a "
                 "lowercase path column (rig/lights/spot1) in Treeinputtabledat; parents need no row "
                 "of their own. Without that column the old tree stays and only scriptErrors() says "
-                "so. Methods: ExpandAll(), CollapseAll(), OpenToPath(path), "
+                "so. Methods (on the inner treeLister Container COMP): ExpandAll(), CollapseAll(), "
+                "OpenToPath(path), "
                 "FromPathGetRowNum(path, startRow), FromPathsSelectRows(paths, addSelection), "
                 "ReloadInput(); after ToggleExpand(id) call Refresh() on the lister inside. In a "
                 "callback info['ownerComp'] is that inner lister, so the TreeLister is its "

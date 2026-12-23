@@ -1,0 +1,711 @@
+"""The bridge contract: what the live client and the webserver component agree on.
+
+The live client (``td_live_client.py``) talks over HTTP to the webserver component
+inside TouchDesigner (``MCP/td-webserver``). Two things about that conversation are
+written down here, once each.
+
+**1. What an older component lacks** (``CAPABILITIES``). A project can hold a
+webserver component older than this client. Each row is one thing such a component
+does not do: the MCP API version that added it, what in a reply shows it, and the
+sentence the client then says. The client never reads the version number to decide:
+the rows marked ``stamped=False`` arrived while the version stamp stayed 1.4.1, so the
+number cannot tell those components apart. Every check looks at the reply
+(``present``). The client asks with ``has``, ``note_for`` and ``sentence``.
+
+A row is one of five kinds:
+
+    says          the answer carries the row's sentence
+    refuses       the call is refused with the row's sentence
+    does_it_here  the client does the work itself (and may say so)
+    leaves_out    that part of the answer is left out, without a word; the same
+                  field can be absent on a current component for another reason
+                  (Follow Agent off, not a GLSL operator), so nothing is said
+    cannot_tell   no reply shows it; the row only records the README's promise
+
+**2. What each live tool is** (``LiveTool`` and ``Arg``). One row per tool: its
+name, description, arguments, risk class, the webserver operation and route it
+calls, how long it waits, and the function that writes its answer. An ``Arg`` is one
+argument: its schema, the name the webserver reads, and when it is sent. The rows
+themselves are ``LIVE_TOOLS`` in ``td_live_client.py``, beside the functions they
+point at; this module holds the types and what is derived from a row (the input
+schema, the request, the wait, the risk file's content).
+
+One runner in the client (``_run_tool``) does every tool's exchange from its row:
+it asks ``refuse``, builds the request from the arguments (``build_request``),
+sends it, and hands a reply that says success to ``answer``. ``answer`` gets the
+whole reply (``{"success": ..., "data": ...}``), the arguments and what was sent,
+and returns the content blocks. A reply that says no becomes ``"<failed>: <the
+reason>"``, or what ``refused`` returns. A tool that needs more than one request
+(``capture_op_viewer``) keeps a hand-written ``exchange`` instead.
+
+**Adding an argument to a tool** is one ``Arg`` line in its row. If the webserver
+route is one of the twelve in ``openapi.yaml``, declare the parameter there too and
+rebuild the component (the schema is built into it);
+``tests/unit/test_bridge_contract.py`` names the row if you forget.
+
+**Adding a live tool** is one ``LiveTool`` row and its answer function in
+``td_live_client.py``, the route in the webserver, and one line in
+``MCP/live_tool_risk.json`` (the webserver reads that file inside TouchDesigner,
+where this module cannot be imported; a test compares it with the rows).
+
+**Adding something a new component does and an older one does not**: a row in
+``CAPABILITIES`` with the version, and a sentence in the "older than" paragraph of
+that version in ``MCP/td-webserver/README.md``. A test checks that every README
+paragraph has a row and that each row's ``readme`` words stand in its paragraph.
+
+Checked by tests, not generated: ``MCP/live_tool_risk.json``, ``openapi.yaml``, the
+webserver's ``*_ROUTES`` tables and the README's version paragraphs. They are files
+the webserver or a person reads, so they stay plain files.
+
+Every answer text is pinned by ``tests/unit/test_live_answers_recorded.py``: a
+changed sentence here shows as a diff of ``tests/fixtures/live_answers/answers.json``.
+
+Standard library only, and nothing from the client: the client is loaded by path
+under several names in one test run, and loads this module by path once.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Any, Callable, Mapping, Optional, Tuple, Union
+
+ALL_TOOLS = ("*",)
+EDIT_TOOLS = ("create_td_node", "update_td_node_parameters", "delete_td_node", "wire_td_node",
+              "exec_node_method", "execute_python_script")
+
+KINDS = ("says", "refuses", "does_it_here", "leaves_out", "cannot_tell")
+
+
+# =============================================================================
+# 1. What an older component lacks
+# =============================================================================
+
+@dataclass(frozen=True)
+class Capability:
+    key: str
+    since: str                      # the MCP API version that added it
+    kind: str                       # one of KINDS
+    tools: Tuple[str, ...]          # the tools whose answer depends on it
+    shows: str                      # in words: what in a reply shows it is missing
+    present: Optional[Callable] = None   # (reply, **context) -> bool; None: no reply shows it
+    sentence: Optional[str] = None  # the words said when it is missing; {name} = context
+    readme: Optional[str] = None    # words that stand in the README paragraph of ``since``
+    stamped: bool = True            # False: arrived while the stamp stayed 1.4.1
+    has_example: Any = None         # a reply (the part ``present`` reads) that has it
+    lacks_example: Any = None       # the same without it
+    context: Mapping = field(default_factory=dict)   # what the examples need beside the reply
+
+
+def route_missing(error) -> bool:
+    """A component older than a route answers it with "No route matched" (HTTP 200,
+    success false)."""
+    return isinstance(error, str) and "No route matched" in error
+
+
+def _json_error(body) -> bool:
+    """Whether an HTTP body is JSON that carries an error or a message."""
+    if not body:
+        return False
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        return False
+    return isinstance(parsed, dict) and bool(parsed.get("error") or parsed.get("message"))
+
+
+def _is_dict(key):
+    return lambda reply, **_: isinstance(reply.get(key), dict)
+
+
+def _has_key(key):
+    return lambda reply, **_: key in reply
+
+
+_FOLLOW_STATES = ("on", "off", "absent")
+
+_ROWS = (
+    # ---- 1.5.0 ---------------------------------------------------------------
+    Capability(
+        key="embedded_modules", since="1.5.0", kind="says", tools=ALL_TOOLS,
+        shows="HTTP 404 whose body is not a JSON error",
+        present=lambda body, status=None, **_: not (status == 404 and not _json_error(body)),
+        sentence=("the webserver component is loaded but its Python modules were not found. "
+                  "The `.tox` must sit beside its `modules` folder."),
+        readme="no embedded copy",
+        has_example='{"error": "Node not found"}', lacks_example="<html>Not Found</html>",
+        context={"status": 404}),
+    Capability(
+        key="create_position_asked", since="1.5.0", stamped=False, kind="says",
+        tools=("create_td_node",),
+        shows="the created node has no nodeX/nodeY, and a position was asked for",
+        present=lambda node, **_: node.get("nodeX") is not None and node.get("nodeY") is not None,
+        sentence=("⚠️ Not placed: this webserver did not report a position, so it is an "
+                  "older version that ignores nodeX/nodeY. Place the node (and its docked "
+                  "helpers) with {how}."),
+        has_example={"nodeX": 0, "nodeY": 0}, lacks_example={},
+        context={"how": "place(op('/project1/noise1'), x, y) in execute_python_script"}),
+    Capability(
+        key="create_position", since="1.5.0", stamped=False, kind="says",
+        tools=("create_td_node",),
+        shows="the created node has no nodeX/nodeY, and no position was asked for",
+        present=lambda node, **_: node.get("nodeX") is not None and node.get("nodeY") is not None,
+        sentence=("Position not reported by this webserver. Place the node with "
+                  "nodeX/nodeY in the creating call, or with {how}."),
+        has_example={"nodeX": 0, "nodeY": 0}, lacks_example={"nodeX": 0},
+        context={"how": "place(op('/project1/noise1'), x, y) in execute_python_script"}),
+    Capability(
+        key="class_detail_modes", since="1.5.0", stamped=False, kind="does_it_here",
+        tools=("get_td_class_details",),
+        shows='the class details have no "mode", and "own" or "chain" was asked for',
+        present=_has_key("mode"),
+        sentence=("Note: this is an older webserver; it ignores mode='{asked}' and sends "
+                  "every member, inherited ones included, with no word of the class that "
+                  "defines each. Listed by name only to keep the answer short. Update the "
+                  "webserver component for the class's own members and its chain."),
+        has_example={"name": "OP", "mode": "own"}, lacks_example={"name": "OP"},
+        context={"asked": "own"}),
+    Capability(
+        key="save_increment", since="1.5.0", stamped=False, kind="refuses",
+        tools=("save_td_project",),
+        shows='mode="increment" was asked and the reply\'s "mode" is not "increment"',
+        present=lambda reply, **_: reply.get("mode") == "increment",
+        sentence=("⚠️ The project was NOT saved: this webserver does not support "
+                  "mode=\"increment\" (it is older than this client) and made a "
+                  "checkpoint copy of the last-saved file instead: `{path}`. "
+                  "Unsaved work is only in TouchDesigner. Ask the user to save "
+                  "(Ctrl+S), or update the webserver component."),
+        has_example={"mode": "increment", "path": "show.13.toe"},
+        lacks_example={"path": "Backup/show.12.toe"},
+        context={"path": "Backup/show.12.toe"}),
+    Capability(
+        key="capture_original_size", since="1.5.0", stamped=False, kind="leaves_out",
+        tools=("capture_top_output", "capture_op_viewer"),
+        shows="the capture has no original_width/original_height (and was never scaled)",
+        present=lambda img, **_: (img.get("original_width") is not None
+                                  and img.get("original_height") is not None),
+        has_example={"original_width": 1280, "original_height": 720}, lacks_example={}),
+    Capability(
+        key="two_phase_capture", since="1.5.0", stamped=False, kind="leaves_out",
+        tools=("capture_op_viewer",),
+        shows='the first reply has no "two_phase": it is the whole answer (as it is for a '
+              "TOP, DAT or CHOP on a current component)",
+        present=lambda reply, **_: bool(reply.get("two_phase")),
+        has_example={"two_phase": True, "handle": "h1"}, lacks_example={"type": "image"}),
+    Capability(
+        key="restore_point", since="1.5.0", stamped=False, kind="leaves_out",
+        tools=EDIT_TOOLS + ("get_td_info",),
+        shows='no "restorePoint"',
+        present=_is_dict("restorePoint"),
+        has_example={"restorePoint": {"status": "ok"}}, lacks_example={}),
+    Capability(
+        key="glsl_receipt", since="1.5.0", stamped=False, kind="leaves_out",
+        tools=("update_td_node_parameters",),
+        shows='no "glslStatus" after an edit that touched a shader (also absent when '
+              "the edit had nothing to do with GLSL)",
+        present=_is_dict("glslStatus"),
+        has_example={"glslStatus": {"is_glsl": True}}, lacks_example={}),
+    Capability(
+        key="glsl_sidecars", since="1.5.0", stamped=False, kind="leaves_out",
+        tools=("create_td_node",),
+        shows='no "glsl_sidecars" on a created GLSL operator (also absent for any other '
+              "operator)",
+        present=_is_dict("glsl_sidecars"),
+        has_example={"glsl_sidecars": {"docked": []}}, lacks_example={}),
+    Capability(
+        key="node_counts", since="1.5.0", stamped=False, kind="does_it_here",
+        tools=("get_td_nodes",),
+        shows="no returnedCount/totalCount/truncated: the client counts the list it got",
+        present=lambda payload, **_: "returnedCount" in payload and "totalCount" in payload,
+        has_example={"nodes": [], "returnedCount": 0, "totalCount": 0},
+        lacks_example={"nodes": []}),
+    # ---- 1.6.0 ---------------------------------------------------------------
+    Capability(
+        key="project_block", since="1.6.0", kind="says", tools=("get_td_info",),
+        shows='"project" is not an object (the reply read is that value)',
+        present=lambda project, **_: isinstance(project, dict),
+        sentence=("not reported: this webserver component is older than this "
+                  "client; swap in the current mcp_webserver_base.tox to see it"),
+        readme="cannot give the open project and its save state",
+        has_example={"name": "show.toe"}, lacks_example=None),
+    Capability(
+        key="read_back", since="1.6.0", kind="says", tools=("update_td_node_parameters",),
+        shows='no "readBackChecked", and every parameter asked for was set',
+        present=_has_key("readBackChecked"),
+        sentence="(not read back: this webserver component is older than this client).",
+        readme="read parameter values back",
+        has_example={"updated": ["seed"], "readBackChecked": True},
+        lacks_example={"updated": ["seed"]}),
+    Capability(
+        key="read_back_partial", since="1.6.0", kind="says",
+        tools=("update_td_node_parameters", "create_td_node"),
+        shows='no "readBackChecked", and some parameters were not set',
+        present=_has_key("readBackChecked"),
+        sentence="Not read back: this webserver component is older than this client.",
+        readme="read parameter values back",
+        has_example={"updated": ["seed"], "readBackChecked": True},
+        lacks_example={"updated": ["seed"]}),
+    Capability(
+        key="create_parameter_report", since="1.6.0", kind="says", tools=("create_td_node",),
+        shows='parameters were asked for and the created node\'s "parameters" is not an '
+              "object (the reply read is that value)",
+        present=lambda report, **_: isinstance(report, dict),
+        sentence=("⚠️ The webserver component did not report on the parameters: it is "
+                  "older than this client (MCP API before 1.6.0). They may or may not be "
+                  "set; read them with get_td_node_parameters on {path}."),
+        readme="read parameter values back",
+        has_example={"set": ["seed"]}, lacks_example=None,
+        context={"path": "/project1/noise1"}),
+    Capability(
+        key="interface_filter", since="1.6.0", kind="does_it_here", tools=("get_cook_errors",),
+        shows='no "interface_left_out": the client leaves /ui and /sys out itself and '
+              "counts them",
+        present=lambda payload, **_: payload.get("interface_left_out") is not None,
+        readme="leave TouchDesigner's own interface out of `get_cook_errors` past its limit",
+        has_example={"errors": [], "interface_left_out": 0}, lacks_example={"errors": []}),
+    Capability(
+        key="layout_output_indexes", since="1.6.0", kind="says",
+        tools=("capture_network_layout",),
+        shows='no connection has "from_output" (the reply read is the list of connections)',
+        present=lambda connections, **_: not connections or any(
+            "from_output" in c for c in connections),
+        sentence=("(This webserver component does not report output "
+                  "indexes or wires that cross a COMP; swap it for the "
+                  "current mcp_webserver_base.tox to see them.)"),
+        readme="give output indexes and cross-COMP wires in the network layout",
+        has_example=[{"from_path": "/a", "from_output": 0, "to_path": "/b", "to_input": 0}],
+        lacks_example=[{"from_path": "/a", "to_path": "/b", "to_input": 0}]),
+    Capability(
+        key="matched_count", since="1.6.0", kind="leaves_out", tools=("get_cook_errors",),
+        shows='no "matched_count": the heading does not say "of N"',
+        present=lambda payload, **_: isinstance(payload.get("matched_count"), int),
+        readme="leave TouchDesigner's own interface out of `get_cook_errors` past its limit",
+        has_example={"errors": [], "matched_count": 0}, lacks_example={"errors": []}),
+    Capability(
+        key="engine_notes", since="1.6.0", kind="leaves_out",
+        tools=("get_cook_errors", "get_error_summary"),
+        shows='no "notes" (also empty when no Engine COMP is in scope)',
+        present=_has_key("notes"),
+        readme="report Engine COMP status",
+        has_example={"notes": {"engine_comps": []}}, lacks_example={}),
+    Capability(
+        key="multi_line_errors", since="1.6.0", kind="cannot_tell",
+        tools=("get_cook_errors",),
+        shows="nothing: an older component sends each line of an error as its own error",
+        readme="keep a multi-line error together"),
+    # ---- 1.7.0 ---------------------------------------------------------------
+    Capability(
+        key="timeline", since="1.7.0", kind="leaves_out", tools=("get_td_info",),
+        shows='no "timeline" (also withheld from a caller without the token)',
+        present=_is_dict("timeline"),
+        readme="the timeline in `get_td_info`",
+        has_example={"timeline": {"frame": 1}}, lacks_example={}),
+    Capability(
+        key="node_inputs", since="1.7.0", kind="leaves_out",
+        tools=("get_td_nodes", "wire_td_node"),
+        shows='a node has no "inputs" list',
+        present=lambda node, **_: isinstance(node.get("inputs"), list),
+        readme="the wired inputs in `get_td_nodes`",
+        has_example={"name": "level1", "inputs": []}, lacks_example={"name": "level1"}),
+    Capability(
+        key="summary_interface_count", since="1.7.0", kind="leaves_out",
+        tools=("get_error_summary", "get_python_exceptions"),
+        shows='no "interface_left_out": the interface is counted in, and nothing says so',
+        present=_has_key("interface_left_out"),
+        readme="counts TouchDesigner's own interface in `get_error_summary`",
+        has_example={"total_count": 0, "interface_left_out": 0},
+        lacks_example={"total_count": 0}),
+    Capability(
+        key="failed_callbacks", since="1.7.0", kind="cannot_tell",
+        tools=("get_cook_errors", "get_error_summary", "get_python_exceptions",
+               "get_td_node_errors"),
+        shows="nothing: an older component does not list a failed Python callback",
+        readme="does not report failed Python callbacks"),
+    # ---- 1.8.0 ---------------------------------------------------------------
+    Capability(
+        key="local_only_lock", since="1.8.0", kind="cannot_tell", tools=ALL_TOOLS,
+        shows="nothing: an older component keeps its port open to the network",
+        readme="ignores `TD_BUILDER_LIVE_LOCAL_ONLY`"),
+    # ---- 1.9.0 ---------------------------------------------------------------
+    Capability(
+        key="undo_steps", since="1.9.0", kind="says", tools=EDIT_TOOLS,
+        shows='the edit\'s answer has no "undo"',
+        present=_has_key("undo"),
+        sentence=("Not undoable: this webserver component is older than this client (MCP API "
+                  "before 1.9.0), so Ctrl+Z in TouchDesigner does not take this edit back. Swap "
+                  "in the current mcp_webserver_base.tox to make each edit one undo step."),
+        readme="makes no undo steps",
+        has_example={"undo": {"recorded": True}}, lacks_example={}),
+    # ---- 1.10.0 --------------------------------------------------------------
+    Capability(
+        key="taken_name_refused", since="1.10.0", kind="says", tools=("create_td_node",),
+        shows='the node got another name than the one asked for, and the reply has no '
+              '"nameChecked"',
+        present=lambda node, **_: bool(node.get("nameChecked")),
+        sentence=("⚠️ Asked for the name `{asked}`; TouchDesigner named it `{got}`. This webserver "
+                  "component is older than this client (MCP API before 1.10.0): it adds a number "
+                  "to a taken name instead of refusing, so a node with that name may already have "
+                  "been there (or a timed-out earlier call made it). Use `{got}` from now on."),
+        readme="adds a number to a `create_td_node` name that is taken instead of refusing",
+        has_example={"name": "noise2", "nameChecked": True}, lacks_example={"name": "noise2"},
+        context={"asked": "noise1", "got": "noise2"}),
+    Capability(
+        key="increment_preference", since="1.10.0", kind="says", tools=("save_td_project",),
+        shows='a numbered save\'s answer has no "increment_preference"',
+        present=_has_key("increment_preference"),
+        sentence=("⚠️ **Older webserver component** (MCP API before 1.10.0): it does not switch "
+                  "off TouchDesigner's Increment Filename preference for the save, so the number "
+                  "written may be one above the one asked. Swap in the current "
+                  "mcp_webserver_base.tox."),
+        readme="lets a numbered save write one number above the one asked",
+        has_example={"mode": "increment", "increment_preference": {"switched_off": True}},
+        lacks_example={"mode": "increment"}),
+    Capability(
+        key="missing_output_attributes", since="1.10.0", kind="leaves_out",
+        tools=("create_td_node", "update_td_node_parameters"),
+        shows='the GLSL receipt has no "missing_output_attributes" (also absent when no '
+              "name is missing)",
+        present=_is_dict("missing_output_attributes"),
+        has_example={"missing_output_attributes": {"names": ["Colour"]}}, lacks_example={}),
+    Capability(
+        key="component_protected", since="1.10.0", kind="cannot_tell",
+        tools=("update_td_node_parameters", "delete_td_node", "exec_node_method",
+               "wire_td_node"),
+        shows="nothing: an older component lets the node tools change or delete itself",
+        readme="lets the node tools delete or change the component itself"),
+    # ---- 1.11.0 --------------------------------------------------------------
+    Capability(
+        key="parameter_paging", since="1.11.0", kind="does_it_here",
+        tools=("get_td_node_parameters",),
+        shows='no "parameterCount": every parameter was sent, so the client filters and '
+              "pages them itself",
+        present=_has_key("parameterCount"),
+        sentence=("This webserver component is older than this client (MCP API before 1.11.0): it "
+                  "sent every parameter, so the filter and paging were applied here, and it does "
+                  "not say what drives a bound or exported parameter (bindExpr, exportOP, "
+                  "exportSource). Swap the component to see them."),
+        readme="sends every parameter of a node",
+        has_example={"properties": {}, "parameterCount": 0}, lacks_example={"properties": {}}),
+    Capability(
+        key="cook_age", since="1.11.0", kind="says", tools=("get_top_info",),
+        shows="neither frames_since_cook nor cook_abs_frame",
+        present=lambda info, **_: "frames_since_cook" in info or "cook_abs_frame" in info,
+        sentence=("This webserver component is older than this client (MCP API before "
+                  "1.11.0) and does not say when the operator last cooked: the cook time may "
+                  "be old."),
+        readme="gives no age for a cook time",
+        has_example={"cook_time": 0.1, "frames_since_cook": 0}, lacks_example={"cook_time": 0.1}),
+    Capability(
+        key="create_read_back_count", since="1.11.0", kind="leaves_out",
+        tools=("create_td_node",),
+        shows='the parameter report of a create has no "readBackChecked": "N parameters '
+              'set." without "read back as asked"',
+        present=_has_key("readBackChecked"),
+        has_example={"set": ["seed"], "readBackChecked": True}, lacks_example={"set": ["seed"]}),
+    Capability(
+        key="glsl_receipt_on_create", since="1.11.0", kind="leaves_out",
+        tools=("create_td_node",),
+        shows='no "glslStatus" after a create with parameters on a GLSL operator',
+        present=_is_dict("glslStatus"),
+        readme="sends no compile receipt after `create_td_node` with parameters on a GLSL op",
+        has_example={"glslStatus": {"is_glsl": True}}, lacks_example={}),
+    Capability(
+        key="request_size_limit", since="1.11.0", kind="cannot_tell", tools=ALL_TOOLS,
+        shows="nothing: an older component acts on a body of any size (the client refuses "
+              "to send one over the limit itself)",
+        readme="acts on a request of any size"),
+    # ---- 1.12.0 --------------------------------------------------------------
+    Capability(
+        key="wire_route", since="1.12.0", kind="refuses", tools=("wire_td_node",),
+        shows='the error holds "No route matched" (the reply read is the whole envelope)',
+        present=lambda envelope, **_: not route_missing(envelope.get("error")),
+        sentence=("wire_td_node is not in this webserver component (MCP API older "
+                  "than 1.12.0): nothing was wired. Swap in the current "
+                  "mcp_webserver_base.tox, or make the wire with execute_python_script "
+                  "(`op(dst).inputConnectors[i].connect(op(src).outputConnectors[o])`)."),
+        readme="has no `wire_td_node` route",
+        has_example={"success": False, "error": "Node not found"},
+        lacks_example={"success": False, "error": "No route matched: POST /api/nodes/wire"}),
+    Capability(
+        key="node_sizes", since="1.12.0", kind="says", tools=("capture_network_layout",),
+        shows='no node has "w" (the reply read is the list of nodes)',
+        present=lambda nodes, **_: any("w" in n for n in nodes),
+        sentence=("(This webserver component does not send node sizes, so overlapping "
+                  "nodes are not checked; swap it for the current mcp_webserver_base.tox.)"),
+        readme="sends no node sizes in the network layout",
+        has_example=[{"name": "a", "x": 0, "y": 0, "w": 130, "h": 90}, {"name": "b"}],
+        lacks_example=[{"name": "a", "x": 0, "y": 0}, {"name": "b"}]),
+    Capability(
+        key="node_filter", since="1.12.0", kind="refuses", tools=("get_td_nodes",),
+        shows='op_type or family was asked for and the reply has no "filter" object',
+        present=_is_dict("filter"),
+        sentence=("This webserver component cannot filter by type or family (MCP API "
+                  "older than 1.12.0): it listed every node instead, so nothing is "
+                  "shown. Swap in the current mcp_webserver_base.tox, or filter with "
+                  "pattern or a script (`[o.path for o in op(parent).findChildren("
+                  "type=glslTOP)]`)."),
+        readme="ignores the `op_type` and `family` filters of `get_td_nodes`",
+        has_example={"nodes": [], "filter": {"family": "TOP"}}, lacks_example={"nodes": []}),
+    # ---- 1.13.0 --------------------------------------------------------------
+    Capability(
+        key="cook_performance_route", since="1.13.0", kind="refuses",
+        tools=("get_cook_performance",),
+        shows='the error holds "No route matched" (the reply read is the whole envelope)',
+        present=lambda envelope, **_: not route_missing(envelope.get("error")),
+        sentence=("get_cook_performance is not in this webserver component (MCP API "
+                  "older than 1.13.0). Swap in the current mcp_webserver_base.tox, or "
+                  "read the times with execute_python_script (`o.cpuCookTime`, "
+                  "`o.gpuCookTime`, `o.cookAbsFrame` for each `o` in "
+                  "`op(path).findChildren()`; reading them does not cook)."),
+        readme="has no `get_cook_performance` route",
+        has_example={"success": False, "error": "Not a component"},
+        lacks_example={"success": False, "error": "No route matched: GET /api/feedback/cook"}),
+    Capability(
+        key="pop_in_top_info", since="1.13.0", kind="says", tools=("get_top_info",),
+        shows='the error starts with "Operator is not a TOP:" (the reply read is the whole '
+              "envelope)",
+        present=lambda envelope, **_: not (isinstance(envelope.get("error"), str)
+                                           and envelope["error"].startswith(
+                                               "Operator is not a TOP:")),
+        sentence=("If it is a POP: this webserver component (MCP API older than 1.13.0) reads TOPs "
+                  "only. Swap in the current mcp_webserver_base.tox, or read the POP with "
+                  "execute_python_script: `p = op(path); p.numPoints(), p.bounds(), "
+                  "[(a.name, str(a.type), a.size) for a in p.pointAttributes], "
+                  "list(p.points('P', startIndex=0, count=5))` (start and count only as keywords: "
+                  "given by position they are ignored and every point comes back; bounds(), not "
+                  "computeBounds(), which answers zeros on a POP)."),
+        readme="reads TOPs only in `get_top_info`",
+        has_example={"success": False, "error": "Operator not found: /project1/x"},
+        lacks_example={"success": False, "error": "Operator is not a TOP: /project1/grid1"}),
+    Capability(
+        key="follow_agent", since="1.13.0", kind="says", tools=("get_td_info",),
+        shows='"followAgent" is not "on", "off" or "absent"',
+        present=lambda info, **_: info.get("followAgent") in _FOLLOW_STATES,
+        sentence=("not available: this webserver component is older than 1.13.0 "
+                  "and cannot follow the agent"),
+        readme="has no Follow Agent toggle",
+        has_example={"followAgent": "off"}, lacks_example={}),
+    Capability(
+        key="follow_agent_toggle", since="1.13.0", kind="says", tools=("get_td_info",),
+        shows='"followAgent" is "absent": 1.13.0 code from disk in a component dragged in '
+              "before the toggle existed",
+        present=lambda info, **_: info.get("followAgent") != "absent",
+        sentence=("not available: this component has no Follow Agent toggle "
+                  "(it runs 1.13.0 code from disk); drag in the current mcp_webserver_base.tox"),
+        readme="has no toggle either",
+        has_example={"followAgent": "off"}, lacks_example={"followAgent": "absent"}),
+    Capability(
+        key="follow_note", since="1.13.0", kind="leaves_out", tools=EDIT_TOOLS,
+        shows='an edit\'s answer has no "follow" (also absent while Follow Agent is off)',
+        present=_is_dict("follow"),
+        has_example={"follow": {"moved": True}}, lacks_example={}),
+    # ---- 1.13.1 --------------------------------------------------------------
+    Capability(
+        key="wire_refusal_details", since="1.13.1", kind="leaves_out", tools=("wire_td_node",),
+        shows='a refused wire has no "inputs" and no "undo" beside its error (the reply read '
+              "is the whole envelope)",
+        present=lambda envelope, **_: "inputs" in envelope or "undo" in envelope,
+        has_example={"success": False, "error": "no wire", "inputs": []},
+        lacks_example={"success": False, "error": "no wire"}),
+    # ---- 1.14.0 --------------------------------------------------------------
+    Capability(
+        key="kept_script_results", since="1.14.0", kind="says", tools=("get_mutation_status",),
+        shows='script_id was given and the status has no "script"',
+        present=_has_key("script"),
+        sentence=("This webserver component keeps no script results (that needs MCP API "
+                  "1.14.0 or newer; update the component in the project). Here is what it "
+                  "does report:"),
+        readme="keeps no script results",
+        has_example={"last_mutation_seq": 1, "script": None},
+        lacks_example={"last_mutation_seq": 1}),
+    # ---- 1.15.0 --------------------------------------------------------------
+    Capability(
+        key="script_save_check", since="1.15.0", kind="cannot_tell",
+        tools=("execute_python_script",),
+        shows="nothing: an older component checks a script's project.save(path) against "
+              "the file named only",
+        readme="checks a script's `project.save(path)` against the file named only"),
+    Capability(
+        key="illegal_name_refused", since="1.15.0", kind="cannot_tell",
+        tools=("create_td_node",),
+        shows="nothing: an older component passes on TouchDesigner's own error for a name "
+              "a node cannot have",
+        readme="`Illegal node name specified`"),
+    Capability(
+        key="system_exit_answered", since="1.15.0", kind="cannot_tell",
+        tools=("execute_python_script",),
+        shows="nothing: an older component gives no answer to a script that raises SystemExit",
+        readme="gives no answer to a script that raises `SystemExit`"),
+    Capability(
+        key="glsl_error_entries", since="1.15.0", kind="cannot_tell",
+        tools=("get_glsl_status",),
+        shows="nothing: an older component lists each line of an error of several lines "
+              "as its own entry",
+        readme="lists every line of an error of several lines as its own entry"),
+)
+
+CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})
+assert len(CAPABILITIES) == len(_ROWS), "two capability rows share a key"
+
+
+def has(key: str, reply, **context) -> bool:
+    """Whether the reply shows that the component has this capability."""
+    row = CAPABILITIES[key]
+    if row.present is None:
+        raise ValueError(f"no reply shows whether a component has {key!r}")
+    return bool(row.present(reply, **context))
+
+
+def sentence(key: str, **context) -> str:
+    """The row's sentence, whatever the reply."""
+    return CAPABILITIES[key].sentence.format(**context)
+
+
+def note_for(key: str, reply, **context) -> Optional[str]:
+    """The row's sentence when the reply shows the capability is missing, else None."""
+    if has(key, reply, **context):
+        return None
+    return sentence(key, **context)
+
+
+def version_tuple(version: str) -> Tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
+# =============================================================================
+# 2. What each live tool is
+# =============================================================================
+
+RISKS = ("READ_ONLY", "WRITE_CHECKPOINT", "DESTRUCTIVE")
+
+MISSING = object()      # an argument without a default
+SKIP = object()         # to_wire: leave this argument out of the request
+SAME = object()         # wire: the webserver reads the argument's own name
+
+
+class Refusal(str):
+    """A sentence to answer with instead of sending the request."""
+
+
+@dataclass(frozen=True)
+class Arg:
+    """One argument of a live tool: what a session passes and what is sent.
+
+    ``send`` says when it goes into the request:
+
+        always   every time: ``arguments[name]``, or the default when one is declared
+                 and the argument is absent
+        or       every time: the default when the argument is absent or falsy
+        given    only when it is not None
+        truthy   only when it is truthy
+
+    ``to_wire(value, arguments)`` then checks or changes the value: it returns the
+    value to send, ``SKIP`` to leave it out, or a ``Refusal``.
+    """
+    name: str
+    schema: Mapping
+    required: bool = False
+    wire: Any = SAME                 # the name the webserver reads; None: never sent
+    send: str = "given"
+    default: Any = MISSING
+    to_wire: Optional[Callable] = None
+    in_path: bool = False            # goes into the route ({wire} there), not the query
+
+    @property
+    def wire_name(self) -> Optional[str]:
+        return self.name if self.wire is SAME else self.wire
+
+
+@dataclass(frozen=True)
+class LiveTool:
+    """One live tool, declared once."""
+    name: str
+    description: str
+    risk: str                        # one of RISKS
+    operation: str                   # the webserver's operation id (the key in live_tool_risk.json)
+    method: str                      # GET | POST | PATCH | DELETE
+    route: str
+    args: Tuple[Arg, ...] = ()
+    answer: Optional[Callable] = None        # (reply, arguments, sent) -> content blocks
+    read_timeout: Union[float, Callable] = 20.0   # seconds; or (sent) -> seconds
+    failed: str = "Failed"           # the words before TouchDesigner's reason
+    # used by few tools:
+    refuse: Optional[Callable] = None        # (arguments) -> why nothing is sent, or None
+    refused: Optional[Callable] = None       # (reply, arguments) -> the whole failure text, or None
+    data_optional: bool = False      # a reply that says success and holds no data is an answer too
+    script: bool = False             # a timeout says the script may still be running
+    keeps_result: bool = False       # goes out with a script id the result is kept under
+    error_check: Optional[Callable] = None   # (arguments) -> (scope, renames_or_deletes)
+    aliases: Mapping = field(default_factory=dict)   # other spellings taken for an argument
+    hints: Mapping = field(default_factory=dict)     # what to say for a wrong argument name
+    wire_order: Tuple[str, ...] = ()  # wire names that go first, where the order differs
+    exchange: Optional[Callable] = None      # a hand-written exchange (more than one request)
+
+    def __post_init__(self):
+        assert self.risk in RISKS, f"{self.name}: unknown risk class {self.risk!r}"
+        assert self.method in ("GET", "POST", "PATCH", "DELETE"), self.name
+        assert self.answer is not None or self.exchange is not None, (
+            f"{self.name}: a tool needs an answer function or an exchange")
+        for arg in self.args:
+            assert arg.send in ("always", "or", "given", "truthy"), (self.name, arg.name)
+
+
+def input_schema(tool: LiveTool) -> dict:
+    """The tool's JSON input schema, from its arguments."""
+    return {
+        "type": "object",
+        "properties": {arg.name: arg.schema for arg in tool.args},
+        "required": [arg.name for arg in tool.args if arg.required],
+    }
+
+
+def sends_body(tool: LiveTool) -> bool:
+    return tool.method in ("POST", "PATCH")
+
+
+def build_request(tool: LiveTool, arguments: Mapping):
+    """``(route, sent)`` for a call, or a ``Refusal``. ``sent`` is the query for a GET
+    or DELETE and the JSON body for a POST or PATCH, in the order it is sent."""
+    sent, in_path = {}, {}
+    for arg in tool.args:
+        if arg.wire_name is None:
+            continue
+        if arg.send == "always":
+            value = arguments[arg.name] if arg.default is MISSING else arguments.get(
+                arg.name, arg.default)
+            if value is arg.default and isinstance(value, (list, dict)):
+                value = type(value)(value)      # never hand out the row's own default
+        elif arg.send == "or":
+            value = arguments.get(arg.name) or arg.default
+        else:
+            value = arguments.get(arg.name)
+            if value is None or (arg.send == "truthy" and not value):
+                continue
+        if arg.to_wire is not None:
+            value = arg.to_wire(value, arguments)
+            if isinstance(value, Refusal):
+                return value
+            if value is SKIP:
+                continue
+        (in_path if arg.in_path else sent)[arg.wire_name] = value
+    if tool.wire_order:
+        first = {k: sent[k] for k in tool.wire_order if k in sent}
+        sent = {**first, **{k: v for k, v in sent.items() if k not in first}}
+    route = tool.route
+    for name, value in in_path.items():
+        route = route.replace("{" + name + "}", str(value))
+    return route, sent
+
+
+def read_timeout(tool: LiveTool, sent: Mapping) -> float:
+    return tool.read_timeout(sent) if callable(tool.read_timeout) else tool.read_timeout
+
+
+def wire_names(tool: LiveTool) -> Tuple[str, ...]:
+    """Every name the tool can put into a query or a body."""
+    return tuple(arg.wire_name for arg in tool.args if arg.wire_name and not arg.in_path)
+
+
+def risk_operations(tools) -> dict:
+    """What ``MCP/live_tool_risk.json`` must hold under "operations"."""
+    return {tool.operation: {"class": tool.risk, "client_tool": tool.name} for tool in tools}

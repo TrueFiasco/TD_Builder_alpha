@@ -122,14 +122,17 @@ there.
 - Offline: `MCP/server_core/mcp_server.py` — `READ_ONLY` / `WRITE_ADDITIVE` /
   `WRITE_ADDITIVE_IDEMPOTENT` constants above `list_tools()`; each `Tool(...)`
   carries `annotations=`.
-- Live: `MCP/live_client/td_live_client.py` — `READ_ONLY` / `WRITE_CHECKPOINT` /
-  `DESTRUCTIVE` constants above `TD_LIVE_TOOLS`; each `Tool(...)` carries `annotations=`.
+- Live: `MCP/live_client/td_live_client.py` — each tool is one `LiveTool(...)` row of
+  `LIVE_TOOLS` and names its class there (`risk="READ_ONLY"` / `"WRITE_CHECKPOINT"` /
+  `"DESTRUCTIVE"`); the `Tool` a session sees (`TD_LIVE_TOOLS`) is made from the row and
+  gets the annotations of that class.
 - The canonical operationId→class map for the live authorization tiering (D3) is
   `MCP/live_tool_risk.json`; the td-webserver reads it to build its policy map (opt-in
   read-only mode via `TD_BUILDER_LIVE_READONLY`), and the client annotations are
   CI-locked to it.
 - The classification is regression-checked by `tests/unit/test_output_budgets.py` and
-  `tests/unit/test_live_tool_risk.py`.
+  `tests/unit/test_live_tool_risk.py`; `tests/unit/test_bridge_contract.py` holds
+  `MCP/live_tool_risk.json` to the rows, operation by operation.
 
 Annotations add fields to `Tool(...)`; they change no tool **name** or **count** by
 themselves. D3/#26 added live tools (19→22), ticket 39 one more (22→23, `wire_td_node`) and ticket 40 another (23→24, `get_cook_performance`), without touching the offline inventory or

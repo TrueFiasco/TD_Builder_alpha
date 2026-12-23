@@ -2,7 +2,7 @@
   "info": {
     "description": "OpenAPI schema for generating TouchDesigner API client code",
     "title": "TouchDesigner API",
-    "version": "1.6.0"
+    "version": "1.15.0"
   },
   "openapi": "3.0.0",
   "servers": [
@@ -153,6 +153,10 @@
                   "nodeY": {
                     "type": "integer",
                     "description": "Network-editor Y position, set at creation; docked children move with the node (optional)"
+                  },
+                  "parameters": {
+                    "type": "object",
+                    "description": "Parameter values to set on the new node in the same step, as name: value (optional)"
                   }
                 }
               }
@@ -436,6 +440,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "false: only the node's own errors, nothing inside it is walked. Default true.",
+            "in": "query",
+            "name": "recurse",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
           }
         ],
         "responses": {
@@ -476,6 +490,23 @@
         "summary": "Get a list of Python classes and modules",
         "operationId": "get_td_python_classes",
         "description": "Returns a list of Python classes, modules, and functions available in TouchDesigner",
+        "parameters": [
+          {
+            "name": "mode",
+            "in": "query",
+            "description": "\"full\" (default): every entry with its description. \"summary\": categories and counts. \"names\": the sorted names only.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "full",
+                "summary",
+                "names"
+              ],
+              "default": "full"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful response",
@@ -592,6 +623,20 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "description": "\"summary\" (default): a short listing. \"full\": the whole pydoc text; use it with a narrow target.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "summary",
+                "full"
+              ],
+              "default": "summary"
             }
           }
         ],

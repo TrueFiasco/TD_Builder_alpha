@@ -69,6 +69,40 @@
   Not changed: how a page is returned to an agent (ticket 56), the stub entries, and every
   other section's chunks. The next rebuild moves `chunk_count`, the `guides` and `concepts`
   counts of `KB/manifest.json` and `collection_count` in `eval/baseline.json`.
+- **Each live tool is declared once, and what an older webserver component lacks is one
+  table** (ticket 60; the live client, and the schema file inside the webserver
+  component; MCP API stays 1.15.0).
+  A live tool was written in three places in `td_live_client.py`: its schema in the tool
+  list, its handler, and the argument names the handler passed to the webserver. It is
+  now one row of `LIVE_TOOLS` (name, description, arguments, risk class, route, answer
+  function), and one runner does the exchange with TouchDesigner for 23 of the 24 tools
+  (`capture_op_viewer` takes several requests and keeps its own). Adding an argument is
+  one line in the tool's row. Every "this component is older" check, with its version and
+  its sentence, is one row of `CAPABILITIES` in the new
+  `MCP/live_client/bridge_contract.py` (49 rows, MCP API 1.5.0 to 1.15.0); the checks
+  still read the reply, never the version number. **No tool name, description, schema or
+  answer changed.** Before the client was touched, 736 calls were recorded with the
+  requests they send (every tool, every older-component case, the refusals and the
+  failures); the recording is the same after every commit
+  (`tests/fixtures/live_answers/`, checked by
+  `tests/unit/test_live_answers_recorded.py`, re-made with
+  `py -3.11 tests/unit/record_live_answers.py`). New tests in
+  `tests/unit/test_bridge_contract.py`: a reply without a row's field gives exactly that
+  row's sentence and a reply with it gives none; every version paragraph of the webserver
+  README has a row; `MCP/live_tool_risk.json` agrees with the rows (the hard-coded 24 in
+  two tests is gone); every row's route is one the webserver registers; `openapi.yaml`
+  declares what a row sends and carries the component's version. That last check found
+  the schema file behind the code in five places, corrected here: `create_node` gains
+  `parameters`, `get_node_errors` gains `recurse`, the class-list and module-help routes
+  gain `mode`, and `info.version` says 1.15.0 (it said 1.6.0). The webserver passes every
+  parameter to its handler whatever the schema declares, so no route answers differently;
+  `mcp_webserver_base.tox` was rebuilt because it carries the schema. A project gets the
+  corrected file with its next component swap; there is no reason to swap for this alone.
+  Checked on TouchDesigner 2025.33550: all 24 tools through the client as it was and
+  through the new one, against the rebuilt component on its own port (29 calls each).
+  Both sent the same requests, and each, given the other's raw replies, gave the other's
+  answer byte for byte. Against the installed 1.14.0 component the new client's 21 calls
+  carried no "older component" sentence.
 - **One reader for what TouchDesigner reports as wrong** (ticket 61; webserver component
   MCP API 1.15.0, rebuilt `mcp_webserver_base.tox`; swap the component as for 1.6.0
   below). `get_td_node_errors`, `get_cook_errors`, `get_error_summary`,
@@ -539,6 +573,11 @@
   while TouchDesigner's Increment Filename preference is on (it is 1) a save writes the
   number after the one asked.` and names `save_td_project(mode="increment")`, as the
   other two do.
+- **`get_mutation_status` named the wrong version to an older component** (ticket 60).
+  Asked for a kept script result, a webserver component that keeps none answered "that
+  needs MCP API 1.10.0 or newer". Script results arrived with 1.14.0, so a project on
+  1.10.0 to 1.13.0 was told a version it already had. The sentence now says 1.14.0. The
+  new table test found it: a row's sentence may name only its row's version.
 - **Smaller faults of the live tools, each with its test** (ticket 68; MCP API 1.15.0).
   - `create_td_node`: the review expected TouchDesigner to clean a name such as
     `noise 1` to `noise_1`, so that a call sent again after a timeout would make a

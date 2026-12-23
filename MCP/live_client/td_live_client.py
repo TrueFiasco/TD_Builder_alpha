@@ -4,6 +4,21 @@ TouchDesigner Live Client - HTTP Client for TD WebServer DAT
 Provides async HTTP client and MCP tool implementations for visual feedback
 and TD CRUD operations. Communicates with TouchDesigner via WebServer DAT.
 
+How this file is laid out (ticket 60):
+
+  * Each live tool is one row of ``LIVE_TOOLS`` (near the end): its name,
+    description, arguments, risk class, the webserver route it calls and the
+    function that writes its answer. The tool list a session sees
+    (``TD_LIVE_TOOLS``), the argument check and the request are made from the rows.
+    To add an argument, add its ``Arg`` line to the tool's row.
+  * ``_run_tool`` does a tool's exchange with TouchDesigner from its row. The
+    ``_answer_<tool>`` functions write the answers; each sits with its helpers, above
+    the rows.
+  * What an older webserver component lacks, and the sentence said then, is one row
+    each in ``bridge_contract.py`` beside this file (``bridge_contract.CAPABILITIES``).
+    The row types ``LiveTool`` and ``Arg`` are there too; read its docstring first.
+  * Every answer text is pinned by ``tests/unit/test_live_answers_recorded.py``.
+
 Author: FELIX (Feature Engineer) - Consolidated from TypeScript MCP
 Date: 2024-12-27
 """
@@ -20,27 +35,31 @@ import asyncio
 import importlib.util
 import httpx
 from pathlib import Path
-from typing import Sequence, Dict, Any, List, Optional, Union
+from typing import Sequence, Dict, Any, List, Optional, Tuple, Union
 from mcp.types import Tool, TextContent, ImageContent, ToolAnnotations
 
 # Configuration
 TD_API_URL = os.environ.get("TD_API_URL", "http://127.0.0.1:9981")
 
 
-def _load_stall_probe():
-    """td_stall_probe sits beside this file; load it by path, once, under its own
+def _load_beside(name: str):
+    """A module that sits beside this file: load it by path, once, under its own
     name, because this module is itself often loaded by path (live_server, tests)."""
-    mod = sys.modules.get("td_stall_probe")
+    mod = sys.modules.get(name)
     if mod is None:
         spec = importlib.util.spec_from_file_location(
-            "td_stall_probe", Path(__file__).resolve().with_name("td_stall_probe.py"))
+            name, Path(__file__).resolve().with_name(name + ".py"))
         mod = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = mod
         spec.loader.exec_module(mod)
     return mod
 
 
-td_stall_probe = _load_stall_probe()
+td_stall_probe = _load_beside("td_stall_probe")
+# What an older webserver component lacks (one row each, with its sentence) and what
+# each live tool is: see that module's docstring.
+bridge_contract = _load_beside("bridge_contract")
+LiveTool, Arg = bridge_contract.LiveTool, bridge_contract.Arg
 
 # Shared-secret auth. These env names + the token-file location MUST match the TD
 # side (MCP/td-webserver/modules/utils/auth.py); kept as constants so a rename is
@@ -379,20 +398,9 @@ def _status_message(response: httpx.Response) -> str:
         except ValueError:
             said = None
         return f"TD Error (413): {said or body or 'the request was too large.'}"
-    if code == 404:
-        has_json_error = False
-        if body:
-            try:
-                parsed = json.loads(body)
-                has_json_error = isinstance(parsed, dict) and bool(parsed.get("error") or parsed.get("message"))
-            except ValueError:
-                has_json_error = False
-        if not has_json_error:
-            return (
-                "TD Error (404): the webserver component is loaded but its Python modules "
-                "were not found. The `.tox` must sit beside its `modules` folder."
-                + (f" Body: {body}" if body else "")
-            )
+    older = bridge_contract.note_for("embedded_modules", body, status=code)
+    if older:
+        return f"TD Error (404): {older}" + (f" Body: {body}" if body else "")
     return f"TD Error ({code}): {body}" if body else f"TD Error ({code}): empty response body."
 
 
@@ -527,12 +535,9 @@ def _undo_note(data) -> str:
     note."""
     if not isinstance(data, dict):
         return ""
-    if "undo" not in data:
-        return (
-            "\nNot undoable: this webserver component is older than this client (MCP API "
-            "before 1.9.0), so Ctrl+Z in TouchDesigner does not take this edit back. Swap "
-            "in the current mcp_webserver_base.tox to make each edit one undo step."
-        )
+    older = bridge_contract.note_for("undo_steps", data)
+    if older:
+        return "\n" + older
     undo = data.get("undo")
     if not isinstance(undo, dict) or undo.get("recorded") is not False:
         return ""
@@ -561,11 +566,9 @@ def _follow_row(info: dict) -> str:
         return f"| Follow agent | on: the network editor moves to each node edited ({_FOLLOW_HOW}) |\n"
     if state == "off":
         return f"| Follow agent | off (the editor is never touched; to switch on: {_FOLLOW_HOW}) |\n"
-    if state == "absent":
-        return ("| Follow agent | not available: this component has no Follow Agent toggle "
-                "(it runs 1.13.0 code from disk); drag in the current mcp_webserver_base.tox |\n")
-    return ("| Follow agent | not available: this webserver component is older than 1.13.0 "
-            "and cannot follow the agent |\n")
+    older = (bridge_contract.note_for("follow_agent", info)
+             or bridge_contract.note_for("follow_agent_toggle", info))
+    return f"| Follow agent | {older} |\n"
 
 
 def _follow_note(data) -> str:
@@ -663,47 +666,32 @@ def _missing_output_attrs_note(gs: dict) -> str:
 # VISUAL FEEDBACK TOOLS (9 tools)
 # =============================================================================
 
-async def capture_top_output(arguments: dict) -> Sequence[Union[TextContent, ImageContent]]:
-    """Capture a TOP operator's rendered output as an image."""
+def _top_resolution(value, arguments: dict):
     try:
-        try:
-            resolution = _normalise_top_resolution(arguments.get("resolution", "original"))
-        except ValueError:
-            return _fail(
-                f"Invalid resolution {arguments.get('resolution')!r}: use a whole number "
-                "(longest side in pixels, e.g. 640) or \"original\". Width-by-height such "
-                "as \"640x400\" is not accepted."
-            )
-        async with TDClient(read_timeout=60.0) as client:
-            response = await client.post("/api/feedback/capture/top", json={
-                "operator_path": arguments["operator_path"],
-                "resolution": resolution,
-                "format": arguments.get("format", "jpeg"),
-                "quality": arguments.get("quality", 0.85)
-            })
+        return _normalise_top_resolution(value)
+    except ValueError:
+        return bridge_contract.Refusal(
+            f"Invalid resolution {arguments.get('resolution')!r}: use a whole number "
+            "(longest side in pixels, e.g. 640) or \"original\". Width-by-height such "
+            "as \"640x400\" is not accepted."
+        )
 
-            if response.status_code != 200:
-                return _fail(_status_message(response))
 
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                img_data = data["data"]
-                return [
-                    ImageContent(
-                        type="image",
-                        data=img_data["image_base64"],
-                        mimeType=f"image/{img_data['format']}"
-                    ),
-                    TextContent(
-                        type="text",
-                        text=f"Captured {img_data['width']}x{img_data['height']} {img_data['format'].upper()} from {img_data['operator_path']}"
-                        + _top_capture_size_note(img_data)
-                    )
-                ]
-            return _fail(f"Capture failed: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=60.0))
+def _answer_capture_top_output(data: dict, arguments: dict, sent: dict):
+    """Capture a TOP operator's rendered output as an image."""
+    img_data = data["data"]
+    return [
+        ImageContent(
+            type="image",
+            data=img_data["image_base64"],
+            mimeType=f"image/{img_data['format']}"
+        ),
+        TextContent(
+            type="text",
+            text=f"Captured {img_data['width']}x{img_data['height']} {img_data['format'].upper()} from {img_data['operator_path']}"
+            + _top_capture_size_note(img_data)
+        )
+    ]
 
 
 def _cook_time_lines(info: dict):
@@ -712,11 +700,9 @@ def _cook_time_lines(info: dict):
     last cook time; reading a TOP's size (as get_top_info does) makes it cook."""
     cook_time = info.get("cook_time")
     shown = f"{cook_time:.3f} ms" if isinstance(cook_time, (int, float)) else "n/a"
-    if "frames_since_cook" not in info and "cook_abs_frame" not in info:
-        return (f"| Cook Time | {shown} (age not reported) |\n",
-                "\nThis webserver component is older than this client (MCP API before "
-                "1.11.0) and does not say when the operator last cooked: the cook time may "
-                "be old.\n")
+    older = bridge_contract.note_for("cook_age", info)
+    if older:
+        return f"| Cook Time | {shown} (age not reported) |\n", f"\n{older}\n"
     ago = info.get("frames_since_cook")
     rate = info.get("cook_rate")
     by_call = bool(info.get("cooked_by_this_call"))
@@ -812,38 +798,20 @@ def _render_pop_info(info: dict) -> str:
     return "\n".join(lines)
 
 
-_OLD_TOP_INFO_POP_NOTE = (
-    " If it is a POP: this webserver component (MCP API older than 1.13.0) reads TOPs "
-    "only. Swap in the current mcp_webserver_base.tox, or read the POP with "
-    "execute_python_script: `p = op(path); p.numPoints(), p.bounds(), "
-    "[(a.name, str(a.type), a.size) for a in p.pointAttributes], "
-    "list(p.points('P', startIndex=0, count=5))` (start and count only as keywords: "
-    "given by position they are ignored and every point comes back; bounds(), not "
-    "computeBounds(), which answers zeros on a POP)."
-)
+def _top_info_refused(data: dict, arguments: dict):
+    """A component that reads TOPs only refuses a POP: say how to read it."""
+    older = bridge_contract.note_for("pop_in_top_info", data)
+    return f"Failed to get TOP info: {_why(data)} {older}" if older else None
 
 
-async def get_top_info(arguments: dict) -> Sequence[TextContent]:
+def _answer_get_top_info(data: dict, arguments: dict, sent: dict):
     """Get metadata about a TOP operator without capturing; on a POP (MCP API 1.13.0)
     its counts, bounds, attributes and sample values (ticket 41)."""
-    params = {"operator_path": arguments["operator_path"]}
-    for key in ("sample_count", "sample_start"):
-        if arguments.get(key) is not None:
-            params[key] = arguments[key]
-    try:
-        async with TDClient() as client:
-            response = await client.get("/api/feedback/top/info", params=params)
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data") and data["data"].get("family") == "POP":
-                return [TextContent(type="text", text=_render_pop_info(data["data"]))]
-            if data.get("success") and data.get("data"):
-                info = data["data"]
-                cook_row, cook_note = _cook_time_lines(info)
-                text = f"""## TOP Info: {info['operator_path']}
+    if data["data"].get("family") == "POP":
+        return [TextContent(type="text", text=_render_pop_info(data["data"]))]
+    info = data["data"]
+    cook_row, cook_note = _cook_time_lines(info)
+    text = f"""## TOP Info: {info['operator_path']}
 
 | Property | Value |
 |----------|-------|
@@ -852,15 +820,7 @@ async def get_top_info(arguments: dict) -> Sequence[TextContent]:
 | Pixel Format | {info['pixel_format']} |
 | GPU Memory | {info['gpu_memory'] / 1024:.1f} KB |
 {cook_row}{cook_note}"""
-                return [TextContent(type="text", text=text)]
-            why = _why(data)
-            if isinstance(data.get("error"), str) and data["error"].startswith(
-                    "Operator is not a TOP:"):
-                why += _OLD_TOP_INFO_POP_NOTE
-            return _fail(f"Failed to get TOP info: {why}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    return [TextContent(type="text", text=text)]
 
 
 def _ago_text(row: dict, rate) -> str:
@@ -944,30 +904,14 @@ def _render_cook_performance(d: dict) -> str:
     return "\n".join(lines)
 
 
-async def get_cook_performance(arguments: dict) -> Sequence[TextContent]:
+def _cook_performance_refused(data: dict, arguments: dict):
+    """A component without the route says "No route matched": say what to do."""
+    return bridge_contract.note_for("cook_performance_route", data)
+
+
+def _answer_get_cook_performance(data: dict, arguments: dict, sent: dict):
     """Ticket 40: operators ranked by cook time, CPU and GPU, share of the frame, age."""
-    params = {"path": arguments.get("path") or "/"}
-    for key in ("limit", "offset", "sort", "family"):
-        if arguments.get(key) is not None:
-            params[key] = arguments[key]
-    try:
-        async with TDClient() as client:
-            response = await client.get("/api/feedback/cook/performance", params=params)
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-            data = response.json()
-            if not data.get("success"):
-                if _route_missing(data.get("error")):
-                    return _fail(
-                        "get_cook_performance is not in this webserver component (MCP API "
-                        "older than 1.13.0). Swap in the current mcp_webserver_base.tox, or "
-                        "read the times with execute_python_script (`o.cpuCookTime`, "
-                        "`o.gpuCookTime`, `o.cookAbsFrame` for each `o` in "
-                        "`op(path).findChildren()`; reading them does not cook).")
-                return _fail(f"Cook performance not read: {_why(data)}")
-            return [TextContent(type="text", text=_render_cook_performance(data.get("data") or {}))]
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    return [TextContent(type="text", text=_render_cook_performance(data.get("data") or {}))]
 
 
 _INTERFACE_ROOTS = ("/ui", "/sys")
@@ -1009,51 +953,29 @@ def _engine_note_lines(notes: dict) -> list:
     return [f"\nEngine COMP(s) here: {shown}. {notes.get('engine_note', '')}".rstrip()]
 
 
-async def get_cook_errors(arguments: dict) -> Sequence[TextContent]:
+def _answer_get_cook_errors(data: dict, arguments: dict, sent: dict):
     """Get all current cook errors from TouchDesigner."""
-    try:
-        async with TDClient() as client:
-            params = {}
-            if arguments.get("source_filter"):
-                params["source_filter"] = arguments["source_filter"]
-            if arguments.get("severity_filter"):
-                params["severity_filter"] = arguments["severity_filter"]
-            if arguments.get("limit"):
-                params["limit"] = arguments["limit"]
-            include_interface = bool(arguments.get("include_interface"))
-            params.update(_interface_params(arguments))
-
-            response = await client.get("/api/feedback/errors/cook", params=params)
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                payload = data["data"]
-                errors = payload["errors"]
-                left_out = payload.get("interface_left_out")
-                if left_out is None and not include_interface:
-                    # An older webserver component ignores include_interface: leave
-                    # TouchDesigner's own interface out here and count it.
-                    kept = [e for e in errors if not _is_interface_path(e.get("source"))]
-                    left_out = len(errors) - len(kept)
-                    errors = kept
-                matched = payload.get("matched_count")
-                lines = _cook_error_lines(errors, matched)
-                lines.extend(_interface_left_out_line(left_out))
-                lines.extend(_engine_note_lines((payload.get("notes") or {})))
-                return [TextContent(type="text", text=_cut_answer(
-                    "\n".join(lines), advice=_COOK_CUT_ADVICE))]
-            return _fail(f"Failed to get errors: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    include_interface = bool(arguments.get("include_interface"))
+    payload = data["data"]
+    errors = payload["errors"]
+    left_out = payload.get("interface_left_out")
+    if not include_interface and not bridge_contract.has("interface_filter", payload):
+        # An older webserver component ignores include_interface: leave
+        # TouchDesigner's own interface out here and count it.
+        kept = [e for e in errors if not _is_interface_path(e.get("source"))]
+        left_out = len(errors) - len(kept)
+        errors = kept
+    matched = payload.get("matched_count")
+    lines = _cook_error_lines(errors, matched)
+    lines.extend(_interface_left_out_line(left_out))
+    lines.extend(_engine_note_lines((payload.get("notes") or {})))
+    return [TextContent(type="text", text=_cut_answer(
+        "\n".join(lines), advice=_COOK_CUT_ADVICE))]
 
 
-def _interface_params(arguments: dict) -> dict:
+def _interface_flag(value, arguments: dict) -> str:
     """include_interface as the error routes read it (an older component ignores it)."""
-    return {"include_interface": "true" if arguments.get("include_interface") else "false"}
+    return "true" if value else "false"
 
 
 def _interface_left_out_line(left_out) -> list:
@@ -1063,35 +985,21 @@ def _interface_left_out_line(left_out) -> list:
             "left out; pass include_interface=true to see them."]
 
 
-async def get_error_summary(arguments: dict) -> Sequence[TextContent]:
+def _answer_get_error_summary(data: dict, arguments: dict, sent: dict):
     """Get error summary grouped by severity level."""
-    try:
-        async with TDClient() as client:
-            response = await client.get("/api/feedback/errors/summary",
-                                        params=_interface_params(arguments))
+    summary = data["data"]["summary"]
+    total = data["data"]["total_count"]
 
-            if response.status_code != 200:
-                return _fail(_status_message(response))
+    lines = [f"## Error Summary ({total} total)\n"]
+    for severity in ["fatal", "error", "warning", "info"]:
+        if severity in summary:
+            count = summary[severity]["count"]
+            icon = _SEVERITY_ICON[severity]
+            lines.append(f"{icon} **{severity.upper()}**: {count}")
+    lines.extend(_interface_left_out_line(data["data"].get("interface_left_out")))
+    lines.extend(_engine_note_lines(data["data"].get("notes") or {}))
 
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                summary = data["data"]["summary"]
-                total = data["data"]["total_count"]
-
-                lines = [f"## Error Summary ({total} total)\n"]
-                for severity in ["fatal", "error", "warning", "info"]:
-                    if severity in summary:
-                        count = summary[severity]["count"]
-                        icon = _SEVERITY_ICON[severity]
-                        lines.append(f"{icon} **{severity.upper()}**: {count}")
-                lines.extend(_interface_left_out_line(data["data"].get("interface_left_out")))
-                lines.extend(_engine_note_lines(data["data"].get("notes") or {}))
-
-                return [TextContent(type="text", text="\n".join(lines))]
-            return _fail(f"Failed to get summary: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    return [TextContent(type="text", text="\n".join(lines))]
 
 
 def _connection_line(conn: dict) -> str:
@@ -1165,9 +1073,9 @@ def _overlap_lines(nodes: list) -> list:
     sends no node sizes (MCP API before 1.12.0)."""
     if len(nodes) < 2:
         return []
-    if not any("w" in n for n in nodes):
-        return ["\n(This webserver component does not send node sizes, so overlapping "
-                "nodes are not checked; swap it for the current mcp_webserver_base.tox.)"]
+    older = bridge_contract.note_for("node_sizes", nodes)
+    if older:
+        return ["\n" + older]
     nl = _node_layout()
     if nl is None:
         return ["\n(Overlapping nodes are not checked: MCP/engine/core/node_layout.py "
@@ -1200,83 +1108,50 @@ def _overlap_lines(nodes: list) -> list:
     return lines
 
 
-async def capture_network_layout(arguments: dict) -> Sequence[TextContent]:
+def _answer_capture_network_layout(data: dict, arguments: dict, sent: dict):
     """Get network layout showing operators and connections within a COMP."""
-    try:
-        async with TDClient() as client:
-            response = await client.get("/api/feedback/capture/network", params={
-                "comp_path": arguments["comp_path"],
-                "depth": arguments.get("depth", 1)
-            })
+    layout = data["data"]
+    nodes = layout["nodes"]
+    connections = layout["connections"]
 
-            if response.status_code != 200:
-                return _fail(_status_message(response))
+    lines = [f"## Network Layout: {layout['comp_path']}"]
+    lines.append(f"**Operators**: {layout['node_count']} | **Connections**: {layout['connection_count']}\n")
 
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                layout = data["data"]
-                nodes = layout["nodes"]
-                connections = layout["connections"]
+    lines.append("### Operators")
+    for node in nodes:
+        lines.append(f"- `{node['name']}` ({node['family']}/{node['type']}) at ({node['x']}, {node['y']})")
 
-                lines = [f"## Network Layout: {layout['comp_path']}"]
-                lines.append(f"**Operators**: {layout['node_count']} | **Connections**: {layout['connection_count']}\n")
+    if connections:
+        lines.append("\n### Connections")
+        for conn in connections:
+            lines.append(_connection_line(conn))
+        older = bridge_contract.note_for("layout_output_indexes", connections)
+        if older:
+            lines.append("\n" + older)
+    lines.extend(_overlap_lines(nodes))
 
-                lines.append("### Operators")
-                for node in nodes:
-                    lines.append(f"- `{node['name']}` ({node['family']}/{node['type']}) at ({node['x']}, {node['y']})")
-
-                if connections:
-                    lines.append("\n### Connections")
-                    for conn in connections:
-                        lines.append(_connection_line(conn))
-                    if connections and all("from_output" not in c for c in connections):
-                        lines.append(
-                            "\n(This webserver component does not report output "
-                            "indexes or wires that cross a COMP; swap it for the "
-                            "current mcp_webserver_base.tox to see them.)")
-                lines.extend(_overlap_lines(nodes))
-
-                return [TextContent(type="text", text="\n".join(lines))]
-            return _fail(f"Failed to get layout: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    return [TextContent(type="text", text="\n".join(lines))]
 
 
-async def get_python_exceptions(arguments: dict) -> Sequence[TextContent]:
+def _answer_get_python_exceptions(data: dict, arguments: dict, sent: dict):
     """Get Python-specific exceptions from TouchDesigner."""
-    try:
-        async with TDClient() as client:
-            response = await client.get("/api/feedback/errors/python", params={
-                "limit": arguments.get("limit", 50), **_interface_params(arguments)
-            })
+    exceptions = data["data"]["exceptions"]
+    total = data["data"]["total_count"]
+    left_out = _interface_left_out_line(data["data"].get("interface_left_out"))
 
-            if response.status_code != 200:
-                return _fail(_status_message(response))
+    if not exceptions:
+        return [TextContent(type="text", text="\n".join(
+            ["No Python exceptions found."] + left_out))]
 
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                exceptions = data["data"]["exceptions"]
-                total = data["data"]["total_count"]
-                left_out = _interface_left_out_line(data["data"].get("interface_left_out"))
+    lines = [f"## Python Exceptions ({total} total)\n"]
+    for exc in exceptions:
+        lines.append(f"### {exc.get('type') or '?'} in `{exc.get('source')}`")
+        if exc.get("frame"):
+            lines.append(f"Frame: {exc['frame']} | Severity: {exc.get('severity')}")
+        lines.append(f"```\n{exc.get('message')}\n```\n")
+    lines.extend(left_out)
 
-                if not exceptions:
-                    return [TextContent(type="text", text="\n".join(
-                        ["No Python exceptions found."] + left_out))]
-
-                lines = [f"## Python Exceptions ({total} total)\n"]
-                for exc in exceptions:
-                    lines.append(f"### {exc.get('type') or '?'} in `{exc.get('source')}`")
-                    if exc.get("frame"):
-                        lines.append(f"Frame: {exc['frame']} | Severity: {exc.get('severity')}")
-                    lines.append(f"```\n{exc.get('message')}\n```\n")
-                lines.extend(left_out)
-
-                return [TextContent(type="text", text="\n".join(lines))]
-            return _fail(f"Failed to get exceptions: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    return [TextContent(type="text", text="\n".join(lines))]
 
 
 def _render_op_capture(result: dict) -> Sequence[Union[TextContent, ImageContent]]:
@@ -1358,8 +1233,8 @@ async def capture_op_viewer(arguments: dict) -> Sequence[Union[TextContent, Imag
                 return _fail(f"Capture failed: {_why(data1)}")
 
             r1 = data1["data"]
-            if not r1.get("two_phase"):
-                # Direct family — full result already returned.
+            if not bridge_contract.has("two_phase_capture", r1):
+                # Direct family (or an older component): the full result already returned.
                 return _render_op_capture(r1)
 
             # Phase 2 — let a real UI frame elapse on our own thread, then pull +
@@ -1438,54 +1313,40 @@ def _glsl_status_lines(s: dict) -> list:
     return lines
 
 
-async def get_glsl_status(arguments: dict) -> Sequence[TextContent]:
+def _glsl_status_refuse(arguments: dict):
+    if not arguments.get("node_path") and not arguments.get("file_path"):
+        return "Provide node_path or file_path."
+    return None
+
+
+def _answer_get_glsl_status(data: dict, arguments: dict, sent: dict):
     """Report whether a GLSL op compiled (the webserver's glsl_status service does
     the reading; this only renders it).
 
     Accepts node_path (one op) or file_path (every GLSL op fed by a DAT synced to
     that disk file — the after-editing-a-.glsl-file check; the server force-cooks
     so the recompile actually happens before status is read)."""
-    try:
-        params = {}
-        if arguments.get("node_path"):
-            params["node_path"] = arguments["node_path"]
-        if arguments.get("file_path"):
-            params["file_path"] = arguments["file_path"]
-        if not params:
-            return _fail("Provide node_path or file_path.")
-        async with TDClient() as client:
-            response = await client.get("/api/feedback/glsl/status", params=params)
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                d = data["data"]
-                if "statuses" in d:
-                    head = ("✅ ALL SHADERS COMPILE OK" if d.get("ok")
-                            else "❌ GLSL COMPILE FAILED" if d.get("compile_failed", True)
-                            else "⚠️ SHADERS COMPILE, BUT AN OP HAS ERRORS")
-                    lines = [f"{head} — shader file {d.get('file_path')}"]
-                    lines.append(f"Checked: {', '.join(d.get('checked_ops') or [])} "
-                                 f"(via {', '.join(d.get('matched_dats') or [])})")
-                    for st in d.get("statuses") or []:
-                        lines.append("")
-                        lines.extend(_glsl_status_lines(st))
-                    return [TextContent(type="text", text="\n".join(lines))]
-                node = d.get("node_path", arguments.get("node_path", "?"))
-                if not d.get("is_glsl"):
-                    return [TextContent(
-                        type="text",
-                        text=f"`{node}` ({d.get('op_type', '?')}) is not a GLSL op — "
-                             f"no shader to compile. errors={len(d.get('errors') or [])}, "
-                             f"warnings={len(d.get('warnings') or [])}."
-                    )]
-                return [TextContent(type="text", text="\n".join(_glsl_status_lines(d)))]
-            return _fail(f"Failed to get GLSL status: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    d = data["data"]
+    if "statuses" in d:
+        head = ("✅ ALL SHADERS COMPILE OK" if d.get("ok")
+                else "❌ GLSL COMPILE FAILED" if d.get("compile_failed", True)
+                else "⚠️ SHADERS COMPILE, BUT AN OP HAS ERRORS")
+        lines = [f"{head} — shader file {d.get('file_path')}"]
+        lines.append(f"Checked: {', '.join(d.get('checked_ops') or [])} "
+                     f"(via {', '.join(d.get('matched_dats') or [])})")
+        for st in d.get("statuses") or []:
+            lines.append("")
+            lines.extend(_glsl_status_lines(st))
+        return [TextContent(type="text", text="\n".join(lines))]
+    node = d.get("node_path", arguments.get("node_path", "?"))
+    if not d.get("is_glsl"):
+        return [TextContent(
+            type="text",
+            text=f"`{node}` ({d.get('op_type', '?')}) is not a GLSL op — "
+                 f"no shader to compile. errors={len(d.get('errors') or [])}, "
+                 f"warnings={len(d.get('warnings') or [])}."
+        )]
+    return [TextContent(type="text", text="\n".join(_glsl_status_lines(d)))]
 
 
 # =============================================================================
@@ -1495,9 +1356,9 @@ async def get_glsl_status(arguments: dict) -> Sequence[TextContent]:
 def _project_rows(project) -> str:
     """get_td_info: which project file is open, its save number, unsaved work.
     Older webserver components send no project block; say so in one row."""
-    if not isinstance(project, dict):
-        return ("| Project | not reported: this webserver component is older than this "
-                "client; swap in the current mcp_webserver_base.tox to see it |\n")
+    older = bridge_contract.note_for("project_block", project)
+    if older:
+        return f"| Project | {older} |\n"
     if project.get("withheld"):
         return f"| Project | withheld ({project['withheld']}) |\n"
     folder, name = project.get("folder"), project.get("name")
@@ -1542,22 +1403,13 @@ def _timeline_rows(timeline) -> str:
     return rows
 
 
-async def get_td_info(arguments: dict) -> Sequence[TextContent]:
+def _answer_get_td_info(data: dict, arguments: dict, sent: dict):
     """Get TouchDesigner server information.
 
     Waits only 5 s: it is the call a session makes to see whether TouchDesigner
     answers, so a stall is named (by the stall check) within a few seconds."""
-    try:
-        async with TDClient(read_timeout=5.0) as client:
-            response = await client.get("/api/td/server/td")
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                info = data["data"]
-                text = f"""## TouchDesigner Info
+    info = data["data"]
+    text = f"""## TouchDesigner Info
 
 | Property | Value |
 |----------|-------|
@@ -1566,33 +1418,29 @@ async def get_td_info(arguments: dict) -> Sequence[TextContent]:
 | OS | {info.get('osName', 'N/A')} {info.get('osVersion', '')} |
 | MCP API | {info.get('mcpApiVersion', 'N/A')} |
 """
-                text += _project_rows(info.get("project"))
-                text += _timeline_rows(info.get("timeline"))
-                text += _follow_row(info)
-                # Session restore point (pre-mutation safety copy). Surface it so the
-                # AI can tell the user where rollback lives AND — critically — notice
-                # when the best-effort copy did NOT happen (skipped/unavailable), i.e.
-                # mutations proceeded without a rollback point.
-                rp = info.get("restorePoint")
-                if isinstance(rp, dict):
-                    status = rp.get("status", "unknown")
-                    detail = rp.get("detail")
-                    text += f"| Restore point | {status if not detail else f'{status} ({detail})'} |\n"
-                    if status not in ("ok", "not_run"):
-                        # R3: same wording fix as _restore_point_note — the implicit
-                        # copy never re-arms, so the working remedy is save once
-                        # (Ctrl+S) + an explicit save_td_project checkpoint.
-                        text += (
-                            f"\n⚠️ Session restore point **{status}** — the pre-mutation "
-                            "safety copy was not created; edits proceed without a rollback "
-                            "point (ask the artist to save once (Ctrl+S), then call "
-                            "save_td_project to create a checkpoint).\n"
-                        )
-                return [TextContent(type="text", text=text)]
-            return _fail(f"Failed: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=5.0))
+    text += _project_rows(info.get("project"))
+    text += _timeline_rows(info.get("timeline"))
+    text += _follow_row(info)
+    # Session restore point (pre-mutation safety copy). Surface it so the
+    # AI can tell the user where rollback lives AND — critically — notice
+    # when the best-effort copy did NOT happen (skipped/unavailable), i.e.
+    # mutations proceeded without a rollback point.
+    rp = info.get("restorePoint")
+    if isinstance(rp, dict):
+        status = rp.get("status", "unknown")
+        detail = rp.get("detail")
+        text += f"| Restore point | {status if not detail else f'{status} ({detail})'} |\n"
+        if status not in ("ok", "not_run"):
+            # R3: same wording fix as _restore_point_note — the implicit
+            # copy never re-arms, so the working remedy is save once
+            # (Ctrl+S) + an explicit save_td_project checkpoint.
+            text += (
+                f"\n⚠️ Session restore point **{status}** — the pre-mutation "
+                "safety copy was not created; edits proceed without a rollback "
+                "point (ask the artist to save once (Ctrl+S), then call "
+                "save_td_project to create a checkpoint).\n"
+            )
+    return [TextContent(type="text", text=text)]
 
 
 def _inputs_text(node: dict) -> str:
@@ -1619,75 +1467,44 @@ def _inputs_text(node: dict) -> str:
     return ", ".join(parts)
 
 
-async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
+def _answer_get_td_nodes(data: dict, arguments: dict, sent: dict):
     """List nodes under a parent path."""
-    try:
-        async with TDClient() as client:
-            params = {"parentPath": arguments["parent_path"]}
-            if arguments.get("pattern"):
-                params["pattern"] = arguments["pattern"]
-            if arguments.get("include_properties"):
-                params["includeProperties"] = arguments["include_properties"]
-            if arguments.get("limit"):
-                params["limit"] = arguments["limit"]
-            # Ticket 48 (MCP API 1.12.0): sent only when asked, so an older
-            # component gets the request it knows.
-            if arguments.get("op_type"):
-                params["opType"] = arguments["op_type"]
-            if arguments.get("family"):
-                params["family"] = arguments["family"]
-            filtered = "opType" in params or "family" in params
-
-            response = await client.get("/api/nodes", params=params)
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                payload = data["data"]
-                if filtered and not isinstance(payload.get("filter"), dict):
-                    # An older component ignores the filter and lists everything:
-                    # showing that list as the filtered one would mislead.
-                    return _fail(
-                        "This webserver component cannot filter by type or family (MCP API "
-                        "older than 1.12.0): it listed every node instead, so nothing is "
-                        "shown. Swap in the current mcp_webserver_base.tox, or filter with "
-                        "pattern or a script (`[o.path for o in op(parent).findChildren("
-                        "type=glslTOP)]`).")
-                nodes = payload.get("nodes", [])
-                shown = payload.get("returnedCount", len(nodes))
-                total = payload.get("totalCount", len(nodes))
-                truncated = payload.get("truncated", False)
-                lines = []
-                if truncated:
-                    lines.append(
-                        f"**TRUNCATED — SHOWING {shown} OF {total} CHILDREN. "
-                        f"Pass limit={total} (or a pattern filter) to see the rest.**\n"
-                    )
-                lines.append(f"## Nodes under {arguments['parent_path']}\n")
-                for node in nodes:
-                    lines.append(f"- `{node['name']}` ({node.get('opType', 'unknown')}) - {node['path']}")
-                    # On its own line: the node line keeps ending with the path
-                    # (eval/agent_eval/score.py reads it that way).
-                    wired = _inputs_text(node)
-                    if wired:
-                        lines.append(f"  in: {wired}")
-                flt = payload.get("filter")
-                if isinstance(flt, dict):
-                    said = " and ".join(
-                        f"{k} {flt[k]}" for k in ("type", "family") if flt.get(k))
-                    left = payload.get("leftOut", total - shown)
-                    lines.append(
-                        f"\n_{total} matched {said}; {shown} shown"
-                        + (f", {left} left out by the limit" if left else "") + "._")
-                else:
-                    lines.append(f"\n_{shown} of {total} node(s) shown._")
-                return [TextContent(type="text", text="\n".join(lines))]
-            return _fail(f"Failed: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    filtered = "opType" in sent or "family" in sent
+    payload = data["data"]
+    older = filtered and bridge_contract.note_for("node_filter", payload)
+    if older:
+        # An older component ignores the filter and lists everything:
+        # showing that list as the filtered one would mislead.
+        return _fail(older)
+    nodes = payload.get("nodes", [])
+    shown = payload.get("returnedCount", len(nodes))
+    total = payload.get("totalCount", len(nodes))
+    truncated = payload.get("truncated", False)
+    lines = []
+    if truncated:
+        lines.append(
+            f"**TRUNCATED — SHOWING {shown} OF {total} CHILDREN. "
+            f"Pass limit={total} (or a pattern filter) to see the rest.**\n"
+        )
+    lines.append(f"## Nodes under {arguments['parent_path']}\n")
+    for node in nodes:
+        lines.append(f"- `{node['name']}` ({node.get('opType', 'unknown')}) - {node['path']}")
+        # On its own line: the node line keeps ending with the path
+        # (eval/agent_eval/score.py reads it that way).
+        wired = _inputs_text(node)
+        if wired:
+            lines.append(f"  in: {wired}")
+    flt = payload.get("filter")
+    if isinstance(flt, dict):
+        said = " and ".join(
+            f"{k} {flt[k]}" for k in ("type", "family") if flt.get(k))
+        left = payload.get("leftOut", total - shown)
+        lines.append(
+            f"\n_{total} matched {said}; {shown} shown"
+            + (f", {left} left out by the limit" if left else "") + "._")
+    else:
+        lines.append(f"\n_{shown} of {total} node(s) shown._")
+    return [TextContent(type="text", text="\n".join(lines))]
 
 
 # A parameter value longer than this is shortened in the answer (ticket 12).
@@ -1825,11 +1642,7 @@ def _cap_parameters(node: dict, budget: int) -> bool:
 def _parameters_note(node: dict, cut_by_size: bool, older: bool) -> str:
     lines = []
     if older:
-        lines.append(
-            "This webserver component is older than this client (MCP API before 1.11.0): it "
-            "sent every parameter, so the filter and paging were applied here, and it does "
-            "not say what drives a bound or exported parameter (bindExpr, exportOP, "
-            "exportSource). Swap the component to see them.")
+        lines.append(bridge_contract.sentence("parameter_paging"))
     if node.get("truncated"):
         total = node.get("parameterCount")
         shown = node.get("returnedCount", len(node.get("properties") or {}))
@@ -1846,66 +1659,63 @@ def _parameters_note(node: dict, cut_by_size: bool, older: bool) -> str:
     return "\n".join(lines)
 
 
-async def get_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
+def _parameters_limit(value, arguments: dict):
+    limit, error = _whole_argument(arguments, "limit", 1)
+    if error:
+        return bridge_contract.Refusal(error + " Nothing was read.")
+    return bridge_contract.SKIP if limit is None else limit
+
+
+def _parameters_offset(value, arguments: dict):
+    offset, error = _whole_argument(arguments, "offset", 0)
+    if error:
+        return bridge_contract.Refusal(error + " Nothing was read.")
+    return offset or bridge_contract.SKIP
+
+
+def _answer_get_td_node_parameters(data: dict, arguments: dict, sent: dict):
     """A node's parameters (ticket 12: bind and export sources, a name pattern,
     paging, and an answer cut between whole entries when it is too large)."""
-    limit, error = _whole_argument(arguments, "limit", 1)
-    if not error:
-        offset, error = _whole_argument(arguments, "offset", 0)
-    if error:
-        return _fail(error + " Nothing was read.")
     pattern = arguments.get("pattern")
-    params = {"nodePath": arguments["node_path"]}
-    if pattern:
-        params["pattern"] = pattern
-    if limit is not None:
-        params["limit"] = limit
-    if offset:
-        params["offset"] = offset
-    try:
-        async with TDClient() as client:
-            response = await client.get("/api/nodes/detail", params=params)
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                node = data["data"]
-                older = isinstance(node, dict) and "parameterCount" not in node
-                cut = False
-                if isinstance(node, dict) and isinstance(node.get("properties"), dict):
-                    if older:
-                        _page_here(node, pattern, limit, offset)
-                    _shorten_values(node)
-                    cut = _cap_parameters(node, ANSWER_MAX_BYTES - _PAR_NOTE_RESERVE)
-                out = [TextContent(type="text", text=json.dumps(node, indent=2))]
-                note = _parameters_note(node, cut, older) if isinstance(node, dict) else ""
-                if note:
-                    out.append(TextContent(type="text", text=note))
-                return out
-            return _fail(f"Failed: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    limit, _ = _whole_argument(arguments, "limit", 1)
+    offset, _ = _whole_argument(arguments, "offset", 0)
+    node = data["data"]
+    older = isinstance(node, dict) and not bridge_contract.has(
+        "parameter_paging", node)
+    cut = False
+    if isinstance(node, dict) and isinstance(node.get("properties"), dict):
+        if older:
+            _page_here(node, pattern, limit, offset)
+        _shorten_values(node)
+        cut = _cap_parameters(node, ANSWER_MAX_BYTES - _PAR_NOTE_RESERVE)
+    out = [TextContent(type="text", text=json.dumps(node, indent=2))]
+    note = _parameters_note(node, cut, older) if isinstance(node, dict) else ""
+    if note:
+        out.append(TextContent(type="text", text=note))
+    return out
 
 
-def _node_position(arguments: dict):
-    """create_td_node's optional nodeX/nodeY: whole numbers. Returns (dict, error)."""
-    out = {}
-    for key in ("nodeX", "nodeY"):
-        value = arguments.get(key)
-        if value is None:
-            continue
+def _position_to_wire(key: str):
+    """create_td_node's optional nodeX / nodeY: a whole number, or the call is refused."""
+    def to_wire(value, arguments: dict):
         if isinstance(value, bool) or not (
             isinstance(value, int) or (isinstance(value, float) and value.is_integer())
         ):
-            return None, (
+            return bridge_contract.Refusal(
                 f"{key} must be a whole number (network-editor units), got {value!r}. "
                 "Nothing was created."
             )
-        out[key] = int(value)
-    return out, None
+        return int(value)
+    return to_wire
+
+
+def _create_parameters(value, arguments: dict):
+    if not isinstance(value, dict):
+        return bridge_contract.Refusal(
+            f"parameters must be an object of name: value, got {type(value).__name__}. "
+            "Nothing was created."
+        )
+    return value
 
 
 def _create_position_note(node: dict, asked: dict) -> str:
@@ -1917,17 +1727,10 @@ def _create_position_note(node: dict, asked: dict) -> str:
     x, y = node.get("nodeX"), node.get("nodeY")
     path = node.get("path", "unknown")
     how = f"place(op('{path}'), x, y) in execute_python_script"
-    if x is None or y is None:
-        if asked:
-            return (
-                "\n⚠️ Not placed: this webserver did not report a position, so it is an "
-                "older version that ignores nodeX/nodeY. Place the node (and its docked "
-                f"helpers) with {how}."
-            )
-        return (
-            "\nPosition not reported by this webserver. Place the node with "
-            f"nodeX/nodeY in the creating call, or with {how}."
-        )
+    older = bridge_contract.note_for(
+        "create_position_asked" if asked else "create_position", node, how=how)
+    if older:
+        return "\n" + older
     if node.get("placed"):
         return f"\nPlaced at ({x}, {y}); docked helpers moved with it."
     text = f"\nLanded at ({x}, {y}), not placed."
@@ -1947,76 +1750,46 @@ def _create_name_note(asked, node: dict) -> str:
     got = node.get("name")
     if not asked or not got or got == asked:
         return ""
-    if node.get("nameChecked"):
-        return (
-            f"\n⚠️ Asked for the name `{asked}`; TouchDesigner named it `{got}` (it has "
-            f"characters a node name cannot hold). Use `{got}` from now on."
-        )
+    older = bridge_contract.note_for("taken_name_refused", node, asked=asked, got=got)
+    if older:
+        return "\n" + older
     return (
-        f"\n⚠️ Asked for the name `{asked}`; TouchDesigner named it `{got}`. This webserver "
-        "component is older than this client (MCP API before 1.10.0): it adds a number "
-        "to a taken name instead of refusing, so a node with that name may already have "
-        f"been there (or a timed-out earlier call made it). Use `{got}` from now on."
+        f"\n⚠️ Asked for the name `{asked}`; TouchDesigner named it `{got}` (it has "
+        f"characters a node name cannot hold). Use `{got}` from now on."
     )
 
 
-async def create_td_node(arguments: dict) -> Sequence[TextContent]:
+def _answer_create_td_node(data: dict, arguments: dict, sent: dict):
     """Create a new operator under a parent path."""
-    position, error = _node_position(arguments)
-    if error:
-        return _fail(error)
     parameters = arguments.get("parameters")
-    if parameters is not None and not isinstance(parameters, dict):
-        return _fail(
-            f"parameters must be an object of name: value, got {type(parameters).__name__}. "
-            "Nothing was created."
-        )
-    if parameters is not None:
-        position = {**position, "parameters": parameters}
-    try:
-        async with TDClient(read_timeout=60.0) as client:
-            response = await client.post("/api/nodes", json={
-                "parentPath": arguments["parent_path"],
-                "nodeType": arguments["node_type"],
-                "nodeName": arguments.get("node_name"),
-                **position,
-            })
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                node = data["data"]
-                name = node.get("name", "unknown")
-                op_type = node.get("type", "unknown")
-                path = node.get("path", "unknown")
-                text = f"Created node: {name} ({op_type}) at {path}"
-                text += _create_name_note(arguments.get("node_name"), node)
-                text += _create_parameters_note(node.get("parameters"), parameters, path)
-                text += _create_position_note(node, position)
-                text += _glsl_sidecar_note(node.get("glsl_sidecars"))
-                text += _glsl_status_note(node.get("glslStatus"))
-                text += _edit_notes(node)
-                report = node.get("parameters")
-                if isinstance(report, dict) and report.get("failed"):
-                    # Created, but not every parameter asked for was set.
-                    return _fail(text)
-                return [TextContent(type="text", text=text)]
-            return _fail(f"Failed: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=60.0))
+    # What the call asked about the node beyond its type and name: nodeX, nodeY and
+    # parameters as sent. The position note reads "asked" from it, as it always did.
+    position = {key: sent[key] for key in ("nodeX", "nodeY", "parameters") if key in sent}
+    node = data["data"]
+    name = node.get("name", "unknown")
+    op_type = node.get("type", "unknown")
+    path = node.get("path", "unknown")
+    text = f"Created node: {name} ({op_type}) at {path}"
+    text += _create_name_note(arguments.get("node_name"), node)
+    text += _create_parameters_note(node.get("parameters"), parameters, path)
+    text += _create_position_note(node, position)
+    text += _glsl_sidecar_note(node.get("glsl_sidecars"))
+    text += _glsl_status_note(node.get("glslStatus"))
+    text += _edit_notes(node)
+    report = node.get("parameters")
+    if isinstance(report, dict) and report.get("failed"):
+        # Created, but not every parameter asked for was set.
+        return _fail(text)
+    return [TextContent(type="text", text=text)]
 
 
 def _read_back_note(result: dict, asked, partial: bool = False) -> str:
     """What TouchDesigner holds after the write, where it is not what was asked
     (a menu label kept as its token, a clamped number). Short when all match.
     Older webserver components do not read back: say so."""
-    if "readBackChecked" not in result:
-        return ("\nNot read back: this webserver component is older than this client."
-                if partial else " (not read back: this webserver component is older "
-                "than this client).")
+    if not bridge_contract.has("read_back", result):
+        return ("\n" + bridge_contract.sentence("read_back_partial") if partial
+                else " " + bridge_contract.sentence("read_back"))
     differs = result.get("readBackDiffers") or {}
     if not differs:
         if not result.get("readBackChecked"):
@@ -2038,13 +1811,9 @@ def _create_parameters_note(report, asked=None, path: str = "the node") -> str:
     update_td_node_parameters. Names each parameter not set (the node stays), and
     values read back differently. An older component that sends no report is said
     to be older."""
-    if not isinstance(report, dict):
+    if not bridge_contract.has("create_parameter_report", report):
         if asked:
-            return (
-                "\n⚠️ The webserver component did not report on the parameters: it is "
-                "older than this client (MCP API before 1.6.0). They may or may not be "
-                f"set; read them with get_td_node_parameters on {path}."
-            )
+            return "\n" + bridge_contract.sentence("create_parameter_report", path=path)
         return ""
     out = ""
     set_names = report.get("set") or []
@@ -2061,7 +1830,7 @@ def _create_parameters_note(report, asked=None, path: str = "the node") -> str:
         out += f"\n{len(set_names)} parameter{'s' if len(set_names) > 1 else ''} set"
         if report.get("readBackDiffers"):
             out += "." + _read_back_note(report, asked, partial=True)
-        elif "readBackChecked" in report:
+        elif bridge_contract.has("create_read_back_count", report):
             out += ", read back as asked."
         else:  # a component from 1.6.0 to 1.10.0 reads back without the count
             out += "."
@@ -2086,65 +1855,38 @@ def _partial_update_text(node_path: str, updated: list, failed: list) -> str:
     return "\n".join(lines)
 
 
-async def update_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
+def _update_refused(data: dict, arguments: dict):
+    if data.get("protected"):
+        # Refused before anything was written (the webserver component).
+        return None
+    asked = arguments["properties"]
+    asked = ", ".join(map(str, asked)) if isinstance(asked, dict) else repr(asked)
+    return (
+        f"Failed: {_why(data)}\nNothing was set on {arguments['node_path']} "
+        f"(asked: {asked}). Check the names with get_td_node_parameters."
+    )
+
+
+def _answer_update_td_node_parameters(data: dict, arguments: dict, sent: dict):
     """Update parameters of an existing node."""
-    try:
-        async with TDClient() as client:
-            response = await client.patch("/api/nodes/detail", json={
-                "nodePath": arguments["node_path"],
-                "properties": arguments["properties"]
-            })
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                result = data["data"]
-                updated = result.get("updated", [])
-                failed = result.get("failed", [])
-                text = f"Updated {len(updated)} parameters"
-                if failed:
-                    text = _partial_update_text(arguments["node_path"], updated, failed)
-                text += _read_back_note(result, arguments["properties"], partial=bool(failed))
-                text += _glsl_status_note(result.get("glslStatus"))
-                text += _edit_notes(result)
-                # Partly done is a failed call: what was asked did not all happen.
-                return _fail(text) if failed else [TextContent(type="text", text=text)]
-            if data.get("protected"):
-                # Refused before anything was written (the webserver component).
-                return _fail(f"Failed: {_why(data)}")
-            asked = arguments["properties"]
-            asked = ", ".join(map(str, asked)) if isinstance(asked, dict) else repr(asked)
-            return _fail(
-                f"Failed: {_why(data)}\nNothing was set on {arguments['node_path']} "
-                f"(asked: {asked}). Check the names with get_td_node_parameters."
-            )
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    result = data["data"]
+    updated = result.get("updated", [])
+    failed = result.get("failed", [])
+    text = f"Updated {len(updated)} parameters"
+    if failed:
+        text = _partial_update_text(arguments["node_path"], updated, failed)
+    text += _read_back_note(result, arguments["properties"], partial=bool(failed))
+    text += _glsl_status_note(result.get("glslStatus"))
+    text += _edit_notes(result)
+    # Partly done is a failed call: what was asked did not all happen.
+    return _fail(text) if failed else [TextContent(type="text", text=text)]
 
 
-async def delete_td_node(arguments: dict) -> Sequence[TextContent]:
+def _answer_delete_td_node(data: dict, arguments: dict, sent: dict):
     """Delete an operator."""
-    try:
-        async with TDClient() as client:
-            response = await client.delete("/api/nodes", params={
-                "nodePath": arguments["node_path"]
-            })
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success"):
-                text = f"Deleted: {arguments['node_path']}"
-                text += _edit_notes(data.get("data") or {})
-                return [TextContent(type="text", text=text)]
-            return _fail(f"Failed: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    text = f"Deleted: {arguments['node_path']}"
+    text += _edit_notes(data.get("data") or {})
+    return [TextContent(type="text", text=text)]
 
 
 def _wire_refusal_notes(data: dict, node_path: str) -> str:
@@ -2168,163 +1910,113 @@ def _wire_refusal_notes(data: dict, node_path: str) -> str:
     return out
 
 
-def _route_missing(route_error) -> bool:
-    """A component older than the route answers it with "No route
-    matched" (HTTP 200, success false)."""
-    return isinstance(route_error, str) and "No route matched" in route_error
+def _wire_action(arguments: dict) -> str:
+    return str(arguments.get("action") or "connect").strip().lower()
 
 
-async def wire_td_node(arguments: dict) -> Sequence[TextContent]:
-    """Ticket 39: connect or disconnect one input of a node (one undo step)."""
-    action = str(arguments.get("action") or "connect").strip().lower()
+def _wire_refuse(arguments: dict):
+    action = _wire_action(arguments)
     if action not in ("connect", "disconnect"):
-        return _fail(f'wire_td_node: action must be "connect" or "disconnect", got '
-                     f"{arguments.get('action')!r}. Nothing was sent to TouchDesigner.")
-    body = {"nodePath": arguments["node_path"],
-            "inputIndex": arguments.get("input_index", 0),
-            "action": action}
-    if action == "connect":
-        if not arguments.get("source_path"):
-            return _fail("wire_td_node: source_path is needed to connect. Nothing was sent "
-                         "to TouchDesigner.")
-        body["sourcePath"] = arguments["source_path"]
-        body["outputIndex"] = arguments.get("output_index", 0)
-        body = {k: body[k] for k in ("nodePath", "inputIndex", "sourcePath", "outputIndex",
-                                     "action")}
-    try:
-        async with TDClient() as client:
-            response = await client.post("/api/nodes/wire", json=body)
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-            data = response.json()
-            if not data.get("success"):
-                if _route_missing(data.get("error")):
-                    return _fail(
-                        "wire_td_node is not in this webserver component (MCP API older "
-                        "than 1.12.0): nothing was wired. Swap in the current "
-                        "mcp_webserver_base.tox, or make the wire with execute_python_script "
-                        "(`op(dst).inputConnectors[i].connect(op(src).outputConnectors[o])`).")
-                return _fail(f"Not wired: {_why(data)}" + _wire_refusal_notes(
-                    data, arguments["node_path"]))
-            d = data.get("data") or {}
-            node = d.get("node") or arguments["node_path"]
-            if d.get("action") == "disconnect":
-                was = _wire_sources(d.get("replaced") or [])
-                head = (f"Disconnected input {d.get('input')} of {node} (was {was})."
-                        if d.get("changed") else
-                        f"Input {d.get('input')} of {node} had no wire; nothing changed.")
-            else:
-                head = (f"Connected {d.get('source')} (output {d.get('output')}) → {node} "
-                        f"(input {d.get('input')}).")
-                if d.get("replaced"):
-                    head += " Replaced: " + _wire_sources(d["replaced"]) + "."
-            wired = _inputs_text({"path": node, "inputs": d.get("inputs") or []})
-            lines = [head, f"Inputs of {node} read back: {wired}" if wired
-                     else f"{node} now has no wired inputs."]
-            text = "\n".join(lines)
-            if d.get("changed"):
-                text += _edit_notes(d)
-            return [TextContent(type="text", text=text)]
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+        return (f'wire_td_node: action must be "connect" or "disconnect", got '
+                f"{arguments.get('action')!r}. Nothing was sent to TouchDesigner.")
+    if action == "connect" and not arguments.get("source_path"):
+        return ("wire_td_node: source_path is needed to connect. Nothing was sent "
+                "to TouchDesigner.")
+    return None
 
 
-async def execute_python_script(arguments: dict) -> Sequence[TextContent]:
+def _only_to_connect(value, arguments: dict):
+    """source_path and output_index go out with a connect only."""
+    return value if _wire_action(arguments) == "connect" else bridge_contract.SKIP
+
+
+def _wire_refused(data: dict, arguments: dict):
+    older = bridge_contract.note_for("wire_route", data)
+    if older:
+        return older
+    return f"Not wired: {_why(data)}" + _wire_refusal_notes(data, arguments["node_path"])
+
+
+def _answer_wire_td_node(data: dict, arguments: dict, sent: dict):
+    """Ticket 39: connect or disconnect one input of a node (one undo step)."""
+    d = data.get("data") or {}
+    node = d.get("node") or arguments["node_path"]
+    if d.get("action") == "disconnect":
+        was = _wire_sources(d.get("replaced") or [])
+        head = (f"Disconnected input {d.get('input')} of {node} (was {was})."
+                if d.get("changed") else
+                f"Input {d.get('input')} of {node} had no wire; nothing changed.")
+    else:
+        head = (f"Connected {d.get('source')} (output {d.get('output')}) → {node} "
+                f"(input {d.get('input')}).")
+        if d.get("replaced"):
+            head += " Replaced: " + _wire_sources(d["replaced"]) + "."
+    wired = _inputs_text({"path": node, "inputs": d.get("inputs") or []})
+    lines = [head, f"Inputs of {node} read back: {wired}" if wired
+             else f"{node} now has no wired inputs."]
+    text = "\n".join(lines)
+    if d.get("changed"):
+        text += _edit_notes(d)
+    return [TextContent(type="text", text=text)]
+
+
+def _script_refused(data: dict, arguments: dict):
+    return _cut_answer(f"Failed: {_script_failure(_why(data))}")
+
+
+def _answer_execute_python_script(data: dict, arguments: dict, sent: dict):
     """Execute arbitrary Python script in TouchDesigner.
 
     Each script goes out with a fresh id: the webserver keeps the script's result
     under it, so when this wait ends before the script does, the timeout message
     names the id to collect it with instead of running the script again.
     """
-    script_id = secrets.token_hex(4)
-    try:
-        async with TDClient(read_timeout=120.0) as client:
-            response = await client.post("/api/td/server/exec", json={
-                "script": arguments["script"],
-                "script_id": script_id,
-            })
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                result = data["data"]
-                text = f"## Script Execution Result\n\n"
-                if result.get("result") is not None:
-                    text += f"**Result**: {result['result']}\n"
-                if result.get("stdout"):
-                    text += f"\n**Stdout**:\n```\n{result['stdout']}\n```\n"
-                if result.get("stderr"):
-                    text += f"\n**Stderr**:\n```\n{result['stderr']}\n```\n"
-                text += _edit_notes(result)
-                return [TextContent(type="text", text=_cut_answer(text))]
-            return _fail(_cut_answer(f"Failed: {_script_failure(_why(data))}"))
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=120.0, script=True,
-                                            script_id=script_id))
+    result = data["data"]
+    text = f"## Script Execution Result\n\n"
+    if result.get("result") is not None:
+        text += f"**Result**: {result['result']}\n"
+    if result.get("stdout"):
+        text += f"\n**Stdout**:\n```\n{result['stdout']}\n```\n"
+    if result.get("stderr"):
+        text += f"\n**Stderr**:\n```\n{result['stderr']}\n```\n"
+    text += _edit_notes(result)
+    return [TextContent(type="text", text=_cut_answer(text))]
 
 
-async def exec_node_method(arguments: dict) -> Sequence[TextContent]:
+def _method_refused(data: dict, arguments: dict):
+    return _cut_answer(f"Failed: {_why(data)}")
+
+
+def _answer_exec_node_method(data: dict, arguments: dict, sent: dict):
     """Call a method on a node."""
-    try:
-        async with TDClient() as client:
-            response = await client.post("/api/td/nodes/exec", json={
-                "nodePath": arguments["node_path"],
-                "method": arguments["method"],
-                "args": arguments.get("args", []),
-                "kwargs": arguments.get("kwargs", {})
-            })
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                # R5e dedupe: the full JSON dump already carries restorePoint, so on
-                # the skipped/unavailable states the appended note would render it
-                # twice. When the note fires, drop the raw key from the rendered
-                # copy — the note is the salient form; ok/not_run keep the raw JSON.
-                payload = data["data"]
-                note = _restore_point_note(payload)
-                if note:
-                    payload = {k: v for k, v in payload.items() if k != "restorePoint"}
-                # `undo` is said in words only when the edit is not an undo step.
-                payload = {k: v for k, v in payload.items() if k != "undo"}
-                text = json.dumps(payload, indent=2)
-                text += _edit_notes(data["data"])
-                return [TextContent(type="text", text=_cut_answer(
-                    text, advice=_METHOD_CUT_ADVICE))]
-            return _fail(_cut_answer(f"Failed: {_why(data)}"))
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0, script=True))
+    # R5e dedupe: the full JSON dump already carries restorePoint, so on
+    # the skipped/unavailable states the appended note would render it
+    # twice. When the note fires, drop the raw key from the rendered
+    # copy — the note is the salient form; ok/not_run keep the raw JSON.
+    payload = data["data"]
+    note = _restore_point_note(payload)
+    if note:
+        payload = {k: v for k, v in payload.items() if k != "restorePoint"}
+    # `undo` is said in words only when the edit is not an undo step.
+    payload = {k: v for k, v in payload.items() if k != "undo"}
+    text = json.dumps(payload, indent=2)
+    text += _edit_notes(data["data"])
+    return [TextContent(type="text", text=_cut_answer(
+        text, advice=_METHOD_CUT_ADVICE))]
 
 
-async def get_td_node_errors(arguments: dict) -> Sequence[TextContent]:
+def _answer_get_td_node_errors(data: dict, arguments: dict, sent: dict):
     """Check node and descendant errors."""
-    try:
-        async with TDClient() as client:
-            params = {"nodePath": arguments["node_path"]}
-            if arguments.get("recurse") is not None:
-                params["recurse"] = arguments["recurse"]
-
-            response = await client.get("/api/nodes/errors", params=params)
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
-            return _fail(f"Failed: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
 
 
-async def get_td_classes(arguments: dict) -> Sequence[TextContent]:
+def _classes_mode(value, arguments: dict):
+    """Sent only for the two short forms; without it the webserver sends them all."""
+    mode = (value or "full").strip().lower()
+    return mode if mode in ("summary", "names") else bridge_contract.SKIP
+
+
+def _answer_get_td_classes(data: dict, arguments: dict, sent: dict):
     """List TouchDesigner Python classes.
 
     B25 — `mode` arg controls response size:
@@ -2332,22 +2024,7 @@ async def get_td_classes(arguments: dict) -> Sequence[TextContent]:
       "summary" (~150 tokens):           category counts only.
       "names"   (~1-2k tokens):          sorted name list, no descriptions.
     """
-    try:
-        mode = (arguments.get("mode") or "full").strip().lower()
-        params = {"mode": mode} if mode in ("summary", "names") else {}
-        async with TDClient() as client:
-            response = await client.get("/api/td/classes", params=params)
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
-            return _fail(f"Failed: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    return [TextContent(type="text", text=json.dumps(data["data"], indent=2))]
 
 
 _CLASS_DETAIL_MODES = ("own", "chain", "full")
@@ -2368,7 +2045,7 @@ def _render_class_details(details: dict, asked: str, class_name: str) -> str:
     (about 80 KB for containerCOMP) with no ``mode`` key. For ``own``/``chain`` the
     client then lists the members by name only and says why.
     """
-    if "mode" not in details and asked != "full":
+    if asked != "full" and not bridge_contract.has("class_detail_modes", details):
         names = lambda key: [m.get("name") for m in details.get(key) or [] if isinstance(m, dict)]
         details = {
             "name": details.get("name", class_name),
@@ -2377,47 +2054,37 @@ def _render_class_details(details: dict, asked: str, class_name: str) -> str:
             "methods": names("methods"),
             "properties": names("properties"),
         }
-        note = (
-            f"Note: this is an older webserver; it ignores mode='{asked}' and sends "
-            "every member, inherited ones included, with no word of the class that "
-            "defines each. Listed by name only to keep the answer short. Update the "
-            "webserver component for the class's own members and its chain.\n\n"
-        )
+        note = bridge_contract.sentence("class_detail_modes", asked=asked) + "\n\n"
         return _cut_answer(note + json.dumps(details, indent=2),
                            advice=_class_cut_advice(class_name))
     return _cut_answer(json.dumps(details, indent=2), advice=_class_cut_advice(class_name))
 
 
-async def get_td_class_details(arguments: dict) -> Sequence[TextContent]:
+def _class_details_mode(value, arguments: dict):
+    mode = (value or "own").strip().lower()
+    if mode not in _CLASS_DETAIL_MODES:
+        return bridge_contract.Refusal(
+            f"Invalid mode {mode!r}: use 'own' (default), 'chain' or 'full'."
+        )
+    return mode
+
+
+def _answer_get_td_class_details(data: dict, arguments: dict, sent: dict):
     """Get details of a specific TouchDesigner class.
 
     ``mode``: "own" (default) = the class's own members, its MRO chain and how to
     get the rest; "chain" = every member by defining class, names only; "full" =
     every member with its description, cut at the answer limit.
     """
-    try:
-        class_name = arguments["class_name"]
-        mode = (arguments.get("mode") or "own").strip().lower()
-        if mode not in _CLASS_DETAIL_MODES:
-            return _fail(
-                f"Invalid mode {mode!r}: use 'own' (default), 'chain' or 'full'."
-            )
-        async with TDClient() as client:
-            response = await client.get(f"/api/td/classes/{class_name}", params={"mode": mode})
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                return [TextContent(type="text", text=_render_class_details(data["data"], mode, class_name))]
-            return _fail(f"Failed: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    class_name, mode = arguments["class_name"], sent["mode"]
+    return [TextContent(type="text", text=_render_class_details(data["data"], mode, class_name))]
 
 
-async def get_td_module_help(arguments: dict) -> Sequence[TextContent]:
+def _help_mode(value, arguments: dict) -> str:
+    return (value or "summary").strip().lower()
+
+
+def _answer_get_td_module_help(data: dict, arguments: dict, sent: dict):
     """Get Python help() for module/class.
 
     W6.2 (B35) — `mode` defaults to 'summary' (~1-3 KB, attribute list +
@@ -2425,24 +2092,7 @@ async def get_td_module_help(arguments: dict) -> Sequence[TextContent]:
     No cap on full mode; narrow your target (e.g. 'td.OP' not 'td') to
     keep response size sane.
     """
-    try:
-        mode = (arguments.get("mode") or "summary").strip().lower()
-        async with TDClient() as client:
-            response = await client.get("/api/td/modules/help", params={
-                "moduleName": arguments["target"],
-                "mode": mode,
-            })
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                return [TextContent(type="text", text=data["data"].get("helpText", "No help available"))]
-            return _fail(f"Failed: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    return [TextContent(type="text", text=data["data"].get("helpText", "No help available"))]
 
 
 def _unnumbered_lines(d: dict) -> str:
@@ -2455,13 +2105,9 @@ def _unnumbered_lines(d: dict) -> str:
     if d.get("unnumbered_rewritten") and unnumbered:
         what = "rewritten" if d.get("unnumbered_existed", True) else "created"
         text += f"- **Also {what} by TouchDesigner**: `{unnumbered}` (it now holds this save)\n"
-    if "increment_preference" not in d:
-        return text + (
-            "- ⚠️ **Older webserver component** (MCP API before 1.10.0): it does not switch "
-            "off TouchDesigner's Increment Filename preference for the save, so the number "
-            "written may be one above the one asked. Swap in the current "
-            "mcp_webserver_base.tox.\n"
-        )
+    older = bridge_contract.note_for("increment_preference", d)
+    if older:
+        return text + f"- {older}\n"
     pref = d.get("increment_preference") or {}
     if pref.get("switched_off") and pref.get("restored") is False:
         text += (
@@ -2492,53 +2138,36 @@ def _render_increment_save(d: dict) -> str:
     return text
 
 
-async def save_td_project(arguments: dict) -> Sequence[TextContent]:
-    """mode="checkpoint" (default): a dialog-proof checkpoint of the last-saved .toe
-    (D3). mode="increment": save unsaved work to the next free numbered file."""
-    mode = arguments.get("mode") or "checkpoint"
+def _save_mode(value, arguments: dict):
+    mode = value or "checkpoint"
     if mode not in ("checkpoint", "increment"):
-        return _fail(
+        return bridge_contract.Refusal(
             f"Unknown save mode {mode!r}: use \"checkpoint\" (copy the last-saved file) "
             "or \"increment\" (save unsaved work to the next numbered file)."
         )
-    try:
-        # The copy (or save) blocks TD's single main thread; a realistically large
-        # project can take a moment. Generous read timeout so a big-project save
-        # doesn't look like a hang.
-        async with TDClient(read_timeout=60.0) as client:
-            # Checkpoint sends an empty body, which every webserver component reads.
-            body = {"mode": "increment"} if mode == "increment" else {}
-            response = await client.post("/api/td/server/save", json=body)
+    # Checkpoint sends an empty body, which every webserver component reads.
+    return mode if mode == "increment" else bridge_contract.SKIP
 
-            if response.status_code != 200:
-                return _fail(_status_message(response))
 
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                d = data["data"]
-                if mode == "increment":
-                    if d.get("mode") == "increment":
-                        return [TextContent(type="text", text=_render_increment_save(d))]
-                    # An older webserver ignores the mode and copies the last-saved file.
-                    return _fail(
-                        "⚠️ The project was NOT saved: this webserver does not support "
-                        "mode=\"increment\" (it is older than this client) and made a "
-                        f"checkpoint copy of the last-saved file instead: `{d.get('path')}`. "
-                        "Unsaved work is only in TouchDesigner. Ask the user to save "
-                        "(Ctrl+S), or update the webserver component."
-                    )
-                text = "## Checkpoint saved\n\n"
-                text += f"- **Snapshot**: `{d.get('path')}`\n"
-                text += f"- **Source**: `{d.get('source_path')}`\n"
-                text += f"- **Captures last-saved state as of**: {d.get('source_mtime')}\n"
-                text += f"- **mutation_seq** (receipt): {d.get('mutation_seq')}\n"
-                if d.get("warning"):
-                    text += f"\n⚠️ {d['warning']}\n"
-                return [TextContent(type="text", text=text)]
-            return _fail(f"Failed: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=60.0))
+def _answer_save_td_project(data: dict, arguments: dict, sent: dict):
+    """mode="checkpoint" (default): a dialog-proof checkpoint of the last-saved .toe
+    (D3). mode="increment": save unsaved work to the next free numbered file."""
+    mode = sent.get("mode") or "checkpoint"
+    d = data["data"]
+    if mode == "increment":
+        # An older webserver ignores the mode and copies the last-saved file.
+        older = bridge_contract.note_for("save_increment", d, path=d.get("path"))
+        if older:
+            return _fail(older)
+        return [TextContent(type="text", text=_render_increment_save(d))]
+    text = "## Checkpoint saved\n\n"
+    text += f"- **Snapshot**: `{d.get('path')}`\n"
+    text += f"- **Source**: `{d.get('source_path')}`\n"
+    text += f"- **Captures last-saved state as of**: {d.get('source_mtime')}\n"
+    text += f"- **mutation_seq** (receipt): {d.get('mutation_seq')}\n"
+    if d.get("warning"):
+        text += f"\n⚠️ {d['warning']}\n"
+    return [TextContent(type="text", text=text)]
 
 
 _KEPT_RESULT_CUT_ADVICE = (
@@ -2576,10 +2205,9 @@ def _mutation_status_text(status: dict, script_id: Optional[str]) -> str:
     if not script_id:
         return json.dumps(status, indent=2)
     status = dict(status)
-    if "script" not in status:
-        head = ("This webserver component keeps no script results (that needs MCP API "
-                "1.10.0 or newer; update the component in the project). Here is what it "
-                "does report:")
+    older = bridge_contract.note_for("kept_script_results", status)
+    if older:
+        head = older
     else:
         kept = status.pop("script")
         note = status.pop("script_note", None)
@@ -2587,33 +2215,21 @@ def _mutation_status_text(status: dict, script_id: Optional[str]) -> str:
     return _cut_answer(f"{head}\n\n{json.dumps(status, indent=2)}", advice=_KEPT_RESULT_CUT_ADVICE)
 
 
-async def get_mutation_status(arguments: dict) -> Sequence[TextContent]:
+def _status_script_id(value, arguments: dict):
+    """The id as text; nothing is sent for none or a blank one."""
+    script_id = str(value).strip() if value not in (None, "") else None
+    return script_id or bridge_contract.SKIP
+
+
+def _answer_get_mutation_status(data: dict, arguments: dict, sent: dict):
     """Report what committed since server start — the post-timeout recovery surface (D3).
     With ``script_id`` it also collects that script's kept result."""
-    script_id = arguments.get("script_id")
-    script_id = str(script_id).strip() if script_id not in (None, "") else None
-    # Collecting a result means the script may still be running: this request waits
-    # in line behind it, so give it the script tool's own wait, not 20 s.
-    read_timeout = 120.0 if script_id else 20.0
-    try:
-        async with TDClient(read_timeout=read_timeout) as client:
-            response = await client.get("/api/td/server/mutation_status",
-                                        params={"script_id": script_id} if script_id else None)
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                return [TextContent(type="text", text=_mutation_status_text(data["data"], script_id))]
-            return _fail(f"Failed: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=read_timeout))
+    script_id = sent.get("script_id")
+    return [TextContent(type="text", text=_mutation_status_text(data["data"], script_id))]
 
 
 # =============================================================================
-# TOOL DEFINITIONS (for mcp_server.py list_tools)
+# THE LIVE TOOLS (one row each; the types are in bridge_contract.py)
 # =============================================================================
 
 # MCP risk annotations (W4b, audit cluster C3). Owner-decided: ship only the three
@@ -2638,224 +2254,269 @@ WRITE_CHECKPOINT = ToolAnnotations(
 DESTRUCTIVE = ToolAnnotations(
     readOnlyHint=False, destructiveHint=True, idempotentHint=False
 )
+_ANNOTATIONS = {"READ_ONLY": READ_ONLY, "WRITE_CHECKPOINT": WRITE_CHECKPOINT,
+                "DESTRUCTIVE": DESTRUCTIVE}
 
-TD_LIVE_TOOLS: List[Tool] = [
-    # Visual Feedback Tools (9)
-    Tool(
-        annotations=READ_ONLY,
+# Where the error check after an edit reads, per edit tool:
+# ``(the component, whether the edit renames or deletes)``. A rename or a delete
+# reads the whole project (see THE ERROR CHECK AFTER AN EDIT below).
+_PROJECT_SCOPE = "/"                        # the project, without /ui and /sys
+
+
+def _parent_scope(path) -> str:
+    """The component an operator sits in; the project for one at the top."""
+    if not isinstance(path, str) or not path.startswith("/"):
+        return _PROJECT_SCOPE
+    head = path.rstrip("/").rsplit("/", 1)[0]
+    return head or _PROJECT_SCOPE
+
+
+def _create_scope(args: dict):
+    parent = args.get("parent_path")
+    ok = isinstance(parent, str) and parent.startswith("/") and parent != "/"
+    return (parent.rstrip("/") if ok else _PROJECT_SCOPE), False
+
+
+def _update_scope(args: dict):
+    properties = args.get("properties")
+    if isinstance(properties, dict) and "name" in properties:
+        return _PROJECT_SCOPE, True
+    return _parent_scope(args.get("node_path")), False
+
+
+def _delete_scope(args: dict):
+    return _PROJECT_SCOPE, True
+
+
+def _wire_scope(args: dict):
+    return _parent_scope(args.get("node_path")), False
+
+
+def _method_scope(args: dict):
+    if args.get("method") == "destroy":
+        return _PROJECT_SCOPE, True
+    return _parent_scope(args.get("node_path")), False
+
+
+def _script_scope(args: dict):
+    where = args.get("check_path")
+    return (where.rstrip("/") or _PROJECT_SCOPE) if where else _PROJECT_SCOPE, False
+
+
+# Every live tool, declared once. To add an argument, add its Arg line here (see
+# bridge_contract.py for what an Arg says); the tool list a session sees, the
+# argument check and the request are all made from these rows.
+LIVE_TOOLS: Tuple[LiveTool, ...] = (
+    # Visual feedback (9)
+    LiveTool(
         name="capture_top_output",
+        risk="READ_ONLY",
+        operation="captureTopOutput", method="POST", route="/api/feedback/capture/top",
         description="Capture a TOP operator's rendered output as an image. Returns base64-encoded JPEG/PNG. Requires TouchDesigner running with WebServer DAT.",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "operator_path": {
-                    "type": "string",
-                    "description": "Path to TOP operator (e.g., /project1/moviefilein1)"
-                },
-                "resolution": {
-                    "anyOf": [
-                        {"type": "integer", "minimum": 1},
-                        {"type": "string", "enum": ["original", "256", "512", "1024"]}
-                    ],
-                    "default": "original",
-                    "description": "Output size: a whole number (longest side in pixels, aspect kept, never enlarged beyond the TOP's own size) or \"original\". The strings \"256\"/\"512\"/\"1024\" still work. The answer states the delivered and the original size."
-                },
-                "format": {
-                    "type": "string",
-                    "enum": ["jpeg", "png"],
-                    "default": "jpeg",
-                    "description": "Image format"
-                },
-                "quality": {
-                    "type": "number",
-                    "minimum": 0.1,
-                    "maximum": 1.0,
-                    "default": 0.85,
-                    "description": "JPEG quality (ignored for PNG)"
-                }
-            },
-            "required": ["operator_path"]
-        }
+        args=(
+            Arg("operator_path", {
+                "type": "string",
+                "description": "Path to TOP operator (e.g., /project1/moviefilein1)"
+            }, required=True, send="always"),
+            Arg("resolution", {
+                "anyOf": [
+                    {"type": "integer", "minimum": 1},
+                    {"type": "string", "enum": ["original", "256", "512", "1024"]}
+                ],
+                "default": "original",
+                "description": "Output size: a whole number (longest side in pixels, aspect kept, never enlarged beyond the TOP's own size) or \"original\". The strings \"256\"/\"512\"/\"1024\" still work. The answer states the delivered and the original size."
+            }, send="always", default="original", to_wire=_top_resolution),
+            Arg("format", {
+                "type": "string",
+                "enum": ["jpeg", "png"],
+                "default": "jpeg",
+                "description": "Image format"
+            }, send="always", default="jpeg"),
+            Arg("quality", {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 1.0,
+                "default": 0.85,
+                "description": "JPEG quality (ignored for PNG)"
+            }, send="always", default=0.85),
+        ),
+        answer=_answer_capture_top_output,
+        read_timeout=60.0,
+        failed="Capture failed",
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_top_info",
+        risk="READ_ONLY",
+        operation="getTopInfo", method="GET", route="/api/feedback/top/info",
         description="Get metadata about a TOP operator (resolution, aspect, pixel format, GPU memory, cook time) without capturing. On a POP: point, primitive and vertex counts, bounds, every attribute with its type and components, and a capped sample of values, read from the POP itself (fresh right after a change, unlike a POP to CHOP). The cook time says how many frames ago the operator last cooked; an operator nothing views or uses stops cooking and keeps an old cook time.",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "operator_path": {
-                    "type": "string",
-                    "description": "Path to a TOP or POP operator"
-                },
-                "sample_count": {
-                    "type": "integer", "minimum": 0, "maximum": 20, "default": 5,
-                    "description": "POP only: values per attribute (at most 20)"
-                },
-                "sample_start": {
-                    "type": "integer", "minimum": 0, "default": 0,
-                    "description": "POP only: first point (vertex, primitive) sampled"
-                }
-            },
-            "required": ["operator_path"]
-        }
+        args=(
+            Arg("operator_path", {
+                "type": "string",
+                "description": "Path to a TOP or POP operator"
+            }, required=True, send="always"),
+            Arg("sample_count", {
+                "type": "integer", "minimum": 0, "maximum": 20, "default": 5,
+                "description": "POP only: values per attribute (at most 20)"
+            }),
+            Arg("sample_start", {
+                "type": "integer", "minimum": 0, "default": 0,
+                "description": "POP only: first point (vertex, primitive) sampled"
+            }),
+        ),
+        answer=_answer_get_top_info,
+        failed="Failed to get TOP info",
+        refused=_top_info_refused,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_cook_performance",
-        description=(
-            "What a component costs to run: the operators under path ranked by their own "
+        risk="READ_ONLY",
+        operation="getCookPerformance", method="GET", route="/api/feedback/cook/performance",
+        description="What a component costs to run: the operators under path ranked by their own "
             "cook time (CPU + GPU, or sort by one), each with CPU and GPU ms, its share of "
             "the frame and how many frames ago it last cooked (an operator that stopped "
             "cooking keeps old numbers). Capped and paged (limit, offset) with the totals "
             "and the count left out; the components directly under path are listed with "
             "what cooked inside each, to read a large project one branch at a time. Read-only: "
-            "nothing cooks."
+            "nothing cooks.",
+        args=(
+            Arg("path", {"type": "string", "default": "/",
+                     "description": "Branch to read (a component); \"/\" = the whole "
+                                    "project without TouchDesigner's /ui and /sys"},
+                send="or", default="/"),
+            Arg("limit", {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}),
+            Arg("offset", {"type": "integer", "minimum": 0, "default": 0}),
+            Arg("sort", {"type": "string", "enum": ["total", "cpu", "gpu"], "default": "total"}),
+            Arg("family", {"type": "string",
+                       "enum": ["TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP"]}),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "default": "/",
-                         "description": "Branch to read (a component); \"/\" = the whole "
-                                        "project without TouchDesigner's /ui and /sys"},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
-                "offset": {"type": "integer", "minimum": 0, "default": 0},
-                "sort": {"type": "string", "enum": ["total", "cpu", "gpu"], "default": "total"},
-                "family": {"type": "string",
-                           "enum": ["TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP"]}
-            },
-            "required": []
-        }
+        answer=_answer_get_cook_performance,
+        failed="Cook performance not read",
+        refused=_cook_performance_refused,
+        data_optional=True,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_cook_errors",
+        risk="READ_ONLY",
+        operation="getCookErrors", method="GET", route="/api/feedback/errors/cook",
         description="Get the current cook errors of the project (TouchDesigner's own /ui and /sys are left out and counted unless include_interface=true). Errors indicate operators that failed to cook. A failed Python callback (Script CHOP/DAT onCook, Execute DAT) is listed with its traceback, the DAT that holds it and the operator it is docked to; TouchDesigner shows it nowhere else.",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "source_filter": {
-                    "type": "string",
-                    "description": "Filter errors by source operator path"
-                },
-                "severity_filter": {
-                    "type": "string",
-                    "enum": ["info", "warning", "error", "fatal"],
-                    "description": "Filter by severity level"
-                },
-                "limit": {
-                    "type": "integer",
-                    "default": 100,
-                    "description": "Maximum number of errors to return"
-                },
-                "include_interface": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Also list errors in TouchDesigner's own interface (/ui, /sys); by default they are left out and counted"
-                }
-            },
-            "required": []
-        }
+        args=(
+            Arg("source_filter", {
+                "type": "string",
+                "description": "Filter errors by source operator path"
+            }, send="truthy"),
+            Arg("severity_filter", {
+                "type": "string",
+                "enum": ["info", "warning", "error", "fatal"],
+                "description": "Filter by severity level"
+            }, send="truthy"),
+            Arg("limit", {
+                "type": "integer",
+                "default": 100,
+                "description": "Maximum number of errors to return"
+            }, send="truthy"),
+            Arg("include_interface", {
+                "type": "boolean",
+                "default": False,
+                "description": "Also list errors in TouchDesigner's own interface (/ui, /sys); by default they are left out and counted"
+            }, send="always", default=None, to_wire=_interface_flag),
+        ),
+        answer=_answer_get_cook_errors,
+        failed="Failed to get errors",
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_error_summary",
+        risk="READ_ONLY",
+        operation="getErrorSummary", method="GET", route="/api/feedback/errors/summary",
         description="Count the project's errors by severity (info, warning, error, fatal), failed Python callbacks included. TouchDesigner's own /ui and /sys are left out and counted unless include_interface=true.",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "include_interface": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Also count errors in TouchDesigner's own interface (/ui, /sys); by default they are left out and counted"
-                }
-            },
-            "required": []
-        }
+        args=(
+            Arg("include_interface", {
+                "type": "boolean",
+                "default": False,
+                "description": "Also count errors in TouchDesigner's own interface (/ui, /sys); by default they are left out and counted"
+            }, send="always", default=None, to_wire=_interface_flag),
+        ),
+        answer=_answer_get_error_summary,
+        failed="Failed to get summary",
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="capture_network_layout",
+        risk="READ_ONLY",
+        operation="captureNetworkLayout", method="GET", route="/api/feedback/capture/network",
         description="Get network layout data showing operators and connections within a COMP. Returns node positions and connection graph: each wire with its output and input index; wires into or out of the COMP are flagged, not left out. Lists nodes that sit on top of each other, docked DATs included.",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "comp_path": {
-                    "type": "string",
-                    "description": "Path to COMP (e.g., /project1)"
-                },
-                "depth": {
-                    "type": "integer",
-                    "default": 1,
-                    "description": "How deep to search for children"
-                }
-            },
-            "required": ["comp_path"]
-        }
+        args=(
+            Arg("comp_path", {
+                "type": "string",
+                "description": "Path to COMP (e.g., /project1)"
+            }, required=True, send="always"),
+            Arg("depth", {
+                "type": "integer",
+                "default": 1,
+                "description": "How deep to search for children"
+            }, send="always", default=1),
+        ),
+        answer=_answer_capture_network_layout,
+        failed="Failed to get layout",
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_python_exceptions",
+        risk="READ_ONLY",
+        operation="getPythonExceptions", method="GET", route="/api/feedback/errors/python",
         description="Get Python exceptions in the project: failed callbacks first (traceback, the DAT that holds it, the operator it is docked to), then Python errors from Error DATs and errors(). TouchDesigner's own /ui and /sys are left out and counted unless include_interface=true.",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "limit": {
-                    "type": "integer",
-                    "default": 50,
-                    "description": "Maximum number of exceptions to return"
-                },
-                "include_interface": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Also list exceptions in TouchDesigner's own interface (/ui, /sys); by default they are left out and counted"
-                }
-            },
-            "required": []
-        }
+        args=(
+            Arg("limit", {
+                "type": "integer",
+                "default": 50,
+                "description": "Maximum number of exceptions to return"
+            }, send="always", default=50),
+            Arg("include_interface", {
+                "type": "boolean",
+                "default": False,
+                "description": "Also list exceptions in TouchDesigner's own interface (/ui, /sys); by default they are left out and counted"
+            }, send="always", default=None, to_wire=_interface_flag),
+        ),
+        answer=_answer_get_python_exceptions,
+        failed="Failed to get exceptions",
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="capture_op_viewer",
+        risk="READ_ONLY",
+        operation="captureOpViewer", method="POST", route="/api/feedback/capture/op",
         description="Universal operator viewer - captures any operator type (TOP, CHOP, SOP, DAT, MAT, COMP, POP). Returns a rendered image for visual ops (POP/SOP images carry a point/prim-count + bounds sidecar), text for DATs, channel data for CHOPs. POP/SOP/MAT/COMP captures take ~0.1s (two-phase render).",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "operator_path": {
-                    "type": "string",
-                    "description": "Path to ANY operator"
-                },
-                "resolution": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": (
-                        "Longest side in pixels. A TOP comes back at its own size "
-                        "unless a smaller size is asked for (aspect kept, never "
-                        "enlarged; the answer names the original size). Other "
-                        "operators render a square viewer of this size, 512 when "
-                        "omitted."
-                    )
-                },
-                "format": {
-                    "type": "string",
-                    "enum": ["jpeg", "png"],
-                    "default": "jpeg"
-                },
-                "quality": {
-                    "type": "number",
-                    "minimum": 0.1,
-                    "maximum": 1.0,
-                    "default": 0.85
-                }
-            },
-            "required": ["operator_path"]
-        }
+        args=(
+            Arg("operator_path", {
+                "type": "string",
+                "description": "Path to ANY operator"
+            }, required=True),
+            Arg("resolution", {
+                "type": "integer",
+                "minimum": 1,
+                "description": (
+                    "Longest side in pixels. A TOP comes back at its own size "
+                    "unless a smaller size is asked for (aspect kept, never "
+                    "enlarged; the answer names the original size). Other "
+                    "operators render a square viewer of this size, 512 when "
+                    "omitted."
+                )
+            }),
+            Arg("format", {
+                "type": "string",
+                "enum": ["jpeg", "png"],
+                "default": "jpeg"
+            }),
+            Arg("quality", {
+                "type": "number",
+                "minimum": 0.1,
+                "maximum": 1.0,
+                "default": 0.85
+            }),
+        ),
+        exchange=capture_op_viewer,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_glsl_status",
-        description=(
-            "Whether a GLSL op (glslTOP, glslmultiTOP, glslPOP, glslMAT) compiled. A "
+        risk="READ_ONLY",
+        operation="getGlslStatus", method="GET", route="/api/feedback/glsl/status",
+        description="Whether a GLSL op (glslTOP, glslmultiTOP, glslPOP, glslMAT) compiled. A "
             "failed compile can leave the op's errors() empty, so get_td_node_errors "
             "is not enough after a shader edit. The op is cooked first, so an edit "
             "just made is compiled. The compile log is read from the op's Info DAT "
@@ -2865,113 +2526,105 @@ TD_LIVE_TOOLS: List[Tool] = [
             "when it is not OK, the DAT holding each shader stage and the file that "
             "DAT syncs to. Pass file_path after editing a shader file on disk: every "
             "GLSL op fed by a DAT synced to it is checked. It does not read uniform "
-            "values."
+            "values.",
+        args=(
+            Arg("node_path", {
+                "type": "string",
+                "description": "Path to the GLSL operator to check (e.g. /project1/glsl1)"
+            }, send="truthy"),
+            Arg("file_path", {
+                "type": "string",
+                "description": "Alternative: a shader file on disk — checks every GLSL op fed by a DAT synced to it"
+            }, send="truthy"),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "node_path": {
-                    "type": "string",
-                    "description": "Path to the GLSL operator to check (e.g. /project1/glsl1)"
-                },
-                "file_path": {
-                    "type": "string",
-                    "description": "Alternative: a shader file on disk — checks every GLSL op fed by a DAT synced to it"
-                }
-            },
-            "required": []
-        }
+        answer=_answer_get_glsl_status,
+        failed="Failed to get GLSL status",
+        refuse=_glsl_status_refuse,
     ),
-
-    # Core TD CRUD Tools (15, incl. the D3/W6a session tools)
-    Tool(
-        annotations=READ_ONLY,
+    # Nodes, scripts, classes and the session (15)
+    LiveTool(
         name="get_td_info",
+        risk="READ_ONLY",
+        operation="get_td_info", method="GET", route="/api/td/server/td",
         description="The live server's identity and health call (there is no get_server_info here; that one is on the offline td-builder server): TouchDesigner version, MCP API version, which project file is open, its save number, whether it has unsaved changes, and the timeline (frame, rate, playing or paused) with the cook rate. After a timeout, call it once: it says why TouchDesigner does not answer.",
-        inputSchema={
-            "type": "object",
-            "properties": {},
-            "required": []
-        }
+        answer=_answer_get_td_info,
+        read_timeout=5.0,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_td_nodes",
+        risk="READ_ONLY",
+        operation="get_nodes", method="GET", route="/api/nodes",
         description="List nodes under a parent path in TouchDesigner, each with its wired inputs (in: 0←ramp1, 1←noise1(out 1); a source in another COMP by its path). Direct children; with pattern, the whole tree below. op_type and family keep one type or family.",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "parent_path": {
-                    "type": "string",
-                    "description": "Parent path to list nodes from (e.g., /project1)"
-                },
-                "pattern": {
-                    "type": "string",
-                    "description": "Optional filter pattern"
-                },
-                "op_type": {
-                    "type": "string",
-                    "description": "Keep one operator type, TouchDesigner's name (glslTOP, noiseCHOP)"
-                },
-                "family": {
-                    "type": "string",
-                    "enum": ["TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP"],
-                    "description": "Keep one family"
-                },
-                "include_properties": {
-                    "type": "boolean",
-                    "default": False
-                },
-                "limit": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": "Maximum number of nodes to return (default 200 server-side; response is count-flagged when truncated)"
-                }
-            },
-            "required": ["parent_path"]
-        }
+        args=(
+            Arg("parent_path", {
+                "type": "string",
+                "description": "Parent path to list nodes from (e.g., /project1)"
+            }, required=True, wire="parentPath", send="always"),
+            Arg("pattern", {
+                "type": "string",
+                "description": "Optional filter pattern"
+            }, send="truthy"),
+            # Ticket 48 (MCP API 1.12.0): op_type and family are sent only when asked,
+            # so an older component gets the request it knows.
+            Arg("op_type", {
+                "type": "string",
+                "description": "Keep one operator type, TouchDesigner's name (glslTOP, noiseCHOP)"
+            }, wire="opType", send="truthy"),
+            Arg("family", {
+                "type": "string",
+                "enum": ["TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP"],
+                "description": "Keep one family"
+            }, send="truthy"),
+            Arg("include_properties", {
+                "type": "boolean",
+                "default": False
+            }, wire="includeProperties", send="truthy"),
+            Arg("limit", {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Maximum number of nodes to return (default 200 server-side; response is count-flagged when truncated)"
+            }, send="truthy"),
+        ),
+        answer=_answer_get_td_nodes,
+        wire_order=("parentPath", "pattern", "includeProperties", "limit"),
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_td_node_parameters",
-        description=(
-            "Get the parameters of a node: each value, and in _expressions what drives "
+        risk="READ_ONLY",
+        operation="get_node_detail", method="GET", route="/api/nodes/detail",
+        description="Get the parameters of a node: each value, and in _expressions what drives "
             "a parameter not set by hand (an expression's expr, a bind's bindExpr, an "
             "export's exportOP and exportSource channel or cell). pattern keeps matching "
             "names (TouchDesigner wildcards, case-sensitive, several separated by spaces "
             "or commas); limit and offset page the list. An answer over the answer limit "
-            "is cut between whole parameters and says the offset of the next ones."
+            "is cut between whole parameters and says the offset of the next ones.",
+        args=(
+            Arg("node_path", {
+                "type": "string",
+                "description": "Full path to node"
+            }, required=True, wire="nodePath", send="always"),
+            Arg("pattern", {
+                "type": "string",
+                "description": "Optional: parameter names to keep, e.g. \"t* rot*\" or \"amp,period\""
+            }, send="truthy"),
+            Arg("limit", {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Optional: most parameters to return"
+            }, send="always", default=None, to_wire=_parameters_limit),
+            Arg("offset", {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Optional: first parameter to return, counted from 0 (the nextOffset of a cut answer)"
+            }, send="always", default=None, to_wire=_parameters_offset),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "node_path": {
-                    "type": "string",
-                    "description": "Full path to node"
-                },
-                "pattern": {
-                    "type": "string",
-                    "description": "Optional: parameter names to keep, e.g. \"t* rot*\" or \"amp,period\""
-                },
-                "limit": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": "Optional: most parameters to return"
-                },
-                "offset": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "description": "Optional: first parameter to return, counted from 0 (the nextOffset of a cut answer)"
-                }
-            },
-            "required": ["node_path"]
-        }
+        answer=_answer_get_td_node_parameters,
     ),
-    Tool(
-        annotations=DESTRUCTIVE,
+    LiveTool(
         name="create_td_node",
-        description=(
-            "Create a new operator under a parent path in running TouchDesigner. "
+        risk="DESTRUCTIVE",
+        operation="create_node", method="POST", route="/api/nodes",
+        description="Create a new operator under a parent path in running TouchDesigner. "
             "GLSL-family ops (glslTOP/glslPOP/glslMAT) ship with docked sidecars "
             "TD creates automatically — the reply names the shader DAT(s) to "
             "write code into, the <name>_info DAT where compile errors land, and "
@@ -2983,48 +2636,48 @@ TD_LIVE_TOOLS: List[Tool] = [
             "(the node stays). A node_name that "
             "already exists in the parent (any type) is refused: nothing is created and "
             "the reply names the node there, its type and path; use it or choose another "
-            "name (a retry after a timeout is told the first attempt made it)."
+            "name (a retry after a timeout is told the first attempt made it).",
+        args=(
+            Arg("parent_path", {
+                "type": "string",
+                "description": "Parent path where node will be created"
+            }, required=True, wire="parentPath", send="always"),
+            Arg("node_type", {
+                "type": "string",
+                "description": "Type of node to create (e.g., 'noiseTOP', 'mathCHOP')"
+            }, required=True, wire="nodeType", send="always"),
+            Arg("node_name", {
+                "type": "string",
+                "description": "Optional name for the new node"
+            }, wire="nodeName", send="always", default=None),
+            Arg("nodeX", {
+                "type": "integer",
+                "description": "Optional network-editor X position, set at creation"
+            }, to_wire=_position_to_wire("nodeX")),
+            Arg("nodeY", {
+                "type": "integer",
+                "description": "Optional network-editor Y position, set at creation"
+            }, to_wire=_position_to_wire("nodeY")),
+            Arg("parameters", {
+                "type": "object",
+                "description": (
+                    "Optional starting parameters, name: value, set in the same call "
+                    "and the same undo step (the same values update_td_node_parameters "
+                    "takes, menu tokens included)"
+                )
+            }, to_wire=_create_parameters),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "parent_path": {
-                    "type": "string",
-                    "description": "Parent path where node will be created"
-                },
-                "node_type": {
-                    "type": "string",
-                    "description": "Type of node to create (e.g., 'noiseTOP', 'mathCHOP')"
-                },
-                "node_name": {
-                    "type": "string",
-                    "description": "Optional name for the new node"
-                },
-                "nodeX": {
-                    "type": "integer",
-                    "description": "Optional network-editor X position, set at creation"
-                },
-                "nodeY": {
-                    "type": "integer",
-                    "description": "Optional network-editor Y position, set at creation"
-                },
-                "parameters": {
-                    "type": "object",
-                    "description": (
-                        "Optional starting parameters, name: value, set in the same call "
-                        "and the same undo step (the same values update_td_node_parameters "
-                        "takes, menu tokens included)"
-                    )
-                }
-            },
-            "required": ["parent_path", "node_type"]
-        }
+        error_check=_create_scope,
+        aliases={"name": "node_name", "properties": "parameters"},
+        hints={"position": "use nodeX and nodeY"},
+        answer=_answer_create_td_node,
+        read_timeout=60.0,
     ),
-    Tool(
-        annotations=DESTRUCTIVE,
+    LiveTool(
         name="update_td_node_parameters",
-        description=(
-            "Update parameters of an existing node in running TouchDesigner. Note: a watching "
+        risk="DESTRUCTIVE",
+        operation="update_node", method="PATCH", route="/api/nodes/detail",
+        description="Update parameters of an existing node in running TouchDesigner. Note: a watching "
             "Parameter Execute DAT WILL fire onValueChange on these writes — callbacks are a "
             "value diff at the frame boundary, source-blind (rewriting an unchanged value "
             "fires nothing). To fire a pulse par's onPulse, run op('/path').par.<x>.pulse() "
@@ -3033,73 +2686,76 @@ TD_LIVE_TOOLS: List[Tool] = [
             "has no Info DAT, a persistent <name>_info is created and docked to it; on a "
             "GLSL POP it also names any outputattrs entry its output does not have. "
             "Refused on the TD Builder webserver component this tool talks through and "
-            "anything inside it (nothing is changed; reading them works)."
+            "anything inside it (nothing is changed; reading them works).",
+        args=(
+            Arg("node_path", {
+                "type": "string",
+                "description": "Full path to node"
+            }, required=True, wire="nodePath", send="always"),
+            Arg("properties", {
+                "type": "object",
+                "description": "Parameter name-value pairs to update"
+            }, required=True, send="always"),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "node_path": {
-                    "type": "string",
-                    "description": "Full path to node"
-                },
-                "properties": {
-                    "type": "object",
-                    "description": "Parameter name-value pairs to update"
-                }
-            },
-            "required": ["node_path", "properties"]
-        }
+        error_check=_update_scope,
+        hints={"parameters": "the argument is `properties` (a JSON object of name: value)"},
+        answer=_answer_update_td_node_parameters,
+        refused=_update_refused,
     ),
-    Tool(
-        annotations=DESTRUCTIVE,
+    LiveTool(
         name="delete_td_node",
-        description=(
-            "Delete an operator from running TouchDesigner. Refused for the TD Builder "
+        risk="DESTRUCTIVE",
+        operation="delete_node", method="DELETE", route="/api/nodes",
+        description="Delete an operator from running TouchDesigner. Refused for the TD Builder "
             "webserver component this tool talks through, anything inside it, and a "
-            "component that contains it: deleting it cuts the live connection."
+            "component that contains it: deleting it cuts the live connection.",
+        args=(
+            Arg("node_path", {
+                "type": "string",
+                "description": "Full path to node to delete"
+            }, required=True, wire="nodePath", send="always"),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "node_path": {
-                    "type": "string",
-                    "description": "Full path to node to delete"
-                }
-            },
-            "required": ["node_path"]
-        }
+        error_check=_delete_scope,
+        answer=_answer_delete_td_node,
+        data_optional=True,
     ),
-    Tool(
-        annotations=DESTRUCTIVE,
+    LiveTool(
         name="wire_td_node",
-        description=(
-            "Connect or disconnect ONE input of a node in running TouchDesigner, as one "
+        risk="DESTRUCTIVE",
+        operation="wireNode", method="POST", route="/api/nodes/wire",
+        description="Connect or disconnect ONE input of a node in running TouchDesigner, as one "
             "undo step. connect: output_index of source_path into input_index of "
             "node_path (a wire already there is replaced); a component works at either "
             "end. disconnect: removes the wire into input_index. The answer lists the "
-            "node's inputs read back. Several wires: one execute_python_script."
+            "node's inputs read back. Several wires: one execute_python_script.",
+        args=(
+            Arg("node_path", {"type": "string",
+                          "description": "Path of the node whose input is wired"}, required=True,
+                wire="nodePath", send="always"),
+            Arg("input_index", {"type": "integer", "minimum": 0, "default": 0},
+                wire="inputIndex", send="always", default=0),
+            Arg("source_path", {"type": "string",
+                            "description": "connect: path of the source, or the name "
+                                           "of a node beside node_path"},
+                wire="sourcePath", send="always", default=None, to_wire=_only_to_connect),
+            Arg("output_index", {"type": "integer", "minimum": 0, "default": 0},
+                wire="outputIndex", send="always", default=0, to_wire=_only_to_connect),
+            Arg("action", {"type": "string", "enum": ["connect", "disconnect"],
+                       "default": "connect"},
+                send="always", default=None, to_wire=lambda value, arguments: _wire_action(arguments)),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "node_path": {"type": "string",
-                              "description": "Path of the node whose input is wired"},
-                "input_index": {"type": "integer", "minimum": 0, "default": 0},
-                "source_path": {"type": "string",
-                                "description": "connect: path of the source, or the name "
-                                               "of a node beside node_path"},
-                "output_index": {"type": "integer", "minimum": 0, "default": 0},
-                "action": {"type": "string", "enum": ["connect", "disconnect"],
-                           "default": "connect"}
-            },
-            "required": ["node_path"]
-        }
+        error_check=_wire_scope,
+        answer=_answer_wire_td_node,
+        failed="Not wired",
+        refuse=_wire_refuse,
+        refused=_wire_refused,
+        data_optional=True,
     ),
-    Tool(
-        annotations=DESTRUCTIVE,
+    LiveTool(
         name="execute_python_script",
-        description=(
-            "Execute arbitrary Python script in TouchDesigner. Returns result, stdout, and stderr.\n"
+        risk="DESTRUCTIVE",
+        operation="exec_python_script", method="POST", route="/api/td/server/exec",
+        description="Execute arbitrary Python script in TouchDesigner. Returns result, stdout, and stderr.\n"
             "An answer over 24 KB (TD_ANSWER_MAX_BYTES) is cut in the middle: print counts or "
             "samples, or write long output to a file and read the part you need.\n"
             "\n"
@@ -3136,153 +2792,140 @@ TD_LIVE_TOOLS: List[Tool] = [
             "empty op/pars scope matches nothing and fails SILENTLY — a callback that never "
             "fires is a scope bug, not a source filter. The pulse-enable toggle is named "
             "'onpulse', not 'pulse'. Pulse/callback effects are not visible until the "
-            "next frame — verify with a separate call."
+            "next frame — verify with a separate call.",
+        args=(
+            Arg("script", {
+                "type": "string",
+                "description": "Python script to execute. Prefer bulk DAT-read methods (rows(), text) over cell-by-cell iteration for tables ≥ 500 rows."
+            }, required=True, send="always"),
+            Arg("check_path", {
+                "type": "string",
+                "description": "The component the script changes, e.g. /project1/comp. The error check after the script reads only there. Without it the whole project is checked (TouchDesigner's own /ui and /sys left out)."
+            }, wire=None),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "script": {
-                    "type": "string",
-                    "description": "Python script to execute. Prefer bulk DAT-read methods (rows(), text) over cell-by-cell iteration for tables ≥ 500 rows."
-                },
-                "check_path": {
-                    "type": "string",
-                    "description": "The component the script changes, e.g. /project1/comp. The error check after the script reads only there. Without it the whole project is checked (TouchDesigner's own /ui and /sys left out)."
-                }
-            },
-            "required": ["script"]
-        }
+        error_check=_script_scope,
+        answer=_answer_execute_python_script,
+        read_timeout=120.0,
+        refused=_script_refused,
+        script=True, keeps_result=True,
     ),
-    Tool(
-        annotations=DESTRUCTIVE,
+    LiveTool(
         name="exec_node_method",
+        risk="DESTRUCTIVE",
+        operation="exec_node_method", method="POST", route="/api/td/nodes/exec",
         description="Call a method on a node in TouchDesigner.",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "node_path": {
-                    "type": "string",
-                    "description": "Full path to node"
-                },
-                "method": {
-                    "type": "string",
-                    "description": "Method name to call"
-                },
-                "args": {
-                    "type": "array",
-                    "description": "Positional arguments"
-                },
-                "kwargs": {
-                    "type": "object",
-                    "description": "Keyword arguments"
-                }
-            },
-            "required": ["node_path", "method"]
-        }
+        args=(
+            Arg("node_path", {
+                "type": "string",
+                "description": "Full path to node"
+            }, required=True, wire="nodePath", send="always"),
+            Arg("method", {
+                "type": "string",
+                "description": "Method name to call"
+            }, required=True, send="always"),
+            Arg("args", {
+                "type": "array",
+                "description": "Positional arguments"
+            }, send="always", default=[]),
+            Arg("kwargs", {
+                "type": "object",
+                "description": "Keyword arguments"
+            }, send="always", default={}),
+        ),
+        error_check=_method_scope,
+        answer=_answer_exec_node_method,
+        refused=_method_refused,
+        script=True,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_td_node_errors",
+        risk="READ_ONLY",
+        operation="get_node_errors", method="GET", route="/api/nodes/errors",
         description="Check node and descendant errors and warnings. A failed Python callback is included (isCallbackError, with the traceback and dockedTo); asked for a Script CHOP or DAT, its docked callbacks DAT is read too.",
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "node_path": {
-                    "type": "string",
-                    "description": "Path to node to check"
-                },
-                "recurse": {
-                    "type": "boolean",
-                    "default": True,
-                    "description": "Include descendant errors"
-                }
-            },
-            "required": ["node_path"]
-        }
+        args=(
+            Arg("node_path", {
+                "type": "string",
+                "description": "Path to node to check"
+            }, required=True, wire="nodePath", send="always"),
+            Arg("recurse", {
+                "type": "boolean",
+                "default": True,
+                "description": "Include descendant errors"
+            }),
+        ),
+        answer=_answer_get_td_node_errors,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_td_classes",
-        description=(
-            "List TouchDesigner Python classes from the `td` module. "
+        risk="READ_ONLY",
+        operation="get_td_python_classes", method="GET", route="/api/td/classes",
+        description="List TouchDesigner Python classes from the `td` module. "
             "Use `mode='summary'` to get just category counts (~150 tokens) or "
             "`mode='names'` for a sorted name list (~1-2k tokens) instead of the "
-            "default full dump (~50k tokens)."
+            "default full dump (~50k tokens).",
+        args=(
+            Arg("mode", {
+                "type": "string",
+                "enum": ["full", "summary", "names"],
+                "description": "Response detail level. Default 'full' returns every class with its docstring. 'summary' returns category counts. 'names' returns a sorted name list with no descriptions.",
+                "default": "full"
+            }, send="always", default=None, to_wire=_classes_mode),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "mode": {
-                    "type": "string",
-                    "enum": ["full", "summary", "names"],
-                    "description": "Response detail level. Default 'full' returns every class with its docstring. 'summary' returns category counts. 'names' returns a sorted name list with no descriptions.",
-                    "default": "full"
-                }
-            },
-            "required": []
-        }
+        answer=_answer_get_td_classes,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_td_class_details",
-        description=(
-            "Get details of a specific TouchDesigner Python class. Default "
+        risk="READ_ONLY",
+        operation="get_td_python_class_details", method="GET", route="/api/td/classes/{className}",
+        description="Get details of a specific TouchDesigner Python class. Default "
             "`mode='own'`: the members the class defines itself plus the chain of "
             "classes it inherits from (e.g. containerCOMP -> PanelCOMP -> COMP -> OP). "
             "`mode='chain'` lists every member by name under the class that defines "
             "it; `mode='full'` returns every member with its description (about 80 KB "
             "for containerCOMP, cut at the answer limit). Ask for a base class by name "
-            "(e.g. 'OP') to read its members once."
+            "(e.g. 'OP') to read its members once.",
+        args=(
+            Arg("class_name", {
+                "type": "string",
+                "description": "Name of the class (e.g., 'OP', 'CHOP', 'TOP')"
+            }, required=True, wire="className", send="always", in_path=True),
+            Arg("mode", {
+                "type": "string",
+                "enum": ["own", "chain", "full"],
+                "default": "own",
+                "description": "own: the class's own members and its inheritance chain. chain: every member, names only, grouped by defining class. full: every member with its description."
+            }, send="always", default=None, to_wire=_class_details_mode),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "class_name": {
-                    "type": "string",
-                    "description": "Name of the class (e.g., 'OP', 'CHOP', 'TOP')"
-                },
-                "mode": {
-                    "type": "string",
-                    "enum": ["own", "chain", "full"],
-                    "default": "own",
-                    "description": "own: the class's own members and its inheritance chain. chain: every member, names only, grouped by defining class. full: every member with its description."
-                }
-            },
-            "required": ["class_name"]
-        }
+        answer=_answer_get_td_class_details,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_td_module_help",
-        description=(
-            "Get Python help() for a module or class. "
+        risk="READ_ONLY",
+        operation="get_module_help", method="GET", route="/api/td/modules/help",
+        description="Get Python help() for a module or class. "
             "Default `mode='summary'` returns ~1-3 KB overview (type + first "
             "docstring line + first 20 public attributes). Pass `mode='full'` "
             "for the complete pydoc text. No cap on full mode; narrow the target "
-            "(e.g. 'td.OP' rather than bare 'td' which measures ~35 MB)."
+            "(e.g. 'td.OP' rather than bare 'td' which measures ~35 MB).",
+        args=(
+            Arg("target", {
+                "type": "string",
+                "description": "Module or class to get help for (e.g., 'td', 'td.OP', 'td.tdu')"
+            }, required=True, wire="moduleName", send="always"),
+            Arg("mode", {
+                "type": "string",
+                "enum": ["summary", "full"],
+                "default": "summary",
+                "description": "Response detail. 'summary' (default) gives a short overview; 'full' returns the complete pydoc text with no cap. For bare 'td', use summary (full would be ~35 MB)."
+            }, send="always", default=None, to_wire=_help_mode),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "target": {
-                    "type": "string",
-                    "description": "Module or class to get help for (e.g., 'td', 'td.OP', 'td.tdu')"
-                },
-                "mode": {
-                    "type": "string",
-                    "enum": ["summary", "full"],
-                    "default": "summary",
-                    "description": "Response detail. 'summary' (default) gives a short overview; 'full' returns the complete pydoc text with no cap. For bare 'td', use summary (full would be ~35 MB)."
-                }
-            },
-            "required": ["target"]
-        }
+        answer=_answer_get_td_module_help,
     ),
-    Tool(
-        annotations=WRITE_CHECKPOINT,
+    LiveTool(
         name="save_td_project",
-        description=(
-            "Save the running project, never through a dialog. Two modes.\n"
+        risk="WRITE_CHECKPOINT",
+        operation="saveProject", method="POST", route="/api/td/server/save",
+        description="Save the running project, never through a dialog. Two modes.\n"
             "\n"
             "mode=\"checkpoint\" (default): a pure filesystem copy of the last-saved .toe "
             "to the project's Backup/ folder (falls back to ~/.td_builder/restore_points/). "
@@ -3308,29 +2951,28 @@ TD_LIVE_TOOLS: List[Tool] = [
             "\n"
             "On timeout/recovery, poll get_mutation_status. Rolling back to a snapshot "
             "restores that saved state and loses EVERY API mutation since it — surface "
-            "that (source_mtime + seq delta) before recommending it."
+            "that (source_mtime + seq delta) before recommending it.",
+        args=(
+            Arg("mode", {
+                "type": "string",
+                "enum": ["checkpoint", "increment"],
+                "default": "checkpoint",
+                "description": (
+                    "checkpoint: copy the last-saved file (default). increment: save "
+                    "unsaved work to the next numbered file; the project moves to it."
+                ),
+            }, send="always", default=None, to_wire=_save_mode),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "mode": {
-                    "type": "string",
-                    "enum": ["checkpoint", "increment"],
-                    "default": "checkpoint",
-                    "description": (
-                        "checkpoint: copy the last-saved file (default). increment: save "
-                        "unsaved work to the next numbered file; the project moves to it."
-                    ),
-                }
-            },
-            "required": []
-        }
+        answer=_answer_save_td_project,
+        # The copy (or save) blocks TouchDesigner's main thread, and a large project
+        # takes a moment: a generous wait, so a big save does not look like a hang.
+        read_timeout=60.0,
     ),
-    Tool(
-        annotations=READ_ONLY,
+    LiveTool(
         name="get_mutation_status",
-        description=(
-            "Report what has committed since the server started — the post-timeout "
+        risk="READ_ONLY",
+        operation="getMutationStatus", method="GET", route="/api/td/server/mutation_status",
+        description="Report what has committed since the server started — the post-timeout "
             "recovery surface. Returns the last committed mutation seq, the last "
             "mutation, whether the session is dirty since the last explicit checkpoint, "
             "and both the explicit (save_td_project) and implicit (pre-mutation) snapshot "
@@ -3350,52 +2992,101 @@ TD_LIVE_TOOLS: List[Tool] = [
             "yours. With script_id the call waits up to 120 s for a script that is still "
             "running. The last 8 scripts since TouchDesigner started are kept; very long "
             "output keeps its start and end. Without script_id the answer only names the "
-            "last script (last_script) and the kept ids."
+            "last script (last_script) and the kept ids.",
+        args=(
+            Arg("script_id", {
+                "type": "string",
+                "description": "Collect a kept script result: the id from a script timeout message, an id from kept_script_ids, or \"last\" for the newest script."
+            }, send="always", default=None, to_wire=_status_script_id),
         ),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "script_id": {
-                    "type": "string",
-                    "description": "Collect a kept script result: the id from a script timeout message, an id from kept_script_ids, or \"last\" for the newest script."
-                }
-            },
-            "required": []
-        }
+        answer=_answer_get_mutation_status,
+        # Collecting a result means the script may still be running: this request
+        # waits in line behind it, so it gets the script tool's own wait, not 20 s.
+        read_timeout=lambda sent: 120.0 if sent.get("script_id") else 20.0,
     ),
+)
+
+
+# =============================================================================
+# WHAT IS MADE FROM THE ROWS
+# =============================================================================
+
+_ROWS_BY_NAME: Dict[str, LiveTool] = {row.name: row for row in LIVE_TOOLS}
+assert len(_ROWS_BY_NAME) == len(LIVE_TOOLS), "two live tools share a name"
+
+# Said at the end of the description of every tool that has an error check.
+_ERROR_CHECK_SENTENCE = (
+    "\n\nAfter the edit the tool checks for new errors and warnings: in the edited "
+    "component, or in the whole project for a rename or delete. It adds only problems "
+    "that were not there before the edit; nothing is added when there is nothing new. "
+    "A node that nothing uses shows its errors only once it cooks."
+)
+
+# The tool list a session sees.
+TD_LIVE_TOOLS: List[Tool] = [
+    Tool(annotations=_ANNOTATIONS[row.risk], name=row.name,
+         description=row.description + (_ERROR_CHECK_SENTENCE if row.error_check else ""),
+         inputSchema=bridge_contract.input_schema(row))
+    for row in LIVE_TOOLS
 ]
+_TOOLS_BY_NAME = {t.name: t for t in TD_LIVE_TOOLS}
 
 
-# Handler dispatch map
-TD_LIVE_HANDLERS = {
-    # Visual Feedback
-    "capture_top_output": capture_top_output,
-    "get_top_info": get_top_info,
-    "get_cook_errors": get_cook_errors,
-    "get_error_summary": get_error_summary,
-    "capture_network_layout": capture_network_layout,
-    "get_python_exceptions": get_python_exceptions,
-    "capture_op_viewer": capture_op_viewer,
-    "get_glsl_status": get_glsl_status,
-    # Core TD CRUD
-    "get_td_info": get_td_info,
-    "get_td_nodes": get_td_nodes,
-    "get_td_node_parameters": get_td_node_parameters,
-    "create_td_node": create_td_node,
-    "update_td_node_parameters": update_td_node_parameters,
-    "delete_td_node": delete_td_node,
-    "execute_python_script": execute_python_script,
-    "exec_node_method": exec_node_method,
-    "wire_td_node": wire_td_node,
-    "get_td_node_errors": get_td_node_errors,
-    "get_cook_performance": get_cook_performance,
-    "get_td_classes": get_td_classes,
-    "get_td_class_details": get_td_class_details,
-    "get_td_module_help": get_td_module_help,
-    # Session management (D3 / W6a)
-    "save_td_project": save_td_project,
-    "get_mutation_status": get_mutation_status,
-}
+
+async def _run_tool(row: LiveTool, arguments: dict):
+    """One tool's exchange with TouchDesigner, from its row: refuse what cannot be
+    sent, send the one request, and give a reply that says success to the row's
+    answer function. Every failure is explained by the same three helpers."""
+    read_timeout = row.read_timeout if not callable(row.read_timeout) else 20.0
+    script_id = None
+    try:
+        said = row.refuse(arguments) if row.refuse is not None else None
+        if said:
+            return _fail(said)
+        request = bridge_contract.build_request(row, arguments)
+        if isinstance(request, bridge_contract.Refusal):
+            return _fail(str(request))
+        route, sent = request
+        if row.keeps_result:
+            # The webserver keeps the script's result under this id, so a timeout
+            # can name the id to collect it with instead of running it again.
+            script_id = secrets.token_hex(4)
+            sent["script_id"] = script_id
+        read_timeout = bridge_contract.read_timeout(row, sent)
+        async with TDClient(read_timeout=read_timeout) as client:
+            send = getattr(client, row.method.lower())
+            if bridge_contract.sends_body(row):
+                response = await send(route, json=sent)
+            else:
+                response = await send(route, params=sent or None)
+            if response.status_code != 200:
+                return _fail(_status_message(response))
+            data = response.json()
+            if data.get("success") and (row.data_optional or data.get("data")):
+                return row.answer(data, arguments, sent)
+            said = row.refused(data, arguments) if row.refused is not None else None
+            return _fail(said or f"{row.failed}: {_why(data)}")
+    except Exception as e:
+        return _fail(await _failure_message(e, read_timeout=read_timeout, script=row.script,
+                                            script_id=script_id))
+
+
+def _handler(row: LiveTool):
+    """The function that runs a tool: its hand-written exchange, or the runner."""
+    if row.exchange is not None:
+        return row.exchange
+
+    async def handler(arguments: dict):
+        return await _run_tool(row, arguments)
+
+    handler.__name__ = handler.__qualname__ = row.name
+    handler.__doc__ = row.answer.__doc__
+    return handler
+
+
+TD_LIVE_HANDLERS = {row.name: _handler(row) for row in LIVE_TOOLS}
+# Each one also under its tool's name on this module: ``td_live_client.get_td_info({})``.
+globals().update(TD_LIVE_HANDLERS)
 
 
 # =============================================================================
@@ -3404,21 +3095,10 @@ TD_LIVE_HANDLERS = {
 
 # Other spellings taken for an argument, per tool: {tool: {other: real}}. Only where
 # a wrong spelling is really likely: the offline network design names a node "name".
-ARGUMENT_ALIASES = {
-    "create_td_node": {"name": "node_name", "properties": "parameters"},
-}
+ARGUMENT_ALIASES = {row.name: dict(row.aliases) for row in LIVE_TOOLS if row.aliases}
 
 # What to say for a wrong name that no near spelling explains.
-_ARGUMENT_HINTS = {
-    "create_td_node": {
-        "position": "use nodeX and nodeY",
-    },
-    "update_td_node_parameters": {
-        "parameters": "the argument is `properties` (a JSON object of name: value)",
-    },
-}
-
-_TOOLS_BY_NAME = {t.name: t for t in TD_LIVE_TOOLS}
+_ARGUMENT_HINTS = {row.name: dict(row.hints) for row in LIVE_TOOLS if row.hints}
 
 
 # =============================================================================
@@ -3432,24 +3112,12 @@ _TOOLS_BY_NAME = {t.name: t for t in TD_LIVE_TOOLS}
 # interface: reading them costs a frame each time). Measured on TouchDesigner
 # 2025.33550: under 0.2 ms inside TouchDesigner for a 400-node component.
 
-ERROR_CHECK_TOOLS = ("create_td_node", "update_td_node_parameters", "delete_td_node",
-                     "wire_td_node", "exec_node_method", "execute_python_script")
+ERROR_CHECK_TOOLS = tuple(row.name for row in LIVE_TOOLS if row.error_check)
 ERROR_CHECK_ENV = "TD_LIVE_ERROR_CHECK"     # "0" / "off" / "false" / "no" switches it off
 ERROR_CHECK_TIMEOUT = 5.0                   # seconds for each read of the check
 ERROR_CHECK_SHOWN = 10                      # new problems listed; the rest are counted
 _ERROR_CHECK_MESSAGE_CHARS = 300
-_PROJECT_SCOPE = "/"                        # the project, without /ui and /sys
 _INTERFACE_COMPS = ("ui", "sys")
-
-_ERROR_CHECK_SENTENCE = (
-    "\n\nAfter the edit the tool checks for new errors and warnings: in the edited "
-    "component, or in the whole project for a rename or delete. It adds only problems "
-    "that were not there before the edit; nothing is added when there is nothing new. "
-    "A node that nothing uses shows its errors only once it cooks."
-)
-for _tool in TD_LIVE_TOOLS:
-    if _tool.name in ERROR_CHECK_TOOLS:
-        _tool.description = (_tool.description or "") + _ERROR_CHECK_SENTENCE
 
 _NOT_COVERED_NOTE = (
     "Not covered by this check: an expression elsewhere that still uses the old name "
@@ -3465,37 +3133,10 @@ def _error_check_on() -> bool:
     return os.environ.get(ERROR_CHECK_ENV, "").strip().lower() not in ("0", "off", "false", "no")
 
 
-def _parent_scope(path) -> str:
-    """The component an operator sits in; the project for one at the top."""
-    if not isinstance(path, str) or not path.startswith("/"):
-        return _PROJECT_SCOPE
-    head = path.rstrip("/").rsplit("/", 1)[0]
-    return head or _PROJECT_SCOPE
-
-
 def _error_check_plan(tool_name: str, args: dict):
     """``(scope, renames_or_deletes)`` for an edit tool; None for any other tool."""
-    if tool_name == "create_td_node":
-        parent = args.get("parent_path")
-        ok = isinstance(parent, str) and parent.startswith("/") and parent != "/"
-        return (parent.rstrip("/") if ok else _PROJECT_SCOPE), False
-    if tool_name == "update_td_node_parameters":
-        properties = args.get("properties")
-        if isinstance(properties, dict) and "name" in properties:
-            return _PROJECT_SCOPE, True
-        return _parent_scope(args.get("node_path")), False
-    if tool_name == "delete_td_node":
-        return _PROJECT_SCOPE, True
-    if tool_name == "wire_td_node":
-        return _parent_scope(args.get("node_path")), False
-    if tool_name == "exec_node_method":
-        if args.get("method") == "destroy":
-            return _PROJECT_SCOPE, True
-        return _parent_scope(args.get("node_path")), False
-    if tool_name == "execute_python_script":
-        where = args.get("check_path")
-        return (where.rstrip("/") or _PROJECT_SCOPE) if where else _PROJECT_SCOPE, False
-    return None
+    row = _ROWS_BY_NAME.get(tool_name)
+    return row.error_check(args) if row is not None and row.error_check else None
 
 
 def _check_path_refusal(args: dict) -> Optional[str]:

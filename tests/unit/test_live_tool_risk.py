@@ -136,7 +136,7 @@ def test_every_client_tool_is_mapped_one_to_one(live):
         f"client<->map mismatch: only-in-map={mapped - tool_names}, "
         f"only-in-tools={tool_names - mapped}"
     )
-    assert len(risk) == len(tool_names) == 24  # W-A2 added get_glsl_status; ticket 39 wire_td_node; ticket 40 get_cook_performance
+    assert len(risk) == len(tool_names) == len(live.LIVE_TOOLS)   # one row per tool (ticket 60)
 
 
 # --------------------------------------------------------------------------

@@ -952,3 +952,156 @@ def test_a_relative_path_after_a_save_elsewhere_is_read_from_the_new_folder(td_l
     r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
     assert r["success"] is False and proj.calls == []
     assert "b.1.toe" in r["error"] and "already exists" in r["error"]
+
+
+# ---- ticket 135, finding 46: a save that may not have run does not move the folder ----
+#
+# Code review of 2026-12-23, range 8. Since MCP API 1.16.0 the guard read a relative
+# path in the folder of the last save it had walked past, also when that save sat in a
+# ``try`` body or a handler and may not have run: ``try: risky(); project.save
+# ('C:/other/a.toe')`` / ``except: pass`` / ``project.save('b.toe')`` passed with
+# ``b.toe`` in the project folder, which 1.15.0 refused. The other way round, a save in
+# a branch, a loop or a function never moved the folder, so a relative path was not
+# read where that save would have put the project. A save that may or may not have run
+# leaves two folders the project can be in; a later relative path is read in both.
+
+_MAY_NOT_HAVE_RUN = [
+    "try:\n    op('/nothing')\n    project.save('<dir>/sub/a.1.toe')\nexcept Exception:\n    pass",
+    "try:\n    op('/nothing')\nexcept Exception:\n    project.save('<dir>/sub/a.1.toe')",
+    "try:\n    op('/nothing')\nexcept Exception:\n    pass\nelse:\n    project.save('<dir>/sub/a.1.toe')",
+    "if len('a') == 2:\n    project.save('<dir>/sub/a.1.toe')",
+    "for _ in ():\n    project.save('<dir>/sub/a.1.toe')",
+    "def snap():\n    project.save('<dir>/sub/a.1.toe')",
+]
+
+
+@pytest.mark.parametrize("first", _MAY_NOT_HAVE_RUN)
+def test_a_relative_path_is_still_read_in_the_folder_a_save_that_may_not_have_run_left(
+        td_like, tmp_path, first):
+    """The save to ``sub`` may not have run: the project can still be where it was,
+    and ``b.1.toe`` is there."""
+    (tmp_path / "sub").mkdir()
+    script = first + "\nproject.save('b.1.toe')\n"
+    r, proj = _script_save(td_like, tmp_path, script, {"b.1.toe": b"the user's b.1"},
+                           prefs=_Prefs(value=0))
+    assert r["success"] is False, "a save that may not have run moved the folder"
+    assert proj.calls == []
+    assert (tmp_path / "b.1.toe").read_bytes() == b"the user's b.1"
+    assert os.path.join(str(tmp_path), "b.1.toe") in r["error"]
+    assert "already exists" in r["error"]
+
+
+@pytest.mark.parametrize("first", _MAY_NOT_HAVE_RUN)
+def test_a_relative_path_is_also_read_in_the_folder_a_save_that_may_have_run_moved_to(
+        td_like, tmp_path, first):
+    """The save to ``sub`` may have run: the project can be in ``sub``, and
+    ``b.1.toe`` is there."""
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b.1.toe").write_bytes(b"the user's b.1")
+    script = first + "\nproject.save('b.1.toe')\n"
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
+    assert r["success"] is False, "a save that may have run did not count for the folder"
+    assert proj.calls == []
+    assert os.path.join(str(tmp_path), "sub", "b.1.toe") in r["error"]
+    assert "already exists" in r["error"]
+
+
+@pytest.mark.parametrize("first", _MAY_NOT_HAVE_RUN)
+def test_a_relative_path_free_in_both_folders_goes_through(td_like, tmp_path, first):
+    (tmp_path / "sub").mkdir()
+    script = first + "\nproject.save('b.1.toe')\n"
+    r, _proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
+    assert r["success"] is True, r.get("error")
+
+
+def test_the_refusal_says_why_the_file_is_read_in_that_folder(td_like, tmp_path):
+    (tmp_path / "sub").mkdir()
+    script = _MAY_NOT_HAVE_RUN[0] + "\nproject.save('b.1.toe')\n"
+    r, _proj = _script_save(td_like, tmp_path, script, {"b.1.toe": b"the user's b.1"},
+                            prefs=_Prefs(value=0))
+    assert r["success"] is False
+    there = os.path.join(str(tmp_path), "b.1.toe")
+    assert (f"project.save('b.1.toe') can land on {there}, which already exists: an earlier "
+            "project.save in this script moves the project to another folder only if it "
+            "runs, and a relative path is read in the folder the project is in by then. "
+            "That can open TouchDesigner's overwrite dialog.") in r["error"]
+    assert 'save_td_project(mode="increment")' in r["error"]
+
+
+def test_a_save_that_ran_for_sure_makes_the_folder_known_again(td_like, tmp_path):
+    """After the ``try`` the project is in one of two folders. The next save, at the
+    top level and with a whole path, has run by the time the relative one does: the
+    project is in ``other``, and ``b.1.toe`` in the first folder is not in the way."""
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "other").mkdir()
+    script = (_MAY_NOT_HAVE_RUN[0] + "\nproject.save('<dir>/other/x.1.toe')\n"
+              "project.save('b.1.toe')\n")
+    r, proj = _script_save(td_like, tmp_path, script, {"b.1.toe": b"the user's b.1"},
+                           prefs=_Prefs(value=0))
+    assert r["success"] is True, r.get("error")
+    assert (tmp_path / "other" / "b.1.toe").exists()
+    assert (tmp_path / "b.1.toe").read_bytes() == b"the user's b.1"
+
+
+def test_a_relative_save_after_a_save_that_may_not_have_run_may_write_in_either_folder(
+        td_like, tmp_path):
+    """``b.1.toe`` lands in the first folder or in ``sub``. A later save with a whole
+    path onto either of them may land on it."""
+    (tmp_path / "sub").mkdir()
+    for folder in ("<dir>", "<dir>/sub"):
+        script = (_MAY_NOT_HAVE_RUN[0] + "\nproject.save('b.1.toe')\n"
+                  f"project.save('{folder}/b.1.toe')\n")
+        r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
+        assert r["success"] is False and proj.calls == [], folder
+        assert "which another project.save in this script may write" in r["error"], folder
+
+
+def test_the_same_relative_name_twice_after_such_a_save_is_refused(td_like, tmp_path):
+    (tmp_path / "sub").mkdir()
+    script = _MAY_NOT_HAVE_RUN[0] + "\nproject.save('b.1.toe')\nproject.save('b.1.toe')\n"
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
+    assert r["success"] is False and proj.calls == []
+    assert "may write" in r["error"]
+
+
+def test_a_relative_path_after_a_top_level_save_elsewhere_is_not_read_in_the_old_folder(
+        td_like, tmp_path):
+    """The second class the 1.16.0 change allows again (the first: a script that
+    switches the preference off for its save). The first save has run by the time the
+    second does, so the project is in ``sub``: ``b.1.toe`` in the folder it left is
+    not in the way. A component older than 1.16.0 read it there and refused."""
+    (tmp_path / "sub").mkdir()
+    script = "project.save('<dir>/sub/a.1.toe')\nproject.save('b.1.toe')\n"
+    r, proj = _script_save(td_like, tmp_path, script, {"b.1.toe": b"the user's b.1"},
+                           prefs=_Prefs(value=0))
+    assert r["success"] is True, r.get("error")
+    assert (tmp_path / "sub" / "b.1.toe").exists()
+    assert (tmp_path / "b.1.toe").read_bytes() == b"the user's b.1"
+
+
+def test_a_save_in_a_try_without_a_handler_has_run_by_the_time_the_next_one_does(
+        td_like, tmp_path):
+    """``try`` / ``finally`` without a handler: had the body stopped, the script
+    would have ended there."""
+    (tmp_path / "sub").mkdir()
+    script = ("try:\n    project.save('<dir>/sub/a.1.toe')\nfinally:\n    pass\n"
+              "project.save('b.1.toe')\n")
+    r, _proj = _script_save(td_like, tmp_path, script, {"b.1.toe": b"the user's b.1"},
+                            prefs=_Prefs(value=0))
+    assert r["success"] is True, r.get("error")
+
+
+def test_a_try_inside_a_try_hands_its_folders_on(td_like, tmp_path):
+    """The inner body's save may not have run, and neither may the outer body as a
+    whole: after both, the first folder and ``sub`` are possible."""
+    (tmp_path / "sub").mkdir()
+    script = ("try:\n    try:\n        op('/nothing')\n        project.save('<dir>/sub/a.1.toe')\n"
+              "    except KeyError:\n        pass\nexcept Exception:\n    pass\n"
+              "project.save('b.1.toe')\n")
+    r, proj = _script_save(td_like, tmp_path, script, {"b.1.toe": b"the user's b.1"},
+                           prefs=_Prefs(value=0))
+    assert r["success"] is False and proj.calls == []
+    (tmp_path / "b.1.toe").unlink()
+    (tmp_path / "sub" / "b.1.toe").write_bytes(b"the user's b.1")
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
+    assert r["success"] is False and proj.calls == []

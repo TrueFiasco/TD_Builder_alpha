@@ -1,7 +1,7 @@
 {
  "about": "Written by build_standalone_tox.py beside the .tox it built: sha256 of the .tox and of each file it embeds (CRLF folded to LF). Checked by tests/unit/test_webserver_standalone_boot.py.",
- "built_from": "MCP API 1.19.0 @ 61993720",
- "tox_sha256": "9e2076cf4eba99920c767ba8c00d6314d5bc945a37b9380f5367b9025bcbb1db",
+ "built_from": "MCP API 1.19.0 @ 24ad7325",
+ "tox_sha256": "b227c768ed41ac8f48af8ff1d73a627f154a1b9e1ab79ba9b96f174dc8fc51f0",
  "files": {
   "import_modules.py": "1dc4b48352f7e8899d891b3870597aed50545f5ece35a2c36c1ea7cfff2ddac8",
   "modules/bootstrap_mcp.py": "ef6dda4b08a17a5f6e41ffa570b0971dd2d771215ec56f1c4aaaa91b4e47f6cd",
@@ -17,7 +17,7 @@
   "modules/mcp/services/api_service.py": "35e2090f4547d3c7a3b90120091eb54511bb2118977be18e7881f8aaa0b78d5f",
   "modules/mcp/services/capture_service.py": "a943a9458945dd619c839f28a4ec76a50f46259213479f3b4b85d5d2cf953e72",
   "modules/mcp/services/error_monitor.py": "a791709cf7a45d0a1b20cc491576e9160216577264a5c632190d6a8bb780e3b7",
-  "modules/mcp/services/glsl_status.py": "49fd1338c1aa366b7dfb76f7a9abee2eeb759b880ae2de96af39d4b2c7eae1f2",
+  "modules/mcp/services/glsl_status.py": "6c28eef0bc8682cb8886023c249cade7bdc3bc55af1c1be4f9d6ac97f87f640a",
   "modules/td_server/openapi_server/openapi/openapi.yaml": "8182b654b8beb1cc7598cb3e45194f109c13675d6d9be0512806f8de60dd21b3",
   "modules/utils/auth.py": "579819b0ade495efcb1f6a67120b44d152f2bb59e8b2e16859afdbd43dd8382d",
   "modules/utils/config.py": "eaa6c5b1a3a218b91e6a1397b0701c9ad0aab1849122b483ff9466a84494b1d3",
@@ -30,7 +30,7 @@
   "modules/utils/request_limit.py": "4a0c73aecb2a71f9f89531570d14e7b2172ae5e718c3d857f0da14bc341bd6a5",
   "modules/utils/result.py": "7423bfece8fe379a848a20c7fc50b0aa3ec921f7a254d87a02f344371192e8f6",
   "modules/utils/serialization.py": "a34682a750b6dd9afda4288d3b7224feda740ccdcef842837f12f313b5522991",
-  "modules/utils/td_errors.py": "53c42afc2890c4576e7f1c82b5e8c45507fce020c43c2e6d4efec25627043e9f",
+  "modules/utils/td_errors.py": "9f1072a09764aa89877f7cfdf833c4bcc1fc62c5a36f07cf3c8ccfb1328e4da1",
   "modules/utils/td_wires.py": "fdea45de94997949c02f63e140ed5be2399bcc454fe50ecbc49cc9a587ab4121",
   "modules/utils/types.py": "d5da07f582bf83b89a3325f4c202e07002f83a810114986fe09f88c82519a8c2",
   "modules/utils/undo.py": "d1ac5dbdeaf50a86fb619188d5bb2b08bd5450ae5b10b08d3c95bf3629508551",

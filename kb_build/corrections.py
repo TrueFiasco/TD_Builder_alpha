@@ -21,6 +21,10 @@ Then it checks every menu list of an operator the measurement covers against
 the measurement (check_menus) and raises on any difference, so a build whose
 menu words did not all come from TouchDesigner fails. menu_record() writes that
 down for the registry's metadata.
+
+The value a new operator starts with, where it is not the declared default, is
+data of its own (starting_values_path, made by gen_starting_values.py); load()
+adds it and apply() writes it on the parameter as ``starts_at``.
 """
 from __future__ import annotations
 
@@ -37,6 +41,8 @@ DATA_DIR = Path(__file__).resolve().parent / "corrections_data"
 
 # On the record of a menu that keeps a word that is not on its list.
 ANY_WORD = "keeps_any_word"
+# On a parameter that starts elsewhere than its declared default: {"val": ...} or {"expr": ...}.
+STARTS_AT = "starts_at"
 
 
 class CorrectionError(ValueError):
@@ -62,10 +68,15 @@ def any_word_path(td_build: str) -> Path:
     return DATA_DIR / f"menus-that-keep-any-word-{_tail(td_build)}.json"
 
 
+def starting_values_path(td_build: str) -> Path:
+    return DATA_DIR / f"starting-values-{_tail(td_build)}.json"
+
+
 def input_paths(td_build: str) -> list[Path]:
     """The tracked files load() reads (for sources.lock)."""
     extra = any_word_path(td_build)
-    return [data_path(td_build), measured_names_path(td_build)] + [extra] * extra.is_file()
+    return [data_path(td_build), measured_names_path(td_build),
+            starting_values_path(td_build)] + [extra] * extra.is_file()
 
 
 def _add_any_word(data: dict, path: Path) -> None:
@@ -87,18 +98,20 @@ def _add_any_word(data: dict, path: Path) -> None:
 
 def load(td_build: str) -> tuple[dict, dict[str, set[str]]]:
     """(corrections, {operator name: measured parameter names}) for a build.
-    Raises when either file is missing or names another build. The menus that keep
-    any word include those of any_word_path() when that file is there."""
-    p, n = data_path(td_build), measured_names_path(td_build)
-    for f in (p, n):
+    Raises when a file is missing or names another build. The corrections include the
+    starting values and, when any_word_path() is there, its menus that keep any word."""
+    p, n, s = data_path(td_build), measured_names_path(td_build), starting_values_path(td_build)
+    for f, made_by in ((p, "gen_corrections"), (n, "gen_corrections"), (s, "gen_starting_values")):
         if not f.is_file():
             raise CorrectionError(
                 f"no KB corrections for TouchDesigner {td_build}: {f} is missing. "
-                f"Generate them with kb_build/gen_corrections.py.")
-    data = json.loads(p.read_text(encoding="utf-8"))
-    if str(data.get("td_build")) != str(td_build):
-        raise CorrectionError(f"{p.name} is for TouchDesigner {data.get('td_build')}, "
-                              f"the census for {td_build}")
+                f"Generate them with kb_build/{made_by}.py.")
+    data, starts = (json.loads(f.read_text(encoding="utf-8")) for f in (p, s))
+    for f, doc in ((p, data), (s, starts)):
+        if str(doc.get("td_build")) != str(td_build):
+            raise CorrectionError(f"{f.name} is for TouchDesigner {doc.get('td_build')}, "
+                                  f"the census for {td_build}")
+    data[STARTS_AT] = starts["operators"]
     if any_word_path(td_build).is_file():
         _add_any_word(data, any_word_path(td_build))
     measured: dict[str, set[str]] = {}
@@ -259,7 +272,8 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
                              "groups", "group_members", "group_members_refreshed", "stale_members",
                              "types", "limits", "former_names", "menu_blocks", "new_operators",
                              "descriptions", "machine_menus", "updated", "menu_words",
-                             "menu_words_filled", "typed_menu", "former_words", "any_word")}
+                             "menu_words_filled", "typed_menu", "former_words", "any_word",
+                             STARTS_AT)}
     by_key = {(o.get("family"), o.get("name")): o for o in operators}
 
     def find(fam: str, name: str, why: str) -> dict:
@@ -515,8 +529,8 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
         by_key[(fam, name)] = rec
         counts["new_operators"] += 1
 
-    # The marks on single menus, once every operator is in.
-    def marked(key: str):
+    # What is said about single parameters, once every operator is in.
+    def named(key: str):
         by_name = {o.get("name"): o for o in operators}
         for name, codes in data.get(key, {}).items():
             for code in codes:
@@ -524,20 +538,28 @@ def apply(operators: list[dict], data: dict, measured: dict[str, set[str]], *,
                         if p.get("code") == code]
                 if not hits:
                     raise CorrectionError(f"{key}: {name}.{code} is not in the registry")
-                yield from hits
+                for p in hits:
+                    yield name, code, p
 
-    for p in marked("machine_menus"):
+    for _, _, p in named("machine_menus"):
         if p.get("type") != "menu":
             p["type"] = "menu"
             counts["typed_menu"] += 1
         p[machine_menus.MARK] = True
-    for p in marked(ANY_WORD):
+    for _, _, p in named(ANY_WORD):
         counts["any_word"] += not p.get(ANY_WORD)
         p[ANY_WORD] = True
 
     # Menus filled from the machine keep no values, whichever source listed them.
     for o in operators:
         counts["machine_menus"] += machine_menus.strip_all(o.get("parameters") or [])
+
+    for name, code, p in named(STARTS_AT):
+        if p.get(machine_menus.MARK):
+            raise CorrectionError(f"{STARTS_AT}: {name}.{code} is a menu filled from the machine")
+        start = data[STARTS_AT][name][code]
+        counts[STARTS_AT] += p.get(STARTS_AT) != start
+        p[STARTS_AT] = dict(start)
 
     # A pointer must point somewhere real.
     for name, lc in data.get("lifecycle", {}).items():
@@ -647,4 +669,5 @@ def summary_line(counts: dict[str, int]) -> str:
         f"  edit 19 old menu words still accepted: {c['former_words']}",
         f"  menus TouchDesigner fills from the machine, values dropped: {c['machine_menus']}",
         f"  menus that keep any word, marked: {c['any_word']}",
+        f"  parameters that start elsewhere than their default: {c[STARTS_AT]}",
     ])

@@ -1,0 +1,428 @@
+# =========================================================================
+# CUSTOM UNIFORMS - How to add time, colors, parameters
+# =========================================================================
+custom_uniforms:
+  description: "Custom uniforms are defined in the 'uniforms' array and bound via parameter expressions."
+
+  time_pattern:
+    description: "How to add animated time to GLSL shaders"
+    network_json:
+      uniforms:
+        - name: "uTime"
+          value: 0
+          expr: "absTime.seconds"
+    shader_usage: |
+      uniform float uTime;
+      void main() {
+        float t = uTime;  // Animated time in seconds
+        // ... use t for animation
+      }
+    common_expressions:
+      - expr: "absTime.seconds"
+        description: "Total seconds since TD started (float)"
+        long_runs: "A float uniform keeps 24 bits: steps grow to 1/128 s after a day, 1/16 s after a week. For installations running many hours, wrap it where the animation repeats: absTime.seconds % period"
+      - expr: "absTime.frame"
+        description: "Current frame number"
+      - expr: "me.time.seconds"
+        description: "Operator's local time"
+
+  color_pattern:
+    description: "How to pass color values to GLSL"
+    network_json:
+      uniforms:
+        - name: "uColor"
+          value: [1.0, 0.5, 0.2, 1.0]
+    shader_usage: |
+      uniform vec4 uColor;
+      out vec4 fragColor;
+      void main() {
+        fragColor = TDOutputSwizzle(texture(sTD2DInputs[0], vUV.st) * uColor);
+      }
+
+  float_parameter:
+    description: "Bind a slider/float parameter"
+    network_json:
+      uniforms:
+        - name: "uIntensity"
+          value: 1.0
+          expr: "op('control')['intensity']"
+    shader_usage: "uniform float uIntensity;"
+
+# =========================================================================
+# GLSL RESERVED WORDS - Avoid these as variable names (Bug #4 fix)
+# =========================================================================
+glsl_reserved_words:
+  description: "These words cannot be used as variable, function, or type names in GLSL."
+
+  # Core language reserved words that cause compile errors
+  keywords:
+    - active       # Common mistake - use 'isActive'
+    - input        # Use 'inputVal' or 'myInput'
+    - output       # Use 'outputVal' or 'myOutput'
+    - attribute
+    - const
+    - uniform
+    - varying
+    - buffer
+    - shared
+    - coherent
+    - volatile
+    - restrict
+    - readonly
+    - writeonly
+    - atomic_uint
+    - layout
+    - centroid
+    - flat
+    - smooth
+    - noperspective
+    - patch
+    - sample
+    - break
+    - continue
+    - do
+    - for
+    - while
+    - switch
+    - case
+    - default
+    - if
+    - else
+    - subroutine
+    - in
+    - out
+    - inout
+    - true
+    - false
+    - invariant
+    - precise
+    - discard
+    - return
+    - struct
+    - void
+
+  # Type names - also reserved
+  types:
+    - float
+    - double
+    - int
+    - uint
+    - bool
+    - vec2
+    - vec3
+    - vec4
+    - dvec2
+    - dvec3
+    - dvec4
+    - ivec2
+    - ivec3
+    - ivec4
+    - uvec2
+    - uvec3
+    - uvec4
+    - bvec2
+    - bvec3
+    - bvec4
+    - mat2
+    - mat3
+    - mat4
+    - sampler1D
+    - sampler2D
+    - sampler3D
+    - samplerCube
+
+  # Safe naming patterns to avoid collisions
+  safe_prefixes:
+    - "is"      # isActive, isVisible
+    - "has"     # hasInput, hasAlpha
+    - "my"      # myInput, myOutput
+    - "the"     # theResult, theColor
+    - "u"       # uTime, uColor (for uniforms)
+    - "v"       # vPosition (for varyings)
+    - "f"       # fResult (for floats)
+
+  safe_suffixes:
+    - "Val"     # inputVal, outputVal
+    - "Data"    # inputData
+    - "Value"   # activeValue
+    - "Var"     # tempVar
+
+# =========================================================================
+# STANDALONE SHADER PATTERN - GLSL TOP with no inputs
+# =========================================================================
+standalone_shader_pattern:
+  description: "When creating procedural shaders (noise, patterns) with NO inputs connected."
+
+  # CRITICAL: TouchDesigner auto-provides these - do NOT declare them in your shader!
+  # - #version 450 core (TD prepends this automatically)
+  # - in vec3 vUV (TD provides fragment UV coordinates)
+
+  available_uniforms:
+    - "uTDOutputInfo.res.zw  // Output resolution (.zw = w,h; .xy = inverse 1/w,1/h)"
+    - "vUV  // Fragment UV coordinates (TD-provided, do NOT declare)"
+    - "Custom uniforms from 'uniforms' array"
+
+  NOT_available_without_inputs:
+    - "uTD2DInfos  // No inputs = no input info"
+    - "sTD2DInputs  // No inputs = no textures to sample"
+
+  complete_example:
+    description: "Standalone procedural noise shader with animation"
+    network_json:
+      name: "procedural_noise"
+      type: "glslTOP"
+      parameters:
+        outputresolution: "custom"  # a menu
+        resolution: [1920, 1080]    # written as resolutionw/h
+      uniforms:
+        - name: "uTime"
+          value: 0
+          expr: "absTime.seconds"
+        - name: "uScale"
+          value: 5.0
+    shader_code: |
+      // IMPORTANT: Do NOT include #version or 'in vec3 vUV' - TD provides these!
+      uniform float uTime;
+      uniform float uScale;
+      out vec4 fragColor;
+
+      // Simple noise function
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+      }
+
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
+
+      void main() {
+        vec2 uv = vUV.st;  // vUV is provided by TD
+        vec2 res = uTDOutputInfo.res.zw;  // .zw = output resolution (w,h)
+        float aspect = res.x / res.y;
+        uv.x *= aspect;
+
+        float n = noise(uv * uScale + uTime * 0.5);
+        fragColor = TDOutputSwizzle(vec4(vec3(n), 1.0));
+      }
+
+glsl_top:
+  # CRITICAL: TD auto-provides #version, vUV and sTD2DInputs[] - do NOT include them in shader code!
+  template: |
+    // TD declares the #version line, vUV (a vec3) and sTD2DInputs[]: do not write them
+    out vec4 fragColor;
+    void main() {
+        vec4 c = texture(sTD2DInputs[0], vUV.st);  // vUV is TD-provided
+        fragColor = TDOutputSwizzle(c);
+    }
+  guidelines:
+    - Sample inputs with texture(sTD2DInputs[i], vUV.st) -- there is no TDTexture2D helper.
+    - Keep branches simple; avoid dynamic loops for performance.
+    - Declare outputs explicitly: out vec4 fragColor;
+    - For multi-input, document channel meaning (e.g., input0=color, input1=mask).
+    - Validate compile logs in TD (the info DAT); write no #version line, TD adds it.
+  resolution_uniforms:
+    input_resolution: "uTD2DInfos[0].res.zw"
+    output_resolution: "uTDOutputInfo.res.zw"
+    inverse_output: "uTDOutputInfo.res.xy"
+    note: "res = vec4(1/w,1/h,w,h): resolution is .zw, inverse is .xy. Use uTDOutputInfo for OUTPUT res, uTD2DInfos[i] for INPUT res."
+  common_params:
+    - name: resolution_uniform
+      example: "vec2 res = uTDOutputInfo.res.zw;  // For output resolution"
+    - name: input_resolution
+      example: "vec2 inputRes = uTD2DInfos[0].res.zw;  // For input 0 resolution"
+    - name: channel_mask
+      example: "fragColor = vec4(color.rgb * mask.r, 1.0);"
+  templates:
+    pass_through:
+      description: "Sample input0 and write to fragColor."
+      # NOTE: TD auto-provides #version, vUV and sTD2DInputs[] - do NOT include them!
+      code: |
+        // TD declares the #version line, vUV (a vec3) and sTD2DInputs[]: do not write them
+        out vec4 fragColor;
+        void main() {
+            fragColor = TDOutputSwizzle(texture(sTD2DInputs[0], vUV.st));
+        }
+      td_version: "2023.1"
+      evidence:
+        - source_path: "extracted_facts/td_glsl_knowledge.json"
+          chunk_id: "glsl_top_pass_through"
+          excerpt_hash: "sha256:pass"
+    mask_multiply:
+      description: "Multiply color input by mask input (r channel)."
+      # NOTE: TD auto-provides #version, vUV and sTD2DInputs[] - do NOT include them!
+      code: |
+        // TD declares the #version line, vUV (a vec3) and sTD2DInputs[]: do not write them
+        out vec4 fragColor;
+        void main() {
+            vec4 color = texture(sTD2DInputs[0], vUV.st);
+            float m = texture(sTD2DInputs[1], vUV.st).r;
+            fragColor = TDOutputSwizzle(vec4(color.rgb * m, color.a));
+        }
+      td_version: "2023.1"
+      evidence:
+        - source_path: "extracted_facts/td_glsl_knowledge.json"
+          chunk_id: "glsl_top_mask"
+          excerpt_hash: "sha256:mask"
+
+glsl_mat:
+  # Source: KB/wiki_supplemental/Write_a_GLSL_Material.md. TD adds #version and declares
+  # TDPos(), TDTexCoord(), TDDeform(), TDWorldToProj(); do not write them yourself.
+  vertex_template: |
+    // SOP geometry. On a POP, TDTexCoord gives no UVs: declare Tex on the Attributes page, read TDTexAttrib_Tex(0).st
+    out vec2 vTexCoord;
+    void main() {
+        vTexCoord = TDTexCoord(0u).st;
+        gl_Position = TDWorldToProj(TDDeform(TDPos()));
+    }
+  pixel_template: |
+    // sTD2DInputs is a GLSL TOP name. A GLSL MAT reads a TOP through its Samplers page:
+    // sampler0name = 'sColorMap', sampler0top = the TOP; declare it at the TOP's dimension.
+    uniform sampler2D sColorMap;
+    in vec2 vTexCoord;
+    out vec4 fragColor;
+    void main() {
+        TDCheckDiscard();
+        vec4 color = texture(sColorMap, vTexCoord);
+        TDAlphaTest(color.a);
+        fragColor = TDOutputSwizzle(color);
+    }
+  guidelines:
+    - Pass the final colour through TDOutputSwizzle(). TD's own default pixel shader also calls TDCheckDiscard() first and TDAlphaTest(alpha) before output; both do nothing when the feature is off.
+    - uTDGeneral exists here (ambientColor, viewport only; no time). It does not exist in a GLSL TOP.
+    - Position with gl_Position = TDWorldToProj(TDDeform(TDPos())); a hand-built matrix product skips instancing, deforms and multi-camera rendering.
+    - Pass UVs through from VS; avoid recomputing in PS.
+    - For instancing, TDDeform() already applies the instance transform; use TDInstanceID(), not gl_InstanceID, for the instance index.
+    - Textures come from the Samplers page (sampler0name + sampler0top), declared in source as uniform sampler2D <name>.
+    - Write no #version line; TD adds it.
+    - Keep PS side effects minimal; no imageStore unless using compute.
+  templates:
+    textured_mat:
+      description: "Basic textured GLSL MAT (VS+PS)."
+      vertex: |
+        // SOP geometry. On a POP, TDTexCoord gives no UVs: declare Tex on the Attributes page, read TDTexAttrib_Tex(0).st
+        out vec2 vTexCoord;
+        void main() {
+            vTexCoord = TDTexCoord(0u).st;
+            gl_Position = TDWorldToProj(TDDeform(TDPos()));
+        }
+      pixel: |
+        // Samplers page: sampler0name = 'sColorMap', sampler0top = the TOP
+        uniform sampler2D sColorMap;
+        in vec2 vTexCoord;
+        out vec4 fragColor;
+        void main() {
+            TDCheckDiscard();
+            vec4 color = texture(sColorMap, vTexCoord);
+            TDAlphaTest(color.a);
+            fragColor = TDOutputSwizzle(color);
+        }
+      td_version: "2023.1"
+      evidence:
+        - source_path: "extracted_facts/td_glsl_knowledge.json"
+          chunk_id: "glsl_mat_basic"
+          excerpt_hash: "sha256:mat"
+
+glsl_pop:
+  description: "Particle update via GLSL TOP (ping-pong) or GLSL MAT on instanced geo. Not GLSL POP code: a GLSL POP shader uses TDIndex() and TDIn_<attr>() (wiki: Write a GLSL POP)."
+  patterns:
+    ping_pong_top:
+      steps:
+        - "Use two 32-bit GLSL TOPs storing RGBA = position/velocity."
+        - "Fragment shader reads previous buffer, applies forces, writes next state."
+        - "Use texelFetch with integer coords for stable indexing."
+      gotchas:
+        - "Clamp UVs; avoid sampling outside texture."
+        - "Seed RNG deterministically for reproducibility."
+    instanced_mat:
+      steps:
+        - "Store particle state in CHOP/SOP, instance via Geometry COMP + GLSL MAT."
+        - "Read instance attributes in VS (P, N, uv, instance attributes)."
+        - "Apply billboarding in VS if rendering sprites."
+      gotchas:
+        - "Enable instancing flags and bind instance attributes in TD."
+  templates:
+    ping_pong_update:
+      description: "GLSL TOP ping-pong update for pos/vel packed in RGBA."
+      # NOTE: TD auto-provides #version, vUV and sTD2DInputs[] - do NOT include them!
+      code: |
+        // GLSL TOP code. TD declares the #version line, vUV (a vec3) and sTD2DInputs[]
+        // input0: prev state (pos.xyz, vel.x)
+        uniform float uDt;
+        out vec4 fragColor;
+        void main() {
+            vec4 state = texture(sTD2DInputs[0], vUV.st);
+            vec3 pos = state.rgb;
+            float vx = state.a;
+            vec3 vel = vec3(vx, 0.0, 0.0);
+            vel += vec3(0.0, -9.8, 0.0) * uDt;
+            pos += vel * uDt;
+            fragColor = TDOutputSwizzle(vec4(pos, vel.x));
+        }
+      td_version: "2023.1"
+      evidence:
+        - source_path: "extracted_facts/td_glsl_knowledge.json"
+          chunk_id: "glsl_pop_ping_pong"
+          excerpt_hash: "sha256:pop"
+
+glsl_sop:
+  notes:
+    - "There is no GLSL SOP in TouchDesigner 2025, and no tdGetPointAttrib / tdSetPointAttrib. Geometry on the GPU is the GLSL POP family (GLSL POP, GLSL Advanced POP, GLSL Copy POP, GLSL Select POP)."
+
+general_glsl:
+  practices:
+    - "Always specify precision for mediump/lowp where relevant (mobile)."
+    - "Avoid undefined behavior (uninitialized variables, divergent discard)."
+    - "Use const and in/out qualifiers explicitly."
+    - "Profile texture fetch count; minimize dependent texture lookups."
+  debugging:
+    - "Write debug values to color channels; use TOP viewers."
+    - "Reduce shader to minimal repro when diagnosing compile/runtime issues."
+  performance:
+    - "Prefer vec4/ivec4 operations; avoid branching in tight loops."
+    - "Use precomputed LUTs/textures for expensive math when possible."
+
+recipes:
+  glsl_pop_minimal:
+    description: "Ping-pong GLSL TOP particle updater"
+    # NOTE: TD auto-provides #version, vUV and sTD2DInputs[] - do NOT include them!
+    snippet: |
+      // GLSL TOP code. TD declares the #version line, vUV (a vec3) and sTD2DInputs[]
+      // input0: prev state RGBA
+      uniform float uDt;
+      out vec4 fragColor;
+      void main() {
+          vec4 state = texture(sTD2DInputs[0], vUV.st);
+          vec3 pos = state.rgb;
+          vec3 vel = vec3(0.0, -9.8, 0.0) * uDt + state.a; // simplistic
+          pos += vel * uDt;
+          fragColor = TDOutputSwizzle(vec4(pos, vel.x)); // pack back; expand as needed
+      }
+    notes:
+      - "Add bounds checks and respawn logic before production."
+      - "Store velocity in separate render target for clarity when scaling."
+
+feedbackTOP:
+  description: "Feedback TOP for ping-pong buffers and trail effects"
+  required_params:
+    - name: "top"
+      description: "Target TOP to feedback from (e.g., 'glsl_sim')"
+      parm_mode: 0
+    - name: "reset input"
+      description: "Wire initial/reset state to input 0"
+  pattern: |
+    # Ping-pong simulation:
+    noise_init -> feedback_sim (input)
+    feedback_sim -> glsl_sim (input)
+    feedback_sim.top = "glsl_sim"  # Parameter points to output
+
+    # Trail effect:
+    comp_glow -> trail_feedback (input)
+    trail_feedback -> trail_level -> final_comp
+    trail_feedback.top = "final_comp"

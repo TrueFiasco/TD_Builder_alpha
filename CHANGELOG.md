@@ -3,6 +3,19 @@
 ## Unreleased
 
 ### Changed
+- **The GLSL expert receives its whole expertise** (ticket 118, the old ticket 55;
+  expertise data, the expert's config and tests; no skill text, no KB build input). The
+  expert loader cuts each expertise file at 16,000 characters, and
+  `Agents/expertise/td_glsl.yaml` was 29,088, so the GLSL expert got a little over half.
+  The file is split by top-level key, whole blocks moved and no line changed: `td_glsl.yaml`
+  keeps the rules (overview, built-ins, what TouchDesigner declares itself, anti-patterns,
+  known problems, 13,534 characters) and the new `td_glsl_templates.yaml` holds the
+  templates, custom-uniform patterns, recipes and the reserved-word list (15,553). The
+  expert's config lists both, the templates last, so the rules, `td_problems.yaml` and
+  `td_parameters.yaml` all arrive in part 2 of the three-part prompt and part 3 holds only
+  templates. Whether a model reads a third part is unmeasured. The entry leaves
+  `KNOWN_CUT`; new hermetic tests hold both files whole across the parts and the
+  templates last.
 - **GLSL POP facts the second skills A/B round got wrong** (ticket 94; guidance and KB
   notes only, the notes take effect at the next KB rebuild, no KB was built here). Five of
   the eight GLSL POP trials booked PASS hold a shader that does not compile on 2025.33550.
@@ -317,6 +330,22 @@
   repairs them. The skill lint holds `SKILL.md` to 16,000 characters and 250 lines (was
   42,000 and 500). An installed copy changes only when `scripts/install_skills.py install`
   is run.
+- **Every file of the how-to skill is one read away from its core** (ticket 113, after ticket
+  112). `reference.md` is folded in and gone: the GLSL check by hand is in `glsl.md`; the
+  old-name search, the notes on the wiring, listing and cook-cost tools and the error check
+  after an edit are in `live.md`, which now starts with a list of its sections. Eight
+  sentences that only repeated a tool's own description are dropped. A mention of a numbered
+  rule names the file that holds it, and `SKILL.md` no longer says to read "this whole file".
+  Its session-start steps are for a project open in TouchDesigner, not for an offline build.
+  `offline.md` names `td-network-analysis` for a project file the agent did not build.
+- **The how-to skill says why a POP or a material renders nothing** (ticket 119, the waiting
+  halves of tickets 42 to 44 and part of 05). `pops-and-rendering.md` gains: a POP made by a
+  script inside a Geometry COMP starts with its render flag off; points without primitives are
+  not drawn; what to check when a PBR or Phong render is black; never pulse `outputshader` from
+  a script; read an instancing field name from the source's own list; `delayed=True` on a read;
+  attributes are looked up by name. `live.md` says a wrong menu word set by a script lands on
+  the first entry with no error. Each fact was seen on 2025.33550, and the silent failures have
+  a KB note that takes effect at the next KB rebuild.
 - **The skill names the expert prompts** (ticket 20): `td-builder-howto` lists the six
   experts, what each is for and when to fetch it, and a test keeps the table, the expert
   folders and `get_expert_prompt` in step. Its manual GLSL compile check and old-name
@@ -476,6 +505,17 @@
   - *The result of the full trial is there* (ticket 93; one unknown word on 5,357 menus of
     TouchDesigner 2025.33550). It names 72 menus on 41 operators; with the four of Ouster TOP,
     which it did not try again, the next KB marks 76. The file holds names only.
+- **The KB says what a new operator starts with, where that is not the declared default**
+  (ticket 101, the KB half; build code and data only, takes effect at the next KB rebuild, no KB
+  was built here). An operator made in TouchDesigner 2025.33550 starts elsewhere on 199
+  parameters of 135 operators: time slicing is on for 69 CHOPs, a Camera COMP stands at `tz` 5,
+  a Render TOP is 1280 x 720. Each of these parameter records gets `starts_at`,
+  `{"val": ...}` or `{"expr": ...}`; `default` stays as it is. 13 of them name an operator that
+  a built file may not hold and say so with `points_at`. `metadata.starts_measured_on` names the
+  TouchDesigner build. The values come from ticket 92's measurement through the new
+  `kb_build/gen_starting_values.py`, none is typed by hand, and none comes from the machine it was
+  measured on. No search text changes, and no answer of the server is changed here; the long
+  forms (`compact=false`) pass the field on.
 - **The documents no longer say the live bridge cannot be kept to this machine.**
   Three places said the Web Server DAT binds every interface and cannot be
   restricted. Measured on TouchDesigner 2025.33070: left blank, its Local Address
@@ -632,6 +672,22 @@
 - **An overlap advisory in `td_validate` and `td_build_project`** (ticket 17, offline
   half): they name nodes that would overlap once built, docked helper DATs included
   (advisory, never an error).
+- **The rule for menu values, and an index of the KB's menu lists** (ticket 106, part A; two
+  new engine modules that nothing calls yet, so no build and no `td_validate` answer changes).
+  A menu parameter takes one of the menu's words; designs often hold its label, a position or
+  a misspelt word.
+  - `MCP/engine/core/menu_rule.py` judges one value. It writes the menu's own word only where
+    that is certain: an old word, another case, the whole label, the same letters and digits
+    (`hard_light` for `hardlight`), or a position no entry contradicts. Anything else is
+    refused with the menu's words and labels, the likely word if there is one, and
+    `{"raw": ...}` as the way to write the value unchecked. Render TOP `antialias` 4 is
+    refused: position 4 is `aa16`, and an entry `aa4` exists.
+  - `MCP/engine/core/menu_index.py` finds the KB's record for a node's parameter, also under
+    an old parameter name. It computes `menus_digest` again (ticket 95), and only a list the
+    KB build compared with TouchDesigner, unchanged since, lets the rule refuse. The published
+    KB 0.2.2 carries no such record, so on it nothing would be refused.
+  - On the staged KB for 2025.33550 the rule writes no wrong entry for 86,297 spelled labels
+    (482 refused), and for 27,561 position numbers it writes 25,800 and refuses 1,761.
 - **A skill installer with a manifest and a drift check** (ticket 23):
   `scripts/install_skills.py` (`install`/`update`, `check`, `uninstall`) copies every
   `Agents/<folder>/SKILL.md` and the files beside it, writes `.td-builder-skills.json`
@@ -655,6 +711,23 @@
   maps that could be lost (untracked, unpushed or outside git). `--check` exits 1 when
   the page is older than a ticket file or would read differently; `--offline` skips
   GitHub and says so on the page.
+  - *A blocker is a ticket number of up to three digits*, alone or in a list ("tickets 87,
+    84 and 104"). "After ticket 84" in the status line of an open ticket counts too, so
+    "ready-for-agent after tickets 84 and 88" is ready only when both are done. A longer
+    number, a date or a commit hash is never read as a ticket or a pull request.
+  - *An open ticket that waits says `blocked` beside its status* and is not under "Can
+    start now". One that says blocked while everything it waits for is done is flagged.
+  - *A status that starts with `needs-owner`, or says "asked of the owner", is the
+    owner's*; "the owner decided" is not a question. Tickets are in number order, 11
+    before 104.
+  - *A done ticket shows which acceptance criteria it did not meet.* An unticked line can end
+    in one result: ` — **partly:** …`, `**not met:**`, `**moved:** ticket N`, `**dropped:**`
+    or `**not checked:**`, each with its reason. The card lists those lines (dropped ones
+    are only counted), a moved one with the ticket it went to and that ticket's state, and
+    the warning says how many of each kind. The block "Done, with criteria still open" near
+    the top puts the most unmet first. Two results on one line, a result on a ticked line
+    and a move to no known ticket are flagged. A ticket that is not done keeps its plain
+    fraction.
 - **Each live edit is one undo step in TouchDesigner.** The webserver component wraps
   every edit it serves (create, update and delete through the node tools,
   `exec_node_method`, one whole `execute_python_script` call) in an undo block, so the

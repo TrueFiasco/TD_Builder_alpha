@@ -122,9 +122,13 @@ def test_a_sentence_that_names_a_version_names_its_row_s(row):
         f"{row.key} arrived in MCP API {row.since}; its sentence names {sorted(named)}")
 
 
+def _component_version() -> str:
+    return re.search(r'MCP_API_VERSION\s*=\s*"([\d.]+)"',
+                     VERSION_PY.read_text(encoding="utf-8")).group(1)
+
+
 def test_no_row_is_newer_than_the_component():
-    current = re.search(r'MCP_API_VERSION\s*=\s*"([\d.]+)"',
-                        VERSION_PY.read_text(encoding="utf-8")).group(1)
+    current = _component_version()
     newer = [row.key for row in ROWS
              if contract.version_tuple(row.since) > contract.version_tuple(current)]
     assert not newer, f"rows newer than MCP API {current}: {newer}"
@@ -327,19 +331,6 @@ def test_the_tools_still_written_out_by_hand_are_these():
 # The OpenAPI schema of the twelve routes it declares
 # =============================================================================
 
-# What the schema does not declare although the client sends it and the webserver
-# reads it (found by ticket 60; the routes work, the file is behind). Correcting
-# the file means rebuilding the webserver component, so it is its own change.
-# Take an entry out when the schema declares it: the test fails until you do.
-OPENAPI_GAPS = {
-    "create_node": {"parameters"},
-    "get_node_errors": {"recurse"},
-    "get_td_python_classes": {"mode"},
-    "get_module_help": {"mode"},
-}
-OPENAPI_VERSION_GAP = "1.6.0"       # info.version; the component is at MCP_API_VERSION
-
-
 def _declared(operation: dict, schema: dict):
     """``(query or body names, path names)`` an OpenAPI operation declares."""
     names = {p["name"] for p in operation.get("parameters", []) if p.get("in") == "query"}
@@ -371,23 +362,19 @@ def test_the_openapi_schema_declares_what_a_row_sends(row, operation, schema):
     sends = set(contract.wire_names(row)) | ({"script_id"} if row.keeps_result else set())
     in_path = {arg.wire_name for arg in row.args if arg.in_path}
     assert in_path == declared_in_path, row.name
-    assert sends - declared == OPENAPI_GAPS.get(row.operation, set()), (
+    assert not sends - declared, (
         f"{row.name} sends {sorted(sends - declared)} that openapi.yaml does not declare "
-        f"for {row.operation} (known gaps: {sorted(OPENAPI_GAPS.get(row.operation, set()))})")
+        f"for {row.operation}: declare it there and rebuild the component "
+        "(MCP/td-webserver/build_standalone_tox.py)")
     assert not declared - sends, (
         f"openapi.yaml declares {sorted(declared - sends)} for {row.operation}, "
         f"which {row.name} never sends")
 
 
-def test_the_openapi_gaps_name_operations_the_schema_has():
-    operations = {operation["operationId"] for _row, operation, _schema in _in_openapi()}
-    assert set(OPENAPI_GAPS) <= operations
-
-
-def test_the_openapi_version_is_a_known_gap():
-    """The schema still says 1.6.0. When it is corrected to the component's
-    version, make this test compare the two and delete the constant."""
-    assert _openapi()["info"]["version"] == OPENAPI_VERSION_GAP
+def test_the_openapi_schema_names_the_component_s_version():
+    """The schema is built into the component, so it carries the component's version:
+    a version bump that forgets the schema fails here."""
+    assert _openapi()["info"]["version"] == _component_version()
 
 
 # =============================================================================

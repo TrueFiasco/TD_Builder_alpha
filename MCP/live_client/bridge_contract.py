@@ -39,7 +39,8 @@ reason>"``, or what ``refused`` returns. A tool that needs more than one request
 (``capture_op_viewer``) keeps a hand-written ``exchange`` instead.
 
 **Adding an argument to a tool** is one ``Arg`` line in its row. If the webserver
-route is one of the twelve in ``openapi.yaml``, declare the parameter there too;
+route is one of the twelve in ``openapi.yaml``, declare the parameter there too and
+rebuild the component (the schema is built into it);
 ``tests/unit/test_bridge_contract.py`` names the row if you forget.
 
 **Adding a live tool** is one ``LiveTool`` row and its answer function in

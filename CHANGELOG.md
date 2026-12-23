@@ -4,7 +4,8 @@
 
 ### Changed
 - **Each live tool is declared once, and what an older webserver component lacks is one
-  table** (ticket 60; the live client only: no webserver change, MCP API stays 1.15.0).
+  table** (ticket 60; the live client, and the schema file inside the webserver
+  component; MCP API stays 1.15.0).
   A live tool was written in three places in `td_live_client.py`: its schema in the tool
   list, its handler, and the argument names the handler passed to the webserver. It is
   now one row of `LIVE_TOOLS` (name, description, arguments, risk class, route, answer
@@ -24,11 +25,13 @@
   row's sentence and a reply with it gives none; every version paragraph of the webserver
   README has a row; `MCP/live_tool_risk.json` agrees with the rows (the hard-coded 24 in
   two tests is gone); every row's route is one the webserver registers; `openapi.yaml`
-  declares what a row sends. That last check found the schema file behind the code in
-  five places, listed in the test as known gaps and not corrected here: `create_node`
-  lacks `parameters`, `get_node_errors` lacks `recurse`, `mode` is missing on the
-  class-list and module-help routes, and `info.version` says 1.6.0. The routes work;
-  only the file is behind.
+  declares what a row sends and carries the component's version. That last check found
+  the schema file behind the code in five places, corrected here: `create_node` gains
+  `parameters`, `get_node_errors` gains `recurse`, the class-list and module-help routes
+  gain `mode`, and `info.version` says 1.15.0 (it said 1.6.0). The webserver passes every
+  parameter to its handler whatever the schema declares, so no route answers differently;
+  `mcp_webserver_base.tox` was rebuilt because it carries the schema. A project gets the
+  corrected file with its next component swap; there is no reason to swap for this alone.
 - **KB build: guide and page text reaches search** (ticket 73; build code only, takes
   effect at the next KB rebuild, no KB was built here). Five faults ticket 56's count found:
   - *Authoring guides are split, not cut.* Every section of the ten `Write a …` guides was

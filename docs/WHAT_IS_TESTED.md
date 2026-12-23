@@ -152,10 +152,16 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     where that is not the first entry), and on a Movie File Out TOP that never recorded one menu's
     list follows another parameter inside the same script. Nothing was saved and the scratch
     components were deleted.
-  - MCP API 1.18.0 (ticket 135) has not run live yet. Its two changes are tested on stand-ins
-    and on the replies measured for 1.16.0: the folder a script's relative save is read in, and
-    the GLSL status reading only the stage a GLSL TOP's Mode runs. Where a relative
-    `project.save` lands after a save to another folder is not measured.
+  - MCP API 1.18.0 (ticket 135, pull request 222) ran as a second copy on a port of its own beside
+    the installed 1.15.0, in a scratch host. The GLSL status, on nine operators: a GLSL TOP in each
+    mode and a GLSL Multi TOP whose DAT of the other stage was deleted or emptied, a GLSL COMP
+    healthy and with a syntax error, a GLSL MAT that links and two whose link fails; three of the
+    TOPs through the installed 1.15.0 too. The save guard on the open project's folder, with two
+    scripts whose first line raises, so nothing in them ran: one refused, one let through.
+    `changeType` through `exec_node_method` on two scratch components: refused by TouchDesigner. A
+    component's own custom menu (ticket 159) goes to its first entry when a script sets a word it
+    does not list. Nothing was saved and the scratch components were deleted. **Not measured:**
+    where a relative `project.save` lands after a save to another folder in the same script.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,
     three from the palette and a changed copy of one, were loaded into a scratch container with
     cooking off, only read, and deleted. TouchDesigner gives the constant, whatever text is saved

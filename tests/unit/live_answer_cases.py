@@ -653,6 +653,11 @@ for _name, _reply in _MEASURED["mcp_api_1_16_0"].items():
 for _name, _reply in _MEASURED["mcp_api_1_16_0_file_path"].items():
     case(f"glsl.measured_file_{_name}", "get_glsl_status",
          {"file_path": _reply["file_path"]}, D(_reply))
+# Ticket 135's live run: the DAT of the stage that does not run destroyed or emptied, a
+# GLSL COMP, and a GLSL MAT whose stages compile and whose link fails.
+for _name, _reply in _MEASURED["mcp_api_1_18_0"].items():
+    case(f"glsl.measured_1_18_{_name}", "get_glsl_status",
+         {"node_path": _reply["node_path"]}, D(_reply))
 # The same operators as the installed MCP API 1.15.0 component answered about them.
 for _name, _reply in _MEASURED["mcp_api_1_15_0"].items():
     case(f"glsl.measured_older_{_name}", "get_glsl_status",
@@ -1406,6 +1411,12 @@ case("method.older_no_undo", "exec_node_method", _METHOD,
 case("method.cut", "exec_node_method", _METHOD, D(plus(METHOD, result=LONG)),
      answer_max_bytes=SMALL)
 case("method.failed", "exec_node_method", _METHOD, E("Method not found: cook2"))
+# Measured on 2025.33550 (ticket 135), on a plain Base COMP and on the one that held a
+# second bridge: the type has to be a class, and JSON carries only its name.
+case("method.change_type", "exec_node_method",
+     {"node_path": "/tdb135_host", "method": "changeType", "args": ["containerCOMP"]},
+     E("INTERNAL: Handler execution error: Invalid operator type. "
+       "Value:'containerCOMP' Type:<class 'str'>."))
 case("method.failed_cut", "exec_node_method", _METHOD, E("Method failed: " + LONG),
      answer_max_bytes=SMALL)
 case("method.request_too_large", "exec_node_method", {**_METHOD, "args": ["z" * 400]},

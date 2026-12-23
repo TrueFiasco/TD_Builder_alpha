@@ -265,6 +265,22 @@ def test_a_script_gets_the_same_answer_for_a_menu_s_own_default(svc, monkeypatch
     assert node.par.interp.writes == ["zero"] and node.par.interp.val == "linear"
 
 
+# Ticket 159, measured on 2025.33550: a component's own custom menu keeps no word its list
+# lacks. Set by script, nothing is raised and the next call reads the first entry, for a
+# list typed in and for one that comes from a table. So it is judged like any other menu.
+@pytest.mark.parametrize("words, before", [
+    (["one", "two", "three"], "two"), (["red", "green", "blue"], "green")])
+def test_a_component_s_own_custom_menu_is_judged_like_any_other(svc, monkeypatch, words, before):
+    par = _Par("Fixedmenu", words, val=before, default=words[0])
+    par.isCustom = True
+    node = _Node("Base", "COMP", "custom1", Fixedmenu=par)
+    r = update(svc, monkeypatch, node, {"Fixedmenu": "zz_other_word"})
+    assert r["success"] is False and par.writes == [] and par.val == before
+    assert "'Fixedmenu' has no word 'zz_other_word'" in r["error"] and words[1] in r["error"]
+    assert update(svc, monkeypatch, node, {"Fixedmenu": words[2]})["data"]["menuChecked"] == 1
+    assert par.val == words[2]
+
+
 # --- written as today: nothing is judged ---------------------------------------------
 def _as_today(svc, monkeypatch, node, name, value, **more):
     d = update(svc, monkeypatch, node, {name: value}, **more)["data"]

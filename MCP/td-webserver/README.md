@@ -319,7 +319,10 @@ that is not the first entry), so the answer says the value reads back differentl
 On the Movie File Out TOP the list of `videopixelformat` follows `videocodec`
 inside one script: that is the case the second judgement of a refused value is
 for. A parameter of style `Menu` can have no list at all (`menuNames` is None); it
-is written as before.
+is written as before. A component's own custom menu keeps no word its list lacks,
+whether the list is typed in or comes from a table (`menuSource`): set by script,
+nothing is raised and the next call reads the first entry. So it is judged like
+any other menu.
 
 The live server reads the KB for this once per process, at the first write that
 carries a text or a number: 2 to 3 s and a peak of about 340 MB that is released
@@ -716,7 +719,9 @@ on, any other parameter of such a component, and cooking off on a component that
 does not hold this one are not refused. A value counts as "off" when it is false
 (`false`, `0`, null) or one of the words `0`, `false`, `off`, `no`. A script can
 still do it. `exec_node_method` cannot call `changeType` on any component (the
-type cannot be sent as JSON), so that half of the question needed no rule.
+type cannot be sent as JSON), so that half of the question needed no rule:
+measured on 2025.33550 on a plain component and on the one that held a second
+bridge, TouchDesigner answers `Invalid operator type` and changes nothing.
 
 ## GLSL POP output attributes
 
@@ -777,6 +782,8 @@ between `/`, blank lines left out:
 |---|---|---|---|
 | GLSL TOP, GLSL Multi TOP | compiled | none | `Vertex Shader Compile Results:` / `Compiled Successfully` / `=============` / `Pixel Shader Compile Results:` / `Compiled Successfully` |
 | GLSL TOP | compiled, compute mode | none | `=============` / `Compute Shader Compile Results:` / `Compiled Successfully` |
+| GLSL TOP, GLSL Multi TOP | pixel mode, compute DAT destroyed (GLSL TOP: or emptied) | none, no warning | as compiled |
+| GLSL TOP | compute mode, pixel DAT destroyed | none, no warning | as compiled in compute mode |
 | GLSL TOP, GLSL Multi TOP | pixel DAT destroyed or emptied | "A pixel shader must be specified."; destroyed, also a warning about the path | first `Shader Compiling...`; after a later cook `Vertex Shader Compile Results:` / `Compiled Successfully` / `ERROR: At least both a Vertex and a Pixel shader must be provided.` |
 | GLSL TOP | `pixeldat` cleared | "A pixel shader must be specified." | `Shader Compiling...`, still so two status calls later |
 | GLSL POP, GLSL Advanced POP, GLSL Copy POP | compiled | none | `=============` / `Compute Shader Compile Results:` / `Compiled Successfully` / `==========` |
@@ -785,6 +792,9 @@ between `/`, blank lines left out:
 | GLSL POP | `computedat` cleared | none | `==========` |
 | GLSL POP | no input | "No input POP" | `==========` |
 | GLSL MAT | compiled | none | `Vertex Shader Compile Results:` / `Compiled Successfully` / `=============` / `Pixel Shader Compile Results:` / `Compiled Successfully` / `=============` / `Linked Successfully` |
+| GLSL MAT | both stages compile, the link fails | "The GLSL Shader has compile errors" | `Vertex Shader Compile Results:` / `Compiled Successfully` / `=============` / `Pixel Shader Compile Results:` / `Compiled Successfully` / `=============` / `Shader Link Results:` / `ERROR: Linking vertex and fragment stages: …` |
+| GLSL COMP | compiled | none | `Vertex Shader Compile Results:` / `Compiled Successfully` / `=============` / `Pixel Shader Compile Results:` / `Compiled Successfully` |
+| GLSL COMP | syntax error in its pixel shader | **none, and no warning**: only the Info DAT says so | `Vertex Shader Compile Results:` / `Compiled Successfully` / `=============` / `Pixel Shader Compile Results:` / `ERROR: …` |
 | GLSL MAT | pixel DAT destroyed or emptied, or `pdat` cleared | "Both a vertex and a pixel shader must be specified."; destroyed, also a warning about the path | empty |
 | GLSL Select POP | as created | none | it has no Info DAT docked and no shader DAT parameter |
 

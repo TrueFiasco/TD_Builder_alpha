@@ -77,7 +77,7 @@ def glsl_util():
 def test_the_info_dat_texts_read_as_the_live_component_read_them(glsl_util, measured):
     """Every measured Info DAT text, through the two pure readers, gives the
     ``compiled`` and ``compile_failed`` the live component sent with it."""
-    for name, reply in measured["mcp_api_1_16_0"].items():
+    for name, reply in {**measured["mcp_api_1_16_0"], **measured["mcp_api_1_18_0"]}.items():
         log = reply["compiler_log"]
         assert glsl_util.says_compiled(log) is reply["compiled"], name
         assert bool(glsl_util.scan_compiler_log(log)) is reply["compile_failed"], name
@@ -294,6 +294,69 @@ def test_the_receipt_of_a_syntax_error_is_a_failed_compile(answers):
 def test_the_receipt_of_a_compiled_shader_says_ok(answers):
     assert answers("update.measured_top_compiled").splitlines()[2] == (
         f"✅ GLSL compile OK on `{G}top_ok`.")
+
+
+# ---- ticket 135's live run on the same build, MCP API 1.18.0 -------------------------
+
+T = "/tdb135/glsl/"
+
+
+@pytest.mark.parametrize("name, op, unused", [
+    ("top_compute_dat_missing", "top_gone` (glslTOP)", ["computedat"]),
+    ("top_compute_dat_emptied", "top_empty` (glslTOP)", ["computedat"]),
+    ("top_compute_mode_pixel_dat_missing", "top_compute` (glslTOP)",
+     ["pixeldat", "vertexdat", "pdat", "vdat"]),
+    ("multi_compute_dat_missing", "multi_gone` (glslmultiTOP)", ["computedat"]),
+    ("comp_compiled", "comp_ok` (glslCOMP)", []),
+    ("mat_compiled", "mat_ok` (glslMAT)", []),
+])
+def test_the_dat_of_the_stage_that_does_not_run_leaves_a_compiled_operator_ok(
+        answers, measured, name, op, unused):
+    """Finding 47 on real operators, and a healthy GLSL COMP."""
+    assert measured["mcp_api_1_18_0"][name]["unused_shader_pars"] == unused
+    assert answers(f"glsl.measured_1_18_{name}") == f"{OK}: `{T}{op}"
+
+
+def test_a_syntax_error_names_the_pixel_dat_and_not_the_deleted_compute_dat(answers):
+    lines = answers("glsl.measured_1_18_top_syntax_error_compute_dat_missing").splitlines()
+    assert lines[0] == f"{FAILED}: `{T}top_error` (glslTOP)"
+    assert [ln for ln in lines if "source:" in ln] == [f"  source: {T}top_error_pixel"]
+
+
+def test_a_glsl_comp_with_a_syntax_error_is_a_failed_compile_though_it_reports_nothing(
+        answers, measured):
+    """TouchDesigner gives a GLSL COMP neither an error nor a warning for it: only the
+    Info DAT says so."""
+    reply = measured["mcp_api_1_18_0"]["comp_syntax_error"]
+    assert reply["errors"] == [] and reply["warnings"] == []
+    text = answers("glsl.measured_1_18_comp_syntax_error")
+    assert text.startswith(f"{FAILED}: `{T}comp_ok` (glslCOMP)")
+    assert "'tdbNotDeclared' : undeclared identifier" in text
+
+
+@pytest.mark.parametrize("name, error", [
+    ("mat_link_types_differ", "ERROR: Linking vertex and fragment stages: Types must match:"),
+    ("mat_link_input_nobody_writes",
+     "ERROR: Linking vertex and fragment stages: Input 'vTdbNobody' in fragment shader has "
+     "no corresponding output in vertex shader."),
+])
+def test_a_mat_whose_stages_compile_and_whose_link_fails_is_a_failed_compile(
+        answers, measured, name, error):
+    """Its Info DAT says "Compiled Successfully" for both stages, then names the link."""
+    log = measured["mcp_api_1_18_0"][name]["compiler_log"]
+    assert log.count("Compiled Successfully") == 2 and "Shader Link Results:\n" + error in log
+    text = answers(f"glsl.measured_1_18_{name}")
+    assert text.startswith(FAILED + ": ") and "  - " + error in text
+
+
+@pytest.mark.parametrize("name", [
+    "top_compute_dat_missing", "top_syntax_error_compute_dat_missing",
+    "top_compute_mode_pixel_dat_missing"])
+def test_the_client_answers_the_same_for_the_older_component_s_reply(answers, measured, name):
+    """1.15.0 sends the DAT of the other stage as well; the client leaves it out."""
+    older = measured["mcp_api_1_15_0"][name]
+    assert [s["dat"] for s in older["shader_sources"]].count(None) == 1
+    assert answers(f"glsl.measured_older_{name}") == answers(f"glsl.measured_1_18_{name}")
 
 
 # ---- the same operators, as the installed MCP API 1.15.0 answered about them ---------

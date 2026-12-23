@@ -1062,7 +1062,7 @@
       Since 1.16.0 it is read in `C:/other`, where the project is by then, and is
       refused when `C:/other/b.toe` exists. It stays allowed. That TouchDesigner reads a
       relative path of `project.save` in the folder of the save before it is **not
-      measured yet**: it is one of this ticket's live reads.
+      measured yet**: that read writes files and was not part of the live run.
     - The review's 99,220 script cases against its model of what a script's saves land
       on, run again: 0 where a dialog is possible and the script is let through (1.16.0:
       1,573, of which 1.15.0 refused 415). No case 1.16.0 refused goes through. 603
@@ -1096,10 +1096,10 @@
     pixel stage or its compute stage (parameter Mode) and does not use the DAT of the
     other: if the DAT named here is of the stage that does not run, it is not what is
     wrong. get_glsl_status tells which stage was compiled.`
-  - Recorded answers: 11 change and 10 are new. Nine answers about measured GLSL TOPs
-    and Multi TOPs in pixel mode with a compile error or a missing pixel DAT no longer
-    list the compute DAT as a source to edit; two receipts made of such measured
-    statuses gain the sentence above. An answer about any other operator is the same
+  - Recorded answers: 11 change and 24 are new, 14 of them from the live run below. Nine
+    answers about measured GLSL TOPs and Multi TOPs in pixel mode with a compile error or
+    a missing pixel DAT no longer list the compute DAT as a source to edit; two receipts
+    made of such measured statuses gain the sentence above. An answer about any other operator is the same
     byte for byte.
   - No change to the menu rule (`RULE_VERSION` stays 1). Ticket 108's live run had
     shown that a menu's own default which its list lacks is accepted and that
@@ -1109,6 +1109,18 @@
     answer names the word held under "read back differently". A `Menu` parameter with
     no list at all (one on the Movie File Out TOP) is written as before. Both now have
     a test on a stand-in.
+  - Measured with this component on TouchDesigner 2025.33550, as a second copy beside the
+    installed 1.15.0 (23 December 2026); the 13 GLSL replies are kept as test data:
+    - GLSL TOPs in both modes and a GLSL Multi TOP read as described above, from 1.18.0
+      and, through the client, from 1.15.0.
+    - A healthy GLSL COMP reads GLSL COMPILE OK. One with a syntax error reads GLSL
+      COMPILE FAILED, and TouchDesigner gives that operator no error and no warning.
+    - A GLSL MAT whose stages compile and whose link fails holds "Compiled Successfully"
+      twice and then the link's `ERROR:` in its Info DAT; it reads GLSL COMPILE FAILED.
+    - A component's own custom menu keeps no word its list lacks (ticket 159): it goes to
+      its first entry without an error, so refusing such a word, since 1.17.0, is right.
+    - `changeType` through `exec_node_method` is refused by TouchDesigner (`Invalid
+      operator type`), also on the component above a bridge: no rule was needed.
 - **Live bridge, MCP API 1.17.0: the live edit tools refuse and repair menu values**
   (ticket 108, menu check slice 6; rebuilt `mcp_webserver_base.tox`, swap or reload the
   component as the README says). `update_td_node_parameters` and `create_td_node` with

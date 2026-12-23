@@ -1530,6 +1530,11 @@
   model reads it (it documents neither way for a skill file), so a map in a comment
   reaches one reader or the other but not both. Both skill folders hold `.md` files only
   and pass unchanged.
+- **The skill installer asks git for the commit once per run** (ticket 178;
+  `scripts/install_skills.py`). It asked again for every skill, and for uncommitted changes
+  also of a skill it left alone; each question starts a program. And a copy of the
+  repository without a `.git` of its own has no commit now ("an unknown commit"): unpacked
+  inside another repository, its installed skills named that repository's commit.
 - **Live bridge, MCP API 1.16.0: cooking stays on above the component, the save guard
   reads a script in order, a result that cannot be read is an answer, and a GLSL operator
   is OK only when its shader compiled** (ticket 79;

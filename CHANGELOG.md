@@ -51,6 +51,22 @@
     the file as given. What TouchDesigner shows for it after loading is not measured; set
     by script, such a menu falls to its first entry (ticket 159).
   - `td_convert` keeps the form. A component of a list may use it.
+- **`td_validate` reads a parameter value the way the build does** (ticket 166). At the top
+  level of a design it refused every value written as an object under `params`,
+  `{"expr": "me.digits"}` included, with a message that printed a piece of the schema. The
+  build takes that form, and under `parameters` the same value was valid, as was an object
+  no build reads.
+  - Each form the build reads is valid under both keys: the plain value, `{"expr"}`,
+    `{"expression"}`, `{"value"}` with or without `"mode"`, `{"raw"}`, and a list of them.
+  - An object no build reads (`{"x": 1}`, `{"value": None}`) is refused under both keys and
+    at any depth, by `td_validate` and the build with one sentence, before anything is
+    written. Every such value of a design is named, not only the first.
+  - Two objects the build wrote into the file as their own Python text: a component of
+    `resolution` is now read like one of any other list (`[{"expr": "me.par.w"}, 32]`
+    writes the expression), and an object in a list for a parameter the build does not
+    split is refused with a sentence that says how to write it.
+  - Unchanged: an unknown parameter name is reported under `params` at the top level only
+    (the owner's ruling of 23 December 2026).
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"

@@ -503,8 +503,24 @@ def _cli_exe(cfg: dict) -> str:
     return exe
 
 
+# Claude Code variables a trial keeps from the shell the harness runs in: the
+# subscription token (D-A) and where Git Bash is. Every other one is dropped.
+CLAUDE_ENV_KEPT = ("CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH")
+_HOST_SESSION_ENV_RE = re.compile(
+    r"^(CLAUDE_CODE_.*|CLAUDE_AGENT_SDK_.*|CLAUDE_PREVIEW_.*|CLAUDECODE|CLAUDE_EFFORT|CLAUDE_PID)$",
+    re.IGNORECASE)
+
+
 def _subprocess_env() -> dict:
-    env = dict(os.environ)
+    # Drop what a surrounding Claude Code or desktop-app session puts in the
+    # environment (found 2026-12-23, CLI 2.1.354, by reading the requests the
+    # stand-in API records). Inherited, it gave every arm an extra instruction
+    # paragraph and the account e-mail, and the skill arm five more bundled
+    # skills: the skill list then passed Claude Code's size limit (about 8,000
+    # characters on a 200K-context model) and td-builder-howto was listed by
+    # name only, without the description that says when to load it.
+    env = {k: v for k, v in os.environ.items()
+           if k.upper() in CLAUDE_ENV_KEPT or not _HOST_SESSION_ENV_RE.match(k)}
     # D-A: subscription auth only. Strip every key-shaped credential so the
     # subprocess can only use the logged-in CLI; also strip model overrides.
     for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL",

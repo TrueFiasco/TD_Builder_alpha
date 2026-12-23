@@ -452,24 +452,69 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         parts.problems.extend([wrong] if wrong else [])
         parts.problems.extend(_same_name_problems(tree))
         parts.problems.extend(_unread_problems(tree))
-        parts.problems.extend(_raw_problems(tree))
+        parts.problems.extend(_value_problems(tree))
         _settle_texts(parts, _layout.load_docked_specs() if specs is None else specs)
     except Exception:  # noqa: BLE001 -- a design no reader can walk; the build names it
         pass
     return parts
 
 
-def _raw_problems(tree) -> List[str]:
-    """One sentence for each value that uses ``raw`` in another way than ``{"raw": X}``
-    with one text or one number (core/param_values.py, ticket 105), also as a component of
-    a list. Said here, so that the build refuses it before it writes anything."""
+def _value_problems(tree) -> List[str]:
+    """One sentence for each parameter value no build reads (core/param_values.py), also as
+    a component of a list. Said here, so that td_validate says it whichever key the value
+    stands under (ticket 166) and the build refuses it before it writes anything.
+
+    ``raw`` in another way than ``{"raw": X}`` is wrong on every node (ticket 105). For the
+    rest a value is left alone where the build does not write the parameter from it: a
+    palette component (its parameters are dropped with a warning), and what has a rule and
+    a sentence of its own (a component's custom parameters, the items of a list operator
+    whose list has a fault)."""
+    from . import custom_pars, item_lists, menu_values, param_names
     said = []
     for node in tree.walk():
-        for pname, value in (node.params_or_none() or {}).items():
-            for one in value if isinstance(value, (list, tuple)) else [value]:
-                problem = _values.raw_problem(node.name, pname, one)
-                if problem:
-                    said.append(problem)
+        params = node.params_or_none() or {}
+        rest = {}
+        for pname, value in params.items():
+            each = value if isinstance(value, (list, tuple)) else [value]
+            wrong = [p for p in (_values.raw_problem(node.name, pname, x) for x in each) if p]
+            said += wrong
+            if not wrong:
+                rest[pname] = value
+        if node.is_palette and not node.parent_form:
+            continue
+        if not any(isinstance(v, (dict, list, tuple)) for v in rest.values()):
+            continue
+        own = custom_pars.declared_names(node.raw)
+        token = node.token if node.parent_form else written_token(node)
+        renamed, twice = param_names.item_list_names(token, rest)
+        items = []
+        if not twice:
+            _cparm, left, items, faults, _warnings = item_lists.take(token, renamed, node.name)
+            rest, items = ((left, items) if not faults else
+                           ({k: v for k, v in renamed.items()
+                             if not item_lists.is_item(token, str(k))}, []))
+        for pname, value in [(k, v) for k, v in rest.items() if k not in own] + list(items):
+            try:
+                value, expr, _promote = _values.value_and_expr(node.name, pname, value)
+            except ValueError as e:
+                said.append(str(e))
+                continue
+            if expr or not isinstance(value, (list, tuple)) \
+                    or not any(isinstance(x, dict) for x in value):
+                continue
+            names = menu_values.component_names(pname, value)
+            if names is None:
+                said.append(
+                    f"'{node.name}': parameter '{pname}' is a list with an object in it: "
+                    f"{str(value)[:80]}. The build does not split a list for this parameter. "
+                    f"Give each component as a parameter under its own name (tx, ty), with "
+                    f"its own value or {{\"expr\": \"absTime.seconds\"}}.")
+                continue
+            for name, one in zip(names, value):
+                try:
+                    _values.value_and_expr(node.name, name, one)
+                except ValueError as e:
+                    said.append(str(e))
     return said
 
 

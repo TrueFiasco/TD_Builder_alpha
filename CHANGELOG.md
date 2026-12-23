@@ -51,6 +51,22 @@
     the file as given. What TouchDesigner shows for it after loading is not measured; set
     by script, such a menu falls to its first entry (ticket 159).
   - `td_convert` keeps the form. A component of a list may use it.
+- **`td_validate` reads a parameter value the way the build does** (ticket 166). At the top
+  level of a design it refused every value written as an object under `params`,
+  `{"expr": "me.digits"}` included, with a message that printed a piece of the schema. The
+  build takes that form, and under `parameters` the same value was valid, as was an object
+  no build reads.
+  - Each form the build reads is valid under both keys: the plain value, `{"expr"}`,
+    `{"expression"}`, `{"value"}` with or without `"mode"`, `{"raw"}`, and a list of them.
+  - An object no build reads (`{"x": 1}`, `{"value": None}`) is refused under both keys and
+    at any depth, by `td_validate` and the build with one sentence, before anything is
+    written. Every such value of a design is named, not only the first.
+  - Two objects the build wrote into the file as their own Python text: a component of
+    `resolution` is now read like one of any other list (`[{"expr": "me.par.w"}, 32]`
+    writes the expression), and an object in a list for a parameter the build does not
+    split is refused with a sentence that says how to write it.
+  - Unchanged: an unknown parameter name is reported under `params` at the top level only
+    (the owner's ruling of 23 December 2026).
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"
@@ -582,8 +598,8 @@
   File or Folder with its style, 108 parameters on 96 operators, and nothing else.
   `kb_build/gen_file_parameters.py` writes it from the measurement of 18 December 2026 and
   counts any entry that is not a token, a code or a style word (none); the KB keeps no
-  style (ticket 139 adds one). Style FileSave, a file the operator writes, is left out; File Out POP
-  and Alembic Out POP give their `file` the style File and are listed as measured. A design
+  style (ticket 139 adds one). Style FileSave, a file the operator writes, is not listed in the
+  answer; ticket 180 adds four writers TouchDesigner gives the style File. A design
   with no such parameter gets the answer it got before, byte for byte: of the 2,006 designs
   of the design corpus, the 72 that changed differ in `files_needed` alone, and each sets a
   file parameter. The corpus snapshot now records `files_needed`.
@@ -906,8 +922,8 @@
   lookup answers; takes effect with the next KB rebuild, no KB is rebuilt or published here).
   Movie File In TOP `file` had the type "string" like any text, so an agent had to guess from the
   name that the rule about assets applies. The KB build now writes TouchDesigner's own style word
-  beside the type, as `file_style`, on 113 parameters of 100 operators: 103 `File`, 5 `Folder`, 5
-  `FileSave`. The type itself does not change, so nothing that reads it does either.
+  beside the type, as `file_style`, on 113 parameters of 100 operators: 99 `File`, 5 `Folder`, 9
+  `FileSave` (four of them by ticket 180, below). The type itself does not change, so nothing that reads it does either.
   - `get_parameter_detail` says it in `file_note`, and the short `get_operator_info` lists the
     parameters in `file_parameters`: "takes a file", "takes a folder", or "names a file the
     operator writes". With a KB that lacks the field (0.2.2) both answer as before.
@@ -915,9 +931,14 @@
     (ticket 128) and stops when it is missing, is for another TouchDesigner build, or names a
     parameter the registry lacks. A test compares the KB in use with it.
   - That list gains the five `FileSave` parameters under their own style word. The builder passes
-    them over, so `files_needed` does not change. Four operators write their `file` although
-    TouchDesigner gives it the style `File` (MIDI Out CHOP, glTF Out COMP, File Out POP, Alembic
-    Out POP): they stay as measured and say "takes a file".
+    them over, so `files_needed` does not change.
+- **Four operators that write their file are not said to take one** (ticket 180). MIDI Out CHOP,
+  glTF Out COMP, File Out POP and Alembic Out POP write the file their `file` names, but
+  TouchDesigner gives it the style `File`, not `FileSave`. So `td_build_project` listed that file
+  under `files_needed` as one to carry with the project, and the lookup would have said "takes a
+  file". `kb_build/gen_file_parameters.py` now holds the four as exceptions, each with its reason,
+  and lists them as `FileSave`; it refuses a new measurement that one of them no longer fits. The
+  help of all 103 `File` parameters was read for more of the kind: none.
 - **The documents no longer say the live bridge cannot be kept to this machine.**
   Three places said the Web Server DAT binds every interface and cannot be
   restricted. Measured on TouchDesigner 2025.33070: left blank, its Local Address
@@ -1427,6 +1448,14 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **The live tools never send the bridge token through a proxy** (ticket 182). With a proxy
+  set in the environment (`HTTP_PROXY`, `ALL_PROXY`) or switched on in the Windows settings,
+  each live call went to that proxy first, in plain text, with the token and the script in
+  it, even for TouchDesigner on the same machine. The live client and the three scripts that
+  talk to a running TouchDesigner now always connect directly. If your machine had a proxy
+  set while you used the live tools, make a new token: delete `~/.td_builder/api_token`
+  (and clear `TD_API_TOKEN` if you set it), then restart TouchDesigner and the client.
+  A TouchDesigner that was reached only through a proxy needs an SSH tunnel now.
 - **The skill lint sees every file of a skill folder, and installs nothing it did not see**
   (ticket 147, code review of 23 December 2026, finding 52; lint, installer and tests, no
   guidance text). The folder rules of ticket 114 read `.md` files only, so a `.txt`,

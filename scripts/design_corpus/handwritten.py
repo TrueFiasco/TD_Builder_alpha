@@ -994,6 +994,27 @@ def designs() -> dict:
         op("n1", "noise", "TOP", parameters={"period": None, "type": "sparse"})]}
     out.update(_component_wire_shapes())
     out.update(_raw_values())
+    out.update(_object_values())
+    return out
+
+
+def _object_values():
+    """Ticket 166: each way to write a parameter value as an object, under both keys."""
+    expr, wrong = {"expr": "me.digits"}, {"x": 1}
+    out = {}
+    for key in ("params", "parameters"):
+        for label, kind, params in (
+                ("read", ("noise", "TOP"), {
+                    "period": expr, "seed": {"value": 2}, "mono": {"value": True},
+                    "amp": {"expression": "me.digits"}, "t": [1, expr, {"value": 0}],
+                    "gain": {"value": 2, "mode": "constant"}}),
+                ("a resolution", ("noise", "TOP"), {"resolution": [expr, {"value": 32}]}),
+                ("an indexed list", ("math", "CHOP"), {"fromrange": [0, expr]}),
+                ("no build reads it", ("noise", "TOP"), {"period": wrong}),
+                ("no build reads a component", ("noise", "TOP"), {"t": [1, wrong, 0]}),
+                ("in a list that is not split", ("noise", "TOP"), {"period": [1, expr]})):
+            out[f"object/{label}, under {key}"] = {"operators": [
+                {"name": "n1", "type": kind[0], "family": kind[1], key: params}]}
     return out
 
 

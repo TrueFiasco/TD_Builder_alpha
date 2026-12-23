@@ -586,8 +586,7 @@ def test_the_menu_step_of_a_node(fake_kb):
     op = {"name": "n1", "type": "noise", "family": "TOP",
           "parameters": {"type": {"value": "Sparse", "mode": "constant"}, "Monochrome": True,
                          "amp": {"expr": "me.digits", "value": 2}, "harmon": "op('a')[0]",
-                         "t": [1, 2, 3], "resolution": [64, 64], "No Such": 1,
-                         "period": {"x": 1}}}
+                         "t": [1, 2, 3], "resolution": [64, 64], "No Such": 1}}
     assert _steps(op) == [
         ("type", "type", "Sparse", None), ("Monochrome", "mono", True, None),
         ("amp", "amp", 2, "me.digits"), ("harmon", "harmon", 0, "op('a')[0]")]
@@ -595,6 +594,13 @@ def test_the_menu_step_of_a_node(fake_kb):
     step = next(menu_values.menu_step(nodes["n1"], parts))
     assert (step.given, step.written, step.value, step.expression) == \
         ("type", "type", "Sparse", None)
+    # a value no build reads is a problem of the design (ticket 166), and is passed over
+    bad = dict(op, parameters=dict(op["parameters"], period={"x": 1}))
+    parts = design_parts.settle({"operators": [bad]})
+    said, = parts.problems
+    assert said.startswith("'n1': parameter 'period' is {'x': 1}. ")
+    assert [tuple(x) for x in menu_values.menu_step(next(iter(parts.design.walk())), parts)] == \
+        _steps(op)
 
 
 def test_a_node_no_parameter_is_written_for_has_no_menu_step(fake_kb):

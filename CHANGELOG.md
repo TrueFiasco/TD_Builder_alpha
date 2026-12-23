@@ -3,6 +3,64 @@
 ## Unreleased
 
 ### Changed
+- **The parameter writer's steps are engine modules that a check of a design can read**
+  (ticket 104, menu check slice 2; a move: no built file and no `td_validate` answer
+  changes, and nothing judges a value yet). A check of a design's menu values (tickets 106
+  and 107) must judge a value if and only if the build writes it as a menu value. That
+  holds only when both run the same code, so the steps left the builder as they were:
+  - `MCP/engine/core/param_values.py`: how one value is read (plain, `{"value": ...}`,
+    `{"expr": ...}`, td_convert's form) and when a plain text is taken for an expression.
+  - `MCP/engine/core/param_names.py`: the name a parameter is written under (the alias
+    table, the KB's names and labels, the sibling rule), and the two rules that take names
+    out of a DAT's and a list operator's parameters. `param_name_resolver.py` keeps its
+    public names and asks this module; the KB is still parsed once.
+  - `MCP/engine/core/menu_values.py`: the walk `_param_lines` held (which parameters leave
+    as a resolution, a vector or a numbered list, which name is left out, which run on an
+    expression), and `menu_step(node, parts)`: every (name as given, name as written,
+    value) that reaches the menu step.
+  - `design_parts.writer_params(node, parts)`: the dictionary the writer gets for a node.
+    Out of it are what the build writes another way: every parameter of a palette
+    component, `subcompname` of an external component, a DAT's file link, a component's
+    custom values, list items, and a GLSL TOP's shader links. In it are the values the build
+    sets itself (`attribscope` on a SOP to CHOP, `outputattrs` on a GLSL POP). All four
+    calls of `_param_lines` take their dictionary from it.
+  - `resolve_menu_value` and both value maps are untouched.
+  - Proof: 6,196 designs (`scripts/design_corpus`, 39 of them new and hand-written
+    for this move) snapshotted before and after: no built file, no warning and no
+    `td_validate` answer differs. Over the same designs a test watches `resolve_menu_value`
+    in both builders: 25,325 nodes, 53,508 values, each one yielded by `menu_step`
+    under the same name and in the same order. The 38 values a check of the design alone
+    does not see are the sources a build gives a conversion operator from its first wire,
+    each an expression.
+- **Expert prompts send a design or a shader to another expert only where the skill's
+  table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
+  Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"
+  and `td_glsl_expert` for a new GLSL POP or compute shader or a question `glsl.md` does
+  not answer, not for a small pixel shader. Three places in the prompts said otherwise and
+  win once a prompt is loaded; they now say what the rows say. In
+  `Agents/experts/td_designer/build.md` the GLSL rule no longer loads the GLSL expert for
+  every request that has a word such as `shader`: a small pixel shader starts from the
+  `glsl_templates` the designer already receives or from a KB example. Its build rule is
+  now "every design is validated and ends in a `td_build_project` call", with
+  `network_builder` from ten operators and the designer itself building a smaller one; the
+  two sentences that gave `docs/NON_NEGOTIABLES.md` as the source for "every design goes
+  to `network_builder`" are corrected, since that file names `td_validate` and
+  `td_build_project` and no expert. In `Agents/experts/network_builder/build.md` the check
+  "reject a design whose GLSL did not come from the GLSL expert" becomes: a GLSL POP or
+  compute shader is checked against the GLSL expert's rules, and a small pixel shader is
+  not rejected for where it came from. Two more lines said the same and are reworded: the
+  output line of `td_designer/plan.md` and the hand-off line of `ui_expert/build.md`.
+  `tests/unit/test_expert_prompts_fit_the_skill_rows.py` holds each place against the two
+  rows, reading the number and the GLSL condition from `SKILL.md`. No model run has
+  compared the two wordings: nothing is claimed about cost or quality. The part counts of
+  every expert's prompt are unchanged (`td_designer` build 5, `network_builder` build 4).
+  One sentence of the designer's prompt was wrong about the build and is corrected with
+  it: a `table_data` key that names no operator does not leave the table empty. Since
+  ticket 78 such a design is refused and no file is written, and since ticket 88
+  `td_validate` reads the rows of its own `table_data` argument the same way. The prompt
+  now quotes the sentence both tools give for its own WRONG example;
+  `tests/unit/test_designer_prompt_table_data_key.py` reads that example out of the
+  prompt, asks the engine, and holds the quote to the answer.
 - **Expertise: every "checked live" sentence has a record** (ticket 132; guidance text and
   tests only). Run on TouchDesigner 2025.33550 in a scratch container and recorded in the
   pull request:

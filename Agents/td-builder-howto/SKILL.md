@@ -13,11 +13,12 @@ This file is the core. The detail for each subject is in a file beside it, in th
 
 | The task involves | Read | It holds |
 |---|---|---|
-| A project open in TouchDesigner: any `td-builder-live` tool, a script, saving | [live.md](live.md) | Rule 1 (exec scope), rule 3 (saving), the KB before live introspection, debugging style, the old-name search, wiring one input, cook cost, the error check after an edit |
+| A project open in TouchDesigner: any `td-builder-live` tool, a script, saving | [live.md](live.md) | Rule 1 (exec scope), rule 3 (saving), the KB before live introspection, menus set by a script, debugging style, the old-name search, wiring one input, cook cost, the error check after an edit |
 | Creating or moving nodes in an open project | [layout.md](layout.md) | Rule 4 (place every node) |
-| A GLSL TOP, GLSL POP or GLSL MAT, or any shader text | [glsl.md](glsl.md) | Rule 2 (compile errors do not show in `.errors()`), the check by hand |
-| A callback or an Execute DAT of any kind, an extension, a Script operator, time in a script | [python.md](python.md) | Rule 6 (when Execute DATs fire) |
-| POPs, particles, a feedback loop of points, reading point data, instancing, materials | [pops-and-rendering.md](pops-and-rendering.md) | POP to CHOP lag, feedback POPs |
+| A GLSL TOP, GLSL POP or GLSL MAT, or any shader text | [glsl.md](glsl.md) | Rule 2 (compile errors do not show in `.errors()`), the check by hand, a new operator's DATs |
+| A callback or an Execute DAT of any kind, an extension, a Script operator, time in a script | [python.md](python.md) | Rule 6 (when Execute DATs fire), extensions, time and name patterns |
+| POPs, particles, a feedback loop of points, reading point data, instancing, materials | [pops-and-rendering.md](pops-and-rendering.md) | POP to CHOP lag, feedback POPs, what draws nothing, instancing, materials |
+| Controls (sliders, custom parameters), a panel, a widget or a palette component | [ui.md](ui.md) | Speed controls, trying each control, loading a palette component, a Lister's column numbers |
 | Building a `.toe` or `.tox` file, or reading one from disk | [offline.md](offline.md) | The offline tools |
 | A call failed, or a result is wrong and you do not see why | [errors-and-symptoms.md](errors-and-symptoms.md) | Symptom to cause, one row each |
 
@@ -46,6 +47,7 @@ Two related rules — break either one and the project becomes non-portable.
 **A. Use relative paths for every op reference.** Whenever you set a parameter that points at another op (sampler `top` params, GLSL `top` inputs, POP `pop` params, compute DAT refs, `Geo.instanceop`, expressions like `op('foo')`):
 - Prefer `op('siblingName')` or `op('../parent/foo')` over `op('/test/p02/foo')`.
 - In a parameter a sibling is its bare name (`cloudSurf`), never `/test/p02/cloudSurf`; `../cloudSurf` climbs out of the op's network and finds nothing (seen on 2025.33550 only).
+- `./name` in a parameter is a child of that operator. A path that finds nothing gives a warning at most. A relative **file** path starts at the `.toe` file's folder (seen on 2025.33550 only).
 - When in doubt, use `op('node').relativePath(target)` to derive the right relative string.
 - A container's Background TOP (`par.top`) set to `'bg'` resolves beside the container, in its parent. For a TOP inside the container write `'./bg'`.
 
@@ -107,6 +109,7 @@ Always prefer `td-builder` / `td-builder-live` namespace tools over generic ones
 | Find every op of a type | `get_td_nodes` with `op_type` or `family` | A script |
 | Read one param | `get_td_node_parameters` (`pattern` narrows it; it shows what drives a bound or exported one) | A script |
 | Change the webserver component (`mcp_webserver_base`) or its contents | Ask the user (it cuts the connection; node tools refuse) | A script |
+| See what a POP holds (counts, bounds, attributes, some values) | `get_top_info` on the POP, right after a change too | A POP to CHOP (it lags one cook) |
 | Loops or data on the open project | `execute_python_script` | — |
 | Work only on files (video, images, large arrays) | A shell script (rule 1, `live.md`) | `execute_python_script` |
 | Change a value for a test | Read it first, then put back the value you read | Restoring the default |

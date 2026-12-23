@@ -3,6 +3,21 @@
 ## Unreleased
 
 ### Changed
+- **The Python expert's extension patterns** (ticket 120, the expertise half of ticket 46;
+  expertise data only, no skill text, no KB build input). `Agents/expertise/td_python.yaml`
+  gains what a live check on TouchDesigner 2025.33550 found about extensions and the KB
+  does not already hold. *Promotion*: every capitalised member is promoted, attributes as
+  well as methods; with the same name in two extensions the lower block wins; `ext.Name`
+  searches upward. *State*: what `StorageManager` keeps across a re-init and a copy, that a
+  `createProperty` value goes back to its start, that an expression follows a
+  `tdu.Dependency`, and that a plain attribute read by an expression never updates.
+  *Init*: the error on using an extension inside its own `__init__`, what `onInitTD` and
+  `onDestroyTD` can do, where a method's exception goes, and how one class DAT imports
+  another. The setup step no longer asks for a Re-Init pulse, which is not needed, and
+  names the `mod` form that fails. The code pattern "State management" is removed: it kept
+  state on `self`, which every re-init empties. The file goes from 13,491 to 15,230
+  characters, under the 16,000 at which the expert loader cuts a file, so it still arrives
+  whole; the Python expert's build prompt stays two parts.
 - **How-to skill: the Python lines that waited for the split** (ticket 120, the skill half
   of ticket 46 and part of ticket 05; guidance text only). `Agents/td-builder-howto/python.md`
   gains two sections and a title that names them. *Extensions*: an extension that failed to
@@ -99,6 +114,26 @@
     calls, 127 without, on build two's inputs; no entry the server rewrites), and on
     today's KB the `COMP` hit no longer points at a page of 10 characters. Build code
     takes effect at the next KB rebuild; no KB was built here.
+- **KB build: a stub file with no stub in it stops the build** (ticket 125; review finding 44
+  of pull request 163; build code only, no KB built). The changelog of ticket 85 says the
+  KB build stops on a `KB/guide_stubs.json` of the wrong shape. On 12 of the 41 shapes the
+  review tried it ran instead, with no stub, and printed nothing about it: `[]`, `""`, `0`,
+  `false`, `null`, `{}`, a `"pages"` of `0`, `""`, `[]` or `{}`, every entry under another
+  key, and the entries with no `"pages"` key around them. Such a build writes every page's
+  first sentences in place of its written stub, and its lines read as on a good file.
+  - The build now stops on all twelve. It also stops on a file whose entries have no stub
+    text (the field renamed). The message names the file and what it holds in place of
+    stubs. For the last two hand edits it says that the `"pages"` key is missing and which
+    key comes first.
+  - The build prints one line more: how many written stubs the file gave, and how many
+    search entries carry one. On the real records and today's file it reads `714 written
+    stubs in guide_stubs.json; 663 search entries carry one`.
+  - On the review's 41 shapes the build now stops on 33. It builds with all 714 stubs on
+    the other 8: the real file, and seven with one odd field in one entry.
+  - The server does not change: it reads such a file as before, goes on without stubs and
+    says so in one line.
+  - A test that made a build with no written stubs gave it `{"pages": {}}`. It now gives a
+    file with one stub, for a page none of its records is.
 - **KB build: guide and page text reaches search** (ticket 73; build code only, takes
   effect at the next KB rebuild, no KB was built here). Five faults ticket 56's count found:
   - *Authoring guides are split, not cut.* Every section of the ten `Write a …` guides was
@@ -247,6 +282,17 @@
   The entry of ticket 81 below and a comment in `kb_build/user_components.py` said a button
   has no default. A button that a saved expression or binding sets keeps that expression
   as its default; both texts say so now, and the reader itself is unchanged.
+- **The guard on KB notes checks menu words written bare** (ticket 131; a test and the build's
+  README, no note changes). A menu word without quotes passed however it was misspelt. Now a
+  bare word one letter from a menu word of five letters or more is reported, and so is any
+  other word in a bare list of a menu's words (`ondone`: donothing, reinit, restart). A quoted
+  word beside the name of a menu's parameter must be of that menu, no longer of any menu of the
+  operator. The report names the closest word (`menu_rule`, its first use outside its own
+  tests). A menu that keeps any word, or that TouchDesigner fills from the machine, is not
+  judged any more. Every bare menu word of five letters or more in today's notes, misspelt by
+  one letter in up to four ways: 592 of 592 caught, 15 before. Today's notes hold no wrong menu
+  word; the 12 English words the check stops at are on the test's list. What it still cannot
+  catch is in `kb_build/README.md`.
 - **The guard on KB notes checks the names and menu words inside the texts** (review of 23
   December, findings 11 and 12; build inputs and tests only). Until now a wrong menu word or
   a misspelt parameter in a note passed. Now every operator a note or recipe is keyed to,
@@ -350,6 +396,12 @@
 - **Network-pattern shaders sample `vUV.st`** (ticket 54): five lines in
   `td_network_patterns.yaml` that did not compile now do (checked on 2025.33550);
   `tests/unit/test_expertise_network_patterns.py` is new.
+- **The how-to skill has a file for panels and palette components** (ticket 121, the waiting
+  half of ticket 47). The new `ui.md` says to load a palette component from its `.tox` and
+  never to rebuild one by cloning (a Lister rebuilt that way is dead, with no error), and that
+  a Lister's `Sortcols` and `Filtercols` take column numbers. `SKILL.md` names the file in its
+  table. Both facts were seen on 2025.33550 and have a KB recipe that takes effect at the next
+  KB rebuild. The correction ticket 47 asks for in `ui_design_patterns.yaml` was made before.
 - **The how-to skill is a short core with seven files beside it** (ticket 112). Claude Code
   puts back only the first 5,000 tokens of a skill after a context compaction, and more than
   half of `td-builder-howto` lay after that point. Its `SKILL.md` goes from 41,893 to 15,023
@@ -385,6 +437,17 @@
   operators are written as TouchDesigner names them (`toptoCHOP`); placement examples
   step 150. The skill lint gained `file-reached`: every Markdown file in a skill folder
   must be reached by links from its `SKILL.md`.
+- **The how-to skill: the last lines of ticket 05, and `glsl.md` says things once** (ticket
+  122). Rule 5 says what `./name` means in a parameter, that a path that finds nothing gives a
+  warning at most, and where a relative file path starts. `layout.md` says which edges `nodeX`
+  and `nodeY` are and that a component is wider than the usual step. `glsl.md` says that a new
+  GLSL operator brings its own DATs and that its parameter, not a name, tells which one holds
+  the shader; the check by hand no longer repeats what rule 2 above it says. The core's tool
+  table names `get_top_info` for a look at a POP, and its table of files says what `live.md`,
+  `glsl.md`, `python.md` and `pops-and-rendering.md` hold now. `ui.md` gains the two lines
+  kept from the files quarantined on 2026-12-18 (ticket 25): a speed control goes through a
+  Speed CHOP, because time multiplied by a speed jumps when the control moves; and every
+  control is tried at its minimum and maximum before a piece is called done.
 - **`td-network-analysis` is a short skill with one job** (ticket 22): reading a `.toe` /
   `.tox` the agent did not build and explaining it with `expand_toe_file`, in 5,167
   characters instead of 16,285. Its folder is renamed from `Agents/td_network_analysis`
@@ -518,6 +581,12 @@
   `query_graph params` short form say the values come from the machine and how to read them
   live. A test fails if any tracked data file lists such values again. The fetched KB
   (`kb-v0.2.2`) still carries them until the next rebuild.
+- **The digest of the KB's menu lists is held to what real lists contain** (ticket 137; tests
+  only, the definition is unchanged and so is every digest). The function exists twice, in the
+  KB build and in the engine. Its written-out example had no entry with a space at an end, a
+  tab, a slash, a repeat, a number or an unsorted order, so a copy that treated one of these
+  differently passed the test and gave another digest on a real KB. A second example holds
+  them, and both copies are tested against one file, `tests/menus_digest_example.py`.
 - **The KB says what is known about its menu lists** (ticket 95; build code and data only,
   takes effect at the next KB rebuild, no KB was built here). For a check of menu values that
   is still to come; nothing reads the new fields yet.
@@ -546,6 +615,14 @@
   `kb_build/gen_starting_values.py`, none is typed by hand, and none comes from the machine it was
   measured on. No search text changes, and no answer of the server is changed here; the long
   forms (`compact=false`) pass the field on.
+- **The lookup answers say what a new operator starts with** (ticket 127; takes effect with the
+  next KB, which carries the field). An agent that asked for the default of `tz` on a Camera COMP
+  read 0, while a new camera stands at 5. `get_parameter_detail` now has a `default_note` beside
+  `default`: "Declared default 0.0; a new operator starts at 5.0 (measured on TouchDesigner
+  2025.33550)." The short `get_operator_info` lists such parameters with both values under
+  `new_operator_starts_at`. A value that names an operator a built file may not hold says so.
+  Where the KB has no such field both answers stay as they were: for the 65 device and window
+  operators that were not measured, and for the whole of KB 0.2.2. No tool description changes.
 - **The documents no longer say the live bridge cannot be kept to this machine.**
   Three places said the Web Server DAT binds every interface and cannot be
   restricted. Measured on TouchDesigner 2025.33070: left blank, its Local Address
@@ -633,6 +710,39 @@
   through `td_build_project`" now says it is about `.toe`/`.tox` files: on the
   live server it read as forbidding scripts. Session primers and the two builder
   expert prompts match.
+- **A parameter a design leaves out starts where a new operator starts** (ticket 101, the
+  builder half; it takes effect with a KB that holds `starts_at`, which the published KB
+  0.2.2 does not, so no build changes until the next KB is in use). TouchDesigner gives a
+  parameter that a file leaves out its declared default. An operator made in TouchDesigner
+  starts elsewhere on some parameters: time slicing is on for a new Lag CHOP, a new Camera
+  COMP stands at `tz` 5, a new Render TOP is 1280 x 720, a new Execute DAT is set to
+  Python. So a design built to a file and the same design made live did not start alike.
+  Both builders now write that value for every parameter the design leaves out, when the KB
+  in use records it (`starts_at` with `val` or `expr`, the KB half of the ticket).
+  - *One module, one call.* `MCP/engine/core/starting_values.py` reads the field and
+    completes the finished `.parm` file of each node of the design. Both builders call it
+    once, in the tail they share, after the last operator is written. A name that has a
+    line in the file keeps it: a value the design sets, in any form the design reader
+    takes, is never written again, and neither is a line the builder writes on its own (the
+    link to a docked DAT, a file link, the uniforms of a GLSL TOP).
+  - *Never written:* a value the KB marks `points_at`, or that names one operator inside
+    the component (`./back` on a Slider COMP) or a component of TouchDesigner's own
+    (`op.TDTox...`, `/sys/...`); an expression that reads an extension (`me.EncloseOPs` on
+    an Annotate COMP); the link to a helper DAT (`callbacks`: the docking table writes it
+    with the DAT); a field of a sequence block (the points of a Line POP, ticket 102); a
+    parameter marked `machine_menu`; a value equal to the declared default. A palette
+    component and an `external_tox` placeholder get none, and neither does a node the build
+    makes itself (the root, a helper DAT).
+  - *On the values of the KB half* (199 on 135 operators, measured on TouchDesigner
+    2025.33550): a design holding all 135 operators is built with 182 of them on 132
+    operators (CHOP 88, COMP 41, TOP 35, DAT 17, MAT 1), the same in both builders; 17 are
+    left out.
+  - *The answer* of `td_build_project` says `starting_values_written` when the count is
+    above 0. With a KB without the field it has the text it had, and so has every built
+    file. `td_validate` is unchanged.
+  - *Tests:* `tests/engine/test_starting_values.py`, 138 tests on a small KB of their own
+    (82 of them need no KB). Two hold the rules against the tracked values of the KB
+    half (`kb_build/corrections_data/starting-values-2025.33550.json`).
 
 ### Added
 - **The KB's guide pages reach the agent** (ticket 56; owner ruling 2026-12-23: "stub by
@@ -748,6 +858,18 @@
 - **What is tested, and what is not** (`docs/WHAT_IS_TESTED.md`): operating systems,
   Python, TouchDesigner builds, clients and kinds of project, each line from CI, the
   tests or a dated record. A pull request that adds or removes live coverage updates it.
+- **Agent eval: which files of a skill were read** (ticket 116). The how-to skill is now a
+  core with files beside it, and the A/B report gave one number for all reads together.
+  `ab_report.py` now lists every file of the skill: in how many trials it was read, in how
+  many before the first build, and in how many the task called for it but it was not read.
+  Reads that failed are listed apart, by the name the model tried. What a task calls for is
+  in `eval/agent_eval/expected_skill_files.json` (s02, s04, s06 and s07); it is advisory and
+  changes no verdict, scenario or baseline. A skill-arm run records the files its skill had
+  (`arm.skill_files`), so a file nobody opened shows too. `preflight.py` reads every Markdown
+  file of a skill under test and fails when one cannot be read. A skill file read by a
+  relative path was recorded under a wrong name; it now has the same name as an absolute
+  read. In the report's first table `reads` now counts only reads that worked. No model was
+  run. `EVAL_TESTS_FLOOR` goes from 252 to 262.
 - **One page with every ticket** (`scripts/ticket_board.py`). It reads every ticket map
   named in a local sources file (ticket folders on disk or on a branch, and the defect
   triage board), checks each status against the pull requests it names on GitHub, and
@@ -1394,10 +1516,11 @@
   `pointtransform` gave a palette component page and no word of Chroma Key TOP, Optical
   Flow TOP, Point Generator POP or Point Transform TOP. A name that is a documented
   operator's name or TouchDesigner type written without its spaces now answers with that
-  operator, whose `guide_page` names the page (seven names on KB 0.2.2, with `artnet`,
-  `cubemap` and `nvidiaflow`); a name of several operators (`leapmotion`, `oculusrift`)
-  answers with the page and an `operators` list holding the call of each. A build token
-  does not count: `comp` is still the COMP page, not Composite TOP (`TOP:comp`). The 38
+  operator, whose `guide_page` names the page (eight names on KB 0.2.2, with `artnet`,
+  `cubemap`, `nvidiaflow` and `Socket.IO`, which now gives SocketIO DAT; this said seven
+  until the review of 23 December counted `Socket.IO`); a name of several operators
+  (`leapmotion`, `oculusrift`) answers with the page and an `operators` list holding the
+  call of each. A build token does not count: `comp` is still the COMP page, not Composite TOP (`TOP:comp`). The 38
   names still answered by a page alone are listed in `tests/unit/test_guide_pages_kb.py`,
   so a KB rebuild that moves one fails there; KB build two moves none. A
   `KB/guide_stubs.json` that is valid JSON of another shape (a list, a text, a number,
@@ -1583,6 +1706,20 @@
   acceptance run's 54 checks (it said about 34). A new docs-lint rule, `live-coverage-named`,
   fails when a live acceptance probe or a live eval scenario is not named on the tested page;
   `docs/CI.md` and `tests/README.md` tell pull-request authors to update that page.
+- **The tested page catches up with the runs of 20 to 23 December** (ticket 129).
+  `docs/WHAT_IS_TESTED.md` had stopped at webserver component 1.15.0 and one built `.tox`
+  opened in 2025.33550. It now lists, by date and each with its record: MCP API 1.16.0 as a
+  second copy (pull request 165); the three `.toe` files of ticket 72 opened in 2025.33550;
+  the GLSL POP facts of pull request 166; the starting values of ticket 92 and the menu
+  measurement of ticket 93 on 590 operators; the read of ticket 124; and the 48 trials of the
+  second skills A/B round (`reports/ticket31-ab-round-2.md`) with the compile test of its
+  stored builds (pull request 159). The rows for the maintainer's machine, 2025.32820 and
+  existing files read offline say what was never run there, and the page points to the lane
+  floors in `docs/CI.md`. The docs lint's `live-coverage-named` rule now also fails when the
+  page does not name the webserver version of the branch (`MCP_API_VERSION` in
+  `MCP/td-webserver/modules/utils/version.py`), and the tool-count rule reads the page too.
+  `docs/KNOWN_ISSUES.md` gets no row for a component written without a family (ticket 74):
+  since pull request 173, `td_build_project` refuses it in `td_validate`'s own sentence.
 - **Every live tool call answers about 0.4 s sooner.** Each call builds a new HTTP
   client, and httpx loaded the whole certificate bundle for each one: about 450 ms on
   Windows, although TouchDesigner is reached over plain HTTP. The clients now share one

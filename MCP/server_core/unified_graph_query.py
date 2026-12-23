@@ -70,6 +70,9 @@ class UnifiedGraphQuery:
         # The wiki pages of operators.json's `concepts` list, as stored: the offline
         # server reads them through get_operator_info (guide_pages.py, ticket 56).
         self.guide_records: List[Dict] = []
+        # The TouchDesigner build the parameters' `starts_at` values were read on
+        # (ticket 101), "" for a KB without them.
+        self.starts_measured_on = ""
 
         # B04 cross-op indices — built from td_graphrag.json when present, ELSE
         # rebuilt from operators.json (_build_indices_from_enriched) so dropping the
@@ -207,6 +210,8 @@ class UnifiedGraphQuery:
 
                 self.guide_records = [c for c in (enriched_data.get('concepts') or [])
                                       if isinstance(c, dict)]
+                self.starts_measured_on = str(
+                    (enriched_data.get('metadata') or {}).get('starts_measured_on') or '')
                 self.enriched_loaded = True
                 enrichment_meta = enriched_data.get('metadata', {}).get('enrichment', {})
                 print(f"    [OK] Enriched wiki loaded: {len(self.enriched_wiki)} operators, +{enrichment_meta.get('params_added', 0)} params from ground truth")

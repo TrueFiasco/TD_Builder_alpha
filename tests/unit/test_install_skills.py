@@ -389,16 +389,220 @@ def test_skill_gone_from_repo_is_kept_until_prune(capsys, repo, target):
     assert set(manifest(target)["skills"]) == {"alpha-skill"}
 
 
-def test_a_linked_skill_folder_is_never_written_through(capsys, repo, target, tmp_path):
+# --------------------------------------------------------------------------- links (ticket 69)
+#
+# Junctions on this machine have destroyed data before (a recursive delete
+# walked through one into the KB). So: every link these tests make sits in
+# this test's temporary folder and points at another folder in it; teardown
+# removes the link itself (os.rmdir / os.unlink, never a recursive delete) and
+# then checks that the files of the folder it pointed at are all still there.
+
+def _in_tmp(p: Path, tmp_path: Path) -> bool:
+    try:  # abspath, not resolve: the link does not exist yet
+        Path(os.path.abspath(p)).relative_to(os.path.abspath(tmp_path))
+        return True
+    except ValueError:
+        return False
+
+
+def _create_junction(link: Path, to: Path) -> None:
+    try:
+        import _winapi
+        _winapi.CreateJunction(str(to), str(link))
+    except (ImportError, AttributeError):
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(to)], check=True,
+                       capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
+@pytest.fixture(params=["junction", "symlink"])
+def make_link(request, tmp_path):
+    """``make_link(link, to)``: a folder link of this test's kind at ``link``,
+    pointing at the existing folder ``to``. A junction is a real NTFS junction
+    (Windows only); a symlink needs the symlink right on Windows. Either kind
+    is skipped cleanly where the machine cannot make it."""
+    made: list[tuple[Path, Path, list[str]]] = []
+
+    def _make(link: Path, to: Path) -> None:
+        assert _in_tmp(link, tmp_path) and _in_tmp(to, tmp_path), "links stay inside tmp_path"
+        assert to.is_dir() and not os.path.lexists(link)
+        if request.param == "junction":
+            if os.name != "nt":
+                pytest.skip("junctions are a Windows feature")
+            _create_junction(link, to)
+        else:
+            try:
+                os.symlink(to, link, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                pytest.skip("this machine does not allow symlinks")
+        assert I.is_link(link)
+        made.append((link, to, sorted(p.relative_to(to).as_posix() for p in to.rglob("*"))))
+
+    yield _make
+    for link, to, files in reversed(made):
+        if I.is_link(link):
+            if os.name == "nt":
+                os.rmdir(link)   # removes a junction or folder symlink, not what it points at
+            else:
+                os.unlink(link)
+        assert not os.path.lexists(link)
+        left = {p.relative_to(to).as_posix() for p in to.rglob("*")}
+        assert set(files) <= left, f"files gone from {to}: {sorted(set(files) - left)}"
+
+
+def _snapshot(folder: Path) -> dict[str, bytes]:
+    return {p.relative_to(folder).as_posix(): p.read_bytes()
+            for p in folder.rglob("*") if p.is_file()}
+
+
+def test_a_linked_skill_folder_is_never_written_through(capsys, repo, target, tmp_path, make_link):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
-    try:
-        os.symlink(elsewhere, target / "alpha-skill", target_is_directory=True)
-    except (OSError, NotImplementedError):
-        pytest.skip("this machine does not allow symlinks")
+    make_link(target / "alpha-skill", elsewhere)
     rc, out = run(capsys, repo, target, "install")
     assert rc == 1 and "alpha-skill: the folder is a link or junction; left alone" in out
     assert list(elsewhere.iterdir()) == []
+
+
+LINK_INSIDE = ("beta-skill: sub inside the folder is a link or junction; "
+               "left alone (never written or deleted through)")
+
+
+@pytest.mark.parametrize("command, says", [
+    pytest.param("install", LINK_INSIDE, id="install"),
+    pytest.param("uninstall", LINK_INSIDE, id="uninstall"),
+    pytest.param("install --adopt beta-skill", LINK_INSIDE, id="adopt"),
+    pytest.param("check", "beta-skill: sub inside the folder is a link or junction; not checked",
+                 id="check"),
+])
+def test_a_link_inside_a_skill_folder_is_never_written_or_deleted_through(
+        capsys, repo, target, tmp_path, make_link, command, says):
+    run(capsys, repo, target, "install")
+    folder = target / "beta-skill"
+    # The installed sub/ becomes a link to a folder holding the same notes.md
+    # (so its hash matches the manifest) and a file of someone else's.
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "notes.md").write_bytes((folder / "sub" / "notes.md").read_bytes())
+    (elsewhere / "keep.txt").write_bytes(b"not the installer's\n")
+    (folder / "sub" / "notes.md").unlink()
+    (folder / "sub").rmdir()
+    make_link(folder / "sub", elsewhere)
+    if "--adopt" in command:  # a folder this script did not install
+        m = manifest(target)
+        del m["skills"]["beta-skill"]
+        (target / I.MANIFEST_NAME).write_text(json.dumps(m), encoding="utf-8")
+    # A repo change, so that install has something to write.
+    _write(repo / "Agents" / "beta_folder" / "sub" / "notes.md", "notes, changed\n")
+    there_before = _snapshot(elsewhere)
+    skill_before = (folder / "SKILL.md").read_bytes()
+    entry_before = manifest(target)["skills"].get("beta-skill")
+
+    rc, out = run(capsys, repo, target, *command.split())
+
+    assert rc == 1, out
+    assert says in out, out
+    assert _snapshot(elsewhere) == there_before
+    assert (folder / "SKILL.md").read_bytes() == skill_before
+    assert manifest(target)["skills"].get("beta-skill") == entry_before
+    assert not list(target.glob(f"{I.BACKUP_DIR_NAME}/beta-skill-*"))
+
+
+def test_a_linked_backups_folder_is_never_written_through(capsys, repo, target, tmp_path,
+                                                         make_link):
+    run(capsys, repo, target, "install")
+    installed = target / "alpha-skill" / "SKILL.md"
+    edited = installed.read_bytes() + b"my local edit\n"
+    installed.write_bytes(edited)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "keep.txt").write_bytes(b"not the installer's\n")
+    make_link(target / I.BACKUP_DIR_NAME, elsewhere)
+    before = (target / I.MANIFEST_NAME).read_bytes()
+
+    for command in (["install", "--force"], ["uninstall", "--force"]):
+        rc, out = run(capsys, repo, target, *command)
+        assert rc == 2, out
+        assert (f"Stopped: the backups folder {target / I.BACKUP_DIR_NAME} is a link or "
+                "junction; nothing is written through it. Nothing was changed; remove the "
+                "link (not what it points at) first.") in out
+        assert _snapshot(elsewhere) == {"keep.txt": b"not the installer's\n"}
+        assert installed.read_bytes() == edited
+        assert (target / I.MANIFEST_NAME).read_bytes() == before
+
+
+# --------------------------------------------------------------------------- a damaged manifest (ticket 69)
+
+def _tamper(target: Path, tmp_path: Path, where: str) -> tuple[Path, str]:
+    """Add one manifest entry that leaves its skill folder, aimed at a
+    bystander file whose hash it records (so nothing reads it as edited).
+    Returns (the bystander, the text the refusal must contain)."""
+    m = manifest(target)
+    mpath = target / I.MANIFEST_NAME
+    if where == "file ../x":
+        bystander, key = target / "x", "../x"
+    elif where == "file absolute":
+        bystander = tmp_path / "x"
+        key = bystander.as_posix()
+    elif where == "skill ..":
+        bystander, key = tmp_path / "x", ".."
+    else:  # "skill absolute"
+        bystander = tmp_path / "victim" / "x"
+        key = bystander.parent.as_posix()
+    _write(bystander, "a bystander\n")
+    info = {"sha256": I.sha256(bystander.read_bytes()), "source_sha256": "0"}
+    if where.startswith("file"):
+        m["skills"]["alpha-skill"]["files"][key] = info
+        says = (f"Stopped: the manifest {mpath} lists a file outside the folder of skill "
+                f"alpha-skill: {key!r}. Nothing was changed; fix or move that file first.")
+    else:
+        m["skills"][key] = dict(m["skills"]["beta-skill"], files={"x": info})
+        says = (f"Stopped: the manifest {mpath} lists a skill whose name is not a plain "
+                f"folder name: {key!r}. Nothing was changed; fix or move that file first.")
+    mpath.write_text(json.dumps(m), encoding="utf-8")
+    return bystander, says
+
+
+@pytest.mark.parametrize("command", ["uninstall", "install --prune", "check"])
+@pytest.mark.parametrize("where", ["file ../x", "file absolute", "skill ..", "skill absolute"])
+def test_a_manifest_entry_outside_its_skill_folder_is_refused(
+        capsys, repo, target, tmp_path, where, command):
+    run(capsys, repo, target, "install")
+    bystander, says = _tamper(target, tmp_path, where)
+    before = _snapshot(target)
+    # In a child process with a time limit: an absolute entry used to send the
+    # parent walk round forever.
+    try:
+        r = subprocess.run([sys.executable, str(REPO / "scripts" / "install_skills.py"),
+                            *command.split(), "--repo", str(repo), "--target", str(target)],
+                           capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        pytest.fail(f"{command} did not finish in 60 s")
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert says in r.stdout, r.stdout
+    assert bystander.read_text(encoding="utf-8") == "a bystander\n"
+    assert _snapshot(target) == before
+
+
+def test_removing_a_file_never_leaves_the_folder_or_walks_past_it(tmp_path):
+    """The delete helper refuses a path out of its folder on its own, whatever
+    its callers checked, and its walk up through empty folders always ends."""
+    folder = tmp_path / "skills" / "alpha-skill"
+    _write(folder / "a" / "b" / "c.md", "c\n")
+    _write(tmp_path / "skills" / "x", "a bystander\n")
+    out = ["../x", (tmp_path / "skills" / "x").as_posix(), "a/../../x", "", ".", "a//c.md",
+           "/x"]
+    if os.name == "nt":  # elsewhere a backslash or "C:" is part of a file name
+        # ".. " is the folder itself to Windows, which trims trailing dots and spaces.
+        out += [str(tmp_path / "skills" / "x"), "a\\..\\..\\x", "C:x", ".. "]
+    for rel in out:
+        with pytest.raises(I.UnsafePath):
+            I._remove_file_and_empty_parents(folder, rel)
+    assert (tmp_path / "skills" / "x").is_file()
+    (tmp_path / "skills" / "x").unlink()
+    I._remove_file_and_empty_parents(folder, "a/b/c.md")
+    # Every folder it emptied is gone, up to and including the skill folder;
+    # the skills folder above, now empty too, is not.
+    assert not folder.exists() and (tmp_path / "skills").is_dir()
 
 
 # --------------------------------------------------------------------------- guards

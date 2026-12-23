@@ -65,14 +65,17 @@ def _skill(tmp_path, name="td-builder-howto", body="# Working in TD Builder\n",
 
 def _legacy_command(exe, model_id, cfg_path, scenario, guided):
     """The argv run_model_once built before the skill arm (main @ 693bf41),
-    offline surface. Today's arms must keep producing exactly this."""
+    offline surface, plus `--setting-sources project`, which every arm passes
+    since ticket 67 (no user settings: no hooks, no user plugins). Today's arms
+    must keep producing exactly this."""
     extra_allowed, denied = R.builtin_tool_flags(scenario, R.kb_deny_roots())
     cmd = [exe, "-p", "--model", model_id,
            "--output-format", "stream-json", "--verbose",
            "--mcp-config", str(cfg_path), "--strict-mcp-config",
            "--tools", R.available_builtins(scenario),
            "--allowedTools", ",".join(R.allowed_tools(False) + extra_allowed),
-           "--disallowedTools", ",".join(denied)]
+           "--disallowedTools", ",".join(denied),
+           "--setting-sources", "project"]
     if guided:
         cmd += ["--append-system-prompt", R.GUIDANCE_PATH.read_text(encoding="utf-8")]
     return cmd
@@ -156,7 +159,7 @@ def test_todays_arms_build_todays_command(guided, builtins):
     sc = _scenario(**({"builtin_tools": builtins} if builtins else {}))
     cmd = R.model_cli_command("claude", "m", Path("C:/t/mcp.eval.json"), sc, False, guided)
     assert cmd == _legacy_command("claude", "m", Path("C:/t/mcp.eval.json"), sc, guided)
-    assert "--setting-sources" not in cmd and EXPERT in _flag(cmd, "--allowedTools")
+    assert _flag(cmd, "--setting-sources") == "project" and EXPERT in _flag(cmd, "--allowedTools")
 
 
 def test_todays_command_literals():
@@ -312,7 +315,7 @@ def test_compare_refuses_skill_arm_against_a_run_without_skills(tmp_path, capsys
     args = argparse.Namespace(compare=str(_write_prior(tmp_path, ident)),
                               allow_identity_drift=False)
     same = {"lane": "model", "identity": dict(ident), "results": {}}
-    assert R.compare_against(args, same) == 0
+    assert R.compare_against(args, same) == R.EXIT_TOO_FEW_COMPARED   # not refused
     assert "skills_hash" not in capsys.readouterr().err
     skill = {"lane": "model", "identity": dict(ident, skills_hash="h", skills=["a"]),
              "results": {}}
@@ -351,6 +354,23 @@ def test_context_leaks_finds_files_above_the_trial(tmp_path):
     found = R.context_leaks(trial, stop=tmp_path)
     assert found == [(top / "CLAUDE.md").resolve().as_posix(),
                      (top / ".claude" / "skills").resolve().as_posix()]
+
+
+def test_context_leaks_for_the_arms_without_the_skill_tool(tmp_path):
+    """Without the Skill tool, project skills and commands above the trial
+    never reach the model; CLAUDE.md and project settings still do."""
+    top = tmp_path / "repo"
+    trial = top / "eval" / "runs" / "r" / "s01"
+    trial.mkdir(parents=True)
+    (top / ".claude" / "skills" / "x").mkdir(parents=True)
+    (top / ".claude" / "commands").mkdir(parents=True)
+    assert R.context_leaks(trial, stop=tmp_path, files=R.CONTEXT_FILES_EVERY_ARM) == []
+    (top / "CLAUDE.md").write_text("x", encoding="utf-8")
+    (top / ".claude" / "settings.json").write_text("{}", encoding="utf-8")
+    assert R.context_leaks(trial, stop=tmp_path, files=R.CONTEXT_FILES_EVERY_ARM) == [
+        (top / "CLAUDE.md").resolve().as_posix(),
+        (top / ".claude" / "settings.json").resolve().as_posix()]
+    assert set(R.CONTEXT_FILES_EVERY_ARM) < set(R.CONTEXT_FILES)
 
 
 # ---------------------------------------------------------------------------
@@ -420,10 +440,13 @@ def test_replay_runs_carry_no_uptake_record(tmp_path):
 
 def test_a_skill_loaded_from_outside_the_trial_is_a_leak(tmp_path):
     root = tmp_path / "skills_home" / ".claude" / "skills"
+    # A user-level copy: an absolute path on every OS (a "C:\\..." string is
+    # a relative name on Linux, which the hermetic ubuntu lane runs).
+    outside = tmp_path / "home" / ".claude" / "skills" / "td-builder-howto"
     lines = [T.init(),
              *T.call("m1", "t1", "Skill", {"skill": "td-builder-howto"}),
              T.result("t1", "Launching skill: td-builder-howto"),
-             T.skill_text("C:\\Users\\someone\\.claude\\skills\\td-builder-howto"),
+             T.skill_text(str(outside)),
              T.end()]
     res = _score(_scenario(expect={"trace": []}), lines, tmp_path / "work", root)
     assert res.verdict == "ERROR"
@@ -502,7 +525,8 @@ def stand_in(monkeypatch, tmp_path):
     monkeypatch.setattr(R.subprocess, "run", fake_run)
     monkeypatch.setattr(R, "_cli_exe", lambda cfg: "claude")
     real_leaks = R.context_leaks
-    monkeypatch.setattr(R, "context_leaks", lambda start, stop=None: real_leaks(start, tmp_path))
+    monkeypatch.setattr(R, "context_leaks",
+                        lambda start, stop=None, **kw: real_leaks(start, tmp_path, **kw))
     return calls
 
 
@@ -575,6 +599,30 @@ def test_stand_in_refuses_when_something_above_the_trial_would_leak(stand_in, tm
     res = sweep["results"]["sx_skill"][0]
     assert res.verdict == "ERROR" and "CLAUDE.md" in res.error
     assert stand_in == []                       # the CLI never started
+
+
+@pytest.mark.parametrize("config", ["guided", "bare"])
+def test_stand_in_todays_arms_refuse_a_claude_md_above_the_trial(stand_in, tmp_path,
+                                                                 config):
+    """With project settings only (ticket 67), a CLAUDE.md or a project
+    settings file above the runs folder is what would still reach the model,
+    so every arm refuses it, not just the skill arm."""
+    (tmp_path / "runs").mkdir()
+    (tmp_path / "runs" / "CLAUDE.md").write_text("house rules", encoding="utf-8")
+    sweep = R.run_sweep(_sweep_args(tmp_path, config=config), R.load_config(),
+                        [_scenario()], "model", "m", {})
+    res = sweep["results"]["sx_skill"][0]
+    assert res.verdict == "ERROR" and "CLAUDE.md" in res.error
+    assert "skill arm" not in res.error
+    assert stand_in == []                       # the CLI never started
+
+
+def test_stand_in_todays_arms_ignore_project_skills_above_the_trial(stand_in, tmp_path):
+    (tmp_path / "runs" / ".claude" / "skills" / "x").mkdir(parents=True)
+    sweep = R.run_sweep(_sweep_args(tmp_path), R.load_config(), [_scenario()],
+                        "model", "m", {})
+    assert sweep["results"]["sx_skill"][0].verdict == "PASS"
+    assert len(stand_in) == 1
 
 
 def test_stand_in_no_experts_arm(stand_in, tmp_path):

@@ -72,7 +72,7 @@ sys.path.insert(0, str(_Path(__file__).parent.parent))
 from core.component_registry import (  # noqa: E402
     connectors, load_registry, palette_param_drop_message, unknown_component_message)
 from core.models import StageReport, TDNetwork, ValidationError  # noqa: E402
-from core.wires import two_wires  # noqa: E402
+from core.wires import connection_place, two_wires  # noqa: E402
 
 _OUT_ALNUM = "out"
 
@@ -337,6 +337,9 @@ class ComponentSourceValidator:
                                   message=msg, location=location, suggestion=sugg)
             (errors if sev == "error" else warnings).append(err)
 
+        def place(i, end):    # where the caller wrote wire i (core/wires.py)
+            return connection_place(network_json, i, end)
+
         components, connections = self._components_and_connections(network_json)
 
         # Per component: a palette name nobody registered, parameters the build drops.
@@ -364,7 +367,7 @@ class ComponentSourceValidator:
                     found = self._finding_for_source(src.split("/")[-1], iface, i)
                     if found:
                         sev, msg, sugg = found
-                        add(sev, "COMPONENT_AS_SOURCE", msg, f"connections[{i}].from", sugg)
+                        add(sev, "COMPONENT_AS_SOURCE", msg, place(i, "from"), sugg)
             elif src and "/" in src:
                 head, rest = src.split("/", 1)
                 iface = components.get(head)
@@ -378,7 +381,7 @@ class ComponentSourceValidator:
                         add("error", "UNKNOWN_COMPONENT_OUTPUT",
                             f"Connection source '{src}': component '{head}' ({iface.get('tox')}) "
                             f"has no out op named '{rest}', so TouchDesigner would drop the wire. "
-                            f"Its out ops: {outs}. {fix}", f"connections[{i}].from",
+                            f"Its out ops: {outs}. {fix}", place(i, "from"),
                             f"{head}/{outs[0]}" if outs else None)
             # TARGET: a wire into a palette / external_tox component.
             if not dst:
@@ -397,7 +400,7 @@ class ComponentSourceValidator:
                 slot["bare"].append((i, src))
 
         for head, slot in into.items():
-            self._check_inputs(head, components[head], slot, add)
+            self._check_inputs(head, components[head], slot, add, place)
 
         for head, labels in unchecked.items():
             iface = components[head]
@@ -413,7 +416,7 @@ class ComponentSourceValidator:
         return StageReport(stage="component_wiring", status=status, errors=errors, warnings=warnings)
 
     @staticmethod
-    def _check_inputs(comp: str, iface: dict, slot: dict, add) -> None:
+    def _check_inputs(comp: str, iface: dict, slot: dict, add, place) -> None:
         """Wires INTO a registered palette component, judged exactly as the builder's
         _write_palette_network_file judges them, in its words."""
         if not iface.get("known"):
@@ -425,7 +428,7 @@ class ComponentSourceValidator:
             i, src = (bare or [(e[0], e[2]) for e in explicit])[0]
             add("error", "COMPONENT_HAS_NO_INPUTS",
                 f"Cannot wire '{src}' into component '{comp}': '{comp}' ({tox}) contains no "
-                f"in operators; it accepts no wired inputs.", f"connections[{i}].to")
+                f"in operators; it accepts no wired inputs.", place(i, "to"))
             return
         claimed_srcs = set()
         by_in_op: dict = {}
@@ -436,13 +439,13 @@ class ComponentSourceValidator:
                 add("error", "TWO_WIRES_ON_ONE_INPUT", two_wires(
                     comp, f"In op '{suffix}'",
                     [{"label": f"'{s}' -> '{comp}/{suffix}'"} for s in srcs]),
-                    f"connections[{list(srcs.values())[1]}].to")
+                    place(list(srcs.values())[1], "to"))
         for i, suffix, src in explicit:
             claimed_srcs.add(src)
             if suffix not in in_names:
                 add("error", "UNKNOWN_COMPONENT_INPUT",
                     f"Connection targets '{comp}/{suffix}', but '{comp}' ({tox}) has no in op "
-                    f"named '{suffix}'. Its in ops: {in_names}.", f"connections[{i}].to",
+                    f"named '{suffix}'. Its in ops: {in_names}.", place(i, "to"),
                     f"{comp}/{in_names[0]}")
         # A source wired both ways keeps its explicit binding (the builder's BUG-B rule).
         bare = [(i, s) for i, s in bare if s not in claimed_srcs]
@@ -456,10 +459,10 @@ class ComponentSourceValidator:
                     f"Cannot wire {len(bare)} bare input(s) into component '{comp}': '{comp}' "
                     f"({tox}) has {len(unclaimed)} unclaimed in op(s) {unclaimed} of {in_names}. "
                     f"Name each target explicitly, e.g. \"to\": "
-                    f"\"{comp}/{(unclaimed or in_names)[0]}\".", f"connections[{bare[0][0]}].to")
+                    f"\"{comp}/{(unclaimed or in_names)[0]}\".", place(bare[0][0], "to"))
         elif not (len(in_names) == 1 and len(bare) == 1 and not explicit):
             add("error", "AMBIGUOUS_COMPONENT_INPUT",
                 f"Cannot wire '{bare[0][1]}' into component '{comp}': '{comp}' ({tox}) has "
                 f"{len(in_names)} in ops: {in_names}. Name the target explicitly, e.g. "
-                f"\"to\": \"{comp}/{in_names[0]}\".", f"connections[{bare[0][0]}].to",
+                f"\"to\": \"{comp}/{in_names[0]}\".", place(bare[0][0], "to"),
                 f"{comp}/{in_names[0]}")

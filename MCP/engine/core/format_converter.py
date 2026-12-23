@@ -51,6 +51,14 @@ def _is_component_node(node: Dict[str, Any]) -> bool:
     return bool(node.get("palette") or node.get("external_tox") or node.get("externaltox"))
 
 
+def _root_comp(meta: Dict[str, Any]) -> str:
+    """The name of the root component the design's ``meta`` gives, or ``project1``, which
+    is what the build writes: ``null``, a number or a list there ended the walk over the
+    nodes inside the components, and none of them was judged (ticket 145)."""
+    root = meta.get("root_comp")
+    return root if isinstance(root, str) and root.strip() else "project1"
+
+
 def _key_not_text(node: Dict[str, Any]) -> Optional[str]:
     """``"type"`` or ``"family"`` when a node gives it and it is not text, else None."""
     for key in ("type", "family"):
@@ -183,9 +191,10 @@ class FormatConverter:
         metadata = Metadata(
             project_name=meta.get("project_name", "untitled"),
             mode=meta.get("mode", "toe"),
-            root_comp=meta.get("root_comp", "project1")
+            root_comp=_root_comp(meta)
         )
 
+        written_at = _wires.inputs_at(builder_json)    # before two descriptions are joined
         builder_json, part_problems = self._as_built(builder_json, meta)
 
         # Every node is checked before conversion: a malformed one becomes a sentence in
@@ -215,13 +224,20 @@ class FormatConverter:
             registry_cache["listed"] = _design.listed_expressions(builder_json)[0]
         except Exception:  # noqa: BLE001 -- lists that cannot be walked set nothing
             registry_cache["listed"] = {}
+        # A design whose operators name a "parent" is read the way the .tox builder groups
+        # them, unless it says it is a .toe (meta.mode), which does not read "parent".
+        as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
+                  and _design.uses_parent_form(builder_json))
         input_notes: List[str] = []
+        missing_ends: List[dict] = []
         problems.extend(part_problems)
         problems.extend(_wires.design_wire_problems(
             builder_json, lambda node: self._wire_component_inputs(node, registry_cache),
-            self._wire_input_limits, input_notes))
-        if problems:
-            raise DesignError(problems)
+            self._wire_input_limits, input_notes, missing=missing_ends,
+            docked_specs=_node_layout.load_docked_specs(), written_at=written_at,
+            docked=_node_layout.docked_paths(builder_json, as_tox=as_tox)))
+        if problems:    # the parts check says some of the top level's sentences too
+            raise DesignError(list(dict.fromkeys(problems)))
 
         # Convert operators list to Operator objects
         operators = []
@@ -231,11 +247,15 @@ class FormatConverter:
 
         # The input each wire goes to, decided as the builder decides it (per-operator
         # `inputs` and top-level `connections` together).
+        entries: Dict[int, str] = {}    # id(Input or Connection) -> where the caller wrote it
         top_wires = self._place_top_level_wires(top_level, nodes, operators,
-                                                metadata.root_comp, registry_cache)
+                                                metadata.root_comp, registry_cache,
+                                                written_at, entries)
 
         # Extract connections from per-operator inputs (existing path)
-        connections = self._extract_connections_from_operators(operators)
+        connections = self._extract_connections_from_operators(operators, metadata.root_comp)
+        # ... and in step with it where each of them is written (ticket 157)
+        wire_places = [entries.get(id(inp)) for op in operators for inp in op.inputs]
 
         # Also accept top-level `connections` array — same shape ToeBuilderBridge accepts.
         # Purely additive: if absent, behavior is unchanged.
@@ -245,6 +265,7 @@ class FormatConverter:
                 key = (resolved.source, resolved.target, resolved.target_input)
                 if key not in seen:
                     connections.append(resolved)
+                    wire_places.append(entries.get(id(resolved)))
                     seen.add(key)
 
         # Create network
@@ -255,10 +276,15 @@ class FormatConverter:
             operators=operators,
             connections=connections
         )
-        # A design whose operators name a "parent" is read the way the .tox builder groups
-        # them, unless it says it is a .toe (meta.mode), which does not read "parent".
-        as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
-                  and _design.uses_parent_form(builder_json))
+        # Where the caller wrote each of ``connections``: the stages name a wire by it
+        # (core/wires.py connection_place), never by its place in this list.
+        network.wire_places = wire_places
+        # The ends of every wire, at any depth, that name no operator, for the reference
+        # stage: judged and said by the rules the build stops on (core/wires.py).
+        network.missing_ends = [
+            {"end": m["end"], "sentence": m["sentence"], "place": _wires.place_of(
+                f"/{metadata.root_comp}/{m['entry']}" if m["nested"] else m["entry"], m["end"])}
+            for m in missing_ends]
         # Only the top-level operators become Operators above. Every other node the builder
         # writes (core/design.py reads them: containers and what is inside them, at any
         # depth) is kept for the reference stage (its path) and the semantic stage (its
@@ -383,8 +409,7 @@ class FormatConverter:
                     f"{_COMPONENT_FORM} for a palette component.")
         name = node.get("path") or node.get("name")
         if not isinstance(name, str) or not name.strip("/").strip():
-            return (f"{where} has no \"name\". Give every operator a unique name, e.g. "
-                    f"{_OPERATOR_FORM}.")
+            return _design_parts.no_name(where)
         label = f"{where} ('{name}')"
         if _is_component_node(node):
             for key in ("palette", "external_tox", "externaltox"):
@@ -400,7 +425,8 @@ class FormatConverter:
         family that is none. A palette / external .tox reference states no type to judge."""
         if _is_component_node(node):
             return None
-        label = f"{where} ('{node.get('path') or node.get('name')}')"
+        name = node.get("path") or node.get("name")
+        label = f"{where} ('{name}')" if name else where
         for key in ("type", "family"):
             if node.get(key) is not None and not isinstance(node.get(key), str):
                 return (f"{label}: \"{key}\" must be a string, e.g. \"type\": \"TOP:noise\" or "
@@ -412,13 +438,9 @@ class FormatConverter:
                     f"disagree. Give the family once, e.g. \"type\": \"{prefix}:"
                     f"{type_str.split(':', 1)[1]}\".")
         if not family_str:
-            return (f"{label} has no operator family. Give \"type\": \"TOP:noise\" (or \"type\": "
-                    f"\"noise\" with \"family\": \"TOP\"); a palette component takes "
-                    f"\"palette\": \"<name>\" and an external .tox \"external_tox\": "
-                    f"\"<file>.tox\", with no type.")
+            return _design_parts.no_family(label)
         if family_str not in _FAMILIES:
-            return (f"{label}: '{family_str}' is not an operator family. Use one of "
-                    f"{', '.join(_FAMILIES)}, e.g. \"type\": \"TOP:noise\".")
+            return _design_parts.not_a_family(label, family_str, _FAMILIES)
         return None
 
     def _types_not_text(self, builder_json, top_level, root_comp: str,
@@ -497,26 +519,35 @@ class FormatConverter:
         unreadable: List[Dict[str, Any]] = []
         operators: List[Dict[str, Any]] = []
         top_level = []
-        for where, node, problem, about_type in self._top_level(builder_json):
+        for at, (where, node, problem, about_type) in enumerate(self._top_level(builder_json)):
             top_level.append(node)
+            if problem and not about_type and isinstance(node, dict) \
+                    and not _is_component_node(node):
+                # Ticket 145: an operator with no usable name. The build writes it all the
+                # same (``op1``), so its type is judged all the same.
+                problem = self._type_problem(node, where)
+                about_type = bool(problem)
             if problem:
                 if about_type:
                     unreadable.append({"message": problem, "stated": node.get("type")})
                 continue
             family, type_name = self._top_level_type(node)
-            name = str(node.get("path") or node.get("name")).strip("/")
+            name = str(node.get("path") or node.get("name") or f"op{at}").strip("/") or f"op{at}"
             operators.append({"path": "/" + name, "name": name.split("/")[-1],
                               "family": family, "type": type_name, "parameters": {},
                               "location": where, "stated": node.get("type")})
-        unreadable.extend(self._types_not_text(
-            builder_json, top_level, meta.get("root_comp", "project1"), meta))
+        root_comp = _root_comp(meta)
+        unreadable.extend(self._types_not_text(builder_json, top_level, root_comp, meta))
         try:
             as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
                       and _design.uses_parent_form(builder_json))
-            nested = self._nested_operators(builder_json, top_level,
-                                            meta.get("root_comp", "project1"), as_tox)
-        except Exception:  # noqa: BLE001 -- a design no reader can walk: the build names it
+            nested = self._nested_operators(builder_json, top_level, root_comp, as_tox)
+        except Exception as fault:  # noqa: BLE001 -- not judged is refused, never passed
             nested = []
+            unreadable.append({"message": (
+                "The operators inside the components of this design could not be read, so "
+                f"their types were not checked ({type(fault).__name__}: {fault})."),
+                "stated": None})
         return unreadable, operators + nested
 
     def _nested_operators(self, builder_json, converted, root_comp: str,
@@ -527,7 +558,9 @@ class FormatConverter:
         node states (read as a top-level node's are), else those of the token the builder
         writes for it; a container that gives no type is a Container COMP, a palette or
         external .tox placeholder a Base COMP. A node whose type cannot be read at all is
-        not judged here: ``_types_not_text`` has the sentence for it.
+        not judged here: ``_types_not_text`` has the sentence for a type that is not text,
+        ``design_parts.settle`` for a missing type and a family that is none. Both tools
+        ask both.
 
         ``"parameters"`` is always empty: the semantic stage looks every name it is given
         up in the KB's parameter list, and that check stays at the top level until the
@@ -557,8 +590,8 @@ class FormatConverter:
                 placed = family not in _FAMILIES or not type_name or ":" in type_name
                 if placed:
                     family, _, type_name = node.token.partition(":")
-                if family not in _FAMILIES or not type_name:
-                    continue
+                if family not in _FAMILIES or not type_name.strip():
+                    continue    # design_parts.settle has the sentence for it
             out.append({"path": "/" + node.path, "name": node.name, "family": family,
                         "type": type_name, "parameters": {},
                         "custom_parameters": sorted(_declared_custom_names(raw)),
@@ -642,7 +675,7 @@ class FormatConverter:
         type_name = type_str
 
         # Get flags (with defaults)
-        flags_data = node.get("flags", {})
+        flags_data = node.get("flags") or {}    # no object: design_parts.settle refused it
         flags = Flags(
             display=flags_data.get("display", False),
             render=flags_data.get("render", False),
@@ -790,8 +823,10 @@ class FormatConverter:
 
         return node
 
-    def _extract_connections_from_operators(self, operators: List[Operator]) -> List[Connection]:
+    def _extract_connections_from_operators(self, operators: List[Operator],
+                                            root_comp: str = "project1") -> List[Connection]:
         """Extract connections from operator inputs."""
+        paths = {operator.path for operator in operators}
         connections = []
         for operator in operators:
             for inp in operator.inputs:
@@ -801,8 +836,13 @@ class FormatConverter:
                     # Relative - resolve to parent
                     if operator.parent:
                         source_path = f"{operator.parent}/{source_path}"
-                    else:
+                    elif f"/{source_path}" in paths or source_path.startswith(f"{root_comp}/"):
                         source_path = f"/{source_path}"
+                    else:
+                        # An operator given by its name alone has the path "/<name>". What
+                        # is no such operator (a component's Out op, a docked helper DAT)
+                        # is named from the root, as a wire in "connections" names it.
+                        source_path = f"/{root_comp}/{source_path}"
 
                 connections.append(Connection(
                     source=source_path,
@@ -839,24 +879,27 @@ class FormatConverter:
         return [d["name"] for d in io["inputs"]], io["index_authority"], tox
 
     def _place_top_level_wires(self, top_level, nodes, operators, root_comp: str,
-                               registry_cache: Dict[str, Any]) -> List[Connection]:
+                               registry_cache: Dict[str, Any], written_at,
+                               entries: Dict[int, str]) -> List[Connection]:
         """Top-level wires and the top-level operators' own `inputs`, numbered the way
         the builder numbers them (core/wires.py): a wire's number decides its input,
         'op/in2' on an ordinary operator is input 1, a number into a registered palette
         component names its In op, and wires without a number take the free inputs in
         the order given. Fills each operator's `inputs`; returns the top-level wires as
-        Connections. Only readable wires arrive here (the rest are DesignErrors)."""
+        Connections. Only readable wires arrive here (the rest are DesignErrors).
+        ``entries`` receives where the design holds each Input and Connection made here
+        (``written_at``: core/wires.py ``inputs_at``)."""
         by_name = {op.name: (node, op) for node, op in zip(nodes, operators)}
         plain = {n for n, (_, op) in by_name.items()
                  if not (op.custom_data or {}).get("component_io")}
         wires = []
-        for conn in top_level:
+        for i, conn in enumerate(top_level):
             w, _ = _wires.read_wire(conn, "")
             if w:
-                wires.append(dict(w, op=None))
+                wires.append(dict(w, op=None, entry=f"connections[{i}]"))
         for node, op in zip(nodes, operators):
             got, _ = _wires.read_op_inputs(node, "")
-            wires.extend(dict(w, op=op) for w in got)
+            wires.extend(dict(w, op=op, entry=written_at(node, w["at"])) for w in got)
         groups: Dict[str, List[dict]] = {}
         for w in wires:
             d = [p for p in w["to"].split("/") if p]
@@ -887,15 +930,21 @@ class FormatConverter:
             placed, _ = _wires.place(target, ws)
             for slot, w in placed:
                 w["slot"] = slot
+        top_wires = []
         for w in wires:
             if w["op"] is not None:
-                w["op"].inputs.append(Input(index=w["slot"], src=w["from"]))
+                made = Input(index=w["slot"], src=w["from"])
+                w["op"].inputs.append(made)
+            else:
+                made = Connection(
+                    source=self._resolve_name_to_path(w["from"], operators, root_comp),
+                    target=self._resolve_name_to_path(w["to"], operators, root_comp),
+                    source_output=0, target_input=w["slot"])
+                top_wires.append(made)
+            entries[id(made)] = w["entry"]
         for op in operators:
             op.inputs.sort(key=lambda i: i.index)
-        return [Connection(source=self._resolve_name_to_path(w["from"], operators, root_comp),
-                           target=self._resolve_name_to_path(w["to"], operators, root_comp),
-                           source_output=0, target_input=w["slot"])
-                for w in wires if w["op"] is None]
+        return top_wires
 
     def _resolve_name_to_path(
         self,

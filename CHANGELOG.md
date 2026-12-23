@@ -2135,6 +2135,56 @@
   had stopped part-way. No built file changed, and no design moved between built and
   refused. The operator count in the answer moved for 1,259 of the 4,416 builds that
   wrote a file (634 as a `.toe`, 625 as a `.tox`).
+- **Five last differences between `td_validate` and `td_build_project`** (ticket 153;
+  behaviour change for the second and the fifth).
+  - *A wire to or from an operator that does not exist* has one sentence in both tools:
+    `Connection 'a' -> 'zzz': the target 'zzz' names no operator at the top level, so
+    TouchDesigner would drop the wire. Operators there: ['a', 'b'].` It names the wire,
+    the missing operator and those there are, at any depth; the build adds the place in
+    brackets. `core/wires.py` judges it for both. A build stopped for a missing *target*
+    had written its files by then; it stops before that now. `td_validate` no longer
+    refuses a wire that gives the design's root in front of a name (`project1/b`), which
+    the build always took.
+  - *An operator with no name* is refused by both, at any depth. The build wrote it as
+    `op0`, a name no wire of the design can know; so it did for one that gives `"path"`
+    and no `"name"`. A `containers` entry that leaves the name out is still `container`.
+  - *No wire sentence holds an empty name* (`'comp1//op3'`): a node with none goes by its
+    place, `'comp1/operators[0]/op3'`.
+  - *A nested component is named by its path in every wire sentence*, also in the two
+    that said its bare name (a component with no In ops, an input it does not have).
+  - *`table_data` that holds no rows* is refused, in the design and as the argument: a
+    list or JSON as text in place of the object of `{table name: rows}`, and a table whose
+    rows are a number, `true` or an object. The rows were left out without a word.
+
+  Not changed: the build still writes a wire from a source that is not there in three
+  forms (`noise1/x`, `noise1_pixel`, and `glsl1_pixel` of a GLSL TOP that names its own
+  shader DAT). `td_validate` refuses them at the top level only.
+- **`td_validate` and the build give one answer to four more kinds of wire at a component**
+  (ticket 170; finding 59 of the review of pull request 210). The review enumerated 1,595
+  small designs; 75 were valid in `td_validate` and stopped the build. The shared rules
+  (`MCP/engine/core/wires.py`) now say:
+  - *A component's own Out op wired back into it* (`fx/out1` to `fx`): the component is
+    wired into itself.
+  - *One wire into an In op written twice*, in the list of connections or once there and
+    once as the component's `inputs`: the In op is wired two times. Into a palette
+    component the build writes such a wire once, and it stays valid.
+  - *A target two components down with an input number* (`n` to `fx/sub/in1` with
+    `"to_input": 0`): refused in the sentence it gets without the number.
+  - *A name that does not exist, in a wire written inside a component.* Ticket 157 did
+    this for a name of its own (`aa` to `b`), as a missing source or target with its
+    place; now also for a target below an ordinary operator that is none of its inputs
+    (`a` to `b/zzz`).
+
+  **... and two the other way round** (ticket 171). A top-level operator whose `inputs`
+  name a component's Out op (`["k/out1"]`) or a helper DAT the build docks to an operator
+  (`["g_pixel"]` beside a GLSL TOP `g`) was refused by `td_validate`, "Connection source
+  '/k/out1' does not exist", and built rightly. Both are valid now, and a helper DAT in
+  the design's `connections` too. A helper is a source and no target, and only one the
+  build really makes counts: `n_pixel` beside a Noise TOP `n` is refused as before. A
+  source in `inputs` that names nothing is now called by its path under the root
+  (`/project1/zzz`, before `/zzz`), as one in `connections` always was.
+
+  @@MEASURED@@
 - **`td_validate` reads a node's type and level the way the build does** (ticket 65).
   The layout planner decides where a node with no position goes and how much room the
   helper DATs docked under it need, and `td_validate` reads the same plan to name
@@ -2186,6 +2236,41 @@
   Still open: a `.toe` build does not read `"parent"` (it writes the operator at the top
   level and says nothing), and an expression listed at design level that sets a docked
   DAT's parameter is not yet seen by the planner; both belong to ticket 59.
+- **Every operator a build writes has its type judged; `"flags"` that is no object is
+  refused; the alias table names no operator TouchDesigner lacks** (tickets 143 and 145;
+  behaviour change). Since ticket 84 the build asks `td_validate`'s own judgement of a
+  type, and that judgement left out nodes the builder still wrote. Both tools refuse
+  these now, in one sentence that starts with the node's place in the design
+  (`operators[0].operators[2] ('x')`), before a file is written:
+  - *A nested operator with no `"type"`*, or with a family and no type. Both tools built
+    it as a Null CHOP nobody asked for; at the top level it has always been refused.
+  - *A family that is none, or an empty type,* on a nested operator or a `containers`
+    entry: the file said `TOPS:noise`, or `TOP:`. An entry that leaves `"type"` out is a
+    Container COMP, as before.
+  - *A made-up type on a top-level operator that has no name* (written as `op1`), and any
+    made-up type inside a component when `meta.root_comp` was `null`, a number or a list.
+    Such a `root_comp` reads as `project1` now; `td_validate` ended in a Python error on
+    it for a right design too.
+  - *A `.tox` design whose `"parent"` is no component:* an In SOP some operator names as
+    its parent was written as `COMP:inSOP`.
+  - *`"flags"` as a list, a text or a number.* `td_validate` ended in a Python error, or
+    passed it below the top level; the build ended in an internal error with part of its
+    folder on disk. The form is `"flags": {"viewer": true}`. `"flags": null` means no
+    flags to both tools.
+
+  The first four are refusals `td_build_project` made before ticket 84, or never made.
+  *The alias table* (`core/op_types.py`) loses 16 words for operators that do not exist
+  (`blend_top`, `level_chop`, `particlesgpu`, ...): both tools refuse them as before, by
+  name. `audioosc` is the Audio Oscillator CHOP (`CHOP:audioosci`) and builds. A test
+  walks the table against the KB, and another reads every design the repository holds and
+  fails when a node of one that builds carries a type the KB does not know.
+
+  Measured on 6,303 designs (the test suite's, the reviews', the hand-written ones with
+  115 new shapes for this), through `td_validate`, the type check and both builders before
+  and after. Of the designs that existed, 11 no longer build: 3 for a nested operator with
+  no type, 6 for a type on an operator with no name, 1 for a `containers` entry with an
+  empty type, 1 for the parent. Of 116 different designs that models sent in stored runs,
+  none. The built files differ only for the words the alias table lost or corrected.
 - **`td_validate`'s answer for a design that cannot be read stops at the answer budget and
   says so** (ticket 169; finding 60 of the review of pull requests 210 and 213). That
   answer had a stop of its own: 50 sentences, whatever their size, and no word about the
@@ -2255,6 +2340,29 @@
   design's form and says the type sentence once that is gone, while the tool says the
   type first; and `td_validate` refuses an operator with no `"name"`, which the build
   writes as `op0`.
+- **A finding about a wire names the place where the design holds that wire** (ticket 157;
+  finding 56 of the review of pull request 207). `td_validate` counted a wire's `location`
+  in the validator's own list, which holds the wires written on operators
+  (`"inputs": [...]`) before the design's `connections`. With two operators that name
+  their input and one connection, a fault in that connection was called
+  `connections[2].to`, an entry the design does not have. The place is now the caller's:
+  `connections[N].from` or `.to`, N counted in the design's own list, and
+  `operators[K].inputs[M]` for a wire written on an operator. The reference, component and
+  family findings all use it. `td_build_project` writes the same place in brackets after
+  its sentence about a wire: a source that names no operator, a wire that could not be
+  written, and the In and Out ops of a palette or external component. Both tools read it
+  from `MCP/engine/core/wires.py`.
+  Inside a component the place is a path, as for an operator's type:
+  `/project1/c.connections[0].to`, `/project1/c/b.inputs[0]`. There `td_validate` had no
+  finding at all: **it called a wire to an operator that does not exist valid, and only the
+  build refused it. It now reports that wire**, in the sentence it has at the top level.
+  Measured with KB 0.2.2: on the 925 designs of ticket 150, plain and verbose, all 1,850
+  answers are byte for byte the same (no design there has a wire fault and a wire on an
+  operator). On 50 of them with every second connection written as an input and one
+  connection to nowhere added, all 100 answers are equal once `location` is taken out, and
+  112 wire locations changed. On 170 random designs, flat and up to two components deep,
+  both tools name the place of each of the 97 broken wires, and none of the 52 sound
+  designs with wires inside a component is refused.
 - **`td_validate` stops a very long list of findings at the answer budget, and its command
   line says where too** (ticket 150; the offline server's answer and the command line; the
   validator is unchanged). The tool listed every finding: 400 operators of a type that does

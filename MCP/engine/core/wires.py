@@ -49,6 +49,12 @@ the build in one sentence (ticket 88; the build said these alone before):
   * a wire from a component into itself (``into_itself``).
 A component with nothing listed inside it (a Geometry COMP wired to a Render TOP) is not
 judged here; nor is the parent a ``.tox`` design names with ``"parent"``.
+
+Where a wire is (ticket 157): the place the caller wrote it, for td_validate's
+``location`` and in brackets after the build's sentence. ``connections[N].from`` / ``.to``
+for an entry of the design's own list, ``operators[K].inputs[M]`` for a wire written on an
+operator (``inputs_at``; the entry names one operator, so no end is added); inside a
+component both by its path: ``/project1/c.connections[N].to``, ``/project1/c/b.inputs[M]``.
 """
 from __future__ import annotations
 
@@ -78,12 +84,90 @@ natural_key = _design.natural_key
 connector_key = _design.connector_key
 _number = _design.whole_number
 
+_INPUTS_ENTRY = re.compile(r"\.inputs\[\d+\]$")
 _IN_SUFFIX = re.compile(r"in(?:put)?(\d*)")
 _OUT_SUFFIX = re.compile(r"out(?:put)?\d*")
 
 
 def label(src, dst) -> str:
     return f"'{src}' -> '{dst}'"
+
+
+def is_reference(node: dict) -> bool:
+    """A palette component or an external .tox: what is inside it is not in the design."""
+    return bool(node.get("palette") or node.get("external_tox") or node.get("externaltox"))
+
+
+def inputs_at(design) -> Callable[[dict, int], Optional[str]]:
+    """A function: (a top-level node, M) -> where entry M of its ``inputs`` stands in
+    ``design`` as the caller wrote it (``operators[1].inputs[0]``, ``containers[0].inputs[0]``),
+    or None for any other node. ``design`` is the one the caller gave, before a component
+    described twice is joined (core/design.py ``joined``): the joined node is a copy, and is
+    known by its ``inputs`` list, so a list that came from the ``containers`` entry is named
+    there."""
+    by_node: Dict[int, str] = {}
+    by_list: Dict[int, str] = {}
+    for key in ("operators", "containers"):
+        nodes = design.get(key) if isinstance(design, dict) else None
+        for i, node in enumerate(nodes if isinstance(nodes, list) else []):
+            if isinstance(node, dict):
+                by_node.setdefault(id(node), f"{key}[{i}]")
+                if isinstance(node.get("inputs"), list):
+                    by_list.setdefault(id(node["inputs"]), f"{key}[{i}]")
+
+    def at(node, m, _alive=design):    # the ids hold while the design does
+        where = by_node.get(id(node)) or by_list.get(id(node.get("inputs")))
+        return where and f"{where}.inputs[{m}]"
+    return at
+
+
+def place_of(entry: Optional[str], end: Optional[str] = None) -> Optional[str]:
+    """The place of one end (``"from"`` or ``"to"``) of the wire written at ``entry``."""
+    if not entry or not end or _INPUTS_ENTRY.search(entry):
+        return entry
+    return f"{entry}.{end}"
+
+
+def connection_place(network, idx: int, end: Optional[str] = None) -> str:
+    """``place_of`` for wire ``idx`` of the list td_validate judges. A network read from a
+    builder design carries the caller's entry for each (``wire_places``, set by
+    core/format_converter.py): its list holds the operators' own wires first. Any other
+    network's list is the caller's own."""
+    places = getattr(network, "wire_places", None) or []
+    entry = places[idx] if idx < len(places) else None
+    return place_of(entry or f"connections[{idx}]", end)
+
+
+def with_place(sentence: str, entry: Optional[str], end: Optional[str] = None) -> str:
+    """A refusal with the wire's place in brackets, as an operator type's has it."""
+    place = place_of(entry, end)
+    return f"{sentence.rstrip('.')} ({place})." if place else sentence
+
+
+def no_such_operator(lbl: str, end: str, name: str, scope: Optional[str], there) -> str:
+    """The sentence for the end (``"from"`` or ``"to"``) of a wire that names no operator:
+    ``scope`` is the path of the component the wire is in (None at the top level) and
+    ``there`` the names of the operators in it. Both tools say it (ticket 153)."""
+    what = "source" if end == "from" else "target"
+    where = f"inside '{scope}'" if scope else "at the top level"
+    names = sorted(there)
+    shown = f"{names[:20]}" + (f" and {len(names) - 20} more" if len(names) > 20 else "")
+    return (f"Connection {lbl}: the {what} '{name}' names no operator {where}, so "
+            f"TouchDesigner would drop the wire. Operators there: {shown if names else 'none'}.")
+
+
+def names_an_operator(name: str, names, docked_specs: Optional[dict]) -> bool:
+    """True when ``name`` is one of ``names`` (the operators of a scope), or a helper DAT
+    the builder docks onto one (``<host><suffix>``, e.g. glsl1_pixel). ``docked_specs`` is
+    core/node_layout.py ``load_docked_specs``' answer."""
+    if name in names:
+        return True
+    suffixes = {"_info"}
+    for specs in (docked_specs or {}).values():
+        for spec in specs or []:
+            if isinstance(spec, dict) and spec.get("suffix"):
+                suffixes.add(spec["suffix"])
+    return any(name == host + sfx for host in names for sfx in suffixes)
 
 
 def _keys(keys) -> str:
@@ -185,7 +269,8 @@ def read_wire(conn, where: str) -> Tuple[Optional[dict], Optional[str]]:
 
 
 def read_op_inputs(op: dict, where: str) -> Tuple[List[dict], List[str]]:
-    """An operator's own ``inputs`` list -> (wires into it, problems)."""
+    """An operator's own ``inputs`` list -> (wires into it, problems). ``"at"`` is a wire's
+    place in that list."""
     items = op.get("inputs")
     if items is None or items == []:
         return [], []
@@ -203,7 +288,8 @@ def read_op_inputs(op: dict, where: str) -> Tuple[List[dict], List[str]]:
                 problems.append(f"{w} is empty. Name the source operator, or write null "
                                 f"to leave input {i} empty.")
                 continue
-            wires.append({"from": item, "to": name, "input": i, "label": label(item, name)})
+            wires.append({"from": item, "to": name, "input": i, "label": label(item, name),
+                          "at": i})
             continue
         if not isinstance(item, dict):
             problems.append(f"{w} must be a source operator name or an object, e.g. "
@@ -223,7 +309,8 @@ def read_op_inputs(op: dict, where: str) -> Tuple[List[dict], List[str]]:
         if problem:
             problems.append(problem)
             continue
-        wires.append({"from": src, "to": name, "input": number, "label": label(src, name)})
+        wires.append({"from": src, "to": name, "input": number, "label": label(src, name),
+                      "at": i})
     return wires, problems
 
 
@@ -278,8 +365,12 @@ def two_wires(target: str, which: str, wires: List[dict]) -> str:
 
 
 def component_input(comp: str, tox: str, in_names: List[str], index_authority: bool,
-                    n: int, named: Optional[str], lbl: str) -> Tuple[Optional[str], Optional[str]]:
-    """The In op input ``n`` of a component is -> (In op name, None) or (None, problem)."""
+                    n: int, named: Optional[str], lbl: str,
+                    written: Optional[str] = None) -> Tuple[Optional[str], Optional[str]]:
+    """The In op input ``n`` of a component is -> (In op name, None) or (None, problem).
+    ``comp`` is the component as the sentence names it (its path), ``written`` as a wire
+    beside it does, when that is another."""
+    written = written or comp
     what = f"'{comp}' ({tox})" if tox else f"'{comp}'"
     if not in_names:
         return None, (f"Connection {lbl} asks for input {n} of component {what}, which has "
@@ -289,12 +380,12 @@ def component_input(comp: str, tox: str, in_names: List[str], index_authority: b
         return None, (f"Connection {lbl} asks for input {n} of component {what}, which has "
                       f"{len(in_names)} input(s): {_some(in_names)}, numbered from 0 in that order. "
                       f"Use a smaller number or name the In op, e.g. \"to\": "
-                      f"\"{comp}/{in_names[0]}\".")
+                      f"\"{written}/{in_names[0]}\".")
     if not index_authority and len(in_names) > 1:
         return None, (f"Connection {lbl} asks for input {n} of component {what}, but the "
                       f"order of its In ops {_some(in_names)} is not known before TouchDesigner "
                       f"loads it. Name the In op instead, e.g. \"to\": "
-                      f"\"{comp}/{in_names[0]}\".")
+                      f"\"{written}/{in_names[0]}\".")
     name = in_names[n]
     if named and named != name:
         return None, (f"Connection {lbl} names In op '{named}' but asks for input {n}, "
@@ -444,7 +535,12 @@ def design_wire_problems(design: dict,
                          component_inputs: Optional[Callable[[dict], Any]] = None,
                          input_limits: Optional[Callable[[dict, Optional[str]], Any]] = None,
                          notes: Optional[List[str]] = None,
-                         listed: Optional[Dict[int, dict]] = None) -> List[str]:
+                         listed: Optional[Dict[int, dict]] = None,
+                         missing: Optional[List[dict]] = None,
+                         docked_specs: Optional[dict] = None,
+                         docked: Optional[Dict[str, str]] = None,
+                         written_at: Optional[Callable[[dict, int], Optional[str]]] = None
+                         ) -> List[str]:
     """Every wire problem in a builder design, at any depth: wires that cannot be read,
     two wires on one input, an input number a component does not have, a wire that
     enters or leaves a component the design defines other than through its In and Out
@@ -458,7 +554,17 @@ def design_wire_problems(design: dict,
     ``notes``, when given, receives one hint per operator with fewer wires than it needs.
     ``listed`` is the map of the expressions listed apart from their operators
     (core/design.py ``listed_expressions``; read here when not given): a parameter set that
-    way counts like any other."""
+    way counts like any other.
+    ``missing``, when given, receives each end of a wire, at any depth, that names no
+    operator: {"entry": where the wire is written (inside a component a path below the top
+    level), "end": "from" or "to", "nested": whether the entry is such a path, "sentence":
+    ``no_such_operator``, "written": whether the build writes the wire as it stands}. The
+    build stops on any other before a file is written; td_validate's reference stage reports
+    them all.
+    ``docked_specs``: see ``names_an_operator``. ``docked``: the helper DATs the build docks
+    (core/node_layout.py ``docked_paths``); with it a source at the top level that only looks
+    like one (``noise1_pixel``) is missing too. ``written_at``: ``inputs_at`` of the design
+    as the caller wrote it, for the wires written on a top-level operator."""
     problems: List[str] = []
     if not isinstance(design, dict):
         return problems
@@ -482,15 +588,18 @@ def design_wire_problems(design: dict,
             return None
         return got
 
-    def walk(scope_label, scope_name, ops, conns, nested, top, carried):
+    def walk(scope_label, scope_name, ops, conns, nested, top, carried, guests=()):
+        nodes: Dict[str, dict] = {}
+        name_of: Dict[int, str] = {}    # a node with no name goes by its place in the list
+        for key, listed_here in (("operators", ops), ("containers", nested)):
+            for i, o in enumerate(listed_here if isinstance(listed_here, list) else []):
+                if isinstance(o, dict):
+                    name = o.get("name", "container") if key == "containers" else o.get("name")
+                    name = name if _design.usable_name(name) else f"{key}[{i}]"
+                    name_of[id(o)] = name
+                    nodes.setdefault(name, o)
         ops = [o for o in ops if isinstance(o, dict)] if isinstance(ops, list) else []
         nested = [c for c in nested if isinstance(c, dict)] if isinstance(nested, list) else []
-        nodes = {}
-        for o in ops:
-            if o.get("name"):
-                nodes.setdefault(o["name"], o)
-        for c in nested:
-            nodes.setdefault(c.get("name", "container"), c)
         nested_ids = {id(c) for c in nested}
         inside = {n for n, o in nodes.items()
                   if not o.get("palette") and (is_comp_with_children(o) or id(o) in nested_ids)}
@@ -515,10 +624,24 @@ def design_wire_problems(design: dict,
             """... and as the wire wrote it: a wire written in a list above this one
             names the components on the way down."""
             return w.get("prefix", "") + name
+
+        def names_nothing(w, end, name, written_so=False):
+            if missing is None or name == "..":
+                return
+            said = no_such_operator(w["label"], end, name, scope_label, [*nodes, *guests])
+            if all(m["sentence"] != said for m in missing):    # a wire written twice: once
+                missing.append({"entry": w.get("entry"), "end": end, "written": written_so,
+                                "nested": w.get("nested", False), "sentence": said})
+        by_parent: Dict[str, List[str]] = {}
         if top:
             for o in ops:  # the "parent" form: named parents are containers too
                 if o.get("parent"):
-                    inside.add(str(o["parent"]).strip("/").split("/")[-1])
+                    parent = str(o["parent"]).strip("/").split("/")[-1]
+                    inside.add(parent)
+                    by_parent.setdefault(parent, []).append(name_of[id(o)])
+        # The helper DATs of this list's own operators, also of one whose "parent" is named.
+        helpers = {path.split("/")[-1] for path, host in (docked or {}).items() if top
+                   and host in nodes and path.split("/")[0] in {path, *by_parent}}
         wires = list(carried)
         prefix = "connections" if top else f"{scope_label}.connections"
         for i, conn in enumerate(conns if isinstance(conns, list) else []):
@@ -526,20 +649,24 @@ def design_wire_problems(design: dict,
             if problem:
                 problems.append(problem)
             elif w:
-                wires.append(w)
+                wires.append(dict(w, entry=f"{prefix}[{i}]", nested=not top))
         for o in ops + nested:
-            where = f"'{o.get('name')}'" + ("" if top else f" in '{scope_label}'")
+            where = f"'{name_of[id(o)]}'" + ("" if top else f" in '{scope_label}'")
             got, probs = read_op_inputs(o, f"operator {where}")
             problems.extend(probs)
-            wires.extend(got)
+            wires.extend(dict(w, nested=not top, entry=(
+                (written_at(o, w["at"]) if written_at else None) if top else
+                f"{scope_label}/{name_of[id(o)]}.inputs[{w['at']}]")) for w in got)
         groups: Dict[str, List[dict]] = {}
         carry: Dict[str, List[dict]] = {}
-        claims: Dict[tuple, Dict[str, dict]] = {}
+        claims: Dict[tuple, List[dict]] = {}
         root = "project1" if top else scope_name
         for w in wires:
             s = [p for p in w["from"].split("/") if p]
             d = [p for p in w["to"].split("/") if p]
             if not s or not d or s[0] == "..":
+                if s and d and d[0] not in nodes and d[0] not in guests:
+                    names_nothing(w, "to", d[0])
                 uncounted.update(d)
                 continue
             for parts in (s, d):
@@ -551,6 +678,17 @@ def design_wire_problems(design: dict,
                     dict(w, **{"from": "/".join(s[1:]), "to": "/".join(d[1:]),
                                "prefix": written(w, s[0]) + "/"}))
                 continue
+            if missing is not None and s[0] not in guests:
+                if s[0] not in by_parent and not names_an_operator(s[0], nodes, docked_specs):
+                    names_nothing(w, "from", s[0])
+                elif top and s[0] in nodes and s[0] not in inside \
+                        and not is_reference(nodes[s[0]]) \
+                        and (len(s) > 2 or (len(s) == 2 and not out_suffix(s[1]))):
+                    # 'noise1/x': nothing is in it. The build writes the wire as it stands.
+                    names_nothing(w, "from", "/".join(s), written_so=True)
+                elif top and docked is not None and s[0] not in nodes and s[0] not in inside \
+                        and s[0] not in helpers:
+                    names_nothing(w, "from", s[0], written_so=True)
             # A wire joins operators that share a parent. The build found each of the
             # faults below as it wrote the component; said here, in its words,
             # td_validate says them too, at any depth and before a file is written. A
@@ -563,12 +701,14 @@ def design_wire_problems(design: dict,
                                                   written(w, s[0])))
             node = nodes.get(d[0])
             if node is None:
+                if d[0] not in guests:
+                    names_nothing(w, "to", d[0])
                 uncounted.update(d)
                 continue  # an unknown name: the build and the reference stage say so
-            if d[0] in defined and s == [d[0]]:
+            if d[0] in defined and s[0] == d[0]:    # fx, or one of its Out ops, to fx
                 problems.append(into_itself(w["label"], path_of(d[0])))
                 continue
-            if len(s) == 1 and s[0] in defined and s[0] != d[0]:
+            if len(s) == 1 and s[0] in defined:
                 outs = in_out(s[0])[1]
                 if len(outs) != 1:  # one Out op: the build takes it
                     source = path_of(s[0]), written(w, s[0])
@@ -578,7 +718,11 @@ def design_wire_problems(design: dict,
             if d[0] in inside or node.get("palette") or node.get("external_tox") \
                     or node.get("externaltox"):
                 named = d[1] if len(d) == 2 else None
-                enters = d[0] in defined and s[0] != d[0]  # from outside, into its In ops
+                enters = d[0] in defined        # from outside, into its In ops
+                if enters and len(d) > 2:       # with or without a number
+                    problems.append(not_an_in_op(w["label"], path_of(d[0]), in_out(d[0])[0],
+                                                 written(w, d[0])))
+                    continue
                 if n is not None:
                     if d[0] in inside:
                         # the In ops the builder finds, in connector order
@@ -587,31 +731,38 @@ def design_wire_problems(design: dict,
                     else:
                         comp_io = component_inputs(node) if component_inputs else None
                     if comp_io is not None:
-                        named, problem = component_input(d[0], comp_io[2], comp_io[0],
-                                                         comp_io[1], n, named, w["label"])
+                        named, problem = component_input(
+                            path_of(d[0]), comp_io[2], comp_io[0], comp_io[1], n, named,
+                            w["label"], written(w, d[0]))
                         if problem:
                             problems.append(problem)
                             continue
                 elif enters and len(d) == 1 and not in_out(d[0])[0]:
                     if d[0] not in no_inputs:
                         no_inputs.add(d[0])
-                        problems.append(no_in_ops(d[0], w["label"]))
+                        problems.append(no_in_ops(path_of(d[0]), w["label"]))
                     continue
-                elif enters and (len(d) > 2 or (named and named not in in_out(d[0])[0])):
+                elif enters and named and named not in in_out(d[0])[0]:
                     problems.append(not_an_in_op(w["label"], path_of(d[0]), in_out(d[0])[0],
                                                  written(w, d[0])))
                     continue
                 elif enters and len(d) == 1:
                     bare.setdefault(d[0], []).append(w)
                 if named:  # an In op takes one wire
-                    claims.setdefault((d[0], named), {}).setdefault(w["from"], w)
+                    ws = claims.setdefault((d[0], named), [])
+                    # Written twice, one wire is two to the build, except into a palette
+                    # or external_tox component: there it writes it once.
+                    if enters or all(w["from"] != other["from"] for other in ws):
+                        ws.append(w)
                 continue
             if len(d) > 2:
+                names_nothing(w, "to", "/".join(d))
                 uncounted.update(d)
                 continue
             if len(d) == 2:
                 is_in, sn, problem = in_suffix(d[1])
                 if not is_in:
+                    names_nothing(w, "to", "/".join(d))
                     uncounted.update(d)
                     continue
                 if problem:
@@ -666,17 +817,17 @@ def design_wire_problems(design: dict,
             if len(ins) != 1 or len(ws) != 1 or claims.get((comp, ins[0])):
                 problems.append(which_in_op(path_of(comp), ins, ws[0]["label"],
                                             written(ws[0], comp)))
-        for (comp, in_op), by_src in claims.items():
-            if len(by_src) > 1:
+        for (comp, in_op), ws in claims.items():
+            if len(ws) > 1:
                 shown = comp if top else f"{scope_label}/{comp}"
-                problems.append(two_wires(shown, f"In op '{in_op}'", list(by_src.values())))
+                problems.append(two_wires(shown, f"In op '{in_op}'", ws))
         for name in sorted(inside):
             node = nodes.get(name)
-            if node is None or node.get("palette"):
+            if node is not None and node.get("palette"):
                 continue
-            c_ops, c_conns, c_nested = scope_parts(node)
+            c_ops, c_conns, c_nested = scope_parts(node or {})    # {}: a parent only named
             walk(name if top else f"{scope_label}/{name}", name, c_ops, c_conns, c_nested,
-                 False, carry.get(name, []))
+                 False, carry.get(name, []), by_parent.get(name, ()))
 
     walk(None, None, design.get("operators") or [], design.get("connections") or [],
          design.get("containers") or [], True, [])

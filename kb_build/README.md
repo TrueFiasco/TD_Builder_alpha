@@ -59,6 +59,11 @@ TouchDesigner and never go into the tracked file.
 how operators fit together goes in `ingest_recipes.RECIPES`; a note on a concept goes in
 `ingest_concepts.CONCEPT_NOTES`. Names must match the KB's exactly: an unknown operator or
 parameter is dropped without a word, and `tests/unit/test_kb_checked_facts.py` fails on one.
+The same test checks the parameters and menu words inside the texts against the census
+build's: `name='word'`, a quoted word, and a bare word that has a digit or an underscore or is
+one letter from a parameter. A word that only looks like a name goes in its `NOT_NAMES` list.
+The build adds notes and never removes one, so it refuses to start from a registry that
+already holds some (a published `KB/operators.json`): a removed note would stay in it.
 
 **Expertise text comes from the tracked files.** The two expertise files the build
 reads, `td_network_patterns.yaml` (`ingest_recipes`: the `pattern` rows) and

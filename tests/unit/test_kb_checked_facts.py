@@ -37,55 +37,207 @@ CENSUS = REPO / "eval" / "ground_truth" / "td_census.json"
 
 
 @pytest.fixture(scope="module")
-def measured():
-    """{operator name: its parameter names} on the TouchDesigner build of the census."""
-    return corrections.load(C.source_td_build(CENSUS))[1]
+def names():
+    """({operator: its parameter names}, {operator: {parameter: its menu words}}) as measured
+    on the TouchDesigner build of the census. A menu TouchDesigner fills from the machine has
+    no words in the tracked data (machine_menus.py), so none can reach a message here."""
+    data, params = corrections.load(C.source_td_build(CENSUS))
+    menus = corrections.measured_menus(data, params)
+    return params, {op: {code: words for code, (words, _) in m.items()} for op, m in menus.items()}
 
 
 # --- every note names something real ---------------------------------------------
-QUOTED = re.compile(r"\b([A-Za-z][A-Za-z0-9]*)='")      # cyclic='no' -> cyclic
+# What a text writes like a name and is none. One line per reason; a line that no text needs
+# any more fails test_the_allow_list_holds_nothing_unused.
+NOT_NAMES = {
+    "a channel a CHOP makes": "chan1 ready1 segment_pulse timer_active timer_fraction "
+                              "timer_fraction0 timer_frames timer_pulse",
+    "a node's name in an example": "ann annotate1 geo1 mat null1 spot1 torus1",
+    "a node inside the palette's Lister": "lister out_selected",
+    "a column of a TreeLister's table": "path",
+    "a GLSL type or layout": "float3 std430",
+    "an argument of a Python method": "force fraction includeUtility",
+    "a word of a search pattern": "or",
+    "an old name TouchDesigner still accepts": "sizex",
+    "plain English one letter from a parameter":
+        "alone callback clamps close colour cycles driven emit initializes instances justify "
+        "light materials mode offset panel passes renders reset size starts",
+}
 
 
-def unknown_names(summary_notes: dict, param_rules: dict, measured: dict) -> list[str]:
-    """The notes the build would drop, or that name a parameter their operator lacks."""
+ALLOWED = frozenset(" ".join(NOT_NAMES.values()).split())
+
+OPERATOR = re.compile(r"(?:[A-Z0-9][\w-]*|in|to|from)(?: (?:[A-Z0-9][\w-]*|in|to|from))* "
+                      r"(?:CHOP|COMP|DAT|MAT|POP|SOP|TOP)\b")
+VALUE = re.compile(r"""\b([A-Za-z]\w*)=(?:'([^']*)'|(\w+))?""")             # cyclic='no', cyclic=no
+QUOTED = re.compile(r"""(?<!\w)(['"`])([a-z][a-z0-9_]*)\1(?!\w)""")       # 'replace', `gain`
+BARE = re.compile(r"(?<![\w.])[a-z][a-z0-9_]*(?![\w(])")                  # gain; not .gain, gain(
+
+
+def operators_named(text: str, params: dict) -> set[str]:
+    """The operators a text names in full, each by its longest name ('Use a Null CHOP',
+    'POP to CHOP', 'Environment Light COMP' and not also 'Light COMP')."""
+    phrases = [m[0].split() for m in OPERATOR.finditer(text)]
+    names = (next((n for k in range(len(p)) if (n := " ".join(p[k:])) in params), None)
+             for p in phrases)
+    return {n for n in names if n}
+
+
+def one_letter_apart(a: str, b: str) -> bool:
+    """One letter added, dropped or changed, or two neighbours swapped."""
+    if len(a) == len(b):
+        d = [k for k in range(len(a)) if a[k] != b[k]]
+        return len(d) == 1 or (len(d) == 2 and d[1] == d[0] + 1
+                               and a[d[0]] == b[d[1]] and a[d[1]] == b[d[0]])
+    short, long = sorted((a, b), key=len)
+    if len(long) - len(short) > 1:
+        return False
+    return any(long[:k] + long[k + 1:] == short for k in range(len(long)))
+
+
+def text_problems(label, ops, text, names, allowed=ALLOWED) -> list[str]:
+    """The parameters and menu words in ``text`` that do not exist, by three rules. Rules
+    2 and 3 are for lowercase words. The parameters and menus that count are those of the
+    operators the text is keyed to and of those it names in full.
+
+    1. ``name=word`` and ``name='word'``: the name is a parameter, and the word one of its
+       menu words where it is a menu.
+    2. A quoted or backticked word is a parameter or one of the operators' menu words.
+    3. A bare word is one of the two when it has a digit or an underscore. Without them it is
+       a problem only when it is one letter from a parameter of five letters or more.
+
+    A number may be any block of a sequence (vec3name is checked as vec0name)."""
+    params, menus = names
+    ops = {o for o in ops if o in params} | operators_named(text, params)
+    codes = set().union(*(params[o] for o in ops))
+    words = {w for o in ops for menu in menus[o].values() for w in menu}
+
+    def code_of(token):
+        return next((c for c in (token, re.sub(r"\d+", "0", token, count=1)) if c in codes), None)
+
     bad = []
-    for (fam, name), text in summary_notes.items():
-        if name not in measured or not name.endswith(f" {fam}"):
-            bad.append(f"note on {fam} {name!r}: no such operator")
-        else:
-            bad += [f"note on {name}: no parameter {c}"
-                    for c in QUOTED.findall(text) if c not in measured[name]]
-    for (fam, name, code), text in param_rules.items():
-        if name not in measured or not name.endswith(f" {fam}"):
-            bad.append(f"rule on {fam} {name!r}: no such operator")
-        else:
-            bad += [f"rule on {name}.{code}: no parameter {c}"
-                    for c in [code, *QUOTED.findall(text)] if c not in measured[name]]
-    return bad
+    for name, quoted, plain in VALUE.findall(text):
+        code, word = code_of(name), quoted or plain
+        if code is None:
+            bad += [f"no parameter `{name}`"] * (name not in allowed)
+        elif word:
+            menu = [menus[o][code] for o in ops if code in menus[o]]
+            if menu and not any(word in m for m in menu):
+                bad.append(f"`{word}` is no menu word of {name}")
+    text = VALUE.sub(" ", text)
+    for _, token in QUOTED.findall(text):
+        if not (code_of(token) or token in words or token in allowed):
+            bad.append(f"`{token}` is no parameter and no menu word")
+    for token in BARE.findall(QUOTED.sub(" ", text)):
+        if code_of(token) or token in words or token in allowed:
+            continue
+        if re.search(r"[0-9_]", token):
+            bad.append(f"`{token}` is no parameter and no menu word")
+            continue
+        near = sorted(c for c in codes if len(c) >= 5 and one_letter_apart(token, c))
+        if near:
+            bad.append(f"`{token}` is one letter from the parameter {near[0]}")
+    return [f"{label}: {b}" for b in dict.fromkeys(bad)]
 
 
-def test_every_note_names_a_real_operator_and_parameter(measured):
-    assert unknown_names(C.OP_SUMMARY_NOTES, C.PARAM_RULES, measured) == []
-
-
-@pytest.mark.parametrize("notes, rules", [
-    ({("CHOP", "Look Up CHOP"): "NOTE: x"}, {}),
-    ({("TOP", "Lookup CHOP"): "NOTE: x"}, {}),
-    ({("CHOP", "Lookup CHOP"): "NOTE: set cycle='no'"}, {}),
-    ({}, {("CHOP", "Null CHOP", "cooktypes"): "x"}),
-    ({}, {("CHOP", "Null Chop", "cooktype"): "x"}),
-])
-def test_a_note_the_build_would_drop_is_caught(notes, rules, measured):
-    assert len(unknown_names(notes, rules, measured)) == 1
-
-
-def test_every_recipe_names_real_operators_and_parameters(measured):
-    bad = []
+def note_texts():
+    """(label, the operators it is keyed to, text) of all the build adds in words of its own."""
+    for (_, name), text in C.OP_SUMMARY_NOTES.items():
+        yield f"note on {name}", [name], text
+    for (_, name, code), text in C.PARAM_RULES.items():
+        yield f"rule on {name}.{code}", [name], text
     for r in ingest_recipes.RECIPES:
-        bad += [f"{r['id']}: no operator {o}" for o in r["ops"] if o not in measured]
-        codes = set().union(*(measured.get(o, set()) for o in r["ops"]))
-        bad += [f"{r['id']}: no parameter {c}" for c in QUOTED.findall(r["text"]) if c not in codes]
-    assert bad == []
+        yield f"recipe {r['id']}", r["ops"], r["text"]
+    for term, text in ingest_concepts.CONCEPT_NOTES.items():
+        yield f"concept {term}", [], text
+    for name, text in ingest_python.CALLBACK_FIXES.items():
+        yield f"callback {name}", [], text
+    for _, text in C.SUMMARY_FIXES:
+        yield f"summary fix {text[:30]!r}", [], text
+
+
+def key_problems(summary_notes: dict, param_rules: dict, recipes: list, names) -> list[str]:
+    """The notes the build would drop: keyed to an operator or a parameter that does not
+    exist. And the recipes that list an operator that does not."""
+    params, _ = names
+    real = {(name.rsplit(" ", 1)[-1], name) for name in params}
+    bad = [f"note on {fam} {name!r}: no such operator"
+           for fam, name in summary_notes if (fam, name) not in real]
+    for fam, name, code in param_rules:
+        if (fam, name) not in real:
+            bad.append(f"rule on {fam} {name!r}: no such operator")
+        elif code not in params[name]:
+            bad.append(f"rule on {name}: no parameter {code}")
+    return bad + [f"recipe {r['id']}: no such operator {o!r}"
+                  for r in recipes for o in r["ops"] if o not in params]
+
+
+def test_every_note_and_recipe_is_keyed_to_something_real(names):
+    assert key_problems(C.OP_SUMMARY_NOTES, C.PARAM_RULES, ingest_recipes.RECIPES, names) == []
+
+
+@pytest.mark.parametrize("notes, rules, recipes", [
+    ({("CHOP", "Look Up CHOP"): "NOTE: x"}, {}, []),
+    ({("TOP", "Lookup CHOP"): "NOTE: x"}, {}, []),
+    ({}, {("CHOP", "Null CHOP", "cooktypes"): "x"}, []),
+    ({}, {("CHOP", "Null Chop", "cooktype"): "x"}, []),
+    ({}, {}, [{"id": "made_up", "ops": ["Null CHOP", "Nul CHOP"]}]),
+])
+def test_a_key_the_build_would_drop_is_caught(notes, rules, recipes, names):
+    assert len(key_problems(notes, rules, recipes, names)) == 1
+
+
+def test_every_name_and_menu_word_in_the_texts_is_real(names):
+    assert [p for label, ops, text in note_texts()
+            for p in text_problems(label, ops, text, names)] == []
+
+
+def test_the_allow_list_holds_nothing_unused(names):
+    needed = " ".join(p for label, ops, text in note_texts()
+                      for p in text_problems(label, ops, text, names, allowed=frozenset()))
+    assert [w for words in NOT_NAMES.values() for w in words.split()
+            if f"`{w}`" not in needed] == []
+
+
+@pytest.mark.parametrize("op, text, wrong", [
+    # name='word': the name, then the word
+    ("Lookup CHOP", "Set cycle='no'.", "cycle"),
+    ("Lookup CHOP", "Set Cyclic='no'.", "Cyclic"),
+    ("Lookup CHOP", "Set cyclic='never'.", "never"),
+    ("Null CHOP", "With cooktype='sometimes' it cooks.", "sometimes"),
+    ("Null CHOP", "With cooktype=selectiv it cooks.", "selectiv"),
+    ("Null CHOP", "Set cooktype=1.", "1"),
+    # a quoted word on its own
+    ("Math Combine POP", "Operations 'abs' and 'ifelze' help.", "ifelze"),
+    ("Null CHOP", "Set `cooktipe` first.", "cooktipe"),
+    ("Null CHOP", 'Set "cooktipe" first.', "cooktipe"),
+    # a bare word: a digit, an underscore, or one letter from a parameter
+    ("Lookup CHOP", "index9 sets the range.", "index9"),
+    ("Math Combine POP", "comb0resultz names it.", "comb0resultz"),
+    ("Null CHOP", "Set cook_type first.", "cook_type"),
+    ("Math CHOP", "Add preoffs first.", "preoffs"),
+    ("Math CHOP", "Add peroff first.", "peroff"),
+    ("Timer CHOP", "Keep defrpars on.", "defrpars"),
+    # the parameters of an operator the text names in full count, others do not
+    ("Null CHOP", "Its chanop='len' adds.", "chanop"),
+    ("Environment Light COMP", "Turn 'attenuated' on.", "attenuated"),
+    # with no operator named, a quoted word must be allowed by name
+    (None, "Give 'cooktype' a word.", "cooktype"),
+])
+def test_a_wrong_name_or_menu_word_is_caught(op, text, wrong, names):
+    problems = text_problems("made up", [op] if op else [], text, names)
+    assert len(problems) == 1 and f"`{wrong}`" in problems[0]
+
+
+@pytest.mark.parametrize("op, text", [
+    ("Lookup CHOP", "index1 and index2 set the range; cyclic='no'."),
+    ("Null CHOP", "Set `cooktype` to 'selective', or cooktype=selective."),
+    ("Null CHOP", "Wire a Math CHOP first: chanop='len', then preoff."),
+    ("GLSL TOP", "vec0name and vec7name name uniforms."),           # any block of a sequence
+    ("Geometry COMP", "Set material='./mat1' and call onInitialize()."),    # not a menu
+])
+def test_a_right_text_passes(op, text, names):
+    assert text_problems("made up", [op], text, names) == []
 
 
 # --- the notes reach get_operator_info and get_parameter_detail --------------------

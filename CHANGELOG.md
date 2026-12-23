@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Changed
+- **The guard on KB notes checks the names and menu words inside the texts** (review of 23
+  December, findings 11 and 12; build inputs and tests only). Until now a wrong menu word or
+  a misspelt parameter in a note passed. Now every operator a note or recipe is keyed to,
+  every parameter written as `name='word'`, quoted or bare, and every quoted menu word is
+  checked against what TouchDesigner 2025.33550 has; a word that only looks like a name is on
+  a short list with its reason. All notes and recipes so far pass unchanged. And a KB build
+  refuses to start from a registry that already holds the build's notes (a published
+  `KB/operators.json`): a removed note would stay in it, a reworded one appear twice.
 - **One reader for what TouchDesigner reports as wrong** (ticket 61; webserver component
   MCP API 1.15.0, rebuilt `mcp_webserver_base.tox`; swap the component as for 1.6.0
   below). `get_td_node_errors`, `get_cook_errors`, `get_error_summary`,

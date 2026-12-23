@@ -46,8 +46,8 @@ SHIPPED_KB = MAIN / "KB"
 # shipped operators.json corrected to live TD — build_token added, common-prefix
 # param codes fixed (commonrenamefrom->renamefrom), Write_a_*/Anatomy_of_* wiki
 # PAGES dropped from the operator set, dup display-names removed. Staged (never
-# committed). When present it is the authoritative registry base; else fall back
-# to the shipped operators.json so the build still runs standalone.
+# committed). When present it is the authoritative registry base; else the shipped
+# operators.json, which Identity refuses when it already holds the build's notes.
 REGROUNDED = MAIN / "New KB build" / "Output" / "build_gate" / "operators.regrounded.json"
 
 HAIKU = RES / "haiku_output"
@@ -802,6 +802,19 @@ def enrich_param_rules(operators: list[dict]) -> int:
     return applied
 
 
+def notes_held(operators: list[dict]) -> int:
+    """How many of the build's own notes and rules ``operators`` already hold."""
+    held = 0
+    for o in operators:
+        key = (o.get("family"), o.get("name"))
+        note = OP_SUMMARY_NOTES.get(key)
+        held += bool(note) and note in (o.get("summary") or "")
+        for p in o.get("parameters") or []:
+            rule = PARAM_RULES.get((*key, p.get("code")))
+            held += bool(rule) and rule in (p.get("description") or "")
+    return held
+
+
 # Populated python_class values that are live-verified WRONG (board GT5).
 #
 # Every entry below was arbitrated by INSTANTIATING the operator in TouchDesigner
@@ -951,13 +964,23 @@ class Identity:
 
     def __init__(self):
         # Prefer the build-gate's regrounded registry (live-TD corrected); fall back
-        # to the shipped operators.json so the build still runs without the gate.
+        # to the shipped operators.json, unless an earlier build left its notes there.
         self.source_path = REGROUNDED if REGROUNDED.exists() else (SHIPPED_KB / "operators.json")
         oj = json.loads(self.source_path.read_text(encoding="utf-8"))
         self.raw: dict = oj                       # full dict (classes/concepts/metadata) for emit
         self.operators: list[dict] = oj["operators"]
         self.classes: list = oj.get("classes", [])
         self.concepts: list = oj.get("concepts", [])
+
+        # enrich_param_rules only adds. Over a registry an earlier build wrote, a note
+        # removed since would stay and a reworded one would be there twice.
+        import corrections
+        held = notes_held(self.operators)
+        if held:
+            raise corrections.CorrectionError(
+                f"{self.source_path} already holds {held} of the build's own notes: an "
+                f"earlier build wrote it, and a note removed or reworded since would stay in "
+                f"it. Start from the regrounded registry without them: {REGROUNDED}")
 
         # Ground null-default tuplet headers to their value-bearing components
         # (mutates self.operators AND self.raw, since raw["operators"] is the same
@@ -968,7 +991,6 @@ class Identity:
         # corrections.py): after the tuplets, so a corrected group keeps its
         # measured members; before the rules, docked DATs and class backfill,
         # which then see the corrected names and the new operators.
-        import corrections
         data, measured, helpdoc = load_corrections()
         gt = json.loads(operator_types_path().read_text(encoding="utf-8"))
         pages = {(fam, _norm(e.get("name"))): e.get("name")

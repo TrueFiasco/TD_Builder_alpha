@@ -140,11 +140,12 @@
     error". It now counts as missing, like any file that cannot be read: operators answer,
     pages answer with their first words, and one line on stderr names the file.
   - **KB build, recipes:** a new recipe, `speed_control_smooth`, takes effect at the next KB
-    build. It says why time multiplied by a speed jumps when the speed changes, and how a
-    Speed CHOP adds the speed up instead (Limit Type `loop`, a uniform for a shader). It is
-    written from the Speed CHOP's KB record, which explains the integration but not the
-    jump. This is the KB home of ticket 25's salvaged line; the skill's `ui.md` has had the
-    line since ticket 122.
+    build. It says that time multiplied by a speed jumps whenever the control moves and
+    nothing reports it, and that the control goes into a Speed CHOP whose output is used
+    instead. It is 116 word pieces, so the embedding model reads it whole. It is written
+    from the Speed CHOP's KB record, which explains the integration but not the jump. This
+    is the KB home of ticket 25's salvaged line; the skill's `ui.md` has had the line
+    since ticket 122.
   - **Critic expertise:** `Agents/expertise/critique_patterns.yaml` now passes creative and
     technical reviews at 0.75, as the critic's `config.yaml` does (it said 0.65), and a test
     holds the two together. Its `final_approval` (0.95) still differs from the config's

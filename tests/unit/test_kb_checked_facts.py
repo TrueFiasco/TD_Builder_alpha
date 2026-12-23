@@ -68,7 +68,7 @@ def names():
 NOT_NAMES = {
     "a channel a CHOP makes": "chan1 ready1 segment_pulse timer_active timer_fraction "
                               "timer_fraction0 timer_frames timer_pulse",
-    "a node's name in an example": "ann annotate1 geo1 mat null1 speed1 spot1 torus1",
+    "a node's name in an example": "ann annotate1 geo1 mat null1 spot1 torus1",
     "a node inside the palette's Lister": "lister out_selected",
     "a column of a TreeLister's table": "path",
     "a GLSL type or layout": "float3 local_size std430",
@@ -608,8 +608,8 @@ def test_an_empty_callback_corpus(monkeypatch):
      ["set Inputmode to JSON", "Callbacks_Only", "a tuple with one key per level", "ExpandAll() raised KeyError"]),
     # ticket 25's salvaged line, its KB home (ticket 133, item 7)
     ("speed_control_smooth", "A speed control that changes smoothly",
-     ["uTime * uSpeed", "jumps the moment the speed changes", "Speed CHOP turns a rate",
-      "limittype", "to loop", "starts to step"]),
+     ["uTime * uSpeed", "jumps whenever the control moves", "nothing reports it",
+      "Feed the control into a Speed CHOP", "use its output"]),
 ])
 def test_a_recipe_becomes_a_searchable_row(rid, job, parts):
     row = {r["id"]: r for r in ingest_recipes.build(None)}[f"recipe:{rid}"]

@@ -195,7 +195,10 @@ class Parts:
                    the design with them, a build stops on them
     ``texts``      every text and every set of rows, with the DAT that holds it
     ``given``      {id(a DAT of the design): text or rows}: the text of the operator that
-                   links this DAT, which carries none of its own
+                   links this DAT, which carries none of its own; or the helper's default
+                   text, when neither of the two carries any
+    ``defaulted``  {id(a DAT of the design): name of the operator}: the DATs that hold the
+                   default text of that operator's helper (ticket 167)
     ``docked_as``  {(id(an operator), suffix): name}: the helper DAT the build makes
                    under the name the operator's link parameter gives
     """
@@ -205,6 +208,7 @@ class Parts:
         self.problems: List[str] = []
         self.texts: List[Text] = []
         self.given: Dict[int, Any] = {}
+        self.defaulted: Dict[int, str] = {}
         self.docked_as: Dict[Tuple[int, str], str] = {}
         self._beside: Dict[int, dict] = {}
         try:
@@ -343,6 +347,21 @@ def _own_text(node, table_data):
     return (field, value) if is_text(value) else (None, None)
 
 
+def _takes_default_text(host, own, spec: dict, host_params: dict, table_data) -> bool:
+    """``own``, the design's node with the name of a helper of ``host``, is that helper
+    and has no text from anywhere: the build gives it the text TouchDesigner puts in a
+    new one, as in a helper it makes itself. Not when the design sets the link itself (it
+    then names a DAT of its own), nor for a DAT of another kind or one that names a file."""
+    if host.parent_form or not spec.get("stub") or host_params.get(spec.get("host_param")):
+        return False
+    if own is host or own.is_container or written_token(own) != f"DAT:{spec['dat']}":
+        return False
+    if own.raw.get("file") or any(str(key).lower() == "file" and value for key, value
+                                  in (own.params_or_none() or {}).items()):
+        return False
+    return _own_text(own, table_data)[1] is None
+
+
 def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
            roots=None, specs: Optional[dict] = None) -> Parts:
     """Read ``design`` (``design.read``, same arguments) and work out what a build of it
@@ -396,6 +415,7 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                 and written_token(node).startswith("DAT:"))
 
     # 1. the text an operator carries for a helper DAT the builder docks to it
+    without_text = []   # (a DAT of the design that is a helper, its operator, default text)
     for node in tree.walk():
         if node.is_container or node.is_palette:
             continue
@@ -409,6 +429,9 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
             fields = role_fields(role, allow_generic=not has_pixel)
             field, text = docked_text(node.raw, role, allow_generic=not has_pixel)
             if not is_text(text):
+                own = scopes.get(node.scope, {}).get(f"{node.name}{spec.get('suffix', '')}")
+                if own is not None and _takes_default_text(node, own, spec, params, table_data):
+                    without_text.append((own, node, spec["stub"]))
                 continue
             chose(node, fields, field)
             kind = "table" if spec.get("dat") == "table" else "text"
@@ -459,6 +482,11 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                     + f", which carries another text in \"{own_field}\". Keep one of the "
                     f"two: drop \"{field}\" from '{node.name}' or \"{own_field}\" from "
                     f"'{target}'.")
+
+    for own, node, text in without_text:    # another operator's text goes first
+        if id(own.raw) not in parts.given:
+            parts.given[id(own.raw)] = text
+            parts.defaulted[id(own.raw)] = node.name
 
     # 2. the text and the rows a DAT carries itself
     for node in tree.walk():

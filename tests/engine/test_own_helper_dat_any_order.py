@@ -227,6 +227,22 @@ def test_the_designs_own_helper_of_a_special_kind_is_no_reason_to_warn(tmp_path,
     assert not [w for w in warnings if "has no" in w]
 
 
+@pytest.mark.parametrize("family", ["TOP", "SOP", "COMP"])
+@pytest.mark.parametrize("order", ["before", "after"])
+def test_a_text_operator_of_another_family_is_no_text_dat(tmp_path, order, family):
+    """Text TOP, Text SOP and Text COMP share the type word with the Text DAT."""
+    token, name, param = {"TOP": ("TOP:glsl", "cb_pixel", "pixeldat"),
+                          "SOP": ("SOP:script", "cb_callbacks", "callbacks"),
+                          "COMP": ("COMP:list", "cb_callbacks", "callbacks")}[family]
+    host, other = _host(token), {"name": name, "type": "text", "family": family}
+    folder, warnings = _build_and_warnings(
+        tmp_path, "tox", "top", [other, host] if order == "before" else [host, other])
+    assert (folder / f"{name}.n").read_text(encoding="utf-8").startswith(f"{family}:text")
+    assert _links(folder, param) == []
+    assert not (folder / f"{name}.text").exists()
+    assert len([w for w in warnings if f"'{name}'" in w and f"{family}:text" in w]) == 1
+
+
 @pytest.mark.parametrize("dat, token, param, suffix", [
     ("table", CHOP, "callbacks", "_callbacks"), ("text", "TOP:convolve", "dat", None)])
 def test_a_dat_of_the_other_kind_is_linked_and_no_file_is_left(tmp_path, dat, token, param,
@@ -285,7 +301,8 @@ def test_an_own_dat_without_text_holds_the_helpers_default_text(tmp_path, token,
     for order, operators in (("before", [own, host]), ("after", [host, own])):
         folder, builder = _built(tmp_path / order, kind, where, operators)
         built[order] = _written(folder, name)
-        assert sum(f"'{name}'" in line for line in builder.adjusted()) == 1, order
+        said = [line for line in builder.adjusted() if line.startswith(f"{name}: ")]
+        assert len(said) == 1 and "default text" in said[0] and "'cb'" in said[0], order
         assert not [w for w in builder.build_warnings if name in w]
         assert _links(folder, spec["host_param"]) == [f"{spec['host_param']} 0 {name}"]
     assert built["before"] == built["after"]
@@ -328,4 +345,17 @@ def test_an_own_dat_that_names_a_file_keeps_that_file(tmp_path, form, order, sta
     else:
         assert any(ln.startswith("file 0 ") and "mine.py" in ln
                    for ln in _parm(folder, "cb_callbacks"))
+    assert not [line for line in builder.adjusted() if "default text" in line]
+
+
+@pytest.mark.parametrize("turn", [0, 1, 2])
+def test_a_dat_that_gets_its_text_from_another_operator_is_not_said_to_hold_the_default(
+        tmp_path, turn):
+    """`other` carries a text and links it to `cb_callbacks`, which is also `cb`'s helper."""
+    operators = [_host(CHOP), {"name": "cb_callbacks", "type": "text", "family": "DAT"},
+                 {**_host(CHOP, parameters={"callbacks": "cb_callbacks"}), "name": "other",
+                  "callbacks": CODE}]
+    folder, builder = _built(tmp_path, "tox", "top", operators[turn:] + operators[:turn])
+    assert _text(folder / "cb_callbacks.text") == CODE
+    assert _links(folder, "callbacks") == ["callbacks 0 cb_callbacks"]
     assert not [line for line in builder.adjusted() if "default text" in line]

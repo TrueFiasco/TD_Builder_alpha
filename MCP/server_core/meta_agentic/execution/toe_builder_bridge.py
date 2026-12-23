@@ -1622,6 +1622,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         given = self._given(op)       # the text of the operator that links this DAT
         if isinstance(given, str):
             script = given
+            of = self._parts.defaulted.get(id(op))
+            if of is not None:
+                self._adjusted[f"{name}: given without text, so it holds the default text "
+                               f"of the helper DAT of '{of}'"] = True
         if file_link:
             script = self._apply_file_link(op, name, file_link, script, parm_lines, td_type)
 
@@ -1909,6 +1913,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             child_rel = f"{container_path}/{child}"
             # The design's own node of the helper's name, wherever it stands in the list:
             # a DAT is the helper and is linked, anything else is not (tickets 160, 167).
+            # No helper is written then, not even one the design's node would replace:
+            # its .text, or in a linked build its file, would stay behind.
             helper = (f"DAT:{spec['dat']}" if spec["dat"] in ("text", "table", "info")
                       else f"{family}:{spec['dat']}")     # a POP's DMX Map is a POP
             own = parts.token_beside(op, child) if parts is not None else None
@@ -1916,10 +1922,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             if no_dat:
                 self._warn_no_helper(host_name, child, no_dat, spec)
                 continue
-            if (self.project_dir / f"{child_rel}.n").exists() or own not in (None, helper):
-                # Not written over when it stands before the operator, and no helper of
-                # another kind is written first when it stands after: its .text or .table
-                # would stay beside the design's own DAT.
+            if own is not None or (self.project_dir / f"{child_rel}.n").exists():
                 if hp and not set_to:
                     wiring[hp] = child
                 continue

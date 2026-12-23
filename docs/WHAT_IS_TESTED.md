@@ -195,7 +195,7 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     TouchDesigner did not read this built-in parameter under another letter case; no other
     operator was tried.
   - What a point holds that is given no value (ticket 163, the table in the description of pull
-    request @@PR@@), on operators made by script in a scratch container, removed afterwards (eight
+    request 259), on operators made by script in a scratch container, removed afterwards (eight
     calls shared with another ticket, cooking on). On a Line POP a point takes the attribute's own
     value, `attr0value0` to `attr0value3`, which start at 0, 0, 0, 1, for `color`, `tex`, `n`,
     `pointscale` and `linewidth` too; a colour is multiplied by its alpha (0.2, 0.3, 0.4, 0.5 gives
@@ -254,7 +254,7 @@ tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-
 compile test); the descriptions of pull requests 104, 106, 107, 113, 114, 117, 119, 122, 125,
 126, 127, 129, 131, 132, 134, 137, 140, 141, 144, 151, 159, 165, 166, 170, 175, 182, 198
 (its "Measurements" section), 218 (ticket 132's table), 221 (ticket 102; closed, not merged),
-226 ("Compiled in TouchDesigner") and 237 (ticket 156), and the comment on pull request 192 that records ticket 101's live
+226 ("Compiled in TouchDesigner"), 237 (ticket 156) and 259 (ticket 163), and the comment on pull request 192 that records ticket 101's live
 proof; [KNOWN_ISSUES.md](KNOWN_ISSUES.md) ("A built file names an older build", "Texture Map POP
 `outsidenearfaru/v/w` from a built file"). Kept
 outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written comparison with

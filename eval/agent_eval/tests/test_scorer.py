@@ -4,11 +4,12 @@ with synthetic transcripts + hand-built artifacts (no KB, no model, no CLI, and
 no live TouchDesigner — the `expect.live` probe is stubbed autouse below).
 
 Run: py -3.11 -m pytest eval/agent_eval/tests/test_scorer.py -q
-Needs the fetched KB: the artifacts these tests score are built with the real
-ToxBuilder, which grounds op types against KB/operators.json. Runs on CI's
-kb-full lane (KB present), not the hermetic (KB-free) lane. The three
-artifact-collapse tests (guarded by _require_toecollapse) additionally need
-TD's toecollapse binary and self-skip on TD-free machines like hosted runners.
+The artifacts these tests score are built with the real ToxBuilder; it needs
+no fetched KB for them (checked 2026-12-23: the whole folder passes with no
+KB/operators.json), so they run on CI's hermetic (KB-free) lane on every pull
+request, and again in the nightly kb-full lane (ticket 67). The
+artifact-collapse tests (guarded by _require_toecollapse) need TD's
+toecollapse binary and self-skip on TD-free machines like hosted runners.
 """
 
 from __future__ import annotations
@@ -951,7 +952,8 @@ def test_compare_excludes_model_fields_for_replay_lane_only(tmp_path):
         "cli_version": "2.1.81 (Claude Code)", "server_version": "0.2.0",
         "kb_manifest_version": "0.2.0", "kb_sha": "k", "tool_inventory_hash": "t",
         "live_tool_inventory_hash": "l", "guidance_hash": "g"},
-        "scenarios": {}}
+        "scenarios": {"s09": {"pass_rate": 1.0}}}
+    s09 = {"s09": [S.ScoreResult(scenario_id="s09", lane="replay", verdict="PASS")]}
     pth = tmp_path / "prior.json"
     pth.write_text(json.dumps(prior), encoding="utf-8")
     ident = dict(prior["identity"], model_id=None, cli_version=None)
@@ -962,7 +964,7 @@ def test_compare_excludes_model_fields_for_replay_lane_only(tmp_path):
 
     # replay sweep: model_id/cli_version excluded -> no refusal (rc 0)
     rc = RA.compare_against(_Args(), {"identity": ident, "lane": "replay",
-                                      "results": {}})
+                                      "results": s09})
     assert rc == 0
     # model sweep with a REAL model mismatch must still refuse (rc 3)
     ident_m = dict(prior["identity"], model_id="some-other-model")

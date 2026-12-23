@@ -676,4 +676,100 @@ def designs() -> dict:
         "operators": [base("b2", customPars=speed, params={"Speed": "fast"})]}
     out["param name/custom parameters on an operator that is no component"] = {
         "operators": [noise(customPars=speed, params={"Speed": 2})]}
+    out.update(_component_wire_shapes())
+    return out
+
+
+def _component_wire_shapes():
+    """Ticket 88: the wires into and out of a component the design defines, each at four
+    places; the first wire into each conversion operator; a design four levels deep."""
+    def op(name, family="TOP", kind="null", **kw):
+        return {"name": name, "type": kind, "family": family, **kw}
+
+    def comp(name, kids, wires=()):
+        return {"name": name, "type": "base", "family": "COMP", "operators": list(kids),
+                "connections": [{"from": a, "to": b} for a, b in wires]}
+
+    def ins(*names):
+        return [op(n, kind="in") for n in names]
+
+    def outs(*names):
+        return [op(n, kind="out") for n in names]
+
+    shapes = {
+        # refused by the wire rules
+        "no In op named, two In ops": ([op("a"), comp("b", ins("in1", "in2"))], [("a", "b")]),
+        "two wires with no In op named": (
+            [op("a"), op("a2"), comp("b", ins("in1"))], [("a", "b"), ("a2", "b")]),
+        "the only In op named and left open": (
+            [op("a"), op("a2"), comp("b", ins("in1"))], [("a", "b"), ("a2", "b/in1")]),
+        "no Out op named, two Out ops": ([comp("b", outs("out1", "out2")), op("z")], [("b", "z")]),
+        "no Out op named, no Out ops": ([comp("b", [op("x")]), op("z")], [("b", "z")]),
+        "an operator inside that is not an In op": (
+            [op("a"), comp("b", ins("in1") + [op("x")])], [("a", "b/x")]),
+        "an In op two levels inside": (
+            [op("a"), comp("b", [comp("deep", ins("in1"))])], [("a", "b/deep/in1")]),
+        "a source inside that is not an Out op": (
+            [comp("b", [op("x")] + outs("out1")), op("z")], [("b/x", "z")]),
+        "an Out op two levels inside": (
+            [comp("b", [comp("deep", outs("out1"))]), op("z")], [("b/deep/out1", "z")]),
+        "a component into itself": ([comp("b", ins("in1") + outs("out1"))], [("b", "b")]),
+        # valid and built
+        "no In op named, one In op": ([op("a"), comp("b", ins("in1"))], [("a", "b")]),
+        "no Out op named, one Out op": ([comp("b", outs("out1")), op("z")], [("b", "z")]),
+        "In and Out ops named": (
+            [op("a"), comp("b", ins("in1", "in2") + outs("out1", "out2")), op("z")],
+            [("a", "b/in2"), ("b/out2", "z")]),
+        "one component into another": (
+            [comp("b", outs("out1")), comp("c", ins("in1"))], [("b", "c")]),
+        "an Out op into the In op of its own component": (
+            [comp("b", ins("in1") + outs("out1"))], [("b/out1", "b/in1")]),
+        "the Out suffix on an ordinary operator": ([op("a"), op("z")], [("a/out1", "z/in1")]),
+    }
+    out = {}
+    for label, (ops, wires) in shapes.items():
+        conns = [{"from": a, "to": b} for a, b in wires]
+        out[f"comp wires/{label}, top level"] = {"operators": ops, "connections": conns}
+        out[f"comp wires/{label}, in a base COMP"] = {"operators": [comp("outer", ops, wires)]}
+        out[f"comp wires/{label}, in a containers entry"] = {"containers": [
+            {"name": "outer", "operators": ops, "connections": conns}]}
+        out[f"comp wires/{label}, two levels down"] = {"containers": [
+            {"name": "far", "containers": [
+                {"name": "outer", "children": ops, "connections": conns}]}]}
+    for family, kind, source in (("CHOP", "sopto", ("SOP", "sphere")),
+                                 ("CHOP", "topto", ("TOP", "noise")),
+                                 ("CHOP", "datto", ("DAT", "table")),
+                                 ("TOP", "chopto", ("CHOP", "noise")),
+                                 ("SOP", "chopto", ("CHOP", "noise")),
+                                 ("DAT", "chopto", ("CHOP", "noise")),
+                                 ("DAT", "sopto", ("SOP", "sphere"))):
+        out[f"conversion/first wire into {kind} {family}"] = {
+            "operators": [op("src", *source), op("conv", family, kind)],
+            "connections": [{"from": "src", "to": "conv"}]}
+    # a wire written in the list above the component both its ends are in
+    out["comp wires/no Out op named, written from above"] = {
+        "operators": [comp("outer", [comp("b", outs("out1", "out2")), op("z")])],
+        "connections": [{"from": "outer/b", "to": "outer/z"}]}
+    out["comp wires/an Out op named, written from above"] = {
+        "operators": [comp("outer", [comp("b", outs("out1", "out2")), op("z")])],
+        "connections": [{"from": "outer/b/out1", "to": "outer/z"}]}
+    # two faults on one wire: both are said
+    out["comp wires/not an Out op, into an operator with no input"] = {
+        "operators": [comp("b", [op("x")] + outs("out1")), op("c", "TOP", "moviefilein")],
+        "connections": [{"from": "b/x", "to": "c"}]}
+    # one wire written twice: one sentence
+    out["comp wires/one faulty wire written twice"] = {
+        "operators": [comp("b", [op("x")]), op("z")],
+        "connections": [{"from": "b/x", "to": "z"}, {"source": "b/x", "target": "z"}]}
+    out["conversion/a TOP into sopto CHOP"] = {
+        "operators": [op("src", "TOP", "noise"), op("conv", "CHOP", "sopto")],
+        "connections": [{"from": "src", "to": "conv"}]}
+    out["conversion/two wires into sopto CHOP"] = {
+        "operators": [op("s1", "SOP", "sphere"), op("s2", "SOP", "sphere"),
+                      op("conv", "CHOP", "sopto")],
+        "connections": [{"from": "s1", "to": "conv"}, {"from": "s2", "to": "conv"}]}
+    out["count/four levels deep"] = {
+        "operators": [op("a"), comp("b", [op("x"), comp("deep", [op("y"), op("z")])])],
+        "containers": [{"name": "box", "children": [op("k")], "containers": [
+            {"name": "inner", "operators": [op("m"), op("n")]}]}]}
     return out

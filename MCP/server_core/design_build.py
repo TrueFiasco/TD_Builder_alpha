@@ -145,7 +145,7 @@ async def td_build_project(design: Dict, project_name: str = None, output_dir: s
                 "project_name": project_name,
                 "output_file": str(tox_path),
                 "file_size": tox_path.stat().st_size,
-                "operators": len(design.get('operators', [])),
+                "operators": operator_count(design, True),
                 # wires really written (.n inputs rows + compinputs rows); a declared wire
                 # the builder could not write has already failed the build
                 "connections": builder.wires_written,
@@ -233,6 +233,20 @@ def type_refusal(design: Dict, converter, validator) -> Optional[dict]:
     }
 
 
+def operator_count(design, as_tox: bool) -> int:
+    """How many operators the design lists, at any depth: the ``operators`` of a build's
+    answer. Ticket 88: the count read two levels, and only the ``operators`` spelling of a
+    container's children, so a deeper design was counted short. A ``containers`` entry is
+    not counted itself (as before), nor is a helper DAT the builder docks."""
+    try:
+        from core import design as design_reader
+        return sum(1 for node in design_reader.read(design, as_tox=as_tox).walk()
+                   if node.kind == "operator")
+    except Exception:  # noqa: BLE001 -- a count never fails a build that wrote its file
+        ops = design.get("operators") if isinstance(design, dict) else None
+        return len(ops) if isinstance(ops, list) else 0
+
+
 def with_table_data(design_like, table_data):
     """(the design with the rows of the tool's ``table_data`` argument in it, None), or
     (None, an ERROR envelope) when one table gets two different sets of rows.
@@ -301,12 +315,10 @@ async def run_build(network_design, design, table_data, project_name, output_dir
             else:
                 bridge = ToeBuilderBridge(Path(output_dir))
                 result_path = bridge.build_from_design(network_design, project_name)
-            op_count = len(network_design.get("operators", []))
+            op_count = operator_count(network_design, mode == "tox")
             # The wires really written (.n inputs rows + compinputs rows), at any depth
             # and in any spelling; a declared wire that is not written fails the build.
             conn_count = bridge.wires_written
-            for container in network_design.get("containers", []):
-                op_count += len(container.get("operators", []))
             if result_path and Path(result_path).exists():
                 # BUG-1 (fail loud): never report SUCCESS with a different extension than the
                 # requested mode. The branch above already picks the builder by mode, so this is

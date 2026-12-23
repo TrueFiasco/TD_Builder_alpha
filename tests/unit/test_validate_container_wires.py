@@ -1,5 +1,5 @@
-"""td_validate must accept wires that touch containers (and their inner ops, any depth),
-yet still reject a wire to a path that exists nowhere in the design."""
+"""td_validate must accept wires that touch containers (through their In and Out ops, at
+any depth), yet still reject a wire to a path that exists nowhere in the design."""
 from __future__ import annotations
 
 import copy
@@ -14,7 +14,7 @@ for p in (str(REPO), str(REPO / "MCP"), str(REPO / "MCP" / "engine")):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from core.format_converter import FormatConverter, declared_paths  # noqa: E402
+from core.format_converter import DesignError, FormatConverter, declared_paths  # noqa: E402
 from validation.reference_validator import ReferenceValidator  # noqa: E402
 
 FIX = REPO / "tests" / "fixtures" / "container_wires"
@@ -39,10 +39,16 @@ def test_fixture_reference_stage_clean(fx):
 
 
 def test_missing_inner_op_still_rejected():
+    """In the build's sentence (ticket 88): it was the reference stage's "does not exist",
+    where the build said what a wire into a component may name."""
     d = _load("containers_wire_inner_ops.json")
     d["connections"][0]["to"] = "B/nope"
-    errs = _reference_errors(d)
-    assert any("/project1/B/nope" in m for m in errs), errs
+    with pytest.raises(DesignError) as refused:
+        _reference_errors(d)
+    assert refused.value.problems == [
+        "Connection 'A/out1' -> 'B/nope' reaches inside component 'B', but a wire enters a "
+        "component only through one of its In ops. 'B' In ops: ['in1', 'in2']. Use "
+        "\"to\": \"B/in1\"."]
 
 
 def test_missing_container_still_rejected():
@@ -57,6 +63,13 @@ def test_nested_container_paths_known():
         "name": "deep", "type": "base", "family": "COMP",
         "operators": [{"name": "o", "type": "TOP:null"}]}]
     d["connections"] = [{"from": "A/deep/o", "to": "B/in1"}]
+    assert "/project1/A/deep/o" in declared_paths(d)
+    # A wire takes its source from inside 'A' only through an Out op of 'A': td_validate
+    # called this one valid and the build refused it (ticket 88).
+    with pytest.raises(DesignError) as refused:
+        _reference_errors(d)
+    assert "takes its source from inside component 'A'" in refused.value.problems[0]
+    d["connections"] = [{"from": "A/out1", "to": "B/in1"}]
     assert _reference_errors(d) == []
 
 

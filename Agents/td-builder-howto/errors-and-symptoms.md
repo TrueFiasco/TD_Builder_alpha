@@ -12,6 +12,8 @@ Part of `td-builder-howto`. [SKILL.md](SKILL.md) says when to read this file.
 | Shader runs but outputs zeros / uniform reads as 0 / custom attr missing downstream | Op-specific setup gotcha — search KB for the exemplar (don't guess at params) |
 | Fix verified in-script but a POP to CHOP shows the old value | Its `downloadtype` `nextframe` lags one cook: cook it once, or set `immediate` |
 | Feedback sim won't iterate from `cook(force=True)` | Pulse `initializepulse` then `startpulse` via script and check the `play` toggle is on; something must cook the loop's end every frame; verify with poptoCHOP |
+| A render is empty, black or nearly black, and nothing reports an error | See *POPs that draw nothing* and *Materials and lights*, `pops-and-rendering.md` |
+| A menu sits on its first entry after a script set it | See *Setting a menu from a script*, `live.md` |
 | `node.errors()` clean but shader is broken | Read `<node>_info.text` — that's where GLSL errors actually live |
 | `"Compiled Successfully"` in info DAT + `op.warnings()` populated | Silent failure — typically a uniform assigned on the WRONG UI page (e.g. Constants instead of Vectors on a GLSL TOP). The shader runs; the uniform reads as 0 (GLSL TOP; undefined on a GLSL MAT). Check `op.warnings()` separately from the info DAT. |
 | GLSL TOP shader compiles but `uPhase` (or any scalar uniform) reads as 0 | TOP does NOT auto-declare Vectors-page uniforms — your shader must include `uniform float uPhase;` explicitly. |

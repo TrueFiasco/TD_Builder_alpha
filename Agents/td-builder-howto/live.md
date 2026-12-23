@@ -7,6 +7,7 @@ In this file:
 - [1. Exec scope — top-level names are visible everywhere](#1-exec-scope--top-level-names-are-visible-everywhere)
 - [3. Saving: save often, never through a dialog](#3-saving-save-often-never-through-a-dialog)
 - [Anti-pattern: live introspection instead of KB lookup](#anti-pattern-live-introspection-instead-of-kb-lookup)
+- [Setting a menu from a script](#setting-a-menu-from-a-script)
 - [Debugging style: data first, eyes second](#debugging-style-data-first-eyes-second)
 - [Searching for an old name](#searching-for-an-old-name)
 - [Wiring one input, listing by type, overlaps (MCP API 1.12.0)](#wiring-one-input-listing-by-type-overlaps-mcp-api-1120)
@@ -78,6 +79,10 @@ If you are about to write any of these in `execute_python_script`, **stop** and 
 In a recent session, ~10% of all `execute_python_script` calls were doing one of these. Every one of them was a KB query disguised as live introspection. Don't.
 
 The two exceptions: the KB is **still loading**, or it **has no answer**. Then a live read of the op is allowed; say in your report that you made one and why.
+
+## Setting a menu from a script
+
+A menu takes a word from `par.<name>.menuNames`. When a script sets any other word (the label, or the right word in another case), nothing is raised and the menu goes to its **first** entry. Read `par.<name>.val` back in the next call. `create_td_node` and `update_td_node_parameters` read back for you; a script does not. (Seen on 2025.33550 only. Two exceptions: a few menus keep any word, and the old form of a renamed word still works.)
 
 ## Debugging style: data first, eyes second
 

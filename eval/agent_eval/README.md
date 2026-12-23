@@ -66,8 +66,12 @@ Exit codes: `0` clean, `1` a gate scenario is red (FAIL), `2` the sweep itself i
 suspect (≥1 ERROR, or a spend/rate abort), `3` `--compare` refused on identity
 drift, `4` `--compare` compared fewer scenarios than `--min-compared` (default
 1, so a compare that compared nothing is never green). A scenario counts as
-compared only when it was scored now and the baseline holds a pass rate for it;
-one without (s18: blessed trace, never captured) is listed as not compared.
+compared only when it was scored now, the baseline holds a pass rate for it,
+and a FAIL now would turn the run red: its baseline is 5/5 (the FAIL is a
+regression) or it is a gate scenario (its FAIL is red at any pass rate). One
+without a pass rate (s18: blessed trace, never captured), or one recorded below
+5/5 that is not a gate scenario, is listed as not compared: a model-lane FAIL
+on a scenario recorded at 4/5 is what 4/5 means, so it stays out of the red.
 
 **A/B arms of guidance delivery** (model lane only): `--config skills
 --skill-dir <folder>` installs skill folders as the trial's own project skills
@@ -321,11 +325,12 @@ transcript (always countable, even on a truncated stream).
 Every result and baseline embeds an identity block. The **hard (refuse) tier**
 is `AGENT_IDENTITY_FIELDS`:
 `{scenario_set_version, model_id, cli_version, kb_manifest_version,
-kb_sha, tool_inventory_hash, live_tool_inventory_hash, guidance_hash, user_store}`.
+kb_sha, tool_inventory_hash, live_tool_inventory_hash, guidance_hash, user_store,
+setting_sources}`.
 `--compare` **refuses** on any hard-tier mismatch (`--allow-identity-drift`
 overrides, marking the report NON-COMPARABLE) — except that a REPLAY-lane sweep
 compared against a model-lane baseline excludes `model_id`/`cli_version`/
-`guidance_hash` from the check (replay has no model or CLI in the loop and
+`guidance_hash`/`setting_sources` from the check (replay has no model or CLI in the loop and
 injects no guidance; the first two are structurally None there, and
 `guidance_hash` — re-read from disk on every lane — would false-refuse on
 every `guidance.md` edit while measuring an artifact replay never uses.
@@ -343,6 +348,16 @@ pre-import; the `mcp.eval*.json.tmpl` per-trial dirs) — else a content sha
 over the user registry + index manifest, so a deliberately-dirty run (or a
 hermeticity-pin regression) refuses `--compare` instead of silently measuring
 KB ∪ user-store under a KB-only identity.
+`setting_sources` (added 2026-12-23, code review 2026-12-23 range 2) stamps
+which settings files a Lane-M trial's CLI loads (`--setting-sources`):
+`"project"` for every arm since ticket 67, `None` on the replay lane. It is the
+one field whose absence is not unknown: a model-lane identity without it
+predates ticket 67, when the guided and bare arms passed no flag and loaded the
+CLI's default sources, the maintainer's user settings among them
+(`identity.with_known_setting_sources` reads it as `"user,project,local"`, or
+`"project"` for a skill-arm identity). So a model-lane `--compare` against the
+committed baseline (captured 2026-07, with user settings) **refuses**, and a partial re-capture records the drift in its
+`_provenance`. No baseline was captured between ticket 67 and this field.
 
 The **soft (warn) tier** is `AGENT_IDENTITY_WARN_FIELDS`:
 `{engine_code_hash, server_version}`. `server_version` moved here at the 0.2.1
@@ -409,8 +424,9 @@ name**, with the reason, in the summary; whether it skips is decided by
 machine with TouchDesigner still fails. On the hosted runner that leaves s09,
 s14 and s19–s21 compared: five, the workflow's `LANE_R_MIN_COMPARED`, passed as
 `--min-compared`. s18 is replayed too, but the baseline has no pass rate for it,
-so it is not compared and cannot fail the run until a capture records it (then
-the minimum becomes 6). `test_nightly_replay.py` sweeps the committed scenarios
+so it is not compared and cannot fail the run until a capture records it at
+5/5 (then the minimum becomes 6; at 4/5 it stays out, because s18 is not a
+gate scenario and its FAIL would not be red). `test_nightly_replay.py` sweeps the committed scenarios
 as the nightly does and fails when the count and the workflow's number differ.
 Exit codes, each turned into a red step with an annotation by the workflow:
 `1` a scenario regressed against the baseline (baseline pass rate 1.0, now
@@ -497,6 +513,17 @@ Before tagging any post-remediation release:
 
 ## Changelog
 
+- **"Compared" means a FAIL there is red; the identity records the setting
+  sources; the pull-request step reads pytest's summary** (code review
+  2026-12-23, range 2, after ticket 67). A scenario recorded below 5/5 that is
+  not a gate scenario no longer counts toward `--min-compared` (before: five at
+  0.8, all FAIL, exited 0 with "compared 5"); a gate scenario's FAIL is red in
+  the compare too. Nothing changes tonight: the five the nightly compares are
+  at 1.0 and gates. New hard identity field `setting_sources` (see "Versioning
+  & identity"); no baseline re-stamped. The pull-request step's pass floor is
+  now `EVAL_TESTS_FLOOR` and must equal the harness tests collected without the
+  new `requires_toecollapse` marker (`tests/unit/test_ci_eval_steps.py`); the
+  five artifact-collapse tests carry the marker in place of the in-body skip.
 - **A compare that compared too little is red; no arm loads user settings**
   (ticket 67, 2026-12-23). `--compare` exits 4 below `--min-compared`
   (default 1; the nightly passes 5), and a scenario the baseline has no pass

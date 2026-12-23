@@ -469,6 +469,9 @@ def build_identity(cfg: dict, lane: str, model_id: str | None) -> dict:
             inproc.live_tool_names()),
         "guidance_hash": identity_mod.sha256_text(
             GUIDANCE_PATH.read_text(encoding="utf-8")),
+        # What every Lane-M trial's CLI loads (model_cli_command); replay
+        # starts no CLI.
+        "setting_sources": TRIAL_SETTING_SOURCES if lane == "model" else None,
         # Soft-warn tier (AGENT_IDENTITY_WARN_FIELDS): the engine
         # builder/validation code that produced this run (ENGINE_CODE_ROOTS).
         # Closes the server_version blind spot; warns on drift, never refuses.
@@ -1003,7 +1006,10 @@ def run_sweep(args, cfg, scenarios, lane, model_id, identity) -> dict:
 
     return {"run_id": run_id, "sweep_dir": sweep_dir, "results": results,
             "spent_usd": round(spent, 4), "aborted": aborted,
-            "identity": identity, "lane": lane, "arm": arm.describe()}
+            "identity": identity, "lane": lane, "arm": arm.describe(),
+            # The compare counts a scenario only where a FAIL is red, and a
+            # gate scenario's FAIL is red at any baseline pass rate.
+            "gates": sorted(s["id"] for s in scenarios if s.get("gate"))}
 
 
 def combine_verdict(trials: list) -> str:
@@ -1252,7 +1258,8 @@ def capture_baseline(args, cfg, sweep: dict, scenarios: list):
         # identity, while the file's top-level identity block describes only
         # this sweep. Record the reuse + any identity drift in _provenance.
         mism, _ = identity_mod.identity_mismatches(
-            sweep["identity"], prior.get("identity"),
+            sweep["identity"],
+            identity_mod.with_known_setting_sources(prior.get("identity")),
             identity_mod.AGENT_IDENTITY_FIELDS
             + identity_mod.AGENT_IDENTITY_WARN_FIELDS)
         prov = dict(prior.get("_provenance") or {})
@@ -1318,13 +1325,18 @@ DEFAULT_MIN_COMPARED = 1
 
 def compare_against(args, sweep: dict) -> int:
     """Diff the sweep's verdicts against a baseline. Exit 0 clean, 1 a
-    regression (baseline pass rate 1.0, now FAIL), 3 refused (identity drift),
-    4 fewer scenarios compared than the minimum (EXIT_TOO_FEW_COMPARED).
+    regression (baseline pass rate 1.0, now FAIL) or a gate scenario FAILed,
+    3 refused (identity drift), 4 fewer scenarios compared than the minimum
+    (EXIT_TOO_FEW_COMPARED).
 
-    A scenario is COMPARED only when it was scored now (PASS or FAIL) and the
-    baseline holds a pass rate for it. One the baseline has no pass rate for
-    (s18: blessed trace, never captured) is replayed and shown, but nothing is
-    compared, so it can never be a regression and is not counted."""
+    A scenario is COMPARED only when it was scored now (PASS or FAIL), the
+    baseline holds a pass rate for it, and a FAIL now would turn the run red:
+    its baseline is 5/5 (the FAIL is a regression) or it is a gate scenario
+    (sweep["gates"]). One the baseline has no pass rate for (s18: blessed
+    trace, never captured), or one recorded below 5/5 that is not a gate
+    scenario, is replayed and shown, but cannot fail the run, so it is not
+    counted (code review 2026-12-23, finding 14). A model-lane FAIL on a
+    scenario recorded at 4/5 is what 4/5 means, so it stays out of the red."""
     prior = json.loads(Path(args.compare).read_text(encoding="utf-8"))
     fields = identity_mod.AGENT_IDENTITY_FIELDS
     if sweep["lane"] == "replay":
@@ -1338,18 +1350,23 @@ def compare_against(args, sweep: dict) -> int:
         # every guidance.md edit would false-refuse this compare permanently.
         # The comparison still refuses on every environment field replay
         # actually exercises (scenario set, server, KB, tool surfaces).
+        # setting_sources joins them: it says what a trial's CLI loaded, and
+        # replay starts no CLI.
         fields = tuple(f for f in fields
-                       if f not in ("model_id", "cli_version", "guidance_hash"))
-        print("[compare] replay lane: model_id/cli_version/guidance_hash "
-              "excluded from the identity check (model-lane facts; a replay "
-              "sweep has no model, no CLI, and injects no guidance)",
-              file=sys.stderr)
+                       if f not in ("model_id", "cli_version", "guidance_hash",
+                                    "setting_sources"))
+        print("[compare] replay lane: model_id/cli_version/guidance_hash/"
+              "setting_sources excluded from the identity check (model-lane "
+              "facts; a replay sweep has no model, no CLI, and injects no "
+              "guidance)", file=sys.stderr)
+    # A model-lane baseline from before setting_sources loaded the CLI's
+    # default sources (identity.with_known_setting_sources): known, so compared.
+    prior_identity = identity_mod.with_known_setting_sources(prior.get("identity"))
     mism, unknown = identity_mod.identity_mismatches(
-        sweep["identity"], prior.get("identity"), fields)
+        sweep["identity"], prior_identity, fields)
     # A/B arm fields: compared only when either side carries one, so two runs
     # without an arm compare exactly as before.
-    mism += identity_mod.arm_identity_mismatches(sweep["identity"],
-                                                 prior.get("identity"))
+    mism += identity_mod.arm_identity_mismatches(sweep["identity"], prior_identity)
     if unknown:
         print(f"[compare] WARNING: prior baseline has no identity for "
               f"{unknown} — treating as unknown, proceeding.", file=sys.stderr)
@@ -1380,9 +1397,11 @@ def compare_against(args, sweep: dict) -> int:
               f"{warn_unknown} — unknown, proceeding (stamped at next capture).")
 
     combined = {sid: combine_verdict(t) for sid, t in sweep["results"].items()}
+    gates = set(sweep.get("gates") or ())
     minimum = getattr(args, "min_compared", None) or DEFAULT_MIN_COMPARED
     print(f"\nDELTA vs {args.compare}:")
-    regressions, compared, skipped, no_rate = [], 0, 0, []
+    regressions, gate_fails, compared, skipped = [], [], 0, 0
+    no_rate, cannot_fail = [], []
     for sid in sorted(combined):
         pr = (prior.get("scenarios") or {}).get(sid, {}).get("pass_rate")
         cur = combined[sid]
@@ -1394,31 +1413,46 @@ def compare_against(args, sweep: dict) -> int:
             if pr is None:
                 no_rate.append(sid)
                 marker = "  (no pass rate in the baseline: not compared)"
-            else:
+            elif pr == 1.0 or sid in gates:
                 compared += 1
+            else:
+                cannot_fail.append(f"{sid} (baseline pass rate {pr}, not a gate scenario)")
+                marker = "  (below 5/5 and not a gate scenario: not compared)"
         if pr == 1.0 and cur == "FAIL":
             marker = "  <-- REGRESSION vs 5/5 baseline"
             regressions.append(sid)
+        elif pr is not None and sid in gates and cur == "FAIL":
+            marker = "  <-- gate scenario FAILED"
+            gate_fails.append(sid)
         elif pr not in (None, 1.0) and cur == "PASS":
-            marker = "  (improved vs baseline)"
+            marker = "  (improved vs baseline)" + (
+                "" if sid in gates else "; below 5/5 and not a gate scenario: not compared")
         print(f"  {sid:22s} baseline_pass_rate={pr}  now={cur}{marker}")
     print(f"\ncompared {compared}, skipped {skipped}, "
           f"regressions {len(regressions)}"
           + (f": {', '.join(regressions)}" if regressions else ""))
+    if gate_fails:
+        print(f"gate scenarios failed: {', '.join(gate_fails)} (baseline below 5/5; "
+              f"a gate scenario's FAIL is red at any pass rate)")
     if no_rate:
         print(f"not compared, no pass rate in the baseline: {', '.join(no_rate)} "
               f"(a capture that records them makes them count)")
+    if cannot_fail:
+        print(f"not compared, a FAIL cannot turn the run red: {', '.join(cannot_fail)}")
     if compared < minimum:
         # Also when it found a regression: the regression stays in the line
         # above, and the workflow annotates both.
         print(f"TOO FEW COMPARED: {compared} compared, the minimum is {minimum} "
-              f"(--min-compared). The scenarios above that were skipped, errored "
-              f"or have no baseline pass rate did not count.")
+              f"(--min-compared). The scenarios above that were skipped, errored, "
+              f"have no baseline pass rate, or are below 5/5 and not a gate "
+              f"scenario did not count.")
         return EXIT_TOO_FEW_COMPARED
     # A regression is a red result, not a footnote: exit 1 (main keeps the
     # worst of this and the sweep's own code: 4 too few > 3 refused > 2 error
-    # > 1 red; 3 never meets 4, a refused compare counts nothing).
-    return 1 if regressions else 0
+    # > 1 red; 3 never meets 4, a refused compare counts nothing). A gate
+    # scenario's FAIL is red in the sweep's own code too; the compare says so
+    # as well, so that "compared" means "a FAIL here is red" in this function.
+    return 1 if regressions or gate_fails else 0
 
 
 def bless(args, cfg):

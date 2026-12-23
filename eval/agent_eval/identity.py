@@ -34,11 +34,24 @@ KB_IDENTITY_FIELDS = ("kb_manifest_version", "kb_sha")
 # _server.py pre-import) should make every eval run "absent"; a deliberately
 # dirty run (or a pin regression) therefore REFUSES --compare instead of
 # silently measuring KB ∪ user-store under a KB-only identity.
+# setting_sources (added 2026-12-23, code review 2026-12-23 range 2): the
+# settings files a Lane-M trial's CLI loads (`--setting-sources`). From pull
+# request 139 every arm loads the project's only; before it the guided and
+# bare arms passed no flag, so the CLI loaded its default sources, the
+# maintainer's user settings (hooks, plugins) among them, while the skill arm
+# passed "project" from its first day. A model-lane identity WITHOUT the field
+# therefore has a known value, not an unknown one: with_known_setting_sources
+# fills it in, so a compare across the change refuses instead of proceeding.
+# None on the replay lane, which starts no CLI (excluded there, like model_id).
 AGENT_IDENTITY_FIELDS = (
     "scenario_set_version", "model_id", "cli_version",
     "kb_manifest_version", "kb_sha", "tool_inventory_hash",
     "live_tool_inventory_hash", "guidance_hash", "user_store",
+    "setting_sources",
 )
+# What `claude -p` loads with no --setting-sources: the user's, the project's
+# and the local settings, in the flag's own spelling.
+CLI_DEFAULT_SETTING_SOURCES = "user,project,local"
 
 # Soft-warn tier (hygiene bundle H4b): mismatch prints a WARNING in --compare
 # but NEVER refuses and never touches the exit code. engine_code_hash flips on
@@ -95,6 +108,17 @@ SKILL_COPY_IGNORE = (".git", "__pycache__")
 
 def _skill_file_skipped(f: Path, root: Path) -> bool:
     return any(part in SKILL_COPY_IGNORE for part in f.relative_to(root).parts)
+
+
+def with_known_setting_sources(ident: dict | None) -> dict | None:
+    """`ident`, with setting_sources filled in where an identity from before
+    the field has a known value: a model-lane identity (it has a model_id)
+    loaded the CLI's default sources, or the project's only if it was a skill
+    arm (skills_hash). Any other identity comes back unchanged."""
+    if not ident or ident.get("setting_sources") or not ident.get("model_id"):
+        return ident
+    return dict(ident, setting_sources=(
+        "project" if ident.get("skills_hash") else CLI_DEFAULT_SETTING_SOURCES))
 
 
 def arm_identity_mismatches(current: dict, prior: dict | None) -> list:

@@ -18,6 +18,7 @@ from .glsl_uniforms import design_uniform_findings
 from .custom_pars import design_custom_par_findings
 from .item_lists import design_item_list_findings
 from . import design as _design
+from . import design_parts as _design_parts
 from . import input_limits as _input_limits
 from . import wires as _wires
 from . import node_layout as _node_layout
@@ -170,6 +171,22 @@ class FormatConverter:
             root_comp=meta.get("root_comp", "project1")
         )
 
+        # Ticket 78: a component the design describes twice (an operator and a
+        # "containers" entry of its name) is one node, here as in the build; and a part
+        # of the design no build would write is a refusal, in the build's own words
+        # (core/design_parts.py). Read as the build reads it: the "parent" form the way
+        # the .tox builder groups it, unless the design says it is a .toe.
+        part_problems: List[str] = []
+        if _design.network_of(builder_json) is builder_json:
+            try:
+                builder_json = _design.joined(builder_json)[0]
+                part_problems = _design_parts.settle(
+                    builder_json,
+                    as_tox=(str(meta.get("mode") or "").strip().lower() != "toe"
+                            and _design.uses_parent_form(builder_json))).problems
+            except Exception:  # noqa: BLE001 -- a design no reader can walk; named below
+                part_problems = []
+
         # Every node is checked before conversion: a malformed one becomes a sentence in
         # DesignError (reported as a validation error), never a Python exception.
         problems: List[str] = []
@@ -206,6 +223,7 @@ class FormatConverter:
         except Exception:  # noqa: BLE001 -- lists that cannot be walked set nothing
             registry_cache["listed"] = {}
         input_notes: List[str] = []
+        problems.extend(part_problems)
         problems.extend(_wires.design_wire_problems(
             builder_json, lambda node: self._wire_component_inputs(node, registry_cache),
             self._wire_input_limits, input_notes))

@@ -107,14 +107,21 @@ def test_children_of_a_component_operator_in_each_spelling(tmp_path, spelling, t
     ("network.operators", "children", "network.operators"),
 ])
 def test_a_node_with_two_child_lists_has_the_children_of_the_first(tmp_path, first, second, read):
+    """The reader takes the first list. A build wrote that one and left the other out
+    without a word; since ticket 78 it refuses the design and names what it would not
+    write."""
     lists = {"operators": [_null("from_operators")],
              "network.operators": [_null("from_network")],
              "children": [_null("from_children")]}
     node = {"name": "c1", "type": "base", "family": "COMP"}
     for spelling in (first, second):
         node.update(CHILD_SPELLINGS[spelling](lists[spelling]))
-    got = _same_nodes(tmp_path, {"operators": [node]})
-    assert got["c1"] == [lists[read][0]["name"]]
+    design = {"operators": [node]}
+    assert _read(design)["c1"] == [lists[read][0]["name"]]
+    left_out = lists[second][0]["name"]
+    for tox in (False, True):
+        with pytest.raises(ValueError, match=f"'{left_out}' would not be built"):
+            _build(tmp_path / ("tox" if tox else "toe"), design, tox)
 
 
 def test_an_empty_first_list_gives_way_to_the_next(tmp_path):
@@ -232,11 +239,16 @@ def test_uses_parent_form():
         {"containers": [{"name": "c", "operators": [_null("a", parent="x")]}]})
 
 
-def test_a_parent_s_own_child_list_is_not_written_in_the_parent_form(tmp_path):
+def test_a_parent_s_own_child_list_is_not_read_in_the_parent_form(tmp_path):
+    """The .tox builder writes a parent of the "parent" form with the operators that name
+    it, and no more. It left the parent's own list out without a word; since ticket 78
+    it refuses the design and names the operator."""
     design = {"operators": [
         {"name": "geo1", "type": "geo", "family": "COMP", "operators": [_null("own")]},
         _null("named", parent="geo1")]}
-    assert _same_nodes(tmp_path, design, tox=True) == {"": ["geo1"], "geo1": ["named"]}
+    assert _read(design, tox=True) == {"": ["geo1"], "geo1": ["named"]}
+    with pytest.raises(ValueError, match="'own'"):
+        _build(tmp_path, design, tox=True)
 
 
 # ---------------------------------------------------------------------------

@@ -184,6 +184,8 @@ _CUSTOM_PARS = _import_engine_core("custom_pars", "check_custom_pars")
 _WIRES = _import_engine_core("wires", "design_wire_problems")
 _ITEM_LISTS = _import_engine_core("item_lists", "take")
 _LAYOUT = _import_engine_core("node_layout", "auto_positions")
+# What a build of a design has to write, and the check that it did (ticket 78).
+_PARTS = _import_engine_core("design_parts", "settle")
 TILE_W, TILE_H = _LAYOUT.TILE_W, _LAYOUT.TILE_H
 COMP_TILE_W, COMP_TILE_H = _LAYOUT.COMP_TILE_W, _LAYOUT.COMP_TILE_H
 
@@ -525,15 +527,9 @@ def _is_expression(value: str, *param_names: str) -> bool:
 # the OPEN project. Never an absolute path from either (ticket 17, still in force).
 _DAT_FILE_LINK_PARAMS = ("file", "syncfile", "loadonstart")
 
-# Which design fields carry the text of an op's docked DAT, by the DAT's role.
-_ROLE_FIELDS = {
-    "pixel":     ["shader", "pixel", "pixelshader", "pixel_shader", "fragment", "frag",
-                  "content", "text"],
-    "compute":   ["compute", "computeshader", "compute_shader"],
-    "vertex":    ["vertex", "vertexshader", "vertex_shader", "vert"],
-    "callbacks": ["callbacks", "script", "callback"],
-    "rules":     ["rules"],
-}
+# Which design fields carry the text of an op's docked DAT, by the DAT's role
+# (core/design_parts.py, which td_validate reads too).
+_ROLE_FIELDS = _PARTS.ROLE_FIELDS
 # Every key of an operator or container that the builder reads, plus the ones a design
 # may carry as remarks or that td_convert writes. Anything else is named in a warning,
 # so a misspelled key is never dropped without a word.
@@ -798,6 +794,9 @@ class ToeBuilderBridge:
         self.standalone = _truthy(network.get("standalone", True))
         self._reset_file_tracking()
         self._artifact = f"{project_name}.toe"
+        # Ticket 78: one node for a component the design describes twice, and a stop,
+        # before any file is written, on a part of the design no build would write.
+        network = self._settle(network, as_tox=False, root="project1")
 
         # Setup directories
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -870,7 +869,10 @@ class ToeBuilderBridge:
         place a component manifest (inputs/outputs/params) is surfaced (extended in #1b)."""
         # Both builders (.toe here, .tox in ToxBuilder.build_tox) call this right after the
         # last operator is written and before collapsing, so it is the one place every
-        # declared wire can be checked against what was written.
+        # declared wire, and every operator and text of the design (ticket 78), can be
+        # checked against what was written. An operator that is missing is named before
+        # the wires it takes with it.
+        self._raise_on_lost_parts()
         self._raise_on_unwritten_wires()
         comps = getattr(self, "external_components", None)
         if not comps:
@@ -1567,7 +1569,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             parm_lines.append(_parm_line(hp, 0, child))
 
         # Ticket 17: the DAT's file text, and in a linked build its relative link.
-        script = op.get("script", "") or op.get("text", "") or op.get("textContent", "") or op.get("content", "") or ""
+        # The fields are read in core/design_parts.py, where td_validate reads them too.
+        script = _PARTS.dat_script(op)[1] or ""
+        given = self._given(op)       # the text of the operator that links this DAT
+        if isinstance(given, str):
+            script = given
         if file_link:
             script = self._apply_file_link(op, name, file_link, script, parm_lines, td_type)
 
@@ -1591,11 +1597,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         if script and isinstance(script, str) and "DAT" in td_type:
             # Table DAT uses binary .table file format
             if "table" in td_type.lower():
-                # Parse TSV text into rows
-                rows = []
-                for line in script.strip().split('\n'):
-                    rows.append(line.split('\t'))
-                self._write_binary_table(f"{full_path}.table", rows)
+                # Tab-separated text into rows
+                self._write_binary_table(f"{full_path}.table", _PARTS.tsv_rows(script))
             else:
                 # Use binary format for .text files (required for GLSL shaders)
                 self._write_binary_text(f"{full_path}.text", script)
@@ -1603,9 +1606,9 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # Write .table file for Table DATs with content (2D array)
         # Accept multiple field names: content, rows, data, tableData
         # BUG-012 FIX: Also check design-level table_data_map
-        content = (op.get("content") or op.get("rows") or op.get("data") or 
-                   op.get("tableData") or 
-                   getattr(self, 'table_data_map', {}).get(name, []))
+        content = _PARTS.dat_rows(op, getattr(self, 'table_data_map', {}), name)[1] or []
+        if isinstance(given, list):
+            content = given
         if content and "DAT" in td_type and isinstance(content, list):
             self._write_binary_table(f"{full_path}.table", content)
 
@@ -1789,22 +1792,36 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # into its compute DAT (BUG 3).
         has_pixel = any(s.get("role") == "pixel" for s in specs)
         family = td_type.split(":")[0] if ":" in td_type else "DAT"
+        # Which helpers are docked, and under which name: the rule the layout planner
+        # reads too (core/node_layout.py). A helper is <host><suffix>. A design that
+        # sets a helper's link param (pixeldat -> a hand-authored Text DAT) gets none
+        # for that role -- unless it also carries the text (pixel_shader beside
+        # pixeldat, ticket 78): the text belongs in the DAT the link names, so the
+        # helper is docked under that name and holds it. Where the design has a DAT of
+        # that name itself, that DAT takes the text (_given) and none is docked.
+        parts = getattr(self, "_parts", None)
+        beside = parts.beside(op) if parts is not None else None
+        docked = dict(_LAYOUT.docked_children(op, host_name, td_type, _load_docked_dats(),
+                                              self._design_exprs.get(id(op)), beside))
         for i, spec in enumerate(specs):
-            child = host_name + spec["suffix"]
+            hp = spec.get("host_param")
+            set_to = self._parameters(op).get(hp) if hp else None
+            child = docked.get(i)
+            if child is None:
+                own = host_name + spec["suffix"]
+                if hp and not set_to and beside is not None and own in beside:
+                    # The design's own DAT of the helper's name holds this operator's
+                    # text: link the operator to it, whichever of the two is listed first.
+                    wiring[hp] = own
+                    self.log(f"    [docking] {host_name}: the design's '{own}' holds its "
+                             f"{spec.get('role') or 'helper'} text; linking {hp}")
+                else:
+                    self.log(f"    [docking] {host_name}: design sets {hp}={set_to}; "
+                             f"skipping auto-dock of {spec['suffix']}")
+                continue
             child_rel = f"{container_path}/{child}"
             if (self.project_dir / f"{child_rel}.n").exists():
                 continue  # don't clobber a DAT the design already provided
-            # Respect design-provided wiring: if the design already set this child's link
-            # param (e.g. pixeldat -> a hand-authored Text DAT), don't auto-dock a competing
-            # child for that role -- otherwise the host .parm gets two `pixeldat` lines and
-            # TD's last-wins leaves the host pointing at our stub. (The shader-field path
-            # doesn't set the link param, so it still auto-docks normally.)
-            hp = spec.get("host_param")
-            set_to = self._parameters(op).get(hp) if hp else None
-            if set_to:
-                self.log(f"    [docking] {host_name}: design sets {hp}={set_to}; "
-                         f"skipping auto-dock of {spec['suffix']}")
-                continue
             ix, iy = _LAYOUT.docked_position(position, i)
             flags = spec.get("flags", "viewer 1")
             dat = spec["dat"]
@@ -1844,8 +1861,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                     if body and dat == "text":
                         self._write_binary_text(f"{child_rel}.text", body)
                     elif body:
-                        rows = body if isinstance(body, list) else [
-                            r.split("\t") for r in str(body).rstrip("\n").split("\n")]
+                        rows = body if isinstance(body, list) else _PARTS.tsv_rows(body)
                         self._write_binary_table(f"{child_rel}.table", rows)
                     parm = "?\n"
                 else:
@@ -1887,8 +1903,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                          f"({child}) written best-effort -- verify")
             self._write_file(f"{child_rel}.n", n)
             self._write_file(f"{child_rel}.parm", parm)
-            if spec.get("host_param"):
-                wiring[spec["host_param"]] = child
+            if hp and not set_to:      # a link the design sets is written as its own line
+                wiring[hp] = child
         self.log(f"    [docking] {host_name}: {[s['suffix'] for s in specs]}")
         return wiring
 
@@ -1903,14 +1919,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         already accepts `shader`). It is gated off for ops that also have a separate pixel
         DAT (a GLSL TOP) so a TOP's pixel `shader` is never duplicated into its compute
         DAT -- the caller passes allow_generic=not has_pixel (see _write_docked_dats)."""
-        fields = list(_ROLE_FIELDS.get(role, [role]))
-        if allow_generic and role == "compute":
-            fields += ["shader", "content", "text"]
-        for field in fields:
-            val = op.get(field)
-            if val:
-                return val
-        return None
+        return _PARTS.docked_text(op, role, allow_generic)[1]
 
     def _write_docked_info_dat(self, host_name: str, container_path: str, host_position: list):
         """Emit a docked Info DAT for a GLSL op (F6).
@@ -2457,6 +2466,40 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 rows.append((idx, self._design_row_source(w, name), n, families[n]))
                 self._written_wires.add(w["pair"])
         self._emit_compinputs(f"{parent_path}/{name}", rows)
+
+    def _settle(self, network, as_tox: bool, root: str):
+        """The design both builders write from (ticket 78): a component described twice
+        (an operator and a ``containers`` entry of its name) is one node, and every text
+        has the DAT it is written in (core/design_parts.py, which td_validate shares).
+        A part no build would write stops the build here, with td_validate's sentence.
+        The design passed in is not written to."""
+        self._parts = None
+        if not isinstance(network, dict):
+            return network
+        parts = _PARTS.settle(network, as_tox=as_tox, root=root,
+                              roots=self._listed_roots(), specs=_load_docked_dats())
+        if parts.problems:
+            raise ValueError(" ".join(parts.problems))
+        self._parts = parts
+        return parts.design.network
+
+    def _given(self, op: dict):
+        """The text (or the rows) of the operator that links this DAT, when the DAT
+        carries none of its own: it is written here (core/design_parts.py)."""
+        parts = getattr(self, "_parts", None)
+        return parts.given.get(id(op)) if parts is not None else None
+
+    def _raise_on_lost_parts(self):
+        """The build's own check (ticket 78), after the last file is written and before
+        the answer: every operator of the design is in the working folder with its
+        type, and every text the design carries is in its DAT. Anything missing fails
+        the build and is named; no file is collapsed from a folder that lost a part."""
+        parts = getattr(self, "_parts", None)
+        if parts is None:           # a direct call that skipped the build's entry point
+            return
+        lost = _PARTS.missing(parts, self.project_dir, self.output_dir, self._linked_files)
+        if lost:
+            raise ValueError(_PARTS.lost_parts_message(lost, self._artifact or ""))
 
     def _raise_on_unwritten_wires(self):
         """Fail the build when a declared wire is not in the file. Such a wire used to

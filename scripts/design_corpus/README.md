@@ -6,8 +6,8 @@ Use this for any change to how a design is read or built: the builder, the `.tox
 the code before the change and the code after it, and names every design whose answer or files differ.
 A refactor should show none. A fix should show the designs it is meant to change and no others.
 
-It was written for tickets 65, 59 and 74 (the one design reader). No TouchDesigner program runs and no
-model is called.
+It was written for tickets 65, 59 and 74 (the one design reader) and used again for ticket 78 (a build
+drops no part). No TouchDesigner program runs and no model is called.
 
 ## The three steps
 
@@ -19,13 +19,16 @@ Keep the corpus and the snapshots outside the repository (a scratch folder): the
 py -3.11 scripts/design_corpus/collect.py <scratch>/corpus.jsonl --tests --track-a <scratch>/stage
 ```
 
-- always: the designs in the replay traces and the hand-written ones in `handwritten.py`;
+- always: the designs in the replay traces, the hand-written ones in `handwritten.py`, and the
+  `td_build_project` calls of the skills A/B rounds whose built file lost a part
+  (`tests/fixtures/ab_rounds_lost_parts.json`, ticket 78);
 - `--tests`: every design the engine, unit and agent-eval tests build or validate (the tests run with
   the recorder, about ten minutes);
 - `--track-a`: one design for each operator of the ground truth, the ones the Track A gate builds.
 
 On 23 December 2026 this gave 1,595 designs: 816 from the tests, 669 from Track A, 107 written by
-hand, 3 from the traces (most trace designs are also built by a test). When your change adds tests,
+hand, 3 from the traces (most trace designs are also built by a test); ticket 78 brought it to 1,794
+with the 12 stored A/B builds, 42 more by hand and 145 from its tests. When your change adds tests,
 run `collect.py --tests` again on your branch into the same file: a design already there is not
 added twice. (A design that holds a temporary path, such as a test's own `.tox` file, is a new design
 on every run: about 25 of them. Both snapshots answer them alike.)

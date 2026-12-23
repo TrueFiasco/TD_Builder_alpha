@@ -179,17 +179,6 @@ def _specs_for(op_type: str, docked_specs: dict):
     return docked_specs.get(op_type) or None
 
 
-def _sets_param(op: dict, param: str, listed: Optional[dict] = None) -> bool:
-    """The design gives ``param`` a value (the builder then docks no helper for it), read
-    in the parameters the builder merges for the node (core/design.py): ``params``,
-    ``parameters`` over it, the node's ``expressions`` and ``listed``, its share of the
-    expressions listed apart from their operators."""
-    try:
-        return bool(_sibling("design").merged_params(op, listed).get(param))
-    except ValueError:      # a parameter key that is not an object: the build refuses it
-        return False
-
-
 def _listed(design: dict, root: str) -> dict:
     """{id(node): {parameter: expression}} of the expressions ``design`` lists apart from
     their operators (core/design.py); the top level may be called project1 or ``root``."""
@@ -255,19 +244,49 @@ def split_family(node: dict) -> Tuple[str, str]:
     return family.upper(), kind
 
 
+def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
+                    listed: Optional[dict] = None, beside=None) -> List[Tuple[int, str]]:
+    """(slot, name) of each helper DAT the builder docks to ``op``, which is called
+    ``name``. A helper is called ``<name><suffix>``.
+
+    A design that sets a helper's link parameter (``pixeldat``, ``callbacks`` ...) points
+    the operator at a DAT of its own, and the builder docks none for that role. Unless
+    the operator also carries the text for it (``pixel_shader`` beside ``pixeldat``):
+    then the text belongs in the DAT the link names, and the builder docks the helper
+    under that name and puts the text in it (ticket 78).
+
+    ``beside`` are the names of the design's nodes on the operator's level. The text an
+    operator carries for a helper goes in the design's own DAT of the helper's name when
+    there is one (core/design_parts.py: the DAT takes it), so none is docked then.
+    ``listed`` is the node's share of the expressions listed apart from their
+    operators."""
+    specs = _specs_for(op_type, docked_specs)
+    if not specs:
+        return [(INFO_FALLBACK_SLOT, f"{name}_info")] if "glsl" in op_type.lower() else []
+    parts = _sibling("design_parts")
+    try:
+        params = _sibling("design").merged_params(op, listed)
+    except ValueError:      # a parameter key that is not an object: the build refuses it
+        params = {}
+    has_pixel = any(s.get("role") == "pixel" for s in specs)
+    out = []
+    for slot, spec in enumerate(specs):
+        link = params.get(spec.get("host_param")) if spec.get("host_param") else None
+        carries = spec.get("dat") in ("text", "table") and parts.is_text(
+            parts.docked_text(op, spec.get("role", ""), allow_generic=not has_pixel)[1])
+        child = link if link else f"{name}{spec.get('suffix', '')}"
+        if link and not (carries and parts.plain_name(link)):
+            continue                    # the link is the design's own business
+        if carries and beside is not None and child in beside:
+            continue                    # the design's DAT of that name takes the text
+        out.append((slot, child))
+    return out
+
+
 def docked_slots(op: dict, op_type: str, docked_specs: dict,
                  listed: Optional[dict] = None) -> List[int]:
-    """The slots the builder docks helper DATs in for ``op`` (a design that points the
-    operator at its own DAT gets no helper for that role). ``listed`` is the node's share
-    of the expressions listed apart from their operators."""
-    specs = _specs_for(op_type, docked_specs)
-    if specs:
-        return [slot for slot, spec in enumerate(specs)
-                if not (spec.get("host_param")
-                        and _sets_param(op, spec.get("host_param"), listed))]
-    if "glsl" in op_type.lower():
-        return [INFO_FALLBACK_SLOT]
-    return []
+    """The slots the builder docks helper DATs in for ``op`` (``docked_children``)."""
+    return [slot for slot, _name in docked_children(op, "", op_type, docked_specs, listed)]
 
 
 def _tox_placeholder(node: dict) -> bool:
@@ -637,6 +656,8 @@ def design_layout(design: dict, type_of: Optional[Callable[[dict, str], str]] = 
     tree = _design.read(design, as_tox=as_tox, root=root)
     auto = auto_positions(with_parent_groups(design) if as_tox else design,
                           docked_specs, type_of, root, tree.listed)
+    beside = {"/".join(scope): {n.name for n in nodes}
+              for scope, nodes in tree.scopes().items()}
     for node in tree.walk():
         op, name, scope = node.raw, node.name, "/".join(node.scope)
         planned = auto.get(scope, {}).get(name)
@@ -655,10 +676,8 @@ def design_layout(design: dict, type_of: Optional[Callable[[dict, str], str]] = 
                 if not _tox_placeholder(op):    # (that one is written as a base COMP)
                     # the helper DATs the builder docks, written before the operator
                     here = placed.setdefault(scope, {})
-                    specs = _specs_for(op_type, docked_specs)
-                    for slot in docked_slots(op, op_type, docked_specs, node.listed):
-                        child = (f"{name}{specs[slot].get('suffix', '')}" if specs
-                                 else f"{name}_info")
+                    for slot, child in docked_children(op, name, op_type, docked_specs,
+                                                       node.listed, beside.get(scope)):
                         if child not in here:   # else the design wrote that DAT itself
                             put(scope, child, docked_position(pos, slot),
                                 (TILE_W, TILE_H), name)

@@ -316,4 +316,116 @@ def designs() -> dict:
         {"name": "ch", "type": "noise", "family": "CHOP"},
         {"name": "t", "type": "chopto", "family": "TOP", "parameters": {"chop": "ch"}}],
         "connections": [{"from": "ch", "to": "t"}]}
+    # --- ticket 78: a component described twice ------------------------------------------
+    chop = {"name": "chop1", "type": "noise", "family": "CHOP"}
+    geo = {"name": "geo1", "type": "geo", "family": "COMP", "position": [400, 0],
+           "parameters": {"instancing": "on", "instanceop": "chop1"}}
+    sphere = [{"name": "sphere1", "type": "sphere", "family": "SOP"}]
+
+    def twice(entry, op=None, **more):
+        return {"operators": [chop, dict(geo, **(op or {}))],
+                "containers": [dict({"name": "geo1"}, **entry)], **more}
+
+    out["twice/an operator and a containers entry"] = twice({"operators": sphere})
+    out["twice/the entry holds wires"] = twice({"operators": sphere + [
+        {"name": "out1", "type": "out", "family": "SOP"}],
+        "connections": [{"from": "sphere1", "to": "out1"}]})
+    out["twice/the entry lists under network"] = twice({"network": {"operators": sphere}})
+    out["twice/the entry repeats the type"] = twice(
+        {"type": "geo", "family": "COMP", "operators": sphere})
+    out["twice/the entry spells the type geometryCOMP"] = twice(
+        {"type": "geometryCOMP", "operators": sphere})
+    out["twice/the entry gives another type"] = twice(
+        {"type": "base", "family": "COMP", "operators": sphere})
+    out["twice/parameters in both"] = twice(
+        {"operators": sphere, "parameters": {"tx": 1}})
+    out["twice/one parameter, two values"] = twice(
+        {"operators": sphere, "parameters": {"instanceop": "other"}})
+    out["twice/two positions"] = twice({"operators": sphere, "position": [0, 0]})
+    out["twice/both list an inside"] = twice({"operators": sphere}, op={"operators": [
+        {"name": "box1", "type": "box", "family": "SOP"}]})
+    out["twice/the operator is no component"] = {
+        "operators": [_null("x")], "containers": [{"name": "x", "operators": sphere}]}
+    out["twice/the operator loads a file"] = {
+        "operators": [{"name": "x", "external_tox": "a.tox"}],
+        "containers": [{"name": "x", "operators": sphere}]}
+    out["twice/below the top level"] = {"containers": [{"name": "rig", "operators": [chop, geo],
+                                                        "containers": [{"name": "geo1",
+                                                                        "operators": sphere}]}]}
+    out["twice/wired from beside it"] = twice(
+        {"operators": [{"name": "in1", "type": "in", "family": "SOP"}]},
+        operators=[{"name": "box1", "type": "box", "family": "SOP"}, chop, geo],
+        connections=[{"from": "box1", "to": "geo1"}])
+    out["twice/two containers of one name"] = {"containers": [
+        {"name": "c", "operators": [_null("a")]}, {"name": "c", "operators": [_null("b")]}]}
+    # --- ticket 78: an operator listed where no build reads it -----------------------------
+    out["unread/inside an operator that is no component"] = {"operators": [
+        dict(_null("x"), operators=[_null("b")])]}
+    out["unread/inside a component that loads a file"] = {"operators": [
+        {"name": "e", "external_tox": "a.tox", "operators": [_null("b")]}]}
+    out["unread/under operators and under network"] = {"operators": [
+        {"name": "c", "type": "base", "family": "COMP", "operators": [_null("a")],
+         "network": {"operators": [_null("b")]}}]}
+    out["unread/children given as an object"] = {"operators": [chop], "containers": [
+        {"name": "geo1", "type": "geometry", "family": "COMP",
+         "children": {"operators": sphere}}]}
+    out["unread/operators given as an object"] = {"containers": [
+        {"name": "box", "operators": {"a": _null("a")}}]}
+    # --- ticket 78: a text beside a link, a text with no DAT ----------------------------
+    def text_dat(name, **kw):
+        return {"name": name, "type": "text", "family": "DAT", **kw}
+
+    def linked(*beside, link="glsl1_pixel", **kw):
+        return {"operators": [dict({"name": "glsl1", "type": "glsl", "family": "TOP",
+                                    "pixel_shader": FRAG, "parameters": {"pixeldat": link}},
+                                   **kw), *beside]}
+
+    out["text link/a pixel shader and pixeldat"] = linked()
+    out["text link/a pixel shader and pixeldat, linked build"] = dict(
+        linked(), standalone=False)
+    out["text link/a link of another name"] = linked(link="my_shader")
+    out["text link/a compute shader and computedat"] = {"operators": [
+        {"name": "glsl1", "type": "glsl", "family": "POP", "shader": "void main(){}\n",
+         "parameters": {"computedat": "glsl1_compute"}}]}
+    out["text link/the DAT is in the design, without text"] = linked(
+        text_dat("my_shader"), link="my_shader")
+    out["text link/the DAT is in the design, same text"] = linked(
+        text_dat("my_shader", content=FRAG), link="my_shader")
+    out["text link/the DAT is in the design, another text"] = linked(
+        text_dat("my_shader", content="// another\n"), link="my_shader")
+    out["text link/the link names an operator that is no DAT"] = linked(
+        _null("in1"), link="in1")
+    out["text link/the link is a path"] = linked(link="../my_shader")
+    out["text link/a link and no text"] = {"operators": [
+        {"name": "glsl1", "type": "glsl", "family": "TOP",
+         "parameters": {"pixeldat": "my_shader"}}, text_dat("my_shader", content=FRAG)]}
+    out["text link/callbacks and a link, in a container"] = {"containers": [{
+        "name": "box", "operators": [
+            {"name": "s", "type": "script", "family": "CHOP", "callbacks": "def onCook(o):\n\treturn\n",
+             "parameters": {"callbacks": "s_code"}}]}]}
+    out["text/one text in two fields"] = {"operators": [
+        {"name": "glsl1", "type": "glsl", "family": "TOP", "shader": FRAG,
+         "pixel_shader": "// another\n"}]}
+    out["text/the same text in two fields"] = {"operators": [
+        {"name": "glsl1", "type": "glsl", "family": "TOP", "shader": FRAG, "pixel_shader": FRAG}]}
+    out["text/on an operator with no DAT for it"] = {"operators": [
+        {"name": "n", "type": "noise", "family": "CHOP", "content": "hello"}]}
+    out["text/on a component written with operators inside"] = {"operators": [
+        {"name": "c", "type": "base", "family": "COMP", "script": "print(1)",
+         "operators": [_null("a")]}]}
+    out["text/a DAT's text in two fields"] = {"operators": [
+        text_dat("t", script="one", content="two")]}
+    table = {"name": "t", "type": "table", "family": "DAT"}
+    rows = [["name", "value"], ["a", "1"]]
+    out["rows/table_data for a table"] = {"operators": [table], "table_data": {"t": rows}}
+    out["rows/table_data for a table in a container"] = {
+        "containers": [{"name": "c", "operators": [table]}], "table_data": {"t": rows}}
+    out["rows/table_data for a name no operator has"] = {
+        "operators": [table], "table_data": {"nope": rows}}
+    out["rows/table_data for an operator that is no DAT"] = {
+        "operators": [_null("a")], "table_data": {"a": rows}}
+    out["rows/in the table and other rows in table_data"] = {
+        "operators": [dict(table, rows=rows)], "table_data": {"t": [["x"], ["9"]]}}
+    out["rows/in the table and the same rows in table_data"] = {
+        "operators": [dict(table, rows=rows)], "table_data": {"t": rows}}
     return out

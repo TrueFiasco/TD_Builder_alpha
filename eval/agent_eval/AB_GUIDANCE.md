@@ -267,7 +267,8 @@ says which it is: a scenario that is not listed ("no expectation"), a run made
 before `skill_files` was recorded ("skill's files not recorded", all of round
 2), and a skill that has no file of that name. A harness test fails when a
 listed file is not in the skill's folder or its map no longer links it, so a
-renamed file is changed here in the same pull request.
+renamed file is changed here in the same pull request. No test sees a map row
+that takes in a new subject: whoever widens a row checks this file by hand.
 
 ## Cost
 
@@ -286,8 +287,8 @@ landed inside its estimate):
 | `guidance.md` (pasted) | 4.9 KB, ~1.2k tokens | about $0.01 |
 | skill list in the skill arm (bundled skills' descriptions) | ~8 KB, ~2k tokens | about $0.02 |
 | `td-builder-howto` once loaded, one file (round 2, before ticket 112) | 41.9K characters, 11,866 tokens measured | about $0.11 |
-| `td-builder-howto` once loaded, the core (since ticket 112) | 15.0K characters, ~4.2k tokens | about $0.04 |
-| one of the core's files, when read | 1.6K to 7.9K characters, ~0.5k to 2.2k tokens | about $0.01 to $0.02 |
+| `td-builder-howto` once loaded, the core (since ticket 112) | at most 16K characters, ~4.5k tokens | about $0.04 |
+| one of the core's files, when read | 1.6K to 12.8K characters, ~0.4k to 3.6k tokens | about $0.01 to $0.03 |
 | one expert part (at most 24 KB; experts are 16 to 67 KB, 1 to 3 parts) | ~6k tokens | about $0.05 per part |
 | auto-memory, now removed (`MEMORY.md` plus the memory instructions) | ~31 KB, ~8k tokens | saves about $0.07 |
 

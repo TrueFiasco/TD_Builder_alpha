@@ -3,7 +3,7 @@
   "skill": "td-builder-howto",
   "scenarios": {
     "s02_top_feedback": ["offline.md"],
-    "s04_instancing": ["offline.md"],
+    "s04_instancing": ["offline.md", "pops-and-rendering.md"],
     "s06_glsl_top": ["offline.md", "glsl.md"],
     "s07_glsl_pop": ["offline.md", "glsl.md", "pops-and-rendering.md"]
   }

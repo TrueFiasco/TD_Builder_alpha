@@ -90,6 +90,17 @@ def _keys(keys) -> str:
     return ", ".join(repr(k) for k in keys) + (" is" if len(keys) == 1 else " are")
 
 
+_MOST_NAMED = 8    # no component of the shipped palette has more In or Out ops than this
+
+
+def _some(names: List[str]) -> str:
+    """The In or Out ops of a component for a sentence: the first ``_MOST_NAMED``, and how
+    many more there are. Every wrong wire into a component repeats them, so 80 of those
+    into one with 24 In ops made an answer of 32 KB (ticket 169)."""
+    more = len(names) - _MOST_NAMED
+    return f"{names[:_MOST_NAMED]} and {more} more" if more > 0 else f"{names}"
+
+
 def _bad_number(where: str, key: str, value) -> str:
     return (f"{where}: \"{key}\" must be a whole number 0 or more (0 = the first input), "
             f"got {value!r}. Fix the number or leave it out to take the next free input.")
@@ -276,12 +287,12 @@ def component_input(comp: str, tox: str, in_names: List[str], index_authority: b
                       f"the wire.")
     if n >= len(in_names):
         return None, (f"Connection {lbl} asks for input {n} of component {what}, which has "
-                      f"{len(in_names)} input(s): {in_names}, numbered from 0 in that order. "
+                      f"{len(in_names)} input(s): {_some(in_names)}, numbered from 0 in that order. "
                       f"Use a smaller number or name the In op, e.g. \"to\": "
                       f"\"{comp}/{in_names[0]}\".")
     if not index_authority and len(in_names) > 1:
         return None, (f"Connection {lbl} asks for input {n} of component {what}, but the "
-                      f"order of its In ops {in_names} is not known before TouchDesigner "
+                      f"order of its In ops {_some(in_names)} is not known before TouchDesigner "
                       f"loads it. Name the In op instead, e.g. \"to\": "
                       f"\"{comp}/{in_names[0]}\".")
     name = in_names[n]
@@ -313,14 +324,14 @@ def which_in_op(comp: str, in_names: List[str], lbl: str,
     """A wire that names no In op, into a component where it does not have the only In op
     to itself."""
     return (f"Cannot wire {lbl} into component '{comp}': '{comp}' has {len(in_names)} In "
-            f"ops: {in_names}. Name the target explicitly, e.g. \"to\": "
+            f"ops: {_some(in_names)}. Name the target explicitly, e.g. \"to\": "
             f"\"{written or comp}/{in_names[0]}\".")
 
 
 def not_an_in_op(lbl: str, comp: str, in_names: List[str],
                  written: Optional[str] = None) -> str:
     """A wire that names an operator inside a component that is not one of its In ops."""
-    has = in_names if in_names else "none \u2014 add an In op inside it"
+    has = _some(in_names) if in_names else "none \u2014 add an In op inside it"
     return (f"Connection {lbl} reaches inside component '{comp}', but a wire enters a "
             f"component only through one of its In ops. '{comp}' In ops: {has}. Use "
             f"\"to\": \"{written or comp}/{in_names[0] if in_names else '<In op>'}\".")
@@ -331,7 +342,7 @@ def not_an_out_op(lbl: str, comp: str, out_names: List[str],
     """A wire whose source is inside a component and is not one of its Out ops."""
     return (f"Connection {lbl} takes its source from inside component '{comp}', but a wire "
             f"leaves a component only through one of its Out ops. '{comp}' Out ops: "
-            f"{out_names}. Use \"from\": \"{written or comp}/<Out op>\", adding an Out op "
+            f"{_some(out_names)}. Use \"from\": \"{written or comp}/<Out op>\", adding an Out op "
             f"inside '{comp}' if needed.")
 
 
@@ -344,7 +355,7 @@ def which_out_op(consumer, comp: str, out_names: List[str],
     """A wire that names no Out op, out of a component with several."""
     return (f"Cannot wire {_who(consumer)} from component '{comp}': a component is never "
             f"itself a data source; name its Out op. '{comp}' has {len(out_names)} Out ops: "
-            f"{out_names}. Use an explicit source, e.g. \"from\": "
+            f"{_some(out_names)}. Use an explicit source, e.g. \"from\": "
             f"\"{written or comp}/{out_names[0]}\".")
 
 

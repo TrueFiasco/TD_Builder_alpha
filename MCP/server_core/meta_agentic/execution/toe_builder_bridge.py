@@ -868,7 +868,7 @@ class ToeBuilderBridge:
         self.log("=" * 60)
 
         # Extract design data
-        network = design.get("network_design", design)
+        network = self._design_itself(design)
         project_name = project_name or network.get("project", "untitled")
         # Ticket 72 (owner ruling 2026-12-23, "Embed by default"): a .toe embeds its DAT
         # text like a .tox, so the project is one file; "standalone": false links the
@@ -2572,6 +2572,17 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 rows.append((idx, self._design_row_source(w, name), n, families[n]))
                 self._written_wires.add(w["pair"])
         self._emit_compinputs(f"{parent_path}/{name}", rows)
+
+    @staticmethod
+    def _design_itself(design):
+        """The design out of its ``{"network_design": {...}}`` wrapper. A wrapper no build
+        would read whole (ticket 151: a design part beside it, a key no tool reads, an
+        object that lists nothing to build) stops the build here, before a file is
+        written, with td_validate's sentence (core/design.py)."""
+        problems = _DESIGN.wrapper_problems(design)
+        if problems:
+            raise ValueError(" ".join(problems))
+        return _DESIGN.network_of(design)
 
     def _settle(self, network, as_tox: bool, root: str):
         """The design both builders write from (ticket 78): a component described twice

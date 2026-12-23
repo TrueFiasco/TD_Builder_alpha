@@ -107,6 +107,8 @@ def test_the_check_and_the_conversion_say_the_same_of_a_parsed_file(without_kb, 
         code, out, err = run(command, PARSED, *options)
         assert (code, out) == (2, ""), (out, err)
         assert sentence in err and "Traceback" not in err, err
+    code, out, _ = run(td_validate, PARSED, "--json")
+    assert code == 1 and [e["message"] for e in json.loads(out)["errors"]] == [sentence]
 
 
 @pytest.mark.requires_kb

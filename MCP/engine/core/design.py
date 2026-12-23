@@ -115,7 +115,7 @@ def kind_of(value) -> str:
 
 def not_an_object(design) -> str:
     """The sentence for a design that is no object at all (a list, a text, a number)."""
-    return f"The design must be an object such as {DESIGN_FORM}; it is {_kind_of(design)}."
+    return f"The design must be an object such as {DESIGN_FORM}; it is {kind_of(design)}."
 
 
 def is_parsed_file(value) -> bool:

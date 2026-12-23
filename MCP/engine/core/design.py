@@ -83,7 +83,7 @@ DESIGN_LISTS = ("operators", "containers", "connections")
 # What a build reads at the top of a design and would lose beside the wrapper.
 _BESIDE_THE_WRAPPER = DESIGN_LISTS + ("table_data", "expressions")
 DESIGN_FORM = ('{"operators": [{"name": "noise1", "type": "noise", "family": "TOP"}], '
-                '"connections": []}')
+               '"connections": []}')
 _WRAPPERS_READ = 8  # more wrappers around one design than this are not looked through
 
 

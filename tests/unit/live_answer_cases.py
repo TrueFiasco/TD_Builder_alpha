@@ -1170,10 +1170,15 @@ case("update.glsl_error_lines", "update_td_node_parameters", _EDIT_MAT,
 case("update.older_glsl_error_lines", "update_td_node_parameters", _EDIT_MAT,
      D(plus(UPDATED, updated=["dodeform"], glslStatus=_receipt_of(GLSL_LINES_OLDER))),
      lacks="glsl_receipt_error_lines", twin="update.glsl_error_lines")
+_RECEIPT_COOKING_OFF = _receipt_of(plus(
+    GLSL_COOKING_OFF, shader_pars=["pixeldat"],
+    shader_sources=[{"par": "pixeldat", "dat": "/project1/glsl1_pixel", "file": ""}]))
 case("update.glsl_cooking_off", "update_td_node_parameters", _EDIT_SHADER_TEXT,
-     D(plus(UPDATED, updated=["text"], glslStatus=_receipt_of(plus(
-         GLSL_COOKING_OFF, shader_pars=["pixeldat"],
-         shader_sources=[{"par": "pixeldat", "dat": "/project1/glsl1_pixel", "file": ""}])))))
+     D(plus(UPDATED, updated=["text"], glslStatus=_RECEIPT_COOKING_OFF)))
+case("update.glsl_cooking_off_failed", "update_td_node_parameters", _EDIT_SHADER_TEXT,
+     D(plus(UPDATED, updated=["text"], glslStatus=plus(
+         _RECEIPT_COOKING_OFF, compile_failed=True, compiler_errors=[
+             "ERROR: 0:3: 'x' : undeclared identifier\nvertex stage: \" vec2 v\""]))))
 # Ticket 135: the receipt for a GLSL TOP in pixel mode whose compute DAT is gone. A
 # receipt carries no Info DAT text, so for a component older than 1.18.0 the client
 # cannot tell which stage runs: it says so beside the DAT the component named.

@@ -42,8 +42,8 @@ with plain stand-ins.
   changed since its last cook, and not otherwise, so the text is right. Measured:
   0.005 ms when nothing changed, 24 and 537 ms after a changed shader. No member tells
   beforehand which it is, so ``collect`` begins no further read once they have taken
-  ``GLSL_READ_LIMIT_MS``. One long compile can go over that. Those read before come
-  first: most of them have not changed, so a failure once listed stays listed.
+  ``GLSL_READ_LIMIT_MS``. One long compile can go over that. ``_glsl_turn`` says in
+  which order they are read.
 * With cooking off, on the operator or on a component above it, the Info DAT keeps the
   text of the last compile, and ``cook(force=True)`` does not renew it (measured on a
   GLSL COMP). Such a text says nothing about the shader as it is now.
@@ -242,7 +242,9 @@ _GLSL_COOKING_NOTE = (
 _GLSL_LINES_SHOWN = 10
 
 _clock = time.perf_counter
-_glsl_read_before = set()      # paths; one that is gone or renamed does no harm
+# {path: (number of its last read, reads in a row that cooked it)}. One that is gone or
+# renamed does no harm.
+_glsl_reads: Dict[str, Tuple[int, int]] = {}
 
 
 def is_silent_glsl_op(op: Any) -> bool:
@@ -254,6 +256,15 @@ def glsl_unread_note(unread: List[Dict[str, str]]) -> str:
 	reasons = {entry["why"] for entry in unread}
 	return (_GLSL_BLIND_NOTE + (_GLSL_LEFT_NOTE if GLSL_LEFT in reasons else "")
 			+ (_GLSL_COOKING_NOTE if reasons - {GLSL_LEFT, GLSL_NO_RESULT} else ""))
+
+
+def _glsl_turn(path: str) -> Tuple[int, int]:
+	"""The sort key for reading GLSL COMPs under the limit. First the ones read before:
+	most have not changed and cost nothing, so a failure once listed stays listed. Then
+	the new ones and those that cooked at their last two reads (their inputs move, say),
+	the longest waiting first: so every scan gets further, whatever comes before."""
+	last, cooked = _glsl_reads.get(path, (0, 2))
+	return (0, 0) if cooked < 2 else (1, last)
 
 
 def cooking_off_at(op: Any) -> Optional[str]:
@@ -273,20 +284,23 @@ def glsl_result(op: Any) -> Dict[str, Any]:
 	"""What the Info DAT docked to ``op`` says about its shader. Reading it can compile
 	the shader (see the module's docstring).
 
-	Returns ``{"path", "info", "errors", "read"}``: ``errors`` are the compiler's
-	errors; ``read`` is False when there is no Info DAT or it holds neither an error
-	nor "Compiled Successfully". Only a stage the operator compiled is in the text, so
-	the DAT of a stage that does not run is not judged. Never raises.
+	Returns ``{"path", "info", "errors", "read", "cooked"}``: ``errors`` are the
+	compiler's errors; ``read`` is False when there is no Info DAT or it holds neither an
+	error nor "Compiled Successfully"; ``cooked`` is True when the read cooked. Only a
+	stage the operator compiled is in the text, so the DAT of a stage that does not run
+	is not judged. Never raises.
 	"""
-	result: Dict[str, Any] = {
-		"path": str(getattr(op, "path", "")), "info": None, "errors": [], "read": False}
+	result: Dict[str, Any] = {"path": str(getattr(op, "path", "")), "info": None,
+							  "errors": [], "read": False, "cooked": False}
 	try:
 		info = next((d for d in (getattr(op, "docked", None) or [])
 					 if str(getattr(d, "OPType", "")) == "infoDAT"), None)
 		if info is None:
 			return result
 		result["info"] = str(getattr(info, "path", ""))
+		cooks = getattr(info, "totalCooks", 0)
 		text = str(info.text or "")
+		result["cooked"] = getattr(info, "totalCooks", 0) != cooks
 		result["errors"] = scan_compiler_log(text)
 		result["read"] = bool(result["errors"]) or says_compiled(text)
 	except Exception:  # noqa: BLE001 - a status read must never break an error tool
@@ -553,7 +567,7 @@ def collect(
 		# Named already, should another build report it as it does for a GLSL TOP.
 		named = {f["path"] for f in found if is_compile_failure_message(f["message"])}
 		silent = [(str(getattr(op, "path", "")), op) for op in comps if is_silent_glsl_op(op)]
-		silent.sort(key=lambda pair: pair[0] not in _glsl_read_before)
+		silent.sort(key=lambda pair: _glsl_turn(pair[0]))
 		begun = _clock()
 		for path, op in silent:
 			if path in named:
@@ -566,7 +580,9 @@ def collect(
 				glsl_unread.append({"path": path, "why": GLSL_LEFT})
 				continue
 			result = glsl_result(op)
-			_glsl_read_before.add(path)
+			number = 1 + max((last for last, _cooked in _glsl_reads.values()), default=0)
+			in_a_row = _glsl_reads.get(path, (0, 0))[1]
+			_glsl_reads[path] = (number, in_a_row + 1 if result["cooked"] else 0)
 			if result["errors"]:
 				found.append({
 					"kind": "glsl_info", "path": result["path"], "named": None, "found": True,

@@ -7,14 +7,28 @@ These are the **command-line** front-ends to the same engine the `td_validate` /
 |---|---|---|
 | `td_validate.py` | 7-stage validation of a network JSON | `python "Tools/offline Builder tools/td_validate.py" network.json --verbose` |
 | `td_convert.py` | Convert between format layers (builder/canonical) | `python "...\td_convert.py" network.json --from builder --to canonical` |
-| `td_build.py` | Build a `.toe`/`.tox` (LOSSLESS round-trip or BASIC from-scratch) | `python "...\td_build.py" network.json --output project.toe` |
+| `td_build.py` | Build a packed `.toe`/`.tox` from a network design, with the build the `td_build_project` tool runs: the same design, files, refusals and answer. `--format lossless` writes a parsed file back instead | `python "...\td_build.py" network.json --output project.toe` |
 | `td_validate_expanded.py` | Audit an expanded `.toe/.tox.dir` against its `.toc` — files listed but missing on disk, and extra unlisted files (the pre-`toecollapse` "why won't this collapse" check; the lossless parser silently skips missing files, so nothing else reports this) | `python "...\td_validate_expanded.py" project.toe.dir --strict-extra` |
 
 Each script bootstraps the engine import path and calls into `MCP/engine/cli/`. Run them directly
 with `python` as shown above — the install is deps-only (`pyproject.toml` has `packages = []`), so
 **no console commands are installed**.
 
-**LOSSLESS vs BASIC:** round-tripping an existing `.toe.dir` uses LOSSLESS mode (byte-identical,
-100% fidelity). Building a network from scratch uses BASIC mode (parameters written with safe
-defaults; some expression formats are approximate). Collapsing `.toe.dir` → `.toe` is a manual
-`toecollapse` step (TouchDesigner's official workflow).
+**What `td_build.py` reads and answers.** It takes the design `td_build_project` and
+`td_validate.py` take (`{"operators": [...], "connections": [...], "containers": [...]}`), so check
+it with `td_validate.py` first. It writes the packed `.toe` or `.tox`, with the unpacked folder
+(`.toe.dir`) and the `.toe.toc` beside it, and prints the tool's answer as JSON: `status`,
+`output_file`, `operators`, `connections`, `files_needed`, and `warnings` and `adjusted` when there are
+any. Read those two: they name what the build left out or wrote differently. `--verbose` shows the
+builder's log on stderr. Exit code 0: built. 1: not built, and the answer says why. 2: the command
+could not start (arguments, a file that is missing or not JSON, no knowledge base).
+
+Packing needs TouchDesigner's `toecollapse` program (found in its default folder, or through
+`TD_BIN_DIR` or `TD_TOECOLLAPSE`). Without it the unpacked project is still written, the exit code is 1,
+and the command names the step to do by hand.
+
+The older shape with `"nodes"` is refused with a message that shows the one to write.
+
+**Writing a parsed file back.** `--format lossless` takes the `.lossless.json` that
+`MCP/engine/cli/td_fixture_pipeline.py` writes from an existing `.toe`/`.tox` and writes every file back as
+it was read (byte-identical). It writes the folder and the `.toc`; run `toecollapse` on the `.toc`.

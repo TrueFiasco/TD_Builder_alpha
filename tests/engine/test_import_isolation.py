@@ -126,6 +126,21 @@ _GUIDANCE_QUARANTINED_2026_12 = (
 )
 
 
+# The offline command line's own writer, quarantined 2026-12-23 (ticket 111): it read a
+# design shape of its own and checked nothing. Copy under quarantine/offline_writer_2026_12/;
+# the command line builds with server_core/design_build.py, as td_build_project does.
+_OFFLINE_WRITER_QUARANTINED_2026_12 = ("MCP/engine/api/network_builder.py",)
+
+
+def test_the_offline_writer_is_absent_from_the_live_tree():
+    for rel in _OFFLINE_WRITER_QUARANTINED_2026_12:
+        leftover = _REPO_ROOT.joinpath(*rel.split("/"))
+        assert not leftover.exists(), (
+            f"{leftover} exists again -- it was quarantined with ticket 111; see "
+            f"quarantine/README.md (offline_writer_2026_12) before reintroducing"
+        )
+
+
 def test_guidance_2026_12_absent_from_live_tree():
     for rel in _GUIDANCE_QUARANTINED_2026_12:
         leftover = _REPO_ROOT.joinpath(*rel.split("/"))

@@ -777,8 +777,8 @@ class ToeBuilderBridge:
         """Write a node's .parm file (`lines` from "?" to "?") with one line for each
         parameter, however many of the builder's steps gave it one (ticket 156): a vector
         and one of its components, or an empty link and the helper DAT docked for it.
-        TouchDesigner reads the last line of a parameter that has two, so that one stays;
-        a value of the design that goes with another line is named in a warning."""
+        The last line stays (the builder's own links come last); a value of the design that
+        goes with another line is named in a warning."""
         given, last = {}, {}
         for i, line in enumerate(lines):
             if line != "?":

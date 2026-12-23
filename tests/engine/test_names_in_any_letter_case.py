@@ -5,7 +5,7 @@ A Web Server DAT with ``{"MinProtocol": "tls13"}`` was built with two lines, ``M
 its type word, which misses every operator whose KB name is made another way ("Web Server
 DAT"), so the name went into the file as the design wrote it. TouchDesigner 2025.33550 does
 not read a built-in parameter under another letter case at all (seen live on a SOP to POP,
-2025-12-23), so the design's value was lost, with the second line or without it.
+2026-12-23), so the design's value was lost, with the second line or without it.
 
 The rule now: the operator's KB record is found by its build token, a name that fits one of
 its parameters but for the letter case is written as that parameter, once, with the

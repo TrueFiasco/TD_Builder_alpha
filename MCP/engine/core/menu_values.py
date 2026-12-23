@@ -96,8 +96,9 @@ def entries(params: dict, td_type: str, op_type: str, owner: str, *, resolve=Non
             strict: bool = True) -> Iterator[Entry]:
     """Each parameter of ``params`` on its way into the file, in the order written, and each
     one that reaches the menu step only once: when several names of the design are the same
-    parameter ("Period" and "period"), the last one is written, as TouchDesigner reads the
-    last line of a file that has two, and the others are ``TWICE`` (ticket 156). A value and,
+    parameter ("Period" and "period"), the last one is written and the others are ``TWICE``
+    (ticket 156). The last is this builder's rule: which of two equal lines TouchDesigner
+    reads has not been measured, so a file never holds two. A value and,
     under the other name, an expression without one are no two values: the value is written
     beside the expression, as ``design.merged_params`` keeps it under one name. The other
     arguments, and what ``strict`` does, are ``_walk``'s."""

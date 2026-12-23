@@ -381,6 +381,20 @@
   `query_graph params` short form say the values come from the machine and how to read them
   live. A test fails if any tracked data file lists such values again. The fetched KB
   (`kb-v0.2.2`) still carries them until the next rebuild.
+- **The KB says what is known about its menu lists** (ticket 95; build code and data only,
+  takes effect at the next KB rebuild, no KB was built here). For a check of menu values that
+  is still to come; nothing reads the new fields yet.
+  - *Two more menus follow the machine.* `typeface` (Text TOP, COMP and POP; its entries are
+    those of the chosen font) and Screen Grab TOP `source` carry `machine_menu` and keep no
+    list and no default. Neither listed a private value. Three search entries lose the few
+    words that came from that list or default; no entry is added, removed or renamed.
+  - *What the lists were compared with.* The `metadata` of `operators.json` gets
+    `menus_measured_on` (the TouchDesigner build), `menus_not_measured` (Web DAT alone) and
+    `menus_digest`, a hash of all lists: in a file whose lists were changed after the build it
+    no longer fits. The build stops if one of its own later steps changes a list.
+  - *Menus that keep any word* carry `keeps_any_word`: the four channel menus of Ouster TOP and
+    of Ouster Select TOP, tried live on 18 December. When the result of the full trial (ticket
+    93) lies in `kb_build/corrections_data/`, the build adds its menus to these eight.
 - **The documents no longer say the live bridge cannot be kept to this machine.**
   Three places said the Web Server DAT binds every interface and cannot be
   restricted. Measured on TouchDesigner 2025.33070: left blank, its Local Address

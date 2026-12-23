@@ -22,7 +22,8 @@ Only a record that lists values is judged: the KB has ``port`` as a number on
 network operators, ``camera`` and ``device`` as operator references on others,
 and Syphon Spout Out's ``sendername`` is a name the user types. So the mark
 means "TouchDesigner offered this machine's values here and the KB keeps
-none", never a guess from the name alone.
+none", never a guess from the name alone. The menus in ``UNLISTED`` get the
+mark by operator, from the corrections data.
 
 Used by gen_corrections.py (nothing machine-filled reaches the tracked data),
 by corrections.apply() (every KB build, whatever its sources), and by the test
@@ -39,9 +40,16 @@ from typing import Iterable, Optional
 # targetaddress on Ouster TOP, font on the Text operators, device on the audio,
 # video and DMX devices, port and serialport on the serial and DMX operators,
 # sensor on the Kinect, OAK and RealSense operators, camera on ZED and Leap
-# Motion TOP, sendername on Syphon Spout In TOP.
-NAMES = frozenset({"localaddress", "targetaddress", "font", "device", "port",
+# Motion TOP, sendername on Syphon Spout In TOP. typeface (Text TOP, COMP and POP)
+# lists the faces of the chosen font.
+NAMES = frozenset({"localaddress", "targetaddress", "font", "typeface", "device", "port",
                    "serialport", "sensor", "camera", "sendername"})
+
+# Menus of this kind whose record (in the registry, or on the approved edit list) has
+# no values, so nothing in it says so. By operator: `source` is something else on 14 others.
+# gen_corrections.py writes them into the corrections (``machine_menus``).
+UNLISTED = {"Screen Grab TOP": ["source"], "Text COMP": ["typeface"],
+            "Text TOP": ["typeface"]}
 
 MARK = "machine_menu"
 VALUE_KEYS = ("menuNames", "menuLabels")

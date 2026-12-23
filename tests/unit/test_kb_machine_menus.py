@@ -292,7 +292,7 @@ def test_the_guard_finds_a_machine_default(tmp_path):
     assert "203.0.113" not in " ".join(_offenders(f))
 
 
-def test_the_tracked_corrections_mark_the_six_machine_menus():
+def test_the_tracked_corrections_mark_the_machine_menus():
     data, _ = K.load(TRACKED)
     marked = sorted(
         (name, r["code"])
@@ -303,7 +303,12 @@ def test_the_tracked_corrections_mark_the_six_machine_menus():
         if r.get(M.MARK))
     assert marked == sorted([("Art-Net DAT", "localaddress"), ("Web Server DAT", "localaddress"),
                              ("FreeD In CHOP", "localaddress"), ("Stype In CHOP", "localaddress"),
-                             ("TCP/IP DAT", "localaddress"), ("Text POP", "font")])
+                             ("TCP/IP DAT", "localaddress"), ("Text POP", "font"),
+                             ("Text POP", "typeface")])
+    # Those whose record says nothing are named; their words are nowhere in the file.
+    assert data["machine_menus"] == M.UNLISTED
+    assert [(n, c) for n, o in data["operators"].items() for key in ("menus", "text_menus")
+            for c in o.get(key, ()) if c in M.NAMES or c in M.UNLISTED.get(n, ())] == []
 
 
 # --- what an agent reads ----------------------------------------------------------

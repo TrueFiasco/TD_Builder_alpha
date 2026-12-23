@@ -171,8 +171,12 @@ project was brought to MCP API 1.13.1, 1.14.0 and 1.15.0 this way on 2025.33550
    gives `MCP_API_VERSION` of the code that loaded (`modules/utils/version.py`),
    and the textport line `[MCP] webserver modules loaded from …` says from where.
    To check the DATs too: `mcp_webserver_base.hashes.json` holds, under `files`,
-   the sha256 of every file the `.tox` embeds, line ends folded to LF; each text
-   DAT inside the component's `embedded` base has the text of one of them.
+   the sha256 of every file the `.tox` embeds, line ends folded to LF. The
+   component's own `import_modules` and `mcp_webserver_script` DATs hold
+   `import_modules.py` and `webserver_callbacks.py`; every other entry is a text
+   DAT in the component's `embedded` base, named by its path with `/` and `.`
+   written as `_`. The `manifest` DAT there is not in the file. At 1.15.0 all 33
+   entries matched their 33 DATs.
 4. The reload is in memory only. To keep it in the project file, save the project
    (`save_td_project(mode="increment")`).
 

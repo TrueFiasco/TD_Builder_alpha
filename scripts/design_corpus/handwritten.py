@@ -139,6 +139,116 @@ def designs() -> dict:
     out["types/audio container infers CHOP"] = {"containers": [
         {"name": "audio_in", "operators": [{"name": "a", "type": "timer"},
                                            {"name": "b", "type": "limit"}]}]}
+    # --- TouchDesigner's own type names, and bare names the alias table places (ticket 87) --
+    six = ("geometryCOMP", "audiospectrumCHOP", "thresholdTOP", "evaluateDAT",
+           "pointgeneratorPOP", "wireframeSOP")
+
+    def named(names=six, prefix="n"):
+        return [{"name": f"{prefix}{i}", "type": t} for i, t in enumerate(names)]
+
+    def inside(kids, key="operators"):
+        return {"name": "c", "type": "base", "family": "COMP",
+                key: {"operators": kids} if key == "network" else kids}
+
+    out["type name/at the top level"] = {"operators": named()}
+    out["type name/at the top level of a design in network_design"] = {
+        "network_design": {"operators": named()}}
+    for key in ("operators", "children", "network"):
+        out[f"type name/a child of a component ({key})"] = {"operators": [inside(named(), key)]}
+    out["type name/a grandchild"] = {"operators": [inside([dict(inside(named()), name="d")])]}
+    out["type name/in a containers entry"] = {"containers": [{"name": "k", "operators": named()}]}
+    out["type name/the component itself, an operator with children"] = {"operators": [
+        {"name": "g", "type": "geometryCOMP", "operators": [
+            {"name": "s", "type": "sphere", "family": "SOP"}]}]}
+    out["type name/the component itself, a containers entry"] = {"containers": [
+        {"name": "g", "type": "geometryCOMP", "operators": [
+            {"name": "s", "type": "sphere", "family": "SOP"}]}]}
+    out["type name/lower case"] = {"operators": named([t.lower() for t in six])}
+    out["type name/the name the wiki shows"] = {"operators": named([
+        "Geometry COMP", "Audio Spectrum CHOP", "Threshold TOP", "Evaluate DAT",
+        "Point Generator POP", "Wireframe SOP"])}
+    out["type name/snake case"] = {"operators": named([
+        "geometry_comp", "audio_spectrum_chop", "threshold_top", "evaluate_dat",
+        "point_generator_pop", "wireframe_sop"])}
+    out["type name/and the family field"] = {"operators": [
+        {"name": f"n{i}", "type": t, "family": t[-4:] if t.endswith(("COMP", "CHOP")) else t[-3:]}
+        for i, t in enumerate(six)]}
+    out["type name/with parameters"] = {"operators": [
+        {"name": "t", "type": "thresholdTOP", "params": {"threshold": 0.4}},
+        {"name": "r", "type": "resolutionTOP", "params": {"resolutionw": 320, "resolutionh": 200}},
+        {"name": "g", "type": "geometryCOMP", "params": {"instancing": True}},
+        {"name": "i", "type": "interpolateCHOP", "params": {"nosuchpar": 1}}]}
+    out["type name/wired"] = {"operators": [
+        {"name": "osc", "type": "audiooscillatorCHOP"},
+        {"name": "spec", "type": "audiospectrumCHOP"},
+        {"name": "mono", "type": "monochromeTOP"}, {"name": "thr", "type": "thresholdTOP"},
+        {"name": "ev", "type": "evaluateDAT"}, {"name": "tbl", "type": "table", "family": "DAT"}],
+        "connections": [{"from": "osc", "to": "spec"}, {"from": "mono", "to": "thr"},
+                        {"from": "tbl", "to": "ev"}]}
+    out["type name/the execute DATs"] = {"operators": [
+        {"name": "c1", "type": "constant", "family": "CHOP"},
+        {"name": "x1", "type": "chopexecuteDAT", "parameters": {"chop": "c1"}},
+        {"name": "x2", "type": "datexecuteDAT"}, {"name": "x3", "type": "parameterexecuteDAT"},
+        {"name": "x4", "type": "opexecuteDAT"}, {"name": "x5", "type": "panelexecuteDAT"}]}
+    # every type name whose word is not TouchDesigner's token (69 in the KB of 2025.33550)
+    every = {
+        "CHOP": "abletonlink audiobandeq audiodeviceout audiodynamics audiooscillator audioparaeq "
+                "audiospectrum audiostreamin audiostreamout bulletsolver composite expression "
+                "interpolate leuzerod4 parameter",
+        "COMP": "ambientlight bulletsolver camerablend camera environmentlight geometry "
+                "nvidiaflexsolver nvidiaflowemitter",
+        "DAT": "audiodevices chopexecute datexecute evaluate multitouchin opexecute panelexecute "
+               "pargroupexecute parameterexecute videodevices",
+        "POP": "attributecombine attributeconvert glsladvanced lookupattribute lookupchannel "
+               "lookuptexture pointgenerator",
+        "SOP": "attributecreate captureregion isosurface sequenceblend wireframe",
+        "TOP": "channelmix chromakey cornerpin difference hsvadjust hsvtorgb monochrome normalmap "
+               "nvidiabackground nvidiadenoise nvidiaflex nvidiaflow nvidiaupscaler opviewer "
+               "opencolorio rgbtohsv resolution substanceselect subtract texture3d threshold "
+               "timemachine videodevicein videodeviceout",
+    }
+    for family, words in every.items():
+        out[f"type name/every {family} whose word is not the token"] = {
+            "operators": named([w + family for w in words.split()], prefix=family.lower())}
+    bare = ("camera", "threshold", "resolution", "audiobandeq", "audiodynamics", "audioparaeq",
+            "render_pass")
+    out["bare name/the alias table's own words, in a component"] = {
+        "operators": [inside(named(bare))]}
+    out["bare name/the alias table's own words, in a containers entry"] = {
+        "containers": [{"name": "k", "operators": named(bare)}]}
+    out["bare name/the alias table's own words, at the top level"] = {"operators": named(bare)}
+    out["bare name/placed by an audio container"] = {"containers": [
+        {"name": "audio_in", "operators": named(("audiostreamin", "abletonlink", "interpolate"))}]}
+    out["bare name/placed by default"] = {"operators": [inside(named(
+        ("hsvadjust", "chromakey", "monochrome", "opviewer")))]}
+    # a type that names its family twice; the first three have no build token in KB 0.2.2
+    twice = ("buttonCOMP", "sliderCOMP", "annotateCOMP", "forcePOP", "layerTOP", "scanCHOP",
+             "webDAT", "fontSOP", "geometryCOMP", "thresholdTOP")
+
+    def fam(t):
+        return t[-4:] if t.endswith(("COMP", "CHOP")) else t[-3:]
+
+    out["family twice/type name and the family field"] = {"operators": [
+        {"name": f"n{i}", "type": t, "family": fam(t)} for i, t in enumerate(twice)]}
+    out["family twice/prefix and type name"] = {"operators": [
+        {"name": f"n{i}", "type": f"{fam(t)}:{t}"} for i, t in enumerate(twice)]}
+    out["family twice/lower case and the family field"] = {"operators": [
+        {"name": f"n{i}", "type": t.lower(), "family": fam(t)} for i, t in enumerate(twice)]}
+    out["family twice/in a component and a containers entry"] = {
+        "operators": [inside([{"name": f"n{i}", "type": t, "family": fam(t)}
+                              for i, t in enumerate(twice)])],
+        "containers": [{"name": "k", "operators": [
+            {"name": f"n{i}", "type": f"{fam(t)}:{t}"} for i, t in enumerate(twice)]}]}
+    out["family twice/a button with children"] = {"operators": [
+        {"name": "b1", "type": "buttonCOMP", "family": "COMP", "operators": [
+            {"name": "bg", "type": "constant", "family": "TOP"}]},
+        {"name": "b2", "type": "button", "family": "COMP", "operators": [
+            {"name": "bg", "type": "constant", "family": "TOP"}]}]}
+    out["family twice/two families"] = {"operators": [
+        {"name": "n", "type": "noiseCHOP", "family": "TOP"}]}
+    out["family twice/an alias written with its family"] = {"operators": [
+        {"name": "n", "type": "null_chop", "family": "CHOP"},
+        {"name": "m", "type": "midiinCHOP", "family": "CHOP"}]}
     # --- docked DATs -----------------------------------------------------------------
     out["docked/glsl top with uniforms"] = {"operators": [
         _glsl("g1", uniforms={"uTime": {"expr": "absTime.seconds"}, "uCol": [1, 0.5, 0, 1]},

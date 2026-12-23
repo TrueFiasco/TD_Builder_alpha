@@ -10,8 +10,15 @@ the children. The rule (``core/design.py`` ``is_comp_with_children``) now asks t
 resolver: an operator whose token is ``COMP:...`` is a component.
 
 KB-free unless marked: none of these builds writes a parameter.
+
+Review finding 33 (ticket 87): the token of the component's own node is compared with the
+KB's ``build_token`` of the operator the spelling names, not with the resolver's answer,
+and the byte-for-byte comparison with the ``"family": "COMP"`` spelling is made for every
+spelling here. ``geometryCOMP`` and ``cameraCOMP`` kept their children in a node written
+``COMP:geometry`` and ``COMP:camera``, where the KB says ``COMP:geo`` and ``COMP:cam``.
 """
 import copy
+import json
 import sys
 from pathlib import Path
 
@@ -47,6 +54,34 @@ LOST_BEFORE = [
 ]
 SPELLINGS = KEPT_BEFORE + LOST_BEFORE
 _IDS = [f"{t}+{f}" if f else t for t, f in SPELLINGS]
+# The operator each spelling names, by the name the KB lists it under. ``particlesgpu`` is
+# a word of the alias table alone (the KB has no such operator): its token is the table's.
+OPERATOR = {"base": "Base COMP", "container": "Container COMP", "geo": "Geometry COMP",
+            "geometry": "Geometry COMP", "camera": "Camera COMP", "light": "Light COMP",
+            "null": "Null COMP", "window": "Window COMP", "replicator": "Replicator COMP"}
+NOT_IN_THE_KB = {"particlesgpu": op_types.OP_TYPE_MAP["particlesgpu"]}
+
+
+def _word(kind):
+    """The word of a spelling: ``COMP:base``, ``baseCOMP``, ``null_comp`` -> base, null."""
+    word = kind.split(":")[-1].lower().replace("_", "")
+    return word[:-4] if word.endswith("comp") and len(word) > 4 else word
+
+
+def _kb_token(kind):
+    """The KB's build token of the operator a spelling names, read from the KB's data."""
+    word = _word(kind)
+    if word in NOT_IN_THE_KB:
+        return NOT_IN_THE_KB[word]
+    from paths import KB_OPERATORS
+    with open(KB_OPERATORS, "r", encoding="utf-8") as f:
+        tokens = {o.get("name"): o.get("build_token") for o in json.load(f)["operators"]}
+    return tokens[OPERATOR[word]]
+
+
+@pytest.fixture
+def no_kb(monkeypatch):
+    monkeypatch.setattr(op_types, "load_build_token_index", lambda: {})
 # The three keys a node's children can be listed under.
 CHILD_KEYS = ("operators", "network", "children")
 
@@ -105,18 +140,37 @@ def test_every_spelling_here_is_a_component_to_the_token_resolver(kind, family):
 # ---------------------------------------------------------------------------
 # The children are written, in a .toe and in a .tox
 # ---------------------------------------------------------------------------
-@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
-@pytest.mark.parametrize("kind,family", SPELLINGS, ids=_IDS)
-def test_a_component_keeps_its_children_whatever_the_spelling(tmp_path, kind, family, tox):
+def _children_kept(tmp_path, kind, family, tox):
+    """Build the component under each of the three child keys; the child is written
+    inside it. Returns the token of the component's own node (one for the three keys)."""
+    tokens = set()
     for key in CHILD_KEYS:
         design = {"operators": [_top("a"), _comp(kind, family, key)]}
         b, files = _build(tmp_path / key, design, tox)
         nodes = _node_files(files)
         assert "c/inside" in nodes, (key, sorted(nodes))
         assert nodes["c/inside"].splitlines()[0] == "TOP:null"
-        # the component's own node file carries the token the resolver gives
-        assert nodes["c"].splitlines()[0] == reader.token(design["operators"][1], "project1")
         assert list(b._placed["c"]) == ["inside"]
+        tokens.add(nodes["c"].splitlines()[0])
+    assert len(tokens) == 1, tokens
+    return tokens.pop()
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
+@pytest.mark.parametrize("kind,family", SPELLINGS, ids=_IDS)
+def test_a_component_keeps_its_children_whatever_the_spelling(tmp_path, kind, family, tox):
+    """... in a node of the operator the spelling names: the token is the KB's own build
+    token for it, read from the KB's data, not what the resolver answers."""
+    assert _children_kept(tmp_path, kind, family, tox) == _kb_token(kind), (kind, family)
+
+
+@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
+@pytest.mark.parametrize("kind,family", SPELLINGS, ids=_IDS)
+def test_a_component_keeps_its_children_without_the_kb(no_kb, tmp_path, kind, family, tox):
+    """With no KB to ask, the word may be another (``geometryCOMP`` is written
+    ``COMP:geometry``); the children are kept all the same."""
+    assert _children_kept(tmp_path, kind, family, tox).startswith("COMP:")
 
 
 def test_the_case_of_the_ticket(tmp_path):
@@ -144,13 +198,16 @@ def test_at_any_depth(tmp_path, kind, family, tox):
             "box", "box/c", "box/c/inside"} <= set(nodes)
 
 
+@pytest.mark.requires_kb
 @pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
-@pytest.mark.parametrize("kind,family", [s for s in LOST_BEFORE if s[0].lower().startswith(
-    ("base", "container"))], ids=lambda v: str(v))
+@pytest.mark.parametrize("kind,family", [s for s in SPELLINGS if _word(s[0]) in OPERATOR],
+                         ids=lambda v: str(v))
 def test_the_files_are_the_ones_the_family_spelling_builds(tmp_path, kind, family, tox):
     """``baseCOMP`` and ``base`` with family COMP are one component: every file of the
-    build is the same, wires into it, wires inside it and positions included."""
-    base = kind[:-4]
+    build is the same, wires into it, wires inside it and positions included. So are
+    ``geometryCOMP`` and ``geometry`` with family COMP, and every other spelling here:
+    the plain spelling is the KB's own word for the operator, with the family."""
+    base = _kb_token(kind).split(":", 1)[1]
 
     def design(as_type, as_family):
         inner = [{"name": "in1", "type": "in", "family": "TOP"}, _top("n"),
@@ -163,11 +220,25 @@ def test_the_files_are_the_ones_the_family_spelling_builds(tmp_path, kind, famil
             "connections": [{"from": "a", "to": "c"}, {"from": "c", "to": "z"}]}
 
     b1, spelled = _build(tmp_path / "spelled", design(kind, family), tox)
-    b2, plain = _build(tmp_path / "plain", design(base.lower(), "COMP"), tox)
+    b2, plain = _build(tmp_path / "plain", design(base, "COMP"), tox)
     assert sorted(spelled) == sorted(plain)
     assert spelled == plain
     assert b1.wires_written == b2.wires_written == 4
     assert b1._placed == b2._placed
+
+
+@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
+@pytest.mark.parametrize("kind,family", [s for s in LOST_BEFORE if s[0].lower().startswith(
+    ("base", "container"))], ids=lambda v: str(v))
+def test_the_files_are_the_family_spellings_without_the_kb(no_kb, tmp_path, kind, family, tox):
+    """The two spellings no table renames, with no KB to ask: the same files."""
+    def design(as_type, as_family):
+        return {"operators": [_top("a"), _comp(as_type, as_family), _top("z")],
+                "connections": [{"from": "a", "to": "z"}]}
+
+    _b1, spelled = _build(tmp_path / "spelled", design(kind, family), tox)
+    _b2, plain = _build(tmp_path / "plain", design(kind[:-4].lower(), "COMP"), tox)
+    assert spelled == plain
 
 
 # ---------------------------------------------------------------------------

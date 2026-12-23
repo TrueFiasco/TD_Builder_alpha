@@ -161,7 +161,9 @@ def _lists_inside(node: dict) -> bool:
 def _type_readings(node: dict, default: str) -> set:
     """The tokens a node's type can be read as: the one the builder writes, and, for a
     type with the family as a suffix (``geometryCOMP``), the one the family spelling
-    gives (``COMP:geo``; the builder writes the suffix form as ``COMP:geometry``). Two
+    gives (``COMP:geo``). With the KB the two are one token (``op_types.grounded_token``
+    reads the suffix, ticket 87); without it the builder writes the suffix form as
+    ``COMP:geometry``, and an operator the KB does not have yet is read that way too. Two
     descriptions of one component name the same type when a reading of each agrees."""
     kind, family = node.get("type", default), node.get("family")
     out = set()
@@ -169,13 +171,12 @@ def _type_readings(node: dict, default: str) -> set:
         out.add(_op_types.resolve(kind, "", family))
     except Exception:  # noqa: BLE001 -- a type that is not text
         return out
-    text = str(kind)
-    for fam in ("CHOP", "COMP", "TOP", "SOP", "DAT", "MAT", "POP"):
-        if text.upper().endswith(fam) and len(text) > len(fam) and ":" not in text:
-            try:
-                out.add(_op_types.resolve(text[:-len(fam)], "", fam))
-            except Exception:  # noqa: BLE001
-                pass
+    fam, rest = _op_types.family_suffix(kind)
+    if fam and ":" not in str(kind):
+        try:
+            out.add(_op_types.resolve(rest, "", fam))
+        except Exception:  # noqa: BLE001
+            pass
     return out
 
 

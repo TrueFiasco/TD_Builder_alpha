@@ -355,7 +355,7 @@ def _concept_rows(monkeypatch, tmp_path, terms):
 
 def test_concept_notes_are_in_the_concepts_row(monkeypatch, tmp_path):
     rows = _concept_rows(monkeypatch, tmp_path, [*ingest_concepts.CONCEPT_NOTES, "Bloom"])
-    end = " [hydrate: operators.json#concepts]"
+    end = ""          # a term that is no page points nowhere (ticket 56)
     for term, note in ingest_concepts.CONCEPT_NOTES.items():
         assert rows[term] == f"CONCEPT: {term} — What it means. {note}{end}"
     assert rows["Bloom"] == f"CONCEPT: Bloom — What it means.{end}"

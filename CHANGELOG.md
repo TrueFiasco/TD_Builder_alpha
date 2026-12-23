@@ -3,6 +3,25 @@
 ## Unreleased
 
 ### Changed
+- **KB build: a page's search entry holds its written stub and the call that reads it**
+  (ticket 56, after ticket 73; build code only, takes effect at the next KB rebuild, no KB
+  was built here). `kb_build/ingest_concepts.page_stub` takes the stub of the tracked
+  `KB/guide_stubs.json` first (source `guide_stub`; never shortened), looked up by the
+  record's `file` with the server's own rule, so an entry and the page's answer carry the
+  same stub. The entry ends in `[read: get_operator_info(operator_name='guide:<page>')]`
+  in place of `[hydrate: operators.json#concepts]`; a term that is no page, a redirect and
+  an empty page point nowhere. The lock (`sources.lock.json`) names `KB/guide_stubs.json`.
+  On the real inputs, read again as the second build reads them: 790 concept rows, same ids
+  in the same order; every text changes at its end, and 652 take a written stub (405 stub
+  terms that are a page, all 247 page entries). Every call resolves on the server.
+  - *One stub rule for every file.* A stub is used only for the page whose title it names
+    (a second copy's "(file)" suffix aside), at build and at answer time. A help copy can
+    put another page in a file: in the build's copy `Palette-webSvg.htm` holds the
+    Palette:SVG page, and now takes that page's stub, not the one written for webSvg. The
+    rule that a named file kept its stub whatever its title is gone; on today's KB no stub
+    moves.
+  - *A search hit of a rebuilt KB* keeps the text the build wrote; its call becomes the
+    `read` field, so a hit has one shape on today's KB and on a rebuilt one.
 - **KB build: guide and page text reaches search** (ticket 73; build code only, takes
   effect at the next KB rebuild, no KB was built here). Five faults ticket 56's count found:
   - *Authoring guides are split, not cut.* Every section of the ten `Write a …` guides was

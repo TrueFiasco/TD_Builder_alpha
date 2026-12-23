@@ -687,12 +687,18 @@ class ToeBuilderBridge:
         self.verbose = verbose
         self.toc_entries = []
         self.project_dir = None
-        self.connections = {}  # target_op -> [source_ops]
+        # target_op -> [source_ops], both by their path below the project ("x/a/t"), so two
+        # operators of one name on two levels never share a wire (ticket 173).
+        self.connections = {}
+        self._parented = set()  # written paths of the operators placed by "parent" (.tox)
         # target_op -> one {"input", "label"} per entry of self.connections[target_op]:
         # the input number the wire asked for (None = next free input).
         self.wire_info = {}
         self._design_exprs = {}  # id(operator) -> {param: expression}, see _sort_expressions
-        self.palette_io_map = {}  # Maps palette_name -> {"inputs": [...], "outputs": [...], "path": ...}
+        # Path below the project of a palette / external_tox component ->
+        # {"inputs": [...], "outputs": [...], "path": ...}; and the same entries by node.
+        self.palette_io_map = {}
+        self._loaded_io = {}
         self.container_io_map = {}  # BUG-C FIX: Maps container_name -> {"outputs": [...]} for regular containers
         self.external_components = []  # Round-4 #1: external-tox refs, for the build-log summary
         self.build_warnings = []  # A5: loud non-fatal drops, surfaced in the tool envelope
@@ -708,7 +714,7 @@ class ToeBuilderBridge:
         # Components the design defines itself (containers with children). Primed by
         # _prepass_design_comps; see _write_design_comp_network for the wiring policy.
         self.design_comp_io = {}       # id(container dict) -> interface entry
-        self.design_comp_by_rel = {}   # '<name>' / '<parent>/<name>' -> entry (source resolution)
+        self.design_comp_by_rel = {}   # path below the project -> entry (source resolution)
         self._design_comp_at = {}      # written container path -> entry
         # Every declared wire, as the (target key, source) pair the connection map holds,
         # and the ones actually written. A declared wire that never lands fails the build
@@ -1205,15 +1211,16 @@ end
             container_connections_to_add = []
         else:
             container_connections_to_add = container_connections
+        scope = self._scope_of(container_path)
         for conn in container_connections_to_add:
             src = conn.get("from", "")
             dst = conn.get("to", "")
             if src and dst:
                 # Expand to full path if not already qualified
                 if "/" not in src:
-                    src = f"{name}/{src}"
+                    src = f"{scope}/{src}"
                 if "/" not in dst:
-                    dst = f"{name}/{dst}"
+                    dst = f"{scope}/{dst}"
                 # Add to connection map
                 if dst not in self.connections:
                     self.connections[dst] = []
@@ -1439,8 +1446,9 @@ end
             # Contents load from the .tox at runtime; create an empty dir to load into.
             (self.project_dir / f"{container_path}/{name}").mkdir(parents=True, exist_ok=True)
             # BUG-3: interface entry primed by _prepass_component_io; record the real path.
-            if name in self.palette_io_map:
-                self.palette_io_map[name]["path"] = f"{container_path}/{name}"
+            entry = self._loaded_entry(container_path, name)
+            if entry is not None:
+                entry["path"] = f"{container_path}/{name}"
 
         # Ticket 17: a DAT's `file` (op field or parameters["file"]) is checked and taken
         # out of the normal param flow; its text is embedded (standalone, the default) or
@@ -1502,23 +1510,9 @@ end
 
         # Get inputs from connection map
         full_path = f"{container_path}/{name}"
-        # Try multiple path formats for connection lookup
-        short_path = full_path.replace("project1/", "")
-
-        # =================================================================
-        # BUG-011 FIX: Container-relative path lookup
-        # Connections stored as "container_name/op_name" (e.g., "test_container/math1")
-        # But lookup uses full path (e.g., "project/test_container/math1")
-        # Add container-relative path to lookup chain
-        # =================================================================
-        container_name = container_path.split("/")[-1] if "/" in container_path else container_path
-        container_relative = f"{container_name}/{name}"
-
         inputs = []
         input_key = None
-        for key in (full_path, short_path,
-                    container_relative,  # BUG-011 FIX
-                    name):               # Also try just the operator name
+        for key in self._wire_keys(container_path, name):
             if self.connections.get(key):
                 inputs = list(self.connections[key])
                 input_key = key
@@ -1580,7 +1574,8 @@ end
             param_keys_lower = [p.lower() for p in params.keys()]
 
             if req_param not in params and req_param.lower() not in param_keys_lower:
-                source_name = _WIRES.seen_from(rows[0][1], container_path)
+                source_name = _WIRES.seen_from(rows[0][1],
+                                                self._scope_of(container_path))
                 # REGRESSION FIX: Wrap in op('...') for expression mode (mode 49)
                 # Conversion operator params (dat, sop, chop, top) need expression syntax
                 params[req_param] = own_params[req_param] = f"op('{source_name}')"
@@ -1610,25 +1605,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
 """
 
         if rows:
+            scope = self._scope_of(container_path)
             n_content += "inputs\n{\n"
             for i, src in rows:
-                # Convert connection path to relative within container
-                # container_path is like "project1/two_chops"
-                # src from YAML is like "two_chops/noise1" or "julia1/out1"
-                
-                # Get container name without project1 prefix
-                container_name = container_path.split("/")[-1] if "/" in container_path else container_path
-                
-                if src.startswith(container_name + "/"):
-                    # Same container - strip container prefix
-                    src_name = src[len(container_name) + 1:]
-                elif "/" in src:
-                    # Nested reference (e.g., "julia1/out1") - keep as-is
-                    src_name = src
-                else:
-                    # Simple operator name
-                    src_name = src
-                n_content += f"{i}\t{src_name}\n"
+                n_content += f"{i}\t{_WIRES.seen_from(src, scope)}\n"
             n_content += "}\n"
 
         n_content += "end\n"
@@ -2240,38 +2220,36 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         consumer listed before its component would otherwise resolve against an empty
         map (latent for palette, the actual wire drop for external_tox). No file writes
         here; wiring policy is enforced at the consumption points
-        (_resolve_palette_source / _write_palette_network_file), which run after the
-        relevant connections are registered — container-local connections only enter
-        self.connections during _write_container."""
-        def walk(ops, containers, parent=None):
-            for o in ops or []:
-                yield o, parent
-            for c in containers or []:
-                yield c, parent  # container-level palette reference (dict shape compatible)
-                inner_ops, _, inner_containers = _DESIGN.children(c)
-                yield from walk(inner_ops, inner_containers, c.get("name"))
+        (_resolve_palette_source / _write_palette_network_file). Each entry is kept by the
+        component's path below the project, which is how a settled wire names it: two
+        components of one name on two levels are two entries, and a plain operator of a
+        component's name is none (G3/G4)."""
+        self.palette_io_map, self._loaded_io, self._parented = {}, {}, set()
 
-        for op, parent in walk(network.get("operators", []), network.get("containers", [])):
-            if not isinstance(op, dict):
-                continue
+        def walk(ops, containers, scope=None):
+            for node in list(ops or []) + list(containers or []):
+                if not isinstance(node, dict):
+                    continue
+                yield node, scope
+                if any(node is c for c in containers or []) or self._is_comp_with_children(node):
+                    inner_ops, _, inner_containers = _DESIGN.children(node)
+                    yield from walk(inner_ops, inner_containers,
+                                    self._scoped(scope, [node.get("name", "container")]))
+
+        for op, scope in walk(network.get("operators", []), network.get("containers", [])):
             name = op.get("name")
-            if not name or name in self.palette_io_map:
-                continue  # bare-name keying: first definition wins (documented limitation)
+            if not name:
+                continue
             palette_component = op.get("palette")
             external_tox = op.get("external_tox") or op.get("externaltox")
             if palette_component:
-                entry = self._palette_io_entry(palette_component)
+                entry = self._palette_io_entry(palette_component, name)
             elif external_tox:
                 entry = self._external_io_entry(name, op, external_tox)
             else:
                 continue
-            # rel_path = how a sibling wire to this comp is expanded by _write_container
-            # ('<immediate container>/<name>'), or the bare name at top level. The
-            # container-qualified source fallback in _resolve_palette_source matches on
-            # this exact string so a plain op whose basename collides with a registered
-            # comp is NOT silently rewritten to '<container>/<comp>/out1' (G3/G4).
-            entry["rel_path"] = f"{parent}/{name}" if parent else name
-            self.palette_io_map[name] = entry
+            self.palette_io_map[self._scoped(scope, [name])] = entry
+            self._loaded_io[id(op)] = entry
 
         self._prepass_design_comps(network)
 
@@ -2364,14 +2342,38 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             except ValueError:
                 return None
             return [d["name"] for d in e["inputs"]], e["index_authority"], e["tox"]
-        e = self.palette_io_map.get(node.get("name"))
+        e = self._loaded_io.get(id(node))
         if e is not None and e.get("origin") == "external_tox" and e.get("inputs") is not None:
             return [d["name"] for d in e["inputs"]], False, e["tox"]
         return None
 
-    def _design_tree(self, scope_name, ops, containers) -> dict:
+    def _scope_of(self, container_path: str) -> str:
+        """The path below the project a written container has in the design, "" for the
+        project itself (whose own name may hold a slash). Only a component a ``.tox`` design
+        places with ``"parent"`` has another one there than in the files: it stands in the
+        top level's list."""
+        entry = self._design_comp_at.get(container_path)
+        if entry is not None:
+            return entry["rel_path"]
+        root = self._auto_root or container_path.split("/", 1)[0]
+        return container_path[len(root) + 1:]
+
+    def _wire_keys(self, container_path: str, name: str) -> tuple:
+        """What the connection map calls an operator written in ``container_path``: its path
+        below the project. One a ``.tox`` design places with ``"parent"`` is called by its
+        name alone too."""
+        key = self._scoped(self._scope_of(container_path), [name])
+        return (key, name) if f"{container_path}/{name}" in self._parented else (key,)
+
+    def _loaded_entry(self, container_path: str, name: str) -> Optional[dict]:
+        """The interface entry of the palette / external_tox component written there."""
+        return next((self.palette_io_map[k] for k in self._wire_keys(container_path, name)
+                     if k in self.palette_io_map), None)
+
+    def _design_tree(self, scope, ops, containers) -> dict:
         """name -> interface entry for the design-defined components directly inside a
-        scope (recursively filled). Palette/external placeholders are not included."""
+        scope (recursively filled). Palette/external placeholders are not included.
+        ``scope`` is the scope's path below the project, None at the top level."""
         children = {}
         candidates = [c for c in containers if isinstance(c, dict)]
         candidates += [o for o in ops if self._is_comp_with_children(o)]
@@ -2384,7 +2386,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             # the merged set, then the name): the reading td_validate shares.
             ins, outs = ([{"name": e["name"], "family": e["family"]} for e in found]
                          for found in _DESIGN.connectors(c, self._design_exprs))
-            rel = f"{scope_name}/{name}" if scope_name else name
+            rel = self._scoped(scope, [name])
             entry = {
                 "name": name, "rel_path": rel,
                 "inputs": ins, "outputs": outs,
@@ -2394,14 +2396,9 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 "carriers": list(c_ops) + list(c_nested),
                 "names": self._scope_names(c_ops, c_nested),
             }
-            entry["children"] = self._design_tree(name, c_ops, c_nested)
+            entry["children"] = self._design_tree(rel, c_ops, c_nested)
             self.design_comp_io[id(c)] = entry
-            prior = self.design_comp_by_rel.get(rel)
-            if prior is None:
-                self.design_comp_by_rel[rel] = entry
-            else:
-                paths = prior.get("ambiguous") or [prior["rel_path"]]
-                self.design_comp_by_rel[rel] = {"ambiguous": paths + [rel], "out_names": []}
+            self.design_comp_by_rel[rel] = entry
             if outs:  # BUG-C shape, kept for callers that read it
                 self.container_io_map[name] = {"outputs": outs}
             children[name] = entry
@@ -2464,7 +2461,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 bucket.append(key_src)
                 info.append({"input": number, "label": w["label"]})
         for entry in children.values():
-            self._sort_scope_wires(entry["name"], entry["connections"], entry["children"],
+            self._sort_scope_wires(entry["rel_path"], entry["connections"], entry["children"],
                                    entry["names"], entry.get("carriers"),
                                    f"{path or '/' + self._place_root}/{entry['name']}")
 
@@ -2473,8 +2470,9 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         """One wire -> (connection-map key, source, input number) in the builder's single
         spelling. A number into a component becomes the In op it names (number None);
         'op/in2' on an ordinary operator becomes input 1. The spelling:
-        both ends relative to the scope the wire really lives in, written
-        '<immediate container>/<path>' inside a container and '<path>' at the top.
+        both ends by their path below the project (ticket 173: the name of the container
+        above alone is shared by a/t and x/a/t). ``scope_name`` is that path of the scope
+        the wire is declared in, None at the top.
 
         Accepted spellings: a leading '/', 'project1/' or the scope's own name; a wire
         declared outside the container both its ends sit in; 'op/in1' as a target and
@@ -2489,14 +2487,14 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             return None, None, None
         if s[0] == "..":  # parent-relative source: written as given, never checked
             return (self._scoped(scope_name, d), src, number)
-        root = "project1" if scope_name is None else scope_name
+        root = "project1" if scope_name is None else scope_name.rsplit("/", 1)[-1]
         for parts in (s, d):
             if len(parts) > 1 and parts[0] == root and root not in names:
                 del parts[0]
         # A wire whose two ends sit inside the same component belongs to that scope.
         node, scope = children, scope_name
         while len(s) > 1 and len(d) > 1 and s[0] == d[0] and s[0] in node:
-            scope, names = s[0], node[s[0]]["names"]
+            scope, names = node[s[0]]["rel_path"], node[s[0]]["names"]
             node = node[s[0]]["children"]
             s, d = s[1:], d[1:]
 
@@ -2549,13 +2547,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
 
     def _placeholder_input(self, scope, d, number, lbl) -> str:
         """The In op a numbered wire into a palette / external_tox component takes."""
-        entry = self.palette_io_map.get(d[0])
-        if entry is None or entry.get("rel_path") != self._scoped(scope, d[:1]):
+        entry = self.palette_io_map.get(self._scoped(scope, d[:1]))
+        if entry is None:
             raise ValueError(
-                f"Connection {lbl} asks for input {number} of component '{d[0]}', but the "
-                f"builder cannot tell which component that is (another component in the "
-                f"design has the same name). Give the components distinct names, or name "
-                f"the In op, e.g. \"to\": \"{d[0]}/<In op>\".")
+                f"Connection {lbl} asks for input {number} of component '{d[0]}', whose In "
+                f"ops are not known here. Name the In op, e.g. \"to\": \"{d[0]}/<In op>\".")
         if entry.get("inputs") is None:
             raise ValueError(entry.get("unavailable_message")
                              or f"component '{d[0]}' is wired but its interface is "
@@ -2569,8 +2565,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
 
     @staticmethod
     def _scoped(scope, parts) -> str:
-        """The connection-map spelling of a scope-relative path."""
-        path = "/".join(parts)
+        """The connection-map spelling of a scope-relative path: the path below the project."""
+        path = "/".join(str(p) for p in parts)
         return f"{scope}/{path}" if scope else path
 
     def _design_row_source(self, wire: dict, comp_name: str) -> str:
@@ -2705,7 +2701,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             f"declared beside the component) and leaves through an Out op "
             f"(\"from\": \"<comp>/<Out op>\").")
 
-    def _palette_io_entry(self, component_name: str) -> dict:
+    def _palette_io_entry(self, component_name: str, op_name: str = None) -> dict:
         """Registry-backed io_map entry for a `palette` reference (raises the unknown-name
         ValueError). index_authority: shipped registry entries are live-harvested, so their
         index order is connector truth and a bare wire may bind index 0; entries stamped
@@ -2715,7 +2711,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         registry = _load_palette_components().get("components", {})
         spec = registry.get(component_name)
         if spec is None:
-            raise _unknown_palette_error(component_name)
+            raise _unknown_palette_error(component_name, op_name)
         io = _component_registry().connectors(spec)  # shared with td_validate
         offline_only = not io["index_authority"]
         return {
@@ -2887,13 +2883,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # 'name' -> 'name/<out op>' and the compinputs .network block can be written.
         # Normally primed by _prepass_component_io (a consumer may be written first);
         # rebuilt here as a safety net for direct calls.
-        entry = self.palette_io_map.get(target_name) or self._palette_io_entry(component_name)
+        entry = self._loaded_entry(container_path, target_name)
+        if entry is None:
+            entry = self._palette_io_entry(component_name)
+            self.palette_io_map[self._wire_keys(container_path, target_name)[0]] = entry
         entry["path"] = full_path
-        # Normally the pre-pass stamps rel_path (container-aware); a direct _embed call
-        # (no pre-pass) defaults to the top-level bare name so the collision guard has a
-        # value to match against.
-        entry.setdefault("rel_path", target_name)
-        self.palette_io_map[target_name] = entry
 
         # Wires INTO the placeholder: TD-native compinputs block in <comp>.network.
         self._write_palette_network_file(target_name, container_path)
@@ -2940,16 +2934,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         end
         ```
         """
-        entry = self.palette_io_map.get(comp_name)
+        entry = self._loaded_entry(container_path, comp_name)
         if entry is None:
             return
         full_path = f"{container_path}/{comp_name}"
-        short_path = full_path.replace("project1/", "")
-        container_name = container_path.split("/")[-1] if "/" in container_path else container_path
-        keys = []
-        for k in (comp_name, short_path, full_path, f"{container_name}/{comp_name}"):
-            if k not in keys:
-                keys.append(k)
+        keys = self._wire_keys(container_path, comp_name)
 
         # Explicit inner-name targets: '<key>/<suffix>' dsts. origin remembers which
         # connection-map key each source came from, to mark the wire written.
@@ -3040,12 +3029,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         rows = []
         for d in in_ops:
             for src in assign[d["name"]]:
-                resolved = self._wire_source(
-                    src, comp_name, (origin.get((d["name"], src), bare_key), src))
-                # compinputs sources are sibling-relative to the comp's parent — strip a
-                # same-container prefix (mirrors the .n inputs writer normalization).
-                if resolved.startswith(container_name + "/"):
-                    resolved = resolved[len(container_name) + 1:]
+                # compinputs sources are relative to the comp's parent, like .n inputs
+                resolved = _WIRES.seen_from(
+                    self._wire_source(src, comp_name,
+                                      (origin.get((d["name"], src), bare_key), src)),
+                    self._scope_of(container_path))
                 rows.append((len(rows), resolved, d["name"], d["family"]))
                 if (d["name"], src) in origin:
                     self._written_wires.add((origin[(d["name"], src)], src))
@@ -3095,23 +3083,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             unreadable .tox, unresolved wrapper): fail loud;
           - explicit '<comp>/<op>' paths pass through verbatim, once <op> is known to be
             one of the component's Out ops (_check_explicit_component_output).
-        Container-qualified sources ('C/comp' from container-local connection
-        expansion) resolve only when the qualified path EQUALS the comp's recorded
-        rel_path (stamped in the pre-pass), so a plain op whose basename collides with a
-        registered comp is never mis-rewritten to '<container>/<comp>/out1' (G3/G4).
-
-        BUG-C FIX retained: in-design containers resolve via container_io_map.
+        ``source`` is a path below the project, and so are the keys of both maps: a plain
+        op of a component's name on another level is never rewritten (G3/G4).
         """
         entry = self.palette_io_map.get(source)
-        if entry is None and "/" in source:
-            # Container-qualified source ('C/fx' from container-local expansion): resolve
-            # via the comp's RECORDED location, not a bare basename match — a plain op
-            # whose name collides with a registered palette/external comp must not be
-            # rewritten to '<container>/<comp>/out1' (G3/G4). rel_path is stamped in the
-            # pre-pass to exactly the container-expanded form, so equality is precise.
-            cand = self.palette_io_map.get(source.rsplit("/", 1)[-1])
-            if cand is not None and cand.get("rel_path") == source:
-                entry = cand
         if entry is not None:
             who = f"'{consumer}'" if consumer else "consumer"
             tox = entry.get("tox") or ""
@@ -3135,7 +3110,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 f"Cannot wire {who} from component '{source}': a component is never itself "
                 f"a data source; reference its inner out op. '{source}' ({tox}) has "
                 f"{len(names)} out ops: {names}. Use an explicit source, e.g. "
-                f"\"from\": \"{source}/{names[0]}\".")
+                f"\"from\": \"{self._to_write(source)}/{names[0]}\".")
 
         # BUG-C: components the design defines itself. Their Out ops are known from the
         # design (primed before any op is written), but connector order is TD's
@@ -3148,19 +3123,25 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self._check_explicit_component_output(source, consumer)
         return source
 
+    @staticmethod
+    def _to_write(source: str) -> str:
+        """A settled source as advice for the design: with the name of its container only,
+        which a wire listed in that container may give too (_settle_wire)."""
+        return "/".join(source.split("/")[-2:])
+
     def _check_explicit_component_output(self, source: str, consumer: str = None):
         """'<comp>/<op>' must name one of the component's Out ops: TouchDesigner drops any
         other wire at load, so the build would succeed and the connection be missing. Only a
         palette/external component at exactly that path with a known interface is judged."""
         comp, _, inner = source.rpartition("/")
-        entry = self.palette_io_map.get(comp.rsplit("/", 1)[-1]) if comp else None
-        if entry is None or entry.get("rel_path") != comp or entry.get("outputs") is None:
+        entry = self.palette_io_map.get(comp)
+        if entry is None or entry.get("outputs") is None:
             return
         names = [d["name"] for d in entry["outputs"]]
         if inner in names:
             return
         who = f"'{consumer}'" if consumer else "consumer"
-        fix = (f"Use \"from\": \"{comp}/{names[0]}\"." if names
+        fix = (f"Use \"from\": \"{self._to_write(comp)}/{names[0]}\"." if names
                else f"'{comp}' has no Out ops, so nothing can be wired from it.")
         raise ValueError(
             f"Cannot wire {who} from '{source}': component '{comp}' ({entry.get('tox') or ''}) "
@@ -3170,12 +3151,6 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
     def _design_single_output(self, entry: dict, source: str, consumer: str = None) -> str:
         """The one Out op a bare reference to a design-defined component binds to, or a
         loud ValueError naming the candidates."""
-        who = f"'{consumer}'" if consumer else "consumer"
-        if entry.get("ambiguous"):
-            raise ValueError(
-                f"Cannot wire {who} from '{source}': more than one component in the design "
-                f"is reachable by that name ({', '.join(entry['ambiguous'])}). Give the "
-                f"components distinct names.")
         names = entry["out_names"]
         if len(names) == 1:
             self.log(f"    Resolved container source: {source} -> {source}/{names[0]}")

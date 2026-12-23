@@ -378,13 +378,12 @@ def test_a_wire_a_palette_component_does_not_take(tools, level, palette, wires, 
 
 @pytest.mark.parametrize("wire,end", [(("n", "pal/in9"), "to"), (("pal/out9", "k"), "from")])
 def test_the_refusal_names_the_wire_and_what_to_write(tools, wire, end):
-    ((message, _),) = tools.errors(_beside("one", 2, [("n", "k"), wire]))
+    ((message, _),) = tools.errors(_beside("one", 2, [("n", "m"), wire]))
     assert f"(outer/box.connections[1].{end})" in message, message
     assert "'outer/box/pal'" in message
     ((message, _),) = tools.errors({"operators": [_comp(
-        "box", _op("n", "noise"), {"name": "pal", "palette": "one", "inputs": ["n", "k"]},
-        _op("k"))]})
-    assert "box/pal.inputs[0]" in message, message
+        "box", {"name": "pal", "palette": "one"}, _op("k", inputs=["pal/out9"]))]})
+    assert message.endswith("(box/k.inputs[0])."), message
 
 
 @LEVELS

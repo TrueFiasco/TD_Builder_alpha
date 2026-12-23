@@ -72,9 +72,11 @@ sys.path.insert(0, str(_Path(__file__).parent.parent))
 from core.component_registry import (  # noqa: E402
     connectors, load_registry, palette_param_drop_message, unknown_component_message)
 from core.models import StageReport, TDNetwork, ValidationError  # noqa: E402
-from core.wires import connection_place, two_wires  # noqa: E402
+from core.wires import connection_place, into_loaded, two_wires  # noqa: E402
 
 _OUT_ALNUM = "out"
+_INPUT_CODES = {"no_inputs": "COMPONENT_HAS_NO_INPUTS", "unknown": "UNKNOWN_COMPONENT_INPUT",
+                "too_many": "TOO_MANY_COMPONENT_INPUTS", "ambiguous": "AMBIGUOUS_COMPONENT_INPUT"}
 
 
 def _alnum(s) -> str:
@@ -424,45 +426,21 @@ class ComponentSourceValidator:
         tox = iface.get("tox") or ""
         in_names = [d["name"] for d in iface.get("inputs") or []]
         explicit, bare = slot["explicit"], slot["bare"]
-        if not in_names:
-            i, src = (bare or [(e[0], e[2]) for e in explicit])[0]
-            add("error", "COMPONENT_HAS_NO_INPUTS",
-                f"Cannot wire '{src}' into component '{comp}': '{comp}' ({tox}) contains no "
-                f"in operators; it accepts no wired inputs.", place(i, "to"))
-            return
-        claimed_srcs = set()
+        # Which wires fit is the builder's rule, in its words (core/wires.py). One wire
+        # written twice is one there; two sources on one In op are said here.
+        wires = [{"in_op": suffix, "source": src, "at": i} for i, suffix, src in explicit]
+        wires += [{"in_op": None, "source": src, "at": i} for i, src in bare]
         by_in_op: dict = {}
-        for i, suffix, src in explicit:
-            by_in_op.setdefault(suffix, {}).setdefault(src, i)
+        for w in wires:
+            if w["in_op"] in in_names:
+                by_in_op.setdefault(w["in_op"], {}).setdefault(w["source"], w["at"])
         for suffix, srcs in by_in_op.items():
-            if suffix in in_names and len(srcs) > 1:
+            if len(srcs) > 1:
                 add("error", "TWO_WIRES_ON_ONE_INPUT", two_wires(
                     comp, f"In op '{suffix}'",
                     [{"label": f"'{s}' -> '{comp}/{suffix}'"} for s in srcs]),
                     place(list(srcs.values())[1], "to"))
-        for i, suffix, src in explicit:
-            claimed_srcs.add(src)
-            if suffix not in in_names:
-                add("error", "UNKNOWN_COMPONENT_INPUT",
-                    f"Connection targets '{comp}/{suffix}', but '{comp}' ({tox}) has no in op "
-                    f"named '{suffix}'. Its in ops: {in_names}.", place(i, "to"),
-                    f"{comp}/{in_names[0]}")
-        # A source wired both ways keeps its explicit binding (the builder's BUG-B rule).
-        bare = [(i, s) for i, s in bare if s not in claimed_srcs]
-        if not bare:
-            return
-        if iface.get("index_authority"):
-            named = {suffix for _, suffix, _ in explicit}
-            unclaimed = [n for n in in_names if n not in named]
-            if len(bare) > len(unclaimed):
-                add("error", "TOO_MANY_COMPONENT_INPUTS",
-                    f"Cannot wire {len(bare)} bare input(s) into component '{comp}': '{comp}' "
-                    f"({tox}) has {len(unclaimed)} unclaimed in op(s) {unclaimed} of {in_names}. "
-                    f"Name each target explicitly, e.g. \"to\": "
-                    f"\"{comp}/{(unclaimed or in_names)[0]}\".", place(bare[0][0], "to"))
-        elif not (len(in_names) == 1 and len(bare) == 1 and not explicit):
-            add("error", "AMBIGUOUS_COMPONENT_INPUT",
-                f"Cannot wire '{bare[0][1]}' into component '{comp}': '{comp}' ({tox}) has "
-                f"{len(in_names)} in ops: {in_names}. Name the target explicitly, e.g. "
-                f"\"to\": \"{comp}/{in_names[0]}\".", place(bare[0][0], "to"),
-                f"{comp}/{in_names[0]}")
+        for kind, sentence, w, in_op in into_loaded(comp, tox, in_names,
+                                                    bool(iface.get("index_authority")), wires)[1]:
+            add("error", _INPUT_CODES[kind], sentence, place(w["at"], "to"),
+                f"{comp}/{in_op}" if in_op else None)

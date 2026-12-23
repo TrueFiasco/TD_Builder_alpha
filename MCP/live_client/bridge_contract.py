@@ -672,6 +672,8 @@ def build_request(tool: LiveTool, arguments: Mapping):
         if arg.send == "always":
             value = arguments[arg.name] if arg.default is MISSING else arguments.get(
                 arg.name, arg.default)
+            if value is arg.default and isinstance(value, (list, dict)):
+                value = type(value)(value)      # never hand out the row's own default
         elif arg.send == "or":
             value = arguments.get(arg.name) or arg.default
         else:

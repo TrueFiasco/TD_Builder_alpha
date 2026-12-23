@@ -232,11 +232,7 @@ _HTTP = ("GET", "POST", "PUT", "PATCH", "DELETE")
 # Tools whose exchange with TouchDesigner is still written out by hand instead of
 # made from the row's arguments. Ticket 60 moves them one group at a time; a tool
 # that takes more than one request to answer (capture_op_viewer) stays here.
-HAND_WRITTEN = {
-    "capture_top_output", "capture_op_viewer", "create_td_node", "update_td_node_parameters",
-    "delete_td_node", "wire_td_node", "execute_python_script", "exec_node_method",
-    "save_td_project",
-}
+HAND_WRITTEN = {"capture_op_viewer"}
 
 
 def _tool_ids(tools):
@@ -329,3 +325,70 @@ def test_the_tools_still_written_out_by_hand_are_these():
     """Shrinks as tools move to the one runner; a tool listed here does not get a
     new argument from its row alone."""
     assert {row.name for row in TOOLS if row.exchange is not None} == HAND_WRITTEN
+
+
+# =============================================================================
+# The OpenAPI schema of the twelve routes it declares
+# =============================================================================
+
+# What the schema does not declare although the client sends it and the webserver
+# reads it (found by ticket 60; the routes work, the file is behind). Correcting
+# the file means rebuilding the webserver component, so it is its own change.
+# Take an entry out when the schema declares it: the test fails until you do.
+OPENAPI_GAPS = {
+    "create_node": {"parameters"},
+    "get_node_errors": {"recurse"},
+    "get_td_python_classes": {"mode"},
+    "get_module_help": {"mode"},
+}
+OPENAPI_VERSION_GAP = "1.6.0"       # info.version; the component is at MCP_API_VERSION
+
+
+def _declared(operation: dict, schema: dict):
+    """``(query or body names, path names)`` an OpenAPI operation declares."""
+    names = {p["name"] for p in operation.get("parameters", []) if p.get("in") == "query"}
+    in_path = {p["name"] for p in operation.get("parameters", []) if p.get("in") == "path"}
+    body = operation.get("requestBody")
+    if body:
+        spec = body["content"]["application/json"]["schema"]
+        if "$ref" in spec:
+            spec = schema["components"]["schemas"][spec["$ref"].rsplit("/", 1)[1]]
+        names |= set(spec.get("properties", {}))
+    return names, in_path
+
+
+def _in_openapi():
+    schema = _openapi()
+    found = []
+    for path, item in schema["paths"].items():
+        for method, operation in item.items():
+            if method.upper() in _HTTP:
+                row = next(r for r in TOOLS if (r.method, r.route) == (method.upper(), path))
+                found.append((row, operation, schema))
+    return found
+
+
+@pytest.mark.parametrize("row,operation,schema", _in_openapi(),
+                         ids=[row.name for row, _o, _s in _in_openapi()])
+def test_the_openapi_schema_declares_what_a_row_sends(row, operation, schema):
+    declared, declared_in_path = _declared(operation, schema)
+    sends = set(contract.wire_names(row)) | ({"script_id"} if row.keeps_result else set())
+    in_path = {arg.wire_name for arg in row.args if arg.in_path}
+    assert in_path == declared_in_path, row.name
+    assert sends - declared == OPENAPI_GAPS.get(row.operation, set()), (
+        f"{row.name} sends {sorted(sends - declared)} that openapi.yaml does not declare "
+        f"for {row.operation} (known gaps: {sorted(OPENAPI_GAPS.get(row.operation, set()))})")
+    assert not declared - sends, (
+        f"openapi.yaml declares {sorted(declared - sends)} for {row.operation}, "
+        f"which {row.name} never sends")
+
+
+def test_the_openapi_gaps_name_operations_the_schema_has():
+    operations = {operation["operationId"] for _row, operation, _schema in _in_openapi()}
+    assert set(OPENAPI_GAPS) <= operations
+
+
+def test_the_openapi_version_is_a_known_gap():
+    """The schema still says 1.6.0. When it is corrected to the component's
+    version, make this test compare the two and delete the constant."""
+    assert _openapi()["info"]["version"] == OPENAPI_VERSION_GAP

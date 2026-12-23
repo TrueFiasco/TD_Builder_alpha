@@ -27,20 +27,23 @@ from mcp.types import Tool, TextContent, ImageContent, ToolAnnotations
 TD_API_URL = os.environ.get("TD_API_URL", "http://127.0.0.1:9981")
 
 
-def _load_stall_probe():
-    """td_stall_probe sits beside this file; load it by path, once, under its own
+def _load_beside(name: str):
+    """A module that sits beside this file: load it by path, once, under its own
     name, because this module is itself often loaded by path (live_server, tests)."""
-    mod = sys.modules.get("td_stall_probe")
+    mod = sys.modules.get(name)
     if mod is None:
         spec = importlib.util.spec_from_file_location(
-            "td_stall_probe", Path(__file__).resolve().with_name("td_stall_probe.py"))
+            name, Path(__file__).resolve().with_name(name + ".py"))
         mod = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = mod
         spec.loader.exec_module(mod)
     return mod
 
 
-td_stall_probe = _load_stall_probe()
+td_stall_probe = _load_beside("td_stall_probe")
+# What an older webserver component lacks (one row each, with its sentence) and what
+# each live tool is: see that module's docstring.
+bridge_contract = _load_beside("bridge_contract")
 
 # Shared-secret auth. These env names + the token-file location MUST match the TD
 # side (MCP/td-webserver/modules/utils/auth.py); kept as constants so a rename is
@@ -379,20 +382,9 @@ def _status_message(response: httpx.Response) -> str:
         except ValueError:
             said = None
         return f"TD Error (413): {said or body or 'the request was too large.'}"
-    if code == 404:
-        has_json_error = False
-        if body:
-            try:
-                parsed = json.loads(body)
-                has_json_error = isinstance(parsed, dict) and bool(parsed.get("error") or parsed.get("message"))
-            except ValueError:
-                has_json_error = False
-        if not has_json_error:
-            return (
-                "TD Error (404): the webserver component is loaded but its Python modules "
-                "were not found. The `.tox` must sit beside its `modules` folder."
-                + (f" Body: {body}" if body else "")
-            )
+    older = bridge_contract.note_for("embedded_modules", body, status=code)
+    if older:
+        return f"TD Error (404): {older}" + (f" Body: {body}" if body else "")
     return f"TD Error ({code}): {body}" if body else f"TD Error ({code}): empty response body."
 
 
@@ -527,12 +519,9 @@ def _undo_note(data) -> str:
     note."""
     if not isinstance(data, dict):
         return ""
-    if "undo" not in data:
-        return (
-            "\nNot undoable: this webserver component is older than this client (MCP API "
-            "before 1.9.0), so Ctrl+Z in TouchDesigner does not take this edit back. Swap "
-            "in the current mcp_webserver_base.tox to make each edit one undo step."
-        )
+    older = bridge_contract.note_for("undo_steps", data)
+    if older:
+        return "\n" + older
     undo = data.get("undo")
     if not isinstance(undo, dict) or undo.get("recorded") is not False:
         return ""
@@ -561,11 +550,9 @@ def _follow_row(info: dict) -> str:
         return f"| Follow agent | on: the network editor moves to each node edited ({_FOLLOW_HOW}) |\n"
     if state == "off":
         return f"| Follow agent | off (the editor is never touched; to switch on: {_FOLLOW_HOW}) |\n"
-    if state == "absent":
-        return ("| Follow agent | not available: this component has no Follow Agent toggle "
-                "(it runs 1.13.0 code from disk); drag in the current mcp_webserver_base.tox |\n")
-    return ("| Follow agent | not available: this webserver component is older than 1.13.0 "
-            "and cannot follow the agent |\n")
+    older = (bridge_contract.note_for("follow_agent", info)
+             or bridge_contract.note_for("follow_agent_toggle", info))
+    return f"| Follow agent | {older} |\n"
 
 
 def _follow_note(data) -> str:
@@ -712,11 +699,9 @@ def _cook_time_lines(info: dict):
     last cook time; reading a TOP's size (as get_top_info does) makes it cook."""
     cook_time = info.get("cook_time")
     shown = f"{cook_time:.3f} ms" if isinstance(cook_time, (int, float)) else "n/a"
-    if "frames_since_cook" not in info and "cook_abs_frame" not in info:
-        return (f"| Cook Time | {shown} (age not reported) |\n",
-                "\nThis webserver component is older than this client (MCP API before "
-                "1.11.0) and does not say when the operator last cooked: the cook time may "
-                "be old.\n")
+    older = bridge_contract.note_for("cook_age", info)
+    if older:
+        return f"| Cook Time | {shown} (age not reported) |\n", f"\n{older}\n"
     ago = info.get("frames_since_cook")
     rate = info.get("cook_rate")
     by_call = bool(info.get("cooked_by_this_call"))
@@ -812,17 +797,6 @@ def _render_pop_info(info: dict) -> str:
     return "\n".join(lines)
 
 
-_OLD_TOP_INFO_POP_NOTE = (
-    " If it is a POP: this webserver component (MCP API older than 1.13.0) reads TOPs "
-    "only. Swap in the current mcp_webserver_base.tox, or read the POP with "
-    "execute_python_script: `p = op(path); p.numPoints(), p.bounds(), "
-    "[(a.name, str(a.type), a.size) for a in p.pointAttributes], "
-    "list(p.points('P', startIndex=0, count=5))` (start and count only as keywords: "
-    "given by position they are ignored and every point comes back; bounds(), not "
-    "computeBounds(), which answers zeros on a POP)."
-)
-
-
 async def get_top_info(arguments: dict) -> Sequence[TextContent]:
     """Get metadata about a TOP operator without capturing; on a POP (MCP API 1.13.0)
     its counts, bounds, attributes and sample values (ticket 41)."""
@@ -854,9 +828,9 @@ async def get_top_info(arguments: dict) -> Sequence[TextContent]:
 {cook_row}{cook_note}"""
                 return [TextContent(type="text", text=text)]
             why = _why(data)
-            if isinstance(data.get("error"), str) and data["error"].startswith(
-                    "Operator is not a TOP:"):
-                why += _OLD_TOP_INFO_POP_NOTE
+            older = bridge_contract.note_for("pop_in_top_info", data)
+            if older:
+                why += " " + older
             return _fail(f"Failed to get TOP info: {why}")
 
     except Exception as e:
@@ -957,13 +931,9 @@ async def get_cook_performance(arguments: dict) -> Sequence[TextContent]:
                 return _fail(_status_message(response))
             data = response.json()
             if not data.get("success"):
-                if _route_missing(data.get("error")):
-                    return _fail(
-                        "get_cook_performance is not in this webserver component (MCP API "
-                        "older than 1.13.0). Swap in the current mcp_webserver_base.tox, or "
-                        "read the times with execute_python_script (`o.cpuCookTime`, "
-                        "`o.gpuCookTime`, `o.cookAbsFrame` for each `o` in "
-                        "`op(path).findChildren()`; reading them does not cook).")
+                older = bridge_contract.note_for("cook_performance_route", data)
+                if older:
+                    return _fail(older)
                 return _fail(f"Cook performance not read: {_why(data)}")
             return [TextContent(type="text", text=_render_cook_performance(data.get("data") or {}))]
     except Exception as e:
@@ -1033,7 +1003,7 @@ async def get_cook_errors(arguments: dict) -> Sequence[TextContent]:
                 payload = data["data"]
                 errors = payload["errors"]
                 left_out = payload.get("interface_left_out")
-                if left_out is None and not include_interface:
+                if not include_interface and not bridge_contract.has("interface_filter", payload):
                     # An older webserver component ignores include_interface: leave
                     # TouchDesigner's own interface out here and count it.
                     kept = [e for e in errors if not _is_interface_path(e.get("source"))]
@@ -1165,9 +1135,9 @@ def _overlap_lines(nodes: list) -> list:
     sends no node sizes (MCP API before 1.12.0)."""
     if len(nodes) < 2:
         return []
-    if not any("w" in n for n in nodes):
-        return ["\n(This webserver component does not send node sizes, so overlapping "
-                "nodes are not checked; swap it for the current mcp_webserver_base.tox.)"]
+    older = bridge_contract.note_for("node_sizes", nodes)
+    if older:
+        return ["\n" + older]
     nl = _node_layout()
     if nl is None:
         return ["\n(Overlapping nodes are not checked: MCP/engine/core/node_layout.py "
@@ -1229,11 +1199,9 @@ async def capture_network_layout(arguments: dict) -> Sequence[TextContent]:
                     lines.append("\n### Connections")
                     for conn in connections:
                         lines.append(_connection_line(conn))
-                    if connections and all("from_output" not in c for c in connections):
-                        lines.append(
-                            "\n(This webserver component does not report output "
-                            "indexes or wires that cross a COMP; swap it for the "
-                            "current mcp_webserver_base.tox to see them.)")
+                    older = bridge_contract.note_for("layout_output_indexes", connections)
+                    if older:
+                        lines.append("\n" + older)
                 lines.extend(_overlap_lines(nodes))
 
                 return [TextContent(type="text", text="\n".join(lines))]
@@ -1358,8 +1326,8 @@ async def capture_op_viewer(arguments: dict) -> Sequence[Union[TextContent, Imag
                 return _fail(f"Capture failed: {_why(data1)}")
 
             r1 = data1["data"]
-            if not r1.get("two_phase"):
-                # Direct family — full result already returned.
+            if not bridge_contract.has("two_phase_capture", r1):
+                # Direct family (or an older component): the full result already returned.
                 return _render_op_capture(r1)
 
             # Phase 2 — let a real UI frame elapse on our own thread, then pull +
@@ -1495,9 +1463,9 @@ async def get_glsl_status(arguments: dict) -> Sequence[TextContent]:
 def _project_rows(project) -> str:
     """get_td_info: which project file is open, its save number, unsaved work.
     Older webserver components send no project block; say so in one row."""
-    if not isinstance(project, dict):
-        return ("| Project | not reported: this webserver component is older than this "
-                "client; swap in the current mcp_webserver_base.tox to see it |\n")
+    older = bridge_contract.note_for("project_block", project)
+    if older:
+        return f"| Project | {older} |\n"
     if project.get("withheld"):
         return f"| Project | withheld ({project['withheld']}) |\n"
     folder, name = project.get("folder"), project.get("name")
@@ -1646,15 +1614,11 @@ async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
             data = response.json()
             if data.get("success") and data.get("data"):
                 payload = data["data"]
-                if filtered and not isinstance(payload.get("filter"), dict):
+                older = filtered and bridge_contract.note_for("node_filter", payload)
+                if older:
                     # An older component ignores the filter and lists everything:
                     # showing that list as the filtered one would mislead.
-                    return _fail(
-                        "This webserver component cannot filter by type or family (MCP API "
-                        "older than 1.12.0): it listed every node instead, so nothing is "
-                        "shown. Swap in the current mcp_webserver_base.tox, or filter with "
-                        "pattern or a script (`[o.path for o in op(parent).findChildren("
-                        "type=glslTOP)]`).")
+                    return _fail(older)
                 nodes = payload.get("nodes", [])
                 shown = payload.get("returnedCount", len(nodes))
                 total = payload.get("totalCount", len(nodes))
@@ -1825,11 +1789,7 @@ def _cap_parameters(node: dict, budget: int) -> bool:
 def _parameters_note(node: dict, cut_by_size: bool, older: bool) -> str:
     lines = []
     if older:
-        lines.append(
-            "This webserver component is older than this client (MCP API before 1.11.0): it "
-            "sent every parameter, so the filter and paging were applied here, and it does "
-            "not say what drives a bound or exported parameter (bindExpr, exportOP, "
-            "exportSource). Swap the component to see them.")
+        lines.append(bridge_contract.sentence("parameter_paging"))
     if node.get("truncated"):
         total = node.get("parameterCount")
         shown = node.get("returnedCount", len(node.get("properties") or {}))
@@ -1872,7 +1832,8 @@ async def get_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
             data = response.json()
             if data.get("success") and data.get("data"):
                 node = data["data"]
-                older = isinstance(node, dict) and "parameterCount" not in node
+                older = isinstance(node, dict) and not bridge_contract.has(
+                    "parameter_paging", node)
                 cut = False
                 if isinstance(node, dict) and isinstance(node.get("properties"), dict):
                     if older:
@@ -1917,17 +1878,10 @@ def _create_position_note(node: dict, asked: dict) -> str:
     x, y = node.get("nodeX"), node.get("nodeY")
     path = node.get("path", "unknown")
     how = f"place(op('{path}'), x, y) in execute_python_script"
-    if x is None or y is None:
-        if asked:
-            return (
-                "\n⚠️ Not placed: this webserver did not report a position, so it is an "
-                "older version that ignores nodeX/nodeY. Place the node (and its docked "
-                f"helpers) with {how}."
-            )
-        return (
-            "\nPosition not reported by this webserver. Place the node with "
-            f"nodeX/nodeY in the creating call, or with {how}."
-        )
+    older = bridge_contract.note_for(
+        "create_position_asked" if asked else "create_position", node, how=how)
+    if older:
+        return "\n" + older
     if node.get("placed"):
         return f"\nPlaced at ({x}, {y}); docked helpers moved with it."
     text = f"\nLanded at ({x}, {y}), not placed."
@@ -1947,16 +1901,12 @@ def _create_name_note(asked, node: dict) -> str:
     got = node.get("name")
     if not asked or not got or got == asked:
         return ""
-    if node.get("nameChecked"):
-        return (
-            f"\n⚠️ Asked for the name `{asked}`; TouchDesigner named it `{got}` (it has "
-            f"characters a node name cannot hold). Use `{got}` from now on."
-        )
+    older = bridge_contract.note_for("taken_name_refused", node, asked=asked, got=got)
+    if older:
+        return "\n" + older
     return (
-        f"\n⚠️ Asked for the name `{asked}`; TouchDesigner named it `{got}`. This webserver "
-        "component is older than this client (MCP API before 1.10.0): it adds a number "
-        "to a taken name instead of refusing, so a node with that name may already have "
-        f"been there (or a timed-out earlier call made it). Use `{got}` from now on."
+        f"\n⚠️ Asked for the name `{asked}`; TouchDesigner named it `{got}` (it has "
+        f"characters a node name cannot hold). Use `{got}` from now on."
     )
 
 
@@ -2013,10 +1963,9 @@ def _read_back_note(result: dict, asked, partial: bool = False) -> str:
     """What TouchDesigner holds after the write, where it is not what was asked
     (a menu label kept as its token, a clamped number). Short when all match.
     Older webserver components do not read back: say so."""
-    if "readBackChecked" not in result:
-        return ("\nNot read back: this webserver component is older than this client."
-                if partial else " (not read back: this webserver component is older "
-                "than this client).")
+    if not bridge_contract.has("read_back", result):
+        return ("\n" + bridge_contract.sentence("read_back_partial") if partial
+                else " " + bridge_contract.sentence("read_back"))
     differs = result.get("readBackDiffers") or {}
     if not differs:
         if not result.get("readBackChecked"):
@@ -2038,13 +1987,9 @@ def _create_parameters_note(report, asked=None, path: str = "the node") -> str:
     update_td_node_parameters. Names each parameter not set (the node stays), and
     values read back differently. An older component that sends no report is said
     to be older."""
-    if not isinstance(report, dict):
+    if not bridge_contract.has("create_parameter_report", report):
         if asked:
-            return (
-                "\n⚠️ The webserver component did not report on the parameters: it is "
-                "older than this client (MCP API before 1.6.0). They may or may not be "
-                f"set; read them with get_td_node_parameters on {path}."
-            )
+            return "\n" + bridge_contract.sentence("create_parameter_report", path=path)
         return ""
     out = ""
     set_names = report.get("set") or []
@@ -2061,7 +2006,7 @@ def _create_parameters_note(report, asked=None, path: str = "the node") -> str:
         out += f"\n{len(set_names)} parameter{'s' if len(set_names) > 1 else ''} set"
         if report.get("readBackDiffers"):
             out += "." + _read_back_note(report, asked, partial=True)
-        elif "readBackChecked" in report:
+        elif bridge_contract.has("create_read_back_count", report):
             out += ", read back as asked."
         else:  # a component from 1.6.0 to 1.10.0 reads back without the count
             out += "."
@@ -2168,12 +2113,6 @@ def _wire_refusal_notes(data: dict, node_path: str) -> str:
     return out
 
 
-def _route_missing(route_error) -> bool:
-    """A component older than the route answers it with "No route
-    matched" (HTTP 200, success false)."""
-    return isinstance(route_error, str) and "No route matched" in route_error
-
-
 async def wire_td_node(arguments: dict) -> Sequence[TextContent]:
     """Ticket 39: connect or disconnect one input of a node (one undo step)."""
     action = str(arguments.get("action") or "connect").strip().lower()
@@ -2198,12 +2137,9 @@ async def wire_td_node(arguments: dict) -> Sequence[TextContent]:
                 return _fail(_status_message(response))
             data = response.json()
             if not data.get("success"):
-                if _route_missing(data.get("error")):
-                    return _fail(
-                        "wire_td_node is not in this webserver component (MCP API older "
-                        "than 1.12.0): nothing was wired. Swap in the current "
-                        "mcp_webserver_base.tox, or make the wire with execute_python_script "
-                        "(`op(dst).inputConnectors[i].connect(op(src).outputConnectors[o])`).")
+                older = bridge_contract.note_for("wire_route", data)
+                if older:
+                    return _fail(older)
                 return _fail(f"Not wired: {_why(data)}" + _wire_refusal_notes(
                     data, arguments["node_path"]))
             d = data.get("data") or {}
@@ -2368,7 +2304,7 @@ def _render_class_details(details: dict, asked: str, class_name: str) -> str:
     (about 80 KB for containerCOMP) with no ``mode`` key. For ``own``/``chain`` the
     client then lists the members by name only and says why.
     """
-    if "mode" not in details and asked != "full":
+    if asked != "full" and not bridge_contract.has("class_detail_modes", details):
         names = lambda key: [m.get("name") for m in details.get(key) or [] if isinstance(m, dict)]
         details = {
             "name": details.get("name", class_name),
@@ -2377,12 +2313,7 @@ def _render_class_details(details: dict, asked: str, class_name: str) -> str:
             "methods": names("methods"),
             "properties": names("properties"),
         }
-        note = (
-            f"Note: this is an older webserver; it ignores mode='{asked}' and sends "
-            "every member, inherited ones included, with no word of the class that "
-            "defines each. Listed by name only to keep the answer short. Update the "
-            "webserver component for the class's own members and its chain.\n\n"
-        )
+        note = bridge_contract.sentence("class_detail_modes", asked=asked) + "\n\n"
         return _cut_answer(note + json.dumps(details, indent=2),
                            advice=_class_cut_advice(class_name))
     return _cut_answer(json.dumps(details, indent=2), advice=_class_cut_advice(class_name))
@@ -2455,13 +2386,9 @@ def _unnumbered_lines(d: dict) -> str:
     if d.get("unnumbered_rewritten") and unnumbered:
         what = "rewritten" if d.get("unnumbered_existed", True) else "created"
         text += f"- **Also {what} by TouchDesigner**: `{unnumbered}` (it now holds this save)\n"
-    if "increment_preference" not in d:
-        return text + (
-            "- ⚠️ **Older webserver component** (MCP API before 1.10.0): it does not switch "
-            "off TouchDesigner's Increment Filename preference for the save, so the number "
-            "written may be one above the one asked. Swap in the current "
-            "mcp_webserver_base.tox.\n"
-        )
+    older = bridge_contract.note_for("increment_preference", d)
+    if older:
+        return text + f"- {older}\n"
     pref = d.get("increment_preference") or {}
     if pref.get("switched_off") and pref.get("restored") is False:
         text += (
@@ -2517,16 +2444,11 @@ async def save_td_project(arguments: dict) -> Sequence[TextContent]:
             if data.get("success") and data.get("data"):
                 d = data["data"]
                 if mode == "increment":
-                    if d.get("mode") == "increment":
-                        return [TextContent(type="text", text=_render_increment_save(d))]
                     # An older webserver ignores the mode and copies the last-saved file.
-                    return _fail(
-                        "⚠️ The project was NOT saved: this webserver does not support "
-                        "mode=\"increment\" (it is older than this client) and made a "
-                        f"checkpoint copy of the last-saved file instead: `{d.get('path')}`. "
-                        "Unsaved work is only in TouchDesigner. Ask the user to save "
-                        "(Ctrl+S), or update the webserver component."
-                    )
+                    older = bridge_contract.note_for("save_increment", d, path=d.get("path"))
+                    if older:
+                        return _fail(older)
+                    return [TextContent(type="text", text=_render_increment_save(d))]
                 text = "## Checkpoint saved\n\n"
                 text += f"- **Snapshot**: `{d.get('path')}`\n"
                 text += f"- **Source**: `{d.get('source_path')}`\n"
@@ -2576,10 +2498,9 @@ def _mutation_status_text(status: dict, script_id: Optional[str]) -> str:
     if not script_id:
         return json.dumps(status, indent=2)
     status = dict(status)
-    if "script" not in status:
-        head = ("This webserver component keeps no script results (that needs MCP API "
-                "1.10.0 or newer; update the component in the project). Here is what it "
-                "does report:")
+    older = bridge_contract.note_for("kept_script_results", status)
+    if older:
+        head = older
     else:
         kept = status.pop("script")
         note = status.pop("script_note", None)

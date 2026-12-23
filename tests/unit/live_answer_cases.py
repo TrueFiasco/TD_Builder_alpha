@@ -1206,6 +1206,13 @@ for _kind, _stall in (("no_stall_check", None),
         case(f"stall.{_kind}.{_reply_kind}", "get_td_nodes", MINIMAL["get_td_nodes"], _reply,
              stall=_stall)
 
+# A component from before MCP API 1.5.0 has no embedded modules: one of the
+# generated cases is the bridge contract's case for that row.
+for _c in CASES:
+    if _c["id"] == "every.get_td_info.http_404_no_json":
+        _c.update(lacks="embedded_modules", context={},
+                  twin="status_line.get_td_info.http_404_json_error")
+
 case("unknown_tool", "no_such_tool", {})
 case("unknown_tool.get_server_info", "get_server_info", {})
 case("no_arguments_object", "get_td_info", None, D(TD_INFO))

@@ -1,5 +1,6 @@
-"""Ticket 74, the smaller gaps: two places where td_validate and the build read a
-component differently, each now one reading.
+"""Ticket 74, the smaller gaps: places where td_validate and the build read a component
+differently. Two are one reading now; one turned out to be no gap between the tools and is
+pinned here; one is left as it is and pinned, with the reason in docs/KNOWN_ISSUES.md.
 
   a wire into a component that has no In ops
       The build refuses it when it writes the component. td_validate judged such a wire
@@ -9,8 +10,13 @@ component differently, each now one reading.
   a component operator that gives no name
       The build names it ``container``; the layout planner looked it up as ``op<index>``,
       found no place for it and the build wrote it at [0, 0], on top of the first node.
+  a component operator that gives no family
+      td_validate refuses it. The builder class builds it, but no tool call gets that
+      far: td_build_project checks every type first and refuses it too.
+  a wire between two families
+      td_validate refuses it; the build writes it. Not changed: see the known issue.
 
-KB-free: none of these builds writes a parameter.
+KB-free but for the tests marked ``requires_kb``: no other build here writes a parameter.
 """
 import copy
 import sys
@@ -183,3 +189,84 @@ def test_a_position_the_design_gives_is_kept(tmp_path):
     design = {"operators": [_top("a"), _nameless(position=[900, -300])]}
     b = _build(tmp_path, design)
     assert tuple(b._placed[""]["container"][:2]) == (900, -300)
+
+
+# ---------------------------------------------------------------------------
+# A component operator that gives no family: both tools refuse it
+# ---------------------------------------------------------------------------
+@pytest.fixture(scope="module")
+def srv():
+    import mcp_server
+    if not mcp_server.UNIFIED_SYSTEM_ENABLED:
+        pytest.skip("validation stack unavailable")
+    return mcp_server
+
+
+def _typed(kind, key="operators", **kw):
+    kids = [_top("x")]
+    return {"name": "c", "type": kind, key: {"operators": kids} if key == "network" else kids,
+            **kw}
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("key", ["operators", "network", "children"])
+@pytest.mark.parametrize("kind", ["container", "base", "geo", "basecomp", "baseComp"])
+def test_a_component_with_no_family_is_refused_by_td_validate_and_by_the_build_tool(
+        srv, tmp_path, kind, key):
+    """The builder class takes it (and writes the children), which is how the ticket came
+    to call it a gap. A tool call never gets that far."""
+    design = {"operators": [_typed(kind, key)]}
+    refusal = _validate_refusal(design)
+    assert len(refusal) == 1 and "has no operator family" in refusal[0]
+    assert srv._unknown_types(design) == ([kind], True)   # td_build_project stops here
+    built = _build(tmp_path, design)
+    assert (Path(built.output_dir) / "p.toe.dir" / "project1" / "c" / "x.n").is_file()
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("op", [
+    _typed("container", family="COMP"), _typed("COMP:container"), _typed("containerCOMP"),
+    _typed("baseCOMP", "network"), _typed("geometryCOMP", "children")],
+    ids=["family", "prefix", "suffix", "baseCOMP", "geometryCOMP"])
+def test_with_its_family_both_tools_take_it(srv, tmp_path, op):
+    design = {"operators": [op]}
+    assert _validate_refusal(design) == []
+    assert srv._unknown_types(design) == ([], False)
+    built = _build(tmp_path, design)
+    assert (Path(built.output_dir) / "p.toe.dir" / "project1" / "c" / "x.n").is_file()
+
+
+# ---------------------------------------------------------------------------
+# A wire between two families: td_validate refuses it, the build writes it (known issue)
+# ---------------------------------------------------------------------------
+def _stage_errors(design):
+    from api.validate import build_validation_stack
+    _registry, converter, pipeline = build_validation_stack()
+    report = pipeline.validate(converter.from_builder(copy.deepcopy(design)), "p")
+    return [e.message for e in report.get_errors()]
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("design, said, target, wrote", [
+    ({"operators": [{"name": "ch", "type": "noise", "family": "CHOP"},
+                    {"name": "t", "type": "chopto", "family": "TOP"}],
+      "connections": [{"from": "ch", "to": "t"}]},
+     "Cannot connect CHOP to TOP", "t", "op('ch')"),
+    ({"operators": [{"name": "geo1", "type": "geo", "family": "COMP"},
+                    {"name": "cam1", "type": "camera", "family": "COMP"},
+                    {"name": "r", "type": "render", "family": "TOP",
+                     "parameters": {"geometry": "geo1", "camera": "cam1"}}],
+      "connections": [{"from": "geo1", "to": "r"}]},
+     "Cannot connect COMP to TOP", "r", "geo1"),
+], ids=["into a conversion operator", "repeating a reference"])
+def test_a_wire_between_two_families_is_refused_by_td_validate_and_written_by_the_build(
+        tmp_path, design, said, target, wrote):
+    """Pinned, not wanted: docs/KNOWN_ISSUES.md, "A wire between two families". Either
+    fix changes an answer for designs that build today, so it waits for a decision."""
+    assert wires.design_wire_problems(design) == []
+    assert _validate_refusal(design) == []
+    assert any(said in message for message in _stage_errors(design))
+    built = _build(tmp_path, design)
+    root = Path(built.output_dir) / "p.toe.dir" / "project1"
+    assert built.wires_written == 1 and built.build_warnings == []
+    assert wrote in (root / f"{target}.parm").read_text(encoding="utf-8")

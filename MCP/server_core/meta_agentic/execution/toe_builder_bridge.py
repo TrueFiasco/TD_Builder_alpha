@@ -19,7 +19,8 @@ from typing import Dict, List, Any, Optional
 import yaml
 import logging
 
-from .param_name_resolver import resolve_param_name, resolve_menu_value, kb_lists_parameter
+from .param_name_resolver import (resolve_param_name, resolve_menu_value, kb_lists_parameter,
+                                  kb_parameter_default)
 from .output_guard import OutputGuard
 from . import working_folder
 
@@ -278,7 +279,7 @@ _PARTS = _import_engine_core("design_parts", "settle")
 # Where a new operator starts on a parameter the design leaves out (ticket 101).
 _STARTS = _import_engine_core("starting_values", "write")
 # Which parameters name a file or a folder, measured on 2025.33550 (ticket 128).
-_FILES = _import_engine_core("file_parameters", "named")
+_FILES = _import_engine_core("file_parameters", "style")
 TILE_W, TILE_H = _LAYOUT.TILE_W, _LAYOUT.TILE_H
 COMP_TILE_W, COMP_TILE_H = _LAYOUT.COMP_TILE_W, _LAYOUT.COMP_TILE_H
 
@@ -1765,19 +1766,26 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self._unused_files = []
         self._files_spoken_for = set()
         # Ticket 128: what the design's own constants name in a parameter of style File
-        # or Folder, {path: (kind, not relative, [the operator and parameter, ...])}.
+        # or Folder, {path: (style, not relative, [the operator and parameter, ...])}.
         self._named_files = {}
 
-    def _note_named_file(self, name: str, td_type: str, code: str, value):
-        """Ticket 128: record a constant the design gives a file or folder parameter.
-        Called for the design's own parameter lines only: an expression, a parameter the
-        design leaves out (and so ticket 101's starting values) and the lines the builder
-        writes itself (a DAT's file link, an external_tox) never come here."""
-        found = _FILES.named(td_type, code, value)
+    def _note_named_file(self, name: str, td_type: str, code: str, value, style=None):
+        """Ticket 128: record a constant the design gives a File or Folder parameter.
+        Called with the design's own values only: an expression, a parameter the design
+        leaves out (and so ticket 101's starting values) and the lines the builder writes
+        itself (a DAT's file link, an external_tox) never come here. A built-in
+        parameter's style is the measured list's, and its declared default (the KB's) is
+        not a file of the design; a custom parameter passes the style it was declared
+        with."""
+        default = None
+        if style is None:
+            style = _FILES.style(td_type, code)
+            default = kb_parameter_default(td_type, code) if style else None
+        found = _FILES.named(style, value, default)
         if found is None:
             return
-        path, kind, absolute = found
-        owners = self._named_files.setdefault(path, (kind, absolute, []))[2]
+        path, absolute = found
+        owners = self._named_files.setdefault(path, (style, absolute, []))[2]
         if f"{name} {code}" not in owners:
             owners.append(f"{name} {code}")
 
@@ -1811,9 +1819,9 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                                      "project on another machine does not find (copy them "
                                      "into the project folder and name them by relative "
                                      "path)")):
-            items = [(f"the folder '{p}'" if kind == "folder" else f"'{p}'")
+            items = [(f"the folder '{p}'" if style == "Folder" else f"'{p}'")
                      + f" ({', '.join(owners)})"
-                     for p, (kind, absl, owners) in named.items() if absl is absolute]
+                     for p, (style, absl, owners) in named.items() if absl is absolute]
             if items:
                 parts.append(f"the {len(items)} file(s) and folder(s) its parameters name "
                              f"{how}: {', '.join(items)}")
@@ -3143,6 +3151,17 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             self._warn(_CUSTOM_PARS.no_effect_message(name, td_type))
             return None, params, []
         lines = [_parm_line(code, mode, value, expr) for code, mode, value, expr in entries]
+        # Ticket 128: a custom parameter declared with style file or folder names a file
+        # with the value the design gives it, else with the default the design declares;
+        # an expression names none known before it runs.
+        for p in pars:
+            style = {"file": "File", "folder": "Folder"}.get(p["style"])
+            if style is None:
+                continue
+            given = [(value, expr) for code, _mode, value, expr in entries if code == p["name"]]
+            value, expr = given[0] if given else (p["defaults"][0][1], None)
+            if expr is None:
+                self._note_named_file(name, td_type, p["name"], value, style)
         return (pars, pages), rest, lines
 
     def _write_custom_parameters(self, comp_path: str, pars: list, pages: list):

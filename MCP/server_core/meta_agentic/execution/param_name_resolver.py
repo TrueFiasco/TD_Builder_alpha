@@ -12,7 +12,7 @@ Purpose: Fix BUG-001 by auto-generating correct param mappings from KB
 import json
 import re
 from pathlib import Path
-from typing import Optional, Dict
+from typing import Any, Optional, Dict
 
 # Path to KB data.
 #
@@ -49,27 +49,40 @@ def _load_kb() -> Dict:
     return _kb_cache
 
 
-# Ticket 100: the parameter codes the KB in use lists per operator, keyed by build token.
-_codes_by_token: Dict[str, frozenset] = {}
-_codes_from: Optional[Dict] = None
+# Ticket 100: the parameters the KB in use lists per operator, keyed by build token, each
+# with its declared default (ticket 128 reads the default).
+_pars_by_token: Dict[str, Dict[str, Any]] = {}
+_pars_from: Optional[Dict] = None
+
+
+def _kb_pars(build_token: str) -> Dict[str, Any]:
+    """{code: declared default} of the operator whose `build_token` is `build_token`
+    ("POP:sphere") in the KB in use, the KB the names are resolved with; empty when the
+    KB does not know it or no KB can be read."""
+    global _pars_by_token, _pars_from
+    try:
+        kb = _load_kb()
+    except (OSError, ValueError):
+        return {}
+    if _pars_from is not kb:
+        _pars_by_token = {
+            o["build_token"]: {p["code"]: p.get("default")
+                               for p in o.get("parameters", []) or [] if p.get("code")}
+            for o in kb.get("operators", []) or [] if o.get("build_token")}
+        _pars_from = kb
+    return _pars_by_token.get(build_token, {})
 
 
 def kb_lists_parameter(build_token: str, code: str) -> bool:
     """True when the KB in use lists parameter `code` on the operator whose `build_token`
-    is `build_token` ("POP:sphere"); the KB the names are resolved with. False when no
-    KB can be read."""
-    global _codes_by_token, _codes_from
-    try:
-        kb = _load_kb()
-    except (OSError, ValueError):
-        return False
-    if _codes_from is not kb:
-        _codes_by_token = {
-            o["build_token"]: frozenset(p.get("code") for p in o.get("parameters", []) or []
-                                        if p.get("code"))
-            for o in kb.get("operators", []) or [] if o.get("build_token")}
-        _codes_from = kb
-    return code in _codes_by_token.get(build_token, ())
+    is `build_token`. False when no KB can be read."""
+    return code in _kb_pars(build_token)
+
+
+def kb_parameter_default(build_token: str, code: str) -> Any:
+    """The declared default the KB in use gives parameter `code` of that operator, or
+    None when it lists none or no KB can be read."""
+    return _kb_pars(build_token).get(code)
 
 
 def _get_operator_short_name(op_name: str) -> str:

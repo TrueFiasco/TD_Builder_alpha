@@ -9,20 +9,24 @@
   files and `external_tox` components only, so a design whose Movie File In TOP names
   `media/clip.mov` got "self-contained", and a user who moved the built file lost the
   media without a word. Now it also lists every file or folder a constant of the design
-  names in a parameter of style File or Folder:
+  names in a parameter of style File or Folder, a custom parameter the design declares
+  with the style file or folder included (its value, else the default it declares):
   - a relative path as written, beside the `.toe` (or the `.toe` that loads the `.tox`);
   - a path that is not relative (a drive, a root, a network share, a `$` variable) apart,
     with the advice to copy it into the project folder;
   - a folder as a folder, one path once with every operator that names it, and a file
     ticket 72 already lists not again.
 
-  Not listed: a parameter the design leaves out (ticket 101's starting values included),
-  an expression, an empty value, a web address, and TouchDesigner's own folders `$TT/` and
+  Not listed: a parameter the design leaves out (ticket 101's starting values included;
+  none of its 199 sits on such a parameter), an expression, an empty value, a web address,
+  a value equal to the default the KB declares, and TouchDesigner's own folders `$TT/` and
   `$TFS/`, where many declared defaults point. Which parameters name a file comes from
-  `MCP/engine/core/file_parameters.json`: per build token, the codes TouchDesigner
-  2025.33550 gives the style File or Folder, 108 parameters on 96 operators.
-  `scripts/gen_file_parameters.py` writes it from the measurement of 18 December 2026; the
-  KB keeps no style. Style FileSave, a file the operator writes, is left out; File Out POP
+  `MCP/engine/core/file_parameters.json`, a data file of the engine beside
+  `op_inputs.json`: per build token, each code TouchDesigner 2025.33550 gives the style
+  File or Folder with its style, 108 parameters on 96 operators, and nothing else.
+  `kb_build/gen_file_parameters.py` writes it from the measurement of 18 December 2026 and
+  counts any entry that is not a token, a code or a style word (none); the KB keeps no
+  style (ticket 139 adds one). Style FileSave, a file the operator writes, is left out; File Out POP
   and Alembic Out POP give their `file` the style File and are listed as measured. A design
   with no such parameter gets the answer it got before, byte for byte: of the 1,761 designs
   of the design corpus, the 70 that changed differ in `files_needed` alone, and each sets a

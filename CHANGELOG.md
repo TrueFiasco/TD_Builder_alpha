@@ -535,6 +535,48 @@
     nothing or as a word was set to 0 and the odd value written back. It is left alone.
   - Four test assertions that an earlier clean-up had weakened are back, and one test
     calls every live tool with a failed result and expects a tool error.
+- **A component keeps its children however its type is spelled** (ticket 74). A design
+  that gave a component as `{"name": "c", "type": "baseCOMP", "operators": [...]}` was
+  built as an empty Base COMP, with no warning, and `td_validate` called the design valid
+  without looking at the children. Only the spellings `base`, `COMP:base` and
+  `"family": "COMP"` kept them: the rule went by a list of type names. It now goes by the
+  token the builder writes: an operator whose token is `COMP:...` is a component, and
+  with children it is written with them. Measured on `main`: 19 spellings lost the
+  children in a `.toe` and a `.tox` build (`baseCOMP`, `basecomp`, `baseComp`,
+  `containerCOMP`, `geometryCOMP`, `geoCOMP`, `cameraCOMP`, `replicatorCOMP`, …), under
+  each of the three child keys. A tool call could reach the loss with the `xCOMP` forms,
+  TouchDesigner's own type names: `td_build_project` refuses the lower-case and mixed
+  forms before it builds, for giving no family. One test walks 33 spellings; the files
+  are those the `"family": "COMP"` spelling builds, byte for byte. `td_validate` reads the same rule, so
+  it now checks those children (a made-up type inside a `baseCOMP` is an error, it was
+  not seen). The rule is `design.is_comp_type` (`MCP/engine/core/design.py`).
+  Two smaller gaps of the same kind are closed with it:
+  - *A wire into a component with no In ops.* `td_validate` passed it below the top
+    level and the build stopped at it. It is in the wire rules both read now
+    (`core/wires.py`), in the build's sentence, at any depth; the build says it before
+    it writes a file.
+  - *A component with no name* was built at `[0, 0]`, on top of its neighbours: the
+    layout planner looked for it as `op<index>`, the writer calls it `container`. It
+    gets the place a named one gets.
+  A third was no gap between the tools and has a test now: a component that gives no
+  family (`"type": "container"`) is refused by `td_validate` and, before any build, by
+  `td_build_project`'s type check; only the builder class underneath takes it.
+  Two more are written up in `docs/KNOWN_ISSUES.md` with the counts, not changed:
+  `td_validate` refuses a wire between two families, which the build writes, and four
+  other component wire rules are still applied by the build alone. Also there: a component
+  with children gets no docked helper DAT (a Replicator COMP's callbacks DAT), whatever
+  its spelling.
+  **The comparison scripts are in the repository now** (`scripts/design_corpus/`, with a
+  README): collect the designs of the tests, the replay traces and Track A, run each
+  through `td_validate` and both builders with the code before a change and after it,
+  and name every design that differs. For this change, on 1,463 designs (the 1,195 of
+  ticket 59 and 268 added for the spellings and the gaps): 1,308 identical; 144 have
+  their children now, each a design that uses one of the 19 spellings; 7 are the wire
+  into a component with no In ops; 4 the unnamed component. Of the 1,195 earlier designs
+  one differs, an existing test of that wire: not valid before or after, in the build's
+  sentence now. The answers of `td_validate` that moved from valid are all among the
+  added designs: that wire (5 designs the build refused already) and a made-up operator
+  type inside a `baseCOMP` (1 design, an error now that the children are read).
 - **One reader for a design** (ticket 59, stages 1 and 2). A design can hold a node's
   children under `operators`, `network.operators`, `children` or the `"parent"` form, and
   its parameters under `params`, `parameters`, `expressions` or a list of expressions

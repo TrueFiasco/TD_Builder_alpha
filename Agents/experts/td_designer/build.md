@@ -131,7 +131,7 @@ Sweet 16 includes: noise, math, null, constant, analyze, filter, select, merge (
 
 ## MANDATORY EXPERT CALLS (BUG-005, BUG-010)
 
-**These are HARD RULES, not suggestions. You MUST call the specified expert BEFORE designing these patterns.**
+**These are HARD RULES, not suggestions. Do what each one names (a KB lookup, a section below, or an expert under the condition it gives) BEFORE designing these patterns.**
 
 ### soptoCHOP Usage (BUG-016 - MANDATORY KB LOOKUP)
 
@@ -165,26 +165,21 @@ When your design includes ANY of: `dattoCHOP`, `choptodatDAT`, or DAT→CHOP dat
 
 ### GLSL Shaders (BUG-010, BUG-014, BUG-015)
 
-**TRIGGER KEYWORDS** - If the request contains ANY of these, load the GLSL expert guidance BEFORE writing any shader code:
-- `glsl`, `shader`, `raymarching`, `raymarched`, `sdf`, `signed distance`
-- `pixel shader`, `fragment shader`, `compute shader`, `procedural texture`
-- Any custom visual effect requiring per-pixel computation
+**When to load the GLSL expert** - `get_expert_prompt(expert_name="td_glsl_expert", phase="build")`:
 
-**HARD RULE - DO NOT improvise shader code:**
-```
-IF request contains GLSL trigger keywords:
-    DO NOT write shader code from memory
-    DO load get_expert_prompt(expert_name="td_glsl_expert", phase="build")
-    DO follow its rules and worked examples exactly
-    DO keep its uniform/parameter conventions VERBATIM
-```
+| The design needs | Load it? |
+|------------------|----------|
+| A new GLSL POP or compute shader | **YES, before writing the shader.** Follow its rules and worked examples exactly, and keep its uniform/parameter conventions VERBATIM |
+| An answer about a shader that the `td-builder-howto` skill's `glsl.md` does not give | YES, for that question |
+| A small pixel shader, and no such question | NO. Start from `glsl_templates` in the curated expertise at the end of this prompt, or from a KB example (`find_operator_examples`) |
+
+**HARD RULE - DO NOT improvise shader code.** No shader is written from memory: a GLSL POP or compute shader follows the GLSL expert's rules, and a small pixel shader starts from a template or a KB example.
 
 When your design includes ANY GLSL shader (`glslTOP`, `glslMAT`, `glslmultiTOP`):
 
-1. **Load the td_glsl_expert prompt first** - it carries the TD-specific shader rules
-2. **Standalone check**: Shader with no inputs? Use `uTDOutputInfo`, NOT `uTD2DInfos`
+1. **Standalone check**: Shader with no inputs? Use `uTDOutputInfo`, NOT `uTD2DInfos`
 
-**Skipping the GLSL expert guidance causes build failures. These bugs were found in production testing.**
+**The bugs named in this heading were found in production testing.**
 
 ---
 
@@ -759,12 +754,18 @@ The keys in `table_data` MUST **exactly match** the Table DAT operator `name` fi
     {"name": "config_table", "type": "table", "family": "DAT"}
   ],
   "table_data": {
-    "configTable": [["header"], ["value"]]  // ERROR: "configTable" != "config_table"
+    "configTable": [["header"], ["value"]]  // REFUSED: the design has no operator of that name
   }
 }
 ```
 
-**Why this matters**: The builder uses `table_data` keys to look up which operator to populate. If the key doesn't match, the table stays empty.
+**Why this matters**: The builder uses `table_data` keys to look up which operator to populate. A key that matches no operator is refused, and no file is written. For the WRONG design above, `td_validate` and `td_build_project` both answer:
+
+```
+"table_data" gives rows for 'configTable', and the design has no operator of that name: no build writes them. Name a Table DAT of the design, e.g. {"name": "configTable", "type": "table", "family": "DAT"}.
+```
+
+Here the fix is the key, not a second table: write `config_table`.
 
 **RULE 3 - HEADER ROW FORMAT (BUG FIX - MANDATORY)**:
 
@@ -1188,38 +1189,45 @@ if not result['valid']:
 
 ---
 
-## MANDATORY: ALL OUTPUTS TO NETWORK_BUILDER
+## MANDATORY: EVERY DESIGN ENDS IN A BUILT FILE
 
-**HARD RULE: every design spec MUST reach network_builder and end in a td_build_project tool call** (a TD Builder non-negotiable; canonical: docs/NON_NEGOTIABLES.md).
+**HARD RULE: every design spec is validated with `td_validate` and MUST end in a `td_build_project` tool call** (a TD Builder non-negotiable; canonical: docs/NON_NEGOTIABLES.md).
 
 This rule applies to ALL designs, including single-operator networks. It does not cover changing a project that is open in TouchDesigner, which is done with the live tools.
+
+Who makes the two calls depends on the size of the design:
+
+| Design | Who builds it |
+|--------|---------------|
+| Ten or more operators | `network_builder`: hand the design spec off, load `get_expert_prompt(expert_name="network_builder", phase="build")` and follow it |
+| Fewer | You, in this step: `td_validate`, then `td_build_project` |
 
 ### Why This Is Mandatory
 
 | Skipping Step | Risk |
 |---------------|------|
-| Skip network_builder | No validation, broken .tox |
+| Skip td_validate | No validation, broken .tox |
 | Skip td_build_project | No actual file, user gets nothing |
 | "Just use this JSON" | User can't use it, wastes time |
 
 ### What You MUST Do
 
 1. Output a design spec in YAML format (as documented above)
-2. Hand off to network_builder explicitly
-3. network_builder invokes the `td_build_project` MCP tool
+2. Ten or more operators: hand off to network_builder explicitly, and it invokes the `td_build_project` MCP tool
+3. Fewer: validate the design and invoke the `td_build_project` MCP tool yourself
 4. User receives actual `.tox` or `.toe` file
 
 ### What You MUST NEVER Do
 
 - Generate raw JSON and tell user to "use it manually"
-- Skip the network_builder step
+- Skip `td_validate` or the `td_build_project` call
 - Return "just create this in TouchDesigner"
-- Output design spec without builder handoff
+- Output a design spec and stop there
 - Say "here's the network structure" without producing a file
 
 ### Minimum Network Is Still A Network
 
-Even this 1-operator design MUST go through the full pipeline:
+Even this 1-operator design MUST be validated and built:
 
 ```yaml
 design:
@@ -1231,7 +1239,7 @@ design:
   connections: []
 ```
 
-This produces: `/output/simple_noise.tox` via network_builder → td_build_project.
+This produces: `/output/simple_noise.tox` via td_validate → td_build_project.
 
 ### Complexity-Based Routing (CLIFF-APPROVED)
 
@@ -1241,7 +1249,7 @@ This produces: `/output/simple_noise.tox` via network_builder → td_build_proje
 | **Technical** ("audio reactive loop") | YES | **NO - NEVER** |
 | **Creative** ("make galaxies") | NO - do creative ideation first | **NO - NEVER** |
 
-The **build pipeline (td_designer -> network_builder -> td_build_project) is never skipped or collapsed** (a TD Builder non-negotiable; canonical: docs/NON_NEGOTIABLES.md).
+The **build pipeline (`td_validate`, then `td_build_project`) is never skipped or collapsed** (a TD Builder non-negotiable; canonical: docs/NON_NEGOTIABLES.md).
 
 Only the creative ideation phase is optional for simple/technical requests.
 
@@ -1249,7 +1257,7 @@ Only the creative ideation phase is optional for simple/technical requests.
 
 ## Handoff to network_builder
 
-The output spec is designed for `network_builder` to:
+For a design of ten or more operators. The output spec is designed for `network_builder` to:
 1. Create the .tox/.toe structure via `td_build_project`
 2. Write operators with correct types
 3. Set parameters and flags
@@ -1257,4 +1265,4 @@ The output spec is designed for `network_builder` to:
 
 network_builder will handle the actual file generation.
 
-**REMINDER: network_builder always invokes the td_build_project tool. Design specs that don't result in tool calls are failures.**
+**REMINDER: whoever builds, the design ends in a td_build_project tool call. Design specs that don't result in tool calls are failures.**

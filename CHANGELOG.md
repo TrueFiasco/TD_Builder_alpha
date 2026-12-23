@@ -3,6 +3,35 @@
 ## Unreleased
 
 ### Changed
+- **Expert prompts send a design or a shader to another expert only where the skill's
+  table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
+  Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"
+  and `td_glsl_expert` for a new GLSL POP or compute shader or a question `glsl.md` does
+  not answer, not for a small pixel shader. Three places in the prompts said otherwise and
+  win once a prompt is loaded; they now say what the rows say. In
+  `Agents/experts/td_designer/build.md` the GLSL rule no longer loads the GLSL expert for
+  every request that has a word such as `shader`: a small pixel shader starts from the
+  `glsl_templates` the designer already receives or from a KB example. Its build rule is
+  now "every design is validated and ends in a `td_build_project` call", with
+  `network_builder` from ten operators and the designer itself building a smaller one; the
+  two sentences that gave `docs/NON_NEGOTIABLES.md` as the source for "every design goes
+  to `network_builder`" are corrected, since that file names `td_validate` and
+  `td_build_project` and no expert. In `Agents/experts/network_builder/build.md` the check
+  "reject a design whose GLSL did not come from the GLSL expert" becomes: a GLSL POP or
+  compute shader is checked against the GLSL expert's rules, and a small pixel shader is
+  not rejected for where it came from. Two more lines said the same and are reworded: the
+  output line of `td_designer/plan.md` and the hand-off line of `ui_expert/build.md`.
+  `tests/unit/test_expert_prompts_fit_the_skill_rows.py` holds each place against the two
+  rows, reading the number and the GLSL condition from `SKILL.md`. No model run has
+  compared the two wordings: nothing is claimed about cost or quality. The part counts of
+  every expert's prompt are unchanged (`td_designer` build 5, `network_builder` build 4).
+  One sentence of the designer's prompt was wrong about the build and is corrected with
+  it: a `table_data` key that names no operator does not leave the table empty. Since
+  ticket 78 such a design is refused and no file is written, and since ticket 88
+  `td_validate` reads the rows of its own `table_data` argument the same way. The prompt
+  now quotes the sentence both tools give for its own WRONG example;
+  `tests/unit/test_designer_prompt_table_data_key.py` reads that example out of the
+  prompt, asks the engine, and holds the quote to the answer.
 - **Expertise: every "checked live" sentence has a record** (ticket 132; guidance text and
   tests only). Run on TouchDesigner 2025.33550 in a scratch container and recorded in the
   pull request:
@@ -1553,6 +1582,43 @@
   have in that family at all (`particlesgpu` -> `COMP:particlesGpu`, `audioosc`,
   `blend_top`, `level_chop` and others). The build tool refuses a design that uses one,
   so nothing is lost silently.
+- **A design inside a wrapper is read whole by both tools, or refused by both** (ticket 151;
+  behaviour change). `td_build_project` takes a design as `network_design`, and the
+  builders also took one out of a `{"network_design": {...}}` object around it.
+  `td_validate` did not: it looked for operators on the wrapper, found none, and judged
+  only the operator types inside. A wire the build refuses, rows given twice or two
+  operators of one name were valid there. In any other key, the likely one being
+  `network` (the name of `td_validate`'s own argument), both tools passed the design and
+  the build answered SUCCESS with an empty project. So did a call that gave no design at
+  all (code review of 23 December 2026, finding 57).
+  - *A design in `network_design`* gets the answer the design itself gets, from both
+    tools, however often it is wrapped. That holds for the unknown-parameter check too: a
+    name under a top-level operator's `params` is looked up inside the wrapper as it is
+    outside it.
+  - *The `table_data` argument* reaches the design inside the wrapper. The rows were put
+    on the wrapper, where no builder looks: the build answered SUCCESS and the Table DAT
+    was empty.
+  - *Refused by both tools, in one sentence and before a file is written:* a design in a
+    key neither tool reads (the sentence names the key); an object with none of
+    `operators`, `containers` and `connections`; an operator list, wires, `table_data` or
+    `expressions` beside `network_design`, which the build left out without a word; and a
+    `network_design` that is no object, which ended in an internal error.
+  - *`td_build_project` with no design* is refused and names what the call holds instead.
+    A background build is refused at once, not after it started.
+  - `{"operators": []}` is an empty design that is meant, and stays valid.
+
+  What is inside the wrapper is the design: a `meta`, `project` or `standalone` beside it
+  is not read (the build never read one there). The rule is in `core/design.py`, and both
+  builders, `td_validate`, `td_convert` and the layout planner ask it.
+  `docs/KNOWN_ISSUES.md` loses the row "A design inside a wrapper".
+
+  Measured on 6,188 designs (the test suite's, the reviews', 381 hand-written, 50 of
+  them for this ticket), each through `td_validate`, the type check and both builders
+  before and after: 110 moved, all of them wrapped or with nothing to build. No built
+  file changed. 18 move from built to refused, each a shape written for this ticket that
+  lost its design or a part of it; 5 of the reviews' designs do so in `td_build_project`,
+  for a top-level operator with no family, which it refuses without the wrapper too. The
+  110 designs in a sound wrapper get the answer of the design inside, letter for letter.
 - **One reader for a design** (ticket 59, stages 1 and 2). A design can hold a node's
   children under `operators`, `network.operators`, `children` or the `"parent"` form, and
   its parameters under `params`, `parameters`, `expressions` or a list of expressions

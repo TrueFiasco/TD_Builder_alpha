@@ -287,6 +287,12 @@
 - **Network-pattern shaders sample `vUV.st`** (ticket 54): five lines in
   `td_network_patterns.yaml` that did not compile now do (checked on 2025.33550);
   `tests/unit/test_expertise_network_patterns.py` is new.
+- **The how-to skill has a file for panels and palette components** (ticket 121, the waiting
+  half of ticket 47). The new `ui.md` says to load a palette component from its `.tox` and
+  never to rebuild one by cloning (a Lister rebuilt that way is dead, with no error), and that
+  a Lister's `Sortcols` and `Filtercols` take column numbers. `SKILL.md` names the file in its
+  table. Both facts were seen on 2025.33550 and have a KB recipe that takes effect at the next
+  KB rebuild. The correction ticket 47 asks for in `ui_design_patterns.yaml` was made before.
 - **The how-to skill is a short core with seven files beside it** (ticket 112). Claude Code
   puts back only the first 5,000 tokens of a skill after a context compaction, and more than
   half of `td-builder-howto` lay after that point. Its `SKILL.md` goes from 41,893 to 15,023

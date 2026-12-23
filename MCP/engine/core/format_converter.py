@@ -186,6 +186,7 @@ class FormatConverter:
             root_comp=meta.get("root_comp", "project1")
         )
 
+        written_at = _wires.inputs_at(builder_json)    # before two descriptions are joined
         builder_json, part_problems = self._as_built(builder_json, meta)
 
         # Every node is checked before conversion: a malformed one becomes a sentence in
@@ -216,10 +217,12 @@ class FormatConverter:
         except Exception:  # noqa: BLE001 -- lists that cannot be walked set nothing
             registry_cache["listed"] = {}
         input_notes: List[str] = []
+        missing_ends: List[dict] = []
         problems.extend(part_problems)
         problems.extend(_wires.design_wire_problems(
             builder_json, lambda node: self._wire_component_inputs(node, registry_cache),
-            self._wire_input_limits, input_notes))
+            self._wire_input_limits, input_notes, missing=missing_ends,
+            docked_specs=_node_layout.load_docked_specs()))
         if problems:
             raise DesignError(problems)
 
@@ -231,11 +234,15 @@ class FormatConverter:
 
         # The input each wire goes to, decided as the builder decides it (per-operator
         # `inputs` and top-level `connections` together).
+        entries: Dict[int, str] = {}    # id(Input or Connection) -> where the caller wrote it
         top_wires = self._place_top_level_wires(top_level, nodes, operators,
-                                                metadata.root_comp, registry_cache)
+                                                metadata.root_comp, registry_cache,
+                                                written_at, entries)
 
         # Extract connections from per-operator inputs (existing path)
         connections = self._extract_connections_from_operators(operators)
+        # ... and in step with it where each of them is written (ticket 157)
+        wire_places = [entries.get(id(inp)) for op in operators for inp in op.inputs]
 
         # Also accept top-level `connections` array — same shape ToeBuilderBridge accepts.
         # Purely additive: if absent, behavior is unchanged.
@@ -245,6 +252,7 @@ class FormatConverter:
                 key = (resolved.source, resolved.target, resolved.target_input)
                 if key not in seen:
                     connections.append(resolved)
+                    wire_places.append(entries.get(id(resolved)))
                     seen.add(key)
 
         # Create network
@@ -255,6 +263,15 @@ class FormatConverter:
             operators=operators,
             connections=connections
         )
+        # Where the caller wrote each of ``connections``: the stages name a wire by it
+        # (core/wires.py connection_place), never by its place in this list.
+        network.wire_places = wire_places
+        # The wires inside a component are not in ``connections``: the ends of them that
+        # name no operator, for the reference stage (path, end, place).
+        network.nested_missing_ends = [
+            {"end": m["end"], "path": f"/{metadata.root_comp}/{m['path']}",
+             "place": _wires.place_of(f"/{metadata.root_comp}/{m['entry']}", m["end"])}
+            for m in missing_ends]
         # A design whose operators name a "parent" is read the way the .tox builder groups
         # them, unless it says it is a .toe (meta.mode), which does not read "parent".
         as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
@@ -839,24 +856,27 @@ class FormatConverter:
         return [d["name"] for d in io["inputs"]], io["index_authority"], tox
 
     def _place_top_level_wires(self, top_level, nodes, operators, root_comp: str,
-                               registry_cache: Dict[str, Any]) -> List[Connection]:
+                               registry_cache: Dict[str, Any], written_at,
+                               entries: Dict[int, str]) -> List[Connection]:
         """Top-level wires and the top-level operators' own `inputs`, numbered the way
         the builder numbers them (core/wires.py): a wire's number decides its input,
         'op/in2' on an ordinary operator is input 1, a number into a registered palette
         component names its In op, and wires without a number take the free inputs in
         the order given. Fills each operator's `inputs`; returns the top-level wires as
-        Connections. Only readable wires arrive here (the rest are DesignErrors)."""
+        Connections. Only readable wires arrive here (the rest are DesignErrors).
+        ``entries`` receives where the design holds each Input and Connection made here
+        (``written_at``: core/wires.py ``inputs_at``)."""
         by_name = {op.name: (node, op) for node, op in zip(nodes, operators)}
         plain = {n for n, (_, op) in by_name.items()
                  if not (op.custom_data or {}).get("component_io")}
         wires = []
-        for conn in top_level:
+        for i, conn in enumerate(top_level):
             w, _ = _wires.read_wire(conn, "")
             if w:
-                wires.append(dict(w, op=None))
+                wires.append(dict(w, op=None, entry=f"connections[{i}]"))
         for node, op in zip(nodes, operators):
             got, _ = _wires.read_op_inputs(node, "")
-            wires.extend(dict(w, op=op) for w in got)
+            wires.extend(dict(w, op=op, entry=written_at(node, w["at"])) for w in got)
         groups: Dict[str, List[dict]] = {}
         for w in wires:
             d = [p for p in w["to"].split("/") if p]
@@ -887,15 +907,21 @@ class FormatConverter:
             placed, _ = _wires.place(target, ws)
             for slot, w in placed:
                 w["slot"] = slot
+        top_wires = []
         for w in wires:
             if w["op"] is not None:
-                w["op"].inputs.append(Input(index=w["slot"], src=w["from"]))
+                made = Input(index=w["slot"], src=w["from"])
+                w["op"].inputs.append(made)
+            else:
+                made = Connection(
+                    source=self._resolve_name_to_path(w["from"], operators, root_comp),
+                    target=self._resolve_name_to_path(w["to"], operators, root_comp),
+                    source_output=0, target_input=w["slot"])
+                top_wires.append(made)
+            entries[id(made)] = w["entry"]
         for op in operators:
             op.inputs.sort(key=lambda i: i.index)
-        return [Connection(source=self._resolve_name_to_path(w["from"], operators, root_comp),
-                           target=self._resolve_name_to_path(w["to"], operators, root_comp),
-                           source_output=0, target_input=w["slot"])
-                for w in wires if w["op"] is None]
+        return top_wires
 
     def _resolve_name_to_path(
         self,

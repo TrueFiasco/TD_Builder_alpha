@@ -51,6 +51,22 @@
     the file as given. What TouchDesigner shows for it after loading is not measured; set
     by script, such a menu falls to its first entry (ticket 159).
   - `td_convert` keeps the form. A component of a list may use it.
+- **`td_validate` reads a parameter value the way the build does** (ticket 166). At the top
+  level of a design it refused every value written as an object under `params`,
+  `{"expr": "me.digits"}` included, with a message that printed a piece of the schema. The
+  build takes that form, and under `parameters` the same value was valid, as was an object
+  no build reads.
+  - Each form the build reads is valid under both keys: the plain value, `{"expr"}`,
+    `{"expression"}`, `{"value"}` with or without `"mode"`, `{"raw"}`, and a list of them.
+  - An object no build reads (`{"x": 1}`, `{"value": None}`) is refused under both keys and
+    at any depth, by `td_validate` and the build with one sentence, before anything is
+    written. Every such value of a design is named, not only the first.
+  - Two objects the build wrote into the file as their own Python text: a component of
+    `resolution` is now read like one of any other list (`[{"expr": "me.par.w"}, 32]`
+    writes the expression), and an object in a list for a parameter the build does not
+    split is refused with a sentence that says how to write it.
+  - Unchanged: an unknown parameter name is reported under `params` at the top level only
+    (the owner's ruling of 23 December 2026).
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"
@@ -1428,6 +1444,14 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **The live tools never send the bridge token through a proxy** (ticket 182). With a proxy
+  set in the environment (`HTTP_PROXY`, `ALL_PROXY`) or switched on in the Windows settings,
+  each live call went to that proxy first, in plain text, with the token and the script in
+  it, even for TouchDesigner on the same machine. The live client and the three scripts that
+  talk to a running TouchDesigner now always connect directly. If your machine had a proxy
+  set while you used the live tools, make a new token: delete `~/.td_builder/api_token`
+  (and clear `TD_API_TOKEN` if you set it), then restart TouchDesigner and the client.
+  A TouchDesigner that was reached only through a proxy needs an SSH tunnel now.
 - **The skill lint sees every file of a skill folder, and installs nothing it did not see**
   (ticket 147, code review of 23 December 2026, finding 52; lint, installer and tests, no
   guidance text). The folder rules of ticket 114 read `.md` files only, so a `.txt`,
@@ -2256,6 +2280,29 @@
   design's form and says the type sentence once that is gone, while the tool says the
   type first; and `td_validate` refuses an operator with no `"name"`, which the build
   writes as `op0`.
+- **A finding about a wire names the place where the design holds that wire** (ticket 157;
+  finding 56 of the review of pull request 207). `td_validate` counted a wire's `location`
+  in the validator's own list, which holds the wires written on operators
+  (`"inputs": [...]`) before the design's `connections`. With two operators that name
+  their input and one connection, a fault in that connection was called
+  `connections[2].to`, an entry the design does not have. The place is now the caller's:
+  `connections[N].from` or `.to`, N counted in the design's own list, and
+  `operators[K].inputs[M]` for a wire written on an operator. The reference, component and
+  family findings all use it. `td_build_project` writes the same place in brackets after
+  its sentence about a wire: a source that names no operator, a wire that could not be
+  written, and the In and Out ops of a palette or external component. Both tools read it
+  from `MCP/engine/core/wires.py`.
+  Inside a component the place is a path, as for an operator's type:
+  `/project1/c.connections[0].to`, `/project1/c/b.inputs[0]`. There `td_validate` had no
+  finding at all: **it called a wire to an operator that does not exist valid, and only the
+  build refused it. It now reports that wire**, in the sentence it has at the top level.
+  Measured with KB 0.2.2: on the 925 designs of ticket 150, plain and verbose, all 1,850
+  answers are byte for byte the same (no design there has a wire fault and a wire on an
+  operator). On 50 of them with every second connection written as an input and one
+  connection to nowhere added, all 100 answers are equal once `location` is taken out, and
+  112 wire locations changed. On 170 random designs, flat and up to two components deep,
+  both tools name the place of each of the 97 broken wires, and none of the 52 sound
+  designs with wires inside a component is refused.
 - **`td_validate` stops a very long list of findings at the answer budget, and its command
   line says where too** (ticket 150; the offline server's answer and the command line; the
   validator is unchanged). The tool listed every finding: 400 operators of a type that does

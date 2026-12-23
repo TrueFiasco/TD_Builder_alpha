@@ -129,6 +129,12 @@ cross-origin responses or complete a preflight for the `Authorization` header.
   untrusted LAN, switch on the local-only lock (the traffic then stays on the
   machine) or tunnel it (SSH/VPN). **TLS is out of scope this release** — token
   auth is the control, not confidentiality.
+- **No proxy.** The client, and the scripts that measure a running TouchDesigner, connect
+  to `TD_API_URL` directly, also when a proxy is set in the environment or in the Windows
+  settings. Up to and including 0.2.1 they followed such a proxy, which then received the
+  token and every script in plain text. If the machine had a proxy set while you used the
+  live tools, rotate the token (above). A TouchDesigner that can only be reached through a
+  proxy needs an SSH tunnel.
 - **The token does not expire.** Rotate it by hand (above).
 - **Request size.** Since MCP API 1.11.0 a body over 8 MiB
   (`TD_BUILDER_LIVE_MAX_REQUEST_BYTES`) is refused with HTTP 413 before it is

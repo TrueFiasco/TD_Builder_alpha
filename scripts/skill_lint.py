@@ -13,19 +13,27 @@ rules file's exclude list are skipped). The checks:
   * description-length  -- the description fits the limits the clients state
   * link-inside-skill   -- no link in the skill's Markdown leaves its folder:
                            an installed copy carries only that folder
-  * link-resolves       -- every link inside the folder finds its file
+  * link-resolves       -- every link inside the folder finds its file, among
+                           the files the installer copies
   * link-anchor         -- a link's #section names a heading of its file
   * size-budget         -- SKILL.md stays within the budget the rules state
   * file-budget         -- every other Markdown file stays within its budget
 
-A skill that is a folder of Markdown files (ticket 114) also gets:
+A skill folder that holds more than SKILL.md (ticket 114) also gets:
 
-  * linked-from-skill   -- every other Markdown file is linked from SKILL.md
-                           itself, not only through another file
+  * linked-from-skill   -- every other file is linked from SKILL.md itself,
+                           not only through another file
   * map                 -- SKILL.md has the map table the rules name, and
-                           every other file has exactly one row in it
+                           every other file, of any kind, has exactly one row
   * table-of-contents   -- a long file lists its sections near its top
   * repeated-line       -- no long line stands in two files of one skill
+
+A skill's files are what skill_files() lists, and scripts/install_skills.py
+copies exactly that list (ticket 147): a file the lint never saw cannot reach an
+installed copy. Markdown (.md, .markdown, .mdx) also gets the text rules: links,
+budgets, contents, repeats. Text inside fenced code or an HTML comment is no
+heading, link or map: a renderer hides a comment, and Claude Code strips them
+from CLAUDE.md before the model reads it.
 
 Every limit, and where it comes from, lives in scripts/skill_lint_rules.json.
 Faults the repo has today and that other work removes are listed there under
@@ -99,6 +107,34 @@ def find_skills(root: Path, rules: dict) -> list[Path]:
         if skill_file in filenames:
             found.append(Path(dirpath))
     return sorted(found)
+
+
+# ---------------------------------------------------------------------------
+# The files of a skill: one list for the lint and the installer (ticket 147)
+# ---------------------------------------------------------------------------
+SKIP_DIRS = {"__pycache__"}
+SKIP_SUFFIXES = {".pyc", ".pyo"}
+MARKDOWN_SUFFIXES = (".md", ".markdown", ".mdx")
+
+
+def skill_files(skill_dir: Path) -> list[str]:
+    """Every file of a skill folder, as sorted skill-relative posix paths: the
+    files the lint checks and the files scripts/install_skills.py copies. Left
+    out: dot files and dot folders, __pycache__, compiled Python, and links
+    (never followed)."""
+    out = []
+    for root, dirs, files in os.walk(skill_dir, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
+        for f in files:
+            p = Path(root) / f
+            if f.startswith(".") or p.suffix in SKIP_SUFFIXES or p.is_symlink():
+                continue
+            out.append(p.relative_to(skill_dir).as_posix())
+    return sorted(out)
+
+
+def is_markdown(rel: str) -> bool:
+    return rel.lower().endswith(MARKDOWN_SUFFIXES)
 
 
 # ---------------------------------------------------------------------------
@@ -213,19 +249,46 @@ _HTML_LINK = re.compile(r"""(?:href|src)\s*=\s*["']([^"']+)["']""", re.IGNORECAS
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
 
 
-def outside_fences(text: str):
-    """(line, text) for each line of Markdown that is not inside fenced code."""
+def _cut_comments(line: str, in_comment: bool) -> tuple[str | None, bool]:
+    """``line`` with its HTML comments cut out, and whether a comment is still
+    open at its end. None when the whole line is inside a comment. A ``<!--``
+    in inline code is text."""
+    marks = _CODE_SPAN.sub(lambda m: " " * len(m.group(0)), line)  # same length
+    kept: list[str] = []
+    i = 0
+    while True:
+        if in_comment:
+            j = marks.find("-->", i)
+            if j < 0:
+                return ("".join(kept) if kept else None), True
+            i, in_comment = j + 3, False
+        else:
+            j = marks.find("<!--", i)
+            if j < 0:
+                kept.append(line[i:])
+                return "".join(kept), False
+            kept.append(line[i:j])
+            i, in_comment = j + 4, True
+
+
+def visible_lines(text: str):
+    """(line, text) for each line of Markdown a reader sees: fenced code left
+    out, HTML comments cut out (a fence mark inside a comment is text)."""
     fence: str | None = None
+    in_comment = False
     for lineno, line in enumerate(text.split("\n"), 1):
-        m = _FENCE.match(line)
-        if fence is not None:
-            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
-                fence = None
-            continue
-        if m:
-            fence = m.group(1)
-            continue
-        yield lineno, line
+        if not in_comment:
+            m = _FENCE.match(line)
+            if fence is not None:
+                if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
+                    fence = None
+                continue
+            if m:
+                fence = m.group(1)
+                continue
+        kept, in_comment = _cut_comments(line, in_comment)
+        if kept is not None:
+            yield lineno, kept
 
 
 def links_in_line(line: str) -> list[str]:
@@ -236,8 +299,8 @@ def links_in_line(line: str) -> list[str]:
 
 
 def iter_links(text: str):
-    """(line, target) for each link in Markdown text, skipping code."""
-    for lineno, line in outside_fences(text):
+    """(line, target) for each link in Markdown text, skipping code and comments."""
+    for lineno, line in visible_lines(text):
         for target in links_in_line(line):
             yield lineno, target
 
@@ -284,9 +347,9 @@ _TABLE_SEPARATOR = re.compile(r"^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$")
 
 
 def headings(text: str) -> list[tuple[int, int, str]]:
-    """(line, level, text) for each ATX heading outside fenced code."""
+    """(line, level, text) for each ATX heading outside fenced code and comments."""
     out = []
-    for lineno, line in outside_fences(text):
+    for lineno, line in visible_lines(text):
         m = _HEADING.match(line)
         if m:
             out.append((lineno, len(m.group(1)), m.group(2).strip()))
@@ -316,7 +379,7 @@ def anchor_ids(text: str) -> set[str]:
         n = seen.get(slug, 0)
         seen[slug] = n + 1
         ids.add(slug if n == 0 else f"{slug}-{n}")
-    for _, line in outside_fences(text):
+    for _, line in visible_lines(text):
         ids.update(m.group(1).lower() for m in _HTML_ID.finditer(line))
     return ids
 
@@ -344,7 +407,7 @@ def table_rows_under(text: str, heading: str) -> list[tuple[int, list[str], str]
             rows.append((ln, cells, s))
         block.clear()
 
-    for lineno, line in outside_fences(text):
+    for lineno, line in visible_lines(text):
         if start < lineno < end and line.strip().startswith("|"):
             block.append((lineno, line.strip()))
         elif block:
@@ -424,16 +487,10 @@ def _check_size(text: str, md: str, skill: str, rules: dict, findings: list[Find
             f"scripts/skill_lint_rules.json on purpose"))
 
 
-def skill_markdown(skill_dir: Path) -> dict[str, str]:
-    """Every Markdown file of a skill folder: {skill-relative path: text}, sorted."""
-    files: dict[str, str] = {}
-    for dirpath, dirnames, filenames in os.walk(skill_dir):
-        dirnames.sort()
-        for fname in sorted(filenames):
-            if fname.lower().endswith(".md"):
-                path = Path(dirpath) / fname
-                files[_rel(skill_dir, path)] = _read(path)
-    return dict(sorted(files.items()))
+def skill_markdown(skill_dir: Path, listed: list[str] | None = None) -> dict[str, str]:
+    """The Markdown files among a skill's files: {skill-relative path: text}, sorted."""
+    listed = skill_files(skill_dir) if listed is None else listed
+    return {rel: _read(skill_dir / rel) for rel in listed if is_markdown(rel)}
 
 
 def _check_file_budget(files: dict[str, str], skill: str, rules: dict,
@@ -451,8 +508,8 @@ def _check_file_budget(files: dict[str, str], skill: str, rules: dict,
             f"file of its subject, or split the file and give the new one a row in the map"))
 
 
-def _check_links(skill_dir: Path, skill: str, files: dict[str, str], rules: dict,
-                 findings: list[Finding]) -> None:
+def _check_links(skill_dir: Path, skill: str, files: dict[str, str], listed: list[str],
+                 rules: dict, findings: list[Finding]) -> None:
     lr = rules["links"]
     ids_of: dict[str, set[str]] = {}
 
@@ -473,11 +530,25 @@ def _check_links(skill_dir: Path, skill: str, files: dict[str, str], rules: dict
                     f"installed copy carries only that folder, so the link breaks there. "
                     f"Write the path as plain text, or move the file into the skill folder"))
                 continue
-            if kind == "inside" and lr["must_resolve"] and not (skill_dir / inner).exists():
-                findings.append(Finding(
-                    "link-resolves", md, lineno, skill, shown,
-                    f"links to {shown!r}, but {skill}/{inner} does not exist"))
-                continue
+            if kind == "inside" and lr["must_resolve"]:
+                where = skill_dir / inner
+                if not where.exists():
+                    findings.append(Finding(
+                        "link-resolves", md, lineno, skill, shown,
+                        f"links to {shown!r}, but {skill}/{inner} does not exist"))
+                    continue
+                if not where.is_dir() and inner not in listed:
+                    same = [f for f in listed if f.lower() == inner.lower()]
+                    why = (f"the file is {same[0]}: a name differing in case breaks on a "
+                           f"case-sensitive disk" if same else
+                           "the installer does not copy it (it leaves out dot files, dot "
+                           "folders, __pycache__, compiled Python and links)")
+                    findings.append(Finding(
+                        "link-resolves", md, lineno, skill, shown,
+                        f"links to {shown!r}, but {why}, so the link breaks in an "
+                        f"installed copy. Link the file by its name, or move it out of "
+                        f"the left-out places"))
+                    continue
             # The #section part: a link inside the folder, or one within this file.
             fragment = link_fragment(target)
             if not lr["anchors_match_a_heading"] or not fragment:
@@ -499,12 +570,14 @@ def _check_links(skill_dir: Path, skill: str, files: dict[str, str], rules: dict
                     f"that exists, or give the heading back its old wording"))
 
 
-def _check_folder(skill: str, files: dict[str, str], rules: dict,
+def _check_folder(skill: str, files: dict[str, str], listed: list[str], rules: dict,
                   findings: list[Finding]) -> None:
-    """The rules for a skill that is a folder of Markdown files (ticket 114)."""
+    """The rules for a skill folder that holds more than SKILL.md (ticket 114):
+    every other file, of any kind, is linked from SKILL.md and has its map row
+    (ticket 147); the Markdown ones also get the contents and repeat rules."""
     fr = rules["folder"]
     skill_file = rules["scan"]["skill_file"]
-    others = [f for f in files if f != skill_file]
+    others = [f for f in listed if f != skill_file]
     core = files.get(skill_file)
     if core is None or not others:
         return
@@ -566,11 +639,11 @@ def _check_folder(skill: str, files: dict[str, str], rules: dict,
     # A table of contents in a long file.
     tr = fr["table_of_contents"]
     if tr["enabled"]:
-        for md_in_skill in others:
+        for md_in_skill in (f for f in others if f in files):
             text = files[md_in_skill]
             if len(text.splitlines()) <= tr["min_lines"]:
                 continue
-            items = [m.group(1) for ln, line in outside_fences(text)
+            items = [m.group(1) for ln, line in visible_lines(text)
                      if ln <= tr["within_first_lines"] for m in [_LIST_ITEM.match(line)] if m]
             item_frags = {link_fragment(t).lower() for item in items for t in links_in_line(item)}
             item_text = [_plain(i).lower() for i in items]
@@ -591,7 +664,7 @@ def _check_folder(skill: str, files: dict[str, str], rules: dict,
     if rr["enabled"]:
         places: dict[str, list[tuple[str, int]]] = {}
         for md_in_skill, text in files.items():
-            for lineno, line in outside_fences(text):
+            for lineno, line in visible_lines(text):
                 s = line.strip()
                 if len(s) >= rr["min_chars"] and re.search(r"[^\W\d_]", s):
                     places.setdefault(s, []).append((md_in_skill, lineno))
@@ -631,13 +704,14 @@ def lint(root: Path, rules: dict) -> tuple[list[Finding], list[tuple[Finding, di
         skill = _rel(root, skill_dir)
         skill_rels.add(skill)
         md = _rel(root, skill_dir / skill_file)
-        files = skill_markdown(skill_dir)
+        listed = skill_files(skill_dir)
+        files = skill_markdown(skill_dir, listed)
         text = files.get(skill_file, _read(skill_dir / skill_file))
         _check_front_matter(text, md, skill, skill_dir.name, rules, findings)
         _check_size(text, md, skill, rules, findings)
         _check_file_budget(files, skill, rules, findings)
-        _check_links(skill_dir, skill, files, rules, findings)
-        _check_folder(skill, files, rules, findings)
+        _check_links(skill_dir, skill, files, listed, rules, findings)
+        _check_folder(skill, files, listed, rules, findings)
 
     for skill in rules["size_budget"]["per_skill"]:
         if skill not in skill_rels:

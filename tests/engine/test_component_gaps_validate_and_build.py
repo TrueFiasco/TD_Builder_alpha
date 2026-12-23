@@ -255,7 +255,7 @@ def test_with_its_family_both_tools_take_it(srv, tmp_path, op):
 
 
 # ---------------------------------------------------------------------------
-# A wire between two families: td_validate refuses it, the build writes it (known issue)
+# A wire between two families
 # ---------------------------------------------------------------------------
 def _stage_errors(design):
     from api.validate import build_validation_stack
@@ -265,26 +265,37 @@ def _stage_errors(design):
 
 
 @pytest.mark.requires_kb
-@pytest.mark.parametrize("design, said, target, wrote", [
-    ({"operators": [{"name": "ch", "type": "noise", "family": "CHOP"},
-                    {"name": "t", "type": "chopto", "family": "TOP"}],
-      "connections": [{"from": "ch", "to": "t"}]},
-     "Cannot connect CHOP to TOP", "t", "op('ch')"),
-    ({"operators": [{"name": "geo1", "type": "geo", "family": "COMP"},
-                    {"name": "cam1", "type": "camera", "family": "COMP"},
-                    {"name": "r", "type": "render", "family": "TOP",
-                     "parameters": {"geometry": "geo1", "camera": "cam1"}}],
-      "connections": [{"from": "geo1", "to": "r"}]},
-     "Cannot connect COMP to TOP", "r", "geo1"),
-], ids=["into a conversion operator", "repeating a reference"])
-def test_a_wire_between_two_families_is_refused_by_td_validate_and_written_by_the_build(
-        tmp_path, design, said, target, wrote):
-    """Pinned, not wanted: docs/KNOWN_ISSUES.md, "A wire between two families". Either
-    fix changes an answer for designs that build today, so it waits for a decision."""
+def test_the_first_wire_into_a_conversion_operator_is_valid_and_written(tmp_path):
+    """Ticket 88. td_validate refused it ("Cannot connect CHOP to TOP") and the build
+    wrote it, as the parameter that names the source: a difference the known issues
+    listed. The logical stage now knows the seven conversion operators."""
+    design = {"operators": [{"name": "ch", "type": "noise", "family": "CHOP"},
+                            {"name": "t", "type": "chopto", "family": "TOP"}],
+              "connections": [{"from": "ch", "to": "t"}]}
     assert wires.design_wire_problems(design) == []
     assert _validate_refusal(design) == []
-    assert any(said in message for message in _stage_errors(design))
+    assert _stage_errors(design) == []
     built = _build(tmp_path, design)
     root = Path(built.output_dir) / "p.toe.dir" / "project1"
     assert built.wires_written == 1 and built.build_warnings == []
-    assert wrote in (root / f"{target}.parm").read_text(encoding="utf-8")
+    assert "op('ch')" in (root / "t.parm").read_text(encoding="utf-8")
+
+
+@pytest.mark.requires_kb
+def test_a_wire_that_repeats_a_reference_is_refused_by_td_validate_and_written_by_the_build(
+        tmp_path):
+    """Pinned, not wanted: docs/KNOWN_ISSUES.md, "A wire between two families". The
+    Render TOP wired from its Geometry COMP stays refused by td_validate until the built
+    file has been tried in TouchDesigner (ticket 88)."""
+    design = {"operators": [{"name": "geo1", "type": "geo", "family": "COMP"},
+                            {"name": "cam1", "type": "camera", "family": "COMP"},
+                            {"name": "r", "type": "render", "family": "TOP",
+                             "parameters": {"geometry": "geo1", "camera": "cam1"}}],
+              "connections": [{"from": "geo1", "to": "r"}]}
+    assert wires.design_wire_problems(design) == []
+    assert _validate_refusal(design) == []
+    assert any("Cannot connect COMP to TOP" in message for message in _stage_errors(design))
+    built = _build(tmp_path, design)
+    root = Path(built.output_dir) / "p.toe.dir" / "project1"
+    assert built.wires_written == 1 and built.build_warnings == []
+    assert "geo1" in (root / "r.parm").read_text(encoding="utf-8")

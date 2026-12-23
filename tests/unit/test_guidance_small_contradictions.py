@@ -20,6 +20,11 @@ Two more, from the code review of 2026-12-23 (ticket 146, finding 54):
   6. pops-and-rendering.md sent the reader to `find_similar_networks` "with the
      right keywords"; that tool takes an example's id, no words.
 
+And one that keeps a new line true (ticket 148):
+
+  7. offline.md names two answer fields that say where a new operator starts; both must
+     be fields the server's answers really have.
+
 Hermetic: reads files, and the two servers' own tool lists (no KB, no TouchDesigner).
 """
 from __future__ import annotations
@@ -256,3 +261,17 @@ def test_every_argument_the_skill_passes_is_one_the_tool_has(tool_arguments):
                     wrong.append(f"{p.name}: {m.group(1)}({arg}=...)")
     assert seen >= 15, f"the parser found only {seen} arguments: did the layout change?"
     assert wrong == []
+
+
+# --- 7. the fields that say where a new operator starts ------------------------
+
+def test_offline_names_the_starting_value_fields_the_server_gives(tool_arguments):
+    line = next((x for x in _read(SKILL_DIR / "offline.md").splitlines()
+                 if x.startswith("**A parameter a design leaves out**")), "")
+    names = set(re.findall(r"`([a-z]+(?:_[a-z]+)+)`", line))
+    fields = names - set(tool_arguments)
+    assert {"get_operator_info", "get_parameter_detail"} <= names
+    assert len(fields) == 2, f"one field for each of the two answers: {sorted(fields)}"
+    server = _read(SERVER)
+    missing = [f for f in sorted(fields) if f'"{f}"' not in server]
+    assert missing == [], f"no answer of the server has these fields: {missing}"

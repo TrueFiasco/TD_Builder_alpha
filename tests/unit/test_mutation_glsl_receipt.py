@@ -239,9 +239,20 @@ def test_glsl_status_note_names_shader_source(client_mod):
 def test_glsl_status_note_ok_is_quiet(client_mod):
     note = client_mod._glsl_status_note({
         "checked_node": "/project1/glsl1", "compile_failed": False, "is_glsl": True,
+        "compiled": True,
     })
     assert "✅" in note and "OK" in note
     assert "FAILED" not in note and "outputattrs" not in note
+
+
+def test_glsl_status_note_without_the_compile_word_is_no_ok(client_mod):
+    """Ticket 79: "no failure" is not "compiled". A receipt that does not say
+    ``compiled`` (a component older than MCP API 1.16.0) gets no OK."""
+    note = client_mod._glsl_status_note({
+        "checked_node": "/project1/glsl1", "compile_failed": False, "is_glsl": True,
+    })
+    assert "✅" not in note and "OK" not in note
+    assert "does not say whether the shader was compiled" in note
 
 
 def test_glsl_status_note_absent_when_not_glsl(client_mod):
@@ -321,6 +332,7 @@ def test_update_client_renders_compile_failure(client_mod, monkeypatch):
 def test_glsl_status_note_names_a_missing_output_attribute(client_mod):
     note = client_mod._glsl_status_note({
         "checked_node": "/project1/glsl1", "is_glsl": True, "ok": True, "compile_failed": False,
+        "compiled": True,
         "missing_output_attributes": {"names": ["Cd"], "attrclass": "point",
                                       "present": ["P", "N", "Tex"]},
     })

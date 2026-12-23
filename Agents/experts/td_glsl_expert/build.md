@@ -194,20 +194,22 @@ float t = uPhase;
 > **Auto-docked shader DATs (preferred — the builder does the wiring).**
 > `get_operator_info` returns a `docked_dats` block for every GLSL op. Those helper DATs
 > — the `*_pixel` / `*_compute` (and `*_vertex` for MATs) shader DATs plus the `*_info`
-> DAT — are created, **docked, file-backed, and wired by the BUILDER**, exactly as a live
+> DAT — are created, **docked, filled, and wired by the BUILDER**, exactly as a live
 > `create()` would. **Do not hand-create them and do not set `pixeldat`/`computedat`/
 > `vertexdat` yourself.** Put your shader in the GLSL op's `shader` field (a vertex shader
-> in `vertex`); the builder writes `shaders/<op>_pixel.glsl` and links it:
+> in `vertex`); the builder embeds it in `<op>_pixel`, so the built `.toe` or `.tox` is one
+> self-contained file. Only with design-level `"standalone": false` does it write
+> `shaders/<op>_pixel.glsl` and link it by relative path (the answer's `files_needed` lists
+> the files to keep beside the project):
 > ```json
 > { "name": "glsl1", "type": "glslTOP", "family": "TOP",
 >   "shader": "out vec4 fragColor;\nvoid main() { fragColor = vec4(1,0,0,1); }" }
 > ```
-> → the builder emits `glsl1_pixel` (file `shaders/glsl1_pixel.glsl`), `glsl1_compute`,
-> and `glsl1_info`, all docked to `glsl1`, with `pixeldat`/`computedat` set for you. The
+> → the builder emits `glsl1_pixel` (holding the shader), `glsl1_compute`, and
+> `glsl1_info`, all docked to `glsl1`, with `pixeldat`/`computedat` set for you. The
 > manual "separate Text DAT + `pixeldat`" pattern below still works (set `pixeldat` yourself
-> and the builder respects it, skipping its own pixel DAT), but prefer the `shader` field — the
-> shader then lives on disk
-> where it's meant to be edited, not poked into TD live.
+> and the builder respects it, skipping its own pixel DAT), but prefer the `shader` field: the
+> design then holds the shader, and a rebuild puts it back.
 
 ### WRONG - Inline Code in Parameters
 ```json

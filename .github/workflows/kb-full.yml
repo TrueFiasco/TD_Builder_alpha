@@ -126,10 +126,11 @@ jobs:
             | tee -a "$GITHUB_STEP_SUMMARY"
 
       # Seeded scorer tests (design acceptance 4/5 + §12 R-1/R-2/R-3): pure
-      # scoring logic over synthetic transcripts + ToxBuilder-built artifacts
-      # (needs the KB for type grounding, so it lives on this lane, not the
-      # hermetic one). No pinned floor — additive, not part of the 143.
-      # The three artifact-collapse tests self-skip here (no TouchDesigner ->
+      # scoring logic over synthetic transcripts + ToxBuilder-built artifacts.
+      # They need no KB and also run on every pull request (ci.yml, hermetic
+      # lane, with a pass floor, since ticket 67); here they run with the full
+      # dependency set. No pinned floor — additive, not part of the 143.
+      # The artifact-collapse tests self-skip here (no TouchDesigner ->
       # no toecollapse on hosted runners); the rest are TD-free and this step
       # stays a HARD gate for them — no continue-on-error.
       - name: Agent-eval scorer tests (seeded acceptance demos)
@@ -147,8 +148,16 @@ jobs:
       # by looking the tool up, never by catching an error) and the rest are
       # replayed and compared against the committed baseline. Exit codes:
       # 0 compared clean, 1 regression (or a gate scenario failed), 2 a scenario
-      # errored, 3 comparison refused (identity drift); 1 without the compare
-      # summary line, or anything else, = crash.
+      # errored, 3 comparison refused (identity drift), 4 fewer scenarios
+      # compared than LANE_R_MIN_COMPARED; 1 without the compare summary line,
+      # or anything else, = crash.
+      # LANE_R_MIN_COMPARED is the number a runner without TouchDesigner
+      # compares today: s09, s14, s19, s20, s21 (s18 is replayed but has no
+      # pass rate in the baseline, so it is not compared). A compare below it
+      # guarded less than it claims, so it is red, like the other lanes' pass
+      # floors. eval/agent_eval/tests/test_nightly_replay.py checks this number
+      # against the committed baseline and scenarios: a scenario that joins or
+      # leaves the compared set moves it, in the same pull request.
       # Every non-zero code turns this step and the job RED with an annotation.
       # No continue-on-error (removed 2026-12): with it, the step died at a
       # fixture build on every nightly since bring-up and still showed green,
@@ -160,11 +169,14 @@ jobs:
       - name: Agent-eval Lane R (replay-gate)
         if: ${{ !cancelled() }}
         shell: bash
+        env:
+          LANE_R_MIN_COMPARED: "5"
         run: |
           set +e
           python eval/agent_eval/run_agent_eval.py --lane replay --no-stage \
             --run-id "ci-${GITHUB_RUN_ID}" \
             --compare eval/agent_eval/baseline.json \
+            --min-compared "$LANE_R_MIN_COMPARED" \
             > lane_r.out 2> >(tee lane_r.err >&2)
           rc=$?
           wait
@@ -181,9 +193,16 @@ jobs:
                echo "::error title=Lane R error::$verdict - see lane_r.err in the kb-full-run artifact" ;;
             3) verdict="REFUSED: the baseline identity no longer matches, nothing was compared"
                echo "::error title=Lane R refused::$verdict - refresh or re-capture the baseline (eval/agent_eval/README.md)" ;;
+            4) verdict="RED: fewer scenarios were compared than the minimum of $LANE_R_MIN_COMPARED"
+               echo "::error title=Lane R compared too few::$verdict - the SKIPPED list and the DELTA table say why the others did not count" ;;
             *) verdict="CRASHED with exit code $rc before finishing"
                echo "::error title=Lane R crashed::$verdict - see the step log" ;;
           esac
+          # Exit 4 outranks 1, so name a regression found in the same run too.
+          regs=$(sed -n 's/^compared [0-9]*, skipped [0-9]*, regressions \([0-9]*\).*/\1/p' lane_r.out | tail -1)
+          if [ "$kind" != 1 ] && [ "${regs:-0}" -gt 0 ]; then
+            echo "::error title=Lane R regression::a scenario regressed vs the baseline - see the DELTA table in the step summary"
+          fi
           {
             echo "### Agent-eval Lane R (replay-gate): $verdict"
             echo '```'

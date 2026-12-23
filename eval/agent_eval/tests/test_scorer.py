@@ -4,11 +4,12 @@ with synthetic transcripts + hand-built artifacts (no KB, no model, no CLI, and
 no live TouchDesigner — the `expect.live` probe is stubbed autouse below).
 
 Run: py -3.11 -m pytest eval/agent_eval/tests/test_scorer.py -q
-Needs the fetched KB: the artifacts these tests score are built with the real
-ToxBuilder, which grounds op types against KB/operators.json. Runs on CI's
-kb-full lane (KB present), not the hermetic (KB-free) lane. The three
-artifact-collapse tests (guarded by _require_toecollapse) additionally need
-TD's toecollapse binary and self-skip on TD-free machines like hosted runners.
+The artifacts these tests score are built with the real ToxBuilder; it needs
+no fetched KB for them (checked 2026-12-23: the whole folder passes with no
+KB/operators.json), so they run on CI's hermetic (KB-free) lane on every pull
+request, and again in the nightly kb-full lane (ticket 67). The
+artifact-collapse tests (guarded by _require_toecollapse) need TD's
+toecollapse binary and self-skip on TD-free machines like hosted runners.
 """
 
 from __future__ import annotations
@@ -951,7 +952,8 @@ def test_compare_excludes_model_fields_for_replay_lane_only(tmp_path):
         "cli_version": "2.1.81 (Claude Code)", "server_version": "0.2.0",
         "kb_manifest_version": "0.2.0", "kb_sha": "k", "tool_inventory_hash": "t",
         "live_tool_inventory_hash": "l", "guidance_hash": "g"},
-        "scenarios": {}}
+        "scenarios": {"s09": {"pass_rate": 1.0}}}
+    s09 = {"s09": [S.ScoreResult(scenario_id="s09", lane="replay", verdict="PASS")]}
     pth = tmp_path / "prior.json"
     pth.write_text(json.dumps(prior), encoding="utf-8")
     ident = dict(prior["identity"], model_id=None, cli_version=None)
@@ -962,7 +964,7 @@ def test_compare_excludes_model_fields_for_replay_lane_only(tmp_path):
 
     # replay sweep: model_id/cli_version excluded -> no refusal (rc 0)
     rc = RA.compare_against(_Args(), {"identity": ident, "lane": "replay",
-                                      "results": {}})
+                                      "results": s09})
     assert rc == 0
     # model sweep with a REAL model mismatch must still refuse (rc 3)
     ident_m = dict(prior["identity"], model_id="some-other-model")
@@ -972,8 +974,8 @@ def test_compare_excludes_model_fields_for_replay_lane_only(tmp_path):
 
 
 # ===========================================================================
-# work_file_re (ticket 17): a docked shader is a file beside a PROJECT build,
-# or text embedded in the DAT of a STANDALONE .tox — either counts, and re /
+# work_file_re (tickets 17, 72): a docked shader is a file beside a LINKED build,
+# or text embedded in the DAT of a STANDALONE one (the default) — either counts, and re /
 # not_re apply to whichever is found.
 # ===========================================================================
 _WF_SPEC = {"tox": "wf.tox", "work_file_re": [
@@ -1051,3 +1053,23 @@ def test_work_file_re_real_standalone_build(tmp_path):
                         "shader": _AUTHORED}]}, "wf")
     assert not (tmp_path / "shaders").exists()
     assert _wf_score(tmp_path) == []
+
+
+def test_work_file_re_real_default_toe_build(tmp_path):
+    # Ticket 72: a .toe embeds its shaders by default, so a scenario globbing
+    # **/shaders/*_pixel.glsl must find the text inside the expanded .toe.dir.
+    _require_toecollapse()
+    for p in (str(AGENT_EVAL_DIR.parents[1]),
+              str(AGENT_EVAL_DIR.parents[1] / "MCP" / "server_core"),
+              str(AGENT_EVAL_DIR.parents[1] / "MCP" / "engine")):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+    ToeBuilderBridge(tmp_path, verbose=False).build_from_design(
+        {"operators": [{"name": "glsl1", "type": "glsl", "family": "TOP",
+                        "shader": _AUTHORED}]}, "wf")
+    assert not (tmp_path / "shaders").exists()
+    res = S.ScoreResult(scenario_id="wf", lane="replay", verdict="PASS")
+    S._score_artifact({"toe": "wf.toe", "work_file_re": _WF_SPEC["work_file_re"]},
+                      None, tmp_path, res)
+    assert res.failures == [], res.failures

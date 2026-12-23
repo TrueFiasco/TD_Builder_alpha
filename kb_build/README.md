@@ -54,6 +54,12 @@ written outside the repository: it holds machine values) and a new corrections f
 descriptions and operator summaries are Derivative's: they are read from the installed
 TouchDesigner and never go into the tracked file.
 
+**Checked facts.** A fact about one operator goes in `common.OP_SUMMARY_NOTES` (read with
+`get_operator_info`) or, for one parameter, `common.PARAM_RULES` (`get_parameter_detail`);
+how operators fit together goes in `ingest_recipes.RECIPES`; a note on a concept goes in
+`ingest_concepts.CONCEPT_NOTES`. Names must match the KB's exactly: an unknown operator or
+parameter is dropped without a word, and `tests/unit/test_kb_checked_facts.py` fails on one.
+
 **Expertise text comes from the tracked files.** The two expertise files the build
 reads, `td_network_patterns.yaml` (`ingest_recipes`: the `pattern` rows) and
 `palette_semantic_catalog.yaml` (`ingest_palette`), are read from `Agents/expertise/`

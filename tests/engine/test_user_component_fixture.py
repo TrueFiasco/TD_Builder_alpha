@@ -139,12 +139,10 @@ def test_am4_expression_bound_number_par_records_its_expression(tmp_path):
 
 # Ticket 90: after the constant, a saved line holds up to three texts, each with its own
 # bit in the mode number: expression 0x10, binding 0x200, default binding 0x200000.
-# The last two bits are the mode in use: 1 expression, 3 binding.
+# The last two bits are the mode in use: 0 constant, 1 expression, 2 export, 3 binding.
 SAVED_TEXTS = [
     pytest.param(0x1C200243, "0 parent.C.par.Mix parent.C.par.Mix",
                  "parent.C.par.Mix", id="binding-and-default-binding"),
-    pytest.param(0x04200240, "0 parent.C.par.Mix parent.C.par.Mix",
-                 "parent.C.par.Mix", id="binding-saved-but-not-in-use"),
     pytest.param(0x253, "0 parent.C.par.Mix parent.C.par.Mix",
                  "parent.C.par.Mix", id="expression-and-binding"),
     pytest.param(0x1C200253, "0 parent.C.par.Mix parent.C.par.Mix parent.C.par.Mix",
@@ -194,6 +192,91 @@ def test_a_saved_line_with_one_text_reads_as_before(tmp_path, mode, rest, expect
     mix, _sk = _with_saved_mix(tmp_path, mode, rest)
     assert mix["default"] == expected
     assert mix["default_is_expression"] is True
+
+
+# Ticket 124: with 0 in the last two bits TouchDesigner uses the constant and only keeps
+# the text beside it. Read live in 2025.33550 on parameters saved with the mode numbers of
+# the first four of these: `eval()` gave the constant on every one.
+SAVED_BUT_NOT_IN_USE = [
+    pytest.param(0x040000D0, "0.75 None", id="expression-none"),
+    pytest.param(0x04000050, "0.75 min(0.02+.97*me.time.seconds*.05,1)", id="expression"),
+    pytest.param(0x040002C0, "0.75 parent.C.par.Mix", id="binding-saved-but-not-in-use"),
+    pytest.param(0x04200240, "0.75 parent.C.par.Mix parent.C.par.Mix",
+                 id="binding-and-default-binding"),
+    pytest.param(0x00000150, "0.75 0.1", id="a-number-as-the-expression"),
+    pytest.param(0x00200250, "0.75 me.par.A parent.C.par.Mix parent.C.par.Mix",
+                 id="all-three"),
+    pytest.param(0x00000050, "0.75 \"me.par.A if me.par.B else 0\"", id="text-with-spaces"),
+    # an exported parameter runs on neither; the constant is its own value
+    pytest.param(0x00000052, "0.75 me.par.A", id="exported"),
+]
+
+
+@pytest.mark.parametrize("mode, rest", SAVED_BUT_NOT_IN_USE)
+def test_a_text_that_is_saved_but_not_in_use_is_not_the_default(tmp_path, mode, rest):
+    mix, sk = _with_saved_mix(tmp_path, mode, rest)
+    assert mix["default"] == 0.75
+    assert "default_is_expression" not in mix
+    assert "Mix" not in sk["interface_files"]["parm_expressions"]
+    assert sk["parse_warnings"] == []
+    entry, _ = uc.build_entry(sk, source="project", tox_path="C:/p/q.tox", summary="s")
+    io = " ".join(r["text"] for r in uc.component_block_rows("quotefont", entry)
+                  if r["chunk_type"] == "block_io")
+    assert "Mix (default 0.75" in io
+
+
+def _with_saved_text(tmp_path, line):
+    """The fixture component with its Source line (a text parameter) saved as given."""
+    import shutil
+    dst = tmp_path / "quotefont.tox.dir"
+    shutil.copytree(FIXTURES / "quotefont.tox.dir", dst)
+    shutil.copy2(FIXTURES / "quotefont.tox.toc", tmp_path / "quotefont.tox.toc")
+    parm = dst / "quotefont.parm"
+    kept = [ln for ln in parm.read_text(encoding="utf-8").splitlines()
+            if not ln.startswith("Source ")]
+    parm.write_text("\n".join([kept[0], line, *kept[1:]]) + "\n", encoding="utf-8")
+    sk = uc.parse_component(dst)
+    return {p["name"]: p for p in sk["custom_parameters"]}["Source"], sk
+
+
+@pytest.mark.parametrize("rest, expected", [
+    pytest.param('"C:/media/my clip file.mov" "app.samplesFolder + \'/x.mov\'"',
+                 "C:/media/my clip file.mov", id="a-value-with-spaces"),
+    pytest.param('"" None', "", id="an-empty-value"),
+])
+def test_a_text_parameter_at_its_constant_reports_the_constant(tmp_path, rest, expected):
+    # the definition file holds an expression for this one: the saved constant wins
+    src, sk = _with_saved_text(tmp_path, f"Source {0x04000050} {rest}")
+    assert src["default"] == expected
+    assert "default_is_expression" not in src
+    assert sk["parse_warnings"] == []
+
+
+@pytest.mark.parametrize("green, want, warns", [
+    pytest.param(f"Tintg {0x04000050} 0.2 None", [0.1, 0.2, 0.3], 0, id="all-at-their-constant"),
+    pytest.param(f"Tintg {0x04000051} 0.2 me.par.Tintr", None, 1, id="one-runs-on-its-expression"),
+])
+def test_a_colour_whose_pieces_have_an_unused_text_keeps_its_value(tmp_path, green, want, warns):
+    """The palette's widgets save `Disablecolorr <constant mode> 0.2 None` and so on: the
+    colour lost its default because its pieces were taken for expressions."""
+    import shutil
+    dst = tmp_path / "quotefont.tox.dir"
+    shutil.copytree(FIXTURES / "quotefont.tox.dir", dst)
+    shutil.copy2(FIXTURES / "quotefont.tox.toc", tmp_path / "quotefont.tox.toc")
+    cparm, parm = dst / "quotefont.cparm", dst / "quotefont.parm"
+    tint = ('772809473 Tint "Tint Color" 1 1 0 0 1 1 1 1 0 0 1 1 1 1 0 0 1 1 1 '
+            '0 0.25 "" 0 0.5 "" 0 1 "" About 4')
+    text = cparm.read_text(encoding="utf-8")
+    assert text.count("772935937 Mix") == 1
+    cparm.write_text(text.replace("772935937 Mix", tint + "\n772935937 Mix"), encoding="utf-8")
+    text = parm.read_text(encoding="utf-8")
+    parm.write_text(text.replace("Mix 64 0.75", "\n".join([
+        "Mix 64 0.75", f"Tintr {0x04000050} 0.1 None", green,
+        f"Tintb {0x04000050} 0.3 None"])), encoding="utf-8")
+    sk = uc.parse_component(dst)
+    by = {p["name"]: p for p in sk["custom_parameters"]}
+    assert by["Tint"].get("default") == want
+    assert len(sk["parse_warnings"]) == warns
 
 
 def test_register_component_returns_the_saved_value_of_a_switch(tmp_path):

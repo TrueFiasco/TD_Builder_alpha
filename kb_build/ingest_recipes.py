@@ -598,5 +598,6 @@ def build(idn: C.Identity) -> list[dict]:
     return rows
 
 
-# td_glsl.yaml was pinned here but never read (dead pin polluting sources.lock)
+# td_glsl.yaml was pinned here but never read (dead pin polluting sources.lock); since
+# ticket 118 it is two files, td_glsl.yaml and td_glsl_templates.yaml, and neither is read
 INPUTS = [C.expertise_path("td_network_patterns.yaml")]

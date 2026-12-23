@@ -1,0 +1,87 @@
+# Placing nodes
+
+Part of `td-builder-howto`. [SKILL.md](SKILL.md) says when to read this file.
+
+### 4. Place every node you create — never leave ops at (0,0)
+
+Every op you create gets an explicit position the same call. If you create three ops without setting `nodeX`/`nodeY`, they all stack at (0,0) and the user has to manually drag them apart. This is the most common visual landmine in agent-built networks.
+
+**Default placement rules.** A node is 130 wide and 90 tall, docked helpers included (measured on 2025.33070), so the steps below leave a gap of 20 across and 60 between rows:
+
+- **Downstream of an existing op** (you just wired its input from `upstream`): `new.nodeX = upstream.nodeX + 150`, `new.nodeY = upstream.nodeY`
+- **Sibling of an existing op** (parallel chain, no connection): `new.nodeX = sibling.nodeX`, `new.nodeY = sibling.nodeY + 150`
+- **First op in an empty container**: start at `(0, 0)`; the next one grows right or down from there
+- **Sidecar ops** (Info DATs, callback DATs, helper Text DATs documenting an op): place ~150 below the op they document — they're not part of the data flow
+- **Ops with docked helpers** (GLSL ops, Script ops): the helpers sit 120 below their op and 160 apart to the right, which is where a row 150 below would go. Put the next row 300 below such an op, and when the op to its right has helpers too, step right 160 for each helper of the left op (a GLSL TOP has three: 480)
+
+Read direction in TD networks is **left → right** (data) with **control/ancillary ops below**. Don't break that.
+
+**One-shot create + position pattern:**
+
+```python
+g = op('/project1').create(td.geometryCOMP, 'jelly_geo')   # no parent()/me in scripts: absolute paths
+g.nodeX, g.nodeY = 0, 0
+
+# A live-created geometryCOMP ships with a default torus1 child (render flag ON)
+# that gets rendered/instanced alongside your geometry — destroy it FIRST.
+# (Live-create only: offline-built .tox geos have no stray torus1. PROB-017.)
+if g.op('torus1'):
+    g.op('torus1').destroy()
+
+script_sop = g.create(td.scriptSOP, 'build')
+script_sop.nodeX, script_sop.nodeY = 0, 0
+
+out_sop = g.create(td.outSOP, 'out1')
+out_sop.nodeX, out_sop.nodeY = 150, 0
+out_sop.inputConnectors[0].connect(script_sop)
+
+callback_dat = g.create(td.textDAT, 'build_callbacks')
+callback_dat.nodeX, callback_dat.nodeY = 0, -150   # sidecar, below
+script_sop.par.callbacks = callback_dat.path
+```
+
+**Wiring into a component's input: pass a connector when the source is a component.**
+`connect()` takes an operator or a connector, but a component as the argument fails:
+
+```python
+comp = op('/project1/fx')
+comp.inputConnectors[0].connect(op('/project1/source_comp'))                   # fails: "Invalid number or type of arguments"
+comp.inputConnectors[0].connect(op('/project1/source_comp').outputConnectors[0])  # works
+comp.inputConnectors[1].connect(op('/project1/constant1'))                     # a plain TOP works directly
+```
+
+**Move an op *with* its docked children — they don't follow on their own.**
+
+When an op has docked DATs (GLSL shader/`info`, callback DATs, a Ramp's table, …),
+setting the host's `nodeX`/`nodeY` moves **only the host** — the docked children keep
+their own positions and visibly separate. TD's network editor moves the group when you
+*drag*, but the Python API has **no group-move**: you only get `op.docked` (read the
+children) plus per-op `nodeX`/`nodeY`. So the unit of layout is **the op plus its docked
+helpers**, and you position it with one primitive. Every `execute_python_script` already
+has `place(host, x, y)`; it is the same code `create_td_node` uses. An older webserver
+component lacks it, so define it yourself if the name is missing:
+
+```python
+def place(host, x, y):
+    """Position an op AND its docked children as a group (children laid out below)."""
+    host.nodeX, host.nodeY = x, y
+    for i, child in enumerate(host.docked):   # reads docking live — generic, no per-op data
+        child.nodeX, child.nodeY = x + i * 160, y - 120
+
+place(op('/project1/glsl1'), 0, 0)   # NOT `glsl1.nodeX = ...` directly when it has docked DATs
+```
+
+Prefer creating an op at its final position (the auto-docked children land correctly and
+you never move them); use `place()` for any *re-layout* of an existing group. (The offline
+builder already positions docked children at `host + offset` at build time — `place()` is
+the live-side equivalent.)
+
+**Anti-patterns to refuse:**
+
+- Creating multiple ops in one script without setting positions for any of them
+- Creating ops in a loop and giving them all the same position
+- Setting `nodeX`/`nodeY` but reversing the data direction (downstream op left of upstream)
+- Forgetting sidecar ops — leaving an Info DAT or callback DAT stacked on top of the op it serves
+- Setting `host.nodeX/nodeY` directly on an op that has docked children — it strands the children; move the group with `place(host, x, y)`
+
+**On `create_td_node`** (the MCP tool): pass `nodeX`/`nodeY` (whole numbers) and the node is placed at creation, docked helpers with it; the answer states the position read back from the node. An older webserver component ignores them, and the answer then says the node was not placed. When creating several nodes with wires and parameters, one `execute_python_script` lands them all in the same call.

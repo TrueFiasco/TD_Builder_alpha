@@ -27,7 +27,7 @@ Deliverable by intent (if a build is requested): a whole **project** → `.toe` 
    - Confirm operators and parameters exist via the `get_operator_info` / `get_parameter_detail` MCP tools.
    - Shader stage requirements (VS/PS, compute/ping-pong).
 3. Choose pattern/recipe
-   - Prefer patterns in `td_glsl.yaml` (glsl_top, glsl_mat, glsl_pop).
+   - Prefer patterns in `td_glsl_templates.yaml` (glsl_top, glsl_mat, glsl_pop).
    - Identify missing pieces and flag gaps.
 4. Plan spec
    - Inputs, uniforms, varyings, outputs.

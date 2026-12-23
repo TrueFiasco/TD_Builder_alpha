@@ -14,11 +14,18 @@ rules file's exclude list are skipped). The checks:
   * link-inside-skill   -- no link in the skill's Markdown leaves its folder:
                            an installed copy carries only that folder
   * link-resolves       -- every link inside the folder finds its file
-  * file-reached        -- every Markdown file in the folder is reached by
-                           links from SKILL.md (directly or through another
-                           reached file): detail moved out of SKILL.md must
-                           stay where an agent following its links finds it
+  * link-anchor         -- a link's #section names a heading of its file
   * size-budget         -- SKILL.md stays within the budget the rules state
+  * file-budget         -- every other Markdown file stays within its budget
+
+A skill that is a folder of Markdown files (ticket 114) also gets:
+
+  * linked-from-skill   -- every other Markdown file is linked from SKILL.md
+                           itself, not only through another file
+  * map                 -- SKILL.md has the map table the rules name, and
+                           every other file has exactly one row in it
+  * table-of-contents   -- a long file lists its sections near its top
+  * repeated-line       -- no long line stands in two files of one skill
 
 Every limit, and where it comes from, lives in scripts/skill_lint_rules.json.
 Faults the repo has today and that other work removes are listed there under
@@ -206,8 +213,8 @@ _HTML_LINK = re.compile(r"""(?:href|src)\s*=\s*["']([^"']+)["']""", re.IGNORECAS
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
 
 
-def iter_links(text: str):
-    """(line, target) for each link in Markdown text, skipping code."""
+def outside_fences(text: str):
+    """(line, text) for each line of Markdown that is not inside fenced code."""
     fence: str | None = None
     for lineno, line in enumerate(text.split("\n"), 1):
         m = _FENCE.match(line)
@@ -218,10 +225,29 @@ def iter_links(text: str):
         if m:
             fence = m.group(1)
             continue
-        visible = _CODE_SPAN.sub("", line)
-        for rx in (_INLINE_LINK, _REF_DEF, _HTML_LINK):
-            for lm in rx.finditer(visible):
-                yield lineno, lm.group(1)
+        yield lineno, line
+
+
+def links_in_line(line: str) -> list[str]:
+    """Link targets in one line of Markdown, skipping inline code."""
+    visible = _CODE_SPAN.sub("", line)
+    return [lm.group(1) for rx in (_INLINE_LINK, _REF_DEF, _HTML_LINK)
+            for lm in rx.finditer(visible)]
+
+
+def iter_links(text: str):
+    """(line, target) for each link in Markdown text, skipping code."""
+    for lineno, line in outside_fences(text):
+        for target in links_in_line(line):
+            yield lineno, target
+
+
+def link_fragment(target: str) -> str:
+    """The ``#section`` part of a link target, decoded; "" when it has none."""
+    t = target.strip()
+    if t.startswith("<") and t.endswith(">"):
+        t = t[1:-1].strip()
+    return unquote(t.split("#", 1)[1]) if "#" in t else ""
 
 
 def resolve_link(target: str, md_rel: str) -> tuple[str, str | None]:
@@ -246,6 +272,86 @@ def resolve_link(target: str, md_rel: str) -> tuple[str, str | None]:
     if joined == ".." or joined.startswith("../"):
         return "outside", None
     return "inside", joined
+
+
+# ---------------------------------------------------------------------------
+# Headings, anchors and tables
+# ---------------------------------------------------------------------------
+_HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$")
+_HTML_ID = re.compile(r"""<a\s[^>]*\b(?:id|name)\s*=\s*["']([^"']+)["']""", re.IGNORECASE)
+_LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.+)$")
+_TABLE_SEPARATOR = re.compile(r"^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$")
+
+
+def headings(text: str) -> list[tuple[int, int, str]]:
+    """(line, level, text) for each ATX heading outside fenced code."""
+    out = []
+    for lineno, line in outside_fences(text):
+        m = _HEADING.match(line)
+        if m:
+            out.append((lineno, len(m.group(1)), m.group(2).strip()))
+    return out
+
+
+def _plain(text: str) -> str:
+    """Heading or list text without link syntax, code ticks and emphasis."""
+    text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    return re.sub(r"\s+", " ", text.replace("`", "").replace("*", "")).strip()
+
+
+def github_slug(heading: str) -> str:
+    """The anchor GitHub gives a heading: lower case, punctuation dropped
+    (hyphens and underscores kept), each space a hyphen."""
+    return re.sub(r"[^\w\- ]", "", _plain(heading).lower()).replace(" ", "-")
+
+
+def anchor_ids(text: str) -> set[str]:
+    """Every anchor a link may name in this file: heading slugs (a repeated
+    heading gets -1, -2, ... as on GitHub) and explicit <a id=...> anchors."""
+    ids: set[str] = set()
+    seen: dict[str, int] = {}
+    for _, _, head in headings(text):
+        slug = github_slug(head)
+        n = seen.get(slug, 0)
+        seen[slug] = n + 1
+        ids.add(slug if n == 0 else f"{slug}-{n}")
+    for _, line in outside_fences(text):
+        ids.update(m.group(1).lower() for m in _HTML_ID.finditer(line))
+    return ids
+
+
+def table_rows_under(text: str, heading: str) -> list[tuple[int, list[str], str]] | None:
+    """Data rows of the tables in the section headed ``heading``.
+
+    Returns (line, cells, raw line) per row, the header row and the separator
+    row left out; None when no heading of that text exists.
+    """
+    lines = text.split("\n")
+    found = [(ln, lvl) for ln, lvl, head in headings(text) if _plain(head) == heading]
+    if not found:
+        return None
+    start, level = found[0]
+    later = [ln for ln, lvl, _ in headings(text) if ln > start and lvl <= level]
+    end = later[0] if later else len(lines) + 1
+    rows: list[tuple[int, list[str], str]] = []
+    block: list[tuple[int, str]] = []
+
+    def flush():
+        sep = next((i for i, (_, s) in enumerate(block) if _TABLE_SEPARATOR.match(s)), None)
+        for ln, s in block[(sep + 1) if sep is not None else 0:]:
+            cells = [c.strip() for c in re.split(r"(?<!\\)\|", s.strip().strip("|"))]
+            rows.append((ln, cells, s))
+        block.clear()
+
+    for lineno, line in outside_fences(text):
+        if start < lineno < end and line.strip().startswith("|"):
+            block.append((lineno, line.strip()))
+        elif block:
+            flush()
+    if block:
+        flush()
+    return rows
 
 
 # ---------------------------------------------------------------------------
@@ -318,48 +424,188 @@ def _check_size(text: str, md: str, skill: str, rules: dict, findings: list[Find
             f"scripts/skill_lint_rules.json on purpose"))
 
 
-def _check_links(root: Path, skill_dir: Path, skill: str, rules: dict,
-                 findings: list[Finding]) -> None:
-    lr = rules["links"]
-    skill_file = rules["scan"]["skill_file"]
-    links_from: dict[str, set[str]] = {}   # skill-relative .md -> .md files it links to
+def skill_markdown(skill_dir: Path) -> dict[str, str]:
+    """Every Markdown file of a skill folder: {skill-relative path: text}, sorted."""
+    files: dict[str, str] = {}
     for dirpath, dirnames, filenames in os.walk(skill_dir):
         dirnames.sort()
         for fname in sorted(filenames):
-            if not fname.lower().endswith(".md"):
-                continue
-            path = Path(dirpath) / fname
-            md = _rel(root, path)
-            md_in_skill = _rel(skill_dir, path)
-            links_from[md_in_skill] = set()
-            for lineno, target in iter_links(_read(path)):
-                kind, inner = resolve_link(target, md_in_skill)
-                if kind == "inside" and inner.lower().endswith(".md"):
-                    links_from[md_in_skill].add(inner)
-                if kind == "outside" and lr["must_stay_inside_skill"]:
-                    findings.append(Finding(
-                        "link-inside-skill", md, lineno, skill, target.strip(),
-                        f"links to {target.strip()!r}, outside the skill folder {skill}: an "
-                        f"installed copy carries only that folder, so the link breaks there. "
-                        f"Write the path as plain text, or move the file into the skill folder"))
-                elif kind == "inside" and lr["must_resolve"] and not (skill_dir / inner).exists():
-                    findings.append(Finding(
-                        "link-resolves", md, lineno, skill, target.strip(),
-                        f"links to {target.strip()!r}, but {skill}/{inner} does not exist"))
+            if fname.lower().endswith(".md"):
+                path = Path(dirpath) / fname
+                files[_rel(skill_dir, path)] = _read(path)
+    return dict(sorted(files.items()))
 
-    if lr["every_markdown_file_reached"] and skill_file in links_from:
-        reached, todo = {skill_file}, [skill_file]
-        while todo:
-            for nxt in links_from.get(todo.pop(), ()):
-                if nxt in links_from and nxt not in reached:
-                    reached.add(nxt)
-                    todo.append(nxt)
-        for md_in_skill in sorted(set(links_from) - reached):
+
+def _check_file_budget(files: dict[str, str], skill: str, rules: dict,
+                       findings: list[Finding]) -> None:
+    fb = rules["size_budget"]["other_markdown_files"]
+    if not fb["enabled"]:
+        return
+    for md_in_skill, text in files.items():
+        if md_in_skill == rules["scan"]["skill_file"] or len(text) <= fb["max_chars"]:
+            continue
+        findings.append(Finding(
+            "file-budget", f"{skill}/{md_in_skill}", 0, skill, md_in_skill,
+            f"{md_in_skill} has {len(text)} characters; a file beside SKILL.md may have "
+            f"{fb['max_chars']}, so that one read returns it whole. Move a section to the "
+            f"file of its subject, or split the file and give the new one a row in the map"))
+
+
+def _check_links(skill_dir: Path, skill: str, files: dict[str, str], rules: dict,
+                 findings: list[Finding]) -> None:
+    lr = rules["links"]
+    ids_of: dict[str, set[str]] = {}
+
+    def ids(md_in_skill: str) -> set[str]:
+        if md_in_skill not in ids_of:
+            ids_of[md_in_skill] = anchor_ids(files[md_in_skill])
+        return ids_of[md_in_skill]
+
+    for md_in_skill, text in files.items():
+        md = f"{skill}/{md_in_skill}"
+        for lineno, target in iter_links(text):
+            kind, inner = resolve_link(target, md_in_skill)
+            shown = target.strip()
+            if kind == "outside" and lr["must_stay_inside_skill"]:
+                findings.append(Finding(
+                    "link-inside-skill", md, lineno, skill, shown,
+                    f"links to {shown!r}, outside the skill folder {skill}: an "
+                    f"installed copy carries only that folder, so the link breaks there. "
+                    f"Write the path as plain text, or move the file into the skill folder"))
+                continue
+            if kind == "inside" and lr["must_resolve"] and not (skill_dir / inner).exists():
+                findings.append(Finding(
+                    "link-resolves", md, lineno, skill, shown,
+                    f"links to {shown!r}, but {skill}/{inner} does not exist"))
+                continue
+            # The #section part: a link inside the folder, or one within this file.
+            fragment = link_fragment(target)
+            if not lr["anchors_match_a_heading"] or not fragment:
+                continue
+            if kind == "inside":
+                points_at = inner
+            elif shown.lstrip("<").startswith("#"):
+                points_at = md_in_skill
+            else:
+                continue  # a URL: its anchors are not ours to check
+            if points_at not in files:
+                continue  # not Markdown (an image, a script): no headings to match
+            if fragment.lower() not in ids(points_at):
+                have = ", ".join(sorted(ids(points_at))[:12]) or "none"
+                findings.append(Finding(
+                    "link-anchor", md, lineno, skill, shown,
+                    f"links to {shown!r}, but {points_at} has no heading whose anchor is "
+                    f"{fragment!r} (its anchors: {have}). Point the link at a heading "
+                    f"that exists, or give the heading back its old wording"))
+
+
+def _check_folder(skill: str, files: dict[str, str], rules: dict,
+                  findings: list[Finding]) -> None:
+    """The rules for a skill that is a folder of Markdown files (ticket 114)."""
+    fr = rules["folder"]
+    skill_file = rules["scan"]["skill_file"]
+    others = [f for f in files if f != skill_file]
+    core = files.get(skill_file)
+    if core is None or not others:
+        return
+    core_md = f"{skill}/{skill_file}"
+
+    # Linked from SKILL.md itself.
+    if fr["linked_from_skill_file"]["enabled"]:
+        linked = set()
+        for _, target in iter_links(core):
+            kind, inner = resolve_link(target, skill_file)
+            if kind == "inside":
+                linked.add(inner)
+        for md_in_skill in others:
+            if md_in_skill not in linked:
+                findings.append(Finding(
+                    "linked-from-skill", f"{skill}/{md_in_skill}", 0, skill, md_in_skill,
+                    f"{skill_file} does not link {md_in_skill} itself. A file reached only "
+                    f"through another file may be read in part or not at all: link it from "
+                    f"{skill_file}, in its row of the map"))
+
+    # The map.
+    mr = fr["map"]
+    if mr["enabled"]:
+        heading = mr["heading"]
+        rows = table_rows_under(core, heading)
+        if rows is None:
             findings.append(Finding(
-                "file-reached", f"{skill}/{md_in_skill}", 0, skill, md_in_skill,
-                f"no link from {skill_file} reaches {md_in_skill} (directly or through "
-                f"another file it links to), so an agent reading the skill never finds "
-                f"it: link it from {skill_file} or a file {skill_file} links to"))
+                "map", core_md, 0, skill, f"heading: {heading}",
+                f"{skill_file} has no section headed {heading!r}. A skill of more than one "
+                f"file needs that table: one row per file beside {skill_file}, its first "
+                f"cell saying when to read the file"))
+        else:
+            rows_of: dict[str, list[int]] = {f: [] for f in others}
+            for lineno, cells, raw in rows:
+                in_row = sorted({inner for t in links_in_line(raw)
+                                 for kind, inner in [resolve_link(t, skill_file)]
+                                 if kind == "inside" and inner in rows_of})
+                for f in in_row:
+                    rows_of[f].append(lineno)
+                if not cells or not cells[0]:
+                    named = ", ".join(in_row) or "(no file)"
+                    findings.append(Finding(
+                        "map", core_md, lineno, skill, f"empty first cell: {named}",
+                        f"the map row for {named} says nothing in its first cell: write "
+                        f"there what a task involves when it needs this file"))
+            for f, lines in rows_of.items():
+                if not lines:
+                    findings.append(Finding(
+                        "map", core_md, 0, skill, f"no row: {f}",
+                        f"{f} has no row in the {heading!r} table of {skill_file}: add one, "
+                        f"saying when to read it, or the model never learns the file is there"))
+                elif len(lines) > 1:
+                    findings.append(Finding(
+                        "map", core_md, lines[1], skill, f"rows: {f}",
+                        f"{f} is linked in {len(lines)} rows of the {heading!r} table (lines "
+                        f"{', '.join(map(str, lines))}): give it one row, so the model reads "
+                        f"one place to decide"))
+
+    # A table of contents in a long file.
+    tr = fr["table_of_contents"]
+    if tr["enabled"]:
+        for md_in_skill in others:
+            text = files[md_in_skill]
+            if len(text.splitlines()) <= tr["min_lines"]:
+                continue
+            items = [m.group(1) for ln, line in outside_fences(text)
+                     if ln <= tr["within_first_lines"] for m in [_LIST_ITEM.match(line)] if m]
+            item_frags = {link_fragment(t).lower() for item in items for t in links_in_line(item)}
+            item_text = [_plain(i).lower() for i in items]
+            missing = [head for _, lvl, head in headings(text) if lvl == tr["heading_level"]
+                       and github_slug(head) not in item_frags
+                       and not any(_plain(head).lower() in t for t in item_text)]
+            if missing:
+                findings.append(Finding(
+                    "table-of-contents", f"{skill}/{md_in_skill}", 0, skill, md_in_skill,
+                    f"{md_in_skill} has {len(text.splitlines())} lines, more than "
+                    f"{tr['min_lines']}, and its first {tr['within_first_lines']} lines list "
+                    f"not all of its {'#' * tr['heading_level']} sections (missing: "
+                    f"{'; '.join(missing)}). Add a list of them near the top, so a read that "
+                    f"stops early still shows what the file holds"))
+
+    # One home per fact: a long line in two files.
+    rr = fr["repeated_lines"]
+    if rr["enabled"]:
+        places: dict[str, list[tuple[str, int]]] = {}
+        for md_in_skill, text in files.items():
+            for lineno, line in outside_fences(text):
+                s = line.strip()
+                if len(s) >= rr["min_chars"] and re.search(r"[^\W\d_]", s):
+                    places.setdefault(s, []).append((md_in_skill, lineno))
+        for s, where in places.items():
+            if len({f for f, _ in where}) < 2:
+                continue
+            first = where[0]
+            second = next(p for p in where if p[0] != first[0])
+            listed = ", ".join(f"{f}:{ln}" for f, ln in where)
+            findings.append(Finding(
+                "repeated-line", f"{skill}/{second[0]}", second[1], skill, s,
+                f"this line of {len(s)} characters stands in more than one file ({listed}). "
+                f"One home per fact: keep it in the file of its subject and cut the other "
+                f"copy, or point to that file instead"))
 
 
 def lint(root: Path, rules: dict) -> tuple[list[Finding], list[tuple[Finding, dict]], int]:
@@ -385,10 +631,13 @@ def lint(root: Path, rules: dict) -> tuple[list[Finding], list[tuple[Finding, di
         skill = _rel(root, skill_dir)
         skill_rels.add(skill)
         md = _rel(root, skill_dir / skill_file)
-        text = _read(skill_dir / skill_file)
+        files = skill_markdown(skill_dir)
+        text = files.get(skill_file, _read(skill_dir / skill_file))
         _check_front_matter(text, md, skill, skill_dir.name, rules, findings)
         _check_size(text, md, skill, rules, findings)
-        _check_links(root, skill_dir, skill, rules, findings)
+        _check_file_budget(files, skill, rules, findings)
+        _check_links(skill_dir, skill, files, rules, findings)
+        _check_folder(skill, files, rules, findings)
 
     for skill in rules["size_budget"]["per_skill"]:
         if skill not in skill_rels:
@@ -424,10 +673,20 @@ def _validate_rules(rules: dict) -> None:
         rules["description"]["max_chars"], rules["description"]["listing_max_chars"]
         rules["description"]["listing_fields"]
         rules["links"]["must_stay_inside_skill"], rules["links"]["must_resolve"]
-        rules["links"]["every_markdown_file_reached"]
+        rules["links"]["anchors_match_a_heading"]
         budgets = [rules["size_budget"]["default"], *rules["size_budget"]["per_skill"].values()]
         for b in budgets:
             int(b["max_lines"]), int(b["max_chars"])
+        ob = rules["size_budget"]["other_markdown_files"]
+        ob["enabled"], int(ob["max_chars"])
+        fr = rules["folder"]
+        for part in ("linked_from_skill_file", "map", "table_of_contents", "repeated_lines"):
+            fr[part]["enabled"]
+        if not str(fr["map"]["heading"]).strip():
+            raise RulesError("folder.map.heading is empty")
+        tr = fr["table_of_contents"]
+        int(tr["min_lines"]), int(tr["within_first_lines"]), int(tr["heading_level"])
+        int(fr["repeated_lines"]["min_chars"])
         for entry in rules["size_budget"]["per_skill"].values():
             if not str(entry.get("reason", "")).strip():
                 raise RulesError("every size_budget.per_skill entry needs a 'reason'")

@@ -3,6 +3,35 @@
 ## Unreleased
 
 ### Changed
+- **How-to skill: the Python lines that waited for the split** (ticket 120, the skill half
+  of ticket 46 and part of ticket 05; guidance text only). `Agents/td-builder-howto/python.md`
+  gains two sections and a title that names them. *Extensions*: an extension that failed to
+  build shows only in the component's `scriptErrors()`, while `errors()` and `warnings()`
+  stay empty. The two causes are named, `ext0object` in expression mode and an exception in
+  `__init__`, with the check to make after setting one up (`comp.extensions` holds a `None`
+  for a block that did not build). *Time and name patterns in a script*:
+  `absTime.stepSeconds` is the real time since the last frame, `absTime.step` counts frames
+  and a component's time object has no `step`; `tdu.match` is not the matcher of a CHOP's
+  pattern parameter, and a pattern written for the wrong one gives a wrong set of channels
+  with no error. Every line comes from a check in TouchDesigner 2025.33550 (rows F5 and F22
+  of ticket 46's evidence, rows 11 and 23 of ticket 04's) and says that it was seen on that
+  build only. The KB already holds the two extension facts: the note on `ext0object` and
+  the recipe "A component driven by an extension". The file grows from 1,595 to 3,325
+  characters. `SKILL.md`, the always-on rules, the experts and `td_python.yaml` are
+  unchanged, and no Timer line is added (the owner's answer of 23 December).
+- **The GLSL expert receives its whole expertise** (ticket 118, the old ticket 55;
+  expertise data, the expert's config and tests; no skill text, no KB build input). The
+  expert loader cuts each expertise file at 16,000 characters, and
+  `Agents/expertise/td_glsl.yaml` was 29,088, so the GLSL expert got a little over half.
+  The file is split by top-level key, whole blocks moved and no line changed: `td_glsl.yaml`
+  keeps the rules (overview, built-ins, what TouchDesigner declares itself, anti-patterns,
+  known problems, 13,534 characters) and the new `td_glsl_templates.yaml` holds the
+  templates, custom-uniform patterns, recipes and the reserved-word list (15,553). The
+  expert's config lists both, the templates last, so the rules, `td_problems.yaml` and
+  `td_parameters.yaml` all arrive in part 2 of the three-part prompt and part 3 holds only
+  templates. Whether a model reads a third part is unmeasured. The entry leaves
+  `KNOWN_CUT`; new hermetic tests hold both files whole across the parts and the
+  templates last.
 - **GLSL POP facts the second skills A/B round got wrong** (ticket 94; guidance and KB
   notes only, the notes take effect at the next KB rebuild, no KB was built here). Five of
   the eight GLSL POP trials booked PASS hold a shader that does not compile on 2025.33550.
@@ -42,6 +71,54 @@
     moves.
   - *A search hit of a rebuilt KB* keeps the text the build wrote; its call becomes the
     `read` field, so a hit has one shape on today's KB and on a rebuilt one.
+- **Search: concept entries rank lower, `Palette:` ones lower still; one rule for the page
+  of an entry** (ticket 86, and review finding 36 of pull request 154). The page entries a
+  rebuilt KB holds (652 concept entries that carry a written stub and the call that reads
+  the page) filled the lists. The KB build of 23 December (build two, not published)
+  failed the nightly gate on python, nDCG@10 0.6366 against a floor of 0.6548, and
+  `Palette:` entries stood in the top 5 of 24 questions not about the palette (build one:
+  1).
+  - *The ranking.* A chunk of type `concept` ranks `TYPE_DEMOTE` (3.0) lower on every
+    question, and one whose term starts with `Palette:` another 3.0 lower
+    (`retrieval_stack._boost_logit`; `CONCEPT_DEMOTE`, `PALETTE_CONCEPT_DEMOTE`). A nudge
+    on the ranking sum, not a filter: no entry leaves the index, the score a hit reports
+    is the reranker's as before, and every page an entry reads still answers
+    `get_operator_info(operator_name='guide:<page>')`. With `RS_USE_ROUTER=0` the
+    reranker alone ranks, as before. The gate tables are in the pull request.
+  - *Measured and left out:* 0.75 added to recipe, pattern and guide chunks. It lifts
+    how-to on build two from 0.6684 to 0.6790 against a floor of 0.6715, but it was found
+    on the gate's own questions, and a value of 1.25 already fails the gate. Whether how-to
+    is read against the old floor is the owner's question.
+  - *One rule for the page of an entry.* The build and the server answered "which page does
+    this entry read, and has it text?" with two rules, so the server rewrote 13 of the 138
+    entries build two left without a call: 11 palette components the term file names
+    without `Palette:` (`rgbContrast`), which the build missed, and `COMP` and
+    `Category:Attributes`, pages of 10 and 9 characters the build called empty.
+    `guide_pages.GuidePages.entry_page` and `has_text` (20 characters or more, not a
+    redirect) are now the rule for both: the build gives the 11 their stub and call (663
+    calls, 127 without, on build two's inputs; no entry the server rewrites), and on
+    today's KB the `COMP` hit no longer points at a page of 10 characters. Build code
+    takes effect at the next KB rebuild; no KB was built here.
+- **KB build: a stub file with no stub in it stops the build** (ticket 125; review finding 44
+  of pull request 163; build code only, no KB built). The changelog of ticket 85 says the
+  KB build stops on a `KB/guide_stubs.json` of the wrong shape. On 12 of the 41 shapes the
+  review tried it ran instead, with no stub, and printed nothing about it: `[]`, `""`, `0`,
+  `false`, `null`, `{}`, a `"pages"` of `0`, `""`, `[]` or `{}`, every entry under another
+  key, and the entries with no `"pages"` key around them. Such a build writes every page's
+  first sentences in place of its written stub, and its lines read as on a good file.
+  - The build now stops on all twelve. It also stops on a file whose entries have no stub
+    text (the field renamed). The message names the file and what it holds in place of
+    stubs. For the last two hand edits it says that the `"pages"` key is missing and which
+    key comes first.
+  - The build prints one line more: how many written stubs the file gave, and how many
+    search entries carry one. On the real records and today's file it reads `714 written
+    stubs in guide_stubs.json; 663 search entries carry one`.
+  - On the review's 41 shapes the build now stops on 33. It builds with all 714 stubs on
+    the other 8: the real file, and seven with one odd field in one entry.
+  - The server does not change: it reads such a file as before, goes on without stubs and
+    says so in one line.
+  - A test that made a build with no written stubs gave it `{"pages": {}}`. It now gives a
+    file with one stub, for a page none of its records is.
 - **KB build: guide and page text reaches search** (ticket 73; build code only, takes
   effect at the next KB rebuild, no KB was built here). Five faults ticket 56's count found:
   - *Authoring guides are split, not cut.* Every section of the ten `Write a …` guides was
@@ -156,6 +233,40 @@
   by the same rule as the error tools; on 2025.33550 a walk from the root left them out
   already (measured: 847 operators both ways), so its answers are the same there.
   `GLSL COMPILE FAILED` and `GLSL COMPILE OK` read as before.
+- **The live client asks its table of older components for every row, and three texts say
+  what the code does** (ticket 96; findings 39 to 42 of the code review of 23 December
+  2026; the live client, its tests and texts; no component change, MCP API stays 1.16.0).
+  `MCP/live_client/bridge_contract.py` holds what an older webserver component lacks,
+  one row each, 43 of them with a check of the reply. For 14 of the 43 the client never
+  asked the row: it tested the same field with code of its own, so the table was a second
+  copy and an edit of such a row changed no answer. The client now asks each of the 14 at
+  the place where it reads that part of the reply. Three new tests hold all 43 rows: a
+  call in the client names the row; the row has a recorded reply from an older component
+  beside one from a current component (eleven recorded cases added, 816 in all); and with
+  the row's check turned round, the answer to one of the two is another one. On the client
+  as it was, that last test fails for each of the 14.
+  **No answer changed.** The 805 answers recorded before are the same. Beyond them, the
+  client as it was and the client now were each given every recorded reply with one field
+  taken out or made the wrong type (31,956 inputs): they sent the same requests and gave
+  the same answers. One row's check changed to keep it so: the row for the counts of a
+  node list asked for both `returnedCount` and `totalCount`, where the client takes
+  either and counts a missing one from the list. A component sends both or neither.
+  `capture_op_viewer` is the one tool whose exchange is written out by hand, and its row
+  did not describe it: the row said a 20 s wait, "Failed", and `format` and `quality` sent
+  only when given, where the exchange waits 60 s, says "Capture failed", always sends both
+  and adds `phase`, `handle` and `primed_bytes`. The row now says what happens
+  (`also_sends` lists the three names), the exchange takes the route, the wait and the
+  failure words from its row, and a test compares every recorded request of the tool with
+  the row. The requests are the same, byte for byte.
+  The webserver README said each clause about an older component has a row and that a test
+  fails until it has one. The test checks less: that a version paragraph has a row of that
+  version, and that each row's words stand in its paragraph. The README says that now. Four
+  clauses that no row held are in a row: "no 503 message" (1.5.0), the 1.8.0 code from disk
+  under an older callbacks DAT (a row of its own), what drives a bound or exported
+  parameter (1.11.0), and which shader DAT parameters an operator has (1.16.0).
+  The entry of ticket 81 below and a comment in `kb_build/user_components.py` said a button
+  has no default. A button that a saved expression or binding sets keeps that expression
+  as its default; both texts say so now, and the reader itself is unchanged.
 - **The guard on KB notes checks the names and menu words inside the texts** (review of 23
   December, findings 11 and 12; build inputs and tests only). Until now a wrong menu word or
   a misspelt parameter in a note passed. Now every operator a note or recipe is keyed to,
@@ -259,6 +370,38 @@
 - **Network-pattern shaders sample `vUV.st`** (ticket 54): five lines in
   `td_network_patterns.yaml` that did not compile now do (checked on 2025.33550);
   `tests/unit/test_expertise_network_patterns.py` is new.
+- **The how-to skill has a file for panels and palette components** (ticket 121, the waiting
+  half of ticket 47). The new `ui.md` says to load a palette component from its `.tox` and
+  never to rebuild one by cloning (a Lister rebuilt that way is dead, with no error), and that
+  a Lister's `Sortcols` and `Filtercols` take column numbers. `SKILL.md` names the file in its
+  table. Both facts were seen on 2025.33550 and have a KB recipe that takes effect at the next
+  KB rebuild. The correction ticket 47 asks for in `ui_design_patterns.yaml` was made before.
+- **The how-to skill is a short core with seven files beside it** (ticket 112). Claude Code
+  puts back only the first 5,000 tokens of a skill after a context compaction, and more than
+  half of `td-builder-howto` lay after that point. Its `SKILL.md` goes from 41,893 to 15,023
+  characters and keeps what every task needs; the detail moved to `live.md`, `layout.md`,
+  `glsl.md`, `python.md`, `pops-and-rendering.md`, `offline.md` and `errors-and-symptoms.md`.
+  A new first section, "Which file to read", says which file a task needs. No sentence was
+  reworded, so a few still point to where the text was ("rule 2", "above"); the next change
+  repairs them. The skill lint holds `SKILL.md` to 16,000 characters and 250 lines (was
+  42,000 and 500). An installed copy changes only when `scripts/install_skills.py install`
+  is run.
+- **Every file of the how-to skill is one read away from its core** (ticket 113, after ticket
+  112). `reference.md` is folded in and gone: the GLSL check by hand is in `glsl.md`; the
+  old-name search, the notes on the wiring, listing and cook-cost tools and the error check
+  after an edit are in `live.md`, which now starts with a list of its sections. Eight
+  sentences that only repeated a tool's own description are dropped. A mention of a numbered
+  rule names the file that holds it, and `SKILL.md` no longer says to read "this whole file".
+  Its session-start steps are for a project open in TouchDesigner, not for an offline build.
+  `offline.md` names `td-network-analysis` for a project file the agent did not build.
+- **The how-to skill says why a POP or a material renders nothing** (ticket 119, the waiting
+  halves of tickets 42 to 44 and part of 05). `pops-and-rendering.md` gains: a POP made by a
+  script inside a Geometry COMP starts with its render flag off; points without primitives are
+  not drawn; what to check when a PBR or Phong render is black; never pulse `outputshader` from
+  a script; read an instancing field name from the source's own list; `delayed=True` on a read;
+  attributes are looked up by name. `live.md` says a wrong menu word set by a script lands on
+  the first entry with no error. Each fact was seen on 2025.33550, and the silent failures have
+  a KB note that takes effect at the next KB rebuild.
 - **The skill names the expert prompts** (ticket 20): `td-builder-howto` lists the six
   experts, what each is for and when to fetch it, and a test keeps the table, the expert
   folders and `get_expert_prompt` in step. Its manual GLSL compile check and old-name
@@ -401,6 +544,34 @@
   `query_graph params` short form say the values come from the machine and how to read them
   live. A test fails if any tracked data file lists such values again. The fetched KB
   (`kb-v0.2.2`) still carries them until the next rebuild.
+- **The KB says what is known about its menu lists** (ticket 95; build code and data only,
+  takes effect at the next KB rebuild, no KB was built here). For a check of menu values that
+  is still to come; nothing reads the new fields yet.
+  - *Two more menus follow the machine.* `typeface` (Text TOP, COMP and POP; its entries are
+    those of the chosen font) and Screen Grab TOP `source` carry `machine_menu` and keep no
+    list and no default. Neither listed a private value. Three search entries lose the few
+    words that came from that list or default; no entry is added, removed or renamed.
+  - *What the lists were compared with.* The `metadata` of `operators.json` gets
+    `menus_measured_on` (the TouchDesigner build), `menus_not_measured` (Web DAT alone) and
+    `menus_digest`, a hash of all lists: in a file whose lists were changed after the build it
+    no longer fits. The build stops if one of its own later steps changes a list.
+  - *Menus that keep any word* carry `keeps_any_word`: the four channel menus of Ouster TOP and
+    of Ouster Select TOP, tried live on 18 December. When the result of the full trial (ticket
+    93) lies in `kb_build/corrections_data/`, the build adds its menus to these eight.
+  - *The result of the full trial is there* (ticket 93; one unknown word on 5,357 menus of
+    TouchDesigner 2025.33550). It names 72 menus on 41 operators; with the four of Ouster TOP,
+    which it did not try again, the next KB marks 76. The file holds names only.
+- **The KB says what a new operator starts with, where that is not the declared default**
+  (ticket 101, the KB half; build code and data only, takes effect at the next KB rebuild, no KB
+  was built here). An operator made in TouchDesigner 2025.33550 starts elsewhere on 199
+  parameters of 135 operators: time slicing is on for 69 CHOPs, a Camera COMP stands at `tz` 5,
+  a Render TOP is 1280 x 720. Each of these parameter records gets `starts_at`,
+  `{"val": ...}` or `{"expr": ...}`; `default` stays as it is. 13 of them name an operator that
+  a built file may not hold and say so with `points_at`. `metadata.starts_measured_on` names the
+  TouchDesigner build. The values come from ticket 92's measurement through the new
+  `kb_build/gen_starting_values.py`, none is typed by hand, and none comes from the machine it was
+  measured on. No search text changes, and no answer of the server is changed here; the long
+  forms (`compact=false`) pass the field on.
 - **The documents no longer say the live bridge cannot be kept to this machine.**
   Three places said the Web Server DAT binds every interface and cannot be
   restricted. Measured on TouchDesigner 2025.33070: left blank, its Local Address
@@ -557,6 +728,22 @@
 - **An overlap advisory in `td_validate` and `td_build_project`** (ticket 17, offline
   half): they name nodes that would overlap once built, docked helper DATs included
   (advisory, never an error).
+- **The rule for menu values, and an index of the KB's menu lists** (ticket 106, part A; two
+  new engine modules that nothing calls yet, so no build and no `td_validate` answer changes).
+  A menu parameter takes one of the menu's words; designs often hold its label, a position or
+  a misspelt word.
+  - `MCP/engine/core/menu_rule.py` judges one value. It writes the menu's own word only where
+    that is certain: an old word, another case, the whole label, the same letters and digits
+    (`hard_light` for `hardlight`), or a position no entry contradicts. Anything else is
+    refused with the menu's words and labels, the likely word if there is one, and
+    `{"raw": ...}` as the way to write the value unchecked. Render TOP `antialias` 4 is
+    refused: position 4 is `aa16`, and an entry `aa4` exists.
+  - `MCP/engine/core/menu_index.py` finds the KB's record for a node's parameter, also under
+    an old parameter name. It computes `menus_digest` again (ticket 95), and only a list the
+    KB build compared with TouchDesigner, unchanged since, lets the rule refuse. The published
+    KB 0.2.2 carries no such record, so on it nothing would be refused.
+  - On the staged KB for 2025.33550 the rule writes no wrong entry for 86,297 spelled labels
+    (482 refused), and for 27,561 position numbers it writes 25,800 and refuses 1,761.
 - **A skill installer with a manifest and a drift check** (ticket 23):
   `scripts/install_skills.py` (`install`/`update`, `check`, `uninstall`) copies every
   `Agents/<folder>/SKILL.md` and the files beside it, writes `.td-builder-skills.json`
@@ -566,6 +753,21 @@
   skill (name against folder, links that leave the skill folder, description limits,
   size budget). Fixing a known fault means deleting its entry in
   `scripts/skill_lint_rules.json`.
+- **The skill lint learns that a skill is a folder** (ticket 114, guidance restructure
+  draft C; lint and tests only, no guidance text). Seven rules, each with its reason and
+  its own switch in `scripts/skill_lint_rules.json`: every other Markdown file of a skill
+  folder may hold 16,000 characters (`file-budget`); the default `SKILL.md` budget is
+  16,000 characters, not 20,000, from the measured 3.5 characters a token; every file
+  beside `SKILL.md` is linked from `SKILL.md` itself, no longer "reached" through another
+  file (`linked-from-skill`, in place of `file-reached`); a link's `#section` names a
+  heading of its file (`link-anchor`); `SKILL.md` has the "Which file to read" table and
+  every other file has exactly one row in it with a first cell that says something
+  (`map`); a file beside `SKILL.md` of more than 100 lines lists its `##` sections in its
+  first 20 lines (`table-of-contents`); a line of 80 characters or more may not stand in
+  two files of one skill (`repeated-line`, one home per fact). On the folder as ticket 112
+  left it the rules found two faults (`reference.md` had no table of contents; seven domain
+  files opened with the same 93-character line); ticket 113 had removed both, so the lint
+  passes on `main` with no known faults.
 - **A setup page for Claude Code** (`docs/SETUP/claude-code.md`): both servers with
   `claude mcp add`, the token, the local-only lock, installing the skill, a first check
   and removal. Every command on it was run on Windows; it says what was not run.
@@ -580,6 +782,23 @@
   maps that could be lost (untracked, unpushed or outside git). `--check` exits 1 when
   the page is older than a ticket file or would read differently; `--offline` skips
   GitHub and says so on the page.
+  - *A blocker is a ticket number of up to three digits*, alone or in a list ("tickets 87,
+    84 and 104"). "After ticket 84" in the status line of an open ticket counts too, so
+    "ready-for-agent after tickets 84 and 88" is ready only when both are done. A longer
+    number, a date or a commit hash is never read as a ticket or a pull request.
+  - *An open ticket that waits says `blocked` beside its status* and is not under "Can
+    start now". One that says blocked while everything it waits for is done is flagged.
+  - *A status that starts with `needs-owner`, or says "asked of the owner", is the
+    owner's*; "the owner decided" is not a question. Tickets are in number order, 11
+    before 104.
+  - *A done ticket shows which acceptance criteria it did not meet.* An unticked line can end
+    in one result: ` — **partly:** …`, `**not met:**`, `**moved:** ticket N`, `**dropped:**`
+    or `**not checked:**`, each with its reason. The card lists those lines (dropped ones
+    are only counted), a moved one with the ticket it went to and that ticket's state, and
+    the warning says how many of each kind. The block "Done, with criteria still open" near
+    the top puts the most unmet first. Two results on one line, a result on a ticked line
+    and a move to no known ticket are flagged. A ticket that is not done keeps its plain
+    fraction.
 - **Each live edit is one undo step in TouchDesigner.** The webserver component wraps
   every edit it serves (create, update and delete through the node tools,
   `exec_node_method`, one whole `execute_python_script` call) in an undo block, so the
@@ -601,6 +820,185 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **Live bridge, MCP API 1.16.0: cooking stays on above the component, the save guard
+  reads a script in order, a result that cannot be read is an answer, and a GLSL operator
+  is OK only when its shader compiled** (ticket 79;
+  owner ruling of 23 December 2026 and the code review of that day, findings 17, 18, 19
+  and 21; rebuilt `mcp_webserver_base.tox`, swap or reload the component as the README
+  says). Every answer that changes:
+  - `get_glsl_status` said `✅ GLSL COMPILE OK` whenever nothing had failed. A GLSL POP
+    whose Compute Shader DAT is not there has no error and no compile error, only a
+    warning about the path, and its Info DAT holds no compile result (measured on
+    2025.33550 by ticket 80: three stored builds were called OK, with the warning below
+    the verdict). OK is now said only when the Info DAT says "Compiled Successfully",
+    every shader DAT a parameter names is there and holds text, and the operator has no
+    error. The new answers, for one operator:
+    - `⚠️ MISSING SHADER: <node> (<type>)` with `` `computedat` names `glsl1_compute`,
+      and no such DAT exists. `` or `` `<dat>` (named by `pixeldat`) is empty; it is
+      synced to <file>. `` or `Its shader DAT parameter `computedat` names no DAT.`,
+      then `Nothing shows that a shader was compiled: the Info DAT holds no "Compiled
+      Successfully". This is not a pass.` (or, when another stage did compile, `The
+      Info DAT does say "Compiled Successfully" for what it compiled.`).
+    - A shader DAT that is not there or is empty is named first also when TouchDesigner
+      reports a compile error for the operator: `⚠️ MISSING SHADER`, the DAT, then
+      `TouchDesigner also reports a compile error (below). This is not a pass.` and the
+      compiler errors. Before: `❌ GLSL COMPILE FAILED`, with the DAT listed as a source
+      like any other. Measured: a GLSL TOP or GLSL Multi TOP whose pixel DAT is gone or
+      empty ends with such an error after a later cook, a GLSL POP whose compute DAT is
+      empty has one at once. A compile error with every shader DAT in place reads
+      `❌ GLSL COMPILE FAILED` as before.
+    - `⚠️ NO COMPILE RESULT: <node> (<type>)` with `The Info DAT says neither "Compiled
+      Successfully" nor an error, so nothing shows that the shader was compiled. This is
+      not a pass.` and up to eight lines of what the Info DAT holds.
+    - `ℹ️ NO SHADER TO CHECK: <node> (<type>)` for an operator that has none of the
+      shader DAT parameters the check reads and no compile result (a GLSL Select POP).
+    - `⚠️ GLSL compiled, but the op has errors` is now said only with "Compiled
+      Successfully" in the Info DAT; an operator with an error and no compile result
+      gets one of the answers above.
+    - With `file_path`: `⚠️ NOT EVERY SHADER WAS COMPILED — shader file …` when an
+      operator the file feeds has no shader or no compile result. Before:
+      `✅ ALL SHADERS COMPILE OK`. The same headline when the file is empty and
+      TouchDesigner reports a compile error for it (before: `❌ GLSL COMPILE FAILED —
+      shader file …`); the operator below it reads `⚠️ MISSING SHADER`.
+    - The receipt after `create_td_node` and `update_td_node_parameters`:
+      `⚠️ MISSING SHADER on <node> after this edit: … Nothing shows that a shader was
+      compiled: this is not a pass.` or `⚠️ No compile result on <node> after this edit:
+      the Info DAT says neither "Compiled Successfully" nor an error, so nothing shows
+      that the shader was compiled. This is not a pass; read it with get_glsl_status.`
+      Before: `✅ GLSL compile OK on <node>.` After an edit of an operator without
+      shader DAT parameters and without a compile result the receipt says nothing.
+      When the missing or empty DAT came with a compile error: `⚠️ MISSING SHADER on
+      <node> after this edit: … TouchDesigner also reports a compile error, so this is
+      not a pass:` and the compiler errors (before: `❌ GLSL COMPILE FAILED on <node>
+      after this edit:`).
+    - The component's status and receipt have three new parts: `compiled`, `shader_pars`
+      (the shader DAT parameters the operator has) and `"empty": true` on a source whose
+      DAT holds no text. `ok` is false without `compiled`, and for a missing or empty
+      shader DAT. The file form has `compiled` too.
+    - The shader DAT parameters read grow by four (`gdat` of the GLSL MAT, and
+      `ptcomputedat`, `vertcomputedat`, `primcomputedat` of the GLSL Copy POP), so a
+      text edit of a DAT one of them names now gets the compile receipt, and
+      `create_td_node` lists those that are set on the new operator in its `wired
+      shader-source pars` line.
+    - With a component older than 1.16.0 `get_glsl_status` gives the same answers for a
+      compiled shader and for a shader DAT that is not there: the client reads the Info
+      DAT text the status carries and the missing DAT its sources name. An empty DAT, or
+      an operator none of whose parameters names a DAT, it cannot see: those read
+      `NO COMPILE RESULT`, or `GLSL COMPILE FAILED` where TouchDesigner reports a compile
+      error for the empty DAT (a GLSL POP, and a GLSL TOP after a later cook); a GLSL
+      Select POP reads `NO COMPILE RESULT`. The receipt of an
+      older component carries no Info DAT text, so where it said `✅ GLSL compile OK on
+      <node>.` the client now says `No GLSL compile error on <node>. This webserver
+      component is older than MCP API 1.16.0 and does not say whether the shader was
+      compiled: check with get_glsl_status.`
+    - What each answer rests on was measured on TouchDesigner 2025.33550 for a GLSL
+      TOP, Multi TOP, POP, Advanced POP, Copy POP, Select POP and MAT: the Info DAT text
+      of a compiled operator, of one whose shader DAT was destroyed, emptied or whose
+      parameter was cleared, and of a healthy one without a docked Info DAT. The table
+      is in `MCP/td-webserver/README.md` ("A GLSL operator without a shader"); the
+      replies are `tests/fixtures/glsl_status_measured/replies_2025_33550.json`.
+  - `update_td_node_parameters` refuses to switch `allowCooking` off on a component that
+    holds the webserver component (with the default install `/`): `Refused: /project1
+    contains the TD Builder webserver component …, which this tool talks through.
+    Switching allowCooking off there stops the webserver: its port closes and no tool can
+    switch cooking on again. When a person does, the component starts fresh: its record
+    of this session's edits, its restore point record and the kept script results are
+    gone. Nothing was changed: no parameter of this call was written. Send the call again
+    without allowCooking. A script (execute_python_script) could still do it; do not: ask
+    the user.` Before, the edit was done and the port closed (measured on 2025.33550).
+    Switching cooking on there, other parameters of such a component, and cooking off on
+    any other component are not refused.
+  - `execute_python_script`, the save guard: it read the Increment Filename preference
+    once, before the script, and judged every `project.save` with it, each against the
+    disk as it was then. It now reads the saves in the order the script runs them.
+    - **Allowed again** (1.15.0 refused it, with a sentence that was not true for it): a
+      script that sets `ui.preferences['general.inc'] = 0`, saves `show.3.toe` beside an
+      existing `show.4.toe` and puts the value back. That save writes exactly the name
+      asked.
+    - **Refused now:** a script that sets the preference to 1 and then saves, while the
+      preference read 0 before (`… while TouchDesigner's Increment Filename preference is
+      on (the script sets it to 1 before this save) a save writes the number after the
+      one asked.`); a save after a change of the preference the guard cannot follow (in a
+      branch, a loop or a function, or to a value that is not a number written out), which
+      then counts as on (`project.save('show.3.toe') could land on …show.4.toe, which
+      already exists: while TouchDesigner's Increment Filename preference is on a save
+      writes the number after the one asked, and this script changes the preference in a
+      way this check cannot follow.`); the same new file saved twice in one script
+      (`project.save('snap.1.toe') targets …snap.1.toe, which an earlier project.save in
+      this script writes: the file exists by then, …`; when the other save sits in a
+      branch, a loop, a function or a handler, or the preference is not known, `…
+      which another project.save in this script may write: the file can exist by then,
+      …`); a relative path that exists in the folder an earlier save of the script
+      moved the project to; and
+      `project.save(None)` or `path=None` (`project.save(None) is taken as a save with no
+      path, which is not allowed in execute_python_script: it can open TouchDesigner's
+      overwrite dialog. Whether TouchDesigner takes None as no path was not measured; it
+      is refused to be safe.`).
+    - What a save of the script writes is counted as measured (ticket 15): with the
+      preference on a numbered name writes the next number and not its own, and a
+      numbered save writes `<base>.toe` as well. So `snap.2.toe` and then `snap.1.toe`
+      is allowed with the preference on, and `snap.1.toe` and then `snap.2.toe` is not.
+      Two saves inside one branch, loop or function are not compared with each other:
+      they may be the two arms of an `if`.
+    - No refusal names a preference value the script had changed by then. The three
+      refusals of 1.15.0 keep their text for the scripts they fitted.
+  - `execute_python_script` and `exec_node_method`, a result that raises while it is read
+    (a generator with a fault in it): the caller got `Handler execution error`, the
+    session was not marked as changed, no edit was recorded and nothing was kept, though
+    the script had run to its end. Now the edit is recorded and the output kept; the
+    component's answer has `result` null and `resultError` with the reason, and the kept
+    record has the outcome `ok` with the reason under `error`. The script tool says
+    `**Result**: could not be read (ZeroDivisionError: integer division or modulo by
+    zero). The script ran to its end, so what it changed is in the project: do not run it
+    again for the result. Give `result` a plain value (a number, a text, a list or a dict
+    of those).`; the method tool says `The method ran, so what it changed is in the
+    project: do not call it again for the result. Its return value could not be read (…);
+    call it in execute_python_script and return a plain value.`
+  - `create_td_node` (the client; found by ticket 60): "a position was asked for" was read
+    from `nodeX`, `nodeY` **and** `parameters`. A create with parameters and no position
+    was told `The webserver did not apply nodeX/nodeY; place it with …` by a current
+    component, and `⚠️ Not placed: … an older version that ignores nodeX/nodeY` by an
+    older one. It now reads `Landed at (x, y), not placed. Pass nodeX/nodeY in the
+    creating call to place a node …`, and for an older component `Position not reported
+    by this webserver. …`, as for a create that asked for neither.
+  - **Two answer changes of MCP API 1.15.0 that its entry does not list** (ticket 61; the
+    review found them on 1,500 stand-in networks; both need text that is unlikely on a
+    real network). `get_cook_errors`, `get_error_summary` and `get_python_exceptions`
+    leave out an error or warning that only repeats a failed callback; 1.14.0 left out a
+    record of any kind there, and since 1.15.0 a GLSL compile-failure record on the
+    callbacks DAT, or on the operator it is docked to, is kept, and the counts go up
+    with it. `get_td_node_errors` tests a warning that names an operator which no longer
+    exists as such a repeat by the path it names; 1.14.0 tested it by the path of the
+    node asked for, so such a warning can now be shown where it was left out, or left
+    out where it was shown.
+  - Recorded answers (`tests/fixtures/live_answers/answers.json`): four new cases
+    (`update.refused_cooking_off`, `script.result_not_read`, `method.result_not_read`,
+    `status.kept_script_result_not_read`) and two changed ones
+    (`create.parameters_set`, `create.older_no_position_only_parameters_asked`). For
+    the GLSL verdict: 24 new cases (`glsl.no_shader_dat_missing`,
+    `glsl.no_shader_dat_empty`, `glsl.no_shader_none_set`,
+    `glsl.no_shader_none_of_several_set`, `glsl.no_shader_to_check`,
+    `glsl.no_compile_result`, `glsl.no_compile_result_long_log`,
+    `glsl.compiled_but_a_dat_missing`, `glsl.older_ok_read_from_the_log`,
+    `glsl.older_no_shader_said_ok`, `glsl.older_no_compile_result_said_ok`,
+    `glsl.older_no_source_said_ok`, `glsl.file_not_compiled`, `glsl.file_older_no_shader_said_ok`,
+    `create.glsl_no_shader`, `update.glsl_no_shader`, `update.glsl_no_shader_empty_dat`,
+    `update.glsl_no_shader_none_set`, `update.glsl_no_shader_none_of_several_set`,
+    `update.glsl_no_shader_to_check`, `update.glsl_no_compile_result`,
+    `update.glsl_compiled_op_has_errors`, `update.older_glsl_compile_not_said`,
+    `update.older_glsl_no_shader_said_ok`), and 41 cases that read the replies of the
+    live run: `glsl.measured_*` (27), `glsl.measured_file_*` (2),
+    `glsl.measured_older_*` (6, the installed 1.15.0 component about the same
+    operators) and `update.measured_*` (6, receipts made of those statuses). No
+    recorded answer text changed. In seven
+    cases only the stand-in reply did, which now carries `compiled` as a current
+    component's reply does (`glsl.ok`, `glsl.op_errors_only`, `glsl.file_all_ok`,
+    `glsl.file_op_errors`, `glsl.both_arguments`, `create.glsl_sidecars_ok`,
+    `update.glsl_ok`).
+  - `MCP/td-webserver/README.md` has the steps to reload the component in an open project
+    (the Re-Init Network pulse) with the check that the version changed, and
+    `MCP/live_client/bridge_contract.py` has nine new rows (seven for 1.16.0, two for the
+    unlisted changes of 1.15.0).
 - **A script's `project.save` is checked against the file TouchDesigner really writes**
   (ticket 64; webserver component MCP API 1.15.0). `execute_python_script` refuses a
   `project.save()` that could open TouchDesigner's overwrite dialog, which stops every
@@ -923,8 +1321,9 @@
     `td_build_project` such a type reaches them only inside a component operator, and
     there only as `glsl`, `glslmulti` or `timer`. At the top level both tools refuse a
     type with no family; `glsl_top`, `glsltop` and `glslTop` at any place, and every one
-    of these types in a `containers` entry, are refused by the build tool's own type
-    check before the builder runs, while `td_validate` calls them valid (ticket 84).
+    of these types in a `containers` entry, were refused by the build tool's own type
+    check before the builder ran, while `td_validate` called them valid. Since ticket 84
+    the tool has no check of its own and builds them inside a component.
   - *With `KB/docked_dats.json` missing* the builder fell back to a built-in table (the
     GLSL TOP) and the planner to nothing. There is one loader and one fallback now.
   - *A `.tox` design that uses `"parent"`.* The `.tox` builder puts such an operator
@@ -957,6 +1356,63 @@
   Still open: a `.toe` build does not read `"parent"` (it writes the operator at the top
   level and says nothing), and an expression listed at design level that sets a docked
   DAT's parameter is not yet seen by the planner; both belong to ticket 59.
+- **`td_build_project` judges an operator type as `td_validate` does** (ticket 84).
+  The build tool had a type check of its own in front of the builder. It walked a design
+  by its own rule, so the two tools gave two answers for one design, in both directions:
+  - *Refused by the tool, valid in `td_validate`.* A type with no family inside a
+    component that the builder places on a real operator: `glsl_top`, `glsltop`,
+    `glslTop` in a Base COMP, every such type in a `containers` entry, `timer` in a
+    container named `audio_in`. The tool answered "Unknown operator types — not in
+    registry".
+  - *Built by the tool, refused by `td_validate`.* A type with no family that the builder
+    places on an operator that does not exist: `timer` in a Base COMP became `TOP:timer`,
+    the answer was SUCCESS and the file held a token no operator has. The same for a
+    `containers` entry of a made-up type, a type with a capital letter the registry does
+    not have (`"type": "Base", "family": "comp"`), and a top-level operator with no type.
+
+  The tool's walk is gone. It asks what `td_validate` asks: the nodes of the one design
+  reader (`core/design.py`), each with the type the design states or, when it states no
+  family, the token the builder writes for it (`core/op_types.py`), judged by the
+  semantic stage's own rule (`ValidationPipeline.type_findings`). A refusal is
+  `td_validate`'s sentence, with the place it points at: "Operator type 'TOP:timer' does
+  not exist (/project1/logic/t.type)." `unknown_types` names the types refused, and the
+  hint says which word of the design became that token: "'timer' names no family, so the
+  builder would write TOP:timer for it."
+
+  The rule, decided with this change because both tools had to give one answer: a type
+  with no family inside a component or a `containers` entry is accepted when the operator
+  the builder writes for it exists, and refused when it does not. At the top level a type
+  with no family stays refused. The tool description says so (the skill is not longer).
+  The other choice, refusing every type with no family, would have turned designs
+  `td_validate` calls valid today into refusals, 43 of them in the tests.
+
+  One more answer moved in `td_validate`: a `"type"` or `"family"` that is not text
+  (`true`, a list, a number) below the top level. `td_validate` called the design valid
+  and left the node to the build; the tool's old walk refused it, and without that walk
+  the builder stopped on it with an internal error. Both tools now give the sentence a
+  top-level node gets, with the node's place: "'c/x': "type" must be a string, …".
+
+  Measured on every operator word with no family (458 KB words and the 145 alias-table
+  names, 603 in all) in three places, through both tools. Before: in a Base COMP the tool
+  built 279 words `td_validate` refused, into a file with a token no operator has, and
+  refused 108 it called valid; in a `containers` entry the tool refused 300 valid ones,
+  in an entry named `audio_in` 316. Now every word gets one answer in both tools, and
+  every refusal is `td_validate`'s sentence. No `td_validate` answer moved for these
+  words, and no token where both built.
+  Measured on 3,712 designs (the tests' 1,144, 3 replay traces, 208 hand-written, one per
+  operator from Track A, 12 stored A/B builds, the review's 1,676): no built file
+  differs. The tool's type answer moved for 143: 117 it refused pass the type check now
+  (47 of them build; the builder stops on the other 70 for a fault of another kind), and
+  26 it passed are refused (18 top-level operators with no family, 6 types that do not
+  exist, 1 operator with a family and no type, 1 type that is not text). `td_validate`
+  gives the new not-text sentence for 39
+  designs, 8 of which it called valid. After the change the tool refuses a type exactly
+  when `td_validate` has a type sentence in 3,711 designs; the one left is a design
+  `td_validate` cannot read at all (`"flags"` as a list), before and after.
+  Still two answers, not about a type: `td_validate` stops at the first fault of a
+  design's form and says the type sentence once that is gone, while the tool says the
+  type first; and `td_validate` refuses an operator with no `"name"`, which the build
+  writes as `op0`.
 - **A guide page no longer hides the operator a name stands for, and a bad stub file no
   longer breaks the lookup** (ticket 85; review of pull request 146, findings 24 and 25).
   `get_operator_info` answered a name the KB knows only from example networks with the
@@ -964,10 +1420,11 @@
   `pointtransform` gave a palette component page and no word of Chroma Key TOP, Optical
   Flow TOP, Point Generator POP or Point Transform TOP. A name that is a documented
   operator's name or TouchDesigner type written without its spaces now answers with that
-  operator, whose `guide_page` names the page (seven names on KB 0.2.2, with `artnet`,
-  `cubemap` and `nvidiaflow`); a name of several operators (`leapmotion`, `oculusrift`)
-  answers with the page and an `operators` list holding the call of each. A build token
-  does not count: `comp` is still the COMP page, not Composite TOP (`TOP:comp`). The 38
+  operator, whose `guide_page` names the page (eight names on KB 0.2.2, with `artnet`,
+  `cubemap`, `nvidiaflow` and `Socket.IO`, which now gives SocketIO DAT; this said seven
+  until the review of 23 December counted `Socket.IO`); a name of several operators
+  (`leapmotion`, `oculusrift`) answers with the page and an `operators` list holding the
+  call of each. A build token does not count: `comp` is still the COMP page, not Composite TOP (`TOP:comp`). The 38
   names still answered by a page alone are listed in `tests/unit/test_guide_pages_kb.py`,
   so a KB rebuild that moves one fails there; KB build two moves none. A
   `KB/guide_stubs.json` that is valid JSON of another shape (a list, a text, a number,
@@ -993,7 +1450,10 @@
   another save format it read a number from 0 to 1 and dropped the saved text with a
   warning. It now goes by the part of the code that holds the type, with the same table
   the builder writes from. Buttons read as `pulse` or `momentary` and headings as
-  `header`, without a default; text and references read as `string`. Text that looks like
+  `header`, without a default unless a saved expression or binding sets them: such a
+  button keeps the expression as its default (17 of the 938 buttons of the installed
+  palette, counted by the code review of 23 December 2026). Text and references read as
+  `string`. Text that looks like
   a number stays text (`2025.31310` came back as `2025.3131`). In the palette of
   2025.33550, 453 buttons and headers and 560 text fields were read as numbers and 216
   saved values were dropped (2025.33070: 453, 561 and 217); all are 0 now, and no number,
@@ -1004,10 +1464,11 @@
   binding, and a custom parameter's default binding. `register_component` joined them, so
   a bound parameter came back as `op('./a').par.X op('./a').par.X`, which is not valid
   Python. The mode number of the saved line says which texts are there and which mode is
-  in use, and the record now holds one: the binding of a bound parameter, else the first
-  text saved. A line the mode number does not account for is still reported whole. In the
-  palettes of 2025.33070 and 2025.33550 this changes 35 parameters of 4 components (34
-  were doubled, one tripled) and nothing else. The default is still marked as an
+  in use, and the record now holds one: the binding of a bound parameter, else its
+  expression (since ticket 124 a parameter at its constant reports the constant). A line
+  the mode number does not account for is still reported whole. In the palettes of
+  2025.33070 and 2025.33550 this changes 35 parameters of 4 components (34 were doubled,
+  one tripled) and nothing else. The default is still marked as an
   expression; the record has no field that says "binding", and none was added. Register a
   component again to refresh its record. The shipped KB does not change.
 - **A nightly replay compare that compared too little is red** (ticket 67). It exited 0
@@ -1060,6 +1521,13 @@
   program keeps in the environment. It now keeps a fixed list (`TRIAL_ENV_KEPT`) and drops
   the rest; `preflight.py` prints what it leaves out. A free check found that the fifteen
   had not changed what a model was sent.
+  - *No key by its family name* (ticket 98, finding 37 of the same review). The first list
+    kept every name beginning with `TD_`, `HF_`, `EMBEDDING_`, `RS_`, `UNIFIED_`, `XDG_`,
+    `TORCH_` and ten more, so `HF_TOKEN` and `TD_API_TOKEN` reached every trial. The list
+    now holds exact names. The bridge's address and token go only to a scenario with
+    `"surface": "live"` (`TRIAL_ENV_KEPT_LIVE`). What can still hold a secret is the CLI's
+    own login and a proxy address with a password in it. A test compares the list with the
+    settings our servers read. `EVAL_TESTS_FLOOR` goes from 249 to 252.
   - One trial of the second A/B round ran without a single tool: Claude Code gives a tool
     server 30 seconds to start. A trial now sets `MCP_TIMEOUT` to 120 seconds.
   - A trial whose server is missing is an ERROR also when the model calls one of our tools
@@ -1079,6 +1547,40 @@
   and a linked backups folder stops the run; before, `install` wrote through a junction
   and `uninstall` deleted through it. The tests make real junctions on Windows, inside
   pytest's temporary folder only.
+- **The skill installer handles a skill that grew from one file into a folder** (ticket 115,
+  `scripts/install_skills.py`; the how-to skill becomes a short `SKILL.md` with domain files
+  beside it). Four cases of a user who has the old one-file skill:
+  - `SKILL.md` is written last and files the repo dropped are removed after it. Before, it
+    was written first (it sorts first), so an install that failed part-way left a new core
+    whose map named files not written yet. A failed write now says where it stopped and that
+    the copy still has its old `SKILL.md` (`writing failed at domain/python.md (locked).
+    SKILL.md is written last, so the copy still has its old SKILL.md; ...`).
+  - `check` compares a folder it did not install file by file, not by `SKILL.md` alone: it
+    names the repo's files the copy lacks, the files it has that the repo does not, and the
+    other files that differ.
+  - `install --adopt` removes the folder's files that the repo does not have, after they are
+    in the zip, and names them (`removed (not in the repo, kept in the zip): reference.md`).
+    Before, a file the repo had dropped stayed in the adopted folder.
+  - `check` reports a link in an installed `SKILL.md` to a file of its folder that is not
+    there (`SKILL.md links 2 file(s) the folder does not have: ...`), in a copy it installed
+    and in one it did not, and exits 1. This is the `SKILL.md` copied alone over the old one.
+  The tests grow their own skill folders in pytest's temporary folders; none reads or
+  writes a real skills folder.
+- **The setup pages describe the how-to skill as a folder** (ticket 117; docs only). Since
+  tickets 112 and 113 the skill is `SKILL.md`, a core whose table "Which file to read" names the
+  file beside it each task needs, and the pages still linked `SKILL.md` alone as the skill. They
+  now link the folders `Agents/td-builder-howto/` and `Agents/td-network-analysis/` and name the
+  core and its table, not a fixed list of files, so a new file needs no page edit.
+  - The pages for Claude Desktop, Cursor and ChatGPT Desktop say what a client without skills
+    needs: the whole folder, or `SKILL.md` and the files its table names for the work at hand.
+    Given `SKILL.md` alone, the model has the core and a table pointing at files it cannot
+    read; the servers' always-on rules still arrive.
+  - The Claude Code page adds, by the installer's commands: start a new session after an
+    update (a loaded skill stays in a running session as it was); a hand copy of the old
+    one-file skill has only `SKILL.md`, `check` lists what it lacks, and `--adopt` takes it
+    over; a personal copy wins over a project copy of the same name, so an old personal copy
+    hides a newer project one.
+  - `Agents/README.md` no longer lists the skill's files by name.
 - **A rebuild into a OneDrive folder works** (ticket 71). Every build leaves its
   working folder `<name>.toe.dir` / `<name>.tox.dir` and its `.toc` beside the output
   (the agent-eval scorer and the builder tests read them; that stays as it was), and the
@@ -1141,6 +1643,23 @@
   (`value:`) and one `audio_reactive_visuals` range reached the KB as `op.param=` with
   nothing after; they arrive at the next KB build. A test fails when a recipe's setting
   comes out empty.
+- **A parameter of a registered component that sits at its constant reports the
+  constant** (ticket 124; review of pull request 162, finding 43). TouchDesigner keeps
+  the text of an expression or a binding that is switched off, beside the value in use.
+  `register_component` took any such text for the parameter's default expression and did
+  not give the value: `Stringfieldwidth` of the palette's `masterStringField` read
+  "default expression: None" where it is 119. The mode number of the saved line says
+  which one is in use. Read live in TouchDesigner 2025.33550 on parameters of three
+  palette components and on a copy with one parameter per mode: `eval()` gave the
+  constant on every one whose mode number says constant, and the text on the expression
+  and the binding that are in use. The record now holds the value in use. The unused
+  text is left out: it has no effect until someone switches the parameter's mode. A
+  colour or another parameter of several values had no default as soon as one of its
+  pieces had such a text; it now has one when all its pieces are at their constants. In
+  the palette of 2025.33070 and in that of 2025.33550 this changes 483 parameters of 95
+  components each: 274 held an unused text (464 or 465 were marked as an expression, 190
+  or 191 are now) and 209 had no default. Nothing else in a record changes. Register a
+  component again to refresh its record. The shipped KB does not change.
 - **The designer's build prompt no longer points at the operator index** (ticket 62):
   that index was quarantined with `td_operators_v2.yaml`; the sentence now says what the
   KB covers and how it marks retired operators, as `plan.md` does. A test fails if an

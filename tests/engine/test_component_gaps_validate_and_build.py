@@ -234,7 +234,9 @@ def test_a_component_with_no_family_is_refused_by_td_validate_and_by_the_build_t
     design = {"operators": [_typed(kind, key)]}
     refusal = _validate_refusal(design)
     assert len(refusal) == 1 and "has no operator family" in refusal[0]
-    assert srv._unknown_types(design) == ([kind], True)   # td_build_project stops here
+    stopped = srv._type_refusal(design)                   # td_build_project stops here,
+    assert stopped["unknown_types"] == [kind]             # in td_validate's sentence
+    assert refusal[0] in stopped["message"]
     built = _build(tmp_path, design)
     assert (Path(built.output_dir) / "p.toe.dir" / "project1" / "c" / "x.n").is_file()
 
@@ -247,7 +249,7 @@ def test_a_component_with_no_family_is_refused_by_td_validate_and_by_the_build_t
 def test_with_its_family_both_tools_take_it(srv, tmp_path, op):
     design = {"operators": [op]}
     assert _validate_refusal(design) == []
-    assert srv._unknown_types(design) == ([], False)
+    assert srv._type_refusal(design) is None
     built = _build(tmp_path, design)
     assert (Path(built.output_dir) / "p.toe.dir" / "project1" / "c" / "x.n").is_file()
 

@@ -267,6 +267,39 @@ def test_client_reports_the_position_the_server_returned(monkeypatch):
     assert "(300, -150)" not in text or "not" in text.lower()
 
 
+# ---- ticket 79: parameters are not a position ---------------------------------------
+#
+# Found by ticket 60: "a position was asked for" was read from nodeX, nodeY AND
+# parameters, so a create with parameters and no position was told that its position
+# was not applied: by a current component ("did not apply nodeX/nodeY") and by an
+# older one ("ignores nodeX/nodeY").
+
+_PARAMETERS_SET = {"set": ["seed"], "failed": [], "readBackChecked": True, "readBackDiffers": {}}
+
+
+def test_parameters_alone_are_not_a_position_asked_for(monkeypatch):
+    text, sent = _create(monkeypatch, {"parameters": {"seed": 3}},
+                         {**_BASE, "nodeX": 0, "nodeY": 0, "placed": False,
+                          "parameters": _PARAMETERS_SET})
+    assert "nodeX" not in sent[0] and "nodeY" not in sent[0]
+    assert "did not apply nodeX/nodeY" not in text
+    assert "Landed at (0, 0), not placed. Pass nodeX/nodeY in the creating call" in text
+
+
+def test_an_older_webserver_is_not_told_it_ignored_a_position_nobody_asked_for(monkeypatch):
+    text, _ = _create(monkeypatch, {"parameters": {"seed": 3}},
+                      {**_BASE, "parameters": _PARAMETERS_SET})
+    assert "Not placed" not in text and "ignores nodeX/nodeY" not in text
+    assert "Position not reported by this webserver." in text
+
+
+@pytest.mark.parametrize("asked", [{"nodeX": 300}, {"nodeY": -150},
+                                   {"nodeX": 300, "parameters": {"seed": 3}}])
+def test_one_coordinate_is_a_position_asked_for(monkeypatch, asked):
+    text, _ = _create(monkeypatch, asked, {**_BASE, "nodeX": 0, "nodeY": 0, "placed": False})
+    assert "did not apply nodeX/nodeY" in text
+
+
 @pytest.mark.parametrize("bad", [1.5, "12", True])
 def test_client_refuses_a_position_that_is_not_a_whole_number(monkeypatch, bad):
     text, sent = _create(monkeypatch, {"nodeX": bad}, dict(_BASE))

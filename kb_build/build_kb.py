@@ -255,10 +255,11 @@ def _lock_path(p: Path) -> str:
     return p.name
 
 
-def registry_header(meta: dict, n_operators: int, td_build: str) -> dict:
-    """operators.json's ``metadata`` for this build: the operator count and the
-    TouchDesigner build of this KB, not those of an earlier stage."""
-    out = {**(meta or {}), "total_operators": n_operators, "td_build": td_build}
+def registry_header(meta: dict, n_operators: int, td_build: str, menu_record: dict) -> dict:
+    """operators.json's ``metadata`` for this build: the operator count, the
+    TouchDesigner build and the menu record (corrections.menu_record) of this KB,
+    not those of an earlier stage."""
+    out = {**(meta or {}), "total_operators": n_operators, "td_build": td_build, **menu_record}
     if isinstance(out.get("regrounded"), dict):
         out["regrounded"] = {k: v for k, v in out["regrounded"].items() if k != "operators_out"}
     return out
@@ -267,7 +268,14 @@ def registry_header(meta: dict, n_operators: int, td_build: str) -> dict:
 def stage_registry(idn, out_dir: Path, td_build: str, page_stats: dict) -> None:
     """Write the Identity's registry into ``out_dir`` as operators.json, and the registry it
     started from beside it for the next build (base_registry.py)."""
-    idn.raw["metadata"] = registry_header(idn.raw.get("metadata"), len(idn.operators), td_build)
+    if corrections.menus_digest(idn.operators) != idn.menu_record["menus_digest"]:
+        raise RuntimeError("a menu list changed after it was compared with TouchDesigner's "
+                           "(corrections.check_menus); no registry written")
+    idn.raw["metadata"] = registry_header(idn.raw.get("metadata"), len(idn.operators), td_build,
+                                          idn.menu_record)
+    # The corrections are for this build (corrections.load), so its starting values are too.
+    if any(corrections.STARTS_AT in p for o in idn.operators for p in o.get("parameters") or []):
+        idn.raw["metadata"]["starts_measured_on"] = td_build
     # `parser_version` above is the 2025 parse of the operator pages; this says
     # which parse wrote the page records' text and names in this build.
     idn.raw["metadata"]["concept_pages"] = wiki_pages.summary(page_stats)
@@ -354,9 +362,8 @@ def main():
     print(wiki_pages.summary_line(page_stats))
 
     rows: list[dict] = []
-    inputs: list[Path] = [idn.source_path, C.GT_OPERATOR_TYPES, C.GT_CENSUS,
-                          corrections.data_path(td_build),
-                          corrections.measured_names_path(td_build)]
+    inputs: list[Path] = [idn.source_path, C.GT_OPERATOR_TYPES, C.GT_CENSUS]
+    inputs += corrections.input_paths(td_build)
     inputs += corrections.help_paths(C.GT_CENSUS)
     inputs += page_stats["inputs"]
     section_counts: dict[str, int] = {}

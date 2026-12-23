@@ -11,7 +11,8 @@ from pathlib import Path
 _REPO_ROOT = Path(__file__).resolve().parents[2]  # tests/unit/ -> repo root
 
 _TD_LIVE_CLIENT = _REPO_ROOT / "MCP" / "live_client" / "td_live_client.py"
-_SKILL = _REPO_ROOT / "Agents" / "td-builder-howto" / "SKILL.md"
+_SKILL_DIR = _REPO_ROOT / "Agents" / "td-builder-howto"
+_SKILL_PYTHON = _SKILL_DIR / "python.md"
 _BUILD_MD = _REPO_ROOT / "Agents" / "experts" / "td_python_expert" / "build.md"
 
 
@@ -39,13 +40,17 @@ def test_update_params_description_notes_parexec_fires_on_writes():
     assert "UI edits only" not in text
 
 
-def test_skill_md_documents_parexec_gotchas():
-    text = _read(_SKILL).lower()
+def test_the_skill_documents_parexec_gotchas():
+    # Rule 6 moved from SKILL.md into python.md (ticket 112).
+    text = _read(_SKILL_PYTHON).lower()
     assert "onpulse" in text
     assert "silently" in text
     assert "source-blind" in text
-    assert "fires only on ui edits" not in text
-    assert "only fires on ui edits" not in text
+    # The old wrong claim must not resurface in any file of the skill.
+    for path in _SKILL_DIR.glob("*.md"):
+        text = _read(path).lower()
+        assert "fires only on ui edits" not in text, path.name
+        assert "only fires on ui edits" not in text, path.name
 
 
 def test_build_md_documents_execute_dat_gotchas():

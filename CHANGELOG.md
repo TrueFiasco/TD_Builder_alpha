@@ -42,6 +42,34 @@
     moves.
   - *A search hit of a rebuilt KB* keeps the text the build wrote; its call becomes the
     `read` field, so a hit has one shape on today's KB and on a rebuilt one.
+- **Search: concept entries rank lower, `Palette:` ones lower still; one rule for the page
+  of an entry** (ticket 86, and review finding 36 of pull request 154). The page entries a
+  rebuilt KB holds (652 concept entries that carry a written stub and the call that reads
+  the page) filled the lists. The KB build of 23 December (build two, not published)
+  failed the nightly gate on python, nDCG@10 0.6366 against a floor of 0.6548, and
+  `Palette:` entries stood in the top 5 of 24 questions not about the palette (build one:
+  1).
+  - *The ranking.* A chunk of type `concept` ranks `TYPE_DEMOTE` (3.0) lower on every
+    question, and one whose term starts with `Palette:` another 3.0 lower
+    (`retrieval_stack._boost_logit`; `CONCEPT_DEMOTE`, `PALETTE_CONCEPT_DEMOTE`). A nudge
+    on the ranking sum, not a filter: no entry leaves the index, the score a hit reports
+    is the reranker's as before, and every page an entry reads still answers
+    `get_operator_info(operator_name='guide:<page>')`. With `RS_USE_ROUTER=0` the
+    reranker alone ranks, as before. The gate tables are in the pull request.
+  - *Measured and left out:* 0.75 added to recipe, pattern and guide chunks. It lifts
+    how-to on build two from 0.6684 to 0.6790 against a floor of 0.6715, but it was found
+    on the gate's own questions, and a value of 1.25 already fails the gate. Whether how-to
+    is read against the old floor is the owner's question.
+  - *One rule for the page of an entry.* The build and the server answered "which page does
+    this entry read, and has it text?" with two rules, so the server rewrote 13 of the 138
+    entries build two left without a call: 11 palette components the term file names
+    without `Palette:` (`rgbContrast`), which the build missed, and `COMP` and
+    `Category:Attributes`, pages of 10 and 9 characters the build called empty.
+    `guide_pages.GuidePages.entry_page` and `has_text` (20 characters or more, not a
+    redirect) are now the rule for both: the build gives the 11 their stub and call (663
+    calls, 127 without, on build two's inputs; no entry the server rewrites), and on
+    today's KB the `COMP` hit no longer points at a page of 10 characters. Build code
+    takes effect at the next KB rebuild; no KB was built here.
 - **KB build: guide and page text reaches search** (ticket 73; build code only, takes
   effect at the next KB rebuild, no KB was built here). Five faults ticket 56's count found:
   - *Authoring guides are split, not cut.* Every section of the ten `Write a …` guides was
@@ -259,6 +287,16 @@
 - **Network-pattern shaders sample `vUV.st`** (ticket 54): five lines in
   `td_network_patterns.yaml` that did not compile now do (checked on 2025.33550);
   `tests/unit/test_expertise_network_patterns.py` is new.
+- **The how-to skill is a short core with seven files beside it** (ticket 112). Claude Code
+  puts back only the first 5,000 tokens of a skill after a context compaction, and more than
+  half of `td-builder-howto` lay after that point. Its `SKILL.md` goes from 41,893 to 15,023
+  characters and keeps what every task needs; the detail moved to `live.md`, `layout.md`,
+  `glsl.md`, `python.md`, `pops-and-rendering.md`, `offline.md` and `errors-and-symptoms.md`.
+  A new first section, "Which file to read", says which file a task needs. No sentence was
+  reworded, so a few still point to where the text was ("rule 2", "above"); the next change
+  repairs them. The skill lint holds `SKILL.md` to 16,000 characters and 250 lines (was
+  42,000 and 500). An installed copy changes only when `scripts/install_skills.py install`
+  is run.
 - **The skill names the expert prompts** (ticket 20): `td-builder-howto` lists the six
   experts, what each is for and when to fetch it, and a test keeps the table, the expert
   folders and `get_expert_prompt` in step. Its manual GLSL compile check and old-name
@@ -415,6 +453,9 @@
   - *Menus that keep any word* carry `keeps_any_word`: the four channel menus of Ouster TOP and
     of Ouster Select TOP, tried live on 18 December. When the result of the full trial (ticket
     93) lies in `kb_build/corrections_data/`, the build adds its menus to these eight.
+  - *The result of the full trial is there* (ticket 93; one unknown word on 5,357 menus of
+    TouchDesigner 2025.33550). It names 72 menus on 41 operators; with the four of Ouster TOP,
+    which it did not try again, the next KB marks 76. The file holds names only.
 - **The documents no longer say the live bridge cannot be kept to this machine.**
   Three places said the Web Server DAT binds every interface and cannot be
   restricted. Measured on TouchDesigner 2025.33070: left blank, its Local Address

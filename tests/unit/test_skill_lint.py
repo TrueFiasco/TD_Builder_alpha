@@ -430,13 +430,15 @@ def test_repo_skills_pass_with_no_known_faults():
 
 def test_the_howto_skill_links_land_on_a_heading():
     """The lint checks a link's file; this checks its #section too, for the
-    links into the files beside SKILL.md (GitHub's heading slugs)."""
+    links in every Markdown file of the skill (GitHub's heading slugs)."""
     import re
     skill = REPO / "Agents" / "td-builder-howto"
-    text = (skill / "SKILL.md").read_text(encoding="utf-8")
-    links = re.findall(r"\]\(([a-z0-9_-]+\.md)#([^)]+)\)", text)
-    assert links, "SKILL.md links no section of a file beside it"
-    for rel, frag in links:
+    links = [(path.name, rel or path.name, frag)
+             for path in sorted(skill.glob("*.md"))
+             for rel, frag in re.findall(r"\]\(((?:[A-Za-z0-9_-]+\.md)?)#([^)]+)\)",
+                                         path.read_text(encoding="utf-8"))]
+    assert links, "no file of the skill links a section of one"
+    for source, rel, frag in links:
         heads = re.findall(r"^#{1,6} (.+?)\s*$", (skill / rel).read_text(encoding="utf-8"), re.M)
         slugs = {re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-") for h in heads}
-        assert frag in slugs, f"{rel}#{frag}: no such heading (have {sorted(slugs)})"
+        assert frag in slugs, f"{source}: {rel}#{frag}: no such heading (have {sorted(slugs)})"

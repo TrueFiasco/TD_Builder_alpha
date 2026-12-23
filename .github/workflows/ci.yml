@@ -24,12 +24,17 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      head: {description: "the commit to test", required: true, type: string}
+      base: {description: "the commit to compare with", required: true, type: string}
+      files: {description: "the touched test files", required: true, type: string}
+      lanes: {description: "a JSON list of lanes, see t178_proof.sh", required: true, type: string}
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -167,19 +172,36 @@ jobs:
       - name: Engine + unit tests (KB present; TD-binary tests self-skip)
         run: python -m pytest tests/engine tests/unit -q
 
-  # Ticket 178, MEASURING ONLY (this branch is never merged): the engine-kb lane three times
-  # side by side and the KB-free Windows lane once, each with t178_measure.py, which writes
-  # where the time goes. Same number of runners as one ordinary CI run.
-  measure:
-    name: measure (${{ matrix.lane }})
+  # Ticket 178, PROOF ONLY (this branch is never merged): a commit of another branch, tested in
+  # the lanes asked for. See t178_proof.sh.
+  proof:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    name: proof (${{ matrix.lane }})
     strategy:
       fail-fast: false
       matrix:
-        lane: [engine-kb-1, engine-kb-2, engine-kb-3, hermetic-1]
+        lane: ${{ fromJSON(inputs.lanes) }}
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - name: The commit to test
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.head }}
+      - name: The plugins of this branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: t178
+          sparse-checkout: |
+            /t178_*
+          sparse-checkout-cone-mode: false
+      - name: The commit to compare with
+        if: ${{ matrix.lane == 'files' || matrix.lane == 'asserts-base' }}
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.base }}
+          path: t178-base
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -187,7 +209,7 @@ jobs:
       - name: Install light deps
         run: pip install -r .github/requirements-light.txt
       - name: Restore KB (release asset, keyed by the pinned sha256)
-        if: ${{ startsWith(matrix.lane, 'engine') }}
+        if: ${{ !startsWith(matrix.lane, 'herm') }}
         uses: actions/cache@v4
         with:
           key: kb-v1-${{ hashFiles('scripts/vector_db_release.json') }}
@@ -200,20 +222,28 @@ jobs:
             KB/sources.lock.json
             KB/docked_contents.json
       - name: Fetch KB on cache miss (sha256-verified before extract)
-        if: ${{ startsWith(matrix.lane, 'engine') }}
+        if: ${{ !startsWith(matrix.lane, 'herm') }}
         run: python scripts/fetch_vector_db.py
-      - name: Tests, measured
+      - name: Everything that is not the commit to test goes out of its folder
+        shell: bash
+        run: |
+          mv t178 "$RUNNER_TEMP/t178"
+          if [ -d t178-base ]; then
+            mv t178-base "$RUNNER_TEMP/base"
+            for f in operators.json knowledge_graph_enhanced.gpickle vector_db lexical_index models sources.lock.json docked_contents.json; do
+              [ -e "KB/$f" ] && cp -r "KB/$f" "$RUNNER_TEMP/base/KB/"
+            done
+          fi
+          git status --short | head
+      - name: Tests
         shell: bash
         env:
-          T178_OUT: t178-${{ matrix.lane }}.json
           LANE: ${{ matrix.lane }}
-        run: |
-          case "$LANE" in
-            engine*) python -m pytest tests/engine tests/unit -q -p t178_measure --durations=60 ;;
-            *) python -m pytest tests/engine tests/unit -m "not requires_kb" -q -p t178_measure --durations=60 ;;
-          esac
+          FILES: ${{ inputs.files }}
+        run: bash "$RUNNER_TEMP/t178/t178_proof.sh"
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
           name: t178-${{ matrix.lane }}
-          path: t178-*.json
+          path: ${{ runner.temp }}/out/*.json
+          if-no-files-found: ignore

@@ -258,10 +258,14 @@ class FormatConverter:
         # Operators wired below the inputs they need: a hint, never an error.
         network.input_findings = input_notes
         # Nodes the builder would put on top of each other, docked helper DATs included,
-        # placed by the builder's own numbers (core/node_layout.py): advice, never an error.
+        # placed by the builder's own numbers and read by its own rules (core/node_layout.py:
+        # the token the builder writes, the helpers it docks): advice, never an error.
+        # A design whose operators name a "parent" is read the way the .tox builder groups
+        # them, unless it says it is a .toe (meta.mode), which does not read "parent".
+        as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
+                  and _node_layout.uses_parent_form(builder_json))
         network.layout_findings = _node_layout.design_layout_findings(
-            builder_json, _node_layout.type_key,
-            _node_layout.load_docked_specs())
+            builder_json, as_tox=as_tox)
 
         return network
 

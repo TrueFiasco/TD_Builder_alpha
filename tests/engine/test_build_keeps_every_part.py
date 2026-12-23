@@ -651,6 +651,16 @@ def test_a_build_that_lost_nothing_passes_its_own_check(tmp_path, tox):
     assert len(lost) == 1 and "'g_pixel'" in lost[0]
 
 
+@BOTH
+def test_the_check_looks_where_the_builder_writes_a_name_it_does_not_clean(tmp_path, tox):
+    """A DAT with an empty name is written as ``.n`` and ``.text``. The check does not
+    judge the name: it finds the text there and the build is not stopped by it."""
+    design = {"operators": [_top("a"), dict(_text_dat(""), content="hello")]}
+    b, root = _build(tmp_path, design, tox)
+    assert _text(b, f"{root}/.text") == "hello"
+    assert parts.missing(b._parts, b.project_dir, b.output_dir, b._linked_files) == []
+
+
 def test_the_tool_answers_error_and_names_the_part(server, tmp_path, monkeypatch):
     """Through the build tool's own route: never SUCCESS."""
     import asyncio

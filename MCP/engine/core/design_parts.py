@@ -526,8 +526,9 @@ def read_table_file(path) -> List[List[str]]:
 def _holds(text: Text, folder: Path, output_dir, linked) -> bool:
     """The DAT ``text.dat`` holds ``text.value``: in its own file in the working folder,
     or, in a linked build, in the file the builder linked it to."""
-    base = folder / text.dat
-    as_text, as_table = base.with_name(base.name + ".text"), base.with_name(base.name + ".table")
+    # (paths by text, as the builder makes them: a name is not checked or cleaned here)
+    as_text, as_table = folder / (text.dat + ".text"), folder / (text.dat + ".table")
+    name = text.dat.rpartition("/")[2]
     try:
         if text.kind == "text" and as_text.is_file():
             return same_text(read_text_file(as_text), text.value)
@@ -535,11 +536,11 @@ def _holds(text: Text, folder: Path, output_dir, linked) -> bool:
             return True
         if text.kind == "table":
             return False
-    except (OSError, struct.error, IndexError):
+    except (OSError, ValueError, struct.error, IndexError):
         return False
     for rel in linked or ():
         path = Path(output_dir) / rel if output_dir else Path(rel)
-        if path.stem == base.name and path.is_file():
+        if path.stem == name and path.is_file():
             try:
                 if same_text(path.read_bytes().decode("utf-8", "replace"), text.value):
                     return True
@@ -585,5 +586,7 @@ def lost_parts_message(lost: List[str], artifact: str = "") -> str:
     shown = "; ".join(lost[:10]) + (f"; and {len(lost) - 10} more" if len(lost) > 10 else "")
     return (f"Build stopped: {len(lost)} part(s) of the design are not in what was written"
             f"{' for ' + artifact if artifact else ''}: {shown}. No file was made from it. "
-            f"td_validate did not refuse this design, so the fault is the builder's: "
-            f"report it with the design.")
+            f"Each was read from the design and should have been written. A name that "
+            f"cannot be a file name (one with ':', '*', '?', '\"', '<', '>' or '|') does "
+            f"this: rename it. Otherwise the fault is the builder's: report it with the "
+            f"design.")

@@ -6,8 +6,8 @@ Use this for any change to how a design is read or built: the builder, the `.tox
 the code before the change and the code after it, and names every design whose answer or files differ.
 A refactor should show none. A fix should show the designs it is meant to change and no others.
 
-It was written for tickets 65, 59 and 74 (the one design reader). No TouchDesigner program runs and no
-model is called.
+It was written for tickets 65, 59 and 74 (the one design reader) and used again for ticket 78 (a build
+drops no part). No TouchDesigner program runs and no model is called.
 
 ## The three steps
 
@@ -19,7 +19,9 @@ Keep the corpus and the snapshots outside the repository (a scratch folder): the
 py -3.11 scripts/design_corpus/collect.py <scratch>/corpus.jsonl --tests --track-a <scratch>/stage
 ```
 
-- always: the designs in the replay traces and the hand-written ones in `handwritten.py`;
+- always: the designs in the replay traces, the hand-written ones in `handwritten.py`, and the
+  `td_build_project` calls of the skills A/B rounds whose built file lost a part
+  (`tests/fixtures/ab_rounds_lost_parts.json`, ticket 78);
 - `--tests`: every design the engine, unit and agent-eval tests build or validate (the tests run with
   the recorder, about ten minutes);
 - `--track-a`: one design for each operator of the ground truth, the ones the Track A gate builds.

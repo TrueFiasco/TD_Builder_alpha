@@ -1839,23 +1839,50 @@ _VALIDATE_NOT_LISTED = (
     "ones and run td_validate again to see the rest.")
 
 
+def _shortened(finding: dict, longest: int) -> dict:
+    """The finding, its message at most ``longest`` bytes as JSON: the start, how long it
+    was, and the end. The end is kept because the reason can stand there: the schema
+    stage writes the value it refuses and then what is wrong with it."""
+    def cut(text: str, room: int, end: bool) -> str:
+        text = text[-room:] if end else text[:room]
+        while (size := len(json.dumps(text)) - 2) > room:    # a letter can take 12 bytes
+            keep = len(text) * room // size
+            text = text[-keep:] if end else text[:keep]
+        return text
+
+    message = finding["message"]
+    if len(json.dumps(message)) <= longest:
+        return finding
+    mark = f" ... [shortened: the message has {len(message)} characters] ... "
+    room = longest - len(mark) - 2
+    return {**finding, "message": (cut(message, room * 3 // 4, end=False) + mark
+                                   + cut(message, room // 4, end=True))}
+
+
 def _validate_lists_that_fit(answer: dict) -> dict:
-    """td_validate's answer with its two lists stopped at the answer budget (ticket 150).
+    """td_validate's answer with its two lists held to the answer budget (ticket 150).
 
     An answer that fits ``ANSWER_MAX_BYTES`` comes back as it is. A longer one keeps
     ``valid``, the totals and the stage results whole and true, lists the findings that
-    fit, every error before any warning and each list from its start, and says in
+    fit, every error before any warning and each list in its order, and says in
     ``not_listed`` how many more errors and warnings there are. How many fit is measured
     on the answer itself, so it follows the budget: 400 operators of a type that does not
     exist answered with 62 KB, where a session reads 24,576 bytes whole and the client
     cuts the rest in the middle. One finding is shaped by ``api.validate.validate_finding``
     (``_validate_finding`` here), which the command line uses too.
 
+    In such an answer no message takes more than a sixteenth of the budget (1,536 bytes; 400
+    at the least): a longer one is ``_shortened`` (ticket 206). A Table DAT with 900 rows
+    under ``params`` has one error of 30 KB. It was left out, and every error after it with
+    it: ``valid`` false and not one reason. A finding that does not fit does not stop the
+    ones after it. When all of them fit once the long ones are shortened, there is no
+    ``not_listed``.
+
     What says how the design stands is never cut. It is 352 bytes for 400 errors and 780
     with the seven stage results, which do not grow with the design. Only a budget set
-    under that (``TD_ANSWER_MAX_BYTES``) has no room for one finding: the lists are then
-    empty, ``not_listed`` counts every finding, and the answer is that fixed part, longer
-    than such a budget. An answer with no finding has nothing to leave out and is never
+    near that or under it (``TD_ANSWER_MAX_BYTES``) has no room for one finding: the lists
+    are then empty, ``not_listed`` counts every finding, and the answer is that fixed part,
+    which can be longer than such a budget. An answer with no finding has nothing to leave out and is never
     changed."""
     def size(part) -> int:
         return len(json.dumps(part))      # ASCII: json.dumps escapes the rest
@@ -1870,13 +1897,16 @@ def _validate_lists_that_fit(answer: dict) -> dict:
     room = limit - size(cut)
     for kind in ("errors", "warnings"):
         for finding in answer[kind]:
-            room -= size(finding) + 2     # ", " between two
-            if room < 0:
-                break
-            cut[kind].append(finding)
+            finding = _shortened(finding, max(limit // 16, 400))
+            needs = size(finding) + 2     # ", " between two
+            if needs <= room:
+                room -= needs
+                cut[kind].append(finding)
         cut["not_listed"][kind] = len(answer[kind]) - len(cut[kind])
-        if room < 0:
+        if cut["not_listed"][kind]:       # an error that is not listed keeps the warnings out
             break
+    if not (cut["not_listed"]["errors"] or cut["not_listed"]["warnings"]):
+        del cut["not_listed"]
     return cut
 
 

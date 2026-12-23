@@ -968,3 +968,164 @@ def test_no_note_off_glsl_pops_or_when_attributes_cannot_be_read(monkeypatch):
     pop = _glsl_pop(FakeParent(info_text="Compiled Successfully\n"), "P Cd")
     del pop.pointAttributes
     assert "missing_output_attributes" not in _receipt(monkeypatch, pop)
+
+
+# ---------------------------------------------------------------------------
+# Ticket 79: "OK" only when the Info DAT says the shader compiled
+# ---------------------------------------------------------------------------
+# Found by ticket 80's live test (reports/ticket80-eval-follow-ups.md, section 5) on
+# TouchDesigner 2025.33550: a GLSL POP whose Compute Shader DAT is not there has no
+# error and no compile error, only a warning about the path, and its Info DAT holds
+# no compile result at all. The verdict was "no failure and no error", so the tool
+# said GLSL COMPILE OK for it, on three stored builds. A shader that compiled says
+# so in the Info DAT ("Compiled Successfully", once per stage).
+
+COMPILED_LOG = (
+    "Vertex Shader Compile Results:\nCompiled Successfully\n\n"
+    "Pixel Shader Compile Results:\nCompiled Successfully\n"
+)
+MISSING_DAT_WARNING = "Warning: Invalid path for node glsl1_compute (/project1/glsl1)"
+# (family, the parameter that names the shader DAT)
+_STAGES = [("glslPOP", "computedat"), ("glslTOP", "pixeldat"), ("glslmultiTOP", "pixeldat"),
+           ("glslMAT", "pdat")]
+
+
+def test_says_compiled_reads_the_info_dat_s_own_words(g):
+    assert g.says_compiled(COMPILED_LOG) is True
+    assert g.says_compiled("compiled successfully") is True
+    assert g.says_compiled("") is False
+    assert g.says_compiled(None) is False
+    assert g.says_compiled("Compute Shader Compile Results:\n") is False
+    # One stage compiled, another did not: not compiled.
+    assert g.says_compiled(COMPILED_LOG + COMPILE_LOG) is False
+
+
+def _glsl_op(optype, par_name, *, info_text, dat_text="void main(){}", dat=True, warnings="",
+             errors=""):
+    """A GLSL op of ``optype`` whose ``par_name`` names ``glsl1_shader``; ``dat`` False:
+    no such DAT is there (the parameter still names it)."""
+    parent = FakeParent(info_text=info_text)
+    op_ = FakeOp("/project1/glsl1", optype, warnings=warnings, errors=errors, parent=parent)
+    parent.add(op_)
+    source = None
+    if dat:
+        source = FakeOp("/project1/glsl1_shader", "textDAT", text=dat_text, parent=parent)
+        parent.add(source)
+    setattr(op_.par, par_name, FakePar("glsl1_shader", target=source))
+    return op_, source
+
+
+def _status(monkeypatch, op_):
+    mod = _load_service(monkeypatch, {op_.path: op_})
+    r = mod.GlslStatusService().get_glsl_status(op_.path)
+    assert r["success"] is True, r.get("error")
+    return r["data"]
+
+
+@pytest.mark.parametrize("optype, par_name", _STAGES)
+def test_a_shader_dat_that_is_not_there_is_not_ok(monkeypatch, optype, par_name):
+    """The measured case: no error, no compile error, a warning, a silent Info DAT."""
+    op_, _ = _glsl_op(optype, par_name, info_text="", dat=False, warnings=MISSING_DAT_WARNING)
+    d = _status(monkeypatch, op_)
+    assert d["ok"] is False, "said OK for an operator that has no shader"
+    assert d["compiled"] is False
+    assert d["compile_failed"] is False and d["errors"] == []
+    assert d["warnings"] == [MISSING_DAT_WARNING]
+    assert d["shader_sources"] == [
+        {"par": par_name, "dat": None, "dat_name": "glsl1_shader", "file": ""}]
+
+
+@pytest.mark.parametrize("optype, par_name", _STAGES)
+@pytest.mark.parametrize("text", ["", "  \n\t\n"])
+def test_an_empty_shader_dat_is_marked_and_not_ok(monkeypatch, optype, par_name, text):
+    op_, _ = _glsl_op(optype, par_name, info_text="", dat_text=text)
+    d = _status(monkeypatch, op_)
+    assert d["ok"] is False and d["compiled"] is False
+    assert d["shader_sources"] == [{"par": par_name, "dat": "/project1/glsl1_shader",
+                                    "dat_name": "glsl1_shader", "file": "", "empty": True}]
+
+
+@pytest.mark.parametrize("optype, par_name", _STAGES)
+def test_a_shader_that_compiled_is_ok_and_its_source_is_not_marked(monkeypatch, optype, par_name):
+    op_, _ = _glsl_op(optype, par_name, info_text=COMPILED_LOG)
+    d = _status(monkeypatch, op_)
+    assert d["ok"] is True and d["compiled"] is True and d["compile_failed"] is False
+    assert d["shader_sources"] == [{"par": par_name, "dat": "/project1/glsl1_shader",
+                                    "dat_name": "glsl1_shader", "file": ""}]
+
+
+@pytest.mark.parametrize("optype, par_name", _STAGES)
+def test_no_compile_result_is_not_ok_even_with_the_shader_there(monkeypatch, optype, par_name):
+    """Nothing wrong can be named, and the Info DAT does not say the shader compiled
+    (the op did not cook, or the Info DAT could not be read). Not a pass."""
+    op_, _ = _glsl_op(optype, par_name, info_text="Compute Shader Compile Results:\n")
+    d = _status(monkeypatch, op_)
+    assert d["ok"] is False and d["compiled"] is False and d["compile_failed"] is False
+    assert "empty" not in d["shader_sources"][0]
+
+
+def test_no_shader_parameter_set_at_all_is_not_ok(monkeypatch):
+    parent = FakeParent(info_text="")
+    pop = FakeOp("/project1/glsl1", "glslPOP", parent=parent)
+    pop.par.computedat = FakePar("")
+    parent.add(pop)
+    d = _status(monkeypatch, pop)
+    assert d["ok"] is False and d["compiled"] is False
+    assert d["shader_sources"] == []
+
+
+def test_a_compiled_shader_with_an_op_error_is_compiled_and_not_ok(monkeypatch):
+    op_, _ = _glsl_op("glslTOP", "pixeldat", info_text=COMPILED_LOG, errors="Not enough inputs")
+    d = _status(monkeypatch, op_)
+    assert d["compiled"] is True and d["ok"] is False and d["compile_failed"] is False
+
+
+def test_a_failed_compile_is_not_compiled_whatever_another_stage_says(monkeypatch):
+    op_, _ = _glsl_op("glslTOP", "pixeldat", info_text=COMPILED_LOG + COMPILE_LOG)
+    d = _status(monkeypatch, op_)
+    assert d["compile_failed"] is True and d["compiled"] is False and d["ok"] is False
+
+
+def test_an_op_that_is_not_glsl_keeps_its_verdict(monkeypatch):
+    parent = FakeParent(info_text="")
+    dat = FakeOp("/project1/text1", "textDAT", parent=parent)
+    parent.add(dat)
+    d = _status(monkeypatch, dat)
+    assert d["is_glsl"] is False and d["ok"] is True and d["compiled"] is False
+
+
+def test_the_receipt_after_an_edit_says_whether_the_shader_compiled(monkeypatch):
+    for info_text, compiled in ((COMPILED_LOG, True), ("", False)):
+        op_, _ = _glsl_op("glslPOP", "computedat", info_text=info_text, dat=compiled,
+                          warnings="" if compiled else MISSING_DAT_WARNING)
+        mod = _load_service(monkeypatch, {op_.path: op_})
+        receipt = mod.GlslStatusService().receipt_for_mutation(op_, {"outputattrs": "P"})
+        assert receipt["compiled"] is compiled
+        assert receipt["ok"] is compiled and receipt["compile_failed"] is False
+        assert receipt["shader_sources"][0]["dat"] == (
+            "/project1/glsl1_shader" if compiled else None)
+
+
+def test_the_file_form_is_not_ok_when_an_op_it_feeds_did_not_compile(monkeypatch):
+    """The file is there and a DAT is synced to it, but the DAT is empty (the measured
+    state of a DAT whose file could not be read) and nothing was compiled."""
+    parent = FakeParent(info_text="")
+    dat = FakeOp("/project1/shader_src", "textDAT", text="", parent=parent)
+    dat.par.file = FakePar("shaders/probe_shader.glsl")
+    parent.add(dat)
+    glsl = FakeOp("/project1/glsl1", "glslTOP", parent=parent)
+    glsl.par.pixeldat = FakePar("shader_src", target=dat)
+    parent.add(glsl)
+    mod = _load_service_with_root(monkeypatch, {dat.path: dat, glsl.path: glsl}, parent)
+    d = mod.GlslStatusService().get_glsl_status(file_path="shaders/probe_shader.glsl")["data"]
+    assert d["ok"] is False and d["compile_failed"] is False and d["compiled"] is False
+    assert d["statuses"][0]["compiled"] is False
+    assert d["statuses"][0]["shader_sources"][0]["empty"] is True
+
+
+def test_the_file_form_is_ok_when_every_op_compiled(monkeypatch):
+    parent, dat, glsl, registry = _shader_file_rig(broken=False)
+    dat._text = "void main(){}"
+    mod = _load_service_with_root(monkeypatch, registry, parent)
+    d = mod.GlslStatusService().get_glsl_status(file_path=r"C:\proj\shaders\probe_shader.glsl")["data"]
+    assert d["ok"] is True and d["compiled"] is True

@@ -4,6 +4,21 @@ TouchDesigner Live Client - HTTP Client for TD WebServer DAT
 Provides async HTTP client and MCP tool implementations for visual feedback
 and TD CRUD operations. Communicates with TouchDesigner via WebServer DAT.
 
+How this file is laid out (ticket 60):
+
+  * Each live tool is one row of ``LIVE_TOOLS`` (near the end): its name,
+    description, arguments, risk class, the webserver route it calls and the
+    function that writes its answer. The tool list a session sees
+    (``TD_LIVE_TOOLS``), the argument check and the request are made from the rows.
+    To add an argument, add its ``Arg`` line to the tool's row.
+  * ``_run_tool`` does a tool's exchange with TouchDesigner from its row. The
+    ``_answer_<tool>`` functions write the answers; each sits with its helpers, above
+    the rows.
+  * What an older webserver component lacks, and the sentence said then, is one row
+    each in ``bridge_contract.py`` beside this file (``bridge_contract.CAPABILITIES``).
+    The row types ``LiveTool`` and ``Arg`` are there too; read its docstring first.
+  * Every answer text is pinned by ``tests/unit/test_live_answers_recorded.py``.
+
 Author: FELIX (Feature Engineer) - Consolidated from TypeScript MCP
 Date: 2024-12-27
 """

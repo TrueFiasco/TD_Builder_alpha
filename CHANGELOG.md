@@ -197,6 +197,40 @@
   by the same rule as the error tools; on 2025.33550 a walk from the root left them out
   already (measured: 847 operators both ways), so its answers are the same there.
   `GLSL COMPILE FAILED` and `GLSL COMPILE OK` read as before.
+- **The live client asks its table of older components for every row, and three texts say
+  what the code does** (ticket 96; findings 39 to 42 of the code review of 23 December
+  2026; the live client, its tests and texts; no component change, MCP API stays 1.16.0).
+  `MCP/live_client/bridge_contract.py` holds what an older webserver component lacks,
+  one row each, 43 of them with a check of the reply. For 14 of the 43 the client never
+  asked the row: it tested the same field with code of its own, so the table was a second
+  copy and an edit of such a row changed no answer. The client now asks each of the 14 at
+  the place where it reads that part of the reply. Three new tests hold all 43 rows: a
+  call in the client names the row; the row has a recorded reply from an older component
+  beside one from a current component (eleven recorded cases added, 816 in all); and with
+  the row's check turned round, the answer to one of the two is another one. On the client
+  as it was, that last test fails for each of the 14.
+  **No answer changed.** The 805 answers recorded before are the same. Beyond them, the
+  client as it was and the client now were each given every recorded reply with one field
+  taken out or made the wrong type (31,956 inputs): they sent the same requests and gave
+  the same answers. One row's check changed to keep it so: the row for the counts of a
+  node list asked for both `returnedCount` and `totalCount`, where the client takes
+  either and counts a missing one from the list. A component sends both or neither.
+  `capture_op_viewer` is the one tool whose exchange is written out by hand, and its row
+  did not describe it: the row said a 20 s wait, "Failed", and `format` and `quality` sent
+  only when given, where the exchange waits 60 s, says "Capture failed", always sends both
+  and adds `phase`, `handle` and `primed_bytes`. The row now says what happens
+  (`also_sends` lists the three names), the exchange takes the route, the wait and the
+  failure words from its row, and a test compares every recorded request of the tool with
+  the row. The requests are the same, byte for byte.
+  The webserver README said each clause about an older component has a row and that a test
+  fails until it has one. The test checks less: that a version paragraph has a row of that
+  version, and that each row's words stand in its paragraph. The README says that now. Four
+  clauses that no row held are in a row: "no 503 message" (1.5.0), the 1.8.0 code from disk
+  under an older callbacks DAT (a row of its own), what drives a bound or exported
+  parameter (1.11.0), and which shader DAT parameters an operator has (1.16.0).
+  The entry of ticket 81 below and a comment in `kb_build/user_components.py` said a button
+  has no default. A button that a saved expression or binding sets keeps that expression
+  as its default; both texts say so now, and the reader itself is unchanged.
 - **The guard on KB notes checks the names and menu words inside the texts** (review of 23
   December, findings 11 and 12; build inputs and tests only). Until now a wrong menu word or
   a misspelt parameter in a note passed. Now every operator a note or recipe is keyed to,
@@ -1315,7 +1349,10 @@
   another save format it read a number from 0 to 1 and dropped the saved text with a
   warning. It now goes by the part of the code that holds the type, with the same table
   the builder writes from. Buttons read as `pulse` or `momentary` and headings as
-  `header`, without a default; text and references read as `string`. Text that looks like
+  `header`, without a default unless a saved expression or binding sets them: such a
+  button keeps the expression as its default (17 of the 938 buttons of the installed
+  palette, counted by the code review of 23 December 2026). Text and references read as
+  `string`. Text that looks like
   a number stays text (`2025.31310` came back as `2025.3131`). In the palette of
   2025.33550, 453 buttons and headers and 560 text fields were read as numbers and 216
   saved values were dropped (2025.33070: 453, 561 and 217); all are 0 now, and no number,

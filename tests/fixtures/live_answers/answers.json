@@ -797,6 +797,42 @@
    }
   ]
  },
+ "cook_errors.older_no_matched_count": {
+  "input": "9e913027437b176f",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/errors/cook?include_interface=false",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "## Cook Errors (5 shown)\n\n❌ **/project1/glsl1** (frame 1200)\n   Compile failed\n   0(12) : error C1008: undefined variable \"uTime\"\n\n⚠️ **/project1/script1**\n   Cook dependency loop\n\n💀 **/project1/dead**\n   gone\n\nℹ️ **/project1/info1**\n   note\n\n• **/project1/odd**\n   \n\n2 more from TouchDesigner's own interface (/ui, /sys) left out; pass include_interface=true to see them.\n\nEngine COMP(s) here: /project1/engine1. Their inside is not read."
+   }
+  ]
+ },
+ "cook_errors.older_no_engine_notes": {
+  "input": "5348789209b890b3",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/errors/cook?include_interface=false",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "## Cook Errors (5 shown of 9; raise limit to see the rest)\n\n❌ **/project1/glsl1** (frame 1200)\n   Compile failed\n   0(12) : error C1008: undefined variable \"uTime\"\n\n⚠️ **/project1/script1**\n   Cook dependency loop\n\n💀 **/project1/dead**\n   gone\n\nℹ️ **/project1/info1**\n   note\n\n• **/project1/odd**\n   \n\n2 more from TouchDesigner's own interface (/ui, /sys) left out; pass include_interface=true to see them."
+   }
+  ]
+ },
  "cook_errors.cut": {
   "input": "ee66ca3230a845ec",
   "events": [
@@ -1541,6 +1577,30 @@
    {
     "type": "text",
     "text": "Captured TOP /project1/noise1: 1280x720"
+   }
+  ]
+ },
+ "viewer.older_one_reply": {
+  "input": "e0b72e21321a9bdc",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/feedback/capture/op",
+    "body": "{\"operator_path\":\"/project1/geo1\",\"format\":\"jpeg\",\"quality\":0.85,\"phase\":\"prime\"}",
+    "read_timeout": 60.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "image",
+    "mimeType": "image/jpeg",
+    "sha256": "dc9c1c09907c36f5379d615ae61c02b46ba254d92edb77cb63bdcc5247ccd01c",
+    "chars": 16
+   },
+   {
+    "type": "text",
+    "text": "Captured POP /project1/geo1: 512x512 | POP points: 5000 | bounds min=[-1, -1, -1] max=[1, 1, 1]"
    }
   ]
  },
@@ -3024,6 +3084,42 @@
    }
   ]
  },
+ "nodes.older_no_counts_long_list": {
+  "input": "2c6c6014eff9d949",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/nodes?parentPath=%2Fproject1&limit=3",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "## Nodes under /project1\n\n- `noise1` (noiseTOP) - /project1/noise1\n- `comp1` (baseCOMP) - /project1/comp1\n- `odd1` (unknown) - /project1/odd1\n\n_3 of 3 node(s) shown._"
+   }
+  ]
+ },
+ "nodes.older_no_inputs": {
+  "input": "11f257d947dcd4d8",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/nodes?parentPath=%2Fproject1",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "## Nodes under /project1\n\n- `noise1` (noiseTOP) - /project1/noise1\n- `comp1` (baseCOMP) - /project1/comp1\n- `odd1` (unknown) - /project1/odd1\n\n_3 of 3 node(s) shown._"
+   }
+  ]
+ },
  "parameters.all": {
   "input": "fe4a46fe69fca3d4",
   "events": [
@@ -3572,6 +3668,42 @@
    }
   ]
  },
+ "create.older_no_glsl_sidecars": {
+  "input": "41593f96e7ca8d9d",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/nodes",
+    "body": "{\"parentPath\":\"/project1\",\"nodeType\":\"glslTOP\",\"nodeName\":\"glsl1\",\"nodeX\":0,\"nodeY\":0,\"parameters\":{\"outputresolution\":\"custom\"}}",
+    "read_timeout": 60.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Created node: glsl1 (glslTOP) at /project1/glsl1\n1 parameter set, read back as asked.\nPlaced at (0, 0); docked helpers moved with it.\n\n✅ GLSL compile OK on `/project1/glsl1`."
+   }
+  ]
+ },
+ "create.older_no_glsl_receipt": {
+  "input": "8c66bfa30c2696c6",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/nodes",
+    "body": "{\"parentPath\":\"/project1\",\"nodeType\":\"glslTOP\",\"nodeName\":\"glsl1\",\"nodeX\":0,\"nodeY\":0,\"parameters\":{\"outputresolution\":\"custom\"}}",
+    "read_timeout": 60.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Created node: glsl1 (glslTOP) at /project1/glsl1\n1 parameter set, read back as asked.\nPlaced at (0, 0); docked helpers moved with it.\n  docked: glsl1_pixel (textDAT) — write shader code here\n  docked: glsl1_info (infoDAT) — compile errors/log\n  docked: ? (?) — write shader code here\n  wired shader-source pars: pixeldat=glsl1_pixel"
+   }
+  ]
+ },
  "create.glsl_no_shader": {
   "input": "6639f8fd60ec07dc",
   "events": [
@@ -3659,6 +3791,42 @@
    {
     "type": "text",
     "text": "Created node: noise1 (noiseTOP) at /project1/noise1\nPlaced at (200, -100); docked helpers moved with it.\n\n⚠️ Restore point **unavailable** (disk full) — this edit proceeded without a rollback point."
+   }
+  ]
+ },
+ "create.older_no_follow_note": {
+  "input": "86609fd7113f46cd",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/nodes",
+    "body": "{\"parentPath\":\"/project1\",\"nodeType\":\"noiseTOP\",\"nodeName\":\"noise1\"}",
+    "read_timeout": 60.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Created node: noise1 (noiseTOP) at /project1/noise1\nPlaced at (200, -100); docked helpers moved with it."
+   }
+  ]
+ },
+ "create.older_no_restore_point": {
+  "input": "2b6ddc0b41a978a9",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/nodes",
+    "body": "{\"parentPath\":\"/project1\",\"nodeType\":\"noiseTOP\",\"nodeName\":\"noise1\"}",
+    "read_timeout": 60.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Created node: noise1 (noiseTOP) at /project1/noise1\nPlaced at (200, -100); docked helpers moved with it."
    }
   ]
  },
@@ -4136,6 +4304,42 @@
    {
     "type": "text",
     "text": "Updated 1 parameters, read back as asked.\n\n✅ GLSL compile OK on `/project1/glsl1`.\n⚠️ outputattrs names `Colour`, which the output of `/project1/glsl1` does not have (it has: none). TouchDesigner ignores it silently: a shader that writes it fails to compile, one that does not leaves it missing. Fix the name, or create the attribute (Create Attributes on the GLSL POP)."
+   }
+  ]
+ },
+ "update.older_no_glsl_receipt": {
+  "input": "0d07538d59dbf82b",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/glsl1_pixel\",\"properties\":{\"text\":\"void main(){}\"}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 1 parameters, read back as asked."
+   }
+  ]
+ },
+ "update.older_no_missing_output_attributes": {
+  "input": "15d71221c98035cf",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/glsl1_pixel\",\"properties\":{\"text\":\"void main(){}\"}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 1 parameters, read back as asked.\n\n✅ GLSL compile OK on `/project1/glsl1`."
    }
   ]
  },

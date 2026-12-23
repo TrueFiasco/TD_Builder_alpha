@@ -2230,6 +2230,23 @@
   operator: the build refuses it though nothing is wrong with it. The same design under
   `containers` builds. The rest name one wire twice, give the one input two sources, or
   name a place inside the palette component that is not there.
+- **`td_validate` judges the wires of a palette component inside another component**
+  (follow-up of tickets 170 and 173). It read those of the design's own list only, so
+  below the top level `n` to `pal/in9`, two wires into one In op, a wire into a component
+  with no In ops, and a wire from an Out op it does not have were valid, and the build
+  refused them. Both tools now say one sentence, with the wire's place, and the build says
+  it before it writes a file. How such wires are bound to In and Out ops is one rule
+  (`into_loaded` and `out_of_loaded` in `MCP/engine/core/wires.py`) for the build and for
+  `td_validate`.
+  *One wire written twice is one wire*, with or without the In op's name (`n` to `pal` and
+  `n` to `pal/in1`, or `n` to `pal` twice where one input is left): the build stopped on
+  it, or not, by the level it was written on, and now writes it once.
+  *A connector named from above is accepted.* `box/n` to `box/pal/in1`, written in the
+  list above `box`, was built, and `td_validate` said that the target does not exist.
+  Measured on 1,400 random designs with 214 of the 277 palette components, at the top
+  level, one and two components down: 453 were valid and not built, none is now. 401 of them are
+  refused by both tools, 52 are built (one wire written twice). No design that was built
+  is refused.
 - **`td_validate` reads a node's type and level the way the build does** (ticket 65).
   The layout planner decides where a node with no position goes and how much room the
   helper DATs docked under it need, and `td_validate` reads the same plan to name

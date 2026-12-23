@@ -543,6 +543,36 @@
   through `td_build_project`" now says it is about `.toe`/`.tox` files: on the
   live server it read as forbidding scripts. Session primers and the two builder
   expert prompts match.
+- **A parameter a design leaves out starts where a new operator starts** (ticket 101, the
+  builder half; it takes effect with a KB that holds `starts_at`, which the published KB
+  0.2.2 does not, so no build changes until the next KB is in use). TouchDesigner gives a
+  parameter that a file leaves out its declared default. An operator made in TouchDesigner
+  starts elsewhere on some parameters: time slicing is on for a new Lag CHOP, a new Camera
+  COMP stands at `tz` 5, a new Render TOP is 1280 x 720, a new Execute DAT is set to
+  Python. So a design built to a file and the same design made live did not start alike.
+  Both builders now write that value for every parameter the design leaves out, when the KB
+  in use records it (`starts_at` with `val` or `expr`, the KB half of the ticket).
+  - *One module, one call.* `MCP/engine/core/starting_values.py` reads the field and
+    completes the finished `.parm` file of each node of the design. Both builders call it
+    once, in the tail they share, after the last operator is written. A name that has a
+    line in the file keeps it: a value the design sets, in any form the design reader
+    takes, is never written again, and neither is a line the builder writes on its own (the
+    link to a docked DAT, a file link, the uniforms of a GLSL TOP).
+  - *Never written:* a value the KB marks `points_at`, or that names one operator inside
+    the component (`./back` on a Slider COMP) or a component of TouchDesigner's own
+    (`op.TDTox...`, `/sys/...`); an expression that reads an extension (`me.EncloseOPs` on
+    an Annotate COMP); the link to a helper DAT (`callbacks`: the docking table writes it
+    with the DAT); a field of a sequence block (the points of a Line POP, ticket 102); a
+    parameter marked `machine_menu`; a value equal to the declared default. A palette
+    component and an `external_tox` placeholder get none, and neither does a node the build
+    makes itself (the root, a helper DAT).
+  - *On the values of the KB half* (199 on 135 operators, measured on TouchDesigner
+    2025.33550): a design holding all 135 operators is built with 182 of them on 132
+    operators (CHOP 88, COMP 41, TOP 35, DAT 17, MAT 1), the same in both builders; 17 are
+    left out.
+  - *The answer* of `td_build_project` says `starting_values_written` when the count is
+    above 0. With a KB without the field it has the text it had, and so has every built
+    file. `td_validate` is unchanged.
 
 ### Added
 - **The KB's guide pages reach the agent** (ticket 56; owner ruling 2026-12-23: "stub by

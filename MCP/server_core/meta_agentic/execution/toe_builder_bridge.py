@@ -870,15 +870,15 @@ class ToeBuilderBridge:
         references (Round-4 #1) — `<project>.components.md` in the output dir. Each entry is
         a reusable, file-backed component; this makes the project self-documenting and is the
         place a component manifest (inputs/outputs/params) is surfaced (extended in #1b)."""
+        # Ticket 101, the one call for both builders: a parameter the design leaves out
+        # starts where a new operator starts, when the KB in use says where.
+        self.starting_values = _STARTS.write(getattr(self, "_parts", None), self.project_dir,
+                                             _parm_line)
         # Both builders (.toe here, .tox in ToxBuilder.build_tox) call this right after the
         # last operator is written and before collapsing, so it is the one place every
         # declared wire, and every operator and text of the design (ticket 78), can be
         # checked against what was written. An operator that is missing is named before
         # the wires it takes with it.
-        # Ticket 101, the one call for both builders: a parameter the design leaves out
-        # starts where a new operator starts, when the KB in use says where.
-        self.starting_values = _STARTS.write(getattr(self, "_parts", None), self.project_dir,
-                                             _parm_line)
         self._raise_on_lost_parts()
         self._raise_on_unwritten_wires()
         comps = getattr(self, "external_components", None)

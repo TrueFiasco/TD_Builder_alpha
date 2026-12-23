@@ -3,6 +3,21 @@
 ## Unreleased
 
 ### Changed
+- **The Python expert's extension patterns** (ticket 120, the expertise half of ticket 46;
+  expertise data only, no skill text, no KB build input). `Agents/expertise/td_python.yaml`
+  gains what a live check on TouchDesigner 2025.33550 found about extensions and the KB
+  does not already hold. *Promotion*: every capitalised member is promoted, attributes as
+  well as methods; with the same name in two extensions the lower block wins; `ext.Name`
+  searches upward. *State*: what `StorageManager` keeps across a re-init and a copy, that a
+  `createProperty` value goes back to its start, that an expression follows a
+  `tdu.Dependency`, and that a plain attribute read by an expression never updates.
+  *Init*: the error on using an extension inside its own `__init__`, what `onInitTD` and
+  `onDestroyTD` can do, where a method's exception goes, and how one class DAT imports
+  another. The setup step no longer asks for a Re-Init pulse, which is not needed, and
+  names the `mod` form that fails. The code pattern "State management" is removed: it kept
+  state on `self`, which every re-init empties. The file goes from 13,491 to 15,230
+  characters, under the 16,000 at which the expert loader cuts a file, so it still arrives
+  whole; the Python expert's build prompt stays two parts.
 - **The GLSL expert receives its whole expertise** (ticket 118, the old ticket 55;
   expertise data, the expert's config and tests; no skill text, no KB build input). The
   expert loader cuts each expertise file at 16,000 characters, and

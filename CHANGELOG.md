@@ -691,6 +691,24 @@
   `TOEBuilder` that wrote new projects is deleted (it now refuses a network that was not
   parsed from a file). The notes on "BASIC mode" in the README, the demo walkthrough, the known
   issues and the how-to skill's `offline.md` described that writer and are corrected.
+- **The offline command line says what it really did** (ticket 185, findings 67 and 68 of the
+  review of 23 December 2026; `Tools/offline Builder tools`).
+  - A parsed `.toe`/`.tox` (`"format_layer": "lossless"`) given as a design is refused by name,
+    and the sentence names the option that writes it back, `--format lossless`. It was an
+    internal error or an operator without a family: of 45 parsed files tried, 44 were refused
+    for a fault that was not theirs, and an empty project was built with two operators more. The
+    rule stands in `core/design.wrapper_problems`, so `td_validate.py`, `td_convert.py` and the
+    tools give the same sentence. The other way round, `--format lossless` on a file that was
+    never parsed is a sentence too, no Python traceback.
+  - A list, a text or a number as the design is refused in one sentence by all of them. With a
+    `.toe` asked for, a list was an internal error and a number a traceback.
+    `td_convert.py` prints no traceback after the sentence for a refused design.
+  - `td_build.py` names the step for packing by hand when this run wrote the project and could
+    not pack it, and only then. After a refused design it named the project of the run before,
+    or one the build had given up because a wire was missing; beside an older packed file it named
+    nothing. Now it names the step and says that the file is from before this run.
+  - `{"operators": []}` is built as before: it is how a design asks for an empty project, in
+    the tools and on the command line. `{}` and `{"design": {...}}` are refused (ticket 151).
 - **The KB's menu lists are guarded** (menu-token ticket 12). `scripts/census_guard.py`
   checked which operators the KB holds and nothing about their menus, so a KB in which a
   whole family had lost its lists passed every test. It now also pins, for each family,
@@ -2912,10 +2930,21 @@
   the operator never ran that code. Both orders now write the same parameter file, for
   every helper with a link parameter (callbacks, shader, rules and table DATs), in a
   `.toe` and a `.tox`, inside a component as well. A link the design sets is kept (an
-  empty value counts as not set), and an operator of that name that is no DAT is not
-  linked when it comes first. The engine's own reading of what the build writes
+  empty value counts as not set). The engine's own reading of what the build writes
   (`design_parts.writer_params`) follows the same rule, and the row about this fault is
   gone from `docs/KNOWN_ISSUES.md`.
+- **An operator that is no DAT is never linked as a helper** (ticket 167). A Constant CHOP
+  named `script1_callbacks`, listed after `script1`, was written into its `callbacks`
+  parameter, and the `.text` file of the helper it replaced stayed in the built folder.
+  Now neither happens, in either order, and the build's `warnings` say that `script1` has
+  no Text DAT for `callbacks` because the name is taken, and by what. The same warning
+  names a missing Info DAT. Where the design has its own DAT of that name, the build writes
+  no helper at all, in either order: a Table DAT in place of a Text DAT no longer has the
+  helper's `.text` beside it, and a linked build (`"standalone": false`) leaves no stub
+  file in the project folder. Such a DAT with no text from anywhere holds the text
+  TouchDesigner gives a new one, and an `adjusted` line says so; it held that text when
+  listed last and nothing when listed first. The table of contents of the built folder no
+  longer lists the files of a replaced helper twice.
 - **A conversion operator wired from a component reads that component** (ticket 168, review
   finding 58). The build turns the first wire into a conversion operator (`sopto`, `topto`
   and `datto` CHOP, `chopto` TOP, SOP and DAT, `sopto` DAT) into its source parameter. It

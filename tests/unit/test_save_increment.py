@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 import os
 import sys
 import types
@@ -1077,6 +1078,28 @@ def test_a_relative_path_after_a_top_level_save_elsewhere_is_not_read_in_the_old
     assert r["success"] is True, r.get("error")
     assert (tmp_path / "sub" / "b.1.toe").exists()
     assert (tmp_path / "b.1.toe").read_bytes() == b"the user's b.1"
+
+
+def test_a_relative_save_lands_where_touchdesigner_was_measured_to_put_it(td_like, tmp_path):
+    """The test above rests on this: after a save to another folder the project is
+    there, and a relative path is read there. Measured on 2025.33550 (ticket 135), in
+    one script; the stand-in used here does the same, file for file."""
+    with open(os.path.join(_REPO_ROOT, "tests", "fixtures", "script_save_measured",
+                           "relative_save_2025_33550.json"), encoding="utf-8") as f:
+        measured = json.load(f)
+    first, second = measured["first"], measured["second"]
+    assert measured["before"]["folder"] == "<dir>/start"
+    assert first["after"]["folder"] == second["after"]["folder"] == "<dir>/other"
+    assert second["new_files"] == ["other/zz_second.2.toe", "other/zz_second.toe"]
+
+    (tmp_path / "other").mkdir()
+    script = f"project.save('{first['asked']}')\nproject.save('{second['asked']}')\n"
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=2))
+    assert r["success"] is True, r.get("error")
+    assert sorted("other/" + p.name for p in (tmp_path / "other").iterdir()) == sorted(
+        first["new_files"] + second["new_files"])
+    assert sorted(p.name for p in tmp_path.glob("zz_*")) == []
+    assert proj.name == second["after"]["name"]
 
 
 def test_a_save_in_a_try_without_a_handler_has_run_by_the_time_the_next_one_does(

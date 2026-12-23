@@ -1118,9 +1118,10 @@
       `project.save('C:/other/a.toe')` and then `project.save('b.toe')` with a `b.toe`
       in the folder the project was in before: 1.15.0 read `b.toe` there and refused.
       Since 1.16.0 it is read in `C:/other`, where the project is by then, and is
-      refused when `C:/other/b.toe` exists. It stays allowed. That TouchDesigner reads a
-      relative path of `project.save` in the folder of the save before it is **not
-      measured yet**: that read writes files and was not part of the live run.
+      refused when `C:/other/b.toe` exists. It stays allowed, because TouchDesigner
+      does read it there: measured on 2025.33550, a save to another folder and then
+      `project.save('zz_second.1.toe')` in one script wrote both files of the second save
+      into the other folder and none into the one the project had left.
     - The review's 99,220 script cases against its model of what a script's saves land
       on, run again: 0 where a dialog is possible and the script is let through (1.16.0:
       1,573, of which 1.15.0 refused 415). No case 1.16.0 refused goes through. 603

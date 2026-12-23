@@ -160,8 +160,9 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     scripts whose first line raises, so nothing in them ran: one refused, one let through.
     `changeType` through `exec_node_method` on two scratch components: refused by TouchDesigner. A
     component's own custom menu (ticket 159) goes to its first entry when a script sets a word it
-    does not list. Nothing was saved and the scratch components were deleted. **Not measured:**
-    where a relative `project.save` lands after a save to another folder in the same script.
+    does not list. Nothing was saved and the scratch components were deleted. In a second
+    TouchDesigner, on a small test project of its own: a relative `project.save` after a save to
+    another folder in the same script lands in that other folder.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,
     three from the palette and a changed copy of one, were loaded into a scratch container with
     cooking off, only read, and deleted. TouchDesigner gives the constant, whatever text is saved

@@ -590,7 +590,8 @@ each save against the disk as it was then):
   `<base>.toe` too, either way.
 - **The folder a relative path is read in.** A save moves the project to the
   folder of its file, so a relative path after a save to another folder is read
-  from that folder, when that save has run by then. After a save that may not
+  from that folder, when that save has run by then (measured on 2025.33550 with
+  two saves in one script, in a separate TouchDesigner). After a save that may not
   have run (in a `try` body that has a handler, in a handler or an `else`, in a
   branch, a loop or a function) the project is in one of two folders, the one
   it was in or the one of that save. Since MCP API 1.18.0 the path is read in

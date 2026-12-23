@@ -155,6 +155,13 @@ SAME = {
     "a wire to nothing": {"operators": [{"name": "a", **_TOP}],
                           "connections": [{"from": "a", "to": "gone"}]},
     "a palette at the top": {"palette": "bloom", "operators": []},
+    # The wire rules are the engine's (core/wires.py): which In op is not said, so refused.
+    "a bare wire into a component with two In ops": {
+        "operators": [{"name": "a", **_TOP}],
+        "containers": [{"name": "c", "operators": [
+            {"name": "in1", "type": "in", "family": "TOP"},
+            {"name": "in2", "type": "in", "family": "TOP"}]}],
+        "connections": [{"from": "a", "to": "c"}]},
     "not an object": [],
 }
 

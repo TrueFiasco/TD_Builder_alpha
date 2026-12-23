@@ -2180,8 +2180,9 @@
   have one answer each: 51 were still valid and not built after ticket 157, none is now,
   and the 320 that build are valid as before. On 4,800 random designs with palette
   components and helper DATs, 252 moved from valid to refused, none of which was built,
-  and 33 from refused to valid, all built. The 1,850 answers of ticket 150's 925 designs
-  are byte for byte the same.
+  and 38 from refused to valid: 33 of them are built, the other five are wires into a
+  palette component (next paragraph). The 1,850 answers of ticket 150's 925 designs are
+  byte for byte the same.
   Not changed: a wire into a *palette* component follows rules of its own, and 186 of the
   4,800 are still valid and not built, all of them such wires. Most are an `inputs` entry,
   or a wire with an input number, into a palette component inside a component given as an

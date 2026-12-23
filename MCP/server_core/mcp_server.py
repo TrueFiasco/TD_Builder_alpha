@@ -1906,7 +1906,7 @@ async def td_build_project(design: Dict, project_name: str = None, output_dir: s
                 "project_name": project_name,
                 "output_file": str(tox_path),
                 "file_size": tox_path.stat().st_size,
-                "operators": len(design.get('operators', [])),
+                "operators": _operator_count(design, True),
                 # wires really written (.n inputs rows + compinputs rows); a declared wire
                 # the builder could not write has already failed the build
                 "connections": builder.wires_written,
@@ -2010,6 +2010,20 @@ def _type_refusal(design: Dict) -> Optional[dict]:
                  + "Use query_graph(command='family') or hybrid_search to look up valid "
                    "types. td_validate gives the same answer before a build."),
     }
+
+
+def _operator_count(design, as_tox: bool) -> int:
+    """How many operators the design lists, at any depth: the ``operators`` of a build's
+    answer. Ticket 88: the count read two levels, and only the ``operators`` spelling of a
+    container's children, so a deeper design was counted short. A ``containers`` entry is
+    not counted itself (as before), nor is a helper DAT the builder docks."""
+    try:
+        from core import design as design_reader
+        return sum(1 for node in design_reader.read(design, as_tox=as_tox).walk()
+                   if node.kind == "operator")
+    except Exception:  # noqa: BLE001 -- a count never fails a build that wrote its file
+        ops = design.get("operators") if isinstance(design, dict) else None
+        return len(ops) if isinstance(ops, list) else 0
 
 
 _VALIDATE_NOT_LISTED = (
@@ -2120,12 +2134,10 @@ async def _run_build(network_design, design, table_data, project_name, output_di
             else:
                 bridge = ToeBuilderBridge(Path(output_dir))
                 result_path = bridge.build_from_design(network_design, project_name)
-            op_count = len(network_design.get("operators", []))
+            op_count = _operator_count(network_design, mode == "tox")
             # The wires really written (.n inputs rows + compinputs rows), at any depth
             # and in any spelling; a declared wire that is not written fails the build.
             conn_count = bridge.wires_written
-            for container in network_design.get("containers", []):
-                op_count += len(container.get("operators", []))
             if result_path and Path(result_path).exists():
                 # BUG-1 (fail loud): never report SUCCESS with a different extension than the
                 # requested mode. The branch above already picks the builder by mode, so this is
@@ -2739,6 +2751,11 @@ async def list_tools() -> list[Tool]:
                         "type": "boolean",
                         "default": False,
                         "description": "Include detailed validation stages"
+                    },
+                    "table_data": {
+                        "type": "object",
+                        "description": "The table_data you will pass to td_build_project "
+                                       "({table name: rows}), checked as the build reads it"
                     }
                 },
                 "required": ["network"]
@@ -4305,6 +4322,24 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
 
                 format_layer = arguments.get("format_layer", "builder")
                 verbose = arguments.get("verbose", False)
+
+                # Ticket 88: the rows of the `table_data` argument, read as the build
+                # reads them (the same merge, the same refusal).
+                if format_layer == "builder":
+                    inner = network_json.get("network_design") \
+                        if isinstance(network_json, dict) else None
+                    merged, refused = _with_table_data(
+                        inner if isinstance(inner, dict) else network_json,
+                        arguments.get("table_data"))
+                    if refused:
+                        return [TextContent(type="text", text=json.dumps({
+                            "valid": False, "total_errors": 1, "total_warnings": 0,
+                            "errors": [{"stage": "schema", "message": refused["message"],
+                                        "severity": "error"}],
+                            "warnings": [],
+                        }))]
+                    network_json = ({**network_json, "network_design": merged}
+                                    if isinstance(inner, dict) else merged)
 
                 # Convert to TDNetwork if needed. 'extended' exists only as the
                 # in-memory TDNetwork hub — there is no Extended JSON (de)serializer,

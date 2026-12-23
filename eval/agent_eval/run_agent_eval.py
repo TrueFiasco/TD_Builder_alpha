@@ -452,6 +452,29 @@ ENGINE_CODE_ROOTS = (
 )
 
 
+def env_file_identity() -> dict:
+    """The names a `.env` in the checkout gives every trial's server; an
+    additive identity field, absent when there is no file."""
+    found = identity_mod.env_file(REPO_ROOT)
+    return {"env_file": found} if found else {}
+
+
+def env_file_error(allowed: bool, baseline: bool = False) -> str | None:
+    """Why no trial may start beside this checkout's `.env`, or None. A baseline
+    is never captured beside one that changes a run, allowed or not."""
+    found = identity_mod.env_file(REPO_ROOT)
+    if (allowed and not baseline) or not identity_mod.env_file_changes_a_run(found):
+        return None
+    what = ("cannot be read" if found.get("unreadable")
+            else f"sets {', '.join(found['settings'])}")
+    told = (f"{found['file']} in this checkout {what}. Every trial's server loads that "
+            "file, so it would change what is measured. Move it away for the run")
+    if baseline:
+        return told + ": no baseline is captured beside it."
+    return told + (", or pass --allow-env-file: the run's identity then names what the file "
+                   "sets (never a value), and the run compares with no other.")
+
+
 def engine_code_hash_for_repo() -> str | None:
     return identity_mod.engine_code_hash(*ENGINE_CODE_ROOTS, base=REPO_ROOT)
 
@@ -1559,6 +1582,9 @@ def main():
                          "compared nothing is red). The nightly passes the number "
                          "a runner without TouchDesigner compares (kb-full.yml)")
     ap.add_argument("--allow-identity-drift", action="store_true")
+    ap.add_argument("--allow-env-file", action="store_true",
+                    help="run although a .env in this checkout gives every trial's "
+                         "server settings; the identity names them")
     ap.add_argument("--bless", default=None, metavar="RUN_ID",
                     help="promote a passing model run's tool sequences to traces/")
     ap.add_argument("--config", choices=["guided", "bare", "skills"], default="guided",
@@ -1600,6 +1626,9 @@ def main():
     arm_error = arm_args_error(args)
     if arm_error:
         ap.error(arm_error)
+    env_error = env_file_error(args.allow_env_file, baseline=args.capture_baseline)
+    if env_error:
+        raise SystemExit(env_error)
 
     args.k = args.k or cfg["gate_k"]
     args.n = args.n or cfg["baseline_n"]
@@ -1620,7 +1649,10 @@ def main():
                 "dated snapshot at pilot time (--model sonnet for the "
                 "resolution run, then commit the observed id to config.json).")
 
+    # Read before the server starts in this process: it loads the file as well.
+    env_file = env_file_identity()
     identity = build_identity(cfg, args.lane, model_id)
+    identity.update(env_file)
     # A/B arm fields, additive: nothing is added for the guided and bare arms.
     identity.update(arm_from_args(args).identity())
     sweep = run_sweep(args, cfg, scenarios, args.lane, model_id, identity)

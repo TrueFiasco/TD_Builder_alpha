@@ -139,6 +139,7 @@ design_patterns:
       - name: "chop_source"
         type: "noiseCHOP"
         notes: "A new Noise CHOP has one channel, chan1; channelname below makes tx, ty, tz"
+        # chan1: seen on TouchDesigner 2025.33550 (ticket 57); the KB (2025.33070) gives the same default
       - name: "geo1"
         type: "geometryCOMP"
         children:

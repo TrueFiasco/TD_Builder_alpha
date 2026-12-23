@@ -158,6 +158,7 @@ The way data reaches the shader differs by family. You write the matching sample
 - [ ] No #version line; no declaration of TD built-ins (`vUV`, `sTD2DInputs`); a GLSL TOP pixel shader has its own `out vec4 fragColor;` line (TD does not declare it).
 - [ ] Inputs sampled via `texture(sTD2DInputs[i], vUV.st)` — no `TDTexture2D`; a GLSL MAT positions with `TDWorldToProj(TDDeform(TDPos()))`, not a hand-built matrix product.
 - [ ] **Standalone check**: No inputs? Use uTDOutputInfo, NOT uTD2DInfos.
+- [ ] A GLSL TOP writes its colour through `TDOutputSwizzle()` (`fragColor = TDOutputSwizzle(color);`): a one- or two-channel pixel format then gets its channels where TouchDesigner reads them (wiki: Write a GLSL TOP).
 - [ ] Sampler indices documented; no implicit bindings.
 - [ ] If building artifacts, validation passes before .toe/.tox; otherwise supply shader + exact usage instructions.
 

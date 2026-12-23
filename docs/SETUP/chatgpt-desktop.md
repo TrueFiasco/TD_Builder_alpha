@@ -33,6 +33,8 @@ port, set `TD_BUILDER_LIVE_LOCAL_ONLY=1` in TouchDesigner's own environment and 
   `td_designer`, `network_builder`, `td_glsl_expert`, `td_python_expert`, `ui_expert`, `critic`).
 - Paste a primer from [`LLM/Pre-Prompts/README.md`](../../LLM/Pre-Prompts/README.md) at the start of
   a session (builder / GLSL / live-session variants) — it teaches the verify-then-build workflow.
-- For richer context, the guidance in [`Agents/td-builder-howto/SKILL.md`](../../Agents/td-builder-howto/SKILL.md)
-  and [`Agents/td-network-analysis/SKILL.md`](../../Agents/td-network-analysis/SKILL.md) can be pasted
-  into the conversation too.
+- For richer context, the guidance in [`Agents/td-builder-howto/`](../../Agents/td-builder-howto/)
+  and [`Agents/td-network-analysis/`](../../Agents/td-network-analysis/) can be pasted or attached
+  too. The how-to skill is a folder of files: `SKILL.md` is its core, and its table "Which file to
+  read" names the file beside it that each task needs. Give the conversation the whole folder, or
+  `SKILL.md` and the files its table names for the work at hand. Given `SKILL.md` alone, the model has the core rules and a table that points at files it cannot read, so the detail for each subject (live editing, GLSL, Python callbacks and the rest) is missing; the servers' always-on rules still arrive.

@@ -145,6 +145,16 @@ def test_a_name_the_alias_table_places_gets_the_kb_token(small_kb):
     assert op_types.resolve("Camera") == "COMP:cam"
 
 
+def test_the_designs_own_word_is_asked_when_the_tables_word_is_not_the_kbs(monkeypatch):
+    """``audiooscillator`` -> ``CHOP:audioosc`` in the table. The KB has no ``audioosc``;
+    it has the operator under the design's own word."""
+    assert op_types.OP_TYPE_MAP["audiooscillator"] == "CHOP:audioosc"
+    monkeypatch.setattr(op_types, "_BUILD_TOKEN_INDEX", {
+        ("CHOP", "audiooscillator"): "CHOP:audioosci", ("CHOP", "audioosci"): "CHOP:audioosci"})
+    assert op_types.resolve("audiooscillator") == "CHOP:audioosci"
+    assert op_types.resolve("audioosc") == "CHOP:audioosc"      # the KB has no such name
+
+
 def test_a_name_the_container_places_gets_the_kb_token(small_kb):
     """A type nothing else places is a CHOP in a container named for audio, and a TOP
     anywhere else: there the KB has no such TOP and the name stays as given."""
@@ -308,8 +318,9 @@ def test_how_many_type_names_the_rest_of_the_name_would_get_wrong():
 @pytest.mark.requires_kb
 def test_no_alias_table_entry_gives_another_word_for_an_operator_the_kb_has():
     """Every entry of the hand-written table, asked with no family: the answer is a KB
-    token, or the KB has no such operator in that family at all (the type check refuses
-    those). Seven entries gave a word of their own for an operator the KB has."""
+    token, or the KB has no such operator in that family at all, under the table's word or
+    under the entry's own (the type check refuses those). Eight entries gave a word of
+    their own for an operator the KB has."""
     index = op_types.load_build_token_index()
     tokens = set(index.values())
     assert len(op_types.OP_TYPE_MAP) >= 200
@@ -317,13 +328,14 @@ def test_no_alias_table_entry_gives_another_word_for_an_operator_the_kb_has():
     for key in op_types.OP_TYPE_MAP:
         got = op_types.resolve(key)
         family, _, word = got.partition(":")
-        if got not in tokens and (family, op_types.alnum(word)) in index:
-            wrong.append((key, got, index[(family, op_types.alnum(word))]))
+        kb = index.get((family, op_types.alnum(word))) or index.get((family, op_types.alnum(key)))
+        if got not in tokens and kb:
+            wrong.append((key, got, kb))
     assert not wrong
     for key, token in (("camera", "COMP:cam"), ("threshold", "TOP:thresh"),
                        ("resolution", "TOP:res"), ("audiobandeq", "CHOP:audioband"),
                        ("audiodynamics", "CHOP:audiodyna"), ("audioparaeq", "CHOP:audiopara"),
-                       ("render_pass", "TOP:renderpass")):
+                       ("render_pass", "TOP:renderpass"), ("audiooscillator", "CHOP:audioosci")):
         assert op_types.resolve(key) == token, key
 
 

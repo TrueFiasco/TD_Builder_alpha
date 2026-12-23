@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 from paths import resolve_td_tool, td_tool_missing_error
 
 from .toe_builder_bridge import (ToeBuilderBridge, _truthy, _DESIGN, _LAYOUT, COMP_TILE_W,
-                                 COMP_TILE_H)
+                                 COMP_TILE_H, build_file_text)
 
 # Hang-guard for the toecollapse subprocess. Generous (toecollapse is normally fast);
 # this only catches a genuinely stuck process so the build can't block forever. NOTE:
@@ -56,13 +56,7 @@ class ToxBuilder(ToeBuilderBridge):
         self.table_data_map = network.get("table_data", {})
 
         self.log("[1/4] Writing build file...")
-        build_content = """version 099
-build 2025.31760
-time Fri Dec 20 10:00:00 2025
-osname Windows
-osversion 10
-"""
-        self._write_file(".build", build_content)
+        self._write_file(".build", build_file_text())  # ticket 100: one fixed number, see TD_BUILD_WRITTEN
 
         self.log("[2/4] Creating root component...")
         comp_n = (f"COMP:base\n{_LAYOUT.tile_line(*_LAYOUT.TOX_ROOT_TILE)}\n"

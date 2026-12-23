@@ -33,8 +33,10 @@ Never written, each for the reason ``Starts.left_out`` gives:
   ``MACHINE``     a menu TouchDesigner fills from the machine (``machine_menu``).
   ``HELPER``      the link to a helper DAT (``callbacks``, ``pixeldat``, ...). The docking
                   table makes the DAT and writes the link under the operator's own name.
-  ``ITEM``        a field of a sequence block (the points of a Line POP): the block has
-                  to be written with it (``core/item_lists.py``).
+  ``ITEM``        a field of a sequence block (the points of a Line POP). TouchDesigner
+                  makes the block itself, with a new operator's values, as soon as the
+                  loaded operator may cook (seen on 2025.33550, ticket 102); a value
+                  written without its block is dropped (``core/item_lists.py``).
   ``INSIDE``      a value that names one operator inside the component (``./back`` on a
                   Slider COMP, ``me.op('in1')`` on a Table COMP). TouchDesigner makes
                   those operators with the component; a built component holds only what
@@ -77,7 +79,7 @@ CONSTANT, EXPRESSION = 0, 49
 
 MACHINE = "a menu TouchDesigner fills from the machine"
 HELPER = "the link to a helper DAT, which the docking table writes"
-ITEM = "a field of a sequence block, written with its block"
+ITEM = "a field of a sequence block, which TouchDesigner makes itself"
 INSIDE = "names an operator inside the component, which a built component does not have"
 BUILT_IN = ("points at a component of TouchDesigner's own, or reads an extension that "
             "comes from one")

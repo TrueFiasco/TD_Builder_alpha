@@ -54,7 +54,7 @@ def test_missing_inner_op_still_rejected():
 def test_missing_container_still_rejected():
     d = _load("containers_wire_comp_to_comp.json")
     d["connections"][0]["to"] = "Z"
-    assert any("/project1/Z" in m for m in _reference_errors(d))
+    assert any("the target 'Z' names no operator" in m for m in _reference_errors(d))
 
 
 def test_nested_container_paths_known():

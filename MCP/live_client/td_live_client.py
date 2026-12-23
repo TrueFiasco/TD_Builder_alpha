@@ -678,9 +678,14 @@ def _glsl_status_note(gs) -> str:
             lines.append(stage)
         return "\n".join(lines) + _missing_output_attrs_note(gs)
     if gs.get("cooking_off") and not gaps:
-        return (f"\n\n⚠️ Cooking is switched off on `{gs['cooking_off']}`, so `{node}` was not "
-                "compiled after this edit. This is not a pass. Switch cooking on and read it "
-                "with get_glsl_status.") + _missing_output_attrs_note(gs)
+        lines = [f"\n\n⚠️ Cooking is switched off on `{gs['cooking_off']}`, so `{node}` was not "
+                 "compiled after this edit. This is not a pass. Switch cooking on and read it "
+                 "with get_glsl_status."]
+        old = (gs.get("compiler_errors") or gs.get("warnings") or [])[:10]
+        if gs.get("compile_failed") and old:
+            lines.append("The last compile, perhaps of an older shader, reported:")
+            lines.extend(_bullet(ln) for ln in old)
+        return "\n".join(lines) + _missing_output_attrs_note(gs)
     if gs.get("compile_failed"):
         lines = [f"\n\n❌ GLSL COMPILE FAILED on `{node}` after this edit:"]
         for ln in (gs.get("compiler_errors") or [])[:10]:

@@ -94,7 +94,7 @@ future release). Summarize the lesson for the user using this shape:
 ### 4. Update Expertise Files
 
 #### If New Pattern Discovered
-Add to `td_network_patterns.yaml`:
+Add to `td_network_patterns.yaml` (a workflow) or to the `td_design_patterns_*.yaml` file of its kind (a design pattern; each file stays under 16,000 characters):
 ```yaml
 new_pattern_name:
   description: "{{what it does}}"
@@ -122,7 +122,7 @@ problems:
 ```
 
 #### If Existing Pattern Updated
-Update `td_network_patterns.yaml`:
+Update the pattern in the file that holds it (`td_network_patterns.yaml` or a `td_design_patterns_*.yaml` file):
 - Increment success/failure count
 - Add new common_error if discovered
 - Update confidence based on track record
@@ -204,7 +204,7 @@ def calculate_confidence(pattern_stats):
 ```
 
 This event would trigger:
-1. Update `td_network_patterns.yaml#instancing.common_errors`
+1. Update `td_design_patterns_operators.yaml#instancing.common_errors`
 2. Add `DESIGN-001` to `td_problems.yaml`
 (Report both as proposed updates — automated compaction is not available in this
 release; see "Compaction" above.)

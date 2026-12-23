@@ -1,0 +1,313 @@
+design_patterns:
+  feedback_loop:
+    description: "Create visual feedback/trails effect"
+    complexity: "medium"
+    families: ["TOP"]
+    confidence: 0.85
+    # CRITICAL NOTES from BUG-007 testing session
+    CRITICAL_NOTES:
+      - "Feedback TOP needs WIRE input from end of chain, not just 'top' parameter"
+      - "Use rgba16float or rgba32float pixel format for ALL TOPs in chain"
+      - "Source must ANIMATE - use expressions like absTime.seconds, not static values"
+      - "Test with 'over' operand before 'add' (add accumulates brightness faster)"
+    required_pixel_format: "rgba16float"
+    hierarchy:
+      - name: "feedback1"
+        type: "feedbackTOP"
+      - name: "composite1"
+        type: "compositeTOP"
+      - name: "level1"
+        type: "levelTOP"
+    connections:
+      - from: "source_top"
+        to: "composite1"
+        type: "wire"
+        input_index: 0
+      - from: "feedback1"
+        to: "level1"
+        type: "wire"
+        input_index: 0
+      - from: "level1"
+        to: "composite1"
+        type: "wire"
+        input_index: 1
+      - from: "composite1"
+        to: "feedback1"
+        type: "wire"
+        input_index: 0
+        notes: "CRITICAL: feedback1 must receive wire input, not just parameter reference"
+    parameters:
+      - operator: "feedbackTOP"
+        param: "format"
+        value: "rgba16float"
+        notes: "REQUIRED for quality - prevents banding and precision loss"
+      - operator: "compositeTOP"
+        param: "format"
+        value: "rgba16float"
+      - operator: "levelTOP"
+        param: "format"
+        value: "rgba16float"
+      - operator: "levelTOP"
+        param: "opacity"
+        value: "0.92-0.98"
+        notes: "Lower = faster fade. Use 0.95 as starting point."
+      - operator: "compositeTOP"
+        param: "operand"
+        value: "over"
+        format: string
+        notes: "Use 'over' for alpha compositing. 'add' accumulates faster."
+    # Animation patterns for source TOPs
+    source_animation_examples:
+      noise_animation:
+        tx: {"expr": "absTime.seconds * 0.1"}
+        ty: {"expr": "absTime.seconds * 0.07"}
+        notes: "Noise t parameter is OFFSET, not time - needs expression to animate"
+      lfo_driven:
+        notes: "Connect LFO CHOP to noise parameters via export or expression"
+    common_errors:
+      - error: "Static white image (no animation)"
+        cause: "Source not animated - using static parameter values"
+        fix: "Use expressions: tx={'expr': 'absTime.seconds * 0.1'}"
+      - error: "Banding/stepping in trails"
+        cause: "8-bit pixel format loses precision over multiple frames"
+        fix: "Set format='rgba16float' on ALL TOPs in feedback chain"
+      - error: "Infinite brightness / blows out to white"
+        cause: "Using 'add' operand without sufficient decay"
+        fix: "Use 'over' operand OR reduce opacity to 0.90-0.92"
+      - error: "No output visible"
+        cause: "Feedback needs initial frame OR no wire input"
+        fix: "Ensure composite1→feedback1 wire exists, source provides content"
+      - error: "Feedback TOP not updating"
+        cause: "Only set 'top' parameter, no wire input"
+        fix: "Feedback TOP needs BOTH: wire input AND 'top' parameter"
+    # Pre-build checklist for agent
+    agent_checklist:
+      - "Is source animated? (expression or CHOP-driven, NOT static values)"
+      - "Is feedback TOP wired to output of processing chain?"
+      - "Is pixel format rgba16float on ALL TOPs in chain?"
+      - "Is level opacity < 1.0? (0.92-0.98 range)"
+      - "Is composite operand appropriate? ('over' safer than 'add')"
+
+  audio_reactive:
+    description: "Drive visuals from audio input"
+    complexity: "medium"
+    families: ["CHOP", "TOP"]
+    confidence: 0.9
+    hierarchy:
+      - name: "audioIn1"
+        type: "audiodeviceinCHOP"
+      - name: "analyze1"
+        type: "analyzeCHOP"
+      - name: "math1"
+        type: "mathCHOP"
+    connections:
+      - from: "audioIn1"
+        to: "analyze1"
+        type: "wire"
+      - from: "analyze1"
+        to: "math1"
+        type: "wire"
+      - from: "math1"
+        to: "visual_param"
+        type: "expression"
+        expression: "op('math1')['chan1']"
+    parameters:
+      - operator: "analyzeCHOP"
+        param: "function"
+        value: "rms"
+        notes: "Peak for transients, RMS for energy"
+      - operator: "mathCHOP"
+        param: "range1"
+        value: "0"
+      - operator: "mathCHOP"
+        param: "range2"
+        value: "1"
+    common_errors:
+      - error: "No audio device"
+        cause: "audiodevicein not configured"
+        fix: "Set Device parameter to valid audio input"
+      - error: "Values too large"
+        cause: "Audio values not normalized"
+        fix: "Use math CHOP to remap to 0-1 range"
+
+  chop_instancing:
+    description: "Use CHOP channels as instance transforms"
+    complexity: "medium"
+    families: ["CHOP", "COMP"]
+    confidence: 0.85
+    hierarchy:
+      - name: "chop_source"
+        type: "noiseCHOP"
+        notes: "A new Noise CHOP has one channel, chan1; channelname below makes tx, ty, tz"
+      - name: "geo1"
+        type: "geometryCOMP"
+        children:
+          - name: "sphere1"
+            type: "sphereSOP"
+            flags: {display: on, render: on}
+    connections: []  # instanceop below holds the reference; a "reference" connection is refused
+    parameters:
+      - operator: "noiseCHOP"
+        param: "channelname"
+        value: "tx ty tz"
+      - operator: "geometryCOMP"
+        param: "instancing"
+        value: "on"
+      - operator: "geometryCOMP"
+        param: "instanceop"
+        value: "chop_source"
+      - operator: "geometryCOMP"
+        param: "instancetx"
+        value: "tx"
+      - operator: "geometryCOMP"
+        param: "instancety"
+        value: "ty"
+      - operator: "geometryCOMP"
+        param: "instancetz"
+        value: "tz"
+    common_errors:
+      - error: "All instances at origin"
+        cause: "Channel names don't match instancet* params"
+        fix: "Ensure CHOP has tx, ty, tz channels or update param names"
+
+  render_pipeline:
+    description: "Standard 3D render setup with camera, lights, geometry"
+    complexity: "medium"
+    families: ["SOP", "COMP", "TOP"]
+    confidence: 0.9
+    hierarchy:
+      - name: "geo1"
+        type: "geometryCOMP"
+        children:
+          - name: "sphere1"
+            type: "sphereSOP"
+            flags: {display: on, render: on}
+      - name: "camera1"
+        type: "cameraCOMP"
+      - name: "light1"
+        type: "lightCOMP"
+      - name: "render1"
+        type: "renderTOP"
+    connections: []  # the render TOP names its inputs in parameters; "reference" connections are refused
+    parameters:
+      - operator: "renderTOP"
+        param: "geometry"
+        value: "geo1"
+      - operator: "renderTOP"
+        param: "camera"
+        value: "camera1"
+      - operator: "renderTOP"
+        param: "lights"
+        value: "light1"
+      - operator: "renderTOP"
+        param: "resolutionw"
+        value: "1920"
+      - operator: "renderTOP"
+        param: "resolutionh"
+        value: "1080"
+      - operator: "cameraCOMP"
+        param: "tz"
+        value: "-5"
+        notes: "Move camera back"
+    common_errors:
+      - error: "Black render"
+        cause: "No light or light not referenced"
+        fix: "Add lightCOMP and reference in renderTOP.lights"
+      - error: "Nothing visible"
+        cause: "Camera too close or wrong direction"
+        fix: "Adjust camera tz and lookat parameters"
+
+  control_panel:
+    description: "Create interactive UI with sliders and buttons"
+    complexity: "medium"
+    families: ["CHOP", "COMP", "DAT"]
+    confidence: 0.85
+    hierarchy:
+      - name: "container1"
+        type: "containerCOMP"
+        children:
+          - name: "slider1"
+            type: "sliderCOMP"
+          - name: "button1"
+            type: "buttonCOMP"
+    connections:
+      - from: "slider1"
+        to: "target_param"
+        type: "expression"
+        expression: "op('container1/slider1')['v1']"
+    parameters:
+      - operator: "containerCOMP"
+        param: "w"
+        value: "400"
+      - operator: "containerCOMP"
+        param: "h"
+        value: "300"
+      - operator: "sliderCOMP"
+        param: "rangex1"
+        value: "0"
+      - operator: "sliderCOMP"
+        param: "rangex2"
+        value: "1"
+    common_errors:
+      - error: "Slider not visible"
+        cause: "Container not viewer active"
+        fix: "Enable Viewer Active on containerCOMP"
+      - error: "Values not updating"
+        cause: "Using script instead of expression"
+        fix: "Use cook-dependent expression: op('slider1')['v1']"
+
+  data_viz:
+    description: "Map data to visual elements"
+    complexity: "medium"
+    families: ["DAT", "SOP", "CHOP"]
+    confidence: 0.9
+    hierarchy:
+      - name: "table1"
+        type: "tableDAT"
+      - name: "datToChop1"
+        type: "dattoCHOP"
+      - name: "chopToSop1"
+        type: "choptoSOP"
+      - name: "geo1"
+        type: "geometryCOMP"
+    connections:
+      # CRITICAL: dattoCHOP does NOT connect via wire!
+      # It uses the 'dat' parameter to reference the source DAT
+      - from: "datToChop1"
+        to: "chopToSop1"
+        type: "wire"
+      - from: "chopToSop1"
+        to: "geo1"
+        type: "wire or reference"
+    parameters:
+      # CRITICAL: dattoCHOP requires 'dat' param to reference source DAT
+      - operator: "dattoCHOP"
+        param: "dat"
+        value: "table1"
+        note: "Reference to source DAT (NOT a wire connection)"
+      - operator: "dattoCHOP"
+        param: "firstrow"
+        value: "names"
+        note: "names=first row is channel names, values=first row is data"
+      - operator: "dattoCHOP"
+        param: "firstcolumn"
+        value: "names"
+        note: "names=first col is channel names, values=first col is data"
+      - operator: "choptoSOP"
+        param: "channelscope"
+        value: "tx ty tz"
+    common_errors:
+      - error: "No channels output"
+        cause: "dattoCHOP wired to DAT instead of using dat parameter"
+        fix: "Set dattoCHOP.dat parameter to reference tableDAT name"
+      - error: "Wrong channel names"
+        cause: "firstrow/firstcolumn set incorrectly"
+        fix: "Set firstrow='names' if first row contains channel names"
+      - error: "No geometry"
+        cause: "DAT has no valid data rows"
+        fix: "Check table has numeric columns"
+      - error: "Wrong scale"
+        cause: "Data values out of expected range"
+        fix: "Normalize with mathCHOP before choptoSOP"
+
+  # BUG-005 FIX: Added explicit datto patterns

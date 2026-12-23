@@ -392,12 +392,19 @@ def main(argv=None) -> int:
     ap.add_argument("--skill-dir", action="append", default=None)
     ap.add_argument("--no-experts", action="store_true")
     ap.add_argument("--keep", action="store_true", help="keep the probe folder under runs/")
+    ap.add_argument("--allow-env-file", action="store_true",
+                    help="go on although a .env in this checkout gives every trial's server settings")
     args = ap.parse_args(argv)
     args.lane, args.capture_baseline = "model", False
     err = R.arm_args_error(args)
     if err:
         ap.error(err)
+    env_error = R.env_file_error(args.allow_env_file)
+    if env_error:
+        print(f"PREFLIGHT STOPPED: {env_error}", file=sys.stderr)
+        return 1
     report = preflight(R.arm_from_args(args), keep=args.keep)
+    report.update(R.env_file_identity())
     print(json.dumps(report, indent=2))
     print("\nPREFLIGHT " + ("OK: nothing outside the arm reaches the model"
                             if not report["leaks"] else "LEAK: " + "; ".join(report["leaks"])),

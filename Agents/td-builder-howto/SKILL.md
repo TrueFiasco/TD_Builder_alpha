@@ -122,13 +122,13 @@ Always prefer `td-builder` / `td-builder-live` namespace tools over generic ones
 
 ## Expert prompts
 
-`get_expert_prompt(expert_name=...)` returns an expert's prompt with its expertise files (`phase` `build` by default, or `plan`, `self_improve`). Fetch it before the job:
+`get_expert_prompt(expert_name=...)` returns an expert's prompt with its expertise files. Fetch one if its row fits:
 
 | Expert | Purpose | Fetch it |
 |---|---|---|
 | `td_designer` | Brief → network design: ops, parameters, wires | Before designing a network to build |
-| `network_builder` | Design → validated `.toe`/`.tox` | Before building a design of more than a few ops |
-| `td_glsl_expert` | GLSL shaders (TOP, POP, MAT) and their uniforms | Before writing or fixing a shader |
+| `network_builder` | Design → validated `.toe`/`.tox` | Before building ten or more ops |
+| `td_glsl_expert` | GLSL shaders (TOP, POP, MAT) and their uniforms | Before a new GLSL POP or compute shader, or if `glsl.md` does not answer; not for a small pixel shader |
 | `td_python_expert` | Expressions, callbacks, extensions, DAT scripts | Before an extension, callback or long script |
 | `ui_expert` | Control panels and widgets | Before building a panel |
 | `critic` | Scores a design, lists fixes | Before calling a large design done |

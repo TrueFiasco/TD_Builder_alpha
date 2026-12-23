@@ -481,7 +481,7 @@ design:
 
   # Metadata
   metadata:
-    pattern_source: "td_network_patterns.yaml#instancing"
+    pattern_source: "td_design_patterns_operators.yaml#instancing"
     matched_pattern: "{{pattern_name}}"
     validation_status: "validated"
     evidence:

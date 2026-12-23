@@ -1,0 +1,438 @@
+"""Tickets 144 and 150: ``td_validate``'s answer says where an error is, and a very long
+list of findings stops at the answer budget.
+
+For an operator inside a component whose type does not exist, the tool answered
+
+    {"stage": "semantic", "message": "Operator type 'TOP:nosuchthing' does not exist",
+     "severity": "error"}
+
+with no name and no path, also with ``"verbose": true``. ``td_build_project`` says
+``Operator type 'TOP:nosuchthing' does not exist (/project1/c/n1.type).`` for the same
+design. The validator's error object holds that place (``ValidationError.location``); the
+tool dropped it when it shortened the error to three fields.
+
+Now every error and warning of the answer carries the validator's location as a field of
+its own, ``"location"``. The message is the validator's, unchanged. A finding for which
+the validator has no location has no such field.
+
+Ticket 150. The answer had no stop: 400 operators of a made-up type answered with 62 KB,
+where a session reads 24,576 bytes whole and the client cuts the rest in the middle. Now
+the lists hold the findings that fit the answer budget, errors before warnings, and
+``not_listed`` says how many more there are of each. ``valid``, the totals and the stage
+results are the real ones. An answer under the budget is byte for byte what it was. The
+command line's ``--json`` shapes a finding with the same function, so it says where too;
+it writes to a terminal or a file and lists every finding.
+
+No KB is needed: the tool runs here on a registry of four operator types.
+"""
+import asyncio
+import copy
+import importlib
+import json
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+import bootstrap  # noqa: E402
+bootstrap.setup()
+
+import mcp_server as srv  # noqa: E402
+from api import validate as seam  # noqa: E402
+from core.format_converter import FormatConverter  # noqa: E402
+from core.models import ValidationError  # noqa: E402
+from validation.pipeline import ValidationPipeline  # noqa: E402
+
+
+class _Registry:
+    """Four operator types with a parameter list each, and one renamed parameter."""
+    KNOWN = {("TOP", "noise"): {"seed", "period"}, ("TOP", "null"): set(),
+             ("COMP", "base"): {"externaltox"}, ("COMP", "container"): {"w", "h"}}
+    RENAMED = {("TOP", "noise", "oldseed"): "seed"}
+
+    def validate_operator_type(self, family, type_name):
+        return (family.value, type_name) in self.KNOWN
+
+    def get_parameters(self, family, type_name):
+        return [types.SimpleNamespace(code=c)
+                for c in self.KNOWN.get((family.value, type_name), ())]
+
+    def has_parameter(self, family, type_name, name):
+        return name in self.KNOWN.get((family.value, type_name), ())
+
+    def get_operator(self, family, type_name):
+        return types.SimpleNamespace(
+            current_name=lambda name: self.RENAMED.get((family.value, type_name, name)))
+
+    def get_operators_by_family(self, family):
+        return []
+
+
+class _Tool:
+    """``td_validate`` and the type check of ``td_build_project`` as the server runs
+    them, on the small registry."""
+
+    def __init__(self, monkeypatch):
+        registry = _Registry()
+        self.converter = FormatConverter(
+            registry=registry, component_registry=lambda: {"components": {}, "skipped": []})
+        self.pipeline = ValidationPipeline(registry=registry)
+        monkeypatch.setattr(srv, "UNIFIED_SYSTEM_ENABLED", True)
+        monkeypatch.setattr(srv, "_converter", self.converter)
+        monkeypatch.setattr(srv, "_validator", self.pipeline)
+
+    def text(self, design, **more):
+        """The answer of the tool as it is sent."""
+        return asyncio.run(srv._dispatch_tool(
+            "td_validate", {"network": copy.deepcopy(design), **more}))[0].text
+
+    def validate(self, design, **more):
+        """The answer of the tool."""
+        return json.loads(self.text(design, **more))
+
+    def size(self, design, **more):
+        """The answer's size in bytes."""
+        return len(self.text(design, **more).encode("utf-8"))
+
+    def command_line(self, design, tmp_path, monkeypatch, capsys, *flags):
+        """What ``td_validate.py <file> --json`` prints, and its exit code."""
+        cli = importlib.import_module("cli.td_validate")
+        monkeypatch.setattr(cli, "build_validation_stack",
+                            lambda: (None, self.converter, self.pipeline))
+        path = tmp_path / "design.json"
+        path.write_text(json.dumps(design), encoding="utf-8")
+        monkeypatch.setattr(sys, "argv", ["td_validate.py", str(path), "--json", *flags])
+        capsys.readouterr()
+        code = cli.main()
+        return json.loads(capsys.readouterr().out), code
+
+    def report(self, design):
+        """What the validator itself reports: its error objects."""
+        return self.pipeline.validate(self.converter.from_builder(copy.deepcopy(design)),
+                                      "network")
+
+    def build_refusal(self, design):
+        """The sentence td_build_project refuses the design's operator types with."""
+        return srv._type_refusal(copy.deepcopy(design))["message"]
+
+
+@pytest.fixture
+def tool(monkeypatch):
+    return _Tool(monkeypatch)
+
+
+def _op(name, type_name="noise", family="TOP", **more):
+    return {"name": name, "type": type_name, "family": family, **more}
+
+
+# The design of the ticket: an operator of a made-up type inside a component.
+NESTED = {"operators": [_op("c", "base", "COMP", operators=[_op("n1", "nosuchthing")])]}
+NO_SUCH_TYPE = "Operator type 'TOP:nosuchthing' does not exist"
+
+
+# ---------------------------------------------------------------------------
+# The measured case
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("verbose", [False, True])
+def test_a_nested_unknown_type_says_where(tool, verbose):
+    answer = tool.validate(NESTED, verbose=verbose)
+    assert answer["errors"] == [{"stage": "semantic", "message": NO_SUCH_TYPE,
+                                 "severity": "error", "location": "/project1/c/n1.type"}]
+    assert answer["valid"] is False and answer["total_errors"] == 1
+
+
+TYPE_FAULTS = {
+    "inside a component": NESTED,
+    "at the top level, the second operator":
+        {"operators": [_op("a"), _op("n1", "nosuchthing")]},
+    "in a containers entry":
+        {"containers": [{"name": "box", "operators": [_op("n1", "nosuchthing")]}]},
+    "a grandchild":
+        {"operators": [_op("c", "base", "COMP", operators=[
+            _op("d", "base", "COMP", operators=[_op("n1", "nosuchthing")])])]},
+    "at the top level and inside a component":
+        {"operators": [_op("a", "nosuch"),
+                       _op("c", "base", "COMP", operators=[_op("n1", "nosuchthing")])]},
+}
+
+
+@pytest.mark.parametrize("place", list(TYPE_FAULTS))
+def test_the_location_is_the_place_td_build_project_names(tool, place):
+    """One form for both tools: what td_build_project writes in brackets after the
+    sentence is what td_validate gives as ``location``."""
+    design = TYPE_FAULTS[place]
+    errors = tool.validate(design)["errors"]
+    assert errors and all(e["location"] for e in errors)
+    refusal = tool.build_refusal(design)
+    for error in errors:
+        assert f"{error['message']} ({error['location']})." in refusal
+
+
+# ---------------------------------------------------------------------------
+# No location in the validator: no field
+# ---------------------------------------------------------------------------
+def _finding(**more):
+    return ValidationError(code="X", stage="logical", severity="error", message="Wrong.",
+                           **more)
+
+
+def test_a_finding_without_a_location_has_no_such_field():
+    three = {"stage": "logical", "message": "Wrong.", "severity": "error"}
+    assert srv._validate_finding(_finding()) == three
+    assert srv._validate_finding(_finding(location=None)) == three
+    assert srv._validate_finding(_finding(location="")) == three      # not an empty field
+    assert srv._validate_finding(_finding(location="connections[2]")) == {
+        **three, "location": "connections[2]"}
+
+
+def test_a_design_that_cannot_be_read_has_no_location_field(tool):
+    """The reader's own sentences name the node; the validator has no location for them."""
+    answer = tool.validate({"operators": [{"name": "n1"}]})
+    assert answer["valid"] is False and answer["errors"]
+    for error in answer["errors"]:
+        assert set(error) == {"stage", "message", "severity"}
+        assert "operators[0] ('n1')" in error["message"]
+
+
+def test_a_refusal_of_table_data_has_the_fields_of_a_finding_without_a_location(tool):
+    """Ticket 88's refusal (one table with two different sets of rows) is a sentence the
+    tool writes itself, before the validator runs: no validator finding, so no location.
+    Its one error is written by hand; this holds it to the shape of a finding."""
+    design = {"operators": [_op("a")], "table_data": {"t": [["1"]]}}
+    answer = json.loads(asyncio.run(srv._dispatch_tool(
+        "td_validate", {"network": design, "table_data": {"t": [["2"]]}}))[0].text)
+    assert (answer["valid"], answer["total_errors"], answer["warnings"]) == (False, 1, [])
+    (error,) = answer["errors"]
+    assert "'t' gets its rows twice" in error["message"]
+    said = seam.validate_finding(ValidationError(
+        code="TABLE_DATA", stage=error["stage"], severity=error["severity"],
+        message=error["message"]))
+    assert error == said and "location" not in error
+
+
+# ---------------------------------------------------------------------------
+# Every finding of every stage: the validator's own, plus its location
+# ---------------------------------------------------------------------------
+DESIGNS = {
+    "valid": {"operators": [_op("a"), _op("b", "null")],
+              "connections": [{"from": "a", "to": "b"}]},
+    "an unknown type inside a component": NESTED,
+    "an unknown parameter at the top level":
+        {"operators": [_op("n1", params={"nosuchpar": 1})]},
+    "a renamed parameter (a warning)":
+        {"operators": [_op("n1", params={"oldseed": 1})]},
+    "a wire to a node that is not there":
+        {"operators": [_op("n1")], "connections": [{"from": "n1", "to": "ghost"}]},
+    "a name with a space, and a mode that is none":
+        {"operators": [_op("n 1")], "meta": {"mode": "weird"}},
+    "several faults at once":
+        {"operators": [_op("a", "nosuch", params={"x": 1}), _op("n1", params={"nosuchpar": 1}),
+                       _op("c", "base", "COMP", operators=[_op("n1", "nosuchthing")])],
+         "connections": [{"from": "a", "to": "ghost"}]},
+}
+
+
+@pytest.mark.parametrize("name", list(DESIGNS))
+def test_stage_message_and_severity_are_the_validator_s_and_nothing_else_is_added(tool, name):
+    """The message texts do not move: each finding is the validator's stage, message and
+    severity, in its order, and the one field more is its location."""
+    design = DESIGNS[name]
+    answer, report = tool.validate(design), tool.report(design)
+    for said, found in ((answer["errors"], report.get_errors()),
+                        (answer["warnings"], report.get_warnings())):
+        assert [{k: v for k, v in s.items() if k != "location"} for s in said] == [
+            {"stage": f.stage, "message": f.message, "severity": f.severity} for f in found]
+        assert [s.get("location") for s in said] == [f.location or None for f in found]
+        assert all("location" not in s or s["location"] for s in said)
+    assert (answer["valid"], answer["total_errors"], answer["total_warnings"]) == (
+        report.valid, report.total_errors, report.total_warnings)
+
+
+def test_the_designs_above_reach_four_stages_and_a_warning(tool):
+    """So the test above is not about the semantic stage alone."""
+    stages, warnings = set(), 0
+    for design in DESIGNS.values():
+        answer = tool.validate(design)
+        stages |= {e["stage"] for e in answer["errors"] + answer["warnings"]}
+        warnings += len(answer["warnings"])
+    assert {"schema", "semantic", "reference", "td_rules"} <= stages
+    assert warnings >= 1
+    assert tool.validate(DESIGNS["valid"])["errors"] == []
+
+
+def test_a_warning_says_where_too(tool):
+    warnings = tool.validate(DESIGNS["a renamed parameter (a warning)"])["warnings"]
+    assert [w["location"] for w in warnings if w["stage"] == "semantic"] == [
+        "operators[0].parameters.oldseed"]
+
+
+# ---------------------------------------------------------------------------
+# The answer's size (ticket 150)
+# ---------------------------------------------------------------------------
+def _wrong(count, renamed=0):
+    """``count`` operators of a type that does not exist, ten to a component (an error
+    each), and ``renamed`` top-level operators with a renamed parameter (a warning each)."""
+    comps = [_op(f"comp{c}", "base", "COMP", operators=[
+        _op(f"operator{c}_{i}", "nosuchthing") for i in range(min(10, count - 10 * c))])
+        for c in range(-(-count // 10))]
+    return {"operators": comps + [_op(f"old{i}", params={"oldseed": 1}) for i in range(renamed)]}
+
+
+def _former(report, verbose=False):
+    """The answer as td_validate gave it before it had a stop: every finding."""
+    answer = {
+        "valid": report.valid, "total_errors": report.total_errors,
+        "total_warnings": report.total_warnings,
+        "errors": [srv._validate_finding(e) for e in report.get_errors()],
+        "warnings": [srv._validate_finding(w) for w in report.get_warnings()]}
+    if verbose:
+        answer["stages"] = {s.stage: {"passed": s.status == "PASS", "errors": len(s.errors),
+                                      "warnings": len(s.warnings)} for s in report.stages}
+    return answer
+
+
+def test_forty_errors_with_their_places_stay_under_the_answer_budget(tool):
+    """The places make the answer longer. Measured with KB 0.2.2 for ticket 144: this
+    design takes 6,205 bytes (4,285 before), and an answer of this kind stays under the
+    24,576-byte budget up to 159 errors (233 before)."""
+    design = _wrong(40)
+    answer = tool.validate(design)
+    assert answer["total_errors"] == 40 and len(answer["errors"]) == 40
+    assert all(e["location"].startswith("/project1/comp") for e in answer["errors"])
+    assert tool.size(design) < srv.ANSWER_MAX_BYTES / 2
+
+
+@pytest.mark.parametrize("verbose", [False, True])
+def test_four_hundred_unknown_types_answer_under_the_budget_and_say_how_many_are_left(
+        tool, verbose):
+    design = _wrong(400)
+    report = tool.report(design)
+    whole = _former(report, verbose)
+    assert len(json.dumps(whole)) > 2 * srv.ANSWER_MAX_BYTES     # 62 KB before the stop
+
+    answer = tool.validate(design, verbose=verbose)
+    assert tool.size(design, verbose=verbose) <= srv.ANSWER_MAX_BYTES
+    # What says how the design stands is whole and true.
+    assert answer["valid"] is False
+    assert (answer["total_errors"], answer["total_warnings"]) == (400, 0)
+    assert answer.get("stages") == whole.get("stages")
+    # The list is the validator's, from its start, and the rest is counted.
+    listed = len(answer["errors"])
+    assert 100 < listed < 400
+    assert answer["errors"] == whole["errors"][:listed]
+    assert answer["not_listed"]["errors"] == 400 - listed
+    assert answer["not_listed"]["warnings"] == 0
+    note = answer["not_listed"]["note"]
+    assert str(srv.ANSWER_MAX_BYTES) in note and "td_validate again" in note
+    # No room is wasted: one finding more would not fit.
+    room = srv.ANSWER_MAX_BYTES - tool.size(design, verbose=verbose)
+    assert room < 2 * len(json.dumps(whole["errors"][listed]))
+
+
+@pytest.mark.parametrize("verbose", [False, True])
+@pytest.mark.parametrize("name", list(DESIGNS) + ["150 unknown types"])
+def test_an_answer_under_the_budget_is_byte_for_byte_what_it_was(tool, name, verbose):
+    design = _wrong(150) if name == "150 unknown types" else DESIGNS[name]
+    text = tool.text(design, verbose=verbose)
+    assert text == json.dumps(_former(tool.report(design), verbose))
+    assert "not_listed" not in json.loads(text)
+
+
+def test_errors_come_before_warnings(tool, monkeypatch):
+    monkeypatch.setattr(srv, "ANSWER_MAX_BYTES", 6000)
+    # More errors than fit: no warning is listed, and every warning is counted.
+    answer = tool.validate(_wrong(100, renamed=30))
+    assert (answer["total_errors"], answer["total_warnings"]) == (100, 30)
+    assert 0 < len(answer["errors"]) < 100 and answer["warnings"] == []
+    assert answer["not_listed"]["errors"] == 100 - len(answer["errors"])
+    assert answer["not_listed"]["warnings"] == 30
+    # Every error fits: the room that is left goes to the warnings.
+    design = _wrong(10, renamed=100)
+    answer, report = tool.validate(design), tool.report(design)
+    assert len(answer["errors"]) == 10 == answer["total_errors"]
+    listed = len(answer["warnings"])
+    assert 0 < listed < 100 == answer["total_warnings"]
+    assert answer["warnings"] == _former(report)["warnings"][:listed]
+    assert (answer["not_listed"]["errors"], answer["not_listed"]["warnings"]) == (
+        0, 100 - listed)
+    assert tool.size(design) <= 6000
+
+
+def test_the_stop_follows_the_budget_and_is_no_typed_number(tool, monkeypatch):
+    design, listed = _wrong(400), {}
+    for budget in (8 * 1024, 16 * 1024):
+        monkeypatch.setattr(srv, "ANSWER_MAX_BYTES", budget)
+        answer = tool.validate(design)
+        assert tool.size(design) <= budget
+        assert str(budget) in answer["not_listed"]["note"]
+        listed[budget] = len(answer["errors"])
+    assert listed[16 * 1024] > 1.9 * listed[8 * 1024] > 0
+
+
+@pytest.mark.parametrize("verbose", [False, True])
+def test_a_budget_too_small_for_one_finding_lists_none_and_counts_them_all(
+        tool, monkeypatch, verbose):
+    """What says how the design stands is never cut. It is 352 bytes for 400 errors, 780
+    with the seven stage results, which do not grow with the design, so only a budget set
+    under that (``TD_ANSWER_MAX_BYTES``) has no room for one finding. The answer is then
+    that fixed part alone, longer than such a budget, and still true."""
+    design = _wrong(40, renamed=3)
+    whole = _former(tool.report(design), verbose)
+    monkeypatch.setattr(srv, "ANSWER_MAX_BYTES", 200)
+    answer = tool.validate(design, verbose=verbose)
+    not_listed = answer.pop("not_listed")
+    assert answer == {**whole, "errors": [], "warnings": []}
+    assert answer["valid"] is False
+    assert (answer["total_errors"], answer["total_warnings"]) == (40, 3)
+    assert (not_listed["errors"], not_listed["warnings"]) == (40, 3)
+    if verbose:
+        assert answer["stages"]["semantic"] == {"passed": False, "errors": 40, "warnings": 3}
+    assert tool.size(design, verbose=verbose) < 1024
+
+
+@pytest.mark.parametrize("verbose", [False, True])
+def test_an_answer_with_no_finding_is_never_changed(tool, monkeypatch, verbose):
+    """Nothing can be left out of it, so it says nothing of a stop, whatever the budget."""
+    design = DESIGNS["valid"]
+    monkeypatch.setattr(srv, "ANSWER_MAX_BYTES", 50)
+    text = tool.text(design, verbose=verbose)
+    assert text == json.dumps(_former(tool.report(design), verbose))
+    assert json.loads(text)["valid"] is True and "not_listed" not in text
+
+
+# ---------------------------------------------------------------------------
+# The command line (ticket 150)
+# ---------------------------------------------------------------------------
+def test_one_function_shapes_a_finding_for_the_tool_and_the_command_line():
+    cli = importlib.import_module("cli.td_validate")
+    assert srv._validate_finding is seam.validate_finding
+    assert cli.validate_finding is seam.validate_finding
+
+
+@pytest.mark.parametrize("name", list(DESIGNS))
+def test_the_command_line_gives_the_findings_the_tool_gives(
+        tool, name, tmp_path, monkeypatch, capsys):
+    design = DESIGNS[name]
+    said, code = tool.command_line(design, tmp_path, monkeypatch, capsys)
+    answer = tool.validate(design)
+    assert said["errors"] == answer["errors"] and said["warnings"] == answer["warnings"]
+    assert (said["valid"], said["total_errors"], said["total_warnings"]) == (
+        answer["valid"], answer["total_errors"], answer["total_warnings"])
+    assert code == (0 if answer["valid"] else 1)
+
+
+def test_the_command_line_says_where(tool, tmp_path, monkeypatch, capsys):
+    said, _code = tool.command_line(NESTED, tmp_path, monkeypatch, capsys)
+    assert said["errors"] == [{"stage": "semantic", "message": NO_SUCH_TYPE,
+                               "severity": "error", "location": "/project1/c/n1.type"}]
+
+
+def test_the_command_line_lists_every_finding(tool, tmp_path, monkeypatch, capsys):
+    """It writes to a terminal or a file, which no answer budget cuts."""
+    said, _code = tool.command_line(_wrong(400), tmp_path, monkeypatch, capsys)
+    assert len(said["errors"]) == 400 and "not_listed" not in said

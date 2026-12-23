@@ -2361,8 +2361,6 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                     suffixes.add(spec["suffix"])
         return any(name == host + sfx for host in names for sfx in suffixes)
 
-    _OUT_SUFFIX = re.compile(r"out(?:put)?\d*")
-
     def _sort_scope_wires(self, scope_name, conns, children: dict, names: dict,
                           carriers=()):
         """Settle each wire declared in one scope (its connections, then its operators'
@@ -2435,21 +2433,19 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 f"Connection '{src}' -> '{dst}': the source '{s[0]}' names no operator "
                 f"{where}, so TouchDesigner would drop the wire. Operators there: "
                 f"{sorted(names) if names else 'none'}.")
-        if names.get(s[0]) == "plain" and len(s) == 2 and self._OUT_SUFFIX.fullmatch(s[1]):
+        if names.get(s[0]) == "plain" and len(s) == 2 and _WIRES.out_suffix(s[1]):
             s = s[:1]  # 'noise1/out1' on an ordinary operator is 'noise1'
 
+        # The refusals below are the shared wire rules' (core/wires.py), which say them
+        # before anything is written; kept for a wire that arrives another way.
+        here = _WIRES.label(src, dst)
         src_comp = node.get(s[0])
         if src_comp is not None and len(s) > 1 and (len(s) > 2 or s[1] not in src_comp["out_names"]):
-            raise ValueError(
-                f"Connection '{src}' -> '{dst}' takes its source from inside component "
-                f"'{s[0]}', but a wire leaves a component only through one of its Out ops. "
-                f"'{s[0]}' Out ops: {src_comp['out_names']}. Use \"from\": "
-                f"\"{s[0]}/<Out op>\", adding an Out op inside '{s[0]}' if needed.")
+            raise ValueError(_WIRES.not_an_out_op(here, s[0], src_comp["out_names"]))
 
         comp = node.get(d[0])
         if comp is not None and s[0] == d[0] and len(s) == 1:
-            raise ValueError(
-                f"Connection '{src}' -> '{dst}' wires component '{d[0]}' into itself.")
+            raise ValueError(_WIRES.into_itself(here, d[0]))
         if comp is None or s[0] == d[0]:
             # An ordinary wire between siblings; _write_operator writes it.
             if names.get(d[0]) == "plain" and len(d) == 2:
@@ -2474,12 +2470,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 raise ValueError(problem)
             rest, number = [in_op], None
         if len(rest) > 1 or (rest and rest[0] not in comp["in_names"]):
-            ins = comp["in_names"]
-            raise ValueError(
-                f"Connection '{src}' -> '{dst}' reaches inside component '{d[0]}', but a "
-                f"wire enters a component only through one of its In ops. '{d[0]}' In ops: "
-                f"{ins if ins else 'none — add an In op inside it'}. Use \"to\": "
-                f"\"{d[0]}/{ins[0] if ins else '<In op>'}\".")
+            raise ValueError(_WIRES.not_an_in_op(here, d[0], comp["in_names"]))
         comp["inbound"].append({
             "in_op": rest[0] if rest else None, "src": s, "scope": scope, "node": node,
             "pair": pair, "label": _WIRES.label(src, dst),
@@ -2552,11 +2543,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         if bare:
             if len(in_names) == 1 and len(bare) == 1 and not assign[in_names[0]]:
                 assign[in_names[0]].append(bare[0])
-            else:
-                raise ValueError(
-                    f"Cannot wire {bare[0]['label']} into component '{name}': '{name}' has "
-                    f"{len(in_names)} In ops: {in_names}. Name the target explicitly, e.g. "
-                    f"\"to\": \"{name}/{in_names[0]}\".")
+            else:  # the shared wire rules say this first (core/wires.py)
+                raise ValueError(_WIRES.which_in_op(name, in_names, bare[0]['label']))
         for n, wires in assign.items():
             if len(wires) > 1:
                 raise ValueError(
@@ -3079,15 +3067,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         if len(names) == 1:
             self.log(f"    Resolved container source: {source} -> {source}/{names[0]}")
             return names[0]
+        # the shared wire rules say these two first (core/wires.py)
         if not names:
-            raise ValueError(
-                f"Cannot wire {who} from component '{source}': a component is never itself "
-                f"a data source, and '{source}' contains no Out operators. Add an Out op "
-                f"inside '{source}' and wire from it, e.g. \"from\": \"{source}/out1\".")
-        raise ValueError(
-            f"Cannot wire {who} from component '{source}': a component is never itself a "
-            f"data source; name its Out op. '{source}' has {len(names)} Out ops: {names}. "
-            f"Use an explicit source, e.g. \"from\": \"{source}/{names[0]}\".")
+            raise ValueError(_WIRES.no_out_ops(consumer, source))
+        raise ValueError(_WIRES.which_out_op(consumer, source, names))
 
     def _custom_pars(self, op: dict, name: str, td_type: str, params: dict):
         """Check an operator's custom parameters (customPars / custom_pars / customPages)

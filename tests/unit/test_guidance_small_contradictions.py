@@ -13,11 +13,25 @@ Each was confirmed in source on 2026-12-19 before it was fixed:
      capitals (`toptoCHOP`), as docs/TOE_FORMAT_LEARNINGS.md teaches.
   4. A placement example stepped 200 where the rule steps 150.
 
-Hermetic: reads files only.
+Two more, from the code review of 2026-12-23 (ticket 146, finding 54):
+
+  5. layout.md told the reader to start at (0, 0) beside the always-on rule
+     "never (0,0)", and did not say how the two fit together.
+  6. pops-and-rendering.md sent the reader to `find_similar_networks` "with the
+     right keywords"; that tool takes an example's id, no words.
+
+And one that keeps a new line true (ticket 148):
+
+  7. offline.md names two answer fields that say where a new operator starts; both must
+     be fields the server's answers really have.
+
+Hermetic: reads files, and the two servers' own tool lists (no KB, no TouchDesigner).
 """
 from __future__ import annotations
 
+import asyncio
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -160,3 +174,104 @@ def test_designer_example_positions_step_150():
     for m in re.finditer(r"position: \[(-?\d+), (-?\d+)\]", text):
         x, y = int(m.group(1)), int(m.group(2))
         assert x % 150 == 0 and y % 150 == 0, f"{m.group(0)}: the rule steps 150"
+
+
+# --- 5. the origin, and the rule "never (0,0)" ---------------------------------
+
+_TO_ORIGIN = re.compile(r"\b(?:start|place|put|set)\b[^.\n]*\(0, ?0\)", re.I)
+
+
+def unexplained_origins(text: str) -> list[str]:
+    """Lines that send a node to (0, 0) and do not say that this is on purpose."""
+    return [f"line {i}: {line.strip()[:80]}" for i, line in enumerate(text.splitlines(), 1)
+            if _TO_ORIGIN.search(line) and "never" not in line.split("(0", 1)[0]
+            and "on purpose" not in line]
+
+
+def test_the_origin_check_catches_the_old_line():
+    old = "- **First op in an empty container**: start at `(0, 0)`; the next one grows right"
+    assert len(unexplained_origins(old)) == 1
+    assert unexplained_origins("### Place every node: never leave ops at (0,0)") == []
+
+
+def test_the_always_on_rule_still_says_never_the_origin():
+    """If this goes, the clause in layout.md explains a rule that is no longer there."""
+    assert "never (0,0)" in _read(REPO / "docs" / "NON_NEGOTIABLES.md")
+
+
+@pytest.mark.parametrize("path", sorted(SKILL_DIR.glob("*.md")), ids=_IDS)
+def test_a_node_goes_to_the_origin_only_on_purpose(path):
+    assert unexplained_origins(_read(path)) == [], (
+        "the always-on rule says never (0,0): say that this one is set there on purpose")
+
+
+def test_layout_says_what_the_rule_means():
+    line = next(x for x in _read(SKILL_DIR / "layout.md").splitlines()
+                if x.startswith("- **First op in an empty container**"))
+    assert "on purpose" in line and "never (0,0)" in line
+
+
+# --- 6. a tool the skill hands words or arguments to takes them ----------------
+
+@pytest.fixture(scope="module")
+def tool_arguments():
+    """{tool: the names of its arguments}, from the two servers' own tool lists."""
+    for part in ("server_core", "live_client", ""):
+        folder = str(REPO / "MCP" / part)
+        if folder not in sys.path:
+            sys.path.insert(0, folder)
+    import mcp_server
+    import td_live_client
+    tools = list(asyncio.run(mcp_server.list_tools())) + list(td_live_client.TD_LIVE_TOOLS)
+    return {t.name: set(t.inputSchema.get("properties", {})) for t in tools}
+
+
+_WITH_WORDS = re.compile(r"`(\w+)(?:\([^`]*\))?` with (?:the right |your |a few )?(?:key)?words")
+_CALL = re.compile(r"\b([a-z]\w*)\(([^()`]*)\)")
+
+
+def tools_given_words(text: str) -> list[str]:
+    return _WITH_WORDS.findall(text)
+
+
+def test_the_words_check_reads_the_old_sentence(tool_arguments):
+    old = "(`find_operator_examples('keyboardinCHOP')`, `find_similar_networks` with the right keywords)"
+    assert tools_given_words(old) == ["find_similar_networks"]
+    assert "query" not in tool_arguments["find_similar_networks"]
+    assert "query" in tool_arguments["hybrid_search"]
+
+
+def test_a_tool_the_skill_gives_words_to_takes_words(tool_arguments):
+    named = {p.name: tools_given_words(_read(p)) for p in SKILL_DIR.glob("*.md")}
+    assert named["pops-and-rendering.md"], "the hand-off names no search by words any more"
+    wrong = [(f, tool) for f, tools in named.items() for tool in tools
+             if "query" not in tool_arguments.get(tool, ())]
+    assert wrong == [], f"these tools take no words: {wrong}"
+
+
+def test_every_argument_the_skill_passes_is_one_the_tool_has(tool_arguments):
+    seen, wrong = 0, []
+    for p in sorted(SKILL_DIR.glob("*.md")):
+        for m in _CALL.finditer(_read(p)):
+            if m.group(1) not in tool_arguments:
+                continue
+            for arg in re.findall(r"\b([a-z_]+)\s*=(?!=)", m.group(2)):
+                seen += 1
+                if arg not in tool_arguments[m.group(1)]:
+                    wrong.append(f"{p.name}: {m.group(1)}({arg}=...)")
+    assert seen >= 15, f"the parser found only {seen} arguments: did the layout change?"
+    assert wrong == []
+
+
+# --- 7. the fields that say where a new operator starts ------------------------
+
+def test_offline_names_the_starting_value_fields_the_server_gives(tool_arguments):
+    line = next((x for x in _read(SKILL_DIR / "offline.md").splitlines()
+                 if x.startswith("**A parameter a design leaves out**")), "")
+    names = set(re.findall(r"`([a-z]+(?:_[a-z]+)+)`", line))
+    fields = names - set(tool_arguments)
+    assert {"get_operator_info", "get_parameter_detail"} <= names
+    assert len(fields) == 2, f"one field for each of the two answers: {sorted(fields)}"
+    server = _read(SERVER)
+    missing = [f for f in sorted(fields) if f'"{f}"' not in server]
+    assert missing == [], f"no answer of the server has these fields: {missing}"

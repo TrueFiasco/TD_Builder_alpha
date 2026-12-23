@@ -84,6 +84,13 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
+# One list of a skill's files for the lint and this script (ticket 147): it
+# copies exactly the files scripts/skill_lint.py checks, so a file the lint never
+# saw cannot reach an installed copy. Both scripts are stdlib only.
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from skill_lint import skill_files  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[1]
 
 MANIFEST_NAME = ".td-builder-skills.json"
@@ -95,8 +102,6 @@ RENDER_VERSION = 1
 WRITTEN_BY = "scripts/install_skills.py"
 
 SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
-_SKIP_DIRS = {"__pycache__"}
-_SKIP_SUFFIXES = {".pyc", ".pyo"}
 
 # [text](target "title") and ![alt](target). Targets with spaces are not links
 # in CommonMark unless wrapped in <>, which the skills do not use.
@@ -150,18 +155,6 @@ def frontmatter_name(text: str) -> str | None:
     return None
 
 
-def _skill_files(src_dir: Path) -> list[str]:
-    out = []
-    for root, dirs, files in os.walk(src_dir, followlinks=False):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not d.startswith("."))
-        for f in files:
-            p = Path(root) / f
-            if f.startswith(".") or p.suffix in _SKIP_SUFFIXES or p.is_symlink():
-                continue
-            out.append(p.relative_to(src_dir).as_posix())
-    return sorted(out)
-
-
 def discover_skills(repo: Path) -> tuple[list[RepoSkill], list[str]]:
     """Every ``Agents/<folder>/SKILL.md`` in the repo. Returns (skills, problems)."""
     skills: list[RepoSkill] = []
@@ -186,7 +179,7 @@ def discover_skills(repo: Path) -> tuple[list[RepoSkill], list[str]]:
                             f"{rel} skipped")
             continue
         seen[name] = rel
-        skills.append(RepoSkill(name, src_dir, rel, _skill_files(src_dir)))
+        skills.append(RepoSkill(name, src_dir, rel, skill_files(src_dir)))
     return skills, problems
 
 

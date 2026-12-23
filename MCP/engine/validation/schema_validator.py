@@ -100,7 +100,7 @@ class SchemaValidator:
         # Convert TDNetwork to dict if needed
         from core.models import TDNetwork, Connection, ParameterValue
         if isinstance(network_json, TDNetwork):
-            # Convert to dict using the same serialization as NetworkBuilder
+            # Convert to dict
             from enum import Enum
             def _serialize(obj):
                 """Recursively serialize dataclasses and enums."""

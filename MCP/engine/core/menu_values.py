@@ -1,0 +1,204 @@
+"""Which values of a design reach the builder's menu step.
+
+The builder writes most parameters one way: it reads the value, finds the name the
+parameter is written under and sends the value through its menu step
+(``resolve_menu_value``, which turns a word like ``multiply`` into ``mult``). Some never
+get there: a ``resolution`` given as a list, a vector (``t: [1, 2, 3]``), a numbered list
+(``fromrange: [0, 1]``) and a name that is no parameter name at all leave before it.
+
+A check of a design's menu values must judge a value if and only if the build writes it
+as one. So the walk is here once (ticket 104), moved as it is out of the builder's
+``_param_lines``, which now consumes it:
+
+  ``entries(parameters, token, type, owner)``
+      one ``Entry`` for each parameter, in the order written, saying which way it goes
+  ``menu_step(node, parts)``
+      for a node of a design: every (name as given, name as written, value) that reaches
+      the menu step. The parameters are the ones the writer gets
+      (``design_parts.writer_params``).
+
+This module judges nothing. The menu step itself and the two value maps are where they
+were, in the builder.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any, Iterator, NamedTuple, Optional
+
+from . import design_parts as _parts
+from . import param_names as _names
+from . import param_values as _values
+
+# The ways a parameter goes (``Entry.kind``).
+STEP = "step"                # through the name step, then the menu step
+RESOLUTION = "resolution"    # ``resolution: [w, h]`` -> resolutionw, resolutionh
+VECTOR = "vector"            # ``t: [1, 2, 3]`` -> tx, ty, tz
+INDEXED = "indexed"          # ``fromrange: [0, 1]`` -> fromrange1, fromrange2
+NO_LABEL = "no_label"        # a name with a space that is no label: left out, with a warning
+
+# Vector parameter expansion: t, r, s, p, pivot -> tx/ty/tz, rx/ry/rz, etc.
+VECTOR_PARAMS = {
+    # 3-component vectors (XYZ)
+    't': ['tx', 'ty', 'tz'],
+    'r': ['rx', 'ry', 'rz'],
+    's': ['sx', 'sy', 'sz'],
+    'p': ['px', 'py', 'pz'],
+    'pivot': ['pivotx', 'pivoty', 'pivotz'],
+    # NOTE: 'scale' intentionally NOT expanded -- on many ops (Camera COMP,
+    # Transform COMP, ...) `scale` is a SCALAR "Uniform Scale" param; mapping it
+    # to sx/sy/sz clobbered/dropped it (gate finding). Use 's' for a 3-vector.
+    'translate': ['tx', 'ty', 'tz'],
+    'rotate': ['rx', 'ry', 'rz'],
+    'center': ['centerx', 'centery', 'centerz'],
+    'size': ['sizex', 'sizey', 'sizez'],
+    # 4-component vectors (RGBA)
+    'color': ['colorr', 'colorg', 'colorb', 'colora'],
+    'rgb': ['colorr', 'colorg', 'colorb'],
+    'rgba': ['colorr', 'colorg', 'colorb', 'colora'],
+    'bgcolor': ['bgcolorr', 'bgcolorg', 'bgcolorb', 'bgcolora'],
+    # 2-component vectors (UV, WH)
+    'uv': ['u', 'v'],
+    'offset': ['offsetx', 'offsety'],
+}
+# Indexed params: fromrange, torange, const, fills -> fromrange1/2, torange1/2, etc.
+INDEXED_PARAMS = {
+    'fromrange': 'fromrange',
+    'torange': 'torange',
+    'const': 'const',
+    'fills': 'fills',
+}
+
+
+class Entry(NamedTuple):
+    """One parameter on its way into the file.
+
+    ``kind``        which way it goes (``STEP`` ...)
+    ``given``       its name as the design gives it
+    ``written``     the name it is written under (``STEP``; for ``NO_LABEL`` the name that
+                    was refused), else ""
+    ``value``       its value, read (``param_values.value_and_expr``). ``STEP``: what the
+                    menu step gets, which beside an expression is the constant written
+                    with it (0 unless the design gives one)
+    ``expression``  the expression it runs on, or None
+    ``names``       ``RESOLUTION``, ``VECTOR``: the names of its components, in order;
+                    ``INDEXED``: the name the numbers are put behind
+    """
+    kind: str
+    given: Any
+    written: Any
+    value: Any
+    expression: Optional[str]
+    names: tuple = ()
+
+
+def entries(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
+            strict: bool = True) -> Iterator[Entry]:
+    """Each parameter of ``params`` on its way into the file, in the order written.
+
+    ``td_type`` is the operator's token (``"TOP:noise"``), ``op_type`` its type as the
+    design gives it, ``owner`` its name (for the message of a value that is no value).
+    ``resolve`` stands in for ``param_names.resolve_param_name``.
+
+    The writer reads strictly: a value no build can write raises ``ValueError`` when the
+    walk gets to it (``param_values.value_and_expr``). With ``strict`` off such a
+    parameter is passed over, and so is a name that is not text."""
+    # Sibling-collision guard: the set of codes the design fed verbatim. A fed code
+    # whose KB alias remaps it onto ANOTHER fed sibling (e.g. Group POP `group` ->
+    # `grname`, which is also fed) is a spurious remap -- emitting both writes the same
+    # .parm line twice and TD's last-wins parse silently zeroes the real value. When
+    # that happens we keep the code as-is (identity). Normal single-form aliasing
+    # (only the display name fed, not the real code) is untouched.
+    fed_codes_lower = {str(k).lower() for k in params}
+
+    for param_name, param_value in params.items():
+        if not strict and not isinstance(param_name, str):
+            continue
+        try:
+            param_value, inline_expression, promote = _values.value_and_expr(
+                owner, param_name, param_value)
+        except ValueError:
+            if strict:
+                raise
+            continue
+        lower = param_name.lower()
+        # Handle resolution specially
+        if lower == "resolution" and isinstance(param_value, (list, tuple)):
+            yield Entry(RESOLUTION, param_name, "", param_value, inline_expression,
+                        ("resolutionw", "resolutionh"))
+            continue
+
+        if lower in VECTOR_PARAMS and isinstance(param_value, (list, tuple)) \
+                and len(param_value) > 1:
+            yield Entry(VECTOR, param_name, "", param_value, inline_expression,
+                        tuple(VECTOR_PARAMS[lower]))
+            continue
+
+        # Handle indexed params like fromrange: [0, 1] -> fromrange1: 0, fromrange2: 1
+        if lower in INDEXED_PARAMS and isinstance(param_value, (list, tuple)):
+            yield Entry(INDEXED, param_name, "", param_value, inline_expression,
+                        (INDEXED_PARAMS[lower],))
+            continue
+
+        # The name it is written under: the KB-derived resolver, then the sibling rule
+        # (core/param_names.py).
+        td_param_name = _names.written_name(op_type, td_type, param_name, fed_codes_lower,
+                                            resolve)
+
+        if re.search(r"\s", str(td_param_name)):
+            # no parameter of TouchDesigner has a space in its name: the line would be junk
+            yield Entry(NO_LABEL, param_name, td_param_name, param_value, inline_expression)
+            continue
+
+        # {"expr": "...", "value": ...} was taken apart above (value_and_expr).
+        if promote and isinstance(param_value, str):
+            # Auto-detect expression strings containing TD Python patterns; both
+            # the raw and resolved names are checked against NEVER_EXPR_PARAMS
+            # so constant file paths (externaltox) are never promoted.
+            if _values.is_expression(param_value, param_name, td_param_name):
+                inline_expression = param_value
+                param_value = 0  # Default value for expression parameters
+
+        yield Entry(STEP, param_name, td_param_name, param_value, inline_expression)
+
+
+class Step(NamedTuple):
+    """A value that reaches the menu step.
+
+    ``given``       the parameter's name as the design gives it
+    ``written``     the name it is written under
+    ``value``       the value the menu step gets
+    ``expression``  None for a constant. Else the parameter runs on this expression and
+                    ``value`` is only the constant written beside it
+    """
+    given: str
+    written: str
+    value: Any
+    expression: Optional[str]
+
+
+def design_type(node):
+    """The type the name step is asked with for ``node``: the design's own word for it,
+    or what its writer takes when the design gives none."""
+    if node.parent_form:
+        return node.raw.get("type", "base")
+    if node.is_container:
+        return node.raw.get("type", "container")
+    return node.raw.get("type", "null")
+
+
+def menu_step(node, parts, *, own=None, linked=None, resolve=None) -> Iterator[Step]:
+    """Every value of ``node`` that reaches the builder's menu step, in the order written.
+
+    ``node`` is a node of ``parts.design`` (``design_parts.settle``). The parameters are
+    the ones the writer gets for it (``design_parts.writer_params``; ``own`` and
+    ``linked`` are handed on to it), walked as the writer walks them (``entries``). A node
+    the build writes no parameter for, or whose type cannot be read, yields nothing; a
+    value no build can write is passed over (the build refuses the design on it)."""
+    token = node.token if node.parent_form else _parts.written_token(node)
+    op_type = design_type(node)
+    if not token or not isinstance(op_type, str):
+        return
+    params = _parts.writer_params(node, parts, own=own, linked=linked)
+    for entry in entries(params, token, op_type, node.name, resolve=resolve, strict=False):
+        if entry.kind == STEP:
+            yield Step(entry.given, entry.written, entry.value, entry.expression)

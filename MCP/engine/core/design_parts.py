@@ -709,3 +709,94 @@ def lost_parts_message(lost: List[str], artifact: str = "") -> str:
             f"cannot be a file name (one with ':', '*', '?', '\"', '<', '>' or '|') does "
             f"this: rename it. Otherwise the fault is the builder's: report it with the "
             f"design.")
+
+
+def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
+    """The parameters the builder's parameter writer gets for ``node``: its merged
+    parameters without everything the build writes another way or not at all, and with
+    the few values the build sets itself. A fresh dictionary, in the order written.
+
+    Both builders take the writer's dictionary from here, and so does a check of the
+    design (``menu_values.menu_step``): what a check reads is what the build writes
+    (ticket 104). Taken out, as the builder takes them out:
+
+      every parameter of a palette component (it loads with its saved values)
+      ``subcompname`` of a component that loads its inside from a file
+      a DAT's ``file`` / ``syncfile`` / ``loadonstart`` when it names a file as text
+      the values of a component's own custom parameters (``custom_pars.value_entries``)
+      the items of a list operator (``item_lists.take``)
+      on a GLSL TOP with uniforms: ``pixeldat``, ``shader_dat`` and ``linked``
+
+    Set by the build, each only where the design gives no value: ``attribscope`` "P" on a
+    SOP to CHOP, ``outputattrs`` "P" on a GLSL POP, and ``own``.
+
+    ``own``     what the build adds at write time and no reading of the design alone
+                gives: a conversion operator's source, taken from its first wire.
+    ``linked``  the link parameters the build pointed at a helper DAT. Left out, they are
+                worked out as the build does it: each link parameter of the operator's
+                helpers that the design leaves empty, unless a node of the design that is
+                written before the operator already has the helper's name (the build
+                docks no helper over it and leaves the link as the design gave it).
+
+    Quiet: this refuses nothing and warns of nothing. Where the build stops on a step (a
+    custom value it refuses, a list field given twice) the parameters come back as that
+    step found them."""
+    from . import custom_pars, glsl_uniforms, item_lists, param_names
+
+    params = node.params_or_none()
+    if params is None:                      # a parameter key that holds no object
+        return {}
+    raw, name = node.raw, node.name
+    as_parent = node.parent_form            # written by the .tox builder, whatever it names
+    if node.is_palette and not as_parent:
+        return {}
+    token = node.token if as_parent else written_token(node)
+
+    def without_custom(params):
+        if not custom_pars.has_custom_pars(raw) or not token.startswith("COMP:"):
+            return params
+        pars, _pages, problems = custom_pars.check_custom_pars(raw, name)
+        if problems:
+            return params
+        _entries, rest, problems = custom_pars.value_entries(pars, params, name)
+        return params if problems else rest
+
+    if node.is_container:                   # the container writer
+        return without_custom(params)
+
+    given = dict(params)                    # as merged, before anything is taken out
+    if node.is_external:
+        for key in list(params):
+            if isinstance(key, str) and key.lower() == "subcompname":
+                del params[key]
+                break
+    if token.startswith("DAT:"):
+        param_names.take_file_link(params, raw.get("file"))
+    params = without_custom(params)
+    renamed, twice = param_names.item_list_names(token, params)
+    if not twice:
+        _cparm, rest, _values, errors, _warnings = item_lists.take(token, renamed, name)
+        if not errors:
+            params = rest
+    if own:
+        params.update(own)
+    host = glsl_uniforms.uniform_host(token)
+    if token == "CHOP:sopto" and "attribscope" not in params and "attscope" not in params:
+        params["attribscope"] = "P"
+    if host == "POP" and "outputattrs" not in params:
+        params["outputattrs"] = "P"
+    if host == "TOP":
+        uniforms, problems = glsl_uniforms.check_uniforms(raw.get("uniforms"), name)
+        if uniforms and not problems:
+            if linked is None:
+                specs = _layout.load_docked_specs()
+                docked = dict(_layout.docked_children(raw, name, token, specs, node.listed,
+                                                      parts.beside(raw)))
+                level = parts.design.scopes().get(node.scope) or []
+                before = {n.name for n in level[:level.index(node)]} if node in level else set()
+                linked = [spec["host_param"] for slot, spec in enumerate(specs.get(token) or [])
+                          if spec.get("host_param") and not given.get(spec["host_param"])
+                          and docked.get(slot) not in before]
+            wired = set(linked) | {"pixeldat", "shader_dat"}
+            params = {k: v for k, v in params.items() if k not in wired}
+    return params

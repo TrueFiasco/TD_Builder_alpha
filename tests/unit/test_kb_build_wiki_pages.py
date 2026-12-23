@@ -13,6 +13,7 @@ WHY.
 """
 from __future__ import annotations
 
+import copy
 import sys
 import types
 from pathlib import Path
@@ -189,6 +190,172 @@ def test_summary_line_says_what_was_done(wiki, concepts):
     for part in ("7 read again", "5 renamed", "1 copy", "1 with no page file",
                  "1 whose file is another page"):
         assert part in line, line
+
+
+# ---------------------------------------------------------------------------
+# ticket 89: a record follows another page only when it is that page
+#
+# A record that could not be read again took the text (and a shared name) of the
+# first record whose OLD text was the same. The old parse gave different pages
+# the same text (four category pages share one listing line), so with one page
+# file missing a record came out as a copy of another page.
+# ---------------------------------------------------------------------------
+LISTING = "The following 5 pages are in this category, out of 5 total."
+OLD_ARTICLE = "The word image in this article means the full contents of a window."
+OLD_RUN = "The following examples are meant to be pasted into a Text DAT."
+OLD_NOTE = "The bitwigNote COMP reads a live stream of note events."
+OLD_SELECT = "The bitwigSelect COMP reads channels of a Bitwig component."
+ARTICLE = "<p>The word image means the full contents of a window.</p><ul><li>tearing</li></ul>"
+
+
+def _docs(tmp_path, pages: dict) -> Path:
+    d = tmp_path / "docs89"
+    d.mkdir()
+    for name, raw in pages.items():
+        (d / name).write_text(raw, encoding="utf-8")
+    return d
+
+
+def test_two_pages_with_the_same_old_text_are_not_each_others_copy(tmp_path):
+    docs = _docs(tmp_path, {"Category-GLSL.htm": _html(
+        "Category:GLSL - Derivative", "Category:GLSL",
+        "<p>GLSL is the shading language TouchDesigner uses for its shaders.</p>")})
+    concepts = [_rec("Category:GLSL", "Category-GLSL.htm", LISTING),
+                _rec("Category:Troubleshooting", "Category-Troubleshooting.htm", LISTING)]  # no file
+    before = copy.deepcopy(concepts[1])
+    stats = wiki_pages.refresh(concepts, docs)
+    assert concepts[1] == before                    # its old text, its name, no copy_of
+    assert (stats["reparsed"], stats["copied"], stats["no_source"]) == (1, 0, 1)
+
+
+def test_a_title_the_wiki_styles_is_no_proof_of_the_same_page(tmp_path):
+    """Both are `COMP` to the old parse and share their old text, but the file name
+    of the record that was not read says it is a page of its own."""
+    shared_text = "The ParCollection class can be used to access parameters."
+    docs = _docs(tmp_path, {"Palette-movieEngine_Ext.htm": _html(
+        "COMP - TouchDesigner Documentation", "Palette:movieEngine Ext",
+        "<p>The ParCollection class can be used to access parameters.</p><pre>op('x').par</pre>")})
+    concepts = [_rec("COMP", "Palette-movieEngine_Ext.htm", shared_text),
+                _rec("COMP", "Palette-moviePlayer_Ext.htm", shared_text)]                   # no file
+    before = copy.deepcopy(concepts[1])
+    stats = wiki_pages.refresh(concepts, docs)
+    assert concepts[1] == before
+    assert (stats["copied"], stats["no_source"]) == (0, 1)
+
+
+def test_a_numbered_record_whose_text_two_pages_hold_follows_neither(tmp_path):
+    same = "This component has no parameters of its own."
+    docs = _docs(tmp_path, {
+        "Palette-a.htm": _html("COMP - TouchDesigner Documentation", "Palette:a", f"<p>{same}</p><p>A.</p>"),
+        "Palette-b.htm": _html("COMP - TouchDesigner Documentation", "Palette:b", f"<p>{same}</p><p>B.</p>")})
+    concepts = [_rec("COMP", "Palette-a.htm", same), _rec("COMP", "Palette-b.htm", same),
+                _rec("COMP", "index_70.htm", same)]                                         # no file
+    before = copy.deepcopy(concepts[2])
+    stats = wiki_pages.refresh(concepts, docs)
+    assert concepts[2] == before
+    assert (stats["copied"], stats["no_source"]) == (0, 1)
+
+
+@pytest.fixture
+def true_copies(tmp_path):
+    """The three kinds of copy the real corpus holds (7 records there)."""
+    docs = _docs(tmp_path, {
+        # a redirect: the article under the file name of the old title
+        "Stuttered_Playback.htm": _html("Perfect Playback - Derivative", "Perfect Playback", ARTICLE),
+        "Run_Command_Examples.htm": _html(
+            "Run Command Examples - Derivative", "Run Command Examples",
+            "<p>The following examples are meant to be pasted into a Text DAT.</p><pre>run('x')</pre>"),
+        "Palette-bitwigNote.htm": _html("COMP - TouchDesigner Documentation", "Palette:bitwigNote",
+                                        "<p>The bitwigNote COMP reads notes.</p><ul><li>Note</li></ul>"),
+        "Palette-bitwigSelect.htm": _html("COMP - TouchDesigner Documentation", "Palette:bitwigSelect",
+                                          "<p>The bitwigSelect COMP reads channels.</p>"),
+        "index_60.htm": _html("FreeD CHOP - Derivative", "FreeD CHOP", "<p>Another page.</p>"),
+    })
+    concepts = [
+        _rec("Perfect Playback", "Stuttered_Playback.htm", OLD_ARTICLE),
+        _rec("Perfect Playback", "Vertical_Sync_and_Horizontal_Tearing.htm", OLD_ARTICLE),   # no file
+        _rec("Run Command Examples", "Run_Command_Examples.htm", OLD_RUN),
+        _rec("Experimental:Run Command Examples", "Experimental-Run_Command_Examples.htm", OLD_RUN),  # no file
+        _rec("COMP", "Palette-bitwigNote.htm", OLD_NOTE),
+        _rec("COMP", "Palette-bitwigSelect.htm", OLD_SELECT),
+        _rec("COMP", "index_59.htm", OLD_NOTE),          # no file
+        _rec("COMP", "index_60.htm", OLD_SELECT),        # its file is another page
+    ]
+    return docs, concepts
+
+
+def test_a_record_that_is_the_page_still_follows_it(true_copies):
+    docs, concepts = true_copies
+    stats = wiki_pages.refresh(concepts, docs)
+    assert [c.get("copy_of") for c in concepts] == [
+        None, "Stuttered_Playback.htm",                 # the same title, which is the page's own heading
+        None, "Run_Command_Examples.htm",               # the Experimental: copy of the article
+        None, None, "Palette-bitwigNote.htm", "Palette-bitwigSelect.htm"]    # numbered files
+    assert [c["name"] for c in concepts] == [
+        "Perfect Playback", "Perfect Playback", "Run Command Examples",
+        "Experimental:Run Command Examples", "Palette:bitwigNote", "Palette:bitwigSelect",
+        "Palette:bitwigNote", "Palette:bitwigSelect"]
+    for copied, page in ((1, 0), (3, 2), (6, 4), (7, 5)):
+        assert concepts[copied]["full_content"] == concepts[page]["full_content"]
+        assert concepts[copied]["text_source"] == wiki_pages.PARSER
+    assert (stats["copied"], stats["no_source"], stats["other_page"]) == (4, 0, 0)
+
+
+def test_the_build_names_each_copy_and_the_file_it_follows(true_copies):
+    docs, concepts = true_copies
+    said = wiki_pages.summary_line(wiki_pages.refresh(concepts, docs))
+    assert "4 copies of another page" in said.splitlines()[0]
+    for part in ("Vertical_Sync_and_Horizontal_Tearing.htm (Perfect Playback) follows Stuttered_Playback.htm",
+                 "Experimental-Run_Command_Examples.htm (Experimental:Run Command Examples) follows "
+                 "Run_Command_Examples.htm",
+                 "index_59.htm (Palette:bitwigNote) follows Palette-bitwigNote.htm",
+                 "index_60.htm (Palette:bitwigSelect) follows Palette-bitwigSelect.htm"):
+        assert part in said, said
+    assert len(said.splitlines()) == 5              # the counts, then one line a copy
+
+
+def test_the_copies_are_not_in_the_counts_kept_in_the_registry(true_copies):
+    docs, concepts = true_copies
+    kept = wiki_pages.summary(wiki_pages.refresh(concepts, docs))
+    assert sorted(kept) == ["copied", "no_source", "other_page", "parser", "records",
+                            "renamed", "reparsed"]
+
+
+def test_a_second_pass_changes_nothing(tmp_path):
+    """Three records of one article. The first in the list had another old text,
+    so the copy followed the second; read a second time all three hold the same
+    text, and the copy flipped to the first."""
+    docs = _docs(tmp_path, {
+        "Perfect_Playback.htm": _html("Perfect Playback - Derivative", "Perfect Playback", ARTICLE),
+        "Stuttered_Playback.htm": _html("Perfect Playback - Derivative", "Perfect Playback", ARTICLE)})
+    concepts = [
+        _rec("Perfect Playback", "Perfect_Playback.htm", "An older text of the same article, cut short."),
+        _rec("Perfect Playback", "Stuttered_Playback.htm", OLD_ARTICLE),
+        _rec("Perfect Playback", "Vertical_Sync_and_Horizontal_Tearing.htm", OLD_ARTICLE)]   # no file
+    wiki_pages.refresh(concepts, docs)
+    assert concepts[2]["copy_of"] == "Stuttered_Playback.htm"
+    once = copy.deepcopy(concepts)
+    again = wiki_pages.refresh(concepts, docs)
+    assert concepts == once
+    assert again["copied"] == 1
+
+
+def test_a_record_read_from_its_own_page_follows_no_other(tmp_path):
+    """A copy of an earlier pass whose own page file is there again."""
+    docs = _docs(tmp_path, {"Instance.htm": _html("Instance - Derivative", "Instance",
+                                                  "<p>An instance is a copy.</p>")})
+    concepts = [dict(_rec("Instance", "Instance.htm", "An older text."), copy_of="Instancing.htm")]
+    wiki_pages.refresh(concepts, docs)
+    assert concepts[0]["full_content"] == "An instance is a copy."
+    assert "copy_of" not in concepts[0]
+
+
+def test_a_second_pass_changes_nothing_in_the_other_records(wiki, concepts, true_copies):
+    for docs, recs in ((wiki, concepts), true_copies):
+        wiki_pages.refresh(recs, docs)
+        once = copy.deepcopy(recs)
+        wiki_pages.refresh(recs, docs)
+        assert recs == once
 
 
 # ---------------------------------------------------------------------------

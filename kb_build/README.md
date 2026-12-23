@@ -120,6 +120,11 @@ so that lists, code and tables are in the stored text and a page that shared its
 (`COMP`, `TouchDesigner Documentation`) carries its own. A record is only rewritten from a
 file that is its page; a record with no file, or whose numbered file (`index_46.htm`) is
 another page in this corpus, keeps its old text and is counted (`metadata.concept_pages`).
+Such a record follows a page that was read again only when it is that page (ticket 89):
+the same old text, and the page's own name, or that name under `Experimental:`, or a
+numbered file with the same styled title whose text no other page holds. The same old text
+alone is not enough, since the 2025 parse gave different pages the same text. The build
+prints each copied record, the file it follows and why.
 Every page with real text and no stub term gets a search entry made from its first
 sentences; the build prints how many pages it gave none (redirects, empty pages, bare
 category listings, wiki talk and system pages, second copies). The stub text of every

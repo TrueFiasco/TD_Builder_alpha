@@ -17,6 +17,7 @@ from .operator_registry import OperatorRegistry
 from .glsl_uniforms import design_uniform_findings
 from .custom_pars import design_custom_par_findings
 from .item_lists import design_item_list_findings
+from . import design as _design
 from . import input_limits as _input_limits
 from . import wires as _wires
 from . import node_layout as _node_layout
@@ -48,13 +49,8 @@ def _is_component_node(node: Dict[str, Any]) -> bool:
     return bool(node.get("palette") or node.get("external_tox") or node.get("externaltox"))
 
 
-def _short_type_is(node: Dict[str, Any], want: str) -> bool:
-    """True when a builder node's operator type is `want` ('out'/'in'), any family form
-    ('out', 'CHOP:out', 'outCHOP')."""
-    return re.sub(r"[^a-z0-9]", "", _wires._short_type(node)) == want
-
-
-def extract_component_io(node: Dict[str, Any], family: "OperatorFamily") -> Optional[Dict[str, Any]]:
+def extract_component_io(node: Dict[str, Any], family: "OperatorFamily",
+                         listed: Optional[Dict[int, dict]] = None) -> Optional[Dict[str, Any]]:
     """Capture a builder node's component interface BEFORE `from_builder` flattens the
     network (which deletes a COMP's inner ops, leaving a downstream validator blind).
 
@@ -68,6 +64,9 @@ def extract_component_io(node: Dict[str, Any], family: "OperatorFamily") -> Opti
                                          an external .tox loaded at build → validator defers)
       * palette reference             -> {"kind": "palette", "palette": name}
       * COMP with in-design children  -> {"kind": "comp", "out_ops": [...], "in_ops": [...]}
+
+    The In and Out ops are the ones the builder finds, in connector order
+    (core/design.py ``connectors``); ``listed`` is the design's listed expressions.
     """
     if node.get("external_tox") or node.get("externaltox"):
         return {"kind": "external_tox"}
@@ -77,42 +76,36 @@ def extract_component_io(node: Dict[str, Any], family: "OperatorFamily") -> Opti
         return None
     # a component's OUT interface is its DIRECT children typed 'out' (nested containers own
     # their own outs); same shape the offline builder's container_io_map resolves against.
-    inner = [c for c in _wires.scope_parts(node)[0] if isinstance(c, dict)]
+    ins, outs = _design.connectors(node, listed)
     return {
         "kind": "comp",
-        "out_ops": [c.get("name") for c in inner if c.get("name") and _short_type_is(c, "out")],
-        "in_ops": [c.get("name") for c in inner if c.get("name") and _short_type_is(c, "in")],
+        "out_ops": [e["name"] for e in outs],
+        "in_ops": [e["name"] for e in ins],
     }
 
 
-def declared_paths(builder_json: Dict[str, Any], root_comp: str = "project1") -> set:
+def declared_paths(builder_json: Dict[str, Any], root_comp: str = "project1",
+                   as_tox: bool = False) -> set:
     """Every absolute path the builder will create for a builder-shape design: top-level
     operators, every container, and every operator inside a container at any depth.
 
-    `from_builder` flattens a design down to its top-level `operators`, so a wire such as
-    ``A/out1`` -> ``B/in1`` resolves to ``/project1/A/out1`` yet nothing in the converted
+    `from_builder` keeps a design's top-level `operators` as its operators, so a wire such
+    as ``A/out1`` -> ``B/in1`` resolves to ``/project1/A/out1`` yet nothing in the converted
     network owns that path. The reference stage unions this set in so it knows what the
-    builder knows. The walk accepts the same container shapes the builder reads: flat
-    ``operators``/``containers``, a nested ``network`` block, and ``children``.
+    builder knows: the nodes core/design.py reads, which are the nodes the builder writes
+    (``as_tox``: an operator that names a ``"parent"`` sits inside it). A top-level node
+    that gives a ``"path"`` (td_convert's shape) keeps it.
     """
     paths: set = set()
-
-    def walk(nodes, parent: str) -> None:
-        for node in nodes or []:
-            if not isinstance(node, dict):
-                continue
-            name = node.get("path") or node.get("name")
-            if not name:
-                continue
-            path = name if name.startswith("/") else f"{parent}/{name}"
-            paths.add(path)
-            inner = node.get("network") or {}
-            walk(node.get("operators") or inner.get("operators") or node.get("children"), path)
-            walk(node.get("containers") or inner.get("containers"), path)
-
     root = f"/{root_comp}"
-    walk(builder_json.get("operators"), root)
-    walk(builder_json.get("containers"), root)
+    for node in _design.read(builder_json, as_tox=as_tox, root=root_comp).walk():
+        named = node.raw.get("path") if not node.scope else None
+        if not (named or node.raw.get("name") or node.kind == "parent"):
+            continue        # a node that gives no name: nothing can be wired to it by name
+        if isinstance(named, str) and named.startswith("/"):
+            paths.add(named)
+        else:
+            paths.add("/".join((root,) + node.scope + (str(named or node.name),)))
     return paths
 
 
@@ -208,6 +201,10 @@ class FormatConverter:
         # Every wire, at any depth, read by the rules the builder uses (core/wires.py):
         # the same refusals in the same words.
         registry_cache: Dict[str, Any] = {}
+        try:    # expressions listed apart from their operator (connector order reads them)
+            registry_cache["listed"] = _design.listed_expressions(builder_json)[0]
+        except Exception:  # noqa: BLE001 -- lists that cannot be walked set nothing
+            registry_cache["listed"] = {}
         input_notes: List[str] = []
         problems.extend(_wires.design_wire_problems(
             builder_json, lambda node: self._wire_component_inputs(node, registry_cache),
@@ -247,8 +244,17 @@ class FormatConverter:
             operators=operators,
             connections=connections
         )
-        # Container contents are flattened away above; keep the paths for the reference stage.
-        network.declared_paths = declared_paths(builder_json, metadata.root_comp)
+        # A design whose operators name a "parent" is read the way the .tox builder groups
+        # them, unless it says it is a .toe (meta.mode), which does not read "parent".
+        as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
+                  and _design.uses_parent_form(builder_json))
+        # Only the top-level operators become Operators above. Every other node the builder
+        # writes (core/design.py reads them: containers and what is inside them, at any
+        # depth) is kept for the reference stage (its path) and the semantic stage (its
+        # operator type).
+        network.declared_paths = declared_paths(builder_json, metadata.root_comp, as_tox)
+        network.nested_operators = self._nested_operators(
+            builder_json, nodes, metadata.root_comp, as_tox)
         # Same reason for GLSL `uniforms`: judged on the design, at any depth, by the rule
         # set the builder uses (core/glsl_uniforms.py); the td_rules stage reports them.
         network.uniform_findings = design_uniform_findings(builder_json)
@@ -260,10 +266,6 @@ class FormatConverter:
         # Nodes the builder would put on top of each other, docked helper DATs included,
         # placed by the builder's own numbers and read by its own rules (core/node_layout.py:
         # the token the builder writes, the helpers it docks): advice, never an error.
-        # A design whose operators name a "parent" is read the way the .tox builder groups
-        # them, unless it says it is a .toe (meta.mode), which does not read "parent".
-        as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
-                  and _node_layout.uses_parent_form(builder_json))
         network.layout_findings = _node_layout.design_layout_findings(
             builder_json, as_tox=as_tox)
 
@@ -349,6 +351,43 @@ class FormatConverter:
                     f"{', '.join(_FAMILIES)}, e.g. \"type\": \"TOP:noise\".")
         return None
 
+    def _nested_operators(self, builder_json, converted, root_comp: str,
+                          as_tox: bool) -> List[Dict[str, Any]]:
+        """Every node the builder writes that is not one of the ``converted`` top-level
+        nodes, as the semantic stage reads an operator: {"path", "name", "family", "type",
+        "parameters", "location"}. Family and type are the ones the node states (read as
+        a top-level node's are), else those of the token the builder writes for it; a
+        container that gives no type is a Container COMP, a palette or external .tox
+        placeholder a Base COMP. A node whose type cannot be read at all is left to the
+        build, which names it. Parameters are the ones under ``"params"``, the spelling
+        this stage reads at the top level too."""
+        seen = {id(n) for n in converted}
+        out: List[Dict[str, Any]] = []
+        for node in _design.read(builder_json, as_tox=as_tox, root=root_comp).in_design_order():
+            raw = node.raw
+            if id(raw) in seen:
+                continue
+            family, type_name, params = "", "", {}
+            if node.kind == "parent" or _is_component_node(raw):
+                family, type_name = "COMP", "base"
+            else:
+                try:
+                    family, type_name = self._split_family(raw)
+                except Exception:  # noqa: BLE001 -- a type that is not text
+                    family, type_name = "", ""
+                if node.kind != "operator" and not raw.get("type"):
+                    family, type_name = "COMP", "container"
+                if family not in _FAMILIES or not type_name or ":" in type_name:
+                    family, _, type_name = node.token.partition(":")
+                if family not in _FAMILIES or not type_name:
+                    continue
+                if isinstance(raw.get("params"), dict):
+                    params = self._deserialize_parameters(raw["params"])
+            out.append({"path": "/" + node.path, "name": node.name, "family": family,
+                        "type": type_name, "parameters": params,
+                        "location": "/" + node.path})
+        return out
+
     def _component_interface(self, node: Dict[str, Any], io: Dict[str, Any],
                              registry_cache: Dict[str, Any]) -> Dict[str, Any]:
         """What validation knows about a component's connectors, resolved the way the
@@ -383,18 +422,16 @@ class FormatConverter:
             return {"kind": "external_tox", "known": False,
                     "tox": str(tox).replace("\\", "/")}
 
-        def connector(c):
-            fam, _ = self._split_family(c)
-            return {"name": c.get("name"), "family": fam if fam in _FAMILIES else ""}
+        # A COMP the design defines: its In and Out ops as the builder finds them, in
+        # TouchDesigner's connector order (connectorder, then the name), each with the
+        # family of the token the builder writes (core/design.py).
+        def connector(e):
+            return {"name": e["name"], "family": e["family"] if e["family"] in _FAMILIES else ""}
 
-        inner = [c for c in _wires.scope_parts(node)[0]
-                 if isinstance(c, dict) and c.get("name")]
-        natural = lambda d: _wires.natural_key(d["name"])  # noqa: E731
+        ins, outs = _design.connectors(node, registry_cache.get("listed"))
         return {"kind": "comp", "known": True, "index_authority": False,
-                "inputs": sorted((connector(c) for c in inner if _short_type_is(c, "in")),
-                                 key=natural),
-                "outputs": sorted((connector(c) for c in inner if _short_type_is(c, "out")),
-                                  key=natural)}
+                "inputs": [connector(e) for e in ins],
+                "outputs": [connector(e) for e in outs]}
 
     def _builder_node_to_operator(self, node: Dict[str, Any], root_comp: str,
                                   registry_cache: Optional[Dict[str, Any]] = None) -> Operator:
@@ -493,7 +530,8 @@ class FormatConverter:
 
         # Preserve the component interface BEFORE the network is flattened — a COMP's inner
         # ops are dropped by this conversion, blinding the component-source validator (BUG-3).
-        component_io = extract_component_io(node, family)
+        component_io = extract_component_io(
+            node, family, (registry_cache or {}).get("listed"))
         if component_io is not None:
             custom_data = {**custom_data, "component_io": component_io,
                            "component_interface": self._component_interface(

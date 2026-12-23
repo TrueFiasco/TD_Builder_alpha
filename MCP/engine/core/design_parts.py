@@ -208,7 +208,10 @@ class Parts:
                    the design with them, a build stops on them
     ``texts``      every text and every set of rows, with the DAT that holds it
     ``given``      {id(a DAT of the design): text or rows}: the text of the operator that
-                   links this DAT, which carries none of its own
+                   links this DAT, which carries none of its own; or the helper's default
+                   text, when neither of the two carries any
+    ``defaulted``  {id(a DAT of the design): name of the operator}: the DATs that hold the
+                   default text of that operator's helper (ticket 167)
     ``docked_as``  {(id(an operator), suffix): name}: the helper DAT the build makes
                    under the name the operator's link parameter gives
     """
@@ -218,20 +221,41 @@ class Parts:
         self.problems: List[str] = []
         self.texts: List[Text] = []
         self.given: Dict[int, Any] = {}
+        self.defaulted: Dict[int, str] = {}
         self.docked_as: Dict[Tuple[int, str], str] = {}
-        self._beside: Dict[int, set] = {}
+        self._beside: Dict[int, dict] = {}
         try:
             for nodes in design.scopes().values():
-                names = {n.name for n in nodes}
+                named = {n.name: n for n in nodes}
                 for n in nodes:
-                    self._beside[id(n.raw)] = names
+                    self._beside[id(n.raw)] = named
         except Exception:  # noqa: BLE001 -- a design no reader can walk
             pass
 
     def beside(self, raw) -> Optional[set]:
         """The names of the design's nodes on the level of the node ``raw`` (itself
         among them), or None for a dict that is no node of the design."""
-        return self._beside.get(id(raw))
+        named = self._beside.get(id(raw))
+        return None if named is None else set(named)
+
+    def token_beside(self, raw, name) -> Optional[str]:
+        """What the build writes for the design's node called ``name`` on the level of the
+        node ``raw``: its token ("DAT:text", "CHOP:constant"), "" for a palette component,
+        None when the design has no other node of that name there."""
+        node = (self._beside.get(id(raw)) or {}).get(name)
+        return None if node is None or node.raw is raw else written_token(node)
+
+    def no_dat_beside(self, raw, name) -> Optional[str]:
+        """What stands in the place of the helper DAT ``name`` of the operator ``raw``
+        ("CHOP:constant", "palette component"), or None when nothing or a DAT does.
+
+        A helper DAT of an operator is called ``<operator><suffix>``. The design's own DAT
+        of that name is the helper; with any other node of that name the operator has no
+        such helper, wherever the two stand in the list (tickets 160 and 167)."""
+        token = self.token_beside(raw, name)
+        if token is None or token.startswith("DAT:"):
+            return None
+        return token or "palette component"
 
 
 def written_token(node) -> str:
@@ -437,6 +461,21 @@ def _own_text(node, table_data):
     return (field, value) if is_text(value) else (None, None)
 
 
+def _takes_default_text(host, own, spec: dict, host_params: dict, table_data) -> bool:
+    """``own``, the design's node with the name of a helper of ``host``, is that helper
+    and has no text from anywhere: the build gives it the text TouchDesigner puts in a
+    new one, as in a helper it makes itself. Not when the design sets the link itself (it
+    then names a DAT of its own), nor for a DAT of another kind or one that names a file."""
+    if host.parent_form or not spec.get("stub") or host_params.get(spec.get("host_param")):
+        return False
+    if own is host or own.is_container or written_token(own) != f"DAT:{spec['dat']}":
+        return False
+    if own.raw.get("file") or any(str(key).lower() == "file" and value for key, value
+                                  in (own.params_or_none() or {}).items()):
+        return False
+    return _own_text(own, table_data)[1] is None
+
+
 def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
            roots=None, specs: Optional[dict] = None) -> Parts:
     """Read ``design`` (``design.read``, same arguments) and work out what a build of it
@@ -493,6 +532,7 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                 and written_token(node).startswith("DAT:"))
 
     # 1. the text an operator carries for a helper DAT the builder docks to it
+    without_text = []   # (a DAT of the design that is a helper, its operator, default text)
     for node in tree.walk():
         if node.is_container or node.is_palette:
             continue
@@ -506,6 +546,9 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
             fields = role_fields(role, allow_generic=not has_pixel)
             field, text = docked_text(node.raw, role, allow_generic=not has_pixel)
             if not is_text(text):
+                own = scopes.get(node.scope, {}).get(f"{node.name}{spec.get('suffix', '')}")
+                if own is not None and _takes_default_text(node, own, spec, params, table_data):
+                    without_text.append((own, node, spec["stub"]))
                 continue
             chose(node, fields, field)
             kind = "table" if spec.get("dat") == "table" else "text"
@@ -556,6 +599,11 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                     + f", which carries another text in \"{own_field}\". Keep one of the "
                     f"two: drop \"{field}\" from '{node.name}' or \"{own_field}\" from "
                     f"'{target}'.")
+
+    for own, node, text in without_text:    # another operator's text goes first
+        if id(own.raw) not in parts.given:
+            parts.given[id(own.raw)] = text
+            parts.defaulted[id(own.raw)] = node.name
 
     # 2. the text and the rows a DAT carries itself
     for node in tree.walk():
@@ -748,7 +796,7 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
       a DAT's ``file`` / ``syncfile`` / ``loadonstart`` when it names a file as text
       the values of a component's own custom parameters (``custom_pars.value_entries``)
       the items of a list operator (``item_lists.take``)
-      on a GLSL TOP with uniforms: ``pixeldat``, ``shader_dat`` and ``linked``
+      ``linked``, and on a GLSL TOP with uniforms ``pixeldat`` and ``shader_dat``
 
     Set by the build, each only where the design gives no value: ``attribscope`` "P" on a
     SOP to CHOP, ``outputattrs`` "P" on a GLSL POP, and ``own``.
@@ -758,9 +806,10 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
     ``linked``  the link parameters the build pointed at a helper DAT. Left out, they are
                 worked out as the build does it: each link parameter of the operator's
                 helpers that the design leaves empty, also when the design's own DAT has
-                the helper's name, wherever it stands (ticket 160). Not when an operator
-                that is no DAT has the name and is written first: the build docks no
-                helper over it and leaves the link as the design gave it.
+                the helper's name, wherever it stands (ticket 160). Not when a node that
+                is no DAT has the name (``no_dat_beside``, ticket 167): the build docks no
+                helper then and leaves the link as the design gave it. The build writes
+                these links itself, on lines of their own.
 
     Quiet: this refuses nothing and warns of nothing. Where the build stops on a step (a
     custom value it refuses, a list field given twice) the parameters come back as that
@@ -809,19 +858,23 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
         params["attribscope"] = "P"
     if host == "POP" and "outputattrs" not in params:
         params["outputattrs"] = "P"
+    wired = set(_linked(node, parts, token, given) if linked is None else linked)
     if host == "TOP":
         uniforms, problems = glsl_uniforms.check_uniforms(raw.get("uniforms"), name)
         if uniforms and not problems:
-            if linked is None:
-                specs = _layout.load_docked_specs()
-                docked = dict(_layout.docked_children(raw, name, token, specs, node.listed,
-                                                      parts.beside(raw)))
-                level = parts.design.scopes().get(node.scope) or []
-                before = {n.name for n in (level[:level.index(node)] if node in level else ())
-                          if not written_token(n).startswith("DAT:")}
-                linked = [spec["host_param"] for slot, spec in enumerate(specs.get(token) or [])
-                          if spec.get("host_param") and not given.get(spec["host_param"])
-                          and docked.get(slot) not in before]
-            wired = set(linked) | {"pixeldat", "shader_dat"}
-            params = {k: v for k, v in params.items() if k not in wired}
-    return params
+            wired |= {"pixeldat", "shader_dat"}
+    return {k: v for k, v in params.items() if k not in wired}
+
+
+def _linked(node, parts: Parts, token: str, given: dict) -> List[str]:
+    """The link parameters the build points at a helper DAT of ``node`` (``writer_params``)."""
+    if node.parent_form:        # written by the .tox builder, which docks nothing to it
+        return []
+    specs = _layout.load_docked_specs()
+    if not specs.get(token):
+        return []
+    docked = dict(_layout.docked_children(node.raw, node.name, token, specs, node.listed,
+                                          parts.beside(node.raw)))
+    return [spec["host_param"] for slot, spec in enumerate(specs[token])
+            if spec.get("host_param") and not given.get(spec["host_param"])
+            and not parts.no_dat_beside(node.raw, docked.get(slot))]

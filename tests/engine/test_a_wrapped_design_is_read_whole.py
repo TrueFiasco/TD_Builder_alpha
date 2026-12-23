@@ -449,6 +449,61 @@ def test_a_design_part_beside_network_design_is_refused_by_both_tools(
     assert files == {}
 
 
+def _call(server, folder, mode, **arguments):
+    """The build tool called with exactly these arguments, a design among them or not."""
+    with _no_collapse():
+        answer = json.loads(asyncio.run(server.call_tool("td_build_project", {
+            "project_name": "p", "output_dir": str(folder), "mode": mode, **arguments}))[0].text)
+    return answer, _files(folder)
+
+
+# A call that gives the build tool no design, and what its answer has to name
+NO_DESIGN = {
+    "nothing at all": ({}, []),
+    "design is empty": ({"design": {}}, []),
+    "network_design is empty": ({"network_design": {}}, []),
+    "design is null": ({"design": None}, []),
+    "under network, the name of td_validate's argument": ({"network": SOUND}, ['"network"']),
+    "its lists as arguments of their own": (dict(SOUND), ['"operators"', '"connections"']),
+    "only the rows of a table": ({"table_data": {"t": [["a"]]}}, []),
+}
+
+
+@pytest.mark.requires_kb
+@BOTH_MODES
+@pytest.mark.parametrize("label", list(NO_DESIGN))
+def test_a_call_that_gives_no_design_is_refused(server, tmp_path, label, mode):
+    """SUCCESS with ``"operators": 0`` and a file of 190 bytes, whatever the call held."""
+    arguments, named = NO_DESIGN[label]
+    answer, files = _call(server, tmp_path, mode, **copy.deepcopy(arguments))
+    assert answer["status"] == "ERROR", answer
+    assert "no design" in answer["message"] and '"network_design"' in answer["message"]
+    for name in named:
+        assert name in answer["message"], answer["message"]
+    assert files == {}
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("arguments", [{}, {"network": SOUND}, {"network_design": {"network": SOUND}}],
+                         ids=["no design", "under network", "wrapped in network"])
+def test_an_async_build_of_no_design_is_refused_at_once(server, tmp_path, arguments):
+    answer, files = _call(server, tmp_path, "tox", async_build=True, **copy.deepcopy(arguments))
+    assert answer["status"] == "ERROR" and "job_id" not in answer, answer
+    assert files == {}
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("mode", ["toe", "tox"])
+def test_the_wrapper_is_judged_before_the_types_inside_it(server, tmp_path, mode):
+    """The first sentence is one for both tools."""
+    design = {"network_design": TABLE_1["a made-up type"], "operators": [_op("z")]}
+    sentence = reader.wrapper_problems(design)[0]
+    assert [e["message"] for e in _validate(server, design)["errors"]] == [sentence]
+    said, files = _build(server, tmp_path, design, mode)
+    assert said["status"] == "ERROR" and said["message"] == sentence, said
+    assert files == {}
+
+
 @pytest.mark.requires_kb
 @BOTH_MODES
 @BOTH_ROUTES

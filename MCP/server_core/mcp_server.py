@@ -2096,6 +2096,35 @@ def _the_design_itself(design_like):
     return design_reader.network_of(design_like), None
 
 
+def _no_design_given(arguments) -> Optional[dict]:
+    """The ERROR envelope for a call of td_build_project that gives it no design, or None.
+
+    Ticket 151: such a call built an empty project and answered SUCCESS with
+    ``"operators": 0``. The likely ones hold a design where this tool does not look: under
+    ``network`` (td_validate's name for it), or its lists as arguments of their own. The
+    sentence names what the call holds. A design that is meant to be empty is
+    ``{"operators": []}`` and is built."""
+    if arguments.get("network_design") or arguments.get("design"):
+        return None
+    from core import design as design_reader
+    lists = design_reader.DESIGN_LISTS
+    under = [key for key, value in arguments.items() if isinstance(value, dict)
+             and any(name in value for name in (*lists, "network_design"))]
+    loose = [key for key in lists if key in arguments]
+    held = ""
+    if under:
+        held = f' The call holds a design under "{under[0]}", which this tool does not read.'
+    elif loose:
+        held = (" The call holds " + ", ".join(f'"{key}"' for key in loose)
+                + " as arguments of their own, which this tool does not read.")
+    return {
+        "status": "ERROR",
+        "message": ('td_build_project was given no design, so nothing would be built. Give it '
+                    f'as "network_design": {design_reader.DESIGN_FORM}.{held}'),
+        "hint": "td_validate takes the same design as its `network` argument.",
+    }
+
+
 def _with_table_data(design_like, table_data):
     """(the design with the rows of the tool's ``table_data`` argument in it, None), or
     (None, an ERROR envelope) when one table gets two different sets of rows.
@@ -4296,6 +4325,13 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             project_name = arguments.get("project_name")
             output_dir = arguments.get("output_dir")
             mode = arguments.get("mode", "tox")
+
+            # Ticket 151: no design, or one no build would read whole, is refused here,
+            # before its types are judged and before a background build starts.
+            refusal = (_no_design_given(arguments)
+                       or _the_design_itself(network_design or design)[1])
+            if refusal:
+                return [TextContent(type="text", text=json.dumps(refusal))]
 
             # B08 — pre-validate operator types against OperatorRegistry. Catches
             # invented type strings (e.g. "POP:sourcePOP") before producing a broken .tox.

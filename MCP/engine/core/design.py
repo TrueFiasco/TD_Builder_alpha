@@ -82,7 +82,7 @@ REMARK_KEYS = ("id", "role", "purpose", "reason", "comment", "comments", "note",
 DESIGN_LISTS = ("operators", "containers", "connections")
 # What a build reads at the top of a design and would lose beside the wrapper.
 _BESIDE_THE_WRAPPER = DESIGN_LISTS + ("table_data", "expressions")
-_DESIGN_FORM = ('{"operators": [{"name": "noise1", "type": "noise", "family": "TOP"}], '
+DESIGN_FORM = ('{"operators": [{"name": "noise1", "type": "noise", "family": "TOP"}], '
                 '"connections": []}')
 _WRAPPERS_READ = 8  # more wrappers around one design than this are not looked through
 
@@ -134,7 +134,7 @@ def wrapper_problems(design) -> List[str]:
             break
         inner = level["network_design"]
         if not isinstance(inner, dict):
-            return [f'"network_design" must be an object such as {_DESIGN_FORM}; '
+            return [f'"network_design" must be an object such as {DESIGN_FORM}; '
                     f'it is {_kind_of(inner)}.']
         beside = [key for key in _BESIDE_THE_WRAPPER if level.get(key)]
         if beside:
@@ -151,11 +151,11 @@ def wrapper_problems(design) -> List[str]:
               and (any(k in value for k in DESIGN_LISTS) or "network_design" in value)]
     if inside:
         return [f'The design is inside "{inside[0]}", a key neither td_validate nor a build '
-                f'reads: nothing of it would be built. Pass the design itself, {_DESIGN_FORM}.']
+                f'reads: nothing of it would be built. Pass the design itself, {DESIGN_FORM}.']
     held = ", ".join(f'"{key}"' for key in list(level)[:6])
     return ['The design lists no "operators", "containers" or "connections" ('
             + (f"it holds {held}" if held else "it is empty")
-            + f'): nothing would be built. Write it as {_DESIGN_FORM}; a design that is '
+            + f'): nothing would be built. Write it as {DESIGN_FORM}; a design that is '
               'meant to be empty is {"operators": []}.']
 
 

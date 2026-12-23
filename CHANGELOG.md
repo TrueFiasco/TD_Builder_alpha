@@ -825,6 +825,13 @@
     half (`kb_build/corrections_data/starting-values-2025.33550.json`).
 
 ### Added
+- **The agent eval stops at a `.env` file that would change a run** (ticket 136, code
+  review finding 48; eval harness only). The offline server loads a `.env` from the
+  checkout, and a trial's server runs from there, so a line that changes the search or
+  the bridge's token reached every trial and no record said so. Both lanes and
+  `preflight.py` now stop and name what the file sets; `--allow-env-file` goes on, the
+  run's identity and reports name it, and such a run compares with no other. Names only:
+  no value is printed or stored.
 - **The KB's guide pages reach the agent** (ticket 56; owner ruling 2026-12-23: "stub by
   default", the whole page on request). The KB holds about 700 wiki pages (Extensions,
   Custom Parameters, the palette components, Python modules, the GLSL guides) that no tool

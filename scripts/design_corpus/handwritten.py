@@ -753,6 +753,9 @@ def designs() -> dict:
     out["writer/a design DAT of the helper's name before the GLSL TOP"] = {"operators": [
         op("g1_compute", "text", "DAT", text="void main(){}\n"),
         shader(parameters={"computedat": "", "outputresolution": "custom"})]}
+    out["writer/an operator of the helper's name that is no DAT, before the GLSL TOP"] = {
+        "operators": [op("g1_compute", "null", "TOP"),
+                      shader(parameters={"computedat": "", "outputresolution": "custom"})]}
     box = op("box1", "box", "SOP")
     out["writer/SOP to CHOP, source from its wire"] = {
         "operators": [box, op("s1", "sopto", "CHOP")],

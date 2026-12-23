@@ -23,7 +23,9 @@
     component, `subcompname` of an external component, a DAT's file link, a component's
     custom values, list items, and a GLSL TOP's shader links. In it are the values the build
     sets itself (`attribscope` on a SOP to CHOP, `outputattrs` on a GLSL POP). All four
-    calls of `_param_lines` take their dictionary from it.
+    calls of `_param_lines` take their dictionary from it. It follows ticket 160: a shader
+    link the design leaves empty is one the build writes also when the design's own DAT of
+    the helper's name stands before the operator.
   - `resolve_menu_value` and both value maps are untouched.
   - Proof: 6,196 designs (`scripts/design_corpus`, 39 of them new and hand-written
     for this move) snapshotted before and after: no built file, no warning and no

@@ -503,29 +503,36 @@ def _cli_exe(cfg: dict) -> str:
     return exe
 
 
-# Claude Code variables a trial keeps from the shell the harness runs in: the
-# subscription token (D-A) and where Git Bash is. Every other one is dropped.
-CLAUDE_ENV_KEPT = ("CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH")
-_HOST_SESSION_ENV_RE = re.compile(
-    r"^(CLAUDE_CODE_.*|CLAUDE_AGENT_SDK_.*|CLAUDE_PREVIEW_.*|CLAUDECODE|CLAUDE_EFFORT|CLAUDE_PID)$",
-    re.IGNORECASE)
-
-
-def _subprocess_env() -> dict:
-    # Drop what a surrounding Claude Code or desktop-app session puts in the
-    # environment (found 2026-12-23, CLI 2.1.354, by reading the requests the
-    # stand-in API records). Inherited, it gave every arm an extra instruction
-    # paragraph and the account e-mail, and the skill arm five more bundled
-    # skills: the skill list then passed Claude Code's size limit (about 8,000
-    # characters on a 200K-context model) and td-builder-howto was listed by
-    # name only, without the description that says when to load it.
-    env = {k: v for k, v in os.environ.items()
-           if k.upper() in CLAUDE_ENV_KEPT or not _HOST_SESSION_ENV_RE.match(k)}
-    # D-A: subscription auth only. Strip every key-shaped credential so the
-    # subprocess can only use the logged-in CLI; also strip model overrides.
-    for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL",
-                "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_BASE_URL"):
-        env.pop(var, None)
+# What a trial keeps from the shell the harness runs in: the names a program,
+# our server and the logged-in CLI need. Everything else is dropped, so a trial
+# is the same from a terminal and from a desktop-app session, and no key some
+# other program keeps in the environment reaches it. Until 2026-12-23 this was a
+# list of names to DROP; each new variable of the app passed it unseen (code
+# review 2026-12-23, finding 20). Names are compared without case.
+TRIAL_ENV_KEPT = frozenset((
+    # the subscription token (D-A), where Git Bash is, the CLI's own folder
+    "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CONFIG_DIR",
+    # Windows
+    "ALLUSERSPROFILE", "APPDATA", "COMPUTERNAME", "COMSPEC", "DRIVERDATA", "HOMEDRIVE",
+    "HOMEPATH", "LOCALAPPDATA", "LOGONSERVER", "NUMBER_OF_PROCESSORS", "ONEDRIVE", "OS",
+    "PATH", "PATHEXT", "PROGRAMDATA", "PSMODULEPATH", "PUBLIC", "SESSIONNAME",
+    "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "TMP", "USERNAME", "USERPROFILE", "WINDIR",
+    # macOS, Linux
+    "HOME", "LANG", "LANGUAGE", "LD_LIBRARY_PATH", "LOGNAME", "SHELL", "TMPDIR", "TZ", "USER",
+    # a network that needs a proxy or its own certificates
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+    # our server and the libraries it loads
+    "CACHE_ENABLED", "FALLBACK_TO_LOCAL", "GRAPH_DATA_PATH", "OMP_NUM_THREADS",
+    "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS",
+))
+TRIAL_ENV_KEPT_PREFIXES = (
+    "COMMONPROGRAM", "PROCESSOR_", "PROGRAMFILES", "PROGRAMW", "USERDOMAIN", "LC_", "XDG_",
+    "TD_", "EMBEDDING_", "RS_", "UNIFIED_", "HF_", "TRANSFORMERS_", "SENTENCE_TRANSFORMERS_",
+    "TOKENIZERS_", "TORCH_", "CUDA_",
+)
+# What every trial gets whatever the shell holds.
+TRIAL_ENV_SET = {
     # Auto-memory OFF, in every arm (found 2026-12-18 by sending a trial's
     # real request to a local stand-in API). Claude Code keys auto-memory to
     # the git repository, and a trial's cwd sits inside this repo (runs/ under
@@ -536,7 +543,36 @@ def _subprocess_env() -> dict:
     # books ERROR when a transcript still reports an auto-memory path
     # (score.py, the auto-memory check), so a CLI that stops honouring this
     # variable cannot contaminate a run quietly.
-    env[AUTO_MEMORY_OFF_ENV] = "1"
+    AUTO_MEMORY_OFF_ENV: "1",
+    # Two minutes for the MCP server to start (milliseconds). Claude Code gives
+    # it 30 seconds, then books it as failed and lets the model work with no
+    # tool: one of round 2's 48 trials. Reproduced free on 2.1.354 with a server
+    # made to need 35 s: "failed" without this, connected with it.
+    "MCP_TIMEOUT": "120000",
+    # One CLI version for a whole run: the identity records it once.
+    "DISABLE_AUTOUPDATER": "1",
+}
+
+
+def trial_keeps_env(name: str) -> bool:
+    """Whether a trial inherits this variable (TRIAL_ENV_KEPT)."""
+    upper = name.upper()
+    return upper in TRIAL_ENV_KEPT or upper.startswith(TRIAL_ENV_KEPT_PREFIXES)
+
+
+def _subprocess_env() -> dict:
+    """A trial's environment: the kept names of this shell, then TRIAL_ENV_SET.
+
+    D-A: subscription auth only. No key and no model override is on the kept
+    list, so the CLI can only use its own login. What inheriting everything
+    did (found 2026-12-23, CLI 2.1.354, in the requests the stand-in API
+    records): every arm got an extra instruction paragraph and the account
+    e-mail, and the skill arm five more bundled skills, which pushed the skill
+    list past Claude Code's size limit (about 8,000 characters on a
+    200K-context model), so td-builder-howto was listed by name only, without
+    the description that says when to load it."""
+    env = {k: v for k, v in os.environ.items() if trial_keeps_env(k)}
+    env.update(TRIAL_ENV_SET)
     return env
 
 

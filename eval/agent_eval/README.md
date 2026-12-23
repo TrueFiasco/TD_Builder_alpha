@@ -274,8 +274,11 @@ A headless `claude -p` run can exit normally with the MCP server **never
 connected** (proven on CLI 2.1.19x: normal exit, complete transcript, zero tool
 calls). The scorer requires **positive** connection evidence before evaluating any
 assertion: a stream-json `init` event listing `td-builder` as `connected`, **or**
-≥1 successful `td-builder` tool result. Absent → **ERROR**, never FAIL. The replay
-lane mirrors this with a mandatory `get_server_info` preamble.
+≥1 `td-builder` tool result the server sent (an error it returns counts; Claude
+Code's own "No such tool available" does not). Absent → **ERROR**, never FAIL. The
+replay lane mirrors this with a mandatory `get_server_info` preamble. The runner
+gives the server two minutes to start (`MCP_TIMEOUT`); Claude Code's default of
+30 seconds was too short for one of the 48 trials of the second A/B round.
 
 ### R-1 — budgets & turns
 
@@ -383,9 +386,10 @@ compares quietly against a run without it.
 
 ## Auth (D-A) — subscription only, no API key
 
-Lane M uses the maintainer's logged-in Claude CLI. The runner **actively strips**
-`ANTHROPIC_API_KEY` (and other credential/model-override env vars) from the
-subprocess environment — there is no API-key path anywhere in this harness, and
+Lane M uses the maintainer's logged-in Claude CLI. A trial's process gets only
+the environment variables on a fixed list (`run_agent_eval.TRIAL_ENV_KEPT`);
+`ANTHROPIC_API_KEY`, other credentials and model overrides are not on it, so
+they are **dropped** — there is no API-key path anywhere in this harness, and
 the shipped product stays key-free. Lane M **never runs on fork PRs or hosted CI**.
 
 ## CI placement & promotion path

@@ -238,6 +238,13 @@
   counting begins and not at the end, jumping to Done does not advance `cycles` on a timer
   that does not cycle, and TouchDesigner does not call an extension's `onParValueChange`
   by itself.
+- **The Lister and TreeLister notes fit what the embedding model reads** (ticket 82; build
+  inputs only, read by the next rebuild). With its stub and its call the Lister's search
+  entry was 285 word pieces long and the TreeLister's 347; the model reads 254 of a text and
+  ignores the rest without a word. They are 253 and 254 now. No fact is lost: six parameter
+  names that left the Lister note are in the Lister recipes, and what the TreeLister note
+  said about JSON and the input modes is a new recipe, `tree_lister_json`. A test counts
+  every concept entry that has a note, and every recipe, with the model's own tokenizer.
 - **The KB build reads its expertise text from the tracked files** (ticket 53).
   `td_network_patterns.yaml` and `palette_semantic_catalog.yaml` now come from
   `Agents/expertise/` of the checkout the build runs from, not from the untracked June 2026

@@ -104,7 +104,8 @@ RECIPES = [
                 "(loop to TD_NUM_LIGHTS) and TDEnvLightingPBR() over the environment lights (loop to "
                 "TD_NUM_ENV_LIGHTS). The camera position is uTDMats[i].camInverse[3].xyz. Declare "
                 "every Vectors-page uniform and Samplers-page sampler in the shader. Feed lights via "
-                "Light COMPs and Environment Light COMPs; with none it renders black. Keywords: glsl material, glsl mat, pbr, "
+                "Light COMPs and Environment Light COMPs; with none it renders black. "
+                "Keywords: glsl material, glsl mat, pbr, "
                 "physically based rendering, lighting, shading, metallic roughness.",
         "ops": ["GLSL MAT", "Geometry COMP", "Light COMP", "Environment Light COMP"],  # ticket 44 F24, F25
         "hydrate": "Write_a_GLSL_Material",

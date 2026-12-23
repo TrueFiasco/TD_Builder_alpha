@@ -111,7 +111,7 @@
   its counts are right at once, and it is the POP to CHOP's default `downloadtype` that
   shows the previous values until it cooks again (ticket 43); the note is there now.
 - **More checked facts in the KB build's inputs** (tickets 42 to 47; read by the next
-  rebuild, waiting for the owner's approval). Instancing, POPs and particles, materials
+  rebuild). Instancing, POPs and particles, materials
   and lights, the Timer CHOP, component extensions, and the palette's Lister and
   TreeLister: 7 new operator notes and 4 longer ones, 56 new parameter notes and 1 longer
   one, 19 new recipes and 2 longer ones, and 4 notes on concepts. Most were seen on

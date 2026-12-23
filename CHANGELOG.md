@@ -363,6 +363,17 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **The skill installer stays inside the skill folders it manages** (ticket 69,
+  `scripts/install_skills.py`). A damaged manifest could steer a delete out of them:
+  a file entry `"../x"` deleted a file beside the skill folder, and an absolute entry
+  deleted that file and then looped for ever. Every skill name and file entry is now
+  checked when the manifest is read, and a bad one stops the run with nothing changed
+  (`Stopped: the manifest … lists a file outside the folder of skill alpha-skill: '../x'`).
+  A link or junction anywhere inside a skill folder, not only the folder itself, now
+  leaves that skill alone (`sub inside the folder is a link or junction; left alone`),
+  and a linked backups folder stops the run; before, `install` wrote through a junction
+  and `uninstall` deleted through it. The tests make real junctions on Windows, inside
+  pytest's temporary folder only.
 - **A rebuild into a OneDrive folder works** (ticket 71). Every build leaves its
   working folder `<name>.toe.dir` / `<name>.tox.dir` and its `.toc` beside the output
   (the agent-eval scorer and the builder tests read them; that stays as it was), and the

@@ -2228,6 +2228,18 @@
   itself and gave no `location`. The tool and the command line now use one function,
   `validate_finding` in `MCP/engine/api/validate.py`. The command line lists every finding:
   it writes to a terminal or a file.
+- **`td_validate` lists its messages in one order** (ticket 162; the tool and its command
+  line). The JSON schema library checks an operator's parameter names as a set, so a design
+  with two parameter values it cannot take, such as `{"x": 1}` twice on one operator, got
+  the same messages in another order from one start of the server to the next. A comparison
+  of two answers then showed a difference that was none, and chance decided which findings
+  stayed when a long answer is cut at the budget. The schema stage
+  (`MCP/engine/validation/schema_validator.py`) now sorts them: by the place, in the order
+  the design gives its parts, then by the rule that is broken, then by the text. Measured
+  with KB 0.2.2 under two hash seeds: the 1,850 answers of ticket 150's 925 designs are
+  byte for byte the same as before. On 849 flat designs with several such values per
+  operator, 1,666 of 1,698 answers changed with the seed before and none does now; no
+  verdict and no total moved, and every answer that is not cut lists the same findings.
 - **A guide page no longer hides the operator a name stands for, and a bad stub file no
   longer breaks the lookup** (ticket 85; review of pull request 146, findings 24 and 25).
   `get_operator_info` answered a name the KB knows only from example networks with the
@@ -2538,8 +2550,11 @@
   before it, and without `callbacks` set, the build reported success and wrote no link, so
   the operator never ran that code. Both orders now write the same parameter file, for
   every helper with a link parameter (callbacks, shader, rules and table DATs), in a
-  `.toe` and a `.tox`, inside a component as well. A link the design sets is kept, and an
-  operator of that name that is no DAT is not linked when it comes first.
+  `.toe` and a `.tox`, inside a component as well. A link the design sets is kept (an
+  empty value counts as not set), and an operator of that name that is no DAT is not
+  linked when it comes first. The engine's own reading of what the build writes
+  (`design_parts.writer_params`) follows the same rule, and the row about this fault is
+  gone from `docs/KNOWN_ISSUES.md`.
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

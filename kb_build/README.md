@@ -34,12 +34,16 @@ py -3.11 eval/run_eval.py --backend enhanced --repeats 5 \
 | `gen_corrections.py` | — | regenerates that file from the approved edit list and the measurement (`--check`); for a later build also from what it changed (`--previous-measured`) |
 | `machine_menus.py` | — | drops the values of menus TouchDesigner fills from the machine (addresses, fonts, devices) and marks them `machine_menu`; used by both of the above |
 | `td_stubs.py` / `opsnippets.py` | — | read Python facts and OPSnippets examples from the installed TouchDesigner |
+| `wiki_html.py` | — | one parse for every wiki page the build reads: paragraphs, list items, table rows and code blocks as plain text; the table of contents, edit links and glossary tooltips are not text |
+| `wiki_pages.py` | — | page records (`concepts`): their own names and their whole text, read again from the corpus HTML each build |
+| `chunking.py` | — | splits long text into chunks the embedding model reads whole (256 tokens), counted with the model's tokenizer |
 | `ingest_palette.py` | 6.4 | `block_overview` / `block_usecase` / `block_io` |
 | `ingest_operators.py` | 6.1 / 6.2 | `operator_overview` / `parameter_group` |
 | `ingest_python.py` | 6.3 | `class_method` / `python_pattern` / `callback` |
 | `ingest_recipes.py` | 6.6 | `recipe` (authored, canonical) / `pattern` (td_network_patterns) |
 | `ingest_examples.py` | 6.7 | `real_example` (OPSnippets) |
-| `ingest_concepts.py` | 6.5 | `concept` |
+| `ingest_guides.py` | 6.x | `guide_overview` / `guide_section` (meta.type `guide`): the ten authoring guides, a long section split into parts |
+| `ingest_concepts.py` | 6.5 | `concept` (the stub terms, then one entry for every page with real text and no stub) |
 | `ingest_build.py` | 6.9 | `build_instruction` |
 
 **Corrections.** The registry the build reads is not tracked, so a fix made only to
@@ -69,6 +73,24 @@ that list); `tests/unit/test_kb_build_expertise_source.py` fails if a module rea
 the corpus copy again. Only `workflows` entries with a `typical_chain` become KB
 text: the shaders under `glsl_templates` reach agents through the expert prompts,
 not the KB.
+
+**Guide and page text (ticket 73).** No guide text is cut. A section of an authoring
+guide is one chunk when the embedding model reads it whole (`chunking.EMBED_MAX_TOKENS`,
+256 for all-MiniLM-L6-v2: text past that is ignored by the vector index without a word);
+a longer one is split at paragraph, list-item, table-row or code-line borders into parts
+`guide:<guide>:s<i>`, `:p2`, `:p3` … each carrying the guide and section heading. The
+count is the model's own tokenizer; without it, or if the model reads another length, the
+build stops. The page records of the registry (`operators.json` → `concepts`) are read
+again from the wiki HTML of the corpus (`Resources/Learn/OfflineHelp/https.docs.derivative.ca`)
+so that lists, code and tables are in the stored text and a page that shared its name
+(`COMP`, `TouchDesigner Documentation`) carries its own. A record is only rewritten from a
+file that is its page; a record with no file, or whose numbered file (`index_46.htm`) is
+another page in this corpus, keeps its old text and is counted (`metadata.concept_pages`).
+Every page with real text and no stub term gets a search entry made from its first
+sentences; the build prints how many pages it gave none (redirects, empty pages, bare
+category listings, wiki talk and system pages, second copies). Each section's `INPUTS`
+lists only the files that section opens itself: what the Identity read is pinned by
+`build_kb`.
 
 Not yet implemented: §6.8 curriculum `lesson_pattern` (needs `expand_toe_file`
 on the curriculum `.tox`; the howto metric is already met by §6.6 recipes).

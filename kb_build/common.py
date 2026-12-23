@@ -765,6 +765,8 @@ def build_vector_db(rows: list[dict], out_dir: Path,
     from sentence_transformers import SentenceTransformer
 
     model = SentenceTransformer(model_id)
+    import chunking                      # here, not at the top: chunking imports this module
+    chunking.check_window(model, model_id)   # before the old vector_db is deleted
     texts = [r["text"] for r in rows]
     embs = _encode(model, texts, normalize=normalize)
 

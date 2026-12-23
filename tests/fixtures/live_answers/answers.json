@@ -1785,7 +1785,7 @@
   ]
  },
  "glsl.no_shader_dat_missing": {
-  "input": "4044baa7ed7644cb",
+  "input": "3edf1c295e44699a",
   "events": [
    {
     "method": "GET",
@@ -1803,7 +1803,7 @@
   ]
  },
  "glsl.no_shader_dat_empty": {
-  "input": "86c6c80665496dd0",
+  "input": "85eef81007b2ed26",
   "events": [
    {
     "method": "GET",
@@ -1821,7 +1821,7 @@
   ]
  },
  "glsl.no_shader_none_set": {
-  "input": "19bd17a5c5098cca",
+  "input": "cf4053fcc10e21a9",
   "events": [
    {
     "method": "GET",
@@ -1839,7 +1839,7 @@
   ]
  },
  "glsl.no_shader_none_of_several_set": {
-  "input": "9406c91b01ce165f",
+  "input": "869b78a06386b42d",
   "events": [
    {
     "method": "GET",
@@ -1857,7 +1857,7 @@
   ]
  },
  "glsl.no_shader_to_check": {
-  "input": "27f9287eab9285f9",
+  "input": "09a2a463a8c9af2c",
   "events": [
    {
     "method": "GET",
@@ -1875,7 +1875,7 @@
   ]
  },
  "glsl.no_compile_result": {
-  "input": "dd099f7ec1fdd9f6",
+  "input": "92363bce9c355271",
   "events": [
    {
     "method": "GET",
@@ -1893,7 +1893,7 @@
   ]
  },
  "glsl.no_compile_result_long_log": {
-  "input": "3ed273fa80cd31ba",
+  "input": "726c9912b3b19ff1",
   "events": [
    {
     "method": "GET",
@@ -1911,7 +1911,7 @@
   ]
  },
  "glsl.compiled_but_a_dat_missing": {
-  "input": "5cb37fd65e5d8d3f",
+  "input": "cf6ac6285e06c2c3",
   "events": [
    {
     "method": "GET",
@@ -2000,8 +2000,134 @@
    }
   ]
  },
+ "glsl.stage_in_use": {
+  "input": "8f386c7c8818d4d7",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/glsl/status?node_path=%2Fproject1%2Fglsl1",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "✅ GLSL COMPILE OK: `/project1/glsl1` (glslTOP)"
+   }
+  ]
+ },
+ "glsl.older_stage_not_in_use": {
+  "input": "e30204d4c1a56b8c",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/glsl/status?node_path=%2Fproject1%2Fglsl1",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "✅ GLSL COMPILE OK: `/project1/glsl1` (glslTOP)"
+   }
+  ]
+ },
+ "glsl.stage_in_use_failed": {
+  "input": "5fb4ef4ba40536fe",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/glsl/status?node_path=%2Fproject1%2Fglsl1",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "❌ GLSL COMPILE FAILED: `/project1/glsl1` (glslTOP)\n**Compiler errors:**\n  - ERROR: /project1/glsl1_pixel:7: 'x' : undeclared identifier\n  - ERROR: 1 compilation errors.  No code generated.\n  source: /project1/glsl1_pixel ← shaders/pixel.glsl"
+   }
+  ]
+ },
+ "glsl.older_stage_not_in_use_failed": {
+  "input": "a1361c815b56f1b4",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/glsl/status?node_path=%2Fproject1%2Fglsl1",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "❌ GLSL COMPILE FAILED: `/project1/glsl1` (glslTOP)\n**Compiler errors:**\n  - ERROR: /project1/glsl1_pixel:7: 'x' : undeclared identifier\n  - ERROR: 1 compilation errors.  No code generated.\n  source: /project1/glsl1_pixel ← shaders/pixel.glsl"
+   }
+  ]
+ },
+ "glsl.stage_in_use_dat_missing": {
+  "input": "0eef35dbffdda4c5",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/glsl/status?node_path=%2Fproject1%2Fglsl1",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "⚠️ MISSING SHADER: `/project1/glsl1` (glslTOP)\n  `pixeldat` names `glsl1_pixel`, and no such DAT exists.\n  Nothing shows that a shader was compiled: the Info DAT holds no \"Compiled Successfully\". This is not a pass.\n**Op errors:**\n  - Error: A pixel shader must be specified. (/project1/glsl1)"
+   }
+  ]
+ },
+ "glsl.older_stage_not_named_by_the_log": {
+  "input": "216c1d57ead936ae",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/glsl/status?node_path=%2Fproject1%2Fglsl1",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "⚠️ MISSING SHADER: `/project1/glsl1` (glslTOP)\n  `computedat` names `glsl1_compute`, and no such DAT exists.\n  Nothing shows that a shader was compiled: the Info DAT holds no \"Compiled Successfully\". This is not a pass.\n  source: /project1/glsl1_pixel ← shaders/pixel.glsl"
+   }
+  ]
+ },
+ "glsl.file_older_stage_not_in_use": {
+  "input": "1f9dfcad43140a01",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/glsl/status?file_path=shaders%2Fpixel.glsl",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "✅ ALL SHADERS COMPILE OK — shader file shaders/pixel.glsl\nChecked: /project1/glsl1 (via /project1/glsl1_pixel)\n\n✅ GLSL COMPILE OK: `/project1/glsl1` (glslTOP)"
+   }
+  ]
+ },
  "glsl.file_not_compiled": {
-  "input": "fe892b8d7cbbab6b",
+  "input": "24fc2d235f676719",
   "events": [
    {
     "method": "GET",
@@ -2068,7 +2194,7 @@
   "content": [
    {
     "type": "text",
-    "text": "⚠️ MISSING SHADER: `/tdb79/glsl/top_missing` (glslTOP)\n  `pixeldat` names `top_missing_pixel`, and no such DAT exists.\n  TouchDesigner also reports a compile error (below). This is not a pass.\n**Compiler errors:**\n  - ERROR: At least both a Vertex and a Pixel shader must be provided.\n**Op errors:**\n  - Error: A pixel shader must be specified. (/tdb79/glsl/top_missing)\n**Warnings:**\n  - Warning: Invalid path for node \"top_missing_pixel\" referenced by parameter \"Pixel Shader\" (/tdb79/glsl/top_missing)\n  source: /tdb79/glsl/top_missing_compute"
+    "text": "⚠️ MISSING SHADER: `/tdb79/glsl/top_missing` (glslTOP)\n  `pixeldat` names `top_missing_pixel`, and no such DAT exists.\n  TouchDesigner also reports a compile error (below). This is not a pass.\n**Compiler errors:**\n  - ERROR: At least both a Vertex and a Pixel shader must be provided.\n**Op errors:**\n  - Error: A pixel shader must be specified. (/tdb79/glsl/top_missing)\n**Warnings:**\n  - Warning: Invalid path for node \"top_missing_pixel\" referenced by parameter \"Pixel Shader\" (/tdb79/glsl/top_missing)"
    }
   ]
  },
@@ -2086,7 +2212,7 @@
   "content": [
    {
     "type": "text",
-    "text": "⚠️ MISSING SHADER: `/tdb79/glsl/top_empty` (glslTOP)\n  `/tdb79/glsl/top_empty_pixel` (named by `pixeldat`) is empty.\n  TouchDesigner also reports a compile error (below). This is not a pass.\n**Compiler errors:**\n  - ERROR: At least both a Vertex and a Pixel shader must be provided.\n**Op errors:**\n  - Error: A pixel shader must be specified. (/tdb79/glsl/top_empty)\n  source: /tdb79/glsl/top_empty_compute"
+    "text": "⚠️ MISSING SHADER: `/tdb79/glsl/top_empty` (glslTOP)\n  `/tdb79/glsl/top_empty_pixel` (named by `pixeldat`) is empty.\n  TouchDesigner also reports a compile error (below). This is not a pass.\n**Compiler errors:**\n  - ERROR: At least both a Vertex and a Pixel shader must be provided.\n**Op errors:**\n  - Error: A pixel shader must be specified. (/tdb79/glsl/top_empty)"
    }
   ]
  },
@@ -2104,7 +2230,7 @@
   "content": [
    {
     "type": "text",
-    "text": "❌ GLSL COMPILE FAILED: `/tdb79/glsl/multi_ok` (glslmultiTOP)\n**Compiler errors:**\n  - ERROR: /tdb79/glsl/multi_ok_pixel:11: '' :  syntax error, unexpected IDENTIFIER, expecting COMMA or SEMICOLON\n  - ERROR: 1 compilation errors.  No code generated.\n**Warnings:**\n  - Warning: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb79/glsl/multi_ok)\n  source: /tdb79/glsl/multi_ok_pixel\n  source: /tdb79/glsl/multi_ok_compute"
+    "text": "❌ GLSL COMPILE FAILED: `/tdb79/glsl/multi_ok` (glslmultiTOP)\n**Compiler errors:**\n  - ERROR: /tdb79/glsl/multi_ok_pixel:11: '' :  syntax error, unexpected IDENTIFIER, expecting COMMA or SEMICOLON\n  - ERROR: 1 compilation errors.  No code generated.\n**Warnings:**\n  - Warning: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb79/glsl/multi_ok)\n  source: /tdb79/glsl/multi_ok_pixel"
    }
   ]
  },
@@ -2122,7 +2248,7 @@
   "content": [
    {
     "type": "text",
-    "text": "⚠️ MISSING SHADER: `/tdb79/glsl/multi_missing` (glslmultiTOP)\n  `pixeldat` names `multi_missing_pixel`, and no such DAT exists.\n  TouchDesigner also reports a compile error (below). This is not a pass.\n**Compiler errors:**\n  - ERROR: At least both a Vertex and a Pixel shader must be provided.\n**Op errors:**\n  - Error: A pixel shader must be specified. (/tdb79/glsl/multi_missing)\n**Warnings:**\n  - Warning: Invalid path for node \"multi_missing_pixel\" referenced by parameter \"Pixel Shader\" (/tdb79/glsl/multi_missing)\n  source: /tdb79/glsl/multi_missing_compute"
+    "text": "⚠️ MISSING SHADER: `/tdb79/glsl/multi_missing` (glslmultiTOP)\n  `pixeldat` names `multi_missing_pixel`, and no such DAT exists.\n  TouchDesigner also reports a compile error (below). This is not a pass.\n**Compiler errors:**\n  - ERROR: At least both a Vertex and a Pixel shader must be provided.\n**Op errors:**\n  - Error: A pixel shader must be specified. (/tdb79/glsl/multi_missing)\n**Warnings:**\n  - Warning: Invalid path for node \"multi_missing_pixel\" referenced by parameter \"Pixel Shader\" (/tdb79/glsl/multi_missing)"
    }
   ]
  },
@@ -2140,7 +2266,7 @@
   "content": [
    {
     "type": "text",
-    "text": "⚠️ MISSING SHADER: `/tdb79/glsl/multi_empty` (glslmultiTOP)\n  `/tdb79/glsl/multi_empty_pixel` (named by `pixeldat`) is empty.\n  TouchDesigner also reports a compile error (below). This is not a pass.\n**Compiler errors:**\n  - ERROR: At least both a Vertex and a Pixel shader must be provided.\n**Op errors:**\n  - Error: A pixel shader must be specified. (/tdb79/glsl/multi_empty)\n  source: /tdb79/glsl/multi_empty_compute"
+    "text": "⚠️ MISSING SHADER: `/tdb79/glsl/multi_empty` (glslmultiTOP)\n  `/tdb79/glsl/multi_empty_pixel` (named by `pixeldat`) is empty.\n  TouchDesigner also reports a compile error (below). This is not a pass.\n**Compiler errors:**\n  - ERROR: At least both a Vertex and a Pixel shader must be provided.\n**Op errors:**\n  - Error: A pixel shader must be specified. (/tdb79/glsl/multi_empty)"
    }
   ]
  },
@@ -2338,7 +2464,7 @@
   "content": [
    {
     "type": "text",
-    "text": "⚠️ MISSING SHADER: `/tdb79/glsl/top_fileempty` (glslTOP)\n  `/tdb79/glsl/fileempty_src` (named by `pixeldat`) is empty; it is synced to C:/shaders/empty_pixel.glsl.\n  TouchDesigner also reports a compile error (below). This is not a pass.\n**Compiler errors:**\n  - ERROR: At least both a Vertex and a Pixel shader must be provided.\n**Op errors:**\n  - Error: A pixel shader must be specified. (/tdb79/glsl/top_fileempty)\n  source: /tdb79/glsl/top_fileempty_compute"
+    "text": "⚠️ MISSING SHADER: `/tdb79/glsl/top_fileempty` (glslTOP)\n  `/tdb79/glsl/fileempty_src` (named by `pixeldat`) is empty; it is synced to C:/shaders/empty_pixel.glsl.\n  TouchDesigner also reports a compile error (below). This is not a pass.\n**Compiler errors:**\n  - ERROR: At least both a Vertex and a Pixel shader must be provided.\n**Op errors:**\n  - Error: A pixel shader must be specified. (/tdb79/glsl/top_fileempty)"
    }
   ]
  },
@@ -2410,7 +2536,7 @@
   "content": [
    {
     "type": "text",
-    "text": "❌ GLSL COMPILE FAILED: `/tdb79/glsl/top_comment` (glslTOP)\n**Compiler errors:**\n  - ERROR: Linking fragment stage: Missing entry point: Each stage requires one entry point\n**Warnings:**\n  - Warning: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb79/glsl/top_comment)\n  source: /tdb79/glsl/top_comment_pixel\n  source: /tdb79/glsl/top_comment_compute"
+    "text": "❌ GLSL COMPILE FAILED: `/tdb79/glsl/top_comment` (glslTOP)\n**Compiler errors:**\n  - ERROR: Linking fragment stage: Missing entry point: Each stage requires one entry point\n**Warnings:**\n  - Warning: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb79/glsl/top_comment)\n  source: /tdb79/glsl/top_comment_pixel"
    }
   ]
  },
@@ -2536,7 +2662,7 @@
   "content": [
    {
     "type": "text",
-    "text": "⚠️ NOT EVERY SHADER WAS COMPILED — shader file C:/shaders/empty_pixel.glsl\nChecked: /tdb79/glsl/top_fileempty (via /tdb79/glsl/fileempty_src)\n\n⚠️ MISSING SHADER: `/tdb79/glsl/top_fileempty` (glslTOP)\n  `/tdb79/glsl/fileempty_src` (named by `pixeldat`) is empty; it is synced to C:/shaders/empty_pixel.glsl.\n  TouchDesigner also reports a compile error (below). This is not a pass.\n**Compiler errors:**\n  - ERROR: At least both a Vertex and a Pixel shader must be provided.\n**Op errors:**\n  - Error: A pixel shader must be specified. (/tdb79/glsl/top_fileempty)\n  source: /tdb79/glsl/top_fileempty_compute"
+    "text": "⚠️ NOT EVERY SHADER WAS COMPILED — shader file C:/shaders/empty_pixel.glsl\nChecked: /tdb79/glsl/top_fileempty (via /tdb79/glsl/fileempty_src)\n\n⚠️ MISSING SHADER: `/tdb79/glsl/top_fileempty` (glslTOP)\n  `/tdb79/glsl/fileempty_src` (named by `pixeldat`) is empty; it is synced to C:/shaders/empty_pixel.glsl.\n  TouchDesigner also reports a compile error (below). This is not a pass.\n**Compiler errors:**\n  - ERROR: At least both a Vertex and a Pixel shader must be provided.\n**Op errors:**\n  - Error: A pixel shader must be specified. (/tdb79/glsl/top_fileempty)"
    }
   ]
  },
@@ -2590,7 +2716,7 @@
   "content": [
    {
     "type": "text",
-    "text": "⚠️ MISSING SHADER: `/tdb79/glsl/top_missing` (glslTOP)\n  `pixeldat` names `top_missing_pixel`, and no such DAT exists.\n  TouchDesigner also reports a compile error (below). This is not a pass.\n**Compiler errors:**\n  - ERROR: At least both a Vertex and a Pixel shader must be provided.\n**Op errors:**\n  - Error: A pixel shader must be specified. (/tdb79/glsl/top_missing)\n**Warnings:**\n  - Warning: Invalid path for node \"top_missing_pixel\" referenced by parameter \"Pixel Shader\" (/tdb79/glsl/top_missing)\n  source: /tdb79/glsl/top_missing_compute"
+    "text": "⚠️ MISSING SHADER: `/tdb79/glsl/top_missing` (glslTOP)\n  `pixeldat` names `top_missing_pixel`, and no such DAT exists.\n  TouchDesigner also reports a compile error (below). This is not a pass.\n**Compiler errors:**\n  - ERROR: At least both a Vertex and a Pixel shader must be provided.\n**Op errors:**\n  - Error: A pixel shader must be specified. (/tdb79/glsl/top_missing)\n**Warnings:**\n  - Warning: Invalid path for node \"top_missing_pixel\" referenced by parameter \"Pixel Shader\" (/tdb79/glsl/top_missing)"
    }
   ]
  },
@@ -4470,7 +4596,7 @@
   ]
  },
  "update.glsl_no_shader": {
-  "input": "f6664b69c2664450",
+  "input": "8bb955c8be2b3b84",
   "events": [
    {
     "method": "PATCH",
@@ -4488,7 +4614,7 @@
   ]
  },
  "update.glsl_no_shader_empty_dat": {
-  "input": "ed0d7bb589d4aa73",
+  "input": "03d28f5c8fe614fb",
   "events": [
    {
     "method": "PATCH",
@@ -4506,7 +4632,7 @@
   ]
  },
  "update.glsl_no_shader_none_set": {
-  "input": "cdc24e6f6ec33fe3",
+  "input": "51a00d1333f0b23f",
   "events": [
    {
     "method": "PATCH",
@@ -4524,7 +4650,7 @@
   ]
  },
  "update.glsl_no_shader_none_of_several_set": {
-  "input": "3e0ca6d67a747eb0",
+  "input": "b3d261e851d18c93",
   "events": [
    {
     "method": "PATCH",
@@ -4542,7 +4668,7 @@
   ]
  },
  "update.glsl_no_shader_to_check": {
-  "input": "bd9c1bb8786e2535",
+  "input": "ba22825c578427c4",
   "events": [
    {
     "method": "PATCH",
@@ -4560,7 +4686,7 @@
   ]
  },
  "update.glsl_no_compile_result": {
-  "input": "c66cf0947e9f4e00",
+  "input": "0aa97c3de58f3564",
   "events": [
    {
     "method": "PATCH",
@@ -4578,7 +4704,7 @@
   ]
  },
  "update.glsl_compiled_op_has_errors": {
-  "input": "7e6d3922cfafc629",
+  "input": "77137f53cb127598",
   "events": [
    {
     "method": "PATCH",
@@ -4609,7 +4735,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ MISSING SHADER on `/tdb79/glsl/top_missing` after this edit: `pixeldat` names `top_missing_pixel`, and no such DAT exists. TouchDesigner also reports a compile error, so this is not a pass:\n  - ERROR: At least both a Vertex and a Pixel shader must be provided."
+    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ MISSING SHADER on `/tdb79/glsl/top_missing` after this edit: `pixeldat` names `top_missing_pixel`, and no such DAT exists. TouchDesigner also reports a compile error, so this is not a pass:\n  - ERROR: At least both a Vertex and a Pixel shader must be provided.\nThis webserver component is older than MCP API 1.18.0 and reads the shader DAT of every stage. A GLSL TOP runs its pixel stage or its compute stage (parameter Mode) and does not use the DAT of the other: if the DAT named here is of the stage that does not run, it is not what is wrong. get_glsl_status tells which stage was compiled."
    }
   ]
  },
@@ -4627,7 +4753,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ MISSING SHADER on `/tdb79/glsl/top_empty` after this edit: `/tdb79/glsl/top_empty_pixel` (named by `pixeldat`) is empty. TouchDesigner also reports a compile error, so this is not a pass:\n  - ERROR: At least both a Vertex and a Pixel shader must be provided."
+    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ MISSING SHADER on `/tdb79/glsl/top_empty` after this edit: `/tdb79/glsl/top_empty_pixel` (named by `pixeldat`) is empty. TouchDesigner also reports a compile error, so this is not a pass:\n  - ERROR: At least both a Vertex and a Pixel shader must be provided.\nThis webserver component is older than MCP API 1.18.0 and reads the shader DAT of every stage. A GLSL TOP runs its pixel stage or its compute stage (parameter Mode) and does not use the DAT of the other: if the DAT named here is of the stage that does not run, it is not what is wrong. get_glsl_status tells which stage was compiled."
    }
   ]
  },
@@ -4700,6 +4826,60 @@
    {
     "type": "text",
     "text": "Updated 1 parameters, read back as asked.\n\n✅ GLSL compile OK on `/tdb79/glsl/top_ok`."
+   }
+  ]
+ },
+ "update.glsl_stage_in_use": {
+  "input": "47b9655d3939d462",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/glsl1\",\"properties\":{\"resolutionw\":640}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 1 parameters, read back as asked.\n\n✅ GLSL compile OK on `/project1/glsl1`."
+   }
+  ]
+ },
+ "update.older_glsl_stage_not_in_use": {
+  "input": "31ec20b6009380cf",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/glsl1\",\"properties\":{\"resolutionw\":640}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ MISSING SHADER on `/project1/glsl1` after this edit: `computedat` names `glsl1_compute`, and no such DAT exists. The Info DAT does say \"Compiled Successfully\" for what it compiled. This webserver component is older than MCP API 1.18.0 and reads the shader DAT of every stage. A GLSL TOP runs its pixel stage or its compute stage (parameter Mode) and does not use the DAT of the other: if the DAT named here is of the stage that does not run, it is not what is wrong. get_glsl_status tells which stage was compiled."
+   }
+  ]
+ },
+ "update.older_glsl_stage_not_in_use_failed": {
+  "input": "800831b8f34b2491",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/glsl1\",\"properties\":{\"resolutionw\":640}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ MISSING SHADER on `/project1/glsl1` after this edit: `computedat` names `glsl1_compute`, and no such DAT exists. TouchDesigner also reports a compile error, so this is not a pass:\n  - ERROR: /project1/glsl1_pixel:7: 'x' : undeclared identifier\n  - ERROR: 1 compilation errors.  No code generated.\nThis webserver component is older than MCP API 1.18.0 and reads the shader DAT of every stage. A GLSL TOP runs its pixel stage or its compute stage (parameter Mode) and does not use the DAT of the other: if the DAT named here is of the stage that does not run, it is not what is wrong. get_glsl_status tells which stage was compiled."
    }
   ]
  },

@@ -2372,12 +2372,14 @@
   and the builder's own `minprotocol 0 tls12`, and no warning. TouchDesigner 2025.33550 does
   not read a built-in parameter under another letter case at all (seen on a SOP to POP), so
   the design's value was lost, with the second line or without it. The build found an
-  operator's parameter list by a name made from its type word, which misses 257 operators
-  ("Web Server DAT", "Alembic In POP"); on those any such name went into the file as given.
+  operator's parameter list by a name made from its type word, which misses 261 operators of
+  KB 0.2.2 ("Web Server DAT", "Alembic In POP"); on those any such name went into the file as
+  given.
   - *Now* the list is found by the operator's build token, for every operator of the KB. A
     name that is one of its parameters but for the letter case is written under the
     parameter's own name, once, with the design's value, and the build's `adjusted` lines
-    say so (`web1: MinProtocol written as minprotocol`). A name spelled exactly is never
+    say so (`web1: MinProtocol written as minprotocol`). So are the five parameters new in
+    2025.33550 that the builder has measured itself and KB 0.2.2 does not list. A name spelled exactly is never
     changed (Annotate COMP has `opviewer` and `Opviewer`; one was written over the other), a
     name that fits two is written as given, and a component's own custom parameter keeps
     its capital letter beside a built-in one of the same name.

@@ -30,6 +30,7 @@ import re
 from typing import Dict, Optional, Tuple
 
 from . import item_lists as _item_lists
+from . import menu_index as _menu_index
 
 # The parsed KB by the path it was read from, and the name map of each operator asked for.
 _kb_cache: Dict[str, dict] = {}
@@ -37,6 +38,15 @@ _param_cache: Dict[str, Dict[str, str]] = {}
 # {build token: {lower-case name: the codes spelled so}} of the KB ``_codes_from``.
 _codes_by_token: Dict[str, Dict[str, tuple]] = {}
 _codes_from: Optional[dict] = None
+
+# Parameters new in TouchDesigner 2025.33550 that the builder has measured itself and KB
+# 0.2.2 does not list: those of its tables WRITTEN_WHEN_LEFT_OUT and NOT_KEPT_FROM_FILE
+# (toe_builder_bridge.py, ticket 100). A test holds this list to the two.
+MEASURED_CODES = {
+    "POP:sphere": ("legacyorient",),
+    "POP:pointfilein": ("splatformat",),
+    "POP:texturemap": ("outsidenearfaru", "outsidenearfarv", "outsidenearfarw"),
+}
 
 
 def load_kb(path=None) -> dict:
@@ -55,16 +65,20 @@ def codes_of(td_type: str, kb: Optional[dict] = None) -> Dict[str, tuple]:
     """The parameters the KB lists for the operator whose build token is ``td_type``
     ("DAT:webserver"): {name in lower case: the codes spelled so}. Two codes under one name
     are two parameters that differ only by case (Annotate COMP ``opviewer``, ``Opviewer``).
+    A record without a token (Annotate, Button and Slider COMP in KB 0.2.2) is found by the
+    one made from its name (``menu_index.entry_key``).
     ``kb`` is the parsed KB, by default ``load_kb()``."""
     global _codes_by_token, _codes_from
     if kb is None:
         kb = load_kb()
     if _codes_from is not kb:
         found: Dict[str, Dict[str, tuple]] = {}
-        for op in kb.get('operators', []) or []:
-            if not op.get('build_token'):
-                continue
-            codes = found.setdefault(op['build_token'], {})
+        operators = kb.get('operators', []) or []
+        for op in sorted(operators, key=lambda op: not op.get('build_token')):
+            token = _menu_index.entry_key(op)
+            if token in found and not op.get('build_token'):
+                continue            # the name of a retired operator is another's token now
+            codes = found.setdefault(token, {})
             for param in op.get('parameters', []) or []:
                 code = param.get('code')
                 if code and code not in codes.get(code.lower(), ()):
@@ -377,6 +391,8 @@ def written_name(op_type: str, td_type: str, given: str, given_lower, resolve=No
             spelled = codes_of(td_type).get(str(given).lower(), ())
         except (OSError, ValueError):       # no KB to ask: the resolver's answer stands
             spelled = ()
+        if not spelled and str(given).lower() in MEASURED_CODES.get(td_type, ()):
+            spelled = (str(given).lower(),)
         if len(spelled) == 1:
             name = spelled[0]
         elif spelled:

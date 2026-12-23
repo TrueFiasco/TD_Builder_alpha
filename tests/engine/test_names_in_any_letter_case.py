@@ -30,7 +30,8 @@ import bootstrap  # noqa: E402
 
 bootstrap.setup()
 
-from core import design, design_parts, menu_values, node_layout, param_names  # noqa: E402
+from core import (design, design_parts, menu_index, menu_values, node_layout,  # noqa: E402
+                  param_names)
 from meta_agentic.execution import param_name_resolver as resolver  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as tb  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
@@ -72,6 +73,15 @@ def fake_kb(monkeypatch):
     monkeypatch.setattr(resolver, "_kb_cache", None)
 
 
+@pytest.fixture(params=["a made-up KB", pytest.param("the KB in use", marks=kb)])
+def any_kb(request):
+    """Each case with ``_FAKE_KB`` and with the KB in use, which has gaps the made-up one
+    has not: Annotate, Button and Slider COMP carry no build token in KB 0.2.2, and it does
+    not list what is new in TouchDesigner 2025.33550."""
+    if request.param == "a made-up KB":
+        request.getfixturevalue("fake_kb")
+
+
 def _built(mode, out, *ops):
     """-> (the .parm lines of the first operator, the builder)."""
     given = {"operators": list(ops)}
@@ -109,7 +119,7 @@ SIX = [("webserver", "DAT", "MinProtocol", "tls13"),
 
 @both
 @pytest.mark.parametrize("op_type, family, given, value", SIX, ids=[s[2] for s in SIX])
-def test_the_six_are_in_the_file_once_with_the_designs_value(tmp_path, fake_kb, mode, op_type,
+def test_the_six_are_in_the_file_once_with_the_designs_value(tmp_path, any_kb, mode, op_type,
                                                              family, given, value):
     lines, b = _built(mode, tmp_path, {"name": "n1", "type": op_type, "family": family,
                                        "parameters": {given: value}})
@@ -136,7 +146,7 @@ def test_an_expression_keeps_the_parameter_it_was_given_for(tmp_path, fake_kb, m
 
 
 @both
-def test_a_texture_map_pop_gets_its_warning(tmp_path, fake_kb, mode):
+def test_a_texture_map_pop_gets_its_warning(tmp_path, any_kb, mode):
     lines, b = _built(mode, tmp_path, {"name": "n1", "type": "texturemap", "family": "POP",
                                        "parameters": {"Outsidenearfaru": 0.5}})
     assert _of(lines, "outsidenearfaru") == ["outsidenearfaru 0 0.5"]
@@ -159,13 +169,13 @@ def test_every_parameter_of_every_operator_of_the_kb():
     operators = param_names.load_kb()["operators"]
     asked, wrong = 0, []
     for op in operators:
-        token = op.get("build_token") or ""
+        token = menu_index.entry_key(op)
         family, _, kind = token.partition(":")
         codes = {p["code"] for p in op.get("parameters") or [] if p.get("code")}
         alone = collections.Counter(c.lower() for c in codes)
         for code in sorted(codes) if token else ():
             for given in {code, code[:1].upper() + code[1:], code.upper()}:
-                if given not in codes and alone[code.lower()] > 1:
+                if given != code and alone[code.lower()] > 1:
                     continue                       # fits two: the test below
                 asked += 1
                 got = param_names.written_name(kind, token, given, {given.lower()})
@@ -192,12 +202,39 @@ def test_a_components_own_custom_parameter_keeps_its_capital(tmp_path, fake_kb, 
     assert b.adjusted() == ["c1: Display written as display"]
 
 
-def test_a_name_spelled_exactly_wins_and_one_that_fits_two_is_not_guessed(fake_kb):
+def test_a_name_spelled_exactly_wins_and_one_that_fits_two_is_not_guessed(any_kb):
     def name(given):
         return param_names.written_name("annotate", "COMP:annotate", given, {given.lower()})
     assert [name(g) for g in ("opviewer", "Opviewer")] == ["opviewer", "Opviewer"]
     assert name("OPVIEWER") == "OPVIEWER"
     assert name("titletext") == name("TitleText") == "Titletext"   # its real code
+
+
+@both
+def test_the_two_viewers_of_an_annotate_comp_are_two_lines(tmp_path, any_kb, mode):
+    lines, b = _built(mode, tmp_path, {
+        "name": "a1", "type": "annotate", "family": "COMP",
+        "parameters": {"opviewer": "./annotation", "Opviewer": "noise1"}})
+    assert _of(lines, "opviewer") == ["opviewer 0 ./annotation", "Opviewer 0 noise1"]
+    assert b.adjusted() == [] and not [w for w in b.build_warnings if "more than once" in w]
+
+
+@pytest.mark.parametrize("token, given, code", [
+    ("COMP:button", "ButtonType", "buttontype"), ("COMP:slider", "SliderType", "slidertype"),
+    ("COMP:annotate", "opviewerdisplay", "Opviewerdisplay")])
+@kb
+def test_an_operator_whose_kb_record_has_no_build_token(token, given, code):
+    family, _, kind = token.partition(":")
+    assert param_names.written_name(kind, token, given, {given.lower()}) == code
+    assert code in param_names.codes_of(token).get(code.lower(), ())
+
+
+def test_what_the_builder_measured_itself_needs_no_kb():
+    """The builder's own two tables name parameters KB 0.2.2 does not list."""
+    own = [(t, line[0]) for t, lines in tb.WRITTEN_WHEN_LEFT_OUT.items() for line in lines
+           if line[2]] + [(t, c) for t, codes in tb.NOT_KEPT_FROM_FILE.items() for c in codes]
+    assert sorted(own) == sorted((t, c) for t, codes in param_names.MEASURED_CODES.items()
+                                 for c in codes)
 
 
 def test_without_a_kb_a_name_stays_as_given(monkeypatch, tmp_path):

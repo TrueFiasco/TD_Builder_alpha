@@ -579,6 +579,35 @@ def _increment_preference_off(report: dict):
 				report["restore_error"] = str(e) or type(e).__name__
 
 
+def _increment_preference_on() -> tuple:
+	"""``(on, value)``: whether TouchDesigner would bump the number of a save now.
+	A preference that cannot be read, or reads as something that is not a number,
+	counts as on: the guard that asks then checks the next number too."""
+	try:
+		value = td.ui.preferences[_INCREMENT_PREF]
+	except Exception:  # noqa: BLE001
+		return True, None
+	if isinstance(value, (int, float)):
+		return value != 0, value
+	return True, value
+
+
+def _files_a_script_save_writes(path: str, increment_on: bool) -> list:
+	"""The files ``project.save(path)`` in a script lands on, the named one first
+	(ticket 64). With the Increment Filename preference on, TouchDesigner writes the
+	number after the one asked (``show.3.toe`` -> ``show.4.toe``) and, asked for an
+	unnumbered name, ``show.toe`` and ``show.1.toe`` (ticket 15, measured on
+	2025.33550 and 2025.33070). ``<base>.toe``, which every numbered save rewrites
+	without asking, is not listed: that write raises no dialog."""
+	files = [path]
+	if increment_on:
+		folder, name = os.path.split(path)
+		base, n = _split_numbered(name)
+		if base is not None:
+			files.append(os.path.join(folder, f"{base}.{(n or 0) + 1}.toe"))
+	return files
+
+
 def _save_to_new_file(target: str, pref_report: Optional[dict] = None):
 	"""The ONE ``project.save`` call in the webserver (CI-pinned by
 	tests/unit/test_no_save_dialog_guard.py). Always an explicit path, and the caller
@@ -2575,11 +2604,13 @@ class TouchDesignerApiService(IApiService):
 		"""Refuse the ``project.save`` forms that can raise a TouchDesigner dialog.
 
 		``project.save()`` / ``td.project.save()`` with no path (it can ask to
-		overwrite), and a save to a LITERAL path that already exists (overwrite
-		dialog). A save to a new explicit path is allowed. A deterrent, NOT a wall,
-		like the time.sleep guard: an aliased receiver (``p = project; p.save()``), a
-		computed path or ``getattr`` passes. A relative literal is checked against
-		the project folder.
+		overwrite), and a save whose LITERAL path, positional or ``path=``, lands on
+		a file that exists: the file named, or (ticket 64) the one TouchDesigner
+		really writes while its Increment Filename preference is on, the next number
+		up. A save that lands on no existing file is allowed. A deterrent, NOT a
+		wall, like the time.sleep guard: an aliased receiver (``p = project;
+		p.save()``), a computed path or ``getattr`` passes. A relative literal is
+		checked against the project folder.
 		"""
 		for node in ast.walk(tree):
 			if not isinstance(node, ast.Call):
@@ -2600,24 +2631,38 @@ class TouchDesignerApiService(IApiService):
 				"path that does not exist yet. A dialog opened by a script blocks every "
 				"later request until someone clicks it."
 			)
-			if not node.args and not node.keywords:
+			first = node.args[0] if node.args else next(
+				(k.value for k in node.keywords if k.arg == "path"), None)
+			# ``**kwargs`` may carry the path: left to the script, like a computed one.
+			if first is None and not any(k.arg is None for k in node.keywords):
 				return (
 					"project.save() with no path is not allowed in execute_python_script: "
 					"it can open TouchDesigner's overwrite dialog. " + advice
 				)
-			first = node.args[0] if node.args else None
-			if isinstance(first, ast.Constant) and isinstance(first.value, str):
-				path = first.value
-				if not os.path.isabs(path):
-					try:
-						path = os.path.join(td.project.folder, path)
-					except Exception:  # noqa: BLE001
-						pass
-				if os.path.exists(path):
+			if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
+				continue
+			path = first.value
+			if not os.path.isabs(path):
+				try:
+					path = os.path.join(td.project.folder, path)
+				except Exception:  # noqa: BLE001
+					pass
+			increment_on, value = _increment_preference_on()
+			for index, written in enumerate(_files_a_script_save_writes(path, increment_on)):
+				if not os.path.exists(written):
+					continue
+				if index == 0:
 					return (
 						f"project.save({first.value!r}) targets a file that already exists, "
 						"which can open TouchDesigner's overwrite dialog. " + advice
 					)
+				setting = f"it is {value!r}" if isinstance(value, (int, float)) else "it could not be read"
+				return (
+					f"project.save({first.value!r}) would land on {written}, which already "
+					"exists: while TouchDesigner's Increment Filename preference is on "
+					f"({setting}) a save writes the number after the one asked. That can "
+					"open TouchDesigner's overwrite dialog. " + advice
+				)
 		return None
 
 	@staticmethod

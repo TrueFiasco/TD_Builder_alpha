@@ -685,6 +685,12 @@
   through `td_build_project`" now says it is about `.toe`/`.tox` files: on the
   live server it read as forbidding scripts. Session primers and the two builder
   expert prompts match.
+- **Two sentences on what a saved file holds** (ticket 138; guidance text only). The analysis
+  skill said that every parameter in a file is a choice someone made, and
+  `docs/TOE_FORMAT_LEARNINGS.md` that TouchDesigner writes no parameter at its default. Both
+  now speak of the declared default and name what else is in a file: the value a new operator
+  starts with, where that is another one (a Camera COMP at `tz` 5), and the unchanged parts of
+  a vector, which TouchDesigner writes together with the changed one.
 - **A parameter a design leaves out starts where a new operator starts** (ticket 101, the
   builder half; it takes effect with a KB that holds `starts_at`, which the published KB
   0.2.2 does not, so no build changes until the next KB is in use). TouchDesigner gives a

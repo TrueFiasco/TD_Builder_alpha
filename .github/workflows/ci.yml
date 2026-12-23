@@ -79,13 +79,14 @@ jobs:
       # History: 55 by W1+W2a; 87 after W2d; 93 after W3b; 431 at the 2026-07-17
       # catch-up; 555 after W3 Census Lock (+31 was drift already on main from
       # PR #49/#50, +93 is W3's census/guard suite); 824 with ticket 106's 269
-      # (added to the floor, not re-measured: the lane collects over 5,000).
+      # (added to the floor, not re-measured: the lane collects over 5,000);
+      # 910 with ticket 104's 86 (added the same way).
       - name: Collection floor (hermetic, silent-shrink guard)
         shell: bash
         run: |
           n=$(python -m pytest tests/engine tests/unit -m "not requires_kb" --co -q | grep -c "::" || true)
-          echo "hermetic tests collected: $n (floor 824)"
-          test "$n" -ge 824
+          echo "hermetic tests collected: $n (floor 910)"
+          test "$n" -ge 910
       - name: Hermetic tests (no KB, no ML deps)
         run: python -m pytest tests/engine tests/unit -m "not requires_kb" -q
       # Ticket 67: the agent-eval harness's own tests (scorer, trial isolation,
@@ -150,12 +151,13 @@ jobs:
       # chromadb-equipped dev box). History: 145 by W1+W2a; 185 after W2b+W2d;
       # 195 after W3b; 581 at the 2026-07-17 catch-up; 724 after W3 Census Lock
       # (+36 pre-existing drift, +107 W3, incl. 14 requires_kb guard tests);
-      # 999 with ticket 106's 275 (added to the floor, not re-measured).
+      # 999 with ticket 106's 275 (added to the floor, not re-measured);
+      # 1114 with ticket 104's 115 (added the same way).
       - name: Collection floor (engine+unit, silent-shrink guard)
         shell: bash
         run: |
           n=$(python -m pytest tests/engine tests/unit --co -q | grep -c "::" || true)
-          echo "engine+unit tests collected: $n (floor 999)"
-          test "$n" -ge 999
+          echo "engine+unit tests collected: $n (floor 1114)"
+          test "$n" -ge 1114
       - name: Engine + unit tests (KB present; TD-binary tests self-skip)
         run: python -m pytest tests/engine tests/unit -q

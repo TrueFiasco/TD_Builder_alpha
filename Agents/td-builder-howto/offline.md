@@ -1,6 +1,6 @@
 # The offline tools
 
-This file is part of the `td-builder-howto` skill. [SKILL.md](SKILL.md) says when to read it.
+Part of `td-builder-howto`. [SKILL.md](SKILL.md) says when to read this file.
 
 ### Offline tools — do not forget these
 
@@ -17,4 +17,4 @@ A lot of useful work does not need TD running. Use these whenever you can — th
 
 The repo's CLI entry points are in `MCP/engine/cli/` (also exposed as the launchers in `Tools/offline Builder tools/`) and the round-trip pipeline is `td_fixture_pipeline.py`. The operator ground-truth JSON at `KB/operators.json` (669 entries = 650 of TouchDesigner 2025.33550's 655 creatable operators + 19 retired names, each marked with its `lifecycle`; the 5 operators 2025.33550 added arrive with the next KB rebuild) is the canonical reference if you need to read params directly (paths.py exposes it as `KB_OPERATORS`).
 
-**Looking at what is there** usually needs no live session: reach for the offline tools first. For building, choose by the job (*How to build* above).
+**Looking at what is there** usually needs no live session: reach for the offline tools first. For building, choose by the job (*How to build* in `SKILL.md`). To explain, review or document a project file you did not build, load the `td-network-analysis` skill instead.

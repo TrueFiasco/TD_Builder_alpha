@@ -1,6 +1,6 @@
 # POPs: reading points and feedback loops
 
-This file is part of the `td-builder-howto` skill. [SKILL.md](SKILL.md) says when to read it.
+Part of `td-builder-howto`. [SKILL.md](SKILL.md) says when to read this file.
 
 ## Reading point data: POP to CHOP lags one cook
 

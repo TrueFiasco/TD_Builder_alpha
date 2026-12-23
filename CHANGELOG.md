@@ -297,6 +297,14 @@
   repairs them. The skill lint holds `SKILL.md` to 16,000 characters and 250 lines (was
   42,000 and 500). An installed copy changes only when `scripts/install_skills.py install`
   is run.
+- **Every file of the how-to skill is one read away from its core** (ticket 113, after ticket
+  112). `reference.md` is folded in and gone: the GLSL check by hand is in `glsl.md`; the
+  old-name search, the notes on the wiring, listing and cook-cost tools and the error check
+  after an edit are in `live.md`, which now starts with a list of its sections. Eight
+  sentences that only repeated a tool's own description are dropped. A mention of a numbered
+  rule names the file that holds it, and `SKILL.md` no longer says to read "this whole file".
+  Its session-start steps are for a project open in TouchDesigner, not for an offline build.
+  `offline.md` names `td-network-analysis` for a project file the agent did not build.
 - **The skill names the expert prompts** (ticket 20): `td-builder-howto` lists the six
   experts, what each is for and when to fetch it, and a test keeps the table, the expert
   folders and `get_expert_prompt` in step. Its manual GLSL compile check and old-name

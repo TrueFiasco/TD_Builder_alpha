@@ -75,6 +75,12 @@ _LAYER = {
     "top": Field(235933978, '"TOP / Bypass"', [""], [""], "lay", "Layers"),
     "bypass": Field(235933955, "Bypass", [""], ["off"], "lay", "Layers"),
 }
+# The settings of a Layer Mix TOP that give each layer fields `_LAYER` does not hold ("Adds
+# translation parameters to each layer"): the eight toggles when on, `scalemode` at any
+# word but "off", and three menus at the word that makes the setting one per layer.
+_LAYER_TOGGLES = frozenset(("enablecrop", "enablejust", "enabler", "enablet", "enablep",
+                            "enableopac", "enablebright", "enablelevels"))
+_PER_LAYER = {"prefit": "prefitperlayer", "extend": "extperlayer", "operand": "opperlayer"}
 # field -> what switches it on, for the warning
 _HOW = {
     "divs": 'set divmethod to "defpersegment", with output "subdivlines"',
@@ -320,6 +326,26 @@ def take(td_type: str, params: Dict[str, Any], owner: str):
     return cparm_text(base, fields), rest, values, errors, warnings
 
 
+def _only_the_layer_fields(params) -> bool:
+    """Whether every layer of a Layer Mix TOP with these settings has the fields of
+    `_LAYER` and no other. False as well where that cannot be judged here: a setting that
+    is an expression, a number or a label."""
+    for code, value in params.items():
+        code, text = str(code), _plain(value).lower()
+        if re.search(r"[A-Z /]", code):
+            return False                # a setting by its label: it may be one of these
+        if code in _LAYER_TOGGLES:
+            if _TOGGLE.get(text) is not False:
+                return False
+        elif code == "scalemode":
+            if text != "off":
+                return False
+        elif code in _PER_LAYER:
+            if not re.fullmatch(r"[a-z][a-z0-9]*", text) or text == _PER_LAYER[code]:
+                return False
+    return True
+
+
 # every name a design could use for a field of a point: with all of them "used",
 # point_fields() also gives the fields whose setting cannot be judged
 _EVERY_NAME = frozenset(n + s for n, f in _FIXED.items() for s in ("", *f.suffixes))
@@ -340,8 +366,9 @@ def starting(td_type: str, params: Optional[Dict[str, Any]], blocks: Optional[Di
     is written: the operator has no such list, the measurement names no block of it, or
     the fields cannot be told for certain from ``params`` (a setting that is an expression
     or a label, an attribute whose storage is not known, a name used twice, a field that
-    starts at no plain value). The file is then as it was before the list was written,
-    and the list is TouchDesigner's to make."""
+    starts at no plain value, a Layer Mix TOP whose settings give a layer more fields than
+    `_LAYER` holds). The file is then as it was before the list was written, and the list
+    is TouchDesigner's to make."""
     layers = td_type == "TOP:layermix"
     base = "lay" if layers else "pt" if td_type in POINT_POPS else None
     count = (blocks or {}).get(base) if base else None
@@ -351,6 +378,8 @@ def starting(td_type: str, params: Optional[Dict[str, Any]], blocks: Optional[Di
     if any(is_item(td_type, c) for c in params):
         return None, []                 # the design's own list: take() writes it
     if layers:
+        if not _only_the_layer_fields(params):
+            return None, []             # its layers have fields this module does not hold
         fields = _LAYER
     else:
         if any(re.search(r"[A-Z /]", str(c)) for c in params) \

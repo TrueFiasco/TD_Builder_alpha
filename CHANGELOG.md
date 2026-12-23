@@ -912,11 +912,14 @@
     with a `color` attribute each point has its colour. Where the settings do not say for
     certain which fields a point has, nothing is written and the file is as before: a
     setting that is an expression or is given by its label, an attribute whose storage
-    the builder does not know, a field that starts at an expression.
+    the builder does not know, a field that starts at an expression. The same holds for
+    a Layer Mix TOP with a setting that gives each layer more fields (`enablet`,
+    `enableopac`, `scalemode`, nine more): the builder knows the two fields every layer
+    has, and TouchDesigner's own saved example lists the others in the list's definition.
   - *Unchanged:* a design that names an item gets exactly its own list. Every design
     builds to the same bytes on a KB without the field.
-  - *Tests:* `tests/engine/test_starting_blocks.py`, 87 tests on a small KB of their own
-    (59 of them need no KB), and 18 more in `tests/unit/test_kb_starting_values.py` for
+  - *Tests:* `tests/engine/test_starting_blocks.py`, 110 tests on a small KB of their own
+    (80 of them need no KB), and 18 more in `tests/unit/test_kb_starting_values.py` for
     the generator, the tracked file and the KB build.
 
 ### Added

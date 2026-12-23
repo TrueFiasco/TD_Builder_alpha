@@ -81,3 +81,19 @@ def validate_finding(found) -> dict:
     if found.location:
         said["location"] = found.location
     return said
+
+
+def refused_answer(problems) -> dict:
+    """The answer for a design that is refused before its checks: one error per sentence of
+    ``problems`` (``core.format_converter.DesignError``). The sentences name the node and
+    the form to use; the validator never saw the design, so no error has a ``location``.
+
+    The td_validate tool and ``td_validate.py --json`` both answer with it (ticket 181: the
+    command line printed no JSON for such a design)."""
+    return {
+        "valid": False,
+        "total_errors": len(problems),
+        "total_warnings": 0,
+        "errors": [{"stage": "schema", "message": m, "severity": "error"} for m in problems],
+        "warnings": [],
+    }

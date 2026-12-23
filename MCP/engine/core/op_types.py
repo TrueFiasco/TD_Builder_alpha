@@ -21,10 +21,11 @@ The order of the rules, first hit wins:
   6. the ``noiseCHOP`` form;
   7. a family guessed from the name of the container the node is in, else TOP.
 """
-import json
 import logging
 import re
 from typing import Callable, Optional
+
+from . import kb_operators as _kb_operators
 
 logger = logging.getLogger(__name__)
 
@@ -54,8 +55,8 @@ OP_TYPE_MAP = {
     "audiodynamics": "CHOP:audiodynamics",
     "audioparaeq": "CHOP:audioparaeq",
     "audiorender": "CHOP:audiorender",
-    "audiooscillator": "CHOP:audioosc",
-    "audioosc": "CHOP:audioosc",  # Direct TD internal name
+    "audiooscillator": "CHOP:audioosci",
+    "audioosc": "CHOP:audioosci",
     "analyze": "CHOP:analyze",
     "beat": "CHOP:beat",
     "null": "CHOP:null",  # Default to CHOP, will be overridden by context
@@ -157,8 +158,6 @@ OP_TYPE_MAP = {
 
     # MODERATE: blend, merge, noise, transform, script, limit, text, sort, glsl
     "blend_chop": "CHOP:blend",
-    "blend_top": "TOP:blend",
-    "blend_mat": "MAT:blend",
     "merge_chop": "CHOP:merge",
     "merge_sop": "SOP:merge",
     "noise_chop": "CHOP:noise",
@@ -198,33 +197,26 @@ OP_TYPE_MAP = {
     "constant_chop": "CHOP:constant",
     "constant_top": "TOP:constant",
     "constant_mat": "MAT:constant",
-    "level_chop": "CHOP:level",
     "level_top": "TOP:level",
     "math_chop": "CHOP:math",
-    "math_sop": "SOP:math",
     "lookup_chop": "CHOP:lookup",
     "lookup_top": "TOP:lookup",
-    "cache_chop": "CHOP:cache",
     "cache_top": "TOP:cache",
     "cache_sop": "SOP:cache",
     "feedback_chop": "CHOP:feedback",
     "feedback_top": "TOP:feedback",
     "copy_sop": "SOP:copy",
-    "copy_dat": "DAT:copy",
     "delete_chop": "CHOP:delete",
     "delete_sop": "SOP:delete",
     "trail_chop": "CHOP:trail",
     "trail_sop": "SOP:trail",
-    "convert_chop": "CHOP:convert",
     "convert_sop": "SOP:convert",
     "circle_sop": "SOP:circle",
     "circle_top": "TOP:circle",
-    "line_chop": "CHOP:line",
     "line_sop": "SOP:line",
     "line_mat": "MAT:line",
     "clip_chop": "CHOP:clip",
     "clip_sop": "SOP:clip",
-    "clip_top": "TOP:clip",
     "attribute_chop": "CHOP:attribute",
     "attribute_sop": "SOP:attribute",
     "reorder_chop": "CHOP:reorder",
@@ -238,16 +230,12 @@ OP_TYPE_MAP = {
     "compTOP": "TOP:comp",
     "comp_top": "TOP:comp",
     "cross_chop": "CHOP:cross",
-    "cross_sop": "SOP:cross",
     "function_chop": "CHOP:function",
     "grid_sop": "SOP:grid",
-    "grid_top": "TOP:grid",
     "pattern_chop": "CHOP:pattern",
-    "pattern_top": "TOP:pattern",
     "render_top": "TOP:render",
     "render_pass": "TOP:renderPass",
     "slope_chop": "CHOP:slope",
-    "slope_sop": "SOP:slope",
     "sphere_sop": "SOP:sphere",
 
     # TOPs (additional)
@@ -284,10 +272,6 @@ OP_TYPE_MAP = {
     # SOP to DAT
     "soptodat": "DAT:sopto",
 
-    # Particles (GPU)
-    "particlesgpu": "COMP:particlesGpu",
-    "forcegpu": "TOP:forceGpu",
-    "pointrender": "TOP:pointRender",
 }
 
 # Internal name overrides - user name -> TD internal name (BUG-011 fix)
@@ -298,7 +282,7 @@ INTERNAL_NAME_MAP = {
     "audiospectrum": "audiospect",  # Audio Spectrum CHOP
     "audiodevicein": "audiodevin",  # Audio Device In CHOP
     "audiodeviceout": "audiodevout",  # Audio Device Out CHOP
-    "audiooscillator": "audioosc",  # Audio Oscillator CHOP
+    "audiooscillator": "audioosci",  # Audio Oscillator CHOP
     # POP operators whose TD .n token differs from the wiki/display-derived name
     # (BUG 1). Verified against a live TD save+expand of all 100 POPs: only these 7
     # differ; the rest match their basename. Without these, the builder writes e.g.
@@ -350,20 +334,17 @@ def load_build_token_index() -> dict:
     if _BUILD_TOKEN_INDEX is None:
         _BUILD_TOKEN_INDEX = {}
         try:
-            from paths import KB_OPERATORS  # lazy: no import-time repo dependency
-            with open(KB_OPERATORS, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            for o in data.get("operators", []):
-                bt = o.get("build_token")
-                fam = o.get("family")
-                name = o.get("name")
+            for o in _kb_operators.entries():
+                bt = o.build_token
+                fam = o.family
+                name = o.name
                 if not bt or not fam or not name or ":" not in bt:
                     continue
                 aliases = set()
                 base = name[: -len(fam)].strip() if name.endswith(fam) else name
                 aliases.add(alnum(base))                       # display-derived token
                 aliases.add(alnum(bt.split(":", 1)[1]))        # the build token's own type
-                tdc = o.get("python_class") or ""
+                tdc = o.python_class or ""
                 if tdc.endswith("_Class"):
                     cls_base = tdc[: -len("_Class")]
                     # strip the family only as a trailing suffix; a global replace would

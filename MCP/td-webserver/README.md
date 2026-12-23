@@ -695,7 +695,9 @@ changed; 24 ms and 537 ms, once each, for the first read after a changed shader.
 scan therefore begins no further read once its reads have taken 50 ms. The limit is
 looked at before each read, so one long compile goes over it. The GLSL COMPs a scan
 has read before come first: most of them have not changed, so a failure that was
-listed once stays listed while new shaders compile. The GLSL COMPs that were not
+listed once stays listed while new shaders compile. New ones, and those that cooked
+at their last two reads (their inputs move, for example), come after them, the
+longest waiting first, so every call gets further. The GLSL COMPs that were not
 checked are named, each with the reason:
 
 | Reason | What it means |
@@ -717,7 +719,8 @@ With cooking off, on a GLSL COMP or on a component above it, its Info DAT still 
 was repaired; `cook(force=True)` changed neither. With cooking on again the next read
 was right (measured on 2025.33550, 23 December 2026). So since 1.19.0
 `get_glsl_status` and the receipt after an edit name the place in `cooking_off` and give
-no `ok` and no `compiled` there. The client says NOT COMPILED, COOKING IS OFF.
+no `ok` and no `compiled` there. The client says NOT COMPILED, COOKING IS OFF, and
+gives the errors of the last compile as perhaps those of an older shader.
 
 What a scan costs, measured in the same run, three times each: 28 to 37 ms for the
 errors, warnings and script errors from `/`, and 0.9 to 1.0 ms without TouchDesigner's

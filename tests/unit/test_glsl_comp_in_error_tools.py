@@ -207,22 +207,24 @@ def test_an_info_dat_that_cannot_be_read_does_not_break_the_answer(net, monkeypa
 
 class Clock:
     """The time inside TouchDesigner. Reading an Info DAT moves it on by what compiling
-    its shader takes: once after a change, nothing from then on."""
+    its shader takes: once after a change, nothing from then on. One in ``always`` cooks
+    at every read (its inputs move)."""
 
-    def __init__(self, tree, costs):
-        self.now, self.reads = 0.0, []
+    def __init__(self, tree, costs, always=()):
+        self.now, self.reads, self.tree = 0.0, [], tree
         costs, clock = dict(costs), self
         for name, ms in costs.items():
             info = tree.op(f"/project1/{name}_info")
 
             class Timed(type(info)):
-                cost, held = ms, info.text
+                cost, held, stays, totalCooks = ms, info.text, name in always, 0
 
                 @property
                 def text(self):
                     clock.reads.append(self.name[:-5])
                     clock.now += self.cost / 1000.0
-                    self.cost = 0.0
+                    self.totalCooks += bool(self.cost)
+                    self.cost = self.cost if self.stays else 0.0
                     return self.held
 
                 @text.setter
@@ -233,21 +235,24 @@ class Clock:
     def __call__(self):
         return self.now
 
+    def change(self, name, ms):
+        self.tree.op(f"/project1/{name}_info").cost = ms
 
-def changed(monkeypatch, **costs) -> tuple:
-    """Three GLSL COMPs, the last one broken, each with a shader that compiles in the
-    given milliseconds."""
+
+def changed(monkeypatch, always=(), **costs) -> tuple:
+    """GLSL COMPs, each with a shader that compiles in the given milliseconds. The one
+    named c is broken."""
     tree = Tree()
     tree.add("/project1", "containerCOMP")
-    for name in ("a", "b", "c"):
+    for name in costs:
         comp = tree.add(f"/project1/{name}", "glslCOMP")
         tree.add(f"/project1/{name}_info", "infoDAT", dock=comp,
                  text=BROKEN_LOG if name == "c" else HEALTHY_LOG)
-    clock = Clock(tree, costs)
+    clock = Clock(tree, costs, always)
     monkeypatch.setattr(api, "td", tree)
     collector = api.collect_findings.__globals__
     monkeypatch.setitem(collector, "_clock", clock)
-    monkeypatch.setitem(collector, "_glsl_read_before", set())
+    monkeypatch.setitem(collector, "_glsl_reads", {})
     return tree, clock
 
 
@@ -284,6 +289,36 @@ def test_the_ones_read_before_come_first(monkeypatch):
     assert clock.reads == ["c", "c", "a"]
     assert [e["nodePath"] for e in data["errors"]] == ["/project1/c"]
     assert data["glslNotChecked"] == named(("b", LIMIT))
+
+
+def test_known_ones_that_all_changed_do_not_keep_a_new_broken_one_away(monkeypatch):
+    known = ["k0", "k1", "k2", "k3", "k4"]
+    _tree, clock = changed(monkeypatch, **dict.fromkeys(known, 0.0), c=60.0)
+    read = api.TouchDesignerApiService().get_node_errors
+    for name in known:
+        read(f"/project1/{name}")
+    for name in known:
+        clock.change(name, 60.0)
+    left = []
+    for _call in range(6):
+        clock.reads.clear()
+        data = read("/project1")["data"]
+        left.append(len(data.get("glslNotChecked", [])))
+    assert left == [5, 4, 3, 2, 1, 0]           # every call gets one further
+    assert [e["nodePath"] for e in data["errors"]] == ["/project1/c"]
+
+
+def test_known_ones_that_cook_at_every_read_do_not_keep_the_rest_away(monkeypatch):
+    """GLSL COMPs whose inputs move: each read cooks them, so they never become cheap."""
+    moving = ["k0", "k1", "k2", "k3"]
+    _tree, clock = changed(monkeypatch, always=moving, **dict.fromkeys(moving, 60.0), c=60.0)
+    read = api.TouchDesignerApiService().get_node_errors
+    for name in moving * 2:
+        read(f"/project1/{name}")
+    clock.reads.clear()
+    listed = [[e["nodePath"] for e in read("/project1")["data"]["errors"]] for _call in range(5)]
+    assert listed == [["/project1/c"]] * 5      # found at once, and it stays listed
+    assert clock.reads == ["c", "c", "k0", "c", "k1", "c", "k2", "c", "k3"]    # each in turn
 
 
 def test_unchanged_ones_are_all_read(monkeypatch):
@@ -341,7 +376,10 @@ def test_get_glsl_status_gives_no_ok_with_cooking_off(net, where):
      "**Compiler errors:**\n  - ERROR: 0:3: 'x' : undeclared identifier"),
     ("update.glsl_cooking_off", "⚠️ Cooking is switched off on `/project1`, so `/project1/glsl1` "
      "was not compiled after this edit. This is not a pass. Switch cooking on and read it with "
-     "get_glsl_status.")])
+     "get_glsl_status."),
+    ("update.glsl_cooking_off_failed", "Switch cooking on and read it with get_glsl_status.\n"
+     "The last compile, perhaps of an older shader, reported:\n"
+     "  - ERROR: 0:3: 'x' : undeclared identifier\n    vertex stage: \" vec2 v\"")])
 def test_the_client_says_that_cooking_is_off(answers, case_id, text):
     said = answers(case_id)
     assert said.endswith(text) and "COMPILE OK" not in said and "compile OK" not in said

@@ -5254,6 +5254,24 @@
    }
   ]
  },
+ "update.glsl_cooking_off_failed": {
+  "input": "36b2a5cb6d455049",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/glsl1_pixel\",\"properties\":{\"text\":\"void main(){}\"}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ Cooking is switched off on `/project1`, so `/project1/glsl1` was not compiled after this edit. This is not a pass. Switch cooking on and read it with get_glsl_status.\nThe last compile, perhaps of an older shader, reported:\n  - ERROR: 0:3: 'x' : undeclared identifier\n    vertex stage: \" vec2 v\""
+   }
+  ]
+ },
  "update.glsl_stage_in_use": {
   "input": "47b9655d3939d462",
   "events": [

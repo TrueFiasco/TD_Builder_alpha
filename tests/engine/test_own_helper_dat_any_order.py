@@ -87,20 +87,39 @@ def _text(path):
     return raw[27:].decode("utf-8")
 
 
+@pytest.mark.parametrize("given", ["absent", "empty"])
 @pytest.mark.parametrize("where", ["top", "inside"])
 @pytest.mark.parametrize("kind", ["tox", "toe"])
 @pytest.mark.parametrize("token, spec", ROLES)
-def test_the_own_dat_is_linked_in_both_orders(tmp_path, token, spec, kind, where):
+def test_the_own_dat_is_linked_in_both_orders(tmp_path, token, spec, kind, where, given):
+    """The design leaves the link parameter out, or gives it an empty value: not set."""
     name, param = f"cb{spec['suffix']}", spec["host_param"]
-    host, own = _host(token), _own(name, spec["dat"])
+    host = _host(token) if given == "absent" else _host(token, parameters={param: ""})
+    own = _own(name, spec["dat"])
     after = _build(tmp_path / "after", kind, where, [host, own])
     before = _build(tmp_path / "before", kind, where, [own, host])
-    assert _links(after, param) == [f"{param} 0 {name}"]
+    # (an empty value is still written, on a line before the link's)
+    assert _links(after, param)[-1] == f"{param} 0 {name}"
+    assert given == "empty" or len(_links(after, param)) == 1
     assert _parm(before) == _parm(after)
     # it stays the design's own: its content, and not docked by the builder
     content = ".text" if spec["dat"] == "text" else ".table"
     assert (before / (name + content)).read_bytes() == (after / (name + content)).read_bytes()
     assert "dock cb" not in (before / f"{name}.n").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("given", ["absent", "empty"])
+@pytest.mark.parametrize("param, suffix", [("pixeldat", "_pixel"), ("computedat", "_compute")])
+def test_a_glsl_top_with_uniforms_is_linked_in_both_orders(tmp_path, param, suffix, given):
+    """Its parameter file is written by a writer of its own."""
+    host = _host("TOP:glsl", uniforms={"uScale": 1.5},
+                 **({"parameters": {param: ""}} if given == "empty" else {}))
+    own = _own(f"cb{suffix}")
+    after = _build(tmp_path / "after", "tox", "top", [host, own])
+    before = _build(tmp_path / "before", "tox", "top", [own, host])
+    assert _links(after, param) == [f"{param} 0 cb{suffix}"]
+    assert _parm(before) == _parm(after)
+    assert _text(before / f"cb{suffix}.text") == CODE
 
 
 @pytest.mark.parametrize("kind", ["tox", "toe"])

@@ -833,6 +833,24 @@
    }
   ]
  },
+ "cook_errors.glsl_not_checked": {
+  "input": "0e7d3915814ff874",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/errors/cook?include_interface=false",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "No cook errors found in the project.\n\nGLSL COMP(s) not checked: /project1/glsl1 (no compile result to read). TouchDesigner reports no error for a GLSL COMP whose shader does not compile, so each of these may be broken: call get_glsl_status on it."
+   }
+  ]
+ },
  "cook_errors.cut": {
   "input": "ee66ca3230a845ec",
   "events": [
@@ -884,6 +902,24 @@
    {
     "type": "text",
     "text": "## Error Summary (0 total)\n"
+   }
+  ]
+ },
+ "summary.glsl_not_checked": {
+  "input": "f37b134b00ee74e4",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/errors/summary?include_interface=false",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "## Error Summary (8 total)\n\n💀 **FATAL**: 1\n❌ **ERROR**: 2\n⚠️ **WARNING**: 1\nℹ️ **INFO**: 4\n5 more from TouchDesigner's own interface (/ui, /sys) left out; pass include_interface=true to see them.\n\nEngine COMP(s) here: /project1/engine1. Not read inside.\n\nGLSL COMP(s) not checked: /project1/glsl1 (no compile result to read), /project1/glsl2 (cooking is switched off on /project1), /project1/glsl3 (left for the next call), /project1/glsl4 (left for the next call), /project1/glsl5 (left for the next call) and 2 more. TouchDesigner reports no error for a GLSL COMP whose shader does not compile, so each of these may be broken: call get_glsl_status on it. Those left for the next call were not read because the compiles before them took 50 ms: asking again goes further, since a shader that is compiled is read at once. Where cooking is switched off, switch it on first: until then the compile result is that of an older shader."
    }
   ]
  },
@@ -1727,6 +1763,60 @@
    {
     "type": "text",
     "text": "✅ ALL SHADERS COMPILE OK — shader file shaders/pixel.glsl\nChecked: /project1/glsl1, /project1/glsl2 (via /project1/glsl1_pixel)\n\n✅ GLSL COMPILE OK: `/project1/glsl1` (glslTOP)\n\n✅ GLSL COMPILE OK: `/project1/glsl2` (glslTOP)"
+   }
+  ]
+ },
+ "glsl.cooking_off": {
+  "input": "a3e08a1cac1f7609",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/glsl/status?node_path=%2Fproject1%2Fglsl1",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "⚠️ NOT COMPILED, COOKING IS OFF: `/project1/glsl1` (glslTOP)\n  Cooking is switched off on `/project1`, so TouchDesigner has not compiled what changed since. This is not a pass. Switch cooking on and ask again.\n  The last compile, perhaps of an older shader, reported no error."
+   }
+  ]
+ },
+ "glsl.cooking_off_failed": {
+  "input": "c0ef88d985051833",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/glsl/status?node_path=%2Fproject1%2Fglsl1",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "⚠️ NOT COMPILED, COOKING IS OFF: `/project1/glsl1` (glslTOP)\n  Cooking is switched off on `/project1/glsl1`, so TouchDesigner has not compiled what changed since. This is not a pass. Switch cooking on and ask again.\n  The last compile, perhaps of an older shader, reported the errors below.\n**Compiler errors:**\n  - ERROR: 0:3: 'x' : undeclared identifier"
+   }
+  ]
+ },
+ "glsl.file_cooking_off": {
+  "input": "9db9f690e7cd0b48",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/glsl/status?file_path=shaders%2Fpixel.glsl",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "⚠️ NOT EVERY SHADER WAS COMPILED — shader file shaders/pixel.glsl\nChecked: /project1/glsl1 (via /project1/glsl1_pixel)\n\n⚠️ NOT COMPILED, COOKING IS OFF: `/project1/glsl1` (glslTOP)\n  Cooking is switched off on `/project1`, so TouchDesigner has not compiled what changed since. This is not a pass. Switch cooking on and ask again.\n  The last compile, perhaps of an older shader, reported no error."
    }
   ]
  },
@@ -2842,7 +2932,7 @@
   "content": [
    {
     "type": "text",
-    "text": "❌ GLSL COMPILE FAILED: `/tdb135/glsl/mat_types` (glslMAT)\n**Compiler errors:**\n  - ERROR: Linking vertex and fragment stages: Types must match:\n**Op errors:**\n  - Error: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb135/glsl/mat_types)\n  source: /tdb135/glsl/mat_types_pixel\n  source: /tdb135/glsl/mat_types_vertex"
+    "text": "❌ GLSL COMPILE FAILED: `/tdb135/glsl/mat_types` (glslMAT)\n**Compiler errors:**\n  - ERROR: Linking vertex and fragment stages: Types must match:\n    vertex stage: \" vec2 vTdb\"\n    fragment stage: \" vec4 vTdb\"\n**Op errors:**\n  - Error: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb135/glsl/mat_types)\n  source: /tdb135/glsl/mat_types_pixel\n  source: /tdb135/glsl/mat_types_vertex"
    }
   ]
  },
@@ -2861,6 +2951,42 @@
    {
     "type": "text",
     "text": "❌ GLSL COMPILE FAILED: `/tdb135/glsl/mat_nowriter` (glslMAT)\n**Compiler errors:**\n  - ERROR: Linking vertex and fragment stages: Input 'vTdbNobody' in fragment shader has no corresponding output in vertex shader.\n**Op errors:**\n  - Error: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb135/glsl/mat_nowriter)\n  source: /tdb135/glsl/mat_nowriter_pixel\n  source: /tdb135/glsl/mat_nowriter_vertex"
+   }
+  ]
+ },
+ "glsl.error_lines": {
+  "input": "0bda84b4b86a4a2c",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/glsl/status?node_path=%2Ftdb135%2Fglsl%2Fmat_types",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "❌ GLSL COMPILE FAILED: `/tdb135/glsl/mat_types` (glslMAT)\n**Compiler errors:**\n  - ERROR: Linking vertex and fragment stages: Types must match:\n    vertex stage: \" vec2 vTdb\"\n    fragment stage: \" vec4 vTdb\"\n**Op errors:**\n  - Error: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb135/glsl/mat_types)\n  source: /tdb135/glsl/mat_types_pixel\n  source: /tdb135/glsl/mat_types_vertex"
+   }
+  ]
+ },
+ "glsl.older_error_lines": {
+  "input": "3f4fe54714e20caa",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/glsl/status?node_path=%2Ftdb135%2Fglsl%2Fmat_types",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "❌ GLSL COMPILE FAILED: `/tdb135/glsl/mat_types` (glslMAT)\n**Compiler errors:**\n  - ERROR: Linking vertex and fragment stages: Types must match:\n    vertex stage: \" vec2 vTdb\"\n    fragment stage: \" vec4 vTdb\"\n**Op errors:**\n  - Error: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb135/glsl/mat_types)\n  source: /tdb135/glsl/mat_types_pixel\n  source: /tdb135/glsl/mat_types_vertex"
    }
   ]
  },
@@ -5060,6 +5186,78 @@
    {
     "type": "text",
     "text": "Updated 1 parameters, read back as asked.\n\n✅ GLSL compile OK on `/tdb79/glsl/top_ok`."
+   }
+  ]
+ },
+ "update.glsl_error_lines": {
+  "input": "2a25db4122936fbe",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/tdb135/glsl/mat_types\",\"properties\":{\"dodeform\":true}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 1 parameters, read back as asked.\n\n❌ GLSL COMPILE FAILED on `/tdb135/glsl/mat_types` after this edit:\n  - ERROR: Linking vertex and fragment stages: Types must match:\n    vertex stage: \" vec2 vTdb\"\n    fragment stage: \" vec4 vTdb\"\n  source: /tdb135/glsl/mat_types_pixel\n  source: /tdb135/glsl/mat_types_vertex\nFix the shader before continuing — the op is running as a no-op."
+   }
+  ]
+ },
+ "update.older_glsl_error_lines": {
+  "input": "c95de277073b0bac",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/tdb135/glsl/mat_types\",\"properties\":{\"dodeform\":true}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 1 parameters, read back as asked.\n\n❌ GLSL COMPILE FAILED on `/tdb135/glsl/mat_types` after this edit:\n  - ERROR: Linking vertex and fragment stages: Types must match:\nThis webserver component is older than MCP API 1.19.0 and leaves out the lines after an error that ends in a colon: get_glsl_status shows them.\n  source: /tdb135/glsl/mat_types_pixel\n  source: /tdb135/glsl/mat_types_vertex\nFix the shader before continuing — the op is running as a no-op."
+   }
+  ]
+ },
+ "update.glsl_cooking_off": {
+  "input": "74205d6e2711a55a",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/glsl1_pixel\",\"properties\":{\"text\":\"void main(){}\"}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ Cooking is switched off on `/project1`, so `/project1/glsl1` was not compiled after this edit. This is not a pass. Switch cooking on and read it with get_glsl_status."
+   }
+  ]
+ },
+ "update.glsl_cooking_off_failed": {
+  "input": "36b2a5cb6d455049",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/glsl1_pixel\",\"properties\":{\"text\":\"void main(){}\"}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ Cooking is switched off on `/project1`, so `/project1/glsl1` was not compiled after this edit. This is not a pass. Switch cooking on and read it with get_glsl_status.\nThe last compile, perhaps of an older shader, reported:\n  - ERROR: 0:3: 'x' : undeclared identifier\n    vertex stage: \" vec2 v\""
    }
   ]
  },

@@ -178,6 +178,21 @@ and does not use the DAT of the other: if the DAT named here is of the stage tha
 does not run, it is not what is wrong. get_glsl_status tells which stage was
 compiled.`
 
+A component older than 1.19.0 leaves out the lines after a compiler error that ends
+in a colon: for a varying with another type in each stage of a GLSL MAT it sends
+`Types must match:` and neither the varying nor its types. For `get_glsl_status`
+the client takes those lines from the Info DAT text of the status. Such a component
+also leaves them out of the receipt after an edit, which carries no Info DAT text.
+There the client adds `This webserver component is older than MCP API 1.19.0 and
+leaves out the lines after an error that ends in a colon: get_glsl_status shows
+them.`
+It also calls a GLSL COMP whose shader does not compile clean in
+`get_td_node_errors`, `get_cook_errors` and `get_error_summary` (see "One reader for
+errors"). Nothing in those answers shows it, so nothing is said there:
+`get_glsl_status` on the GLSL COMP names the error with any component.
+And it calls a GLSL operator whose cooking is off ok when the last compile was, also
+after its shader was broken since. Nothing in the answer shows that either.
+
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
 `tests/unit/test_bridge_contract.py` checks two things about this section: a version
@@ -662,6 +677,73 @@ the operators a shader file feeds leaves `/ui` and `/sys` out by the same rule; 
 TouchDesigner 2025.33550 `op('/').findChildren()` left them out already, so that
 search scans the same operators as before.
 
+Since MCP API 1.19.0 it also reads the Info DAT docked to a GLSL COMP. On
+TouchDesigner 2025.33550 a GLSL COMP whose shader does not compile has no error, no
+warning and no script error; only that Info DAT holds the compiler's lines. The
+three error tools now list it first, as a GLSL compile failure with those lines (ten
+at most), and it counts as an error in `get_error_summary`. No Info DAT is made for it.
+An Info DAT holds results only for the stages that were compiled, so the DAT of a
+stage that does not run is not judged. The GLSL COMPs come from the same walk over
+the components that finds the Engine COMPs. `get_python_exceptions` drops every
+shader finding, so it does not read for one.
+
+Reading an Info DAT's text can compile the shader: when something changed since the
+last cook, TouchDesigner cooks the GLSL COMP for the read. So the text is always
+right. Nothing tells beforehand whether a read will cook. Measured on 2025.33550 (23
+December 2026, the machine under full load): 0.005 ms and no cook when nothing had
+changed; 24 ms and 537 ms, once each, for the first read after a changed shader. A
+scan therefore begins no further read once its reads have taken 50 ms. The limit is
+looked at before each read, so one long compile goes over it. The GLSL COMPs a scan
+has read before come first: most of them have not changed, so a failure that was
+listed once stays listed while new shaders compile. New ones, and those that cooked
+at their last two reads (their inputs move, for example), come after them, the
+longest waiting first, so every call gets further. The GLSL COMPs that were not
+checked are named, each with the reason:
+
+| Reason | What it means |
+|---|---|
+| `left for the next call` | the compiles before it took 50 ms; asking again goes further, since a shader that is compiled is read at once |
+| `cooking is switched off on <path>` | on the GLSL COMP or a component above it: the Info DAT keeps the text of the last compile, so it is not read |
+| `no compile result to read` | no Info DAT is docked to it, or the text of its Info DAT holds no compile result |
+
+They are in `glslNotChecked` of `get_td_node_errors` and `glsl_not_checked` in the
+notes of the other two, with the advice to call `get_glsl_status`. The error check
+after a live edit reads through `get_td_node_errors`: a GLSL COMP that is not checked
+is no new problem there. Those that the read after the edit left for the next call are
+named in a line of their own, since the edit may have broken them. A failure that only
+the read after the edit reached is reported with `(not checked before the edit, so it
+may be older)`.
+
+With cooking off, on a GLSL COMP or on a component above it, its Info DAT still said
+"Compiled Successfully" after the shader was broken and still held the error after it
+was repaired; `cook(force=True)` changed neither. With cooking on again the next read
+was right (measured on 2025.33550, 23 December 2026). So since 1.19.0
+`get_glsl_status` and the receipt after an edit name the place in `cooking_off` and give
+no `ok` and no `compiled` there. The client says NOT COMPILED, COOKING IS OFF, and
+gives the errors of the last compile as perhaps those of an older shader.
+
+What a scan costs, measured in the same run, three times each: 28 to 37 ms for the
+errors, warnings and script errors from `/`, and 0.9 to 1.0 ms without TouchDesigner's
+own interface. The walk over all components took 0.5 ms; it was made before 1.19.0 as
+well. Finding and reading the Info DATs of four unchanged GLSL COMPs added 0.02 to
+0.05 ms.
+
+What each GLSL operator reports about a broken shader once it has cooked (same run;
+the readings are in `tests/fixtures/glsl_errors_measured/`):
+
+| Operator | Broken | `errors()` | `warnings()` |
+|---|---|---|---|
+| GLSL TOP (pixel or compute mode), GLSL Multi TOP | syntax error | none | `The GLSL Shader has compile errors (Use Info DAT to see details).` |
+| GLSL POP, GLSL Advanced POP | syntax error | `Compile failed` | none |
+| GLSL Copy POP | syntax error in the point shader | `Point Shader Compile failed` | none |
+| GLSL MAT | syntax error in the vertex or pixel shader, or the link fails | `The GLSL Shader has compile errors (Use Info DAT to see details).` | none |
+| GLSL COMP | syntax error in the pixel shader, or the link fails | **none** | **none** |
+| GLSL COMP | pixel DAT deleted or emptied | `Pixel Shader cannot be empty.` | none; for a deleted one, the path that leads nowhere |
+| GLSL TOP in pixel mode | syntax error in the compute DAT, which does not run | none | none |
+
+`errors()` and `warnings()` do not cook. Right after an edit they still say what the
+last cook found, while the Info DAT's text is already the new one.
+
 Two more answers differ from 1.14.0, both on input that is unlikely on a real
 network (found by the code review of 2026-12-23 on 1,500 stand-in networks, not
 seen live):
@@ -800,7 +882,12 @@ between `/`, blank lines left out:
 | GLSL Select POP | as created | none | it has no Info DAT docked and no shader DAT parameter |
 
 A shader that holds only a comment is a compile error ("Missing entry point"),
-not an empty DAT. A healthy operator without a docked Info DAT reads the same:
+not an empty DAT. An entry of `compiler_errors` is one line with `ERROR:` or
+`Compile Failed` and, since MCP API 1.19.0, the indented lines right after it: a
+GLSL MAT whose stages declare one varying with two types has `Types must match:`
+and below it one line per stage with the varying and its type. A blank line, or
+one that is not indented, ends the entry. A healthy operator without a docked Info
+DAT reads the same:
 the check makes an Info DAT for the read and removes it. What moves a GLSL TOP
 from `Shader Compiling...` to the error was not determined: it stood through two
 forced cooks on one operator and gave way at the first on another. So the same

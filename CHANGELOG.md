@@ -1244,6 +1244,35 @@
     KB 0.2.2 carries no such record, so on it nothing would be refused.
   - On the staged KB for 2025.33550 the rule writes no wrong entry for 86,297 spelled labels
     (482 refused), and for 27,561 position numbers it writes 25,800 and refuses 1,761.
+- **Live bridge, MCP API 1.19.0: a GLSL COMP that does not compile is an error in the error
+  tools, and a compiler error keeps the lines that name what is wrong** (ticket 165; rebuilt
+  `mcp_webserver_base.tox`, swap or reload the component as the README says).
+  - On TouchDesigner 2025.33550 a GLSL COMP whose shader does not compile has no error, no
+    warning and no script error. `get_td_node_errors`, `get_cook_errors` and
+    `get_error_summary` called it clean. They now read the Info DAT docked to it and list the
+    failure first, as a GLSL compile failure, with the compiler's lines. No Info DAT is made
+    for it. The read can compile a shader that changed since its last cook (24 and 537 ms in
+    the live run, 0.005 ms for an unchanged one), so a scan begins no further read once its
+    reads have taken 50 ms; one long compile can go over that. A GLSL COMP that was left for
+    the next call, has its cooking switched off or has no compile result to read is named as
+    not checked, with the reason and the advice to call `get_glsl_status`. An older component
+    says nothing of it. The GLSL COMPs a scan has read before come first, so a failure once
+    listed stays listed while new shaders compile; new ones and those that cook at every read
+    take turns, so every call gets further.
+  - With cooking off, on a GLSL operator or on a component above it, the Info DAT keeps the text
+    of the last compile. `get_glsl_status` and the receipt after an edit said OK there for a
+    shader that had been broken since. They now say that cooking is off, and where, give no OK,
+    and name the errors of the last compile as perhaps those of an older shader. An older
+    component still says OK.
+  - The error check after a live edit does not call a GLSL COMP that is not checked a new
+    problem. Those the limit left out are named in a line of their own, since the edit may have
+    broken them. A failure that only the read after the edit reached is reported with its place
+    and the words that it may be older.
+  - `get_glsl_status` and the receipt after an edit: an `ERROR:` line keeps the indented
+    lines right after it. For a varying with another type in each stage of a GLSL MAT the
+    answer ended at `Types must match:`; now the varying and its two types follow. With an
+    older component the client takes those lines from the Info DAT text of the status; a
+    receipt carries no such text, so there it says that they are left out.
 - **Live bridge, MCP API 1.18.0: the folder a script's relative save is read in, and the
   GLSL stage in use** (ticket 135: findings 46 and 47 of the code review of range 8, both
   of which came in with 1.16.0; rebuilt `mcp_webserver_base.tox`, swap or reload the
@@ -2213,6 +2242,13 @@
     list or JSON as text in place of the object of `{table name: rows}`, and a table whose
     rows are a number, `true` or an object. The rows were left out without a word.
 
+  Measured on 6,464 designs (the test suite's, the reviews', the hand-written ones with
+  106 new shapes for this), through `td_validate`, the type check and both builders before
+  and after. Of the designs that existed, 91 no longer build: 90 hold an operator with no
+  name, 1 a `table_data` that is a list. None is refused for a wire the build took before,
+  and no built file differs. Two that `td_validate` refused, although the build takes
+  them, are valid. Of 116 different designs that models sent in stored runs, none changes
+  under the second or the fifth point.
   Not changed: the build still writes a wire from a source that is not there in three
   forms (`noise1/x`, `noise1_pixel`, and `glsl1_pixel` of a GLSL TOP that names its own
   shader DAT). `td_validate` refuses them at the top level only.
@@ -2662,6 +2698,10 @@
   the previous `.toe` / `.tox` and its `.toc` are as they were. The old `.toc` is now
   removed with the old folder at the start of a build, rather than written over at the
   end.
+- **A build asks the disk half as often** (ticket 178; no built file changes). Before each
+  file it wrote, a build asked for the file's folder, which a component makes with itself:
+  52 of the 111 disk calls of a seven-operator project. The folder is now made only when a
+  file finds none (58 calls; 44 instead of 80 for the same design as a component).
 - **The setup and test pages say what is true on `main`** (ticket 63). The Claude Code setup
   page installs the skills with `scripts/install_skills.py`, as `Agents/README.md` does, and
   both say what to do about folders copied by hand (`install --adopt td-builder-howto --adopt

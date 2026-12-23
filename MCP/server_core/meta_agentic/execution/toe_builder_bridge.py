@@ -3279,12 +3279,22 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         else:
             return str(value)
 
+    def _write_bytes(self, rel_path: str, data: bytes):
+        """Write one file of the working folder and add it to the TOC. A component's folder
+        is made with the component, so nearly every file finds its folder; one that does
+        not makes it. (Asking for the folder before every file was half of all the disk
+        calls of a build: ticket 178.)"""
+        file_path = self.project_dir / rel_path
+        try:
+            file_path.write_bytes(data)
+        except FileNotFoundError:
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            file_path.write_bytes(data)
+        self.toc_entries.append(rel_path)
+
     def _write_file(self, rel_path: str, content: str):
         """Write a file and add to TOC."""
-        file_path = self.project_dir / rel_path
-        file_path.parent.mkdir(parents=True, exist_ok=True)
-        file_path.write_text(content, encoding='utf-8', newline='\n')
-        self.toc_entries.append(rel_path)
+        self._write_bytes(rel_path, content.encode('utf-8'))
         if rel_path.endswith(".n"):
             self._note_tile(rel_path, content)
 
@@ -3318,8 +3328,6 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         """
         import struct
 
-        file_path = self.project_dir / rel_path
-        file_path.parent.mkdir(parents=True, exist_ok=True)
         rows = _PARTS.table_rows(rows) or [[""]]
         columns = max(len(row) for row in rows)
         data = bytearray(b"1\n*" + struct.pack(">4I", 1, len(rows), columns, 0))
@@ -3327,8 +3335,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             for cell in row + [""] * (columns - len(row)):
                 cell = cell.encode("utf-8")
                 data += struct.pack(">2I", 2, len(cell)) + cell
-        file_path.write_bytes(bytes(data) + b"\x00\x00\x00")
-        self.toc_entries.append(rel_path)
+        self._write_bytes(rel_path, bytes(data) + b"\x00\x00\x00")
 
     def _write_binary_text(self, rel_path: str, content: str):
         """Write a binary .text file for Text DAT in TD's native format.
@@ -3343,9 +3350,6 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         """
         import struct
 
-        file_path = self.project_dir / rel_path
-        file_path.parent.mkdir(parents=True, exist_ok=True)
-
         content_bytes = content.encode('utf-8')
 
         # Build binary data
@@ -3353,13 +3357,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         metadata = struct.pack('>5I', 1, 1, 1, 1, 2)
         length_bytes = struct.pack('>I', len(content_bytes))
 
-        with open(file_path, 'wb') as f:
-            f.write(header)
-            f.write(metadata)
-            f.write(length_bytes)
-            f.write(content_bytes)
-
-        self.toc_entries.append(rel_path)
+        self._write_bytes(rel_path, header + metadata + length_bytes + content_bytes)
         self.log(f"    Wrote binary .text file: {rel_path} ({len(content_bytes)} bytes)")
 
     def _write_toc(self, project_name: str) -> Path:

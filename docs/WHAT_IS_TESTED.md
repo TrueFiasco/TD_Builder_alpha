@@ -189,8 +189,8 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     design sets the `clone` expression of a made one gets its inside and 31 custom parameters, but
     `pageindex` stays 0 and errors remain inside, so the builder leaves `clone` out. The container
     was deleted and nothing was saved.
-  - A parameter named in another letter case in a built file (ticket 156, the same calls), on a SOP
-    to POP: with the line `Polygons` alone it reads `ignore`, as if the line were not there; with
+  - A parameter named in another letter case in a built file (ticket 156, the description of pull
+    request 237; the same calls), on a SOP to POP: with the line `Polygons` alone it reads `ignore`, as if the line were not there; with
     `polygons` it reads the value written; with both it reads the one under `polygons`. So
     TouchDesigner did not read this built-in parameter under another letter case; no other
     operator was tried.
@@ -242,8 +242,8 @@ tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-
 [reports/ticket80-eval-follow-ups.md](../reports/ticket80-eval-follow-ups.md) (section 5, the
 compile test); the descriptions of pull requests 104, 106, 107, 113, 114, 117, 119, 122, 125,
 126, 127, 129, 131, 132, 134, 137, 140, 141, 144, 151, 159, 165, 166, 170, 175, 182, 198
-(its "Measurements" section), 218 (ticket 132's table), 221 (ticket 102; closed, not merged)
-and 226 ("Compiled in TouchDesigner"), and the comment on pull request 192 that records ticket 101's live
+(its "Measurements" section), 218 (ticket 132's table), 221 (ticket 102; closed, not merged),
+226 ("Compiled in TouchDesigner") and 237 (ticket 156), and the comment on pull request 192 that records ticket 101's live
 proof; [KNOWN_ISSUES.md](KNOWN_ISSUES.md) ("A built file names an older build", "Texture Map POP
 `outsidenearfaru/v/w` from a built file"). Kept
 outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written comparison with
@@ -289,7 +289,7 @@ Sources: [eval/build_gate/README.md](../eval/build_gate/README.md); [docs/CI.md]
 into components); [CHANGELOG.md](../CHANGELOG.md) ("How to build is chosen by the job");
 [reports/ticket31-ab-round-2.md](../reports/ticket31-ab-round-2.md); the descriptions of pull
 requests 102, 106, 113, 122, 125, 126, 127, 128, 129, 131, 140, 144, 151, 152, 155, 159, 162, 165
-and 182; for tickets 72, 92, 100, 101 and 102, the records named under "TouchDesigner builds".
+and 182; for tickets 72, 92, 100, 101, 102 and 156, the records named under "TouchDesigner builds".
 
 ## When this page changes
 

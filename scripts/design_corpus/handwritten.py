@@ -1119,6 +1119,57 @@ def _component_wire_shapes():
         "operators": [op("s1", "SOP", "sphere"), op("s2", "SOP", "sphere"),
                       op("conv", "CHOP", "sopto")],
         "connections": [{"from": "s1", "to": "conv"}, {"from": "s2", "to": "conv"}]}
+    # a component as the source, and a source parameter beside the wire (ticket 168)
+    for family, kind, (sf, st) in (("CHOP", "sopto", ("SOP", "sphere")),
+                                   ("CHOP", "topto", ("TOP", "noise")),
+                                   ("CHOP", "datto", ("DAT", "table")),
+                                   ("TOP", "chopto", ("CHOP", "noise")),
+                                   ("SOP", "chopto", ("CHOP", "noise")),
+                                   ("DAT", "chopto", ("CHOP", "noise")),
+                                   ("DAT", "sopto", ("SOP", "sphere"))):
+        for src in ("shape", "shape/out1"):
+            ops = [comp("shape", [op("gen", sf, st), op("out1", sf, "out")]),
+                   op("conv", family, kind)]
+            level = {"operators": ops, "connections": [{"from": src, "to": "conv"}]}
+            out[f"conversion/{src} into {kind} {family}"] = level
+            out[f"conversion/{src} into {kind} {family}, one level down"] = {
+                "operators": [dict(comp("x", ops), connections=level["connections"])]}
+    for label, value in (("the same operator", "s1"), ("another operator", "s2"),
+                         ("another operator, an expression", "op('s2')"),
+                         ("an expression that names no one operator", "me.name")):
+        out[f"conversion/a wire and a parameter, {label}"] = {
+            "operators": [op("s1", "SOP", "sphere"), op("s2", "SOP", "sphere"),
+                          op("conv", "CHOP", "sopto", parameters={"sop": value})],
+            "connections": [{"from": "s1", "to": "conv"}]}
+    out["conversion/a SOP into chopto SOP beside its chop"] = {
+        "operators": [op("g", "SOP", "grid"), op("n", "CHOP", "noise"),
+                      op("conv", "SOP", "chopto", parameters={"chop": "n"})],
+        "connections": [{"from": "g", "to": "conv"}]}
+    # one name on two levels, or the project's own ("p" where a row names no project): each
+    # wire belongs to its own level (ticket 173)
+    def fed(name, source):
+        """A component holding ``source`` wired into ``z``, and ``z`` alone when it is None."""
+        inside = [op("z")] if source is None else [source, op("z")]
+        return comp(name, inside, [(source["name"], "z")] if source else ())
+
+    box = comp("b", [op("g", kind="noise")] + outs("out1"), [("g", "out1")])
+    for label, first, second in (
+            ("a source each", op("n", kind="noise"), op("m", kind="noise")),
+            ("a wire in one of them", op("n", kind="noise"), None),
+            ("a component of one name in each", box, box),
+            ("a component in one, an operator of its name in the other", box,
+             op("b", kind="noise")),
+            ("a palette component of one name in each", {"name": "b", "palette": "noise"},
+             {"name": "b", "palette": "noise"})):
+        out[f"same name/{label}"] = {
+            "operators": [fed("a", first), comp("x", [fed("a", second)])]}
+    out["same name/a wire at the top level only"] = {
+        "operators": [op("n", kind="noise"), op("z"), fed("a", None)],
+        "connections": [{"from": "n", "to": "z"}]}
+    for name in ("p", "project1"):
+        out[f"same name/a component named {name}"] = {
+            "operators": [dict(box, name=name), op("z")],
+            "connections": [{"from": name, "to": "z"}]}
     out["count/four levels deep"] = {
         "operators": [op("a"), comp("b", [op("x"), comp("deep", [op("y"), op("z")])])],
         "containers": [{"name": "box", "children": [op("k")], "containers": [

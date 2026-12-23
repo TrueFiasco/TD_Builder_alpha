@@ -2762,6 +2762,50 @@
   linked when it comes first. The engine's own reading of what the build writes
   (`design_parts.writer_params`) follows the same rule, and the row about this fault is
   gone from `docs/KNOWN_ISSUES.md`.
+- **A conversion operator wired from a component reads that component** (ticket 168, review
+  finding 58). The build turns the first wire into a conversion operator (`sopto`, `topto`
+  and `datto` CHOP, `chopto` TOP, SOP and DAT, `sopto` DAT) into its source parameter. It
+  kept only the last part of the source's path: a wire from `shape`, or from
+  `shape/out1`, gave `op('out1')`, which is another operator at that level or none. The
+  build answered SUCCESS, and inside a component `td_validate` called the design valid.
+  - The parameter gets the path the operator sees the source by, `op('shape/out1')`, at
+    any depth, in a `.toe` and a `.tox`. A source above the operator keeps its way up
+    (`op('../b')`).
+  - `td_validate` calls such a wire valid at the top level too, when the Out op is of the
+    family the operator reads. It refused it there ("Cannot connect SOP to CHOP").
+  - A wire and a source parameter that name two operators (`b` wired in, `"sop": "b2"`)
+    are refused by both tools in one sentence. The parameter won before and the wire was
+    lost without a word. With the same operator in both it builds as before. An
+    expression is judged only when it is `op('...')`; a SOP wired into a CHOP to SOP is
+    that operator's real input and is no second source.
+  - The rules are in `MCP/engine/core/wires.py` (`seen_from`, `source_named`,
+    `two_sources`), where both tools ask.
+  - Measured on 3,096 designs, each through `td_validate` and both builders before and
+    after: all 1,431 of the corpus with a conversion operator or a wire from a component,
+    every fourth of the rest, and the 42 hand-written ones for conversion operators. The
+    only built files that differ are those of 28 of the 33 designs written for this
+    change. 41 designs are refused now for two sources: 39 made at random, 2 written for
+    it.
+- **A wire is written for the operators of its own level only** (ticket 173). The builder
+  kept every wire under the name of the container right above it, so operators that share
+  their name and their container's name were one place. In a `.toe` and a `.tox`, all of
+  it answered with SUCCESS unless said otherwise:
+  - `a/t` and `x/a/t` were each written with the wires of both, and an operator with no
+    wire was written with the wires of an operator of its name at the top level (`t`
+    wired, `a/t` not).
+  - In a `.tox` named like a component inside it (`shape`), a wire from that component
+    was written as `out1` instead of `shape/out1`; in a `.toe`, one from a component
+    named `project1`.
+  - With a component `b` in `a` and another in `x/a`, a wire from `b` was refused by the
+    build ("more than one component in the design is reachable by that name") and valid
+    for `td_validate`. The `b` of the wire's own level is taken now, always; `b` where
+    that level has none is refused as before.
+  - Of two palette or `external_tox` components with one name, the first gave its In and
+    Out ops to both, or the second lost its wires. A palette or `external_tox` component
+    inside a component listed under `"operators"` was not known at all: a wire from it
+    was written without its Out op, and TouchDesigner drops such a wire.
+  - Every wire is kept by its path below the project now. A refusal by the build names a
+    component by that path (`x/a/b`, not `a/b`), as `td_validate` does.
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

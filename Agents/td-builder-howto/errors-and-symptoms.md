@@ -1,6 +1,6 @@
 # Errors and symptoms
 
-This file is part of the `td-builder-howto` skill. [SKILL.md](SKILL.md) says when to read it.
+Part of `td-builder-howto`. [SKILL.md](SKILL.md) says when to read this file.
 
 ## Error → root cause cheat sheet
 
@@ -19,8 +19,8 @@ This file is part of the `td-builder-howto` skill. [SKILL.md](SKILL.md) says whe
 | Built `.toe` or `.tox`, file-sync isn't pulling on-disk edits | By design: every build embeds its shader text and links no file. Design-level `"standalone": false` links each shader by relative path (`shaders/<op>.glsl`) with sync on and the answer's `files_needed` lists them; one DAT can then ask for its own file: `"file": "shaders/x.glsl", "sync": true`. |
 | Accents, dashes or quotes turn to garbage in a file-synced DAT, or its script fails with `invalid character` | The DAT reads the file as `cp1252`. Write the file as UTF-8 with no byte order mark (`open(path, "w", encoding="utf-8")`) and set `defaultreadencoding` to `utf8` on the DAT. |
 | A file-synced Text DAT module "forgot" its global variables | Editing the file on disk reloads the module: same module object, its globals back to their starting values. |
-| `comp.inputConnectors[i].connect(x)` → `Invalid number or type of arguments` | `x` is a component. Pass `x.outputConnectors[0]` (rule 4) |
-| `No module named 'PIL'` / `'scipy'` | Not installed in TD's Python. `numpy`, `cv2`, `requests` and `yaml` are. For work only on files, use them from a shell with the `python.exe` in TD's `bin` folder (rule 1). |
+| `comp.inputConnectors[i].connect(x)` → `Invalid number or type of arguments` | `x` is a component. Pass `x.outputConnectors[0]` (rule 4, `layout.md`) |
+| `No module named 'PIL'` / `'scipy'` | Not installed in TD's Python. `numpy`, `cv2`, `requests` and `yaml` are. For work only on files, use them from a shell with the `python.exe` in TD's `bin` folder (rule 1, `live.md`). |
 | `OSError: source code not available` from `inspect.getsource` on a DAT module or its function | Read the DAT's `.text` instead |
 | A Script operator cooked once and never again | It cooks when something asks for its result, then again only when something it reads changes (time, another operator). With nothing to depend on it stays at its first result. |
 | A Script operator cooks every frame | It reads a TOP that cooks every frame, so it does too. |
@@ -28,7 +28,7 @@ This file is part of the `td-builder-howto` skill. [SKILL.md](SKILL.md) says whe
 | Constant TOP colour reads lower than set when alpha is below 1 | Its `premultrgbbyalpha` toggle is on by default, so colour is multiplied by alpha (1, 0.5, 0.25 at alpha 0.5 reads 0.5, 0.25, 0.125). |
 | A live tool says TD "accepted the connection but did not answer" | The message names the reason Windows sees: busy, frozen, a dialog a script opened, minimized, cooking switched off, or closed. Call `get_td_info` once (it says why within a few seconds), then tell the user; do not retry in a loop. After a script, do not run it again: `get_mutation_status(script_id="last")` gives its result. |
 | `create_td_node`: name already exists | Use that node or pick another name |
-| Re-imported `.tox` has all-broken references | Export wrote absolute paths — should have built with relative refs from the start (see rule 5) |
+| Re-imported `.tox` has all-broken references | Export wrote absolute paths — should have built with relative refs from the start (see rule 5, `SKILL.md`) |
 | Project breaks when moved/zipped/opened elsewhere | Asset referenced by absolute path — copy assets into project folder, reference relatively |
 | Phase / uniform value won't change | Check `.expr` not just `.val` — an expression binding will override fixed values; clear the expr |
 | Need to know what a uniform holds on the GPU | No call reads it back (a GLSL TOP offers only `compileResult`). Write it into a pixel (`fragColor = vec4(uMyValue);`) and read `op.sample(x=0, y=0)`; on a GLSL POP write it into an attribute and read `points()`. |

@@ -30,7 +30,9 @@ What it never does:
     folder on purpose (its files are backed up first);
   * overwrite a copy someone edited after the install, unless ``--force``
     (the edited files are backed up first);
-  * delete a file it did not write, or delete a whole folder in one go;
+  * delete a file it did not write, or delete a whole folder in one go. The one
+    exception is ``--adopt``: after the folder's files are in the zip backup,
+    the ones the repo does not have are removed, so no stale file stays;
   * write or delete in a skill folder that is, or holds anywhere inside it, a
     link or junction, or write a backup through a linked backups folder;
   * follow a manifest entry out of its skill folder: a manifest that lists a
@@ -40,6 +42,12 @@ What it never does:
 
 Backups are zip files in ``.td-builder-skills-backups/`` in the skills folder.
 A zip file is not a skill, so the client never loads one.
+
+``SKILL.md`` is written last and files the repo dropped are removed after it,
+so a copy that stops part-way still has its old ``SKILL.md`` and no file it
+links to was removed (a file both versions have may already hold the new
+text). ``check`` also reports a link in an installed ``SKILL.md`` to a file of
+the skill folder that is not there (a ``SKILL.md`` copied alone).
 
 Commands:
     install (alias update)   install missing skills, update changed ones
@@ -66,6 +74,7 @@ import difflib
 import hashlib
 import json
 import os
+import urllib.parse
 import posixpath
 import re
 import stat
@@ -615,20 +624,64 @@ def _foreign_folders(ctx: Context, manifest: dict) -> list[str]:
                   and p.name not in manifest["skills"])
 
 
+def write_order(files: list[str]) -> list[str]:
+    """``files`` with ``SKILL.md`` moved to the end. It names the other files, so
+    it goes last: a copy that stops part-way keeps its old ``SKILL.md``, never a
+    new one that names files not written yet."""
+    return [rel for rel in files if rel != "SKILL.md"] + (["SKILL.md"] if "SKILL.md" in files else [])
+
+
 def _write_skill(ctx: Context, skill: RepoSkill, folder: Path, commit: Commit,
-                 dry_run: bool) -> tuple[dict, int]:
-    """Write every file of ``skill`` into ``folder``. Returns (files entry, links)."""
+                 dry_run: bool, done: list[str] | None = None) -> tuple[dict, int]:
+    """Write every file of ``skill`` into ``folder``, ``SKILL.md`` last. Returns
+    (files entry, links). Each file written is appended to ``done``, so a caller
+    whose write failed knows which file it was."""
     date = ctx.now.date().isoformat()
     entry_files: dict[str, dict] = {}
     links = 0
-    for rel in skill.files:
+    for rel in write_order(skill.files):
         data = (skill.src_dir / rel).read_bytes()
         out, n = render_file(skill, rel, data, commit, date)
         links += n
         entry_files[rel] = {"sha256": sha256(out), "source_sha256": source_sha256(data)}
         if not dry_run:
             _atomic_write(managed_path(folder, rel), out)
+        if done is not None:
+            done.append(rel)
     return entry_files, links
+
+
+def _same_file_as_written(folder: Path, rel: str, written: dict) -> bool:
+    """Whether ``rel``, a name not among ``written``, is one of the files just
+    written under a name that differs only in case (one file on Windows and
+    macOS). Removing it would remove the new file."""
+    p = folder / rel
+    for w in written:
+        if w.casefold() == rel.casefold() and p.exists():
+            try:
+                if os.path.samefile(p, folder / w):
+                    return True
+            except OSError:
+                return True   # cannot tell: keep it
+    return False
+
+
+def _write_failed(skill: RepoSkill, done: list[str], had_skill_md: bool, err: OSError,
+                  again: str) -> str:
+    """What a failed install left, and what to do: the message for one skill."""
+    order = write_order(skill.files)
+    if len(done) < len(order):
+        where = f"writing failed at {order[len(done)]} ({err})"
+        if had_skill_md:
+            left = ("SKILL.md is written last, so the copy still has its old SKILL.md; "
+                    "some other files may already be new")
+        else:
+            left = ("SKILL.md is written last and is not there yet, so the folder is not "
+                    "loaded as a skill")
+    else:
+        where = f"removing a file the repo no longer has failed ({err})"
+        left = "every file is new, SKILL.md included"
+    return f"{where}. {left}. Fix the cause, then run install again with {again}."
 
 
 def cmd_install(ctx: Context, wanted: list[str] | None, adopt: list[str], force: bool,
@@ -667,11 +720,14 @@ def cmd_install(ctx: Context, wanted: list[str] | None, adopt: list[str], force:
                             f"{skill.name} to take it over (its files are backed up first).")
                     refused = True
                     continue
-                to_back_up = ("old", _files_on_disk(folder))
+                on_disk = _files_on_disk(folder)
+                to_back_up = ("old", on_disk)
                 action = "adopted and updated"
+                # Backed up first; the ones the repo does not have go after the writes.
+                old_files: dict = {rel: {} for rel in on_disk}
             else:
                 action = "installed"
-            old_files: dict = {}
+                old_files = {}
         else:
             d = drift_of(entry, folder, skill)
             if d.edited and not force:
@@ -688,21 +744,26 @@ def cmd_install(ctx: Context, wanted: list[str] | None, adopt: list[str], force:
             action = "updated"
             old_files = entry.get("files", {})
 
+        done: list[str] = []
+        had_skill_md = (folder / "SKILL.md").is_file()
+        gone: list[str] = []
         try:
             if to_back_up and not dry_run:
                 z = backup(ctx.target, skill.name, folder, to_back_up[1], ctx.stamp)
                 backup_note = (f"; the {to_back_up[0]} files are backed up in "
                                f"{z.relative_to(ctx.target).as_posix()}")
-            files, links = _write_skill(ctx, skill, folder, commit, dry_run)
-            # Files this script wrote before that the repo no longer has. An edited
+            files, links = _write_skill(ctx, skill, folder, commit, dry_run, done)
+            # After SKILL.md: files this script wrote before, or on --adopt the
+            # folder's files (all in the zip), that the repo no longer has. An edited
             # one was refused above, or backed up with --force.
-            for rel in old_files:
-                if rel not in files and not dry_run:
+            gone = [rel for rel in old_files
+                    if rel not in files and not _same_file_as_written(folder, rel, files)]
+            for rel in gone:
+                if not dry_run:
                     _remove_file_and_empty_parents(folder, rel)
         except OSError as e:
             again = f"--adopt {skill.name}" if entry is None else "--force"
-            ctx.say(f"{label} writing failed ({e}); the copy may be half written. "
-                    f"Fix the cause, then run install again with {again}.")
+            ctx.say(f"{label} {_write_failed(skill, done, had_skill_md, e, again)}")
             refused = True
             continue
         manifest["skills"][skill.name] = {
@@ -717,8 +778,14 @@ def cmd_install(ctx: Context, wanted: list[str] | None, adopt: list[str], force:
         changed = True
         extra = f", {links} link(s) out of the skill folder made plain text" if links else ""
         dirty = " plus uncommitted changes" if commit.dirty else ""
+        removed = ""
+        if gone:
+            kept = ", kept in the zip" if entry is None else ""
+            removed = (f"; {'would remove' if dry_run else 'removed'} (not in the repo"
+                       f"{kept}): {_list(gone)}")
         ctx.say(f"{label} {verb + ' ' if verb else ''}{action} from commit "
-                f"{commit.short or 'unknown'}{dirty} ({len(files)} file(s){extra}){backup_note}")
+                f"{commit.short or 'unknown'}{dirty} ({len(files)} file(s){extra})"
+                f"{backup_note}{removed}")
 
     # Skills this script installed that the repo no longer has.
     repo_names = {s.name for s in ctx.skills}
@@ -811,8 +878,7 @@ def cmd_uninstall(ctx: Context, wanted: list[str] | None, force: bool, dry_run: 
     return 1 if refused else 0
 
 
-def _compare_unmanaged(skill: RepoSkill, folder: Path) -> str:
-    """How a copy this script did not write compares with the repo's SKILL.md."""
+def _compare_skill_md(skill: RepoSkill, folder: Path) -> str:
     p = folder / "SKILL.md"
     if not p.is_file():
         return "it has no SKILL.md"
@@ -825,6 +891,67 @@ def _compare_unmanaged(skill: RepoSkill, folder: Path) -> str:
     a, b = installed.split("\n"), repo_text.split("\n")
     changed = sum(1 for line in difflib.ndiff(a, b) if line[:1] in "+-")
     return f"its SKILL.md differs from the repo ({changed} line(s) added or removed)"
+
+
+def _compare_unmanaged(skill: RepoSkill, folder: Path) -> str:
+    """How a copy this script did not write compares with the repo, file by file:
+    its ``SKILL.md``, the repo's files it lacks, the files it has that the repo
+    does not, and the other files that differ (line endings aside)."""
+    notes = [_compare_skill_md(skill, folder)]
+    on_disk = set(_files_on_disk(folder))
+    lacks = [rel for rel in skill.files if rel not in on_disk]
+    if lacks:
+        notes.append(f"it lacks {len(lacks)} of the repo's {len(skill.files)} files: {_list(lacks)}")
+    extra = sorted(on_disk - set(skill.files))
+    if extra:
+        notes.append(f"it has {len(extra)} file(s) the repo does not: {_list(extra)}")
+    differ = []
+    for rel in skill.files:
+        if rel == "SKILL.md" or rel not in on_disk:
+            continue
+        repo_bytes = render_file(skill, rel, (skill.src_dir / rel).read_bytes(), None, None)[0]
+        if source_sha256((folder / rel).read_bytes()) != source_sha256(repo_bytes):
+            differ.append(rel)
+    if differ:
+        notes.append(f"other files that differ from the repo: {_list(differ)}")
+    return "; ".join(notes)
+
+
+def missing_linked_files(folder: Path) -> list[str]:
+    """Files of the skill folder that ``folder/SKILL.md`` links to and that are
+    not there, as folder-relative posix paths, sorted. Only links that stay in
+    the folder count (a link out of it is plain text in an installed copy);
+    fenced code is skipped, as the install's own link rewrite skips it."""
+    p = folder / "SKILL.md"
+    if not p.is_file():
+        return []
+    text = p.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+    missing: set[str] = set()
+    in_fence = False
+    for line in text.split("\n"):
+        if _FENCE_RE.match(line):
+            in_fence = not in_fence
+            continue
+        if in_fence:
+            continue
+        for m in _LINK_RE.finditer(line):
+            target = m.group(3)
+            if target.startswith("#") or target.startswith("/") or _SCHEME_RE.match(target):
+                continue
+            path = urllib.parse.unquote(target.split("#", 1)[0].split("?", 1)[0])
+            rel = posixpath.normpath(path) if path else ""
+            if not rel or rel == "." or rel.startswith("../") or rel == "..":
+                continue
+            if not stays_inside(folder, rel) or not (folder / rel).exists():
+                missing.add(rel)
+    return sorted(missing)
+
+
+def _missing_links_note(folder: Path) -> str | None:
+    missing = missing_linked_files(folder)
+    if not missing:
+        return None
+    return f"SKILL.md links {len(missing)} file(s) the folder does not have: {_list(missing)}"
 
 
 def cmd_check(ctx: Context, wanted: list[str] | None) -> int:
@@ -842,8 +969,10 @@ def cmd_check(ctx: Context, wanted: list[str] | None) -> int:
         label = f"  {skill.name}:"
         if entry is None:
             if folder.exists():
+                broken = _missing_links_note(folder)
                 ctx.say(f"{label} NOT OURS - a folder of that name exists but this script did "
-                        f"not install it; {_compare_unmanaged(skill, folder)}. "
+                        f"not install it; {_compare_unmanaged(skill, folder)}"
+                        f"{'; ' + broken if broken else ''}. "
                         f"`install --adopt {skill.name}` takes it over.")
                 drift = True
             else:
@@ -874,7 +1003,10 @@ def cmd_check(ctx: Context, wanted: list[str] | None) -> int:
             notes.append("written by an older version of this script")
         if d.extra:
             notes.append(f"files this script did not write (left alone): {_list(d.extra)}")
-        if not d.copy_ok or not d.repo_ok:
+        broken = _missing_links_note(folder)
+        if broken:
+            notes.append(broken)
+        if not d.copy_ok or not d.repo_ok or broken:
             drift = True
             ctx.say(f"{label} DRIFT - " + "; ".join(notes))
         else:
@@ -883,8 +1015,10 @@ def cmd_check(ctx: Context, wanted: list[str] | None) -> int:
                     f"{entry.get('commit_short') or 'unknown'}){tail}")
 
     for name in sorted(n for n in manifest["skills"] if n not in repo_names):
+        folder = ctx.target / name
+        broken = None if link_refusal(folder) else _missing_links_note(folder)
         ctx.say(f"  {name}: installed by this script but no longer in the repo "
-                "(`install --prune` removes it)")
+                f"(`install --prune` removes it){'; ' + broken if broken else ''}")
         drift = True
     for name in _foreign_folders(ctx, manifest):
         if name not in repo_names:

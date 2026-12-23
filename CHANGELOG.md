@@ -297,6 +297,14 @@
   repairs them. The skill lint holds `SKILL.md` to 16,000 characters and 250 lines (was
   42,000 and 500). An installed copy changes only when `scripts/install_skills.py install`
   is run.
+- **Every file of the how-to skill is one read away from its core** (ticket 113, after ticket
+  112). `reference.md` is folded in and gone: the GLSL check by hand is in `glsl.md`; the
+  old-name search, the notes on the wiring, listing and cook-cost tools and the error check
+  after an edit are in `live.md`, which now starts with a list of its sections. Eight
+  sentences that only repeated a tool's own description are dropped. A mention of a numbered
+  rule names the file that holds it, and `SKILL.md` no longer says to read "this whole file".
+  Its session-start steps are for a project open in TouchDesigner, not for an offline build.
+  `offline.md` names `td-network-analysis` for a project file the agent did not build.
 - **The skill names the expert prompts** (ticket 20): `td-builder-howto` lists the six
   experts, what each is for and when to fetch it, and a test keeps the table, the expert
   folders and `get_expert_prompt` in step. Its manual GLSL compile check and old-name
@@ -456,6 +464,17 @@
   - *The result of the full trial is there* (ticket 93; one unknown word on 5,357 menus of
     TouchDesigner 2025.33550). It names 72 menus on 41 operators; with the four of Ouster TOP,
     which it did not try again, the next KB marks 76. The file holds names only.
+- **The KB says what a new operator starts with, where that is not the declared default**
+  (ticket 101, the KB half; build code and data only, takes effect at the next KB rebuild, no KB
+  was built here). An operator made in TouchDesigner 2025.33550 starts elsewhere on 199
+  parameters of 135 operators: time slicing is on for 69 CHOPs, a Camera COMP stands at `tz` 5,
+  a Render TOP is 1280 x 720. Each of these parameter records gets `starts_at`,
+  `{"val": ...}` or `{"expr": ...}`; `default` stays as it is. 13 of them name an operator that
+  a built file may not hold and say so with `points_at`. `metadata.starts_measured_on` names the
+  TouchDesigner build. The values come from ticket 92's measurement through the new
+  `kb_build/gen_starting_values.py`, none is typed by hand, and none comes from the machine it was
+  measured on. No search text changes, and no answer of the server is changed here; the long
+  forms (`compact=false`) pass the field on.
 - **The documents no longer say the live bridge cannot be kept to this machine.**
   Three places said the Web Server DAT binds every interface and cannot be
   restricted. Measured on TouchDesigner 2025.33070: left blank, its Local Address
@@ -612,6 +631,22 @@
 - **An overlap advisory in `td_validate` and `td_build_project`** (ticket 17, offline
   half): they name nodes that would overlap once built, docked helper DATs included
   (advisory, never an error).
+- **The rule for menu values, and an index of the KB's menu lists** (ticket 106, part A; two
+  new engine modules that nothing calls yet, so no build and no `td_validate` answer changes).
+  A menu parameter takes one of the menu's words; designs often hold its label, a position or
+  a misspelt word.
+  - `MCP/engine/core/menu_rule.py` judges one value. It writes the menu's own word only where
+    that is certain: an old word, another case, the whole label, the same letters and digits
+    (`hard_light` for `hardlight`), or a position no entry contradicts. Anything else is
+    refused with the menu's words and labels, the likely word if there is one, and
+    `{"raw": ...}` as the way to write the value unchecked. Render TOP `antialias` 4 is
+    refused: position 4 is `aa16`, and an entry `aa4` exists.
+  - `MCP/engine/core/menu_index.py` finds the KB's record for a node's parameter, also under
+    an old parameter name. It computes `menus_digest` again (ticket 95), and only a list the
+    KB build compared with TouchDesigner, unchanged since, lets the rule refuse. The published
+    KB 0.2.2 carries no such record, so on it nothing would be refused.
+  - On the staged KB for 2025.33550 the rule writes no wrong entry for 86,297 spelled labels
+    (482 refused), and for 27,561 position numbers it writes 25,800 and refuses 1,761.
 - **A skill installer with a manifest and a drift check** (ticket 23):
   `scripts/install_skills.py` (`install`/`update`, `check`, `uninstall`) copies every
   `Agents/<folder>/SKILL.md` and the files beside it, writes `.td-builder-skills.json`
@@ -1335,6 +1370,25 @@
   and a linked backups folder stops the run; before, `install` wrote through a junction
   and `uninstall` deleted through it. The tests make real junctions on Windows, inside
   pytest's temporary folder only.
+- **The skill installer handles a skill that grew from one file into a folder** (ticket 115,
+  `scripts/install_skills.py`; the how-to skill becomes a short `SKILL.md` with domain files
+  beside it). Four cases of a user who has the old one-file skill:
+  - `SKILL.md` is written last and files the repo dropped are removed after it. Before, it
+    was written first (it sorts first), so an install that failed part-way left a new core
+    whose map named files not written yet. A failed write now says where it stopped and that
+    the copy still has its old `SKILL.md` (`writing failed at domain/python.md (locked).
+    SKILL.md is written last, so the copy still has its old SKILL.md; ...`).
+  - `check` compares a folder it did not install file by file, not by `SKILL.md` alone: it
+    names the repo's files the copy lacks, the files it has that the repo does not, and the
+    other files that differ.
+  - `install --adopt` removes the folder's files that the repo does not have, after they are
+    in the zip, and names them (`removed (not in the repo, kept in the zip): reference.md`).
+    Before, a file the repo had dropped stayed in the adopted folder.
+  - `check` reports a link in an installed `SKILL.md` to a file of its folder that is not
+    there (`SKILL.md links 2 file(s) the folder does not have: ...`), in a copy it installed
+    and in one it did not, and exits 1. This is the `SKILL.md` copied alone over the old one.
+  The tests grow their own skill folders in pytest's temporary folders; none reads or
+  writes a real skills folder.
 - **A rebuild into a OneDrive folder works** (ticket 71). Every build leaves its
   working folder `<name>.toe.dir` / `<name>.tox.dir` and its `.toc` beside the output
   (the agent-eval scorer and the builder tests read them; that stays as it was), and the

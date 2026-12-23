@@ -1,6 +1,6 @@
 # Python callbacks and Execute DATs
 
-This file is part of the `td-builder-howto` skill. [SKILL.md](SKILL.md) says when to read it.
+Part of `td-builder-howto`. [SKILL.md](SKILL.md) says when to read this file.
 
 ### 6. Execute DAT firing semantics — parexec gotchas
 

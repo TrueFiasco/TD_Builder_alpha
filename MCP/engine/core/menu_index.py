@@ -14,6 +14,7 @@ Standard library and ``paths`` only, so a process without the rest of the engine
 import hashlib
 import json
 import logging
+import os
 import threading
 from typing import Dict, Iterator, NamedTuple, Optional
 
@@ -125,8 +126,71 @@ def menus_digest(operators) -> str:
     return hashlib.sha256(text.encode("ascii")).hexdigest()
 
 
+# --- the hints for the live edit tools ------------------------------------------------
+# Live, the webserver component judges a value by TouchDesigner's own list at that moment.
+# Three things that list cannot say come from the KB, and the live client sends them with
+# each write call: a menu's old words, that the machine fills it, that it keeps any word.
+def hint_key(name) -> str:
+    """The key of an operator's row: its name in lower-case letters and digits ("Movie File
+    In TOP" -> "moviefileintop"). TouchDesigner's own label and family read the same, so
+    the component finds its row without a KB."""
+    return "".join(c for c in str(name).lower() if c.isalnum())
+
+
+def hints_of(registry: dict) -> Dict[str, dict]:
+    """``{operator key: {"old": {parameter: {old word: current word}}, "machine":
+    [parameter, ...], "any": [parameter, ...]}}`` for every operator that has any of the
+    three; a row holds only what it has. They follow from the records themselves, whether
+    or not the lists were compared with TouchDesigner. Two records of one name that
+    disagree give nothing."""
+    table: Dict[str, dict] = {}
+    for op in registry.get("operators") or ():
+        entry = _entry(op)
+        row = table.get(hint_key(entry.name), {})
+        for param, menu in entry.menus.items():
+            if menu.get("former_words"):
+                row.setdefault("old", {})[param] = dict(menu["former_words"])
+            if menu.get("machine_menu"):
+                row.setdefault("machine", []).append(param)
+            if menu.get("keeps_any_word"):
+                row.setdefault("any", []).append(param)
+        if row:
+            table[hint_key(entry.name)] = row
+    return table
+
+
+_lock = threading.Lock()        # one read of the file at a time
+_hints = (None, None)           # (the file, its table)
+
+
+def live_hints(path=None) -> Dict[str, dict]:
+    """``hints_of`` the installed KB, read at the first call (2 to 3 s, a peak of some 340 MB
+    that is released) and kept: the few rows, not the index. Without a KB file the table is
+    empty and the next call looks again. ``path``: the registry file, for a caller that
+    cannot import ``paths`` (the live server has neither the repository root nor the engine
+    on its path)."""
+    global _hints
+    if path is None:
+        from paths import KB_OPERATORS as path  # lazy: repo-root module
+    path = os.fspath(path)
+    with _lock:
+        kept, table = _hints
+        if kept == path:
+            return table
+        try:
+            with open(path, encoding="utf-8") as f:
+                table = hints_of(json.load(f))
+        except FileNotFoundError:
+            return {}
+        except Exception as e:  # noqa: BLE001 - a broken KB file is the KB check's to report
+            logger.error("KB/operators.json cannot be read (%s); the live tools get no menu "
+                         "hints", e)
+            table = {}
+        _hints = (path, table)
+        return table
+
+
 # --- the installed KB ---------------------------------------------------------------
-_lock = threading.Lock()
 _installed = (None, None)       # (the file, its index)
 
 

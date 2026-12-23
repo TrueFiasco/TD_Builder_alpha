@@ -592,9 +592,12 @@ def test_update_names_values_read_back_differently(live, api, service, monkeypat
     assert "amp" not in text.split("Read back")[1]
 
 
-def test_update_all_as_asked_is_a_short_confirmation(live):
+def test_update_all_as_asked_is_a_short_confirmation(live, live_server):
     data = {"success": True, "data": {"updated": ["amp"], "failed": [],
                                       "readBackChecked": 1, "readBackDiffers": {},
+                                      # MCP API 1.17.0: no menu was involved
+                                      "menuRule": live_server.td_live_client._menu_rule(),
+                                      "menuChecked": 0, "menuRepaired": {},
                                       "undo": {"step": "TD Builder: update_td_node_parameters /p/n",
                                                "recorded": True}}}
     _, text, _ = live("update_td_node_parameters",

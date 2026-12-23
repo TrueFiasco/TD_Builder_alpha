@@ -33,6 +33,13 @@ MIN_START = 3           # the shortest value, and word, that can "start alike"
 MAX_WORDS = 12          # words of the menu printed in a message
 MAX_CANDIDATES = 4      # likely words named in a message
 
+# Menus TouchDesigner fills from the machine it runs on (its addresses, fonts, devices and
+# ports), by parameter name: the KB build's list, kb_build/machine_menus.NAMES (a test
+# compares the two). A KB record carries its own mark, so only a caller without the KB reads
+# this: the webserver component, which judges with TouchDesigner's own list.
+MACHINE_NAMES = frozenset({"localaddress", "targetaddress", "font", "typeface", "device", "port",
+                           "serialport", "sensor", "camera", "sendername"})
+
 NUMBER_CODE = "MENU_INDEX_NOT_TOKEN"    # a number where a word is needed
 WORD_CODE = "INVALID_MENU_VALUE"        # a text that is no word of the menu
 

@@ -3561,7 +3561,7 @@
   ]
  },
  "create.parameters_set": {
-  "input": "f99544eba6df68cf",
+  "input": "beb2c1856600a536",
   "events": [
    {
     "method": "POST",
@@ -3579,7 +3579,7 @@
   ]
  },
  "create.one_parameter_set": {
-  "input": "7151f5b125e88fba",
+  "input": "2e643e5cd6cd2ff6",
   "events": [
    {
     "method": "POST",
@@ -3597,7 +3597,7 @@
   ]
  },
  "create.parameters_read_back_differs": {
-  "input": "3616cf34f89eec01",
+  "input": "244efe42b6e0f2b2",
   "events": [
    {
     "method": "POST",
@@ -3615,7 +3615,7 @@
   ]
  },
  "create.parameters_failed": {
-  "input": "3034a120726a9aa8",
+  "input": "4cdccda7d6afe1f0",
   "events": [
    {
     "method": "POST",
@@ -3633,7 +3633,7 @@
   ]
  },
  "create.one_parameter_failed_none_set": {
-  "input": "4568d91b9f65a107",
+  "input": "0b8efdd15fb3534a",
   "events": [
    {
     "method": "POST",
@@ -3651,7 +3651,7 @@
   ]
  },
  "create.glsl_sidecars_ok": {
-  "input": "6527e3ededeae14c",
+  "input": "8d1266b1022c02ba",
   "events": [
    {
     "method": "POST",
@@ -3669,7 +3669,7 @@
   ]
  },
  "create.older_no_glsl_sidecars": {
-  "input": "41593f96e7ca8d9d",
+  "input": "31f65e62aac22a6d",
   "events": [
    {
     "method": "POST",
@@ -3687,7 +3687,7 @@
   ]
  },
  "create.older_no_glsl_receipt": {
-  "input": "8c66bfa30c2696c6",
+  "input": "e36e5c25e1c7706f",
   "events": [
    {
     "method": "POST",
@@ -3705,7 +3705,7 @@
   ]
  },
  "create.glsl_no_shader": {
-  "input": "6639f8fd60ec07dc",
+  "input": "7f62f2a24dce86be",
   "events": [
    {
     "method": "POST",
@@ -3723,7 +3723,7 @@
   ]
  },
  "create.glsl_compile_failed": {
-  "input": "43da02a9f4af25e6",
+  "input": "a14ebb29a1487942",
   "events": [
    {
     "method": "POST",
@@ -3849,7 +3849,7 @@
   ]
  },
  "create.alias_name_and_properties": {
-  "input": "90137884b25c44e7",
+  "input": "66107bb1280a2426",
   "events": [
    {
     "method": "POST",
@@ -4056,7 +4056,7 @@
   ]
  },
  "create.older_no_position_only_parameters_asked": {
-  "input": "586ba857689960ae",
+  "input": "f26c46871f40f28c",
   "events": [
    {
     "method": "POST",
@@ -4110,7 +4110,7 @@
   ]
  },
  "create.older_report_without_read_back_count": {
-  "input": "ce36d2b46430aadb",
+  "input": "96dfa6aa5c2014fe",
   "events": [
    {
     "method": "POST",
@@ -4181,8 +4181,134 @@
    }
   ]
  },
+ "create.menu_word_listed": {
+  "input": "5415f4cc4132fb08",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/nodes",
+    "body": "{\"parentPath\":\"/project1\",\"nodeType\":\"lfoCHOP\",\"nodeName\":\"lfo1\",\"nodeX\":200,\"nodeY\":-100,\"parameters\":{\"wavetype\":\"tri\"}}",
+    "read_timeout": 60.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Created node: lfo1 (lfoCHOP) at /project1/lfo1\n1 parameter set, read back as asked.\nPlaced at (200, -100); docked helpers moved with it."
+   }
+  ]
+ },
+ "create.menu_repaired": {
+  "input": "f46b4e27f010cbce",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/nodes",
+    "body": "{\"parentPath\":\"/project1\",\"nodeType\":\"lfoCHOP\",\"nodeName\":\"lfo1\",\"nodeX\":200,\"nodeY\":-100,\"parameters\":{\"wavetype\":\"Triangle\",\"seed\":2}}",
+    "read_timeout": 60.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Created node: lfo1 (lfoCHOP) at /project1/lfo1\n2 parameters set, read back as asked.\nwavetype: 'Triangle' written as 'tri' (the label of that word).\nPlaced at (200, -100); docked helpers moved with it."
+   }
+  ]
+ },
+ "create.menu_value_refused": {
+  "input": "8d7b0b2af4728064",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/nodes",
+    "body": "{\"parentPath\":\"/project1\",\"nodeType\":\"lfoCHOP\",\"nodeName\":\"lfo1\",\"nodeX\":200,\"nodeY\":-100,\"parameters\":{\"seed\":2,\"wavetype\":\"cpr\"}}",
+    "read_timeout": 60.0
+   }
+  ],
+  "failure": true,
+  "content": [
+   {
+    "type": "text",
+    "text": "Created node: lfo1 (lfoCHOP) at /project1/lfo1\n⚠️ The node was created, but 1 parameter was NOT set:\n  - wavetype: lfo1 (LFO CHOP): 'wavetype' has no word 'cpr' in TouchDesigner 2025.33550. Its words: sin (Sine), normal (Gaussian), tri (Triangle), ramp (Ramp). Only if TouchDesigner really takes this value here, for example on another build or in a list a device fills: {\"raw\": \"cpr\"}.\nThe node stays. Fix the names (get_td_node_parameters lists them) and set them with update_td_node_parameters on /project1/lfo1; do not create it again.\n1 parameter set, read back as asked.\nPlaced at (200, -100); docked helpers moved with it."
+   }
+  ]
+ },
+ "create.menu_raw_and_hints": {
+  "input": "a65c4be5f05da070",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/nodes",
+    "body": "{\"parentPath\":\"/project1\",\"nodeType\":\"renderTOP\",\"nodeName\":\"render1\",\"nodeX\":200,\"nodeY\":-100,\"parameters\":{\"antialias\":\"aa16mid\",\"channel\":\"anything\",\"seed\":2},\"menuRaw\":[\"channel\"],\"menuHints\":{\"rendertop\":{\"old\":{\"antialias\":{\"aa16mid\":\"aa8\"}}}}}",
+    "read_timeout": 60.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Created node: render1 (renderTOP) at /project1/render1\n3 parameters set, read back as asked.\nantialias: 'aa16mid' written as 'aa8' (an old word of this menu).\nPlaced at (200, -100); docked helpers moved with it."
+   }
+  ]
+ },
+ "create.older_no_menu_check": {
+  "input": "902ada56d24706bf",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/nodes",
+    "body": "{\"parentPath\":\"/project1\",\"nodeType\":\"lfoCHOP\",\"nodeName\":\"lfo1\",\"nodeX\":200,\"nodeY\":-100,\"parameters\":{\"wavetype\":\"tri\"}}",
+    "read_timeout": 60.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Created node: lfo1 (lfoCHOP) at /project1/lfo1\n1 parameter set, read back as asked.\nThis webserver component is older than this client (MCP API before 1.17.0) and does not check menu values: a word a menu does not list becomes the menu's first entry without an error (measured on TouchDesigner 2025.33550; 78 menus keep any word).\nPlaced at (200, -100); docked helpers moved with it."
+   }
+  ]
+ },
+ "create.older_no_menu_check_no_word_written": {
+  "input": "c937aeadff8207b2",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/nodes",
+    "body": "{\"parentPath\":\"/project1\",\"nodeType\":\"lfoCHOP\",\"nodeName\":\"lfo1\",\"nodeX\":200,\"nodeY\":-100,\"parameters\":{\"amp\":0.5}}",
+    "read_timeout": 60.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Created node: lfo1 (lfoCHOP) at /project1/lfo1\n1 parameter set, read back as asked.\nPlaced at (200, -100); docked helpers moved with it."
+   }
+  ]
+ },
+ "create.older_menu_rule": {
+  "input": "41021d670d2da85a",
+  "events": [
+   {
+    "method": "POST",
+    "url": "/api/nodes",
+    "body": "{\"parentPath\":\"/project1\",\"nodeType\":\"lfoCHOP\",\"nodeName\":\"lfo1\",\"nodeX\":200,\"nodeY\":-100,\"parameters\":{\"wavetype\":\"tri\"}}",
+    "read_timeout": 60.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Created node: lfo1 (lfoCHOP) at /project1/lfo1\n1 parameter set, read back as asked.\nThis webserver component judges menu values by rule 0 and this client has rule 1: update the component, which has the older one.\nPlaced at (200, -100); docked helpers moved with it."
+   }
+  ]
+ },
  "update.read_back_as_asked": {
-  "input": "667c172215e6424b",
+  "input": "6523385b27e36497",
   "events": [
    {
     "method": "PATCH",
@@ -4200,7 +4326,7 @@
   ]
  },
  "update.read_back_differs": {
-  "input": "977843a108242e9a",
+  "input": "2552673dd902236a",
   "events": [
    {
     "method": "PATCH",
@@ -4218,7 +4344,7 @@
   ]
  },
  "update.many_differ": {
-  "input": "50d842810bf74111",
+  "input": "3c6db24e6740c656",
   "events": [
    {
     "method": "PATCH",
@@ -4236,7 +4362,7 @@
   ]
  },
  "update.nothing_checked": {
-  "input": "680e20409cf803db",
+  "input": "0ccef7aea6b085dc",
   "events": [
    {
     "method": "PATCH",
@@ -4254,7 +4380,7 @@
   ]
  },
  "update.partly_done": {
-  "input": "e29aee0c2e8a1257",
+  "input": "ae9ea6bda873342c",
   "events": [
    {
     "method": "PATCH",
@@ -4272,7 +4398,7 @@
   ]
  },
  "update.partly_done_differs": {
-  "input": "a473ad12733a970e",
+  "input": "ac1ea5367101c058",
   "events": [
    {
     "method": "PATCH",
@@ -4290,7 +4416,7 @@
   ]
  },
  "update.glsl_ok": {
-  "input": "4f9da679b3d202d2",
+  "input": "b18724374ed2c0fb",
   "events": [
    {
     "method": "PATCH",
@@ -4308,7 +4434,7 @@
   ]
  },
  "update.older_no_glsl_receipt": {
-  "input": "0d07538d59dbf82b",
+  "input": "91655ef4840983ab",
   "events": [
    {
     "method": "PATCH",
@@ -4326,7 +4452,7 @@
   ]
  },
  "update.older_no_missing_output_attributes": {
-  "input": "15d71221c98035cf",
+  "input": "07050439ea581a2c",
   "events": [
    {
     "method": "PATCH",
@@ -4344,7 +4470,7 @@
   ]
  },
  "update.glsl_no_shader": {
-  "input": "b6a9fb29d4d48d6f",
+  "input": "f6664b69c2664450",
   "events": [
    {
     "method": "PATCH",
@@ -4362,7 +4488,7 @@
   ]
  },
  "update.glsl_no_shader_empty_dat": {
-  "input": "a48e252651c9f065",
+  "input": "ed0d7bb589d4aa73",
   "events": [
    {
     "method": "PATCH",
@@ -4380,7 +4506,7 @@
   ]
  },
  "update.glsl_no_shader_none_set": {
-  "input": "2c26afd8c6d79c7c",
+  "input": "cdc24e6f6ec33fe3",
   "events": [
    {
     "method": "PATCH",
@@ -4398,7 +4524,7 @@
   ]
  },
  "update.glsl_no_shader_none_of_several_set": {
-  "input": "ecde3dbf04f6b0c0",
+  "input": "3e0ca6d67a747eb0",
   "events": [
    {
     "method": "PATCH",
@@ -4416,7 +4542,7 @@
   ]
  },
  "update.glsl_no_shader_to_check": {
-  "input": "ec04f672de698eef",
+  "input": "bd9c1bb8786e2535",
   "events": [
    {
     "method": "PATCH",
@@ -4434,7 +4560,7 @@
   ]
  },
  "update.glsl_no_compile_result": {
-  "input": "f47d36c15121f885",
+  "input": "c66cf0947e9f4e00",
   "events": [
    {
     "method": "PATCH",
@@ -4452,7 +4578,7 @@
   ]
  },
  "update.glsl_compiled_op_has_errors": {
-  "input": "dd37955b054e5d9b",
+  "input": "7e6d3922cfafc629",
   "events": [
    {
     "method": "PATCH",
@@ -4470,7 +4596,7 @@
   ]
  },
  "update.measured_top_dat_missing": {
-  "input": "6972839df565024b",
+  "input": "8a5bd03a4a7640fe",
   "events": [
    {
     "method": "PATCH",
@@ -4488,7 +4614,7 @@
   ]
  },
  "update.measured_top_dat_emptied": {
-  "input": "db45f41941bf84c3",
+  "input": "7e44740016922835",
   "events": [
    {
     "method": "PATCH",
@@ -4506,7 +4632,7 @@
   ]
  },
  "update.measured_pop_dat_emptied": {
-  "input": "a2a3bad1e751338e",
+  "input": "c135dc1edd9666af",
   "events": [
    {
     "method": "PATCH",
@@ -4524,7 +4650,7 @@
   ]
  },
  "update.measured_mat_dat_emptied": {
-  "input": "c309fedef4815fe6",
+  "input": "ce7e6b9145a89dbf",
   "events": [
    {
     "method": "PATCH",
@@ -4542,7 +4668,7 @@
   ]
  },
  "update.measured_multi_syntax_error": {
-  "input": "902584d1deaa952c",
+  "input": "d3c00a954e294fc7",
   "events": [
    {
     "method": "PATCH",
@@ -4560,7 +4686,7 @@
   ]
  },
  "update.measured_top_compiled": {
-  "input": "03d784400db1640c",
+  "input": "fd55c5d0427268ef",
   "events": [
    {
     "method": "PATCH",
@@ -4578,7 +4704,7 @@
   ]
  },
  "update.older_glsl_compile_not_said": {
-  "input": "60dd4979a4ee8fac",
+  "input": "1200b1a6c18b0cd4",
   "events": [
    {
     "method": "PATCH",
@@ -4596,7 +4722,7 @@
   ]
  },
  "update.older_glsl_no_shader_said_ok": {
-  "input": "688ad73ac300d2d1",
+  "input": "d6729acded23c6ca",
   "events": [
    {
     "method": "PATCH",
@@ -4614,7 +4740,7 @@
   ]
  },
  "update.glsl_failed": {
-  "input": "299672567d9e681b",
+  "input": "3d21347a24b05b46",
   "events": [
    {
     "method": "PATCH",
@@ -4632,7 +4758,7 @@
   ]
  },
  "update.glsl_not_glsl": {
-  "input": "48a5340c59af073f",
+  "input": "5783c9948fafb43f",
   "events": [
    {
     "method": "PATCH",
@@ -4650,7 +4776,7 @@
   ]
  },
  "update.older_not_read_back": {
-  "input": "a4e644baa1182d66",
+  "input": "f74b9e909040c677",
   "events": [
    {
     "method": "PATCH",
@@ -4668,7 +4794,7 @@
   ]
  },
  "update.older_partly_done_not_read_back": {
-  "input": "9bb1c84b2993e2fc",
+  "input": "fa7820995b716c79",
   "events": [
    {
     "method": "PATCH",
@@ -4699,7 +4825,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 2 parameters (not read back: this webserver component is older than this client).\nNot undoable: this webserver component is older than this client (MCP API before 1.9.0), so Ctrl+Z in TouchDesigner does not take this edit back. Swap in the current mcp_webserver_base.tox to make each edit one undo step."
+    "text": "Updated 2 parameters (not read back: this webserver component is older than this client).\nThis webserver component is older than this client (MCP API before 1.17.0) and does not check menu values: a word a menu does not list becomes the menu's first entry without an error (measured on TouchDesigner 2025.33550; 78 menus keep any word).\nNot undoable: this webserver component is older than this client (MCP API before 1.9.0), so Ctrl+Z in TouchDesigner does not take this edit back. Swap in the current mcp_webserver_base.tox to make each edit one undo step."
    }
   ]
  },
@@ -4783,6 +4909,312 @@
    {
     "type": "text",
     "text": "update_td_node_parameters was not run: unknown argument `parameters` (the argument is `properties` (a JSON object of name: value)); missing `properties`. It takes: node_path, properties. Nothing was sent to TouchDesigner; call it again with the right names."
+   }
+  ]
+ },
+ "update.menu_word_listed": {
+  "input": "378d37be92e225d7",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/lfo1\",\"properties\":{\"wavetype\":\"tri\"}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 1 parameters, read back as asked."
+   }
+  ]
+ },
+ "update.menu_repaired": {
+  "input": "be0c1f09a5c2ad03",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/lfo1\",\"properties\":{\"wavetype\":\"Gaussian\",\"seed\":2}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 2 parameters, read back as asked.\nwavetype: 'Gaussian' written as 'normal' (the label of that word)."
+   }
+  ]
+ },
+ "update.menu_repaired_case_and_position": {
+  "input": "131cb09e2d550261",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/render1\",\"properties\":{\"wavetype\":\"TRI\",\"antialias\":{\"mode\":\"constant\",\"val\":3}}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 2 parameters, read back as asked.\nwavetype: 'TRI' written as 'tri' (case).\nantialias: 3 written as 'aa8' (position 3 of the menu; write the word)."
+   }
+  ]
+ },
+ "update.menu_value_refused": {
+  "input": "9245c0ff1ba76f36",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/lfo1\",\"properties\":{\"seed\":2,\"wavetype\":\"cpr\"}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": true,
+  "content": [
+   {
+    "type": "text",
+    "text": "PARTLY DONE on /project1/lfo1: 1 of 2 parameters set (seed); NOT set:\n  - wavetype: lfo1 (LFO CHOP): 'wavetype' has no word 'cpr' in TouchDesigner 2025.33550. Its words: sin (Sine), normal (Gaussian), tri (Triangle), ramp (Ramp). Only if TouchDesigner really takes this value here, for example on another build or in a list a device fills: {\"raw\": \"cpr\"}.\nThe ones set stay set. Fix the names or values not set (get_td_node_parameters lists the node's parameters) and send only those again.\nThe ones set read back as asked."
+   }
+  ]
+ },
+ "update.menu_number_refused_beside_a_repair": {
+  "input": "dba863c67026bbab",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/render1\",\"properties\":{\"antialias\":4,\"wavetype\":\"Sine\"}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": true,
+  "content": [
+   {
+    "type": "text",
+    "text": "PARTLY DONE on /project1/render1: 1 of 2 parameters set (wavetype); NOT set:\n  - antialias: render1 (Render TOP): 'antialias' is a menu and takes one of its words, not the number 4. The menu has 4 words, positions 0 to 3. aa4 (4x) carries the number 4. Its words in TouchDesigner 2025.33550: aa1 (1x (Off)), aa2 (2x), aa4 (4x), aa8 (8x). Only if TouchDesigner really takes this value here, for example on another build or in a list a device fills: {\"raw\": 4}.\nThe ones set stay set. Fix the names or values not set (get_td_node_parameters lists the node's parameters) and send only those again.\nThe ones set read back as asked.\nwavetype: 'Sine' written as 'sin' (the label of that word)."
+   }
+  ]
+ },
+ "update.menu_only_value_refused": {
+  "input": "8595c148e1cc340e",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/lfo1\",\"properties\":{\"wavetype\":\"cpr\"}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": true,
+  "content": [
+   {
+    "type": "text",
+    "text": "Failed: Failed to update any properties (wavetype: lfo1 (LFO CHOP): 'wavetype' has no word 'cpr' in TouchDesigner 2025.33550. Its words: sin (Sine), normal (Gaussian), tri (Triangle), ramp (Ramp). Only if TouchDesigner really takes this value here, for example on another build or in a list a device fills: {\"raw\": \"cpr\"}.)\nNothing was set on /project1/lfo1 (asked: wavetype). Check the names with get_td_node_parameters."
+   }
+  ]
+ },
+ "update.menu_raw_written_as_it_is": {
+  "input": "b9987ee31c7f3752",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/lfo1\",\"properties\":{\"wavetype\":\"cpr\",\"seed\":2},\"menuRaw\":[\"wavetype\"]}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 2 parameters\n⚠️ Read back differently from what was asked:\n  - wavetype: TouchDesigner holds 'sin' (asked 'cpr')\nCheck that this is what you meant; menu parameters take their token (get_td_node_parameters shows the values)."
+   }
+  ]
+ },
+ "update.menu_old_word_with_hints": {
+  "input": "9192ab548d168331",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/render1\",\"properties\":{\"antialias\":\"aa16mid\",\"device\":2,\"seed\":2,\"active\":true},\"menuHints\":{\"rendertop\":{\"old\":{\"antialias\":{\"aa16mid\":\"aa8\"}},\"machine\":[\"device\"]}}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 4 parameters, read back as asked.\nantialias: 'aa16mid' written as 'aa8' (an old word of this menu)."
+   }
+  ]
+ },
+ "update.menu_hints_none_for_these_names": {
+  "input": "396d06f265c9b6b3",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/lfo1\",\"properties\":{\"wavetype\":\"tri\"}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 1 parameters, read back as asked."
+   }
+  ]
+ },
+ "update.older_no_menu_check": {
+  "input": "24fb0e36348ae0f1",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/lfo1\",\"properties\":{\"wavetype\":\"tri\"}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 1 parameters, read back as asked.\nThis webserver component is older than this client (MCP API before 1.17.0) and does not check menu values: a word a menu does not list becomes the menu's first entry without an error (measured on TouchDesigner 2025.33550; 78 menus keep any word)."
+   }
+  ]
+ },
+ "update.older_no_menu_check_label_became_first_entry": {
+  "input": "513896768831faff",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/lfo1\",\"properties\":{\"wavetype\":\"Gaussian\",\"seed\":2}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 2 parameters\n⚠️ Read back differently from what was asked:\n  - wavetype: TouchDesigner holds 'sin' (asked 'Gaussian')\nCheck that this is what you meant; menu parameters take their token (get_td_node_parameters shows the values).\nThis webserver component is older than this client (MCP API before 1.17.0) and does not check menu values: a word a menu does not list becomes the menu's first entry without an error (measured on TouchDesigner 2025.33550; 78 menus keep any word)."
+   }
+  ]
+ },
+ "update.older_no_menu_check_raw_goes_out_plain": {
+  "input": "da1d3bf3122e59cb",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/lfo1\",\"properties\":{\"wavetype\":\"tri\"},\"menuRaw\":[\"wavetype\"]}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 1 parameters, read back as asked."
+   }
+  ]
+ },
+ "update.older_no_menu_check_no_word_written": {
+  "input": "5c4dd1a6cd957784",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/lfo1\",\"properties\":{\"amp\":0.5,\"active\":true,\"phase\":{\"mode\":\"expression\",\"expr\":\"absTime.seconds\"}}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 3 parameters, read back as asked."
+   }
+  ]
+ },
+ "update.older_menu_rule": {
+  "input": "893b40a6db0cdd3d",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/lfo1\",\"properties\":{\"wavetype\":\"tri\"}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 1 parameters, read back as asked.\nThis webserver component judges menu values by rule 0 and this client has rule 1: update the component, which has the older one."
+   }
+  ]
+ },
+ "update.newer_menu_rule": {
+  "input": "84a9f12067c6fc10",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/lfo1\",\"properties\":{\"wavetype\":\"tri\"}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 1 parameters, read back as asked.\nThis webserver component judges menu values by rule 2 and this client has rule 1: update this client, which has the older one."
+   }
+  ]
+ },
+ "update.older_menu_rule_refused_whole": {
+  "input": "299c0a2186a13dbb",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/lfo1\",\"properties\":{\"wavetype\":\"cpr\"}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": true,
+  "content": [
+   {
+    "type": "text",
+    "text": "Failed: Failed to update any properties (wavetype: lfo1 (LFO CHOP): 'wavetype' has no word 'cpr' in TouchDesigner 2025.33550. Its words: sin (Sine), normal (Gaussian), tri (Triangle), ramp (Ramp). Only if TouchDesigner really takes this value here, for example on another build or in a list a device fills: {\"raw\": \"cpr\"}.)\nNothing was set on /project1/lfo1 (asked: wavetype). Check the names with get_td_node_parameters.\nThis webserver component judges menu values by rule 0 and this client has rule 1: update the component, which has the older one."
+   }
+  ]
+ },
+ "update.other_menu_rule_no_word_written": {
+  "input": "7a53addb91f26c0b",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/project1/lfo1\",\"properties\":{\"amp\":0.5}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 1 parameters, read back as asked."
    }
   ]
  },
@@ -14814,7 +15246,7 @@
   ]
  },
  "check.update_in_parent": {
-  "input": "6718d56517e5eed8",
+  "input": "54476982d56190be",
   "events": [
    {
     "method": "GET",
@@ -14848,7 +15280,7 @@
   ]
  },
  "check.update_rename_reads_project": {
-  "input": "ac24fddf674f70fc",
+  "input": "8d6d14e88720cee1",
   "events": [
    {
     "method": "GET",
@@ -14906,7 +15338,7 @@
   ]
  },
  "check.update_rename_nothing_new": {
-  "input": "789d6e0f916916fc",
+  "input": "24e94d38eb345a73",
   "events": [
    {
     "method": "GET",
@@ -14964,7 +15396,7 @@
   ]
  },
  "check.update_top_level_node": {
-  "input": "7a607ec873172f16",
+  "input": "adb30a88fdbc7576",
   "events": [
    {
     "method": "GET",
@@ -15018,7 +15450,7 @@
   ]
  },
  "check.update_partly_done": {
-  "input": "00357c616f727ae9",
+  "input": "5220799a2bbd11c5",
   "events": [
    {
     "method": "GET",

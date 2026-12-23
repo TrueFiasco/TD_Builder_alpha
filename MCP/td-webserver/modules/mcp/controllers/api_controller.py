@@ -33,11 +33,12 @@ PUBLIC_ROUTES = {("GET", "/api/td/server/td")}
 # every key a service puts beside it (tests/unit/test_bridge_component_protected.py
 # fails on one left out). Since MCP API 1.13.1 also a refused or not-made wire's
 # families, inputs read back and undo report, update_node's ``failed`` list and a
-# refused node filter.
+# refused node filter. Since 1.17.0 the number of the rule that judged menu values,
+# when update_node wrote nothing.
 _ERROR_DETAIL_KEYS = (
 	"existing", "protected",
 	"sourceFamily", "targetFamily", "inputs", "undo",
-	"failed", "filter",
+	"failed", "filter", "menuRule",
 )
 
 
@@ -60,6 +61,8 @@ class ApiServiceProtocol(Protocol):
 		parameters: Optional[dict[str, Any]] = None,
 		node_x: Optional[int] = None,
 		node_y: Optional[int] = None,
+		menu_hints: Optional[dict] = None,
+		menu_raw: Optional[list] = None,
 	) -> Result: ...
 
 	def delete_node(self, node_path: str) -> Result: ...
@@ -86,7 +89,13 @@ class ApiServiceProtocol(Protocol):
 
 	def get_td_python_classes(self) -> Result: ...
 
-	def update_node(self, node_path: str, properties: dict[str, Any]) -> Result: ...
+	def update_node(
+		self,
+		node_path: str,
+		properties: dict[str, Any],
+		menu_hints: Optional[dict] = None,
+		menu_raw: Optional[list] = None,
+	) -> Result: ...
 
 
 class RequestProcessor:

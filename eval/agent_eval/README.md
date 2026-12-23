@@ -278,8 +278,11 @@ A headless `claude -p` run can exit normally with the MCP server **never
 connected** (proven on CLI 2.1.19x: normal exit, complete transcript, zero tool
 calls). The scorer requires **positive** connection evidence before evaluating any
 assertion: a stream-json `init` event listing `td-builder` as `connected`, **or**
-≥1 successful `td-builder` tool result. Absent → **ERROR**, never FAIL. The replay
-lane mirrors this with a mandatory `get_server_info` preamble.
+≥1 `td-builder` tool result the server sent (an error it returns counts; Claude
+Code's own "No such tool available" does not). Absent → **ERROR**, never FAIL. The
+replay lane mirrors this with a mandatory `get_server_info` preamble. The runner
+gives the server two minutes to start (`MCP_TIMEOUT`); Claude Code's default of
+30 seconds was too short for one of the 48 trials of the second A/B round.
 
 ### R-1 — budgets & turns
 
@@ -398,9 +401,10 @@ compares quietly against a run without it.
 
 ## Auth (D-A) — subscription only, no API key
 
-Lane M uses the maintainer's logged-in Claude CLI. The runner **actively strips**
-`ANTHROPIC_API_KEY` (and other credential/model-override env vars) from the
-subprocess environment — there is no API-key path anywhere in this harness, and
+Lane M uses the maintainer's logged-in Claude CLI. A trial's process gets only
+the environment variables on a fixed list (`run_agent_eval.TRIAL_ENV_KEPT`);
+`ANTHROPIC_API_KEY`, other credentials and model overrides are not on it, so
+they are **dropped** — there is no API-key path anywhere in this harness, and
 the shipped product stays key-free. Lane M **never runs on fork PRs or hosted CI**.
 
 ## CI placement & promotion path
@@ -537,6 +541,15 @@ Before tagging any post-remediation release:
   the 24-tool `live_tool_inventory_hash`, ticket 32) both times, and with the
   drift allowed compared 6 before and 5 after (s18 now not compared), 0
   regressions.
+- **A trial's environment is a fixed list; two minutes for the server to start**
+  (ticket 80, 2026-12-23). `TRIAL_ENV_KEPT` replaces the list of names to drop;
+  `TRIAL_ENV_SET` holds what every trial gets (auto-memory off, `MCP_TIMEOUT`,
+  no CLI update). Claude Code's own "No such tool available" is no longer
+  connection evidence (R-3). Checked free with the stand-in API: the requests
+  of a trial are the same from the app and from a freshly started program, and
+  a server made to need 35 seconds now connects. All 48 stored trials of the
+  second A/B round score as before. The replay lane, traces, `baseline.json`
+  and the identity block are unchanged.
 - **Auto-memory off; the skill arm; the uptake record** (2026-12-18): a trial's
   real request, sent to a local stand-in API (CLI 2.1.283, fake key, no model),
   showed every arm's first message carrying the maintainer's `MEMORY.md` for

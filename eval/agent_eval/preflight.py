@@ -23,6 +23,8 @@ calls. Then it reports:
     temporary folder) whose settings.json hooks every event with an echo of a
     random marker, and a scripted tool call: no hook may run and the marker
     may reach no request. The real user settings are never touched.
+  * the names in this shell's environment that a trial does not get (names
+    only). One your machine needs belongs in run_agent_eval.TRIAL_ENV_KEPT.
 
   py -3.11 eval/agent_eval/preflight.py                           # today's gate arm
   py -3.11 eval/agent_eval/preflight.py --config bare --no-experts
@@ -36,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -338,7 +341,8 @@ def preflight(arm: "R.Arm", timeout_s: int = 180, keep: bool = False) -> dict:
 
     report.update({"arm": arm.describe(), "cli_version": R.identity_mod.cli_version(
         cfg.get("cli", "claude")), "context_files_above_trial":
-        R.context_leaks(trial, files=R.context_files_for(arm.skills))})
+        R.context_leaks(trial, files=R.context_files_for(arm.skills)),
+        "shell_names_dropped": sorted(n for n in os.environ if not R.trial_keeps_env(n))})
     if report["context_files_above_trial"]:
         report["leaks"].append("files above the trial would add context: "
                                f"{report['context_files_above_trial']}")

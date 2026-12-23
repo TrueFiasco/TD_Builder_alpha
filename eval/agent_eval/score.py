@@ -148,6 +148,11 @@ class NormalizedRun:
     skills_offered: list | None = None
 
 
+# Claude Code's own answer to a call of a tool it does not have (2.1.354, seen
+# free on 2026-12-23 with a server that did not start in time).
+NO_SUCH_TOOL_RE = re.compile(r"\s*(?:<tool_use_error>)?\s*Error: No such tool available")
+
+
 def _envelope_ok(text: str) -> bool:
     """Success heuristic over a tool result envelope (mirrors tests/measure/probe.py)."""
     stripped = (text or "").lstrip()
@@ -281,14 +286,16 @@ def parse_stream_json(lines) -> NormalizedRun:
                     run.warm_wait_count += 1
                 # Connection evidence (R-3): ANY paired td-builder tool_result
                 # proves the server answered — even an error envelope
-                # ({"status":"ERROR"}) or an is_error result. A true no-server
-                # run produces NO tool_results at all (the proven quiet failure),
-                # so it stays None → ERROR. Gating this on tc.ok would misbook a
+                # ({"status":"ERROR"}) or an is_error result. In a true no-server
+                # run nothing answers but Claude Code itself ("No such tool
+                # available", when the model calls a tool by name), so it stays
+                # None → ERROR. Gating this on tc.ok would misbook a
                 # connected server that returns only errors as a harness ERROR
                 # instead of the real model FAIL it is. Evidence is per-server:
                 # a live-prefixed result vouches for td-builder-live only.
-                if tc.builtin:
-                    pass        # a built-in's result proves nothing about our servers
+                if tc.builtin or (part.get("is_error")
+                                  and NO_SUCH_TOOL_RE.match(tc.result_text)):
+                    pass        # neither proves anything about our servers
                 elif tc.live:
                     if run.live_connection_evidence is None:
                         run.live_connection_evidence = "tool_result"

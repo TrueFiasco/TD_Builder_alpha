@@ -45,9 +45,9 @@
         "reason": "Ticket 22 (2026-12-19): the skill was cut from 16285 characters to one job, reading a project file it did not build with the offline tools, and the owner asked for a small skill. The budget is the ticket's target (4000 to 6000 characters), not its size: on 2026-12-19 it is 5167 characters and 85 lines. Raising it means the skill is growing back into a tutorial; move detail into a linked file in its folder first."
       },
       "Agents/td-builder-howto": {
-        "max_lines": 500,
-        "max_chars": 42000,
-        "reason": "Set from its size, not as a target. On 2026-12-18 it is 40116 characters; open pull requests 104 (+647) and 106 (+416) bring it to 41179 once both merge, and 42000 leaves about 800 characters above that. It is already about twice the default. On 2026-12-19 ticket 20 moved two worked scripts (the manual GLSL compile check and the old-name search) into reference.md in the same folder, leaving it at 41266 with the experts table added. The guidance restructure (ticket 31) decides its real budget; lower this then."
+        "max_lines": 250,
+        "max_chars": 16000,
+        "reason": "Ticket 112 (2026-12-23): SKILL.md is the skill's core, and the detail is in files beside it. After a context compaction Claude Code puts back only the first 5,000 tokens of a loaded skill (its skills page), so anything further down is gone for the rest of the session. This skill measures about 3.5 characters a token (agent eval, claude-sonnet-4-6, median of 18 trials: 11,866 tokens for about 42,040 characters), so 5,000 tokens are about 17,700 characters; 16,000 keeps a tenth in hand for denser text or another model's token count. 250 lines is that size at the core's line length, with room; the characters are the limit that binds. On 2026-12-23 it is 15023 characters and 171 lines. When it does not fit, move detail into the file for its subject; do not raise the budget."
       }
     }
   },

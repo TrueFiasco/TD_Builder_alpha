@@ -53,6 +53,7 @@
     "min_compound_claims": 4,
     "claim_files": [
       "Agents/td-builder-howto/SKILL.md",
+      "Agents/td-builder-howto/offline.md",
       "Agents/experts/td_designer/build.md",
       "Agents/experts/td_designer/plan.md",
       "docs/DEMO_WALKTHROUGH.md"

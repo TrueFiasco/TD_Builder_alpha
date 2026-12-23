@@ -259,6 +259,16 @@
 - **Network-pattern shaders sample `vUV.st`** (ticket 54): five lines in
   `td_network_patterns.yaml` that did not compile now do (checked on 2025.33550);
   `tests/unit/test_expertise_network_patterns.py` is new.
+- **The how-to skill is a short core with seven files beside it** (ticket 112). Claude Code
+  puts back only the first 5,000 tokens of a skill after a context compaction, and more than
+  half of `td-builder-howto` lay after that point. Its `SKILL.md` goes from 41,893 to 15,023
+  characters and keeps what every task needs; the detail moved to `live.md`, `layout.md`,
+  `glsl.md`, `python.md`, `pops-and-rendering.md`, `offline.md` and `errors-and-symptoms.md`.
+  A new first section, "Which file to read", says which file a task needs. No sentence was
+  reworded, so a few still point to where the text was ("rule 2", "above"); the next change
+  repairs them. The skill lint holds `SKILL.md` to 16,000 characters and 250 lines (was
+  42,000 and 500). An installed copy changes only when `scripts/install_skills.py install`
+  is run.
 - **The skill names the expert prompts** (ticket 20): `td-builder-howto` lists the six
   experts, what each is for and when to fetch it, and a test keeps the table, the expert
   folders and `get_expert_prompt` in step. Its manual GLSL compile check and old-name

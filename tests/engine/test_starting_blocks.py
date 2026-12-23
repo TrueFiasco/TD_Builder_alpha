@@ -1,10 +1,10 @@
 """Ticket 102: a design that names no item of a list gets the blocks a new operator starts with.
 
 A Line POP made in TouchDesigner has two points, at (0, 0, 0) and (1, 1, 0). A Point POP
-and a Primitive POP have one point, a Layer Mix TOP one layer. A built file held none of
-them when the design named none: the list and its parameters were not there until
-TouchDesigner made them on the operator's first cook (measured on 23 December 2026,
-TouchDesigner 2025.33550, ticket 92).
+and a Primitive POP have one point, a Layer Mix TOP one layer. An operator loaded from a
+built file whose design named none had neither the list nor its parameters (measured on
+23 December 2026, TouchDesigner 2025.33550, ticket 92: both read one call after the
+operator was made).
 
 The KB build records the number of blocks on the operator's record as
 ``starts_with_blocks`` ({"pt": 2}), and where a field of a block starts on the field's
@@ -301,7 +301,7 @@ def test_the_fields_of_a_starting_point_follow_the_operators_settings():
     ("POP:point", {"createp": False}),                         # a point without a field
 ])
 def test_no_starting_list_where_the_fields_cannot_be_told(td_type, params):
-    """TouchDesigner then makes the list itself on the operator's first cook, as before."""
+    """The file is then as before, and the list is TouchDesigner's to make."""
     assert item_lists.starting(td_type, params, {"pt": 2}, {}) == (None, [])
 
 

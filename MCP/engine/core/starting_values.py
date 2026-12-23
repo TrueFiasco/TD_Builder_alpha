@@ -58,16 +58,17 @@ an ``external_tox`` placeholder. So is a node the build makes without the design
 (the root, a helper DAT, a parent made up for the ``"parent"`` form).
 
 THE BLOCKS OF A NEW OPERATOR (ticket 102). A Line POP made in TouchDesigner has two
-points, a Point POP and a Primitive POP one, a Layer Mix TOP one layer. TouchDesigner
-makes them when the operator first cooks, so a file that leaves the list out does not
-hold them. The KB build records how many blocks each sequence of a new operator has on
-the operator's record as ``starts_with_blocks`` ({"pt": 2}); where a field of a block
-starts is the ``starts_at`` of its parameter (``pt1posx`` of a Line POP). ``blocks``
-hands both to ``core/item_lists.py``, which knows how a list is written, and the builders
-write the result where they write the list of a design that names its items. Only the
-lists a file has to state are written (``item_lists.starting``); every other sequence
-TouchDesigner makes with the operator. A KB without ``starts_with_blocks`` names no
-block, and every file is written as before.
+points, a Point POP and a Primitive POP one, a Layer Mix TOP one layer. An operator
+loaded from a built file that left the list out had none of them (ticket 92: both read
+one call after the operator was made). The KB build records how many blocks each
+sequence of a new operator has on the operator's record as ``starts_with_blocks``
+({"pt": 2}); where a field of a block starts is the ``starts_at`` of its parameter
+(``pt1posx`` of a Line POP). ``blocks`` hands both to ``core/item_lists.py``, which
+knows how a list is written, and the builders write the result where they write the
+list of a design that names its items. Only those four lists are written
+(``item_lists.starting``); the blocks of every other sequence were there in a built
+file without a line. A KB without ``starts_with_blocks`` names no block, and every file
+is written as before.
 """
 from __future__ import annotations
 

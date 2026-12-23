@@ -895,9 +895,9 @@
     POP `pt1posx` and `pt1posy`, 1.0.
   - *One call.* `core/starting_values.py` (`blocks`) reads both, `core/item_lists.py`
     (`starting`) gives the list, and the builders write it where they write the list of a
-    design that names its items. Only the four lists above are written: they are the ones
-    a file has to state. The other sequences on the record TouchDesigner makes with the
-    operator (the `const` block of a Constant CHOP).
+    design that names its items. Only the four lists above are written: a built file was
+    read without them. The blocks of the other sequences on the record were there without
+    a line (the `const` block of a Constant CHOP).
   - *Whole or not at all.* The fields of a starting point follow the operator's settings:
     with a `color` attribute each point has its colour. Where the settings do not say for
     certain which fields a point has, nothing is written and the file is as before: a

@@ -17,8 +17,9 @@ built points and layers were read back there. `.cparm` must be packed before `.p
 builders' file order does that).
 
 A design that names no item gets the list a new operator starts with (`starting`), where
-the KB in use says how many blocks that is: TouchDesigner makes those blocks only when the
-operator first cooks, so a file that leaves them out does not hold them (ticket 102).
+the KB in use says how many blocks that is. Read one call after the operator was made, an
+operator made by script had those blocks and one loaded from a built file that left the
+list out had none (ticket 102; measured on TouchDesigner 2025.33550, ticket 92).
 """
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -339,8 +340,8 @@ def starting(td_type: str, params: Optional[Dict[str, Any]], blocks: Optional[Di
     is written: the operator has no such list, the measurement names no block of it, or
     the fields cannot be told for certain from ``params`` (a setting that is an expression
     or a label, an attribute whose storage is not known, a name used twice, a field that
-    starts at no plain value). TouchDesigner then makes the list on the operator's first
-    cook, as it did before."""
+    starts at no plain value). The file is then as it was before the list was written,
+    and the list is TouchDesigner's to make."""
     layers = td_type == "TOP:layermix"
     base = "lay" if layers else "pt" if td_type in POINT_POPS else None
     count = (blocks or {}).get(base) if base else None

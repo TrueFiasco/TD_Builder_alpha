@@ -14,8 +14,8 @@ built into TouchDesigner). A builder must not write those.
 
 The same measurement read how many blocks each sequence of the new operator had: a Line
 POP has two points, a Layer Mix TOP one layer. They go into the same file under
-``blocks`` and onto the operator's record as ``starts_with_blocks`` (ticket 102). A file
-that leaves such a list out does not hold its blocks, so a builder writes them.
+``blocks`` and onto the operator's record as ``starts_with_blocks`` (ticket 102). A
+builder writes the blocks a built file was read without (the points of a Line POP).
 
 Left out, and counted in the output: whatever left_out() names. No value is printed:
 the measurement was made on one machine, and a value of that machine must not get out.

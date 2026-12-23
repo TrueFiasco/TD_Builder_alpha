@@ -251,8 +251,8 @@ def test_the_generator_says_how_many_blocks_it_kept(tmp_path, monkeypatch, capsy
 
 
 def test_the_tracked_blocks_name_every_list_a_builder_has_to_write():
-    """The four lists a file must state (ticket 92, "Sequences"): TouchDesigner makes
-    their blocks only when the operator first cooks."""
+    """The four lists a built file was read without (ticket 92, "Sequences"): a new
+    operator had their blocks one call after it was made."""
     data, measured, _ = _tracked()
     blocks = data[K.STARTS_WITH]
     assert {name: blocks[name][seq] for name, seq in (

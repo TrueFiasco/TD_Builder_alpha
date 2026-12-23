@@ -327,7 +327,11 @@ def test_the_design_is_never_written_to(tmp_path):
 
 
 @pytest.mark.requires_kb
-def test_no_definition_without_points_and_none_for_other_operators(tmp_path):
+def test_no_definition_without_points_and_none_for_other_operators(tmp_path, monkeypatch):
+    # (on a KB that records no starting blocks, as the published one: with them a Line POP
+    # without points gets the two of a new one, tests/engine/test_starting_blocks.py)
+    from meta_agentic.execution import toe_builder_bridge as bridge
+    monkeypatch.setattr(bridge._STARTS, "kb_source", lambda: tmp_path / "no_kb.json")
     _, root = _build(tmp_path, _line(divs=2), {"name": "s1", "type": "line", "family": "SOP",
                                                "parameters": {"pax": 1}})
     assert list(root.glob("*.cparm")) == []

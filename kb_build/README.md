@@ -131,10 +131,10 @@ each sequence of the new operator had, one call after the operator was made: a L
 points (`pt`), a Layer Mix TOP one layer (`lay`), a Constant CHOP one block of its channels
 (`const`). They are tracked in the same file under `blocks`, 262 sequences on 107 operators, and an
 operator's record then has `starts_with_blocks`, for a Line POP `{"attr": 1, "pt": 2}`. A builder
-writes the lists a file has to state, which are the points of a Line, Point or Primitive POP and the
-layers of a Layer Mix TOP; the other sequences TouchDesigner makes with the operator. An operator
-without the field was not measured or has no sequence. The build stops when the file names an
-operator the registry lacks or a count that is no whole number.
+writes the lists a built file was read without, which are the points of a Line, Point or Primitive
+POP and the layers of a Layer Mix TOP; the blocks of the other sequences were there without a line.
+An operator without the field was not measured or has no sequence. The build stops when the file
+names an operator the registry lacks or a count that is no whole number.
 
 **Checked facts.** A fact about one operator goes in `common.OP_SUMMARY_NOTES` (read with
 `get_operator_info`) or, for one parameter, `common.PARAM_RULES` (`get_parameter_detail`);

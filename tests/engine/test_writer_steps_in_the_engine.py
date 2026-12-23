@@ -39,7 +39,7 @@ import bootstrap  # noqa: E402
 
 bootstrap.setup()
 
-from core import design_parts, menu_values, param_names, param_values  # noqa: E402
+from core import design_parts, menu_index, menu_values, param_names, param_values  # noqa: E402
 from core import custom_pars  # noqa: E402
 from meta_agentic.execution import param_name_resolver as resolver  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as tb  # noqa: E402
@@ -743,7 +743,7 @@ def written_twice(folder) -> list:
         node = path.with_suffix(".n")
         token = node.read_text(encoding="utf-8").split("\n", 1)[0].strip() if node.exists() else ""
         listed = {p.get("code") for op in param_names.load_kb()["operators"]
-                  if token and op.get("build_token") == token for p in op.get("parameters") or []}
+                  if menu_index.entry_key(op) == token for p in op.get("parameters") or []}
         for found in lines.values():
             names = [line.split(" ", 1)[0] for line in found]
             real = [n in listed or line.split(" ")[1] in ("64", "113")

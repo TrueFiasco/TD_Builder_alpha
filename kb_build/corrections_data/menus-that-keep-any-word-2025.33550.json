@@ -1,0 +1,181 @@
+{
+ "td_build": "099.2025.33550",
+ "ticket": 93,
+ "control_word": "zz_not_a_word",
+ "keeps_any_word": {
+  "Actor COMP": [
+   "lookup"
+  ],
+  "Audio Stream In CHOP": [
+   "webrtcconnection",
+   "webrtctrack"
+  ],
+  "Audio Stream Out CHOP": [
+   "webrtcconnection",
+   "webrtctrack"
+  ],
+  "Audio VST CHOP": [
+   "aux0layout",
+   "maininputlayout",
+   "mode",
+   "outputbuslayout"
+  ],
+  "Blend COMP": [
+   "lookup"
+  ],
+  "Bone COMP": [
+   "lookup"
+  ],
+  "Bullet Solver COMP": [
+   "lookup"
+  ],
+  "Camera COMP": [
+   "lookup"
+  ],
+  "Camera Blend COMP": [
+   "lookup"
+  ],
+  "Evaluate DAT": [
+   "output"
+  ],
+  "FBX COMP": [
+   "lookup"
+  ],
+  "Force COMP": [
+   "lookup"
+  ],
+  "Geometry COMP": [
+   "lookup"
+  ],
+  "Geo Text COMP": [
+   "lookup"
+  ],
+  "glTF In COMP": [
+   "lookup",
+   "scene"
+  ],
+  "glTF Out COMP": [
+   "lookup"
+  ],
+  "Info CHOP": [
+   "infotype"
+  ],
+  "Info DAT": [
+   "infotype"
+  ],
+  "Lattice SOP": [
+   "kernel"
+  ],
+  "Light COMP": [
+   "lookup"
+  ],
+  "Metaball SOP": [
+   "kernel"
+  ],
+  "MPCDI DAT": [
+   "bufferid",
+   "regionid"
+  ],
+  "MPCDI TOP": [
+   "bufferid",
+   "regionid"
+  ],
+  "NDI In TOP": [
+   "name"
+  ],
+  "Notch TOP": [
+   "layer"
+  ],
+  "Null COMP": [
+   "lookup"
+  ],
+  "Nvidia Flex Solver COMP": [
+   "lookup"
+  ],
+  "Nvidia Flow Emitter COMP": [
+   "lookup"
+  ],
+  "OpenColorIO TOP": [
+   "display",
+   "postincs",
+   "postoutcs",
+   "predisplay",
+   "preincs",
+   "preoutcs",
+   "preview",
+   "srccs",
+   "view"
+  ],
+  "Ouster Select TOP": [
+   "alphachannel",
+   "bluechannel",
+   "greenchannel",
+   "redchannel"
+  ],
+  "PBR MAT": [
+   "color0output",
+   "instancetexture"
+  ],
+  "Phong MAT": [
+   "color0output",
+   "instancetexture"
+  ],
+  "Point File In TOP": [
+   "alpha",
+   "blue",
+   "green",
+   "red"
+  ],
+  "Point File Select TOP": [
+   "alpha",
+   "blue",
+   "green",
+   "red"
+  ],
+  "Substance TOP": [
+   "graph",
+   "output"
+  ],
+  "Substance Select TOP": [
+   "output"
+  ],
+  "Text COMP": [
+   "formatting"
+  ],
+  "Text TOP": [
+   "antialias"
+  ],
+  "USD COMP": [
+   "lookup"
+  ],
+  "Video Stream In TOP": [
+   "webrtcconnection",
+   "webrtctrack"
+  ],
+  "Video Stream Out TOP": [
+   "webrtcaudiotrack",
+   "webrtcconnection",
+   "webrtcvideotrack"
+  ]
+ },
+ "not_in_kb": {
+  "ambientlightCOMP": [
+   "lookup"
+  ],
+  "constraintCOMP": [
+   "lookup"
+  ],
+  "environmentlightCOMP": [
+   "lookup"
+  ],
+  "handleCOMP": [
+   "lookup"
+  ],
+  "sharedmeminCOMP": [
+   "lookup"
+  ],
+  "sharedmemoutCOMP": [
+   "lookup"
+  ]
+ }
+}

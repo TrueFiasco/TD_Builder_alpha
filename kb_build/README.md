@@ -100,10 +100,11 @@ built yet. Today only `machine_menu` is read, by the server's answers. In the `m
 On a parameter: `machine_menu` (TouchDesigner fills the menu from the machine; no list, no
 default) and `keeps_any_word` (TouchDesigner keeps a word that is not on the list, so none is
 wrong there). Which menus keep any word comes from trying an unknown word on them. The corrections
-name the eight found on 18 December 2026. The result of the full trial (ticket 93) goes, as
-measured, into `corrections_data/menus-that-keep-any-word-<build>.json`: the build adds its menus
-to the eight and names the file in the lock. Without the file the eight stand alone. The file
-holds operator and parameter names only.
+name the eight found on 18 December 2026. The result of the full trial (ticket 93, 23 December) is
+`corrections_data/menus-that-keep-any-word-<build>.json`, copied there as measured: the build adds
+its menus to the eight (76 for 2025.33550) and names the file in the lock. Without the file the
+eight stand alone. Measurement files are not tracked as a rule, because they hold machine values;
+this one may be: it holds operator and parameter names only, and a test keeps it so.
 
 **The value a new operator starts with** (ticket 101). TouchDesigner sets some parameters of an
 operator it has just made to another value than the declared default: Camera COMP `tz` is declared

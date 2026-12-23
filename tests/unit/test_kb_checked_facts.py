@@ -337,6 +337,8 @@ def test_an_empty_callback_corpus(monkeypatch):
       "float not tried"]),
     ("lister_callbacks_and_edits", "Lister callbacks", ["inside the loaded Base COMP", "Advancedcallbacks", "Autosyncinputtable"]),
     ("tree_lister", "Show a table as a tree", ["lowercase path column", "on the inner treeLister Container COMP", "OpenToPath(path)"]),
+    ("tree_lister_json", "Show JSON as a tree",
+     ["set Inputmode to JSON", "Callbacks_Only", "a tuple with one key per level", "ExpandAll() raised KeyError"]),
 ])
 def test_a_recipe_becomes_a_searchable_row(rid, job, parts):
     row = {r["id"]: r for r in ingest_recipes.build(None)}[f"recipe:{rid}"]
@@ -365,7 +367,7 @@ def test_concept_notes_are_in_the_concepts_row(monkeypatch, tmp_path):
     assert "raises no error and picks the first entry" in rows["Parameter"]
     assert "more than four extensions" in rows["Extensions"]
     assert "./internalCallbacks" in rows["lister COMP"] and "Sizablecols" in rows["lister COMP"]
-    assert "ExpandAll() raised KeyError" in rows["Palette:treeLister"]
+    assert "treeListerConfig" in rows["Palette:treeLister"] and "Alphabetizetree" in rows["Palette:treeLister"]
 
 
 def test_a_concept_note_without_its_concept_stops_the_build(monkeypatch, tmp_path):

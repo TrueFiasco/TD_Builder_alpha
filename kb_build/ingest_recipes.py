@@ -523,6 +523,21 @@ RECIPES = [
         "ops": ["List COMP", "Container COMP", "Table DAT"],
         "hydrate": "Palette:treeLister",
     },
+    {   # T47 F2, F6, F30, F32
+        "id": "tree_lister_json",
+        "title": "Show JSON as a tree with a TreeLister",
+        "text": "RECIPE — Show JSON as a tree with a TreeLister (palette). The parameters and methods "
+                "are on the treeLister Container COMP inside the loaded Base COMP. Put the JSON in a "
+                "Text DAT, name that DAT in Treeinputtabledat and set Inputmode to JSON. The other "
+                "modes: Callbacks_Only; a table with a path column, the default; a table with path, "
+                "wirePath and parentPath columns. A row's id is a tuple with one key per level: rig, "
+                "then lights, for the key lights inside rig. To toggle a branch call "
+                "ToggleExpand(id), then Refresh() on the lister inside. ExpandAll() raised KeyError "
+                "with JSON on 2025.33550. "
+                "Keywords: json tree, nested dict, json viewer, tree view, treeLister, input mode.",
+        "ops": ["List COMP", "Container COMP", "Text DAT"],
+        "hydrate": "Palette:treeLister",
+    },
 ]
 
 

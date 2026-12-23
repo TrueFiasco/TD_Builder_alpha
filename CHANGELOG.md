@@ -2763,8 +2763,8 @@
   helper's `.text` beside it, and a linked build (`"standalone": false`) leaves no stub
   file in the project folder. Such a DAT with no text from anywhere holds the text
   TouchDesigner gives a new one, and an `adjusted` line says so; it held that text when
-  listed last and nothing when listed first. An empty link value in the design is written
-  as one line, the link, and no longer as an empty line before it.
+  listed last and nothing when listed first. The table of contents of the built folder no
+  longer lists the files of a replaced helper twice.
 - **A conversion operator wired from a component reads that component** (ticket 168, review
   finding 58). The build turns the first wire into a conversion operator (`sopto`, `topto`
   and `datto` CHOP, `chopto` TOP, SOP and DAT, `sopto` DAT) into its source parameter. It

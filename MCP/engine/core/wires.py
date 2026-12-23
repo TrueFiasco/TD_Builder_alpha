@@ -506,6 +506,8 @@ def source_named(value) -> Optional[str]:
     """The one operator a source parameter's value names, as the design writes it: a plain
     path, or the path in ``op('...')``. "" for a value with nothing in it, which names none.
     None when only TouchDesigner can say (any other expression, a pattern, a list)."""
+    if value is None:
+        return ""
     try:
         text, expr, promoted = _values.value_and_expr("", "", value)
     except ValueError:      # an object that is no value: the build says so itself

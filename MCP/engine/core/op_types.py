@@ -452,6 +452,16 @@ def family_suffix(op_type: str):
     return None, text
 
 
+def named_twice(word: str, family: str):
+    """The word before the family ending of a type that names its family twice
+    (``"buttonCOMP"`` with ``"family": "COMP"``, or the rest of ``"COMP:buttonCOMP"``):
+    ``"button"``. None when ``word`` does not end in ``family``, or is that family and
+    nothing else. A separator before the ending goes with it (``"button_comp"``)."""
+    fam, stem = family_suffix(word)
+    stem = stem.rstrip(" _")
+    return stem if fam == str(family).upper() and stem else None
+
+
 def grounded_token(op_type: str, explicit_family: str = None):
     """Look up the live-real build token for (family, op_type) in the grounding index.
     Returns None when not grounded (index empty or op absent).
@@ -511,12 +521,26 @@ def resolve_raw(op_type: str, container_path: str, explicit_family: str = None,
     for family in families:
         if op_type.upper().startswith(f"{family}:"):
             # Already formatted, just normalize case: "chop:noise" -> "CHOP:noise"
-            result = f"{family}:{op_type[len(family)+1:]}"
+            rest = op_type[len(family)+1:]
+            # "COMP:buttonCOMP" names its family twice: the type is "button"
+            result = f"{family}:{named_twice(rest, family) or rest}"
             log(f"  _map_op_type: already formatted -> {result}")
             return result
 
     op_lower = op_type.lower()
     op_normalized_lower = op_type_normalized.lower()
+
+    # A type that names its family twice ("buttonCOMP" with "family": "COMP") is the
+    # word before the ending, as "buttonCOMP" alone is further down. Without this the
+    # steps below wrote the word as given (COMP:buttonCOMP) for every operator the KB
+    # has no build token for, and TouchDesigner loads a Base COMP from that. An alias
+    # the table holds with its family ("null_chop", "midiinCHOP") is looked up whole.
+    if explicit_family and not ({op_type, op_lower, op_normalized_lower} & OP_TYPE_MAP.keys()):
+        stem = named_twice(op_type, explicit_family)
+        if stem:
+            result = f"{explicit_family.upper()}:{stem}"
+            log(f"  _map_op_type: family named twice -> {result}")
+            return result
 
     # PRIORITY 1: Explicit family OVERRIDES OP_TYPE_MAP for ambiguous operators
     # This fixes: {"type": "noise", "family": "CHOP"} -> CHOP:noise (not TOP:noise)
@@ -581,12 +605,12 @@ def resolve_raw(op_type: str, container_path: str, explicit_family: str = None,
     # Pattern: {operatorName}{FAMILY} -> FAMILY:{operatorName}
     for family in families:
         if op_type.upper().endswith(family):
-            base_type = op_type[:-len(family)]
+            base_type = op_type[:-len(family)].rstrip(" _")
             if base_type:
                 return f"{family}:{base_type}"
         # Also check lowercase suffix (e.g., "noiseChop")
         if op_lower.endswith(family.lower()):
-            base_type = op_type[:-len(family)]
+            base_type = op_type[:-len(family)].rstrip(" _")
             if base_type:
                 return f"{family}:{base_type}"
 

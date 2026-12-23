@@ -334,7 +334,7 @@ def test_the_build_writes_the_button_as_a_button(no_kb, tmp_path, tox):
     got = _tokens(tmp_path, design, tox)
     assert got["b1"] == got["b2"] == "COMP:button", got
     assert got["s1"] == "COMP:slider" and got["a1"] == "COMP:annotate", got
-    assert got["b1/inside"] == "TOP:null", got
+    assert got["inside"] == "TOP:null", got     # the child is written, inside b1
 
 
 # ---------------------------------------------------------------------------

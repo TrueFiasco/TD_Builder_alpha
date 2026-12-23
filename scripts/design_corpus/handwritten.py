@@ -221,6 +221,34 @@ def designs() -> dict:
         {"name": "audio_in", "operators": named(("audiostreamin", "abletonlink", "interpolate"))}]}
     out["bare name/placed by default"] = {"operators": [inside(named(
         ("hsvadjust", "chromakey", "monochrome", "opviewer")))]}
+    # a type that names its family twice; the first three have no build token in KB 0.2.2
+    twice = ("buttonCOMP", "sliderCOMP", "annotateCOMP", "forcePOP", "layerTOP", "scanCHOP",
+             "webDAT", "fontSOP", "geometryCOMP", "thresholdTOP")
+
+    def fam(t):
+        return t[-4:] if t.endswith(("COMP", "CHOP")) else t[-3:]
+
+    out["family twice/type name and the family field"] = {"operators": [
+        {"name": f"n{i}", "type": t, "family": fam(t)} for i, t in enumerate(twice)]}
+    out["family twice/prefix and type name"] = {"operators": [
+        {"name": f"n{i}", "type": f"{fam(t)}:{t}"} for i, t in enumerate(twice)]}
+    out["family twice/lower case and the family field"] = {"operators": [
+        {"name": f"n{i}", "type": t.lower(), "family": fam(t)} for i, t in enumerate(twice)]}
+    out["family twice/in a component and a containers entry"] = {
+        "operators": [inside([{"name": f"n{i}", "type": t, "family": fam(t)}
+                              for i, t in enumerate(twice)])],
+        "containers": [{"name": "k", "operators": [
+            {"name": f"n{i}", "type": f"{fam(t)}:{t}"} for i, t in enumerate(twice)]}]}
+    out["family twice/a button with children"] = {"operators": [
+        {"name": "b1", "type": "buttonCOMP", "family": "COMP", "operators": [
+            {"name": "bg", "type": "constant", "family": "TOP"}]},
+        {"name": "b2", "type": "button", "family": "COMP", "operators": [
+            {"name": "bg", "type": "constant", "family": "TOP"}]}]}
+    out["family twice/two families"] = {"operators": [
+        {"name": "n", "type": "noiseCHOP", "family": "TOP"}]}
+    out["family twice/an alias written with its family"] = {"operators": [
+        {"name": "n", "type": "null_chop", "family": "CHOP"},
+        {"name": "m", "type": "midiinCHOP", "family": "CHOP"}]}
     # --- docked DATs -----------------------------------------------------------------
     out["docked/glsl top with uniforms"] = {"operators": [
         _glsl("g1", uniforms={"uTime": {"expr": "absTime.seconds"}, "uCol": [1, 0.5, 0, 1]},

@@ -1086,7 +1086,13 @@
   each of the three child keys. A tool call could reach the loss with the `xCOMP` forms,
   TouchDesigner's own type names: `td_build_project` refuses the lower-case and mixed
   forms before it builds, for giving no family. One test walks 33 spellings; the files
-  are those the `"family": "COMP"` spelling builds, byte for byte. `td_validate` reads the same rule, so
+  are those the `"family": "COMP"` spelling builds, byte for byte. (Correction, review
+  finding 33: that comparison was made for the `base` and `container` spellings only, and
+  the test took the component's token from the resolver it was testing. `geometryCOMP`
+  and `cameraCOMP` kept their children in a node written `COMP:geometry` and
+  `COMP:camera`, where the KB says `COMP:geo` and `COMP:cam`. Ticket 87, below, gives
+  them the KB's word. The test now compares every spelling byte for byte, and each
+  component's token with the build token in the KB's own data.) `td_validate` reads the same rule, so
   it now checks those children (a made-up type inside a `baseCOMP` is an error, it was
   not seen). The rule is `design.is_comp_type` (`MCP/engine/core/design.py`).
   Two smaller gaps of the same kind are closed with it:
@@ -1144,6 +1150,25 @@
     container's name or the TOP default chose, for the word they give and then for the
     design's own, so the word in the file is the KB's whenever the KB has that operator
     in that family. The table itself is not changed.
+  - *A type that names its family twice.* `"type": "buttonCOMP", "family": "COMP"` and
+    `"type": "COMP:buttonCOMP"` were written `COMP:buttonCOMP` when the KB gives the
+    operator no build token: 22 of the 669 entries of KB 0.2.2, the Button, Slider and
+    Annotate COMP among them. `td_validate` called the design valid, the build answered
+    SUCCESS, and TouchDesigner loads a Base COMP from that word (found by ticket 92's
+    measurement). With no token from the KB the resolver's older rules decide, and their
+    step for a type with a family returned the word as written; the step that removes
+    the family ending came after it. The ending is removed now, with or without the KB
+    files: `COMP:button`, the word the spellings `button` + family, `COMP:button` and
+    `buttonCOMP` alone always gave. An alias the table holds with its family in the word
+    (`midiinCHOP`) is still looked up whole, and a type that names two families
+    (`noiseCHOP` with `"family": "TOP"`) stays the made-up type both tools refuse.
+    One test needs no KB; another walks every operator the KB gives no token and asks
+    for it in every spelling. Asked for 19,186 spellings in three containers (57,558
+    answers: every KB operator with and without a token, every table entry alone and
+    with every family): 4,779 moved, each by losing a family ending or the separator
+    before one, none away from a KB token. Of 3,879 corpus designs the word of a node
+    moves in 5, all written for this case: only the node files of the named operators
+    differ, and no answer of `td_validate` or of the type check moved.
 
   The KB decides, not a list written by hand: a test walks every operator of the KB and
   asks for its token by type name, by type name in lower case, by the name the wiki

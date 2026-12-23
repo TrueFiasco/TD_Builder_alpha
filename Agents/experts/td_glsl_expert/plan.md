@@ -11,9 +11,10 @@ Ground every operator, parameter, and value in the live knowledge base via the M
 Treat these tool results as the only source of truth (KB-first is a TD Builder non-negotiable; canonical: docs/NON_NEGOTIABLES.md).
 
 **Docked DATs are the builder's job.** When `get_operator_info` lists a `docked_dats` block
-for a GLSL op, the **builder** auto-creates, docks, file-backs, and wires the `*_pixel` /
+for a GLSL op, the **builder** auto-creates, docks, fills, and wires the `*_pixel` /
 `*_compute` / `*_vertex` shader DATs and the `*_info` DAT. Plan to author only the shader
-*content* (it lands in `shaders/<op>_*.glsl`); never plan to hand-create those DATs or set
+*content* (embedded in the built file; in `shaders/<op>_*.glsl` only with `"standalone":
+false`); never plan to hand-create those DATs or set
 `pixeldat`/`computedat`/`vertexdat` — that wiring is automatic.
 
 Deliverable by intent (if a build is requested): a whole **project** → `.toe` (mode="toe"); a reusable **component** → `.tox` (mode="tox"). Text DAT / instructions are a genuine fallback only if a build actually errors.

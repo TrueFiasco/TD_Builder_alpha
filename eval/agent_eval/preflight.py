@@ -10,6 +10,8 @@ calls. Then it reports:
 
   * whether auto-memory text (the maintainer's MEMORY.md) is in the context
   * whether the model has a Skill tool, and which skills it is shown
+  * skill arm: whether each staged skill is listed WITH its description (Claude
+    Code cuts descriptions when the skill list is too long, and says nothing)
   * skill arm: whether each staged skill loads FROM the trial's skills folder,
     and whether each skill in ~/.claude/skills can be loaded (it must not)
   * files above the trial that would add context (run_agent_eval refuses
@@ -180,7 +182,7 @@ def analyse(first_request: dict | None, transcript_lines: list,
     config's marker): whether a hook's output reached any request."""
     body = (first_request or {}).get("body") or {}
     sys_text, msg_text = _texts(body)
-    listed = []
+    listed, block = [], ""
     i = msg_text.find(LISTING_MARKER)
     if i >= 0:
         block = msg_text[i:].split("</system-reminder>", 1)[0]
@@ -188,6 +190,8 @@ def analyse(first_request: dict | None, transcript_lines: list,
     tools = [t.get("name") for t in body.get("tools") or []]
     run = S.parse_stream_json(transcript_lines)
     loads = S.guidance_uptake(run, skills_root)["skill_loads"]
+    no_description = [n for n in staged
+                      if not re.search(rf"^- {re.escape(n)}: *\S", block, re.MULTILINE)]
     staged_ok = {name: any(x["skill"] == name and x.get("from_trial_skills") for x in loads)
                  for name in staged}
     user_loaded = sorted({x["skill"] for x in loads
@@ -207,6 +211,8 @@ def analyse(first_request: dict | None, transcript_lines: list,
         "plugin_skills_listed": [n for n in listed if ":" in n],
         "user_skills_listed": [n for n in listed if n in user_skills and n not in staged],
         "staged_loaded_from_trial": staged_ok,
+        "staged_without_description": no_description,
+        "skill_list_chars": len(block),
         "user_skills_loadable": user_loaded,
         "builtin_plugins": builtin,
         "plugins_loaded": loaded,
@@ -231,6 +237,9 @@ def analyse(first_request: dict | None, transcript_lines: list,
         leaks.append(f"user skills can be loaded: {user_loaded}")
     if skills_root and not all(staged_ok.values()):
         leaks.append(f"a staged skill did not load from the trial: {staged_ok}")
+    if skills_root and no_description:
+        leaks.append("a staged skill is listed without its description, so the arm tests "
+                     f"less than the skill: {no_description} (skill list {len(block)} characters)")
     if loaded:
         leaks.append(f"plugins from user settings or a claude.ai sync load: {loaded}")
     if report["hooks_run"]:

@@ -165,13 +165,15 @@
   copy and an edit of such a row changed no answer. The client now asks each of the 14 at
   the place where it reads that part of the reply. Three new tests hold all 43 rows: a
   call in the client names the row; the row has a recorded reply from an older component
-  beside one from a current component (ten recorded cases added, 815 in all; the 805
-  answers recorded before are the same); and with the row's check turned round, the
-  answer to one of the two is another one. On the client as it was, that last test fails
-  for each of the 14.
-  **One answer differs**, for a reply no component sends: a node list that carries one of
-  `returnedCount` and `totalCount` without the other. Both numbers are then counted from
-  the list; before, the one that came was shown beside the one counted here.
+  beside one from a current component (eleven recorded cases added, 816 in all); and with
+  the row's check turned round, the answer to one of the two is another one. On the client
+  as it was, that last test fails for each of the 14.
+  **No answer changed.** The 805 answers recorded before are the same. Beyond them, the
+  client as it was and the client now were each given every recorded reply with one field
+  taken out or made the wrong type (31,956 inputs): they sent the same requests and gave
+  the same answers. One row's check changed to keep it so: the row for the counts of a
+  node list asked for both `returnedCount` and `totalCount`, where the client takes
+  either and counts a missing one from the list. A component sends both or neither.
   `capture_op_viewer` is the one tool whose exchange is written out by hand, and its row
   did not describe it: the row said a 20 s wait, "Failed", and `format` and `quality` sent
   only when given, where the exchange waits 60 s, says "Capture failed", always sends both

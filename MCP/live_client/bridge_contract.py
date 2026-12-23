@@ -226,7 +226,9 @@ _ROWS = (
         key="node_counts", since="1.5.0", stamped=False, kind="does_it_here",
         tools=("get_td_nodes",),
         shows="no returnedCount/totalCount/truncated: the client counts the list it got",
-        present=lambda payload, **_: "returnedCount" in payload and "totalCount" in payload,
+        # A component sends both counts or neither. A reply with one of them has counts:
+        # the client takes that one and counts the other from the list.
+        present=lambda payload, **_: "returnedCount" in payload or "totalCount" in payload,
         has_example={"nodes": [], "returnedCount": 0, "totalCount": 0},
         lacks_example={"nodes": []}),
     # ---- 1.6.0 ---------------------------------------------------------------

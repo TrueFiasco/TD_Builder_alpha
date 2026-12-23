@@ -669,6 +669,10 @@ case("nodes.older_ignores_filter", "get_td_nodes", {"parent_path": "/project1", 
 case("nodes.older_no_counts_no_inputs", "get_td_nodes", {"parent_path": "/project1"},
      D({"nodes": [without(n, "inputs") for n in NODES["nodes"]]}),
      lacks="node_counts", twin="nodes.listed")
+# The twin says 250 children where the list holds 3: the counts are the reply's.
+case("nodes.older_no_counts_long_list", "get_td_nodes", {"parent_path": "/project1", "limit": 3},
+     D({"nodes": [without(n, "inputs") for n in NODES["nodes"]]}),
+     lacks="node_counts", twin="nodes.truncated")
 case("nodes.older_no_inputs", "get_td_nodes", {"parent_path": "/project1"},
      D(plus(NODES, nodes=[without(n, "inputs") for n in NODES["nodes"]])),
      lacks="node_inputs", twin="nodes.listed")

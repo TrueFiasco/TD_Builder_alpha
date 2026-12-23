@@ -1680,11 +1680,13 @@ def _answer_get_td_nodes(data: dict, arguments: dict, sent: dict):
         # showing that list as the filtered one would mislead.
         return _fail(older)
     nodes = payload.get("nodes", [])
+    counted = len(nodes)
     if bridge_contract.has("node_counts", payload):
-        shown, total = payload["returnedCount"], payload["totalCount"]
+        shown = payload.get("returnedCount", counted)
+        total = payload.get("totalCount", counted)
     else:
         # An older component sends the list and no counts: count the list here.
-        shown = total = len(nodes)
+        shown = total = counted
     truncated = payload.get("truncated", False)
     lines = []
     if truncated:

@@ -3084,6 +3084,24 @@
    }
   ]
  },
+ "nodes.older_no_counts_long_list": {
+  "input": "2c6c6014eff9d949",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/nodes?parentPath=%2Fproject1&limit=3",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "## Nodes under /project1\n\n- `noise1` (noiseTOP) - /project1/noise1\n- `comp1` (baseCOMP) - /project1/comp1\n- `odd1` (unknown) - /project1/odd1\n\n_3 of 3 node(s) shown._"
+   }
+  ]
+ },
  "nodes.older_no_inputs": {
   "input": "11f257d947dcd4d8",
   "events": [

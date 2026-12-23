@@ -163,6 +163,84 @@ def designs() -> dict:
         {"name": "r1", "type": "ramp", "family": "TOP"}]}
     out["docked/standalone toe"] = {"standalone": True, "operators": [_glsl("g1")]}
     out["docked/linked tox"] = {"standalone": False, "operators": [_glsl("g1")]}
+    # --- the type check td_build_project makes before it builds (ticket 84) -----------
+    def in_base(*kids, name="c"):
+        return {"operators": [{"name": name, "type": "base", "family": "COMP",
+                               "operators": list(kids)}]}
+
+    def in_entry(*kids, name="box"):
+        return {"containers": [{"name": name, "operators": list(kids)}]}
+
+    twice = [{"name": "a", "type": "glsl_top"}, {"name": "b", "type": "glsl_top"}]
+    spelled = [{"name": "a", "type": "glsltop"}, {"name": "b", "type": "glslTop"},
+               {"name": "m", "type": "glslmulti"}]
+    clock = [{"name": "t", "type": "timer"}, {"name": "m", "type": "math"}]
+    # the rows of the review (range 4, finding 23)
+    out["type check/two glsl_top in a containers entry"] = in_entry(*twice)
+    out["type check/two glsl_top in a base COMP"] = in_base(*twice)
+    out["type check/glsltop glslTop glslmulti in a containers entry"] = in_entry(*spelled)
+    out["type check/glsltop glslTop glslmulti in a base COMP"] = in_base(*spelled)
+    out["type check/timer and math in a container named audio_in"] = in_entry(
+        *clock, name="audio_in")
+    out["type check/timer and math in a base COMP named audio_in"] = in_base(
+        *clock, name="audio_in")
+    out["type check/the design of a test of ticket 59"] = {"operators": [
+        {"name": "c", "type": "base", "family": "COMP", "operators": [
+            {"name": "n1", "type": "noise", "family": "TOP"}, {"name": "g", "type": "glsl_top"},
+            {"name": "deep", "type": "container", "children": [
+                {"name": "m", "type": "mathCHOP"}]}]}],
+        "containers": [{"name": "box", "operators": [{"name": "l", "type": "POP:line"}]}]}
+    out["type check/made up under the children of a null TOP"] = {"operators": [
+        _null("n", children=[{"name": "x", "type": "TOP:madeup"}])]}
+    out["type check/made up inside a baseCOMP"] = {"operators": [
+        {"name": "c", "type": "baseCOMP", "operators": [{"name": "x", "type": "TOP:madeup"}]}]}
+    out["type check/two glsl in a base COMP"] = in_base(
+        {"name": "a", "type": "glsl"}, {"name": "b", "type": "glsl"})
+    # a type with no family that the builder places on an operator that does not exist
+    out["type check/timer in a base COMP"] = in_base({"name": "t", "type": "timer"},
+                                                    name="logic")
+    out["type check/timer in a containers entry"] = in_entry({"name": "t", "type": "timer"})
+    out["type check/made-up word in a base COMP"] = in_base({"name": "x", "type": "foo"})
+    out["type check/made-up word in a containers entry"] = in_entry({"name": "x", "type": "foo"})
+    out["type check/lower-case type name in a base COMP"] = in_base(
+        {"name": "x", "type": "noisechop"}, {"name": "c2", "type": "basecomp",
+                                            "operators": [_null("deep")]})
+    # a component's own type
+    out["type check/a containers entry of a made-up type"] = {"containers": [
+        {"name": "box", "type": "nosuchcomp", "operators": []}]}
+    out["type check/a containers entry of a type with no family"] = {"containers": [
+        {"name": "box", "type": "geo", "operators": [_null("s", "SOP")]}]}
+    # no type at all
+    out["type check/top level, a family and no type"] = {"operators": [
+        {"name": "g", "family": "TOP"}]}
+    out["type check/top level, no type and no family"] = {"operators": [{"name": "g"}]}
+    out["type check/no type inside a base COMP"] = in_base(
+        {"name": "a", "family": "TOP"}, {"name": "b"})
+    # the forms td_validate cannot read, at the top level and below
+    unreadable = [{"name": "g", "type": "noise"}, {"name": "h", "type": "XYZ:noise"},
+                  {"name": "i", "type": "CHOP:noise", "family": "TOP"},
+                  {"name": "j", "type": "TOP:sparkle"},
+                  {"name": "k", "type": "glslMulti", "family": "TOP"}]
+    for node in unreadable:
+        out[f"type check/top level {node['type']}" + (" family TOP" if "family" in node else "")
+            ] = {"operators": [node]}
+        out[f"type check/in a base COMP {node['type']}"
+            + (" family TOP" if "family" in node else "")] = in_base(node)
+    out["type check/three refused types in one design"] = {"operators": [
+        {"name": "a", "type": "TOP:sparkle"}, {"name": "b", "type": "noise"},
+        {"name": "c", "type": "base", "family": "COMP",
+         "operators": [{"name": "x", "type": "CHOP:madeup"}]}]}
+    out["type check/a made-up type beside a part no build writes"] = {"operators": [
+        _null("a", children=[_null("never")]),
+        {"name": "c", "type": "base", "family": "COMP",
+         "operators": [{"name": "x", "type": "TOP:madeup"}]}]}
+    out["type check/the parent form, a child with no family"] = {"operators": [
+        {"name": "geo1", "type": "geo", "family": "COMP"},
+        {"name": "s", "type": "sphere", "parent": "geo1"}]}
+    out["type check/a palette and an external tox with a made-up type"] = {"operators": [
+        {"name": "glow", "palette": "bloom", "type": "nosuchthing"},
+        {"name": "c", "type": "base", "family": "COMP", "operators": [
+            {"name": "e", "external_tox": "x.tox", "type": "TOP:madeup"}]}]}
     # --- file links ------------------------------------------------------------------
     out["files/dat file sync"] = {"operators": [
         {"name": "d1", "type": "text", "family": "DAT", "file": "scripts/d1.py", "sync": True,

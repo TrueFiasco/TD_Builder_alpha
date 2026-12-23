@@ -172,21 +172,7 @@ class FormatConverter:
             root_comp=meta.get("root_comp", "project1")
         )
 
-        # Ticket 78: a component the design describes twice (an operator and a
-        # "containers" entry of its name) is one node, here as in the build; and a part
-        # of the design no build would write is a refusal, in the build's own words
-        # (core/design_parts.py). Read as the build reads it: the "parent" form the way
-        # the .tox builder groups it, unless the design says it is a .toe.
-        part_problems: List[str] = []
-        if _design.network_of(builder_json) is builder_json:
-            try:
-                builder_json = _design.joined(builder_json)[0]
-                part_problems = _design_parts.settle(
-                    builder_json,
-                    as_tox=(str(meta.get("mode") or "").strip().lower() != "toe"
-                            and _design.uses_parent_form(builder_json))).problems
-            except Exception:  # noqa: BLE001 -- a design no reader can walk; named below
-                part_problems = []
+        builder_json, part_problems = self._as_built(builder_json, meta)
 
         # Every node is checked before conversion: a malformed one becomes a sentence in
         # DesignError (reported as a validation error), never a Python exception.
@@ -195,23 +181,11 @@ class FormatConverter:
         for key in ("operators", "containers", "connections"):
             if not isinstance(builder_json.get(key) or [], list):
                 problems.append(f'"{key}" must be a list.')
-        for idx, node in enumerate(builder_json.get("operators") or []
-                                   if isinstance(builder_json.get("operators"), list) else []):
-            problem = self._node_problem(node, f"operators[{idx}]")
+        for _where, node, problem, _about_type in self._top_level(builder_json):
             if problem:
                 problems.append(problem)
             else:
                 nodes.append(node)
-        # A top-level container that is a palette / external .tox reference is written as
-        # that component by the builder, so it is a component node here too.
-        for idx, node in enumerate(builder_json.get("containers") or []
-                                   if isinstance(builder_json.get("containers"), list) else []):
-            if isinstance(node, dict) and _is_component_node(node):
-                problem = self._node_problem(node, f"containers[{idx}]")
-                if problem:
-                    problems.append(problem)
-                else:
-                    nodes.append(node)
 
         top_level = builder_json.get("connections") or []
         if not isinstance(top_level, list):
@@ -336,9 +310,56 @@ class FormatConverter:
     # (family, type) the way the builder reads them (core/node_layout.py).
     _split_family = staticmethod(_node_layout.split_family)
 
+    @staticmethod
+    def _as_built(builder_json: Dict[str, Any], meta: Dict[str, Any]):
+        """(the design with a component it describes twice joined, the sentences for the
+        parts of it no build would write).
+
+        Ticket 78: a component the design describes twice (an operator and a
+        "containers" entry of its name) is one node, here as in the build; and a part
+        of the design no build would write is a refusal, in the build's own words
+        (core/design_parts.py). Read as the build reads it: the "parent" form the way
+        the .tox builder groups it, unless the design says it is a .toe."""
+        part_problems: List[str] = []
+        if _design.network_of(builder_json) is builder_json:
+            try:
+                builder_json = _design.joined(builder_json)[0]
+                part_problems = _design_parts.settle(
+                    builder_json,
+                    as_tox=(str(meta.get("mode") or "").strip().lower() != "toe"
+                            and _design.uses_parent_form(builder_json))).problems
+            except Exception:  # noqa: BLE001 -- a design no reader can walk; named below
+                part_problems = []
+        return builder_json, part_problems
+
+    def _top_level(self, builder_json: Dict[str, Any]):
+        """(where, the node, the sentence for what is wrong with it or None, whether that
+        sentence is about its type) for each top-level node td_validate converts: the
+        operators, and a top-level container that is a palette / external .tox reference
+        (the builder writes it as that component, so it is a component node here too)."""
+        def judged(node, where):
+            problem = self._form_problem(node, where)
+            if problem:
+                return where, node, problem, False
+            problem = self._type_problem(node, where)
+            return where, node, problem, bool(problem)
+
+        operators = builder_json.get("operators")
+        for idx, node in enumerate(operators if isinstance(operators, list) else []):
+            yield judged(node, f"operators[{idx}]")
+        containers = builder_json.get("containers")
+        for idx, node in enumerate(containers if isinstance(containers, list) else []):
+            if isinstance(node, dict) and _is_component_node(node):
+                yield judged(node, f"containers[{idx}]")
+
     def _node_problem(self, node: Any, where: str) -> Optional[str]:
         """One sentence naming what is wrong with a builder node and the form to use, or
         None when it converts."""
+        return self._form_problem(node, where) or self._type_problem(node, where)
+
+    def _form_problem(self, node: Any, where: str) -> Optional[str]:
+        """What is wrong with a builder node apart from its type: it is no object, it has
+        no name, or it names its component with something that is not text."""
         if not isinstance(node, dict):
             return (f"{where} is not an object. Write each operator as {_OPERATOR_FORM}, or "
                     f"{_COMPONENT_FORM} for a palette component.")
@@ -353,7 +374,15 @@ class FormatConverter:
                     return (f"{label}: \"{key}\" must be a string: a registered component name "
                             f"for \"palette\" (e.g. {_COMPONENT_FORM}), a .tox file path for "
                             f"\"external_tox\".")
+        return None
+
+    def _type_problem(self, node: Dict[str, Any], where: str) -> Optional[str]:
+        """What is wrong with the type a builder node states, for a node whose form is
+        right (``_form_problem``): it is not text, it names two families or none, or a
+        family that is none. A palette / external .tox reference states no type to judge."""
+        if _is_component_node(node):
             return None
+        label = f"{where} ('{node.get('path') or node.get('name')}')"
         for key in ("type", "family"):
             if node.get(key) is not None and not isinstance(node.get(key), str):
                 return (f"{label}: \"{key}\" must be a string, e.g. \"type\": \"TOP:noise\" or "
@@ -373,6 +402,69 @@ class FormatConverter:
             return (f"{label}: '{family_str}' is not an operator family. Use one of "
                     f"{', '.join(_FAMILIES)}, e.g. \"type\": \"TOP:noise\".")
         return None
+
+    def _top_level_type(self, node: Dict[str, Any]):
+        """(family, type) of a top-level node as its Operator carries them: an explicit
+        `family` field or the `family:type` colon-form, any case (the builder upper-cases
+        it). A palette / external .tox reference is a COMP whatever it says: the builder
+        writes the placeholder COMP for it."""
+        family_str, type_str = self._split_family(node)
+        if _is_component_node(node):
+            if family_str != "COMP" or not type_str:
+                type_str = "base"
+            family_str = "COMP"
+        return family_str, type_str
+
+    def operator_types(self, builder_json: Any):
+        """The operator types of a builder design as td_validate judges them, for a caller
+        that asks about the types alone: td_build_project, before it builds (ticket 84).
+
+        Returns (unreadable, operators):
+
+          unreadable  one ``{"message", "stated"}`` for each top-level node whose type
+                      cannot be read (it is not text, names no family, two, or one that
+                      is none): the sentence ``from_builder`` raises for that node, and
+                      the type as the design wrote it;
+          operators   every other node the build writes, as the semantic stage reads its
+                      type ({"path", "name", "family", "type", "location", ...}): a
+                      top-level one as its Operator carries it, the others as
+                      ``_nested_operators`` gives them. ``"stated"`` is the type as the
+                      design wrote it; ``"placed"`` says the design named no family and
+                      the type judged is the token the builder writes for it.
+
+        ``from_builder`` stops at the first fault of a design's form (a wire to nowhere,
+        a part no build would write) and reaches the types once the form is right. This
+        does not stop: the tool in front of the builder must not let a made-up type
+        through while another fault is still there. A design no reader can walk gives
+        what could be read."""
+        if not isinstance(builder_json, dict):
+            return [], []
+        meta = builder_json.get("meta")
+        if not isinstance(meta, dict):
+            meta = {}
+        builder_json = self._as_built(builder_json, meta)[0]
+        unreadable: List[Dict[str, Any]] = []
+        operators: List[Dict[str, Any]] = []
+        top_level = []
+        for where, node, problem, about_type in self._top_level(builder_json):
+            top_level.append(node)
+            if problem:
+                if about_type:
+                    unreadable.append({"message": problem, "stated": node.get("type")})
+                continue
+            family, type_name = self._top_level_type(node)
+            name = str(node.get("path") or node.get("name")).strip("/")
+            operators.append({"path": "/" + name, "name": name.split("/")[-1],
+                              "family": family, "type": type_name, "parameters": {},
+                              "location": where, "stated": node.get("type")})
+        try:
+            as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
+                      and _design.uses_parent_form(builder_json))
+            nested = self._nested_operators(builder_json, top_level,
+                                            meta.get("root_comp", "project1"), as_tox)
+        except Exception:  # noqa: BLE001 -- a design no reader can walk: the build names it
+            nested = []
+        return unreadable, operators + nested
 
     def _nested_operators(self, builder_json, converted, root_comp: str,
                           as_tox: bool) -> List[Dict[str, Any]]:
@@ -397,7 +489,7 @@ class FormatConverter:
             raw = node.raw
             if id(raw) in seen:
                 continue
-            family, type_name = "", ""
+            family, type_name, placed = "", "", False
             if node.kind == "parent" or _is_component_node(raw):
                 family, type_name = "COMP", "base"
             else:
@@ -407,14 +499,16 @@ class FormatConverter:
                     family, type_name = "", ""
                 if node.kind != "operator" and not raw.get("type"):
                     family, type_name = "COMP", "container"
-                if family not in _FAMILIES or not type_name or ":" in type_name:
+                placed = family not in _FAMILIES or not type_name or ":" in type_name
+                if placed:
                     family, _, type_name = node.token.partition(":")
                 if family not in _FAMILIES or not type_name:
                     continue
             out.append({"path": "/" + node.path, "name": node.name, "family": family,
                         "type": type_name, "parameters": {},
                         "custom_parameters": sorted(_declared_custom_names(raw)),
-                        "location": "/" + node.path})
+                        "location": "/" + node.path, "stated": raw.get("type"),
+                        "placed": placed})
         return out
 
     def _component_interface(self, node: Dict[str, Any], io: Dict[str, Any],
@@ -483,15 +577,7 @@ class FormatConverter:
         name = path.split("/")[-1]
         parent = "/".join(path.split("/")[:-1]) if "/" in path and path.count("/") > 1 else None
 
-        # Parse family — accept either explicit `family` field or `family:type` colon-form,
-        # any case (the builder upper-cases it). A palette / external .tox reference is a
-        # COMP whatever it says: the builder writes the placeholder COMP for it.
-        family_str, type_str = self._split_family(node)
-        is_component = _is_component_node(node)
-        if is_component:
-            if family_str != "COMP" or not type_str:
-                type_str = "base"
-            family_str = "COMP"
+        family_str, type_str = self._top_level_type(node)
         try:
             family = OperatorFamily(family_str)
         except ValueError:

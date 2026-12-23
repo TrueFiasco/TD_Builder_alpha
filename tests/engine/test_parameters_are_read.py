@@ -281,7 +281,7 @@ def srv():
     {"type": "noiseTOP", "family": "TOP"}, {"type": "noise", "family": "top"}])
 def test_every_spelling_of_a_type_is_known_and_builds_the_same(srv, tmp_path, spelling):
     op = {"name": "n1", **spelling}
-    assert srv._unknown_types({"operators": [op]}) == ([], False)
+    assert srv._type_refusal({"operators": [op]}) is None
     assert FormatConverter().from_builder({"operators": [op]}).operators[0].type == "noise"
     _build(tmp_path, op)
     first = (tmp_path / "p.tox.dir" / "p" / "n1.n").read_text(encoding="utf-8").splitlines()[0]
@@ -295,18 +295,27 @@ def test_every_spelling_of_a_type_is_known_and_builds_the_same(srv, tmp_path, sp
     lambda o: {"containers": [{"name": "c", "network": {"operators": [o]}}]},
     lambda o: {"containers": [{"name": "c", "containers": [{"name": "d", "operators": [o]}]}]}])
 def test_an_invented_type_is_found_at_every_depth(srv, wrap):
-    assert srv._unknown_types(wrap({"name": "x", "type": "TOP:sparkle"}))[0] == ["TOP:sparkle"]
-    assert srv._unknown_types(wrap({"name": "x", "type": "noiseCHOP", "family": "TOP"}))[0]
-    assert srv._unknown_types(wrap({"name": "x", "type": "TOP:noise"}))[0] == []
+    refused = srv._type_refusal(wrap({"name": "x", "type": "TOP:sparkle"}))
+    assert refused["unknown_types"] == ["TOP:sparkle"]
+    assert "Operator type 'TOP:sparkle' does not exist" in refused["message"]
+    assert srv._type_refusal(wrap({"name": "x", "type": "noiseCHOP", "family": "TOP"}))[
+        "unknown_types"] == ["TOP:noiseCHOP"]
+    assert srv._type_refusal(wrap({"name": "x", "type": "TOP:noise"})) is None
 
 
-def test_a_missing_family_is_named_but_tolerated_inside_an_operator(srv):
+def test_a_missing_family_is_named_at_the_top_level_and_placed_inside_a_component(srv):
+    # Ticket 84: the tool's answer is td_validate's. Inside a component the builder places
+    # a type with no family (here on TOP:noise, which exists), in a containers entry too.
     bare = {"name": "x", "type": "noise"}
-    assert srv._unknown_types({"operators": [bare]}) == (["noise"], True)
+    refused = srv._type_refusal({"operators": [bare]})
+    assert refused["unknown_types"] == ["noise"]
+    assert "operators[0] ('x') has no operator family" in refused["message"]
+    assert "Give the family" in refused["hint"]
     inside = {"operators": [{"name": "c", "type": "base", "family": "COMP", "operators": [bare]}]}
-    assert srv._unknown_types(inside) == ([], False)
+    assert srv._type_refusal(inside) is None
+    assert srv._type_refusal({"containers": [{"name": "c", "operators": [bare]}]}) is None
 
 
 def test_a_component_needs_no_type(srv):
-    assert srv._unknown_types({"operators": [
-        {"name": "g", "palette": "bloom", "type": "whatever"}, {"name": "e", "external_tox": "a.tox"}]}) == ([], False)
+    assert srv._type_refusal({"operators": [
+        {"name": "g", "palette": "bloom", "type": "whatever"}, {"name": "e", "external_tox": "a.tox"}]}) is None

@@ -88,11 +88,11 @@ def _one_answer(server, tmp_path, design):
     for mode, answer in built.items():
         if sentences:
             assert answer["status"] == "ERROR", (mode, answer)
-            assert answer.get("unknown_types"), (mode, answer)
             for sentence in sentences:
                 assert sentence in answer["message"], (mode, sentence, answer["message"])
         else:
             assert "unknown_types" not in answer, (mode, answer)
+            assert not TYPE_SENTENCE.search(str(answer.get("message") or "")), (mode, answer)
     return sentences, built
 
 
@@ -314,19 +314,30 @@ def test_every_refused_type_of_a_design_is_named(server, tmp_path):
 
 
 def test_a_type_is_judged_though_td_validate_stops_at_another_fault(server, tmp_path):
-    """td_validate names the faults of a design's form first (here a wire to nowhere) and
-    its types once the form is right. The build tool does not build a made-up type in
-    the meantime."""
-    design = {"operators": [_top("a"), _base({"name": "x", "type": "TOP:madeup"})],
-              "connections": [{"from": "a", "to": "nowhere"}]}
+    """td_validate names the faults of a design's form first (here children listed under
+    a Null TOP, which no build writes) and its types once the form is right. The build
+    tool names the made-up type the builder would write in the same call."""
+    design = {"operators": [_top("a", children=[_top("never")]),
+                            _base({"name": "x", "type": "TOP:madeup"})]}
     verdict = _validate(server, design)
     assert verdict["valid"] is False and _type_sentences(verdict) == []
+    assert "not a component" in verdict["errors"][0]["message"]
     answer = _build(server, tmp_path, design)
     assert answer["status"] == "ERROR"
     assert "Operator type 'TOP:madeup' does not exist" in answer["message"]
-    del design["connections"]
+    del design["operators"][0]["children"]
     assert _type_sentences(_validate(server, design)) == [
         "Operator type 'TOP:madeup' does not exist"]
+
+
+def test_the_refusal_names_the_place_of_each_type(server, tmp_path):
+    """td_validate's answer carries the sentence alone. The build tool adds where the
+    semantic stage points, so an operator with no type at all is named too."""
+    answer = _build(server, tmp_path, {"operators": [
+        {"name": "g", "family": "TOP"}, _base({"name": "x", "type": "TOP:madeup"})]})
+    assert answer["message"] == ("Operator missing 'type' field (operators[0].type). "
+                                 "Operator type 'TOP:madeup' does not exist (/project1/c/x.type).")
+    assert answer["unknown_types"] == ["TOP:madeup"]
 
 
 # ---------------------------------------------------------------------------

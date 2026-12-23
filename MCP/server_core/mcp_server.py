@@ -145,8 +145,6 @@ try:
     from api.network_builder import NetworkBuilder
     from api.validate import build_validation_stack
     from builders.toe_builder import TOEBuilder
-    from core import wires as _wires
-    from core.models import OperatorFamily as _OperatorFamily
 
     # Initialize validation/conversion components via the engine's single
     # construction seam (api/validate.py).
@@ -1879,44 +1877,47 @@ def _reject_design_level_palette(design_like) -> Optional[Dict]:
     return None
 
 
-def _unknown_types(design: Dict) -> tuple:
-    """(type strings no operator has, whether one of them lacks its family), at any depth.
+_GIVE_THE_FAMILY = ("Give the family: \"TOP:noise\", \"noiseTOP\", or \"type\": \"noise\" "
+                    "with \"family\": \"TOP\". ")
 
-    A type is read as td_validate reads it ("TOP:noise", "noiseTOP", or type + family).
-    An operator INSIDE another operator may leave its family out when the name exists in
-    some family: such designs have always built, the builder picks the family.
+
+def _type_refusal(design: Dict) -> Optional[dict]:
+    """The ERROR envelope for the operator types of a design that td_validate refuses, or
+    None when it refuses none.
+
+    Ticket 84: one judgement of an operator type for both tools. The tool asks what
+    td_validate asks: the nodes the build writes (core/design.py), each with the type the
+    design states or, when it states no family, the token the builder writes for it
+    (core/op_types.py), judged by the semantic stage's own rule. So td_build_project
+    refuses a type exactly when td_validate does, and ``message`` is td_validate's
+    sentences, each of the semantic stage's with the place it points at. A type with no
+    family is refused at the top level; inside a component the builder places it, and it
+    is refused when the operator it becomes does not exist.
     """
-    unknown, no_family = [], False
-    families = list(_OperatorFamily)
-
-    def walk(nodes, inside_op):
-        nonlocal no_family
-        for op in nodes or []:
-            if not isinstance(op, dict):
-                continue
-            ops, _, nested = _wires.scope_parts(op)
-            component = op.get("palette") or op.get("external_tox") or op.get("externaltox")
-            if str(op.get("type") or "").strip() and not component:
-                fam, short = _converter._split_family(op)
-                if not fam and inside_op and any(
-                        _registry.get_operator(f, short) for f in families):
-                    pass
-                elif not fam:
-                    unknown.append(str(op["type"]).strip())
-                    no_family = True
-                elif not _registry.get_operator_by_type(f"{fam}:{short}"):
-                    unknown.append(f"{fam}:{short}")
-            walk(ops, True)
-            walk(nested, inside_op)
-
-    design = design or {}
-    walk(design.get("operators"), False)
-    for c in design.get("containers") or []:
-        if isinstance(c, dict):
-            ops, _, nested = _wires.scope_parts(c)
-            walk(ops, False)
-            walk(nested, False)
-    return unknown, no_family
+    try:
+        found = _validator.type_findings(_converter, design)
+    except Exception:  # noqa: BLE001 -- a fault of the check itself: the builder names what it cannot write
+        import traceback
+        print(f"td_build_project type check failed:\n{traceback.format_exc()}", file=sys.stderr)
+        return None
+    if not found:
+        return None
+    sentences = [f["message"] if f["location"] is None else f"{f['message']} ({f['location']})."
+                 for f in found]
+    shown = sentences[:20] + ([f"({len(sentences) - 20} more.)"] if len(sentences) > 20 else [])
+    unknown = sorted({f["type"] for f in found if f["type"]})
+    placed = list(dict.fromkeys(
+        f"'{f['stated']}' names no family, so the builder would write {f['type']} for it. "
+        for f in found if f["placed"]))
+    no_family = bool(placed) or any(f["location"] is None for f in found)
+    return {
+        "status": "ERROR",
+        "message": " ".join(shown),
+        **({"unknown_types": unknown} if unknown else {}),
+        "hint": ("".join(placed[:5]) + (_GIVE_THE_FAMILY if no_family else "")
+                 + "Use query_graph(command='family') or hybrid_search to look up valid "
+                   "types. td_validate gives the same answer before a build."),
+    }
 
 
 def _with_table_data(design_like, table_data):
@@ -4094,19 +4095,11 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
 
             # B08 — pre-validate operator types against OperatorRegistry. Catches
             # invented type strings (e.g. "POP:sourcePOP") before producing a broken .tox.
-            # At any depth, and in every spelling the tool's description offers.
+            # At any depth, and judged as td_validate judges them (ticket 84).
             if UNIFIED_SYSTEM_ENABLED:
-                unknown, no_family = _unknown_types(network_design or design)
-                if unknown:
-                    return [TextContent(type="text", text=json.dumps({
-                        "status": "ERROR",
-                        "message": "Unknown operator types — not in registry",
-                        "unknown_types": sorted(set(unknown)),
-                        "hint": (("Give the family: \"TOP:noise\", \"noiseTOP\", or \"type\": \"noise\" "
-                                  "with \"family\": \"TOP\". " if no_family else "")
-                                 + "Use query_graph(command='family') or hybrid_search to look "
-                                   "up valid types."),
-                    }))]
+                refusal = _type_refusal(network_design or design)
+                if refusal:
+                    return [TextContent(type="text", text=json.dumps(refusal))]
 
             # Opt-in async (R2-A): run the build in a background thread and return a job id
             # immediately, so a long build never hits the MCP client's ~45s tool-call timeout.

@@ -559,6 +559,34 @@
   `warnings` that the `shaders/` folder there is no longer used; it does not delete it.
   Links stay relative, never absolute (ticket 17). The `td_build_project` description, the
   skill's error table and the GLSL expert prompts say the same.
+- **The build answer names the files a design's parameters name** (ticket 128; answer
+  text only, no built file changes). `files_needed` ends the `td_build_project` answer
+  with what the built file needs beside it. It listed linked shader, script and table
+  files and `external_tox` components only, so a design whose Movie File In TOP names
+  `media/clip.mov` got "self-contained", and a user who moved the built file lost the
+  media without a word. Now it also lists every file or folder a constant of the design
+  names in a parameter of style File or Folder, a custom parameter the design declares
+  with the style file or folder included (its value, else the default it declares):
+  - a relative path as written, beside the `.toe` (or the `.toe` that loads the `.tox`);
+  - a path that is not relative (a drive, a root, a network share, a `$` variable) apart,
+    with the advice to copy it into the project folder;
+  - a folder as a folder, one path once with every operator that names it, and a file
+    ticket 72 already lists not again.
+
+  Not listed: a parameter the design leaves out (ticket 101's starting values included;
+  none of its 199 sits on such a parameter), an expression, an empty value, a web address,
+  a value equal to the default the KB declares, and TouchDesigner's own folders `$TT/` and
+  `$TFS/`, where many declared defaults point. Which parameters name a file comes from
+  `MCP/engine/core/file_parameters.json`, a data file of the engine beside
+  `op_inputs.json`: per build token, each code TouchDesigner 2025.33550 gives the style
+  File or Folder with its style, 108 parameters on 96 operators, and nothing else.
+  `kb_build/gen_file_parameters.py` writes it from the measurement of 18 December 2026 and
+  counts any entry that is not a token, a code or a style word (none); the KB keeps no
+  style (ticket 139 adds one). Style FileSave, a file the operator writes, is left out; File Out POP
+  and Alembic Out POP give their `file` the style File and are listed as measured. A design
+  with no such parameter gets the answer it got before, byte for byte: of the 2,006 designs
+  of the design corpus, the 72 that changed differ in `files_needed` alone, and each sets a
+  file parameter. The corpus snapshot now records `files_needed`.
 - **The offline command line builds with the build `td_build_project` runs** (ticket 111;
   behaviour change for `Tools/offline Builder tools/td_build.py`; the tool's answers and files
   do not change). The command had a writer of its own that checked nothing and read a design
@@ -874,6 +902,22 @@
   `new_operator_starts_at`. A value that names an operator a built file may not hold says so.
   Where the KB has no such field both answers stay as they were: for the 65 device and window
   operators that were not measured, and for the whole of KB 0.2.2. No tool description changes.
+- **The KB says which parameters take a file or a folder** (ticket 139; build code, data and two
+  lookup answers; takes effect with the next KB rebuild, no KB is rebuilt or published here).
+  Movie File In TOP `file` had the type "string" like any text, so an agent had to guess from the
+  name that the rule about assets applies. The KB build now writes TouchDesigner's own style word
+  beside the type, as `file_style`, on 113 parameters of 100 operators: 103 `File`, 5 `Folder`, 5
+  `FileSave`. The type itself does not change, so nothing that reads it does either.
+  - `get_parameter_detail` says it in `file_note`, and the short `get_operator_info` lists the
+    parameters in `file_parameters`: "takes a file", "takes a folder", or "names a file the
+    operator writes". With a KB that lacks the field (0.2.2) both answer as before.
+  - One list for the builder and the KB: the build reads `MCP/engine/core/file_parameters.json`
+    (ticket 128) and stops when it is missing, is for another TouchDesigner build, or names a
+    parameter the registry lacks. A test compares the KB in use with it.
+  - That list gains the five `FileSave` parameters under their own style word. The builder passes
+    them over, so `files_needed` does not change. Four operators write their `file` although
+    TouchDesigner gives it the style `File` (MIDI Out CHOP, glTF Out COMP, File Out POP, Alembic
+    Out POP): they stay as measured and say "takes a file".
 - **The documents no longer say the live bridge cannot be kept to this machine.**
   Three places said the Web Server DAT binds every interface and cannot be
   restricted. Measured on TouchDesigner 2025.33070: left blank, its Local Address
@@ -971,6 +1015,31 @@
   `offline.md` gains one line: a parameter a design leaves out starts where a new operator
   starts, if the KB in use records that, with the two answer fields that say so
   (`new_operator_starts_at`, `default_note`). A test holds both names against the server's code.
+- **The how-to skill has a small GLSL TOP shader to start from** (ticket 155, from ticket
+  148; guidance text and one test, no tool changes). Since ticket 148 the skill sends a
+  small pixel shader away from the GLSL expert, and none of its files said what such a
+  shader must not miss: the output is declared by the shader, the coordinate is `vUV.st`,
+  no `#version` line, the colour goes through `TDOutputSwizzle()`, the size is
+  `uTDOutputInfo.res.zw`, a uniform is declared and set on the Vectors page. The KB does
+  not say it either: the `glslTOP` example holds its operators and their settings, in
+  full as in short form, and not the text of its shaders. `glsl.md` gains one section, a
+  shader of ten lines with these facts as its remarks, where its text goes in an open
+  project and in a design, and when to load the expert: for a larger shader, a compute
+  shader or any GLSL POP. The expert's prompt stays the home of the facts:
+  `tests/unit/test_skill_glsl_top_skeleton.py` reads all eleven of ticket 132's list
+  (`TOP_MUST_NOT_MISS`) out of part 1 of it and fails when either side changes alone, or
+  when the list grows and the skill does not. `SKILL.md` and the experts table are
+  unchanged. No model run has compared the skill with and without the section.
+  The shader was compiled in TouchDesigner 2025.33550 without a warning, and its pixels read
+  as written. That read showed that `op.sample()` gives red again as its fourth value on that
+  build, on a Constant TOP too, while `op.numpyArray()` has the real alpha: `glsl.md` and the
+  row of `errors-and-symptoms.md` that advises `op.sample()` say so. It also showed what
+  `TDOutputSwizzle()` is for, and the shader's remark now says it: no change in an RGBA format,
+  and in an alpha-only format red is stored as alpha without it. The table is in
+  `docs/WHAT_IS_TESTED.md`.
+  `glsl.md` also says that a GLSL COMP which does not compile shows no error and no
+  warning, so only `get_glsl_status` and its Info DAT know it (measured for ticket 135 on
+  TouchDesigner 2025.33550; ticket 165 is to teach the error tools).
 - **Two sentences of the how-to skill agree with the rule and the tool they speak of** (ticket
   146, from the code review of 2026-12-23; guidance text and tests only). `layout.md` says how
   "start at `(0, 0)`" goes with the always-on "never (0,0)": the rule means an operator left
@@ -1126,6 +1195,102 @@
     KB 0.2.2 carries no such record, so on it nothing would be refused.
   - On the staged KB for 2025.33550 the rule writes no wrong entry for 86,297 spelled labels
     (482 refused), and for 27,561 position numbers it writes 25,800 and refuses 1,761.
+- **Live bridge, MCP API 1.18.0: the folder a script's relative save is read in, and the
+  GLSL stage in use** (ticket 135: findings 46 and 47 of the code review of range 8, both
+  of which came in with 1.16.0; rebuilt `mcp_webserver_base.tox`, swap or reload the
+  component as the README says). What a 1.16.0 or 1.17.0 component does differently is
+  said with each part.
+  - `execute_python_script`, the save guard. Since 1.16.0 it kept one folder for a later
+    relative path: the folder of the last `project.save` it had read. A save in a `try`
+    body or a handler moved that folder for good, though such a save may not have run,
+    and a save in a branch, a loop or a function did not count for it at all. It now
+    keeps every folder the project can be in. A save that has run by the time the next
+    statement does moves the project to its folder. A save that may not have run (in a
+    `try` body that has a handler, a handler, an `else`, a branch, a loop or a function)
+    leaves two: the folder the project was in, and its own. A `finally` is read after
+    however much of its `try` body ran. A relative path is read in each folder, and a
+    file that is there in either refuses the save.
+    - **Refused again** (1.15.0 refused it; 1.16.0 and 1.17.0 let it through):
+      `try: risky(); project.save('C:/other/a.toe')` / `except: pass` /
+      `project.save('b.toe')` with a `b.toe` in the project's folder. When `risky()`
+      raises, the project has not moved and the last save lands on that file, which can
+      raise TouchDesigner's overwrite dialog and block the bridge. The same with the
+      first save in a handler, or in the body of a `try` / `finally`.
+    - **Refused now** (1.15.0, 1.16.0 and 1.17.0 let it through): the first save in a
+      branch, a loop or a function, and a `b.toe` in the folder of that save; and a
+      later save onto a file such a relative save may have written in either folder.
+    - The refusal names the file when the path was read in more than one folder:
+      `project.save('b.toe') can land on <file>, which already exists: an earlier
+      project.save in this script moves the project to another folder only if it runs,
+      and a relative path is read in the folder the project is in by then. That can open
+      TouchDesigner's overwrite dialog.` Every other refusal reads as before.
+    - **Allowed again since 1.16.0, and not listed in that entry:** a relative path
+      after a save at the top level of the script to another folder.
+      `project.save('C:/other/a.toe')` and then `project.save('b.toe')` with a `b.toe`
+      in the folder the project was in before: 1.15.0 read `b.toe` there and refused.
+      Since 1.16.0 it is read in `C:/other`, where the project is by then, and is
+      refused when `C:/other/b.toe` exists. It stays allowed, because TouchDesigner
+      does read it there: measured on 2025.33550, a save to another folder and then
+      `project.save('zz_second.1.toe')` in one script wrote both files of the second save
+      into the other folder and none into the one the project had left.
+    - The review's 99,220 script cases against its model of what a script's saves land
+      on, run again: 0 where a dialog is possible and the script is let through (1.16.0:
+      1,573, of which 1.15.0 refused 415). No case 1.16.0 refused goes through. 603
+      more cases without a dialog in the model are refused than by 1.16.0: a path read
+      in a folder the project is only in when a save ran that, in that run, did not.
+    A component older than 1.18.0 lets the first class through, and the client cannot
+    tell from a reply: swap the component.
+  - `get_glsl_status` and the GLSL receipt after an edit. A GLSL TOP and a GLSL Multi
+    TOP have a pixel DAT (with a vertex DAT) and a compute DAT and run one kind of stage
+    by their Mode parameter. Since 1.16.0 a shader DAT that is gone or empty is a
+    missing shader, and the status read every parameter that names a DAT, whatever the
+    Mode: a TOP in pixel mode whose compute DAT had been deleted read `ok: false` and
+    MISSING SHADER though its shader compiled (1.15.0: OK), and with a syntax error in
+    its pixel shader it read MISSING SHADER naming the compute DAT, the compile error
+    below. Only an edited network meets this; a built file carries a stub in both DATs.
+    The status now reads only the DATs of the stage in use (`mode` `vertexpixel`:
+    without `computedat`; `compute`: without `pixeldat`, `vertexdat` and their older
+    names `pdat`, `vdat`). What is left out is in neither `shader_sources` nor
+    `shader_pars` and is named in the new `unused_shader_pars`. Such a TOP reads GLSL
+    COMPILE OK when its shader compiled and GLSL COMPILE FAILED, with the pixel DAT as
+    the source to edit, when it did not. The DAT of the stage in use counts as before,
+    and so does every DAT of an operator without a Mode or with a Mode the check does
+    not know. The `file_path` form still finds a TOP through the DAT of either stage.
+  - With a component older than 1.18.0 `get_glsl_status` gives the same answers: the
+    client reads which stage was compiled from the Info DAT text of the status
+    (TouchDesigner heads each stage it compiled) and leaves the DATs of the other stage
+    out. An Info DAT text that names no stage, or both, leaves nothing out. A receipt
+    after an edit carries no Info DAT text, so there the DAT of a stage not in use is
+    still named as missing; the client then adds `This webserver component is older
+    than MCP API 1.18.0 and reads the shader DAT of every stage. A GLSL TOP runs its
+    pixel stage or its compute stage (parameter Mode) and does not use the DAT of the
+    other: if the DAT named here is of the stage that does not run, it is not what is
+    wrong. get_glsl_status tells which stage was compiled.`
+  - Recorded answers: 11 change and 24 are new, 14 of them from the live run below. Nine
+    answers about measured GLSL TOPs and Multi TOPs in pixel mode with a compile error or
+    a missing pixel DAT no longer list the compute DAT as a source to edit; two receipts
+    made of such measured statuses gain the sentence above. An answer about any other operator is the same
+    byte for byte.
+  - No change to the menu rule (`RULE_VERSION` stays 1). Ticket 108's live run had
+    shown that a menu's own default which its list lacks is accepted and that
+    TouchDesigner then holds another word (Remap TOP `interp`; GLSL TOP `glslversion`).
+    That stays: the own default is never refused (owner's ruling), writing it by script
+    is how TouchDesigner sets the parameter back to what a new operator holds, and the
+    answer names the word held under "read back differently". A `Menu` parameter with
+    no list at all (one on the Movie File Out TOP) is written as before. Both now have
+    a test on a stand-in.
+  - Measured with this component on TouchDesigner 2025.33550, as a second copy beside the
+    installed 1.15.0 (23 December 2026); the 13 GLSL replies are kept as test data:
+    - GLSL TOPs in both modes and a GLSL Multi TOP read as described above, from 1.18.0
+      and, through the client, from 1.15.0.
+    - A healthy GLSL COMP reads GLSL COMPILE OK. One with a syntax error reads GLSL
+      COMPILE FAILED, and TouchDesigner gives that operator no error and no warning.
+    - A GLSL MAT whose stages compile and whose link fails holds "Compiled Successfully"
+      twice and then the link's `ERROR:` in its Info DAT; it reads GLSL COMPILE FAILED.
+    - A component's own custom menu keeps no word its list lacks (ticket 159): it goes to
+      its first entry without an error, so refusing such a word, since 1.17.0, is right.
+    - `changeType` through `exec_node_method` is refused by TouchDesigner (`Invalid
+      operator type`), also on the component above a bridge: no rule was needed.
 - **Live bridge, MCP API 1.17.0: the live edit tools refuse and repair menu values**
   (ticket 108, menu check slice 6; rebuilt `mcp_webserver_base.tox`, swap or reload the
   component as the README says). `update_td_node_parameters` and `create_td_node` with
@@ -1373,7 +1538,8 @@
     - **Allowed again** (1.15.0 refused it, with a sentence that was not true for it): a
       script that sets `ui.preferences['general.inc'] = 0`, saves `show.3.toe` beside an
       existing `show.4.toe` and puts the value back. That save writes exactly the name
-      asked.
+      asked. (A second class was allowed again by this change and is listed with MCP API
+      1.18.0: a relative path after a save at the top level to another folder.)
     - **Refused now:** a script that sets the preference to 1 and then saves, while the
       preference read 0 before (`… while TouchDesigner's Increment Filename preference is
       on (the script sets it to 1 before this save) a save writes the number after the
@@ -2055,6 +2221,18 @@
   no type, 6 for a type on an operator with no name, 1 for a `containers` entry with an
   empty type, 1 for the parent. Of 116 different designs that models sent in stored runs,
   none. The built files differ only for the words the alias table lost or corrected.
+- **`td_validate`'s answer for a design that cannot be read stops at the answer budget and
+  says so** (ticket 169; finding 60 of the review of pull requests 210 and 213). That
+  answer had a stop of its own: 50 sentences, whatever their size, and no word about the
+  rest. 80 wrong wires into a component with 24 In ops answered with 32,415 bytes, where a
+  session reads 24,576 whole, and left 30 of the 80 out unsaid. It now goes through the
+  stop every other answer has: the sentences that fit, and `not_listed` for the rest. An
+  answer that fits lists every sentence, also past 50.
+  A sentence about a component's connectors names the first eight In or Out ops and says
+  how many more there are, in `td_validate` and in the build (`MCP/engine/core/wires.py`).
+  No component of the shipped palette has more than six. The design above now answers with
+  24,384 bytes, 62 sentences and "18 more". The 1,850 answers of ticket 150's 925 designs
+  (130 of them for a design that cannot be read) are byte for byte the same.
 - **`td_build_project` judges an operator type as `td_validate` does** (ticket 84).
   The build tool had a type check of its own in front of the builder. It walked a design
   by its own rule, so the two tools gave two answers for one design, in both directions:
@@ -2134,6 +2312,18 @@
   itself and gave no `location`. The tool and the command line now use one function,
   `validate_finding` in `MCP/engine/api/validate.py`. The command line lists every finding:
   it writes to a terminal or a file.
+- **`td_validate` lists its messages in one order** (ticket 162; the tool and its command
+  line). The JSON schema library checks an operator's parameter names as a set, so a design
+  with two parameter values it cannot take, such as `{"x": 1}` twice on one operator, got
+  the same messages in another order from one start of the server to the next. A comparison
+  of two answers then showed a difference that was none, and chance decided which findings
+  stayed when a long answer is cut at the budget. The schema stage
+  (`MCP/engine/validation/schema_validator.py`) now sorts them: by the place, in the order
+  the design gives its parts, then by the rule that is broken, then by the text. Measured
+  with KB 0.2.2 under two hash seeds: the 1,850 answers of ticket 150's 925 designs are
+  byte for byte the same as before. On 849 flat designs with several such values per
+  operator, 1,666 of 1,698 answers changed with the seed before and none does now; no
+  verdict and no total moved, and every answer that is not cut lists the same findings.
 - **A guide page no longer hides the operator a name stands for, and a bad stub file no
   longer breaks the lookup** (ticket 85; review of pull request 146, findings 24 and 25).
   `get_operator_info` answered a name the KB knows only from example networks with the
@@ -2444,8 +2634,11 @@
   before it, and without `callbacks` set, the build reported success and wrote no link, so
   the operator never ran that code. Both orders now write the same parameter file, for
   every helper with a link parameter (callbacks, shader, rules and table DATs), in a
-  `.toe` and a `.tox`, inside a component as well. A link the design sets is kept, and an
-  operator of that name that is no DAT is not linked when it comes first.
+  `.toe` and a `.tox`, inside a component as well. A link the design sets is kept (an
+  empty value counts as not set), and an operator of that name that is no DAT is not
+  linked when it comes first. The engine's own reading of what the build writes
+  (`design_parts.writer_params`) follows the same rule, and the row about this fault is
+  gone from `docs/KNOWN_ISSUES.md`.
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

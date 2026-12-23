@@ -954,17 +954,39 @@ def _file_key(path: str) -> str:
 	return os.path.normcase(os.path.abspath(path))
 
 
-def _save_refusal(asked: str, written: str, index: int, held: str, preference) -> str:
+def _folders(folders) -> list:
+	"""``folders`` in order, each once. None stands for the folder the project is in
+	before the script."""
+	kept, seen = [], set()
+	for folder in folders:
+		key = None if folder is None else _file_key(folder)
+		if key not in seen:
+			seen.add(key)
+			kept.append(folder)
+	return kept or [None]
+
+
+def _save_refusal(asked: str, written: str, index: int, held: str, preference,
+				  one_of_several: bool = False) -> str:
 	"""The refusal for ``project.save(asked)`` landing on ``written``: the file named
 	(``index`` 0) or the next number. ``held`` says why the file counts as there:
 	"disk" (it exists), "sure" (an earlier save of the script writes it) or "maybe"
-	(another save of the script may)."""
+	(another save of the script may). ``one_of_several``: ``asked`` is a relative path
+	and the project can be in more than one folder by then, so the file is named."""
 	there = {
 		"disk": "already exists",
 		"sure": "an earlier project.save in this script writes",
 		"maybe": "another project.save in this script may write",
 	}[held]
 	if index == 0:
+		if held == "disk" and one_of_several:
+			return (
+				f"project.save({asked!r}) can land on {os.path.normpath(written)}, which "
+				"already exists: an earlier project.save in this script moves the "
+				"project to another folder only if it runs, and a relative path is read "
+				"in the folder the project is in by then. "
+				+ _OVERWRITE_DIALOG + _SAVE_ADVICE
+			)
 		if held == "disk":
 			return (
 				f"project.save({asked!r}) targets a file that already exists, "
@@ -1025,8 +1047,14 @@ class _ScriptSaves:
 	  a preference that is not known "may write" its file. Two saves inside one
 	  branch, loop or function are not compared with each other: they may be the two
 	  arms of an ``if``.
-	* The project folder, which moves with each save at those top levels, for a
-	  later relative path.
+	* The folder the project is in, for a later relative path. A save at those top
+	  levels moves the project to its folder. A save that may or may not have run
+	  (in a branch, a loop, a function or a handler, and a save in a ``try`` body as
+	  seen from its handlers and from after it) leaves two folders the project can
+	  be in: a relative path is then read in each of them, and a file that is there
+	  in either refuses it (ticket 135; before, such a save in a ``try`` body or a
+	  handler moved the folder for good, and one in a branch, a loop or a function
+	  did not count for it).
 
 	``project.save(None)`` is refused as a save with no path. That TouchDesigner
 	takes None as no path is NOT measured: if it does, the measurement is the save
@@ -1040,7 +1068,11 @@ class _ScriptSaves:
 		self.tree = tree
 		self.script_changes_preference = _changes_preference(tree)
 		self.preference = None      # read when the first save needs it
-		self.folder = None          # the project folder once a save moved it
+		# The folders the project can be in by now. None: the one it is in before
+		# the script (read when a save needs it). More than one: a save that may or
+		# may not have run moved it.
+		self.folders = [None]
+		self.moved_to = []          # every folder a save moved the project to, in order
 		self.written = set()        # by saves that have run by now
 		self.may_be_written = set()
 		self.refusal = None
@@ -1068,26 +1100,36 @@ class _ScriptSaves:
 
 	def _apart(self, statements) -> set:
 		"""A block that may not run, or not to its end: read in order, and the files
-		its saves write are handed back instead of counted as written."""
-		before = set(self.written)
+		its saves write are handed back instead of counted as written. Afterwards
+		the project can be in the folder it was in before the block, or in any
+		folder a save of the block moved it to."""
+		before, folders, seen = set(self.written), list(self.folders), len(self.moved_to)
 		self._block(statements)
 		new = self.written - before
 		self.written = before
+		self.folders = _folders(folders + self.moved_to[seen:])
 		return new
 
 	def _try(self, statement) -> None:
 		"""The body and ``else`` run in order. A handler or ``finally`` runs after
 		however much of the body ran, so once anything in the statement changes the
-		preference they are judged without a value. With handlers, the body may have
-		stopped anywhere and only one of ``else`` and the handlers runs: what each
-		writes may be written."""
+		preference they are judged without a value, and the project can be in the
+		folder it was in before the body or in any folder a save of the body moved
+		it to. With handlers, the body may have stopped anywhere and only one of
+		``else`` and the handlers runs: what each writes may be written."""
 		changes = any(
 			_changes_preference(part)
 			for part in (*statement.body, *statement.handlers, *statement.orelse)
 		)
+		ran_to_its_end = None
 		if not statement.handlers:
+			folders, seen = list(self.folders), len(self.moved_to)
 			self._block(statement.body)
 			self._block(statement.orelse)
+			# Without a handler the statement after the ``try`` runs only when the
+			# body ran to its end. Its ``finally`` runs either way.
+			ran_to_its_end = (list(self.folders), len(self.moved_to))
+			self.folders = _folders(self.folders + folders + self.moved_to[seen:])
 		else:
 			self.may_be_written |= self._apart(statement.body)
 			arms = [self._apart(statement.orelse)]
@@ -1099,6 +1141,9 @@ class _ScriptSaves:
 		if changes:
 			self.preference = _NOT_FOLLOWED
 		self._block(statement.finalbody)
+		if ran_to_its_end and len(self.moved_to) == ran_to_its_end[1]:
+			# No save in the ``finally`` moved the project: it is where the body left it.
+			self.folders = ran_to_its_end[0]
 
 	def _other(self, node) -> None:
 		"""Any other statement. Its saves are judged with the preference as it
@@ -1148,13 +1193,7 @@ class _ScriptSaves:
 			return
 		if not isinstance(first.value, str):
 			return
-		path = first.value
-		if not os.path.isabs(path):
-			try:
-				path = os.path.join(
-					self.folder if self.folder is not None else td.project.folder, path)
-			except Exception:  # noqa: BLE001
-				pass
+		paths = self._paths(first.value)
 		if preference is None:
 			if self.preference is None:
 				self.preference = ("read", _increment_preference_on()[1])
@@ -1162,33 +1201,62 @@ class _ScriptSaves:
 		source, value = preference
 		known = source != "not_followed" and isinstance(value, (int, float))
 		increment_on = value != 0 if known else True
-		files = _files_a_script_save_writes(path, increment_on)
-		for index, written in enumerate(files):
-			key = _file_key(written)
-			held = (
-				"disk" if os.path.exists(written)
-				else "sure" if key in self.written
-				else "maybe" if key in self.may_be_written
-				else None
-			)
-			if held:
-				self.refusal = _save_refusal(first.value, written, index, held, preference)
-				return
+		for path in paths:
+			for index, written in enumerate(_files_a_script_save_writes(path, increment_on)):
+				key = _file_key(written)
+				held = (
+					"disk" if os.path.exists(written)
+					else "sure" if key in self.written
+					else "maybe" if key in self.may_be_written
+					else None
+				)
+				if held:
+					self.refusal = _save_refusal(
+						first.value, written, index, held, preference,
+						one_of_several=len(paths) > 1)
+					return
 		# What this save writes (ticket 15, measured). A numbered name: the next
 		# number and not the one asked while the preference is on, and <base>.toe
-		# either way. Preference not known: any of them.
-		folder, name = os.path.split(path)
-		base, number = _split_numbered(name)
-		if number is not None:
-			if known and increment_on:
-				files = files[1:]
-			files.append(os.path.join(folder, f"{base}.toe"))
-		keys = [_file_key(written) for written in files]
+		# either way. Preference not known: any of them. A relative path that can
+		# mean several files: any of them.
+		keys, folders = [], []
+		for path in paths:
+			files = _files_a_script_save_writes(path, increment_on)
+			folder, name = os.path.split(path)
+			base, number = _split_numbered(name)
+			if number is not None:
+				if known and increment_on:
+					files = files[1:]
+				files.append(os.path.join(folder, f"{base}.toe"))
+			keys.extend(_file_key(written) for written in files)
+			# No folder in the path: the project's own could not be read, and it stays
+			# where it is.
+			folders.append(folder or None)
+		self.moved_to.extend(folders)
 		if aside is not None:
+			# It may not have run: the project can be where it was, or here.
 			aside.extend(keys)
+			self.folders = _folders(self.folders + folders)
 			return
-		(self.written if known else self.may_be_written).update(keys)
-		self.folder = os.path.dirname(path) or self.folder
+		(self.written if known and len(paths) == 1 else self.may_be_written).update(keys)
+		self.folders = _folders(folders)
+
+	def _paths(self, asked: str) -> list:
+		"""The files ``project.save(asked)`` can mean: the path itself, or for a
+		relative path one in each folder the project can be in by now."""
+		if os.path.isabs(asked):
+			return [asked]
+		paths, seen = [], set()
+		for folder in self.folders:
+			path = asked
+			try:
+				path = os.path.join(folder if folder is not None else td.project.folder, asked)
+			except Exception:  # noqa: BLE001
+				pass
+			if _file_key(path) not in seen:
+				seen.add(_file_key(path))
+				paths.append(path)
+		return paths
 
 
 def _save_to_new_file(target: str, pref_report: Optional[dict] = None):

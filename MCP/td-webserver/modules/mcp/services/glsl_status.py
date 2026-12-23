@@ -38,6 +38,7 @@ from utils.glsl import (
     op_type_of,
     says_compiled,
     scan_compiler_log,
+    unused_shader_pars,
 )
 from utils.logging import log_message
 from utils.result import error_result, success_result
@@ -70,7 +71,9 @@ class GlslStatusService:
 
         For a GLSL op, ok=True only when the Info DAT says the shader compiled
         (``compiled``), no shader DAT one of its parameters names is missing or
-        empty, and the op reports no error. "No failure" is not enough (ticket 79):
+        empty, and the op reports no error. Only the parameters of the stage the
+        op's Mode runs are read (ticket 135): a GLSL TOP in pixel mode does not use
+        its compute DAT. "No failure" is not enough (ticket 79):
         a GLSL POP whose Compute Shader DAT is not there has no error and no compile
         error, and its Info DAT holds no compile result. ``compile_failed`` stays
         what it was: compiler-log ERROR lines or a compile-failure warning banner.
@@ -107,11 +110,13 @@ class GlslStatusService:
         if is_glsl:
             compiler_log = self._read_compiler_log(node, persist_info=persist_info)
             compiler_errors = scan_compiler_log(compiler_log)
-            shader_sources = self._shader_sources(node)
-            shader_pars = self._shader_pars(node)
+            unused = unused_shader_pars(node)
+            shader_sources = self._shader_sources(node, unused)
+            shader_pars = [name for name in self._shader_pars(node) if name not in unused]
         else:
             compiler_log = ""
             compiler_errors = []
+            unused = []
             shader_sources = []
             shader_pars = []
 
@@ -144,9 +149,13 @@ class GlslStatusService:
                 # A source whose "dat" is None names a DAT that is not there; one
                 # with "empty" names a DAT that holds no text.
                 "shader_sources": shader_sources,
-                # The shader DAT parameters this op has, set or not. Empty: it has
-                # none of those this check reads (a GLSL Select POP).
+                # The shader DAT parameters this op has, set or not, without those of
+                # a stage its Mode does not run. Empty: it has none of those this
+                # check reads (a GLSL Select POP).
                 "shader_pars": shader_pars,
+                # The ones left out: the DATs of the stage a GLSL TOP or Multi TOP
+                # does not run (ticket 135). Not read, so not in the two lists above.
+                "unused_shader_pars": unused,
             }
         )
 
@@ -203,6 +212,7 @@ class GlslStatusService:
                 # without a follow-up call.
                 "shader_sources": data.get("shader_sources", []),
                 "shader_pars": data.get("shader_pars", []),
+                "unused_shader_pars": data.get("unused_shader_pars", []),
             }
             # Ticket 16: an output attribute the GLSL POP's output does not have is
             # ignored by TouchDesigner with no error and no warning.
@@ -456,18 +466,21 @@ class GlslStatusService:
         except Exception:  # noqa: BLE001
             return None
 
-    def _shader_sources(self, node: Any) -> list:
+    def _shader_sources(self, node: Any, unused: Any = ()) -> list:
         """One entry per populated shader-source par on a GLSL op: which DAT holds
         the stage's shader and which on-disk file (the DAT's ``file`` par) feeds
         it. A populated par whose reference doesn't resolve is reported with
         ``dat=None`` and the raw par value — honesty over silence. A DAT that is
         there and holds no text is marked ``empty`` (ticket 79). Deduped by
         resolved DAT: glslTOP exposes both ``pixeldat`` and ``pdat`` for the same
-        DAT (legacy alias, proven live 2026-07-14).
+        DAT (legacy alias, proven live 2026-07-14). The parameters in ``unused``
+        (a stage the op's Mode does not run, ticket 135) are not read.
         """
         sources = []
         seen = set()
         for par_name in SHADER_SOURCE_PARS:
+            if par_name in unused:
+                continue
             par = getattr(getattr(node, "par", None), par_name, None)
             if par is None:
                 continue

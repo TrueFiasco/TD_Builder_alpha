@@ -540,6 +540,29 @@
   `warnings` that the `shaders/` folder there is no longer used; it does not delete it.
   Links stay relative, never absolute (ticket 17). The `td_build_project` description, the
   skill's error table and the GLSL expert prompts say the same.
+- **The offline command line builds with the build `td_build_project` runs** (ticket 111;
+  behaviour change for `Tools/offline Builder tools/td_build.py`; the tool's answers and files
+  do not change). The command had a writer of its own that checked nothing and read a design
+  shape no other part of TD Builder reads: a design in the tool's shape gave "0 operators ...
+  Success!", and a parameter or a wire it could not take was left out without a word. Now one
+  design gives the same files, the same refusal and the same answer on both roads:
+  - it reads the design `td_build_project` and `td_validate.py` take, and prints the tool's
+    answer as JSON on stdout (`--verbose` puts the builder's log on stderr);
+  - it writes the packed `.toe` or `.tox`; the `toecollapse` step by hand is only needed when
+    that program is not found, and then the exit code is 1 and the command says so;
+  - **the old shape with `"nodes"` is refused** with a message that shows the one to write.
+    Nothing documented it, and `td_validate.py` read it as an empty design;
+  - `--format canonical` (it built an empty project) and `--no-validate` (the checks are the
+    build's own now) are gone; `--format lossless` works as before;
+  - exit codes: 0 built, 1 not built, 2 the command could not start. The launcher passes them on;
+    it ended with 0 whatever happened.
+
+  The build functions moved from `MCP/server_core/mcp_server.py` to
+  `MCP/server_core/design_build.py`, which needs neither the server nor the `mcp` package. The
+  command's own writer is gone: `api/network_builder.py` is in `quarantine/`, and the half of
+  `TOEBuilder` that wrote new projects is deleted (it now refuses a network that was not
+  parsed from a file). The notes on "BASIC mode" in the README, the demo walkthrough, the known
+  issues and the how-to skill's `offline.md` described that writer and are corrected.
 - **The KB's menu lists are guarded** (menu-token ticket 12). `scripts/census_guard.py`
   checked which operators the KB holds and nothing about their menus, so a KB in which a
   whole family had lost its lists passed every test. It now also pins, for each family,
@@ -2341,15 +2364,25 @@
     its capital letter beside a built-in one of the same name.
   - *The builder's own values* no longer replace a design's: a name it looks for itself is
     found in any letter case (`attribscope` on a SOP to CHOP, `outputattrs` on a GLSL POP,
-    the links `pixeldat`, `computedat` and `callbacks`). `"Callbacks": "my_dat"` on a Script
-    CHOP was built pointing at an empty helper DAT.
+    the links `pixeldat`, `computedat` and `callbacks`, and `connectorder`, which decides
+    the In op a wire reaches). `"Callbacks": "my_dat"` on a Script CHOP was built pointing
+    at an empty helper DAT.
   - *No built file holds a parameter twice.* Of two values for one parameter (`Period` and
-    `period`, or `t` and `tx`) the last is written and a warning names both; an empty link
-    beside the helper DAT the build docks is one line. The Texture Map POP warning about
+    `period`, or `t` and `tx`) the last is written and a warning names both; a value and its
+    expression under two spellings are one line that holds both, and an empty link beside
+    the helper DAT the build docks is one line. The Texture Map POP warning about
     values TouchDesigner will not keep now sees a name in any letter case.
   - *Not changed:* a name that matches no parameter is still written as given, and
     `td_validate` still reports a name in another letter case under `params` of a top-level
     operator.
+- **A design's own helper DAT is linked wherever it stands in the list** (ticket 160). A
+  design may bring its own DAT for an operator's code and name it by the convention, such
+  as `script1_callbacks` for `script1`. Listed after the operator it was linked; listed
+  before it, and without `callbacks` set, the build reported success and wrote no link, so
+  the operator never ran that code. Both orders now write the same parameter file, for
+  every helper with a link parameter (callbacks, shader, rules and table DATs), in a
+  `.toe` and a `.tox`, inside a component as well. A link the design sets is kept, and an
+  operator of that name that is no DAT is not linked when it comes first.
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

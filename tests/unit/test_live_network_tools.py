@@ -400,6 +400,8 @@ def test_disconnecting_an_empty_input_changes_nothing_and_makes_no_step(wiring):
     (("/project1/level1", 3, "/project1/noise1"), ["input 3", "1 input", "0"]),
     (("/project1/level1", 0, "/project1/split1", 2), ["output 2", "2 outputs", "0 to 1"]),
     (("/project1/noise1", 0, "/project1/level1"), ["no inputs"]),
+    # A CHOP into a TOP: here for the sweep below (no wire on ANY input afterwards).
+    (("/project1/level1", 0, "/project1/lfo1"), ["CHOP", "TOP", "Cannot"]),
     (("/project1/level1", 0, "/project1/level1"), ["itself"]),
     (("/project1/level1", 0, None), ["source_path"]),
 ])

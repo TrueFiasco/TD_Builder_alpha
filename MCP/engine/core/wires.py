@@ -584,15 +584,6 @@ def design_wire_problems(design: dict,
                                  for found in _design.connectors(nodes[name], listed))
             return io[name]
 
-        def path_of(name):
-            """A node of this list by its path below the top level."""
-            return name if top else f"{scope_label}/{name}"
-
-        def written(w, name):
-            """... and as the wire wrote it: a wire written in a list above this one
-            names the components on the way down."""
-            return w.get("prefix", "") + name
-
         def disagreement(target, shown, ws, lim):
             """The sentence for a conversion operator with a wire and a source parameter
             that name two operators, or None."""
@@ -629,6 +620,14 @@ def design_wire_problems(design: dict,
                     return two_sources(shown, lim[0], lim[3], named, w)
             return None
 
+        def path_of(name):
+            """A node of this list by its path below the top level."""
+            return name if top else f"{scope_label}/{name}"
+
+        def written(w, name):
+            """... and as the wire wrote it: a wire written in a list above this one
+            names the components on the way down."""
+            return w.get("prefix", "") + name
         if top:
             for o in ops:  # the "parent" form: named parents are containers too
                 if o.get("parent"):

@@ -968,9 +968,12 @@
   when the list grows and the skill does not. `SKILL.md` and the experts table are
   unchanged. No model run has compared the skill with and without the section.
   The shader was compiled in TouchDesigner 2025.33550 without a warning, and its pixels read
-  as written. That read showed that `op.sample()` answers red again in place of alpha, on a
-  Constant TOP too, while `op.numpyArray()` has the real alpha: `glsl.md` and the row of
-  `errors-and-symptoms.md` that advises `op.sample()` say so.
+  as written. That read showed that `op.sample()` gives red again as its fourth value on that
+  build, on a Constant TOP too, while `op.numpyArray()` has the real alpha: `glsl.md` and the
+  row of `errors-and-symptoms.md` that advises `op.sample()` say so. It also showed what
+  `TDOutputSwizzle()` is for, and the shader's remark now says it: no change in an RGBA format,
+  and in an alpha-only format red is stored as alpha without it. The table is in
+  `docs/WHAT_IS_TESTED.md`.
   `glsl.md` also says that a GLSL COMP which does not compile shows no error and no
   warning, so only `get_glsl_status` and its Info DAT know it (measured for ticket 135 on
   TouchDesigner 2025.33550; ticket 165 is to teach the error tools).

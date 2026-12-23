@@ -47,7 +47,7 @@ void main() {
     vec2 size = uTDOutputInfo.res.zw;  // width and height in pixels; .xy holds 1/width and 1/height
     vec2 p = (uv - 0.5) * vec2(size.x / size.y, 1.0);
     vec4 color = vec4(vec3(step(length(p), 0.25) * uGain), 1.0);
-    fragColor = TDOutputSwizzle(color);  // puts the channels right in a one- or two-channel pixel format
+    fragColor = TDOutputSwizzle(color);  // RGBA: no change; an alpha-only (one-channel) format stores red as alpha without it
 }
 ```
 
@@ -55,7 +55,7 @@ With an input wired, sample it: `texture(sTD2DInputs[0], uv)`. `uTD2DInfos` exis
 
 In an open project the text goes into the DAT that the operator's `pixeldat` names. In a design for `td_build_project` it goes into the operator's `shader` field, and the value into its `uniforms`: `[{"name": "uGain", "value": 1.0}]`.
 
-To check alpha, read `op.numpyArray()`, not `op.sample()`: the fourth value of `sample()` is red again (a GLSL TOP and a Constant TOP, seen on 2025.33550 only).
+On 2025.33550 `op.sample()` gives red again as its fourth value (a GLSL TOP and a Constant TOP; no other build was read): read alpha with `op.numpyArray()`.
 
 For a larger shader, a compute shader or any GLSL POP, load the GLSL expert first: `get_expert_prompt(expert_name="td_glsl_expert", phase="build")`.
 

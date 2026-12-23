@@ -738,11 +738,10 @@ def _examples_short(result, tokens, operator: str, display: Optional[str]):
 def _param_known_on(wiki_params, parameter_name: str) -> bool:
     """Whether the operator documents `parameter_name` (or it is a compound
     parent/leaf of a documented one)."""
-    if _find_param_code(wiki_params, parameter_name) is not None:
-        return True
-    parent = _strip_compound_leaf_suffix(parameter_name)
-    if parent and _find_param_code(wiki_params, parent) is not None:
-        return True
+    for name in (parameter_name, _strip_compound_leaf_suffix(parameter_name)):
+        codes, old = _params_meant(wiki_params, name)
+        if codes and not old:
+            return True
     want = parameter_name.lower()
     return any(c.lower().startswith(want)
                and re.fullmatch(r"[xyzwrgbauv]|\d+", c.lower()[len(want):])
@@ -1640,15 +1639,34 @@ def _default_note(p: dict) -> dict:
                             f"{start}{measured}.{where}"}
 
 
+def _params_meant(wiki_params, name: Optional[str]):
+    """(codes, old): the parameters ``name`` can mean, and whether by an old name of theirs.
+
+    A name spelled exactly so wins, a current one before an old one. Only when there is
+    none does case not count. Several codes: the name fits them all (Annotate COMP has
+    `opviewer` and `Opviewer`), and the caller says so instead of taking the first."""
+    if not name:
+        return [], False
+    current = [(c, c) for c in _param_codes_of(wiki_params)]
+    former = [(o, c) for c, p in _param_records(wiki_params) for o in p.get("former_names") or []]
+    for spelled in (str, str.lower):
+        for names, old in ((current, False), (former, True)):
+            codes = list(dict.fromkeys(c for n, c in names if spelled(n) == spelled(name)))
+            if codes:
+                return codes, old
+    return [], False
+
+
 def _find_param_code(wiki_params, code: str):
-    """Exact, case-insensitive lookup of ``code`` in a wiki_parameters dict OR list.
+    """The parameter ``code`` names in a wiki_parameters dict OR list (`_params_meant`).
 
     Returns the same ``param_detail`` dict shape get_parameter_detail serializes today,
-    or None on a miss. Factors the previously-duplicated dict/list branches into one.
+    or None on a miss, for an old name, and for a name that fits several parameters.
     """
-    if not code:
+    codes, old = _params_meant(wiki_params, code)
+    if old or len(codes) != 1:
         return None
-    target = code.lower()
+    [found] = codes
 
     def _detail(found_code, p):
         if isinstance(p, dict):
@@ -1674,22 +1692,15 @@ def _find_param_code(wiki_params, code: str):
         return {"code": found_code, "value": str(p)}
 
     if isinstance(wiki_params, dict):
-        for c, p in wiki_params.items():
-            if c.lower() == target:
-                return _detail(c, p)
-    elif isinstance(wiki_params, list):
-        for p in wiki_params:
-            if isinstance(p, dict):
-                c = p.get("code", p.get("name", ""))
-                if c.lower() == target:
-                    return _detail(c, p)
-    return None
+        return _detail(found, wiki_params[found])
+    return next(_detail(c, p) for c, p in _param_records(wiki_params) if c == found)
 
 
 def _param_records(wiki_params) -> list:
     """(code, record) of a wiki_parameters dict OR list."""
     items = (wiki_params.items() if isinstance(wiki_params, dict) else
-             [(p.get("code"), p) for p in wiki_params or [] if isinstance(p, dict)])
+             [(p.get("code", p.get("name", "")), p) for p in wiki_params or []
+              if isinstance(p, dict)])
     return [(c, p) for c, p in items if isinstance(p, dict)]
 
 
@@ -1707,10 +1718,10 @@ def _starting_values(wiki_params) -> dict:
 
 def _current_param_code(wiki_params, old: Optional[str]) -> Optional[str]:
     """What TouchDesigner calls a parameter it renamed: 'inset' on an Extrude POP is
-    'taper'. None when ``old`` is not a former name on this operator."""
-    want = (old or "").lower()
-    return next((c for c, p in _param_records(wiki_params)
-                 if want in (p.get("former_names") or [])), None)
+    'taper'. None when ``old`` is not a former name on this operator, or one of several
+    parameters."""
+    codes, is_old = _params_meant(wiki_params, old)
+    return codes[0] if is_old and len(codes) == 1 else None
 
 
 def _param_codes_of(wiki_params) -> list:
@@ -4092,8 +4103,9 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             # Find the specific parameter - handle both dict and list formats.
             wiki_params = info.get("wiki_parameters", {})
 
-            # 1) Exact match first (unchanged behavior).
+            # 1) The parameter of that name; a name that fits several is answered below.
             param_detail = _find_param_code(wiki_params, parameter_name)
+            fits, by_old_name = _params_meant(wiki_params, parameter_name)
 
             # 1b) An old name TouchDesigner still accepts: answer with the current one.
             if param_detail is None:
@@ -4111,7 +4123,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             #    colorr/g/b/a) that have no separate KB entry. Retry against the stripped
             #    parent and, on a hit, annotate the response as a heuristic leaf match.
             candidate = None
-            if param_detail is None:
+            if param_detail is None and len(fits) < 2:
                 candidate = _strip_compound_leaf_suffix(parameter_name)
                 if candidate:
                     parent_detail = _find_param_code(wiki_params, candidate)
@@ -4128,6 +4140,15 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                         param_detail = parent_detail
 
             warning = _lifecycle_warning(operator_name, info)
+            if not param_detail and len(fits) > 1:
+                names = ", ".join(f"'{c}'" for c in fits)
+                msg = (f"'{parameter_name}' is an old name of {len(fits)} parameters of "
+                       f"'{operator_name}': {names}. Ask again with one of these names."
+                       if by_old_name else
+                       f"'{parameter_name}' fits {len(fits)} parameters of '{operator_name}' "
+                       f"whose names differ only by case: {names}. Ask again with the exact "
+                       f"spelling of one.")
+                return [TextContent(type="text", text=f"{msg} {warning}".strip())]
             if not param_detail:
                 msg = f"Parameter '{parameter_name}' not found on operator '{operator_name}'"
                 if warning and not _param_codes_of(wiki_params):

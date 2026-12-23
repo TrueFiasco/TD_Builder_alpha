@@ -33,27 +33,26 @@ def process():
     return np.sum(arr)                    # works — np and arr are module-level names
 ```
 
-The rule that remains: **bind the names you use at the top level of the script.** Normal
-Python scoping still applies *inside* nested functions (a name defined in one nested
-`def` isn't visible in a different one), but anything at the script's top level is global
-to the whole script.
+The rule that remains: **bind the names you use at the top level of the script.** Inside
+nested functions normal Python scoping still applies. Each call starts with only `td`,
+`tdu`, `op`, `app` and TD's other names, nothing from an earlier call: `import` what you
+use (`os`, `numpy`) at the top of each script. `name 'X' is not defined` means X is
+unbound: a typo or a missing `import`.
 
-Two consequences of the single-namespace model:
-- Your script no longer has implicit access to the MCP service module's own globals
-  (`os`, `io`, `ast`, …) — `import` what you need explicitly. `td`/`tdu`/`op`/… are still
-  injected for you.
-- If you still see `name 'X' is not defined`, X is genuinely unbound — a typo or a
-  missing top-level `import`, not a scope quirk.
-
-**`time.sleep()` is rejected before your script runs.** It executes on TD's single main
-thread and would freeze TD and the live connection for the whole duration with no rescue,
-so a static check returns an error naming `time.sleep` (best-effort — it can be
-obfuscated, don't rely on it as a sandbox). Split any delay across multiple tool calls.
+**`time.sleep()` is refused before your script runs**: on TD's single main thread it would
+freeze TD and the live connection with no rescue (a best-effort check, not a sandbox).
+Split a delay across tool calls.
 
 **Keep every script short.** While a script runs, TD answers nothing else, and the tool
 stops waiting after 120 s while the script may still be running. Split long work across
 calls; for big data print counts, shapes or a sample, never the whole thing (an answer over
 24 KB is cut in the middle).
+
+**Work that only reads or writes files runs in a shell script, not in TD**: decoding,
+comparing or encoding video, images or large arrays. Comparing two videos in TD once
+stopped it answering for six minutes. TD's `bin` folder (`app.binFolder`) has a
+`python.exe` with the same `numpy` and `cv2`, and `ffmpeg.exe` and `ffprobe.exe` (seen on
+2025.33070 and 2025.33550). `execute_python_script` is for what needs the open project.
 
 ### 2. GLSL compile errors are invisible via `.errors()`
 
@@ -282,14 +281,13 @@ Always prefer `td-builder` / `td-builder-live` namespace tools over generic ones
 | Find every op of a type | `get_td_nodes` with `op_type` or `family` | A script |
 | Read one param | `get_td_node_parameters` (`pattern` narrows it; it shows what drives a bound or exported one) | A script |
 | Change the webserver component (`mcp_webserver_base`) or its contents | Ask the user (it cuts the connection; node tools refuse) | A script |
-| Run anything complex / loops / data | `execute_python_script` | — |
+| Loops or data on the open project | `execute_python_script` | — |
+| Work only on files (video, images, large arrays) | A shell script (rule 1) | `execute_python_script` |
 | Change a value for a test | Read it first, then put back the value you read | Restoring the default |
 | Render capture | `capture_top_output` (param is `operator_path`, NOT `node_path`) | — |
 | Node errors (non-GLSL) | `get_td_node_errors` | — |
-| GLSL compile status | `get_glsl_status(node_path)` — reads the Info DAT + folds in `op.warnings()`, returns `{ok, compile_failed, compiler_errors, warnings}` | Reading `op('<node>_info').text` by hand (still fine, but the tool is the one-call answer) |
+| GLSL compile status | `get_glsl_status(node_path)`: the Info DAT and `op.warnings()` in one call (rule 2) | Reading the Info DAT by hand (the fallback) |
 | Find operator info | `get_operator_info`, `hybrid_search`, `find_operator_examples` | Guessing |
-
-`capture_top_output` uses parameter name `operator_path` (not `node_path`). Getting this wrong returns "Input validation error".
 
 `create_td_node` refuses a taken name: nothing is created and the answer names the node there (a timed-out earlier call may have made it). Use it or pick another name. An older webserver component adds a number and says so.
 
@@ -397,11 +395,11 @@ You cannot read keyboard input via the MCP. Keys 1/2/3 are for the user after ha
 | `"Compiled Successfully"` in info DAT + `op.warnings()` populated | Silent failure — typically a uniform assigned on the WRONG UI page (e.g. Constants instead of Vectors on a GLSL TOP). The shader runs; the uniform reads as 0 (GLSL TOP; undefined on a GLSL MAT). Check `op.warnings()` separately from the info DAT. |
 | GLSL TOP shader compiles but `uPhase` (or any scalar uniform) reads as 0 | TOP does NOT auto-declare Vectors-page uniforms — your shader must include `uniform float uPhase;` explicitly. |
 | GLSL POP shader fails: `uPhase already defined` or `uPhase is not defined` | POP auto-declares Arrays-page uniforms as a `float[]`. Use `uLfo[0]`, do NOT redeclare. (TOP and POP differ — symptom flips by op family.) |
-| Imported `.tox` from `td_build_project`, file-sync isn't pulling on-disk edits | By design: a `.tox` build is standalone, its shader text embedded and no file linked. A `.toe` build, or a `.tox` with design-level `"standalone": false`, links each shader by relative path (`shaders/<op>.glsl`) with sync on; one DAT can ask for its own file with `"file": "shaders/x.glsl", "sync": true`. |
+| Built `.toe` or `.tox`, file-sync isn't pulling on-disk edits | By design: every build embeds its shader text and links no file. Design-level `"standalone": false` links each shader by relative path (`shaders/<op>.glsl`) with sync on and the answer's `files_needed` lists them; one DAT can then ask for its own file: `"file": "shaders/x.glsl", "sync": true`. |
 | Accents, dashes or quotes turn to garbage in a file-synced DAT, or its script fails with `invalid character` | The DAT reads the file as `cp1252`. Write the file as UTF-8 with no byte order mark (`open(path, "w", encoding="utf-8")`) and set `defaultreadencoding` to `utf8` on the DAT. |
 | A file-synced Text DAT module "forgot" its global variables | Editing the file on disk reloads the module: same module object, its globals back to their starting values. |
 | `comp.inputConnectors[i].connect(x)` → `Invalid number or type of arguments` | `x` is a component. Pass `x.outputConnectors[0]` (rule 4) |
-| `No module named 'PIL'` / `'scipy'` | Not installed in TD's Python. `numpy`, `cv2`, `requests` and `yaml` are. |
+| `No module named 'PIL'` / `'scipy'` | Not installed in TD's Python. `numpy`, `cv2`, `requests` and `yaml` are. For work only on files, use them from a shell with the `python.exe` in TD's `bin` folder (rule 1). |
 | `OSError: source code not available` from `inspect.getsource` on a DAT module or its function | Read the DAT's `.text` instead |
 | A Script operator cooked once and never again | It cooks when something asks for its result, then again only when something it reads changes (time, another operator). With nothing to depend on it stays at its first result. |
 | A Script operator cooks every frame | It reads a TOP that cooks every frame, so it does too. |

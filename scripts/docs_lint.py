@@ -12,7 +12,10 @@ packaging/docs-truth pass (c9f8c0d) fixed by hand:
   * non-negotiables drift -- restatements of rules outside their canonical
     file. Seed entries ship severity "off" (they are legitimately duplicated
     today); work item 3b single-sources them and flips severities in
-    scripts/docs_lint_rules.json without touching this script.
+    scripts/docs_lint_rules.json without touching this script;
+  * live coverage named -- every live acceptance probe and every live eval
+    scenario is named on docs/WHAT_IS_TESTED.md, whose rule says a pull
+    request that adds live coverage updates it (tickets 49 and 63).
 
 Stdlib-only (runs before any pip install), cross-platform, line-scoped
 patterns only. Exit 0 = clean (warns allowed), exit 1 = at least one
@@ -287,6 +290,97 @@ def check_non_negotiables(rules: dict, files: list[Path], findings: list[Finding
 
 
 # ---------------------------------------------------------------------------
+# Live coverage named on the tested page (tickets 49 and 63)
+# ---------------------------------------------------------------------------
+# A probe's number is in its test name (test_p19_live_crud_roundtrip -> 19); a
+# probe is live when its signature takes the live fixture. A scenario's number
+# is its file name's (s15_glsl_break_detect.json -> 15).
+_PROBE_DEF = re.compile(r"^\s*(?:async\s+)?def\s+(test_p(\d+)[a-z]?_\w*)\s*\(([^)]*)\)", re.M)
+# The page names probes as "P19" or as a range "P16–P21" (en dash or hyphen),
+# scenarios as "s15" or "s15–s17".
+_PROBE_REF = re.compile(r"\bP(\d+)(?:\s*[–-]\s*P?(\d+))?\b")
+_SCENARIO_REF = re.compile(r"\bs(\d{2})(?:\s*[–-]\s*s?(\d{2}))?\b")
+
+
+def _named_numbers(text: str, rx: re.Pattern) -> set[int]:
+    named: set[int] = set()
+    for m in rx.finditer(text):
+        lo = int(m.group(1))
+        hi = int(m.group(2)) if m.group(2) else lo
+        named.update(range(lo, hi + 1) if lo <= hi else (lo,))
+    return named
+
+
+def live_probes(source: str, fixture: str) -> list[tuple[int, str]]:
+    """(number, test name) of every acceptance probe whose signature takes `fixture`."""
+    out = []
+    for m in _PROBE_DEF.finditer(source):
+        params = {p.strip().split(":")[0].split("=")[0].strip() for p in m.group(3).split(",")}
+        if fixture in params:
+            out.append((int(m.group(2)), m.group(1)))
+    return out
+
+
+def live_scenarios(scenario_dir: Path, requirement: str) -> list[tuple[int, str]]:
+    """(number, file stem) of every eval scenario whose `requires` lists `requirement`."""
+    out = []
+    for p in sorted(scenario_dir.glob("s[0-9][0-9]*.json")):
+        data = json.loads(_read(p))
+        if requirement in (data.get("requires") or []):
+            out.append((int(p.stem[1:3]), p.stem))
+    return out
+
+
+def check_live_coverage(rules: dict, findings: list[Finding], repo: Path = REPO) -> None:
+    lc = rules.get("live_coverage")
+    if not lc or lc["severity"] == "off":
+        return
+    sev, rid = lc["severity"], "live-coverage-named"
+    page_rel = lc["page"]
+    page = repo / page_rel
+    if not page.is_file():
+        findings.append((sev, page_rel, 0, rid, "page missing — update docs_lint_rules.json if it moved"))
+        return
+    text = _read(page)
+    rule = ("a pull request that adds or removes live coverage names it on "
+            f"{page_rel} in the same pull request")
+
+    if lc["rule_heading"] not in (line.strip() for line in text.splitlines()):
+        findings.append((sev, page_rel, 0, rid,
+                         f"the section {lc['rule_heading']!r} that says when the page changes is gone"))
+    page_name = Path(page_rel).name
+    for rel in lc["pointer_files"]:
+        p = repo / rel
+        if not p.is_file() or page_name not in _read(p):
+            findings.append((sev, rel, 0, rid,
+                             f"no longer points pull-request authors to {page_rel}"))
+
+    probes = live_probes(_read(repo / lc["probe_file"]), lc["live_fixture"])
+    scenarios = live_scenarios(repo / lc["scenario_dir"], lc["live_requirement"])
+    # Guards against a silent pass: a parse that finds nothing checks nothing.
+    if len(probes) < lc["min_live_probes"]:
+        findings.append((sev, lc["probe_file"], 0, rid,
+                         f"found {len(probes)} live probe(s), expected at least "
+                         f"{lc['min_live_probes']}: the probe file or its fixture name changed"))
+    if len(scenarios) < lc["min_live_scenarios"]:
+        findings.append((sev, lc["scenario_dir"], 0, rid,
+                         f"found {len(scenarios)} live scenario(s), expected at least "
+                         f"{lc['min_live_scenarios']}: the scenarios or their requirement changed"))
+
+    named_probes = _named_numbers(text, _PROBE_REF)
+    for num, test in probes:
+        if num not in named_probes:
+            findings.append((sev, lc["probe_file"], 0, rid,
+                             f"live acceptance probe P{num:02d} ({test}) is not named on "
+                             f"{page_rel}: {rule}"))
+    named_scenarios = _named_numbers(text, _SCENARIO_REF)
+    for num, stem in scenarios:
+        if num not in named_scenarios:
+            findings.append((sev, f"{lc['scenario_dir']}/{stem}.json", 0, rid,
+                             f"live eval scenario s{num:02d} is not named on {page_rel}: {rule}"))
+
+
+# ---------------------------------------------------------------------------
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--rules", default=str(REPO / "scripts" / "docs_lint_rules.json"))
@@ -330,6 +424,11 @@ def main(argv: list[str] | None = None) -> int:
     check_phantoms(rules, files, findings)
     check_client_configs(rules, findings)
     check_non_negotiables(rules, files, findings)
+    try:
+        check_live_coverage(rules, findings)
+    except Exception as exc:  # a probe/scenario parse must never pass silently
+        print(f"docs_lint: live-coverage check crashed: {exc}", file=sys.stderr)
+        return 2
 
     errors = [f for f in findings if f[0] == "error"]
     warns = [f for f in findings if f[0] == "warn"]

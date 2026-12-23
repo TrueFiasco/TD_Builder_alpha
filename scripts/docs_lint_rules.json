@@ -148,5 +148,19 @@
       "severity": "error",
       "note": "Single-sourced by 3b: rule 6 lives in docs/NON_NEGOTIABLES.md. Experts now say 'never skipped or collapsed'."
     }
-  ]
+  ],
+
+  "live_coverage": {
+    "_comment": "Tickets 49 and 63 (2026-12-23). docs/WHAT_IS_TESTED.md says a pull request that adds or removes live coverage updates it in the same pull request. This rule checks the part a lint can see: every live acceptance probe (a test_pNN_* in probe_file whose signature takes live_fixture) and every live eval scenario (a sNN_*.json in scenario_dir whose `requires` lists live_requirement) is named on the page, as 'P19' or a range 'P16–P21', 's15' or 's15–s17'; the page keeps its rule_heading; and each pointer file, where a pull-request author meets the rule, names the page. It cannot see whether a recorded run is described there. The two minimums guard against a silent pass: on 2026-12-23 there are 7 live probes (P10, P16-P21) and 3 live scenarios (s15-s17); lower a minimum only when live coverage is removed on purpose, and update the page in the same pull request.",
+    "severity": "error",
+    "page": "docs/WHAT_IS_TESTED.md",
+    "rule_heading": "## When this page changes",
+    "pointer_files": ["docs/CI.md", "tests/README.md"],
+    "probe_file": "tests/acceptance/test_acceptance.py",
+    "live_fixture": "live_probe",
+    "min_live_probes": 7,
+    "scenario_dir": "eval/agent_eval/scenarios",
+    "live_requirement": "td_live_running",
+    "min_live_scenarios": 3
+  }
 }

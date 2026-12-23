@@ -411,6 +411,25 @@ def _why(data: dict) -> str:
     return "TouchDesigner gave no reason."
 
 
+_UNBOUND_NAME = re.compile(r"Script execution failed: name '(\w+)' is not defined")
+
+
+def _script_failure(error: str) -> str:
+    """A failed script's error, with one line added under the first when it failed
+    on ``name 'X' is not defined``. Each script runs in a fresh namespace, so a
+    module imported by an earlier call is not there; seen as ``np`` used with no
+    ``import numpy as np`` (ticket 70). Any other error is returned unchanged."""
+    m = _UNBOUND_NAME.match(error)
+    if not m:
+        return error
+    first, nl, rest = error.partition("\n")
+    hint = (f"`{m[1]}` is not bound in this script. A script starts with only "
+            "TouchDesigner's own names (`op`, `td`, `app`, ...) and keeps nothing from an "
+            "earlier call: import a module at the top of the script (`import numpy as np`), "
+            "or check the spelling.")
+    return f"{first}\n{hint}{nl}{rest}"
+
+
 class LiveFailure(list):
     """The content of a live answer that FAILED: what was asked did not happen, or
     happened only in part. A plain list of content blocks (callers that index it keep
@@ -2240,7 +2259,7 @@ async def execute_python_script(arguments: dict) -> Sequence[TextContent]:
                     text += f"\n**Stderr**:\n```\n{result['stderr']}\n```\n"
                 text += _edit_notes(result)
                 return [TextContent(type="text", text=_cut_answer(text))]
-            return _fail(_cut_answer(f"Failed: {_why(data)}"))
+            return _fail(_cut_answer(f"Failed: {_script_failure(_why(data))}"))
 
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=120.0, script=True,

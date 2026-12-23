@@ -64,19 +64,27 @@ Claude the TouchDesigner and TD Builder gotchas. The second,
 [`Agents/td-network-analysis/SKILL.md`](../../Agents/td-network-analysis/SKILL.md), reads a `.toe`
 or `.tox` you did not build and explains it, without TouchDesigner. Claude Code reads skills from the
 `skills` folder of its configuration folder: `~\.claude\skills`, or `$env:CLAUDE_CONFIG_DIR\skills`
-when that variable is set. Copy both there:
+when that variable is set. `scripts/install_skills.py` copies both skills there and records what it
+copied. Do not copy the folders by hand.
 ```powershell
-$skills = if ($env:CLAUDE_CONFIG_DIR) { "$env:CLAUDE_CONFIG_DIR\skills" } else { "$HOME\.claude\skills" }
-New-Item -ItemType Directory -Force $skills | Out-Null
-Copy-Item -Recurse -Force "$ROOT\Agents\td-builder-howto" $skills
-Copy-Item -Recurse -Force "$ROOT\Agents\td-network-analysis" $skills
+py -3.11 "$ROOT\scripts\install_skills.py" install
 ```
-- The copy does not follow later changes: run these four lines again after you update TD Builder,
-  or use `scripts/install_skills.py`, which also tells you when a copy no longer matches the repo
-  ([`Agents/README.md`](../../Agents/README.md), "Installing the skills").
-- One link in the skill points into the TD Builder folder (`docs/NON_NEGOTIABLES.md`) and does not
-  open from the copy. The same rules reach Claude from the servers themselves, and `get_server_info`
-  returns them.
+```powershell
+py -3.11 "$ROOT\scripts\install_skills.py" check
+```
+- `install` copies both skills. `check` writes nothing; it ends in `No drift.` when the copy
+  matches the repo.
+- The copy does not follow later changes. Run `install` again after every update of TD Builder.
+- **If you copied the folders by hand** (an earlier version of this page said to), `install` leaves
+  them alone and says so. Take them over once; the old files are kept in a zip file first:
+  ```powershell
+  py -3.11 "$ROOT\scripts\install_skills.py" install --adopt td-builder-howto --adopt td-network-analysis
+  ```
+- What the script changes in the copy, and its other commands:
+  [`Agents/README.md`](../../Agents/README.md), "Installing the skills".
+- No link in either skill leaves its folder; the skill lint fails on one. The how-to skill names
+  `docs/NON_NEGOTIABLES.md` as plain text. The same rules reach Claude from the servers
+  themselves, and `get_server_info` returns them.
 
 ## 5. Check
 ```powershell
@@ -97,12 +105,13 @@ claude mcp remove td-builder --scope user
 claude mcp remove td-builder-live --scope user
 ```
 ```powershell
-Remove-Item -Recurse -Force "$skills\td-builder-howto"
+py -3.11 "$ROOT\scripts\install_skills.py" uninstall
 ```
-```powershell
-Remove-Item -Recurse -Force "$skills\td-network-analysis"
-```
-(`$skills` is set by the first line of step 4.)
+`uninstall` removes the skills the script installed, and only the files it wrote. A copy edited after
+the install is left alone unless you add `--force`, and folders copied by hand are not touched (take
+them over with `--adopt` first, step 4). Zip files of replaced copies stay in the
+`.td-builder-skills-backups` folder beside the skills; delete that folder by hand if you do not want
+them.
 
 ## Get better results
 - **Expert prompts** — before a complex build, ask Claude to call **`get_expert_prompt`** and follow
@@ -112,16 +121,28 @@ Remove-Item -Recurse -Force "$skills\td-network-analysis"
 ## How this page was checked
 On 2026-12-18, on Windows 11 with Windows PowerShell 5.1 and Claude Code 2.1.283, in a throwaway
 configuration folder (`CLAUDE_CONFIG_DIR` set to an empty temporary folder, deleted afterwards), with
-`$ROOT` a TD Builder checkout. Every command on this page was run as written there: both
-`claude mcp add` lines, the remote-machine variant, `claude mcp list` (both `Connected`), the token
-check, the skill copy and every removal.
+`$ROOT` a TD Builder checkout. These commands were run as written there: both `claude mcp add`
+lines, the remote-machine variant, `claude mcp list` (both `Connected`), the token check and both
+`claude mcp remove` lines.
 
-The `get_server_info` request in step 5 and the skill were checked without a model: the real
-Claude Code ran with a scripted stand-in in place of the model, which called `get_server_info`
-(answered, `version` `0.2.1`) and loaded the skill (listed to the model and loaded from the copied
-folder).
+The skill commands of steps 4 and 6 were run as written on 2026-12-23, on `main` at `0ee8f497`, in
+Windows PowerShell 5.1 with `CLAUDE_CONFIG_DIR` set to an empty temporary folder:
+- into the empty folder: `install`, `check` (`No drift.`), `install` again (`up to date`),
+  `uninstall`;
+- into a folder holding hand copies of both skill folders: `install` (both left alone, exit 1),
+  `check` (both `NOT OURS`), `install --adopt …` (both adopted, the old files zipped), `check`
+  (`No drift.`), `uninstall` (the zip files stayed);
+- into a folder holding only a hand copy: `uninstall` (`nothing installed by this script here`,
+  the copy stayed).
+
+The `get_server_info` request in step 5 and the skill were checked without a model on 2026-12-18:
+the real Claude Code ran with a scripted stand-in in place of the model, which called
+`get_server_info` (answered, `version` `0.2.1`) and loaded the skill (listed to the model and loaded
+from a hand copy of the folder). A copy written by the script differs from the repo files by one
+comment after the frontmatter. On 2026-12-23 Claude Code on the maintainer's machine listed both
+skills from copies the script had written.
 
 Not run for this page: a session with a real model; `get_td_info` against a running TouchDesigner;
-setting the lock; macOS or Linux (there, use `$ROOT/.venv/bin/python` and `/` in the paths); loading
-the second skill, `Agents/td-network-analysis`, in a session. Its copy line and its removal line were
-added on 2026-12-19 and run as written in a throwaway configuration folder.
+setting the lock; macOS or Linux (there, use `$ROOT/.venv/bin/python`, `python3` in place of
+`py -3.11`, and `/` in the paths); loading the second skill, `Agents/td-network-analysis`, in a
+session.

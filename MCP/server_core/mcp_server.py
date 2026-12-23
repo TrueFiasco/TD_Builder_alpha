@@ -1695,6 +1695,8 @@ async def td_build_project(design: Dict, project_name: str = None, output_dir: s
                 # wires really written (.n inputs rows + compinputs rows); a declared wire
                 # the builder could not write has already failed the build
                 "connections": builder.wires_written,
+                # Ticket 72: self-contained, or every file that must travel with it
+                "files_needed": builder.files_needed(),
             }
             # A5: loud non-fatal drops (palette parameter values) reach the caller
             if builder.build_warnings:
@@ -1845,6 +1847,8 @@ async def _run_build(network_design, design, table_data, project_name, output_di
                     "file_size": Path(result_path).stat().st_size,
                     "operators": op_count,
                     "connections": conn_count,
+                    # Ticket 72: self-contained, or every file that must travel with it
+                    "files_needed": bridge.files_needed(),
                     # A5: loud non-fatal drops (palette parameter values)
                     **({"warnings": list(bridge.build_warnings)}
                        if bridge.build_warnings else {}),
@@ -2321,11 +2325,13 @@ async def list_tools() -> list[Tool]:
                 "`\"comp/<inOp>\"`) — a component is never itself a data source. Wired comps "
                 "with a missing/unreadable .tox fail the build with the reason; wrapper-style "
                 ".toxes need `parameters.subcompname`.\n"
-                "4. Shader/script text: a .tox is standalone by default (text embedded in "
-                "its DATs, no files linked); design-level `\"standalone\": false`, and every "
-                ".toe, link files by relative path instead. GLSL ops take the shader in "
+                "4. Shader/script text: every build, .toe or .tox, is standalone by default "
+                "(text embedded in its DATs, no files linked); design-level "
+                "`\"standalone\": false` links files by relative path instead, and the "
+                "answer's `files_needed` lists them. GLSL ops take the shader in "
                 "`shader`/`pixel_shader`, `compute_shader`, `vertex_shader` (unknown names "
-                "get the stub shader). Custom parameters of a COMP go in `customPars`. A DAT may take `\"file\": \"shaders/sim.glsl\", \"sync\": true`; "
+                "get the stub shader). Custom parameters of a COMP go in `customPars`. A DAT may take `\"file\": \"shaders/sim.glsl\", \"sync\": true` "
+                "(linked only with `\"standalone\": false`, else its text is embedded); "
                 "absolute, drive or `..` paths are refused.\n"
                 "Non-negotiables (KB-first params, string menu tokens, place/save, relative "
                 "paths): see docs/NON_NEGOTIABLES.md or the td-builder-howto skill."

@@ -158,6 +158,16 @@ STILL_WRITTEN = {
          "TouchDesigner would drop the wire. Operators there: ['a', 'b']."]),
     "from inside an operator, in a component": (
         {"operators": [B("c", T("a"), T("b"), connections=[W("a/x", "b")])]}, []),
+    "from a helper DAT no operator there has": (    # a Null docks none
+        {"operators": [T("a"), T("b")], "connections": [W("a_pixel", "b")]},
+        ["Connection 'a_pixel' -> 'b': the source 'a_pixel' names no operator at the top "
+         "level, so TouchDesigner would drop the wire. Operators there: ['a', 'b']."]),
+    "from the shader DAT of a GLSL TOP that names its own": (
+        {"operators": [{"name": "g", "type": "TOP:glsl", "parameters": {"pixeldat": "t"}},
+                       {"name": "t", "type": "DAT:text"}, {"name": "m", "type": "DAT:null"}],
+         "connections": [W("g_pixel", "m")]},
+        ["Connection 'g_pixel' -> 'm': the source 'g_pixel' names no operator at the top "
+         "level, so TouchDesigner would drop the wire. Operators there: ['g', 'm', 't']."]),
     "from a parent that is only named": (
         {"operators": [T("a", parent="p"), T("b", parent="p")],
          "connections": [W("p", "b")]}, []),

@@ -533,9 +533,12 @@ GLSL_NO_SHADER = {
     "warnings": [_NO_SHADER_WARNING], "compiler_log": "",
     "shader_sources": [{"par": "computedat", "dat": None, "dat_name": "glsl1_compute",
                         "file": ""}],
-    "shader_pars": ["computedat"],
+    "shader_pars": ["computedat"], "unused_shader_pars": [],
 }
 _TOP_PARS = ["pixeldat", "vertexdat", "computedat"]
+# What a GLSL status carries since MCP API 1.16.0 ("compiled", "shader_pars") and since
+# 1.18.0 ("unused_shader_pars"): a reply from a component older than 1.16.0 has none.
+_SINCE_1_16 = ("compiled", "shader_pars", "unused_shader_pars")
 _PIXEL = {"par": "pixeldat", "dat": "/project1/glsl1_pixel", "dat_name": "glsl1_pixel",
           "file": "shaders/pixel.glsl"}
 _COMPILED_LOG = ("Vertex Shader Compile Results:\nCompiled Successfully\n\n"
@@ -579,17 +582,54 @@ case("glsl.older_ok_read_from_the_log", "get_glsl_status", {"node_path": "/proje
      D(plus(without(GLSL_OK, "compiled"), compiler_log=_COMPILED_LOG, shader_sources=[_PIXEL])),
      lacks="glsl_compiled", twin="glsl.ok")
 case("glsl.older_no_shader_said_ok", "get_glsl_status", {"node_path": "/project1/glsl1"},
-     D(plus(without(GLSL_NO_SHADER, "compiled", "shader_pars"), ok=True)))
+     D(plus(without(GLSL_NO_SHADER, *_SINCE_1_16), ok=True)))
 case("glsl.older_no_compile_result_said_ok", "get_glsl_status",
      {"node_path": "/project1/glsl1"},
-     D(plus(without(GLSL_NO_SHADER, "compiled", "shader_pars"), ok=True, warnings=[],
+     D(plus(without(GLSL_NO_SHADER, *_SINCE_1_16), ok=True, warnings=[],
             shader_sources=[_PIXEL])))
 # No source and no "shader_pars": an older component read five parameter names, so the
 # client does not say that no parameter names a DAT.
 case("glsl.older_no_source_said_ok", "get_glsl_status", {"node_path": "/project1/glsl1"},
-     D(plus(without(GLSL_NO_SHADER, "compiled", "shader_pars"), ok=True, warnings=[],
+     D(plus(without(GLSL_NO_SHADER, *_SINCE_1_16), ok=True, warnings=[],
             shader_sources=[])),
      lacks="glsl_empty_dat", twin="glsl.no_shader_none_set")
+# Ticket 135: a GLSL TOP in pixel mode whose compute DAT was deleted. A component since
+# MCP API 1.18.0 reads only the DATs of the stage in use and names the parameters it
+# left out. An older one lists every DAT a parameter names: the client reads which
+# stage was compiled from the Info DAT text.
+_COMPUTE_GONE = {"par": "computedat", "dat": None, "dat_name": "glsl1_compute", "file": ""}
+_PIXEL_ERROR_LOG = ("Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\n"
+                    "Pixel Shader Compile Results:\nERROR: /project1/glsl1_pixel:7: 'x' : "
+                    "undeclared identifier\nERROR: 1 compilation errors.  No code generated.\n")
+_PIXEL_ERRORS = ["ERROR: /project1/glsl1_pixel:7: 'x' : undeclared identifier",
+                 "ERROR: 1 compilation errors.  No code generated."]
+GLSL_STAGE = plus(GLSL_OK, compiler_log=_COMPILED_LOG, shader_sources=[_PIXEL],
+                  shader_pars=["pixeldat", "vertexdat"], unused_shader_pars=["computedat"])
+GLSL_STAGE_OLDER = plus(GLSL_OK, ok=False, compiler_log=_COMPILED_LOG,
+                        shader_sources=[_PIXEL, _COMPUTE_GONE], shader_pars=_TOP_PARS)
+case("glsl.stage_in_use", "get_glsl_status", {"node_path": "/project1/glsl1"}, D(GLSL_STAGE))
+case("glsl.older_stage_not_in_use", "get_glsl_status", {"node_path": "/project1/glsl1"},
+     D(GLSL_STAGE_OLDER), lacks="glsl_stage_in_use", twin="glsl.stage_in_use")
+# The second half of finding 47: a compile error in the pixel shader, the compute DAT gone.
+case("glsl.stage_in_use_failed", "get_glsl_status", {"node_path": "/project1/glsl1"},
+     D(plus(GLSL_STAGE, ok=False, compiled=False, compile_failed=True,
+            compiler_log=_PIXEL_ERROR_LOG, compiler_errors=_PIXEL_ERRORS)))
+case("glsl.older_stage_not_in_use_failed", "get_glsl_status", {"node_path": "/project1/glsl1"},
+     D(plus(GLSL_STAGE_OLDER, compiled=False, compile_failed=True,
+            compiler_log=_PIXEL_ERROR_LOG, compiler_errors=_PIXEL_ERRORS)))
+# The DAT of the stage in use is gone: a missing shader, from either component.
+case("glsl.stage_in_use_dat_missing", "get_glsl_status", {"node_path": "/project1/glsl1"},
+     D(plus(GLSL_STAGE, ok=False, compiled=False, compiler_log="Shader Compiling...",
+            errors=["Error: A pixel shader must be specified. (/project1/glsl1)"],
+            shader_sources=[plus(_PIXEL, dat=None, dat_name="glsl1_pixel", file="")])))
+# An Info DAT text that names no stage says nothing about which one runs.
+case("glsl.older_stage_not_named_by_the_log", "get_glsl_status",
+     {"node_path": "/project1/glsl1"},
+     D(plus(GLSL_STAGE_OLDER, compiled=False, compiler_log="Shader Compiling...")))
+case("glsl.file_older_stage_not_in_use", "get_glsl_status", {"file_path": _FILE},
+     D({"file_path": _FILE, "ok": False, "compiled": True, "compile_failed": False,
+        "checked_ops": ["/project1/glsl1"], "matched_dats": ["/project1/glsl1_pixel"],
+        "statuses": [GLSL_STAGE_OLDER]}))
 case("glsl.file_not_compiled", "get_glsl_status", {"file_path": _FILE},
      D({"file_path": _FILE, "ok": False, "compiled": False, "compile_failed": False,
         "checked_ops": ["/project1/glsl1", "/project1/glsl2"],
@@ -600,7 +640,7 @@ case("glsl.file_not_compiled", "get_glsl_status", {"file_path": _FILE},
 case("glsl.file_older_no_shader_said_ok", "get_glsl_status", {"file_path": _FILE},
      D({"file_path": _FILE, "ok": True, "compile_failed": False,
         "checked_ops": ["/project1/glsl1"], "matched_dats": ["/project1/glsl1_pixel"],
-        "statuses": [plus(without(GLSL_NO_SHADER, "compiled", "shader_pars"), ok=True)]}))
+        "statuses": [plus(without(GLSL_NO_SHADER, *_SINCE_1_16), ok=True)]}))
 # ---- Measured on TouchDesigner 2025.33550, 23 December 2026 (ticket 79) --------------
 # Not made up: what the component sent about GLSL operators of each family, compiled,
 # with a shader DAT destroyed, with its text emptied, with the parameter cleared.
@@ -613,6 +653,11 @@ for _name, _reply in _MEASURED["mcp_api_1_16_0"].items():
 for _name, _reply in _MEASURED["mcp_api_1_16_0_file_path"].items():
     case(f"glsl.measured_file_{_name}", "get_glsl_status",
          {"file_path": _reply["file_path"]}, D(_reply))
+# Ticket 135's live run: the DAT of the stage that does not run destroyed or emptied, a
+# GLSL COMP, and a GLSL MAT whose stages compile and whose link fails.
+for _name, _reply in _MEASURED["mcp_api_1_18_0"].items():
+    case(f"glsl.measured_1_18_{_name}", "get_glsl_status",
+         {"node_path": _reply["node_path"]}, D(_reply))
 # The same operators as the installed MCP API 1.15.0 component answered about them.
 for _name, _reply in _MEASURED["mcp_api_1_15_0"].items():
     case(f"glsl.measured_older_{_name}", "get_glsl_status",
@@ -1027,7 +1072,8 @@ case("update.older_no_missing_output_attributes", "update_td_node_parameters",
      lacks="missing_output_attributes", twin="update.glsl_ok")
 _RECEIPT = {"checked_node": "/project1/glsl1", "op_type": "glslPOP", "is_glsl": True,
             "ok": False, "compiled": False, "compile_failed": False, "compiler_errors": [],
-            "warnings": [], "shader_sources": [], "shader_pars": ["computedat"]}
+            "warnings": [], "shader_sources": [], "shader_pars": ["computedat"],
+            "unused_shader_pars": []}
 _EDIT_SHADER = {"node_path": "/project1/glsl1", "properties": {"computedat": "glsl1_compute"}}
 case("update.glsl_no_shader", "update_td_node_parameters", _EDIT_SHADER,
      D(plus(UPDATED, updated=["computedat"],
@@ -1062,7 +1108,9 @@ def _receipt_of(status: dict) -> dict:
             "compiler_errors": status["compiler_errors"][:20],
             "warnings": status["warnings"][:20],
             "shader_sources": status["shader_sources"],
-            "shader_pars": status["shader_pars"]}
+            "shader_pars": status["shader_pars"],
+            **({"unused_shader_pars": status["unused_shader_pars"]}
+               if "unused_shader_pars" in status else {})}
 
 
 # Receipts made of the measured statuses: the edit is a made-up one on that operator.
@@ -1072,6 +1120,20 @@ for _name in ("top_dat_missing", "top_dat_emptied", "pop_dat_emptied", "mat_dat_
     case(f"update.measured_{_name}", "update_td_node_parameters",
          {"node_path": _status["node_path"], "properties": {"seed": 2}},
          D(plus(UPDATED, updated=["seed"], glslStatus=_receipt_of(_status))))
+# Ticket 135: the receipt for a GLSL TOP in pixel mode whose compute DAT is gone. A
+# receipt carries no Info DAT text, so for a component older than 1.18.0 the client
+# cannot tell which stage runs: it says so beside the DAT the component named.
+_EDIT_TOP = {"node_path": "/project1/glsl1", "properties": {"resolutionw": 640}}
+case("update.glsl_stage_in_use", "update_td_node_parameters", _EDIT_TOP,
+     D(plus(UPDATED, updated=["resolutionw"],
+            glslStatus=_receipt_of(GLSL_STAGE))))
+case("update.older_glsl_stage_not_in_use", "update_td_node_parameters", _EDIT_TOP,
+     D(plus(UPDATED, updated=["resolutionw"], glslStatus=_receipt_of(GLSL_STAGE_OLDER))),
+     lacks="glsl_receipt_stage_in_use", twin="update.glsl_stage_in_use")
+case("update.older_glsl_stage_not_in_use_failed", "update_td_node_parameters", _EDIT_TOP,
+     D(plus(UPDATED, updated=["resolutionw"],
+            glslStatus=_receipt_of(plus(GLSL_STAGE_OLDER, compiled=False, compile_failed=True,
+                                        compiler_errors=_PIXEL_ERRORS)))))
 # A component older than 1.16.0: the receipt has no "compiled" and no Info DAT text.
 case("update.older_glsl_compile_not_said", "update_td_node_parameters",
      {"node_path": "/project1/glsl1_pixel", "properties": {"text": "void main(){}"}},
@@ -1082,7 +1144,7 @@ case("update.older_glsl_compile_not_said", "update_td_node_parameters",
      context={"node": "/project1/glsl1"})
 case("update.older_glsl_no_shader_said_ok", "update_td_node_parameters", _EDIT_SHADER,
      D(plus(UPDATED, updated=["computedat"],
-            glslStatus=plus(without(_RECEIPT, "compiled", "shader_pars"), ok=True,
+            glslStatus=plus(without(_RECEIPT, *_SINCE_1_16), ok=True,
                             warnings=[_NO_SHADER_WARNING],
                             shader_sources=GLSL_NO_SHADER["shader_sources"]))))
 case("update.glsl_failed", "update_td_node_parameters",
@@ -1349,6 +1411,12 @@ case("method.older_no_undo", "exec_node_method", _METHOD,
 case("method.cut", "exec_node_method", _METHOD, D(plus(METHOD, result=LONG)),
      answer_max_bytes=SMALL)
 case("method.failed", "exec_node_method", _METHOD, E("Method not found: cook2"))
+# Measured on 2025.33550 (ticket 135), on a plain Base COMP and on the one that held a
+# second bridge: the type has to be a class, and JSON carries only its name.
+case("method.change_type", "exec_node_method",
+     {"node_path": "/tdb135_host", "method": "changeType", "args": ["containerCOMP"]},
+     E("INTERNAL: Handler execution error: Invalid operator type. "
+       "Value:'containerCOMP' Type:<class 'str'>."))
 case("method.failed_cut", "exec_node_method", _METHOD, E("Method failed: " + LONG),
      answer_max_bytes=SMALL)
 case("method.request_too_large", "exec_node_method", {**_METHOD, "args": ["z" * 400]},

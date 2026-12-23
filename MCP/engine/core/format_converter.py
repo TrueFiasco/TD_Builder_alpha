@@ -224,13 +224,18 @@ class FormatConverter:
             registry_cache["listed"] = _design.listed_expressions(builder_json)[0]
         except Exception:  # noqa: BLE001 -- lists that cannot be walked set nothing
             registry_cache["listed"] = {}
+        # A design whose operators name a "parent" is read the way the .tox builder groups
+        # them, unless it says it is a .toe (meta.mode), which does not read "parent".
+        as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
+                  and _design.uses_parent_form(builder_json))
         input_notes: List[str] = []
         missing_ends: List[dict] = []
         problems.extend(part_problems)
         problems.extend(_wires.design_wire_problems(
             builder_json, lambda node: self._wire_component_inputs(node, registry_cache),
             self._wire_input_limits, input_notes, missing=missing_ends,
-            docked_specs=_node_layout.load_docked_specs(), written_at=written_at))
+            docked_specs=_node_layout.load_docked_specs(), written_at=written_at,
+            docked=_node_layout.docked_paths(builder_json, as_tox=as_tox)))
         if problems:    # the parts check says some of the top level's sentences too
             raise DesignError(list(dict.fromkeys(problems)))
 
@@ -248,7 +253,7 @@ class FormatConverter:
                                                 written_at, entries)
 
         # Extract connections from per-operator inputs (existing path)
-        connections = self._extract_connections_from_operators(operators)
+        connections = self._extract_connections_from_operators(operators, metadata.root_comp)
         # ... and in step with it where each of them is written (ticket 157)
         wire_places = [entries.get(id(inp)) for op in operators for inp in op.inputs]
 
@@ -280,10 +285,6 @@ class FormatConverter:
             {"end": m["end"], "sentence": m["sentence"], "place": _wires.place_of(
                 f"/{metadata.root_comp}/{m['entry']}" if m["nested"] else m["entry"], m["end"])}
             for m in missing_ends]
-        # A design whose operators name a "parent" is read the way the .tox builder groups
-        # them, unless it says it is a .toe (meta.mode), which does not read "parent".
-        as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
-                  and _design.uses_parent_form(builder_json))
         # Only the top-level operators become Operators above. Every other node the builder
         # writes (core/design.py reads them: containers and what is inside them, at any
         # depth) is kept for the reference stage (its path) and the semantic stage (its
@@ -822,8 +823,10 @@ class FormatConverter:
 
         return node
 
-    def _extract_connections_from_operators(self, operators: List[Operator]) -> List[Connection]:
+    def _extract_connections_from_operators(self, operators: List[Operator],
+                                            root_comp: str = "project1") -> List[Connection]:
         """Extract connections from operator inputs."""
+        paths = {operator.path for operator in operators}
         connections = []
         for operator in operators:
             for inp in operator.inputs:
@@ -833,8 +836,13 @@ class FormatConverter:
                     # Relative - resolve to parent
                     if operator.parent:
                         source_path = f"{operator.parent}/{source_path}"
-                    else:
+                    elif f"/{source_path}" in paths or source_path.startswith(f"{root_comp}/"):
                         source_path = f"/{source_path}"
+                    else:
+                        # An operator given by its name alone has the path "/<name>". What
+                        # is no such operator (a component's Out op, a docked helper DAT)
+                        # is named from the root, as a wire in "connections" names it.
+                        source_path = f"/{root_comp}/{source_path}"
 
                 connections.append(Connection(
                     source=source_path,

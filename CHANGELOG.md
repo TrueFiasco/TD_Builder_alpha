@@ -365,6 +365,31 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **A nightly replay compare that compared too little is red** (ticket 67). It exited 0
+  on `compared 0, skipped 21`. `--compare` now exits 4 when fewer scenarios were
+  compared than `--min-compared` (default 1), and the nightly passes 5, the number a
+  runner without TouchDesigner compares: s09, s14, s19, s20 and s21. s18 was counted
+  as compared although the baseline has no pass rate for it, so it could never fail
+  the run. It is now listed as not compared, and `docs/CI.md` and
+  `docs/WHAT_IS_TESTED.md` say five. A test sweeps the committed scenarios the way the
+  nightly does and fails if the count moves away from the workflow's number. The
+  nightly stays red (exit 3, the 24-tool identity) until the baseline is re-stamped
+  (ticket 32).
+- **Model-lane trials load no user settings in any arm** (ticket 67). Only the skill
+  arm passed `--setting-sources project`, so the guided and bare arms loaded the
+  maintainer's `settings.json`. Checked free (CLI 2.1.354, local stand-in API, no
+  model): with the old guided command, hooks in a stand-in user config ran on all five
+  events and their output reached the model, and the user's enabled plugin and a
+  claude.ai-synced plugin loaded. Every arm now passes the flag, and every arm refuses
+  to start when a `CLAUDE.md` or project settings file sits above the trial (before,
+  only the skill arm did). `preflight.py` now reports the plugins and hooks a trial
+  loads, and runs a second time with hooks on every event in a stand-in user config
+  folder. Claude Code's own `@builtin` plugins still load: they come with the CLI.
+  The next model-lane capture is the first with no user settings in the guided arm.
+- **The agent-eval harness's tests run on every pull request** (ticket 67). They need
+  no KB, but ran only in the nightly KB job, so a pull request that removed a
+  trial-isolation guard passed CI. The hermetic lane now runs `eval/agent_eval/tests`
+  with a pass floor.
 - **The skill installer stays inside the skill folders it manages** (ticket 69,
   `scripts/install_skills.py`). A damaged manifest could steer a delete out of them:
   a file entry `"../x"` deleted a file beside the skill folder, and an absolute entry

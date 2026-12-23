@@ -102,15 +102,30 @@ arm.
   `baseline.json` had no auto-memory; the runs on 2.1.283 (17 Dec) had it. The
   runner now sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, and the scorer books
   ERROR for any trial whose transcript still reports an auto-memory path.
-- **The maintainer's own skills never reach today's arms.** The CLI loads them
-  (`~/.claude/skills`, the enabled plugin, claude.ai-synced skills: 60 names in
-  the init event), but without the Skill tool the request carries no skill list
-  and no skill text.
+- **Every arm: no user settings** (ticket 67; CLI 2.1.354, 2026-12-23). Only
+  the skill arm passed `--setting-sources project`, so the guided and bare
+  arms loaded the user's `settings.json`. With their old command, hooks in a
+  stand-in user config (`CLAUDE_CONFIG_DIR` pointed at a temporary folder)
+  ran on all five events of a one-call trial (SessionStart, UserPromptSubmit,
+  PreToolUse, PostToolUse, Stop) and their output reached the model's
+  requests; with the maintainer's real config, the enabled plugin and a
+  claude.ai-synced plugin loaded. Every arm now passes the flag: no user hooks,
+  plugins or model settings, no synced plugins. `preflight.py` checks this on
+  every run (the init event's plugin list, `--include-hook-events`, and a
+  second run with the stand-in user config). Still loaded in every arm:
+  Claude Code's own `@builtin` plugins (seven on 2.1.354), which come with the
+  CLI; `cli_version` is in the identity. Baseline captures before this ran the
+  guided arm with the maintainer's settings loaded.
+- **The maintainer's own skills never reach today's arms.** Before ticket 67
+  the CLI loaded them (`~/.claude/skills`, the enabled plugin, claude.ai-synced
+  skills: 60 names in the init event), but without the Skill tool the request
+  carried no skill list and no skill text. With project settings only, the
+  user skills and plugins no longer load at all.
 - **The skill arm sees only the skills under test, plus Claude Code's own
   bundled skills** (debug, simplify, update-config and the like; launched from
   the Claude desktop app, also a few the app adds, such as dataviz and
   artifact-design; the list varied slightly between runs and is recorded per
-  trial in `skills_offered`). It runs with
+  trial in `skills_offered`). Like every arm, it runs with
   `--setting-sources project`, which drops user skills, user-enabled plugins,
   synced skills and local settings; loading a user skill then fails with
   "Unknown skill". This matters: a user skill beats a project skill of the same
@@ -128,11 +143,12 @@ arm.
   Claude Code's whole folder (`~/.claude`, or `CLAUDE_CONFIG_DIR`); reproduced
   and checked free with the real CLI, the real td-builder server and the
   stand-in. The scored `work/` folder is where it is
-  in every arm, so scoring is unchanged. Before running, the arm checks every
+  in every arm, so scoring is unchanged. Before running, every arm checks every
   folder above the trial for `CLAUDE.md`, `AGENTS.md`, `.claude/CLAUDE.md`,
-  `.claude/rules`, `.claude/skills`, `.claude/commands` and
-  `.claude/settings.json`, and refuses (ERROR, no model call) if one exists;
-  none does today. A runs folder under your home folder is refused for the same
+  `.claude/rules` and `.claude/settings.json` (the skill arm also for
+  `.claude/skills` and `.claude/commands`), and refuses (ERROR, no model call)
+  if one exists; none does today. Until ticket 67 only the skill arm checked.
+  A skill-arm runs folder under your home folder is refused for the same
   reason (`~/.claude/skills` is above it).
 - **Shared by every arm, not guidance:** Claude Code adds the repository's git
   status (branch, last commit subjects) and the account e-mail to the first

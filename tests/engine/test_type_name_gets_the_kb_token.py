@@ -270,6 +270,74 @@ def test_a_component_described_twice_is_one_type_in_either_spelling(small_kb):
 
 
 # ---------------------------------------------------------------------------
+# A type that names its family twice, for an operator the KB has no token for
+# ---------------------------------------------------------------------------
+# Button, Slider and Annotate COMP are three of the 22 operators KB 0.2.2 has no build
+# token for. ``"type": "buttonCOMP", "family": "COMP"`` was written ``COMP:buttonCOMP``:
+# td_validate valid, build SUCCESS, and TouchDesigner loads a Base COMP (found by ticket
+# 92's measurement). The KB gives no token, and the resolver's last step for a type with
+# a family returned the word as written, before the step that removes the ending.
+TWICE = [("buttonCOMP", "COMP", "COMP:button"), ("sliderCOMP", "COMP", "COMP:slider"),
+         ("annotateCOMP", "COMP", "COMP:annotate"), ("forcePOP", "POP", "POP:force"),
+         ("layerTOP", "TOP", "TOP:layer"), ("scanCHOP", "CHOP", "CHOP:scan"),
+         ("webDAT", "DAT", "DAT:web"), ("fontSOP", "SOP", "SOP:font"),
+         ("nosuchthingMAT", "MAT", "MAT:nosuchthing")]
+
+
+@pytest.mark.parametrize("kb", ["no_kb", "small_kb"])
+@pytest.mark.parametrize("type_name, family, token", TWICE)
+def test_a_type_that_names_its_family_twice_loses_the_ending(request, kb, type_name, family,
+                                                             token):
+    request.getfixturevalue(kb)
+    stem = type_name[:-len(family)]
+    twice = [(type_name, family), (type_name, family.lower()), (type_name.lower(), family),
+             (f"{family}:{type_name}", None), (f"{family.lower()}:{type_name}", None),
+             (f"{family}:{type_name}", family), (f"{stem}_{family.lower()}", family),
+             (f"{stem} {family}", family)]
+    for spelled, fam in twice:
+        assert op_types.resolve(spelled, "project1", fam) == token, (spelled, fam)
+    # ... which is what the spellings that name it once always gave
+    for spelled, fam in ((type_name, None), (stem, family), (f"{family}:{stem}", None)):
+        assert op_types.resolve(spelled, "project1", fam) == token, (spelled, fam)
+
+
+def test_a_family_named_twice_that_is_two_families_is_left_alone(no_kb):
+    """``noiseCHOP`` with ``"family": "TOP"`` names two families. It is no operator, and
+    stays the made-up type the type check refuses."""
+    assert op_types.resolve("noiseCHOP", "project1", "TOP") == "TOP:noiseCHOP"
+    assert op_types.resolve("TOP:noiseCHOP", "project1") == "TOP:noiseCHOP"
+
+
+def test_an_alias_written_with_its_family_is_still_the_alias(no_kb):
+    """The alias table holds words that end in a family (``null_chop``, ``midiinCHOP``,
+    ``audiodeviceinchop``): with the family beside them they are looked up whole."""
+    assert op_types.resolve("null_chop", "project1", "CHOP") == "CHOP:null"
+    assert op_types.resolve("midiinCHOP", "project1", "CHOP") == "CHOP:midiin"
+    assert op_types.resolve("audiodeviceinchop", "project1", "CHOP") == "CHOP:audiodevin"
+
+
+def test_a_family_alone_is_no_type_named_twice(no_kb):
+    assert op_types.resolve("COMP", "project1", "COMP") == "COMP:COMP"
+    assert op_types.resolve("COMP:COMP", "project1") == "COMP:COMP"
+
+
+@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
+def test_the_build_writes_the_button_as_a_button(no_kb, tmp_path, tox):
+    """The reported design, with children: one node file, the token without the ending,
+    the children inside it."""
+    design = {"operators": [
+        {"name": "b1", "type": "buttonCOMP", "family": "COMP", "operators": [
+            {"name": "inside", "type": "null", "family": "TOP"}]},
+        {"name": "s1", "type": "sliderCOMP", "family": "COMP"},
+        {"name": "a1", "type": "COMP:annotateCOMP"},
+        {"name": "b2", "type": "button", "family": "COMP"}]}
+    got = _tokens(tmp_path, design, tox)
+    assert got["b1"] == got["b2"] == "COMP:button", got
+    assert got["s1"] == "COMP:slider" and got["a1"] == "COMP:annotate", got
+    assert got["b1/inside"] == "TOP:null", got
+
+
+# ---------------------------------------------------------------------------
 # With the KB: every operator TouchDesigner has
 # ---------------------------------------------------------------------------
 def _kb_operators():
@@ -308,6 +376,61 @@ def test_every_operator_of_the_kb_gets_its_token_from_its_type_name():
             if got != token:
                 wrong.append((type_name, how, got, token))
     assert not wrong, wrong[:10]
+
+
+def _kb_operators_without_a_token():
+    """(the word before the family, FAMILY, the name the wiki shows) of every operator the
+    KB gives no build token: the word from its Python class when the KB has one, else
+    from the name."""
+    from paths import KB_OPERATORS
+    with open(KB_OPERATORS, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    out = []
+    for o in data.get("operators", []):
+        family, cls, shown = o.get("family"), o.get("python_class") or "", o.get("name") or ""
+        if o.get("build_token") or not family:
+            continue
+        if cls.endswith(family + "_Class"):
+            stem = cls[:-len(family + "_Class")]
+        else:
+            stem = "".join(ch for ch in shown[:-len(family)].lower() if ch.isalnum())
+        out.append((stem, family, shown))
+    return out
+
+
+@pytest.mark.requires_kb
+def test_every_operator_the_kb_has_no_token_for_is_one_token_in_every_spelling():
+    """No list written by hand: for every operator of the KB with no build token, the
+    spellings that name the family twice give the token of those that name it once, and
+    no token keeps a family at its end."""
+    operators = _kb_operators_without_a_token()
+    assert operators, "the KB gives every operator a token: this test checks nothing"
+    assert {"button", "slider", "annotate"} <= {s for s, f, _n in operators if f == "COMP"}
+    wrong = []
+    for stem, family, shown in operators:
+        token = op_types.resolve(stem, "project1", family)
+        assert token == f"{family}:{stem}", (shown, token)
+        type_name = stem + family
+        answers = {
+            "type name": op_types.resolve(type_name, "project1"),
+            "type name and family": op_types.resolve(type_name, "project1", family),
+            "lower case and family": op_types.resolve(type_name.lower(), "project1", family),
+            "prefix and type name": op_types.resolve(f"{family}:{type_name}", "project1"),
+            "prefix": op_types.resolve(f"{family}:{stem}", "project1"),
+            "the name the wiki shows, and family": op_types.resolve(shown, "project1", family),
+        }
+        for how, got in answers.items():
+            if alnum_lower(got) != alnum_lower(token):
+                wrong.append((shown, how, got, token))
+            if got.upper().endswith(family) and not stem.upper().endswith(family):
+                wrong.append((shown, how, got, "keeps the family at its end"))
+    assert not wrong, wrong[:10]
+
+
+def alnum_lower(token: str) -> str:
+    """A token without its case and separators: the name the wiki shows keeps both."""
+    family, _, word = token.partition(":")
+    return family + ":" + "".join(ch for ch in word.lower() if ch.isalnum())
 
 
 @pytest.mark.requires_kb

@@ -319,6 +319,22 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **The setup and test pages say what is true on `main`** (ticket 63). The Claude Code setup
+  page installs the skills with `scripts/install_skills.py`, as `Agents/README.md` does, and
+  both say what to do about folders copied by hand (`install --adopt td-builder-howto --adopt
+  td-network-analysis`; the old setup page said to copy them, and the installer leaves such
+  folders alone); removal uses `uninstall`. Neither page describes a link to
+  `docs/NON_NEGOTIABLES.md` any more: the skill names it as plain text. `docs/WHAT_IS_TESTED.md`
+  is brought to 2026-12-23: the published KB follows TouchDesigner 2025.33070 and the census
+  2025.33550; the live checks on 2025.33550 of pull requests 113 to 131; the one fresh-install
+  run (2026-12-21, passed; never run by hand); and the nightly replay, which has compared nothing
+  since 2026-12-20. `docs/CI.md`'s nightly row names all its gates (the chroma guard, the
+  clean-tree check and the agent-eval scorer tests were missing). `docs/KNOWN_ISSUES.md` no
+  longer says 9 of 19 expertise files are listed by no expert (there are 11 now, all used).
+  `quarantine/README.md` counts four removed tests, not three, and `tests/README.md` gives the
+  acceptance run's 54 checks (it said about 34). A new docs-lint rule, `live-coverage-named`,
+  fails when a live acceptance probe or a live eval scenario is not named on the tested page;
+  `docs/CI.md` and `tests/README.md` tell pull-request authors to update that page.
 - **Every live tool call answers about 0.4 s sooner.** Each call builds a new HTTP
   client, and httpx loaded the whole certificate bundle for each one: about 450 ms on
   Windows, although TouchDesigner is reached over plain HTTP. The clients now share one

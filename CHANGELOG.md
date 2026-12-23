@@ -467,9 +467,10 @@
   the same. Measured with KB 0.2.2 on 919 designs, plain and verbose (the corpus of
   `scripts/design_corpus/` without the designs from the tests, and four invalid ones made
   for this): each of the 1,838 answers is the former answer once `location` is taken out,
-  and 734 of them gained one. The places make the answer longer, and `td_validate` does not
-  cut its answer: forty unknown types in four components take 6,205 bytes (4,285 before),
-  and such an answer stays under the 24,576-byte answer budget up to 159 errors (233 before).
+  and 734 of them gained one. The places make the answer longer: forty unknown types in
+  four components take 6,205 bytes (4,285 before), and such an answer stays under the
+  24,576-byte answer budget up to 159 errors (233 before). A longer list stops at the
+  budget (ticket 150, under Fixed).
 - **A `.toe` build embeds its shader text by default** (ticket 72; behaviour change, owner
   ruling 2026-12-23: "Embed by default"). A `.toe` built with no `standalone` key is now
   one self-contained file, as a `.tox` already was: its docked shader, script and table
@@ -935,7 +936,9 @@
   cheaper: the model now fetches more expert text. All three GLSL POP trials read the third
   part of the GLSL expert's prompt; the GLSL TOP trials stopped at the first or fetched
   none. Five side files were called for by no task, so nothing is known about them.
-  `docs/WHAT_IS_TESTED.md` records the run.
+  `docs/WHAT_IS_TESTED.md` records the run. Afterwards (ticket 149) its six GLSL builds
+  were loaded in TouchDesigner 2025.33550 and all compile, and none of the 59 stored
+  builds of this run and of round 2 names an operator by a word the KB does not have.
 - **The KB's guide pages reach the agent** (ticket 56; owner ruling 2026-12-23: "stub by
   default", the whole page on request). The KB holds about 700 wiki pages (Extensions,
   Custom Parameters, the palette components, Python modules, the GLSL guides) that no tool
@@ -1934,6 +1937,28 @@
   design's form and says the type sentence once that is gone, while the tool says the
   type first; and `td_validate` refuses an operator with no `"name"`, which the build
   writes as `op0`.
+- **`td_validate` stops a very long list of findings at the answer budget, and its command
+  line says where too** (ticket 150; the offline server's answer and the command line; the
+  validator is unchanged). The tool listed every finding: 400 operators of a type that does
+  not exist answered with 61,886 bytes, where a session reads 24,576 whole and the client
+  cuts the rest in the middle. A longer answer now lists the findings that fit the budget,
+  every error before any warning and each list from its start, and a new field
+  `not_listed` says how many more errors and warnings there are, and that fixing the listed
+  ones and validating again shows the rest. `valid`, `total_errors`, `total_warnings` and
+  the stage results of `"verbose": true` stay whole and true, so a cut list never makes a
+  design look valid. That part is never cut: it is 352 bytes for 400 errors and 780 with
+  the seven stage results, which do not grow with the design. How many findings fit is
+  measured against `ANSWER_MAX_BYTES`; no count is typed in. **An answer that fit before
+  is byte for byte the same**, and an answer with no finding is never changed. Measured with KB
+  0.2.2 on 925 designs, plain and verbose (the 919 of ticket 144 and six long ones): the
+  1,837 answers under the budget are unchanged, and the 13 over it now take 24,339 to
+  24,526 bytes, each list the start of the former one. The tool's description is
+  unchanged: the answer says so when it happens. A design that cannot be read keeps its
+  own stop at 50 sentences.
+  The command line (`Tools/offline Builder tools/td_validate.py --json`) shaped a finding
+  itself and gave no `location`. The tool and the command line now use one function,
+  `validate_finding` in `MCP/engine/api/validate.py`. The command line lists every finding:
+  it writes to a terminal or a file.
 - **A guide page no longer hides the operator a name stands for, and a bad stub file no
   longer breaks the lookup** (ticket 85; review of pull request 146, findings 24 and 25).
   `get_operator_info` answered a name the KB knows only from example networks with the

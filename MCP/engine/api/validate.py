@@ -19,6 +19,10 @@ PROPAGATED -- each consumer owns its own degradation story (mcp_server flips
 UNIFIED_SYSTEM_ENABLED; score.validate_design never raises; the CLI exits 2).
 
 Both contracts are pinned by tests/engine/test_validation_stack_seam.py.
+
+validate_finding() is the one shape of an error or a warning in an answer: the
+td_validate tool and the command line's --json both use it, so the two say the
+same about one finding (tests/engine/test_validate_answer_says_where.py).
 """
 import sys
 from pathlib import Path
@@ -59,3 +63,22 @@ def build_validation_stack():
 
     registry, converter = build_converter()
     return registry, converter, ValidationPipeline(registry)
+
+
+def validate_finding(found) -> dict:
+    """One error or warning of a validation answer: the validator's stage, message and
+    severity, and where it is (``location``) when the validator says where.
+
+    Ticket 144: the td_validate tool gave the three fields alone, so an operator of a
+    type that does not exist was named by no name and no path. ``location`` is the
+    validator's own (``ValidationError.location``) and the place td_build_project writes
+    in brackets after the same sentence: ``/project1/c/n1.type`` for a node inside a
+    component, ``operators[1].type`` at the top level, ``connections[0].to`` for a wire.
+    A finding the validator gives no location has no such field.
+
+    Ticket 150: it is here, and not in the server, so that the command line
+    (cli/td_validate.py) shapes a finding with the function the tool uses."""
+    said = {"stage": found.stage, "message": found.message, "severity": found.severity}
+    if found.location:
+        said["location"] = found.location
+    return said

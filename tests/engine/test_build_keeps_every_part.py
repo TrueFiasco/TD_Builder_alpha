@@ -337,6 +337,27 @@ def test_td_validate_refuses_it_in_the_same_sentence(case):
     assert not valid and _problems(design)[0] in said
 
 
+@pytest.mark.parametrize("key", ["children", "operators"])
+def test_a_child_key_given_as_an_object_is_refused(tmp_path, key):
+    """A stored A/B design: ``"children": {"operators": [...]}`` on a ``containers``
+    entry. td_validate called it valid and the build stopped on a Python error."""
+    design = {"operators": [_top("a")], "containers": [
+        {"name": "geo1", key: {"operators": [_sphere()]}}]}
+    got = _problems(design)
+    assert len(got) == 1 and "'geo1'" in got[0] and f'"{key}"' in got[0], got
+    for tox in (False, True):
+        assert got[0] in _refusal(tmp_path / str(tox), design, tox)
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("key", ["children", "operators"])
+def test_td_validate_refuses_a_child_key_given_as_an_object(key):
+    design = {"operators": [_top("a")], "containers": [
+        {"name": "geo1", key: {"operators": [_sphere()]}}]}
+    valid, said = _td_validate(design)
+    assert not valid and _problems(design)[0] in said
+
+
 def test_the_parent_form_beside_a_list_of_its_own_is_refused_for_a_tox(tmp_path):
     """A .tox build writes inside a parent only the operators that name it; what the
     parent lists itself was dropped. A .toe build does not read ``"parent"`` and writes

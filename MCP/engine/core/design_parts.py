@@ -22,8 +22,8 @@ What ``settle`` refuses:
       the second would be written over the first.
   an operator listed where no build reads it
       under a second child key of one node, inside an operator that is no component,
-      inside a component that loads its inside from a file, or, for a ``.tox``, inside
-      a parent of the ``"parent"`` form.
+      inside a component that loads its inside from a file, for a ``.tox`` inside a
+      parent of the ``"parent"`` form, or in a child key given as an object.
   a text with no DAT to hold it
       a text field on a node that has no DAT for it, the same text given in two fields
       with two contents, rows in ``table_data`` for a name no DAT has.
@@ -274,6 +274,14 @@ def _unread_problems(tree) -> List[str]:
 
     for node in tree.walk():
         raw = node.raw
+        inner = raw.get("network") if isinstance(raw.get("network"), dict) else {}
+        for key, got in (("operators", raw.get("operators")), ("children", raw.get("children")),
+                         ("network", inner.get("operators"))):
+            if isinstance(got, dict) and got:
+                out.append(f"'{node.name}' gives \"{key}\" as an object, and what is inside "
+                           f"a node is a list: no build reads it. List the operators, e.g. "
+                           f"\"operators\": [{{\"name\": \"noise1\", \"type\": "
+                           f"\"TOP:noise\"}}].")
         for key, got in lists(raw):
             unread = [c for c in got if isinstance(c, dict) and tree.node_of(c) is None]
             if not unread:

@@ -366,6 +366,11 @@ def designs() -> dict:
     out["unread/under operators and under network"] = {"operators": [
         {"name": "c", "type": "base", "family": "COMP", "operators": [_null("a")],
          "network": {"operators": [_null("b")]}}]}
+    out["unread/children given as an object"] = {"operators": [chop], "containers": [
+        {"name": "geo1", "type": "geometry", "family": "COMP",
+         "children": {"operators": sphere}}]}
+    out["unread/operators given as an object"] = {"containers": [
+        {"name": "box", "operators": {"a": _null("a")}}]}
     # --- ticket 78: a text beside a link, a text with no DAT ----------------------------
     def text_dat(name, **kw):
         return {"name": name, "type": "text", "family": "DAT", **kw}

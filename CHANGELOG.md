@@ -650,6 +650,96 @@
   designs for parameters that exist in TouchDesigner and are missing from the KB's
   parameter lists (`pageindex` and 208 others), so it waits for those lists to come from
   measurement. The menu-value check (stage 3 of the ticket) waits for its own ticket.
+- **A build no longer leaves a part of the design out and answers SUCCESS** (ticket 78).
+  In the second skills A/B round (48 model trials) 11 of the 12 failed trials, in every
+  arm, had one cause: the design named the right part, `td_build_project` left it out
+  and answered SUCCESS, and `td_validate` had called the design valid. Three losses:
+  - *A component described twice.* `geo1` among the operators as a Geometry COMP with its
+    instancing parameters, and an entry named `geo1` under `containers` for what goes
+    inside it. The `.tox` build wrote a plain Container over the Geometry COMP and the
+    parameters were gone (the `.toe` build ended right only because it writes operators
+    after containers). An operator and a `containers` entry of the same name on the same
+    level are one component now, at any depth: the operator's type, parameters and
+    position, the entry's operators, wires and containers inside it (`design.joined`,
+    `MCP/engine/core/design.py`). `td_validate` reads the same node, so a wire into it
+    is checked against the In ops it really has. A pair that cannot be one node is
+    refused and both places are named: two types, two positions, one parameter with two
+    values, an inside listed in both, an operator that is no component or that loads
+    its inside from a file.
+  - *Shader text beside a link parameter.* A GLSL TOP with `pixel_shader` and
+    `"pixeldat": "glsl1_pixel"`, a GLSL POP with its shader and `computedat`. The link
+    was read as "the design brings its own DAT": no DAT was made and the text was thrown
+    away. The text now lands in the DAT the link names. The build docks that DAT under
+    the linked name when the design has no operator of the name; a DAT of the design
+    that has no text takes it; one with the same text is left alone. Refused, both
+    places named: a DAT with another text, an operator that is no DAT, a link that is a
+    path or an expression. Embedding is as ticket 72 left it: the text is inside the
+    built file unless the design says `"standalone": false`. The same holds with no
+    link for a Text DAT the design names like the helper (`glsl1_pixel`): it takes the
+    operator's text and the operator is linked to it, whichever of the two is listed
+    first. Listed first it used to stay empty and unlinked.
+  - *Rows passed in the tool's `table_data` argument beside `network_design`* never
+    reached the builder, and the Table DAT was built empty. Found by sending the stored
+    calls through the tool itself: 7 of the 70 stored builds passed their rows that
+    way. The tool now puts the argument's rows into the design on every route, beside
+    the design's own `table_data` (which it used to replace); two different sets of rows
+    for one table are refused.
+
+  Under them is one check in two halves (`MCP/engine/core/design_parts.py`), shared by
+  `td_validate` and both builders:
+  - *Before a file is written*, `settle` works out where every operator and every text
+    of the design goes. What no build would write is a refusal that names it, in the
+    same sentence from `td_validate` and from the build: two nodes of one name in one
+    place; operators listed under a second child key of a node, inside an operator that
+    is no component, inside a component that loads its inside from a file, or, for a
+    `.tox`, inside a parent of the `"parent"` form; a text field on a node that has no
+    DAT for it (`"content"` on a CHOP, `"script"` on a component written with children);
+    one text in two fields with two contents; rows in `table_data` for a name no DAT
+    has. Each of these was built before, with the part left out. Two more stopped the
+    build with a Python error and are a sentence now: a list given as shader text, and
+    a child key given as an object (`"children": {"operators": [...]}`, which a model
+    wrote in the first A/B round and `td_validate` called valid).
+  - *Before a build answers*, it reads back what it wrote: every operator of the design
+    is in the working folder with its type, and every text is in its DAT, or in the
+    file a linked build links. A missing one fails the build with a sentence that names
+    it, and no file is collapsed from the folder. A test takes a part away after the
+    design is read (an operator, an operator inside a component, a shader, a table's
+    rows, an operator's type) and gets that failure from both builders and from the
+    tool.
+
+  The fields a text is read from are in `design_parts` once. The builder and the layout
+  planner ask it (`docked_text`, `dat_script`, `dat_rows`,
+  `node_layout.docked_children`), so what the check expects is what the builder writes:
+  98 operator types crossed with 21 text fields through both builders (4,116 builds)
+  gave no build the check stopped and none that was built against a refusal.
+
+  Measured without a model run. *The 70 stored `td_build_project` calls of both A/B
+  rounds, sent through the tool again with the models' own arguments:* of the 12 failed
+  trials of round 2, 11 pass their scenario's check and the twelfth fails as before (a
+  parameter the model set wrong); 6 more stored builds had lost a part the same way (4
+  of round 2 in trials that passed on a later build, 2 of round 1) and pass; 49 pass
+  before and after; 2 were refused then and are refused now; 1 of round 1 fails as
+  before (the model left an operator out). The 12 failed builds are a tracked fixture
+  (`tests/fixtures/ab_rounds_lost_parts.json`) with a test each.
+  *The design corpus* (`scripts/design_corpus/`), 1,765 designs: the 1,595 of ticket 74,
+  the 12 stored builds, 40 shapes written for this ticket, 118 from its tests. 1,647 are
+  identical. 62 build before and after with other files: 33 a component described
+  twice, 17 a text in the DAT the build makes for it, 10 a text in the design's own
+  DAT, 1 the link to such a DAT, 1 the order of its files. 56 are refused and were
+  built with a part left out: 14 a pair that cannot be one node, 10 two child lists on
+  one node, 8 a text beside a link that cannot be followed, 6 rows in `table_data`, 4
+  two nodes of one name, 4 a text with no DAT for it, 4 one text in two fields, 2
+  operators inside an operator that is no component, 2 inside a component that loads a
+  file, 2 the `"parent"` form beside a list of its own (the `.tox` build only). Among
+  the 1,595 older designs 11 differ: 10 of those refusals (7 two child lists, 1 the
+  children of an operator that is no component, 1 the `"parent"` form, 1 two operators
+  of one name), each a design written earlier to pin that reading, and one GLSL TOP
+  that now gets the link to the design's DAT of its helper's name. The tests that
+  pinned a list left out now expect the refusal; which list the reader takes is
+  unchanged.
+  Written up in `docs/KNOWN_ISSUES.md`, not changed: the check reads operators and
+  text, not parameters; and a DAT named like a helper, listed before an operator that
+  carries no text of its own, is still not linked.
 - **`td_validate` reads a node's type and level the way the build does** (ticket 65).
   The layout planner decides where a node with no position goes and how much room the
   helper DATs docked under it need, and `td_validate` reads the same plan to name

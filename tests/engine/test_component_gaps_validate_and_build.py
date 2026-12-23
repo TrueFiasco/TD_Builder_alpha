@@ -16,7 +16,9 @@ pinned here; one is left as it is and pinned, with the reason in docs/KNOWN_ISSU
   a wire between two families
       td_validate refuses it; the build writes it. Not changed: see the known issue.
 
-KB-free but for the tests marked ``requires_kb``: no other build here writes a parameter.
+KB-free but for the tests marked ``requires_kb``: no other build here writes a parameter,
+and td_validate's half of each wire test is a test of its own because td_validate reads
+the KB to judge a wire.
 """
 import copy
 import sys
@@ -103,12 +105,18 @@ _SENTENCE = ("Cannot wire 'a' -> 'c' into component 'c': 'c' contains no In oper
 
 
 @pytest.mark.parametrize("where", list(NO_IN_OPS))
-def test_a_wire_into_a_component_with_no_in_ops_is_refused_by_both(tmp_path, where):
+def test_a_wire_into_a_component_with_no_in_ops_is_refused_by_the_rules_and_the_builds(
+        tmp_path, where):
     design = NO_IN_OPS[where]
     assert wires.design_wire_problems(design) == [_SENTENCE]
-    assert _validate_refusal(design) == [_SENTENCE]
     for tox in (False, True):
         assert _build_refusal(tmp_path, design, tox) == _SENTENCE
+
+
+@pytest.mark.requires_kb   # td_validate reads how many inputs an operator takes
+@pytest.mark.parametrize("where", list(NO_IN_OPS))
+def test_td_validate_refuses_it_in_the_same_sentence(where):
+    assert _validate_refusal(NO_IN_OPS[where]) == [_SENTENCE]
 
 
 def test_it_is_said_once_for_a_component_however_many_wires_reach_it():
@@ -131,9 +139,17 @@ def test_it_is_said_once_for_a_component_however_many_wires_reach_it():
 ], ids=["an In op", "an In op under network", "an empty component operator"])
 def test_a_wire_the_build_writes_is_not_refused(tmp_path, design):
     assert wires.design_wire_problems(design) == []
-    assert _validate_refusal(design) == []
     for tox in (False, True):
         assert _build(tmp_path, design, tox).wires_written == 1
+
+
+_WRITTEN = test_a_wire_the_build_writes_is_not_refused.pytestmark[0]
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize(*_WRITTEN.args, **_WRITTEN.kwargs)
+def test_td_validate_does_not_refuse_it_either(design):
+    assert _validate_refusal(design) == []
 
 
 def test_a_parent_of_the_parent_form_is_left_to_the_build(tmp_path):

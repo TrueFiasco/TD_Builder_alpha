@@ -659,6 +659,17 @@ for _name, _reply in _MEASURED["mcp_api_1_18_0"].items():
     case(f"glsl.measured_1_18_{_name}", "get_glsl_status",
          {"node_path": _reply["node_path"]}, D(_reply))
 # The same operators as the installed MCP API 1.15.0 component answered about them.
+# Ticket 165: a varying with another type in each stage. A component since MCP API 1.19.0
+# keeps the lines after the error that name it; an older one sends the first line, and
+# the client takes the others from the Info DAT text beside it.
+GLSL_LINES_OLDER = _MEASURED["mcp_api_1_18_0"]["mat_link_types_differ"]
+GLSL_LINES = plus(GLSL_LINES_OLDER, compiler_errors=[
+    GLSL_LINES_OLDER["compiler_errors"][0]
+    + '\nvertex stage: " vec2 vTdb"\nfragment stage: " vec4 vTdb"'])
+case("glsl.error_lines", "get_glsl_status", {"node_path": GLSL_LINES["node_path"]},
+     D(GLSL_LINES))
+case("glsl.older_error_lines", "get_glsl_status", {"node_path": GLSL_LINES["node_path"]},
+     D(GLSL_LINES_OLDER), lacks="glsl_error_lines", twin="glsl.error_lines")
 for _name, _reply in _MEASURED["mcp_api_1_15_0"].items():
     case(f"glsl.measured_older_{_name}", "get_glsl_status",
          {"node_path": _reply["node_path"]}, D(_reply))
@@ -1120,6 +1131,14 @@ for _name in ("top_dat_missing", "top_dat_emptied", "pop_dat_emptied", "mat_dat_
     case(f"update.measured_{_name}", "update_td_node_parameters",
          {"node_path": _status["node_path"], "properties": {"seed": 2}},
          D(plus(UPDATED, updated=["seed"], glslStatus=_receipt_of(_status))))
+# Ticket 165: a receipt carries no Info DAT text, so for a component older than 1.19.0 the
+# client cannot add the lines after the error and says which tool shows them.
+_EDIT_MAT = {"node_path": GLSL_LINES["node_path"], "properties": {"dodeform": True}}
+case("update.glsl_error_lines", "update_td_node_parameters", _EDIT_MAT,
+     D(plus(UPDATED, updated=["dodeform"], glslStatus=_receipt_of(GLSL_LINES))))
+case("update.older_glsl_error_lines", "update_td_node_parameters", _EDIT_MAT,
+     D(plus(UPDATED, updated=["dodeform"], glslStatus=_receipt_of(GLSL_LINES_OLDER))),
+     lacks="glsl_receipt_error_lines", twin="update.glsl_error_lines")
 # Ticket 135: the receipt for a GLSL TOP in pixel mode whose compute DAT is gone. A
 # receipt carries no Info DAT text, so for a component older than 1.18.0 the client
 # cannot tell which stage runs: it says so beside the DAT the component named.

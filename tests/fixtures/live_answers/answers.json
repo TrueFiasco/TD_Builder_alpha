@@ -2842,7 +2842,7 @@
   "content": [
    {
     "type": "text",
-    "text": "❌ GLSL COMPILE FAILED: `/tdb135/glsl/mat_types` (glslMAT)\n**Compiler errors:**\n  - ERROR: Linking vertex and fragment stages: Types must match:\n**Op errors:**\n  - Error: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb135/glsl/mat_types)\n  source: /tdb135/glsl/mat_types_pixel\n  source: /tdb135/glsl/mat_types_vertex"
+    "text": "❌ GLSL COMPILE FAILED: `/tdb135/glsl/mat_types` (glslMAT)\n**Compiler errors:**\n  - ERROR: Linking vertex and fragment stages: Types must match:\n    vertex stage: \" vec2 vTdb\"\n    fragment stage: \" vec4 vTdb\"\n**Op errors:**\n  - Error: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb135/glsl/mat_types)\n  source: /tdb135/glsl/mat_types_pixel\n  source: /tdb135/glsl/mat_types_vertex"
    }
   ]
  },
@@ -2861,6 +2861,42 @@
    {
     "type": "text",
     "text": "❌ GLSL COMPILE FAILED: `/tdb135/glsl/mat_nowriter` (glslMAT)\n**Compiler errors:**\n  - ERROR: Linking vertex and fragment stages: Input 'vTdbNobody' in fragment shader has no corresponding output in vertex shader.\n**Op errors:**\n  - Error: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb135/glsl/mat_nowriter)\n  source: /tdb135/glsl/mat_nowriter_pixel\n  source: /tdb135/glsl/mat_nowriter_vertex"
+   }
+  ]
+ },
+ "glsl.error_lines": {
+  "input": "0bda84b4b86a4a2c",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/glsl/status?node_path=%2Ftdb135%2Fglsl%2Fmat_types",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "❌ GLSL COMPILE FAILED: `/tdb135/glsl/mat_types` (glslMAT)\n**Compiler errors:**\n  - ERROR: Linking vertex and fragment stages: Types must match:\n    vertex stage: \" vec2 vTdb\"\n    fragment stage: \" vec4 vTdb\"\n**Op errors:**\n  - Error: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb135/glsl/mat_types)\n  source: /tdb135/glsl/mat_types_pixel\n  source: /tdb135/glsl/mat_types_vertex"
+   }
+  ]
+ },
+ "glsl.older_error_lines": {
+  "input": "3f4fe54714e20caa",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/glsl/status?node_path=%2Ftdb135%2Fglsl%2Fmat_types",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "❌ GLSL COMPILE FAILED: `/tdb135/glsl/mat_types` (glslMAT)\n**Compiler errors:**\n  - ERROR: Linking vertex and fragment stages: Types must match:\n    vertex stage: \" vec2 vTdb\"\n    fragment stage: \" vec4 vTdb\"\n**Op errors:**\n  - Error: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb135/glsl/mat_types)\n  source: /tdb135/glsl/mat_types_pixel\n  source: /tdb135/glsl/mat_types_vertex"
    }
   ]
  },
@@ -5060,6 +5096,42 @@
    {
     "type": "text",
     "text": "Updated 1 parameters, read back as asked.\n\n✅ GLSL compile OK on `/tdb79/glsl/top_ok`."
+   }
+  ]
+ },
+ "update.glsl_error_lines": {
+  "input": "2a25db4122936fbe",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/tdb135/glsl/mat_types\",\"properties\":{\"dodeform\":true}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 1 parameters, read back as asked.\n\n❌ GLSL COMPILE FAILED on `/tdb135/glsl/mat_types` after this edit:\n  - ERROR: Linking vertex and fragment stages: Types must match:\n    vertex stage: \" vec2 vTdb\"\n    fragment stage: \" vec4 vTdb\"\n  source: /tdb135/glsl/mat_types_pixel\n  source: /tdb135/glsl/mat_types_vertex\nFix the shader before continuing — the op is running as a no-op."
+   }
+  ]
+ },
+ "update.older_glsl_error_lines": {
+  "input": "c95de277073b0bac",
+  "events": [
+   {
+    "method": "PATCH",
+    "url": "/api/nodes/detail",
+    "body": "{\"nodePath\":\"/tdb135/glsl/mat_types\",\"properties\":{\"dodeform\":true}}",
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "Updated 1 parameters, read back as asked.\n\n❌ GLSL COMPILE FAILED on `/tdb135/glsl/mat_types` after this edit:\n  - ERROR: Linking vertex and fragment stages: Types must match:\nThis webserver component is older than MCP API 1.19.0 and leaves out the lines after an error that ends in a colon: get_glsl_status shows them.\n  source: /tdb135/glsl/mat_types_pixel\n  source: /tdb135/glsl/mat_types_vertex\nFix the shader before continuing — the op is running as a no-op."
    }
   ]
  },

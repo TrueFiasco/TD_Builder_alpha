@@ -638,6 +638,7 @@ def _glsl_status_note(gs) -> str:
                  + " TouchDesigner also reports a compile error, so this is not a pass"
                  + (":" if shown else ".")]
         lines.extend(_bullet(ln) for ln in shown)
+        lines.extend(_glsl_receipt_lines_note(gs))
         stage = _glsl_receipt_stage_note(gs)
         if stage:
             lines.append(stage)
@@ -648,6 +649,7 @@ def _glsl_status_note(gs) -> str:
             lines.append(_bullet(ln))
         for ln in (gs.get("warnings") or [])[:10]:
             lines.append(_bullet(ln))
+        lines.extend(_glsl_receipt_lines_note(gs))
         # Point at what to edit: the DAT holding each shader stage, and the
         # on-disk file feeding it when the DAT is file-synced.
         lines.extend(_shader_source_lines(_glsl_sources(gs)))
@@ -723,6 +725,39 @@ def _glsl_compiled(s: dict):
         return None
     return ("compiled successfully" in " ".join(log.lower().split())
             and not (s.get("compile_failed") or s.get("compiler_errors")))
+
+
+def _glsl_compiler_errors(s: dict) -> list:
+    """The compiler errors of a status or a receipt, each with the lines that belong to
+    it. A component since MCP API 1.19.0 sends them so. An older one cuts "ERROR: ...
+    Types must match:" off at the colon; the indented lines after it, which name the
+    varying and its two types, are in the Info DAT text a status carries (measured on
+    2025.33550, ticket 165). A receipt after an edit carries no such text."""
+    entries = list(s.get("compiler_errors") or [])
+    log = s.get("compiler_log")
+    if bridge_contract.has("glsl_error_lines", s) or not isinstance(log, str):
+        return entries
+    held = log.splitlines()
+    at = 0
+    for n, entry in enumerate(entries):
+        first = str(entry).strip()
+        at = next((i for i in range(at, len(held)) if held[i].strip() == first), None)
+        if at is None:
+            break           # the entries follow the text's order: nothing left to match
+        at += 1
+        if not first.endswith(":"):
+            continue
+        while (at < len(held) and held[at].strip() and held[at][0].isspace()
+               and "ERROR:" not in held[at] and "Compile Failed" not in held[at]):
+            entries[n] = f"{entries[n]}\n{held[at].strip()}"
+            at += 1
+    return entries
+
+
+def _glsl_receipt_lines_note(gs: dict) -> list:
+    """For a receipt whose errors an older component cut off: where the rest is."""
+    note = bridge_contract.note_for("glsl_receipt_error_lines", gs)
+    return [note] if note else []
 
 
 def _glsl_source_gap(src) -> Optional[str]:
@@ -1557,7 +1592,7 @@ def _glsl_status_lines(s: dict) -> list:
         lines = [f"⚠️ GLSL compiled, but the op has errors: {where}"]
     for title, key in (("Compiler errors", "compiler_errors"), ("Op errors", "errors"),
                        ("Warnings", "warnings")):
-        items = s.get(key) or []
+        items = _glsl_compiler_errors(s) if key == "compiler_errors" else s.get(key) or []
         if items:
             lines.append(f"**{title}:**")
             lines.extend(_bullet(ln) for ln in items[:20])

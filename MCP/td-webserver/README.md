@@ -178,6 +178,15 @@ and does not use the DAT of the other: if the DAT named here is of the stage tha
 does not run, it is not what is wrong. get_glsl_status tells which stage was
 compiled.`
 
+A component older than 1.19.0 leaves out the lines after a compiler error that ends
+in a colon: for a varying with another type in each stage of a GLSL MAT it sends
+`Types must match:` and neither the varying nor its types. For `get_glsl_status`
+the client takes those lines from the Info DAT text of the status. Such a component
+also leaves them out of the receipt after an edit, which carries no Info DAT text.
+There the client adds `This webserver component is older than MCP API 1.19.0 and
+leaves out the lines after an error that ends in a colon: get_glsl_status shows
+them.`
+
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
 `tests/unit/test_bridge_contract.py` checks two things about this section: a version
@@ -800,7 +809,12 @@ between `/`, blank lines left out:
 | GLSL Select POP | as created | none | it has no Info DAT docked and no shader DAT parameter |
 
 A shader that holds only a comment is a compile error ("Missing entry point"),
-not an empty DAT. A healthy operator without a docked Info DAT reads the same:
+not an empty DAT. An entry of `compiler_errors` is one line with `ERROR:` or
+`Compile Failed` and, since MCP API 1.19.0, the indented lines right after it: a
+GLSL MAT whose stages declare one varying with two types has `Types must match:`
+and below it one line per stage with the varying and its type. A blank line, or
+one that is not indented, ends the entry. A healthy operator without a docked Info
+DAT reads the same:
 the check makes an Info DAT for the read and removes it. What moves a GLSL TOP
 from `Shader Compiling...` to the error was not determined: it stood through two
 forced cooks on one operator and gave way at the first on another. So the same

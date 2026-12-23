@@ -239,9 +239,17 @@ def test_a_family_mismatch_names_the_operator_inside():
     assert len(got) == 1 and "Cannot connect TOP to CHOP" in got[0] and "in1" in got[0]
 
 
-def test_mixed_families_leave_a_bare_wire_to_the_wiring_stage():
+def test_a_bare_wire_into_a_component_with_two_in_operators_is_refused():
+    """By the wire rules td_validate shares with the build (ticket 88). td_validate called
+    it valid and left it to the build, which refused it in this sentence."""
+    from core.format_converter import DesignError
     comp = _comp("operators", extra=[{"name": "in2", "type": "in", "family": "CHOP"}])
-    assert _logical(comp, ("n1", "c1")) == []
+    with pytest.raises(DesignError) as refused:
+        _logical(comp, ("n1", "c1"))
+    assert refused.value.problems == [
+        "Cannot wire 'n1' -> 'c1' into component 'c1': 'c1' has 2 In ops: ['in1', 'in2']. "
+        "Name the target explicitly, e.g. \"to\": \"c1/in1\"."]
+    assert _logical(comp, ("n1", "c1/in1")) == []
 
 
 def test_a_component_with_no_in_operator_is_still_refused():

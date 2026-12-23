@@ -414,6 +414,21 @@ trial runs on), a proxy address with a password in it, and, only in a scenario
 with `"surface": "live"`, the bridge's `TD_API_TOKEN` or `TD_API_TOKEN_FILE`
 (`TRIAL_ENV_KEPT_LIVE`). Lane M **never runs on fork PRs or hosted CI**.
 
+**A `.env` file in the checkout goes past that list.** The offline server loads
+`<checkout>/.env`, or `MCP/server_core/.env` when there is no first one, and a
+trial's server runs from this checkout. So both lanes and `preflight.py` stop
+before any trial when the file sets a name our servers or their model libraries
+read (`RS_*`, `TD_*` with the bridge's token, `EMBEDDING_*`, `HF_*`, ...:
+`identity.is_setting`), or cannot be read. Move the file away for the run, or
+pass `--allow-env-file`. Whatever names a file sets are in the run's identity
+(`env_file`), which `report.json` and the run's report show and `ab_report.py`
+prints under its tables. A run with settings from a file compares with no other
+run, because its values are stored nowhere, and no baseline is captured beside
+one. Names only, never a value; and since the server takes everything before a
+line's first `=` for a name, the end of a key pasted over several lines would be
+one too, so what does not look like a name is counted (`names_not_shown`), not
+shown. A file that holds other names only stops nothing.
+
 ## CI placement & promotion path
 
 Lane R is a follow-on step of **`kb-full.yml`** (the same cached-KB windows
@@ -548,6 +563,10 @@ Before tagging any post-remediation release:
   the 24-tool `live_tool_inventory_hash`, ticket 32) both times, and with the
   drift allowed compared 6 before and 5 after (s18 now not compared), 0
   regressions.
+- **A `.env` in the checkout stops a run** (ticket 136, 2026-12-23): the
+  offline server loads it, so its settings reached every trial and no record
+  said so. See "Auth" above. Without such a file nothing changes: no identity
+  field is added, and the replay lane, traces and `baseline.json` are as before.
 - **A trial's environment is a fixed list; two minutes for the server to start**
   (ticket 80, 2026-12-23). `TRIAL_ENV_KEPT` replaces the list of names to drop
   (exact names only since ticket 98: whole families such as `HF_*` and `TD_*`

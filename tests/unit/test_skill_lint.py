@@ -55,6 +55,7 @@ GOOD_BODY = """
 | The task involves | Read | It holds |
 |---|---|---|
 | Testing the lint | [the reference](references/detail.md) | The detail |
+| Drawing the layout | [the diagram](images/diagram.png) | A picture |
 
 Read [its section](references/detail.md#part) before you start. See also
 [the docs](https://example.com/docs), [this part](#use) and ![a picture](images/diagram.png).
@@ -696,6 +697,100 @@ def test_repeated_lines_can_be_switched_off(tmp_path, rules):
     rules["folder"]["repeated_lines"]["enabled"] = False
     make_skill(tmp_path, body=map_body("live.md", extra=FACT + "\n"),
                files={"live.md": "# Live\n\n" + FACT + "\n"})
+    assert run(tmp_path, rules)[0] == []
+
+
+# ---------------------------------------------------------------------------
+# Ticket 147: every file of the folder, of any kind, and the installer's list
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("name", ["notes.txt", "data.json", "helper.py", "shader.glsl",
+                                  "more.markdown", "more.mdx", "images/diagram.png"])
+def test_a_file_of_any_kind_needs_its_row_in_the_map(tmp_path, rules, name):
+    files = {"live.md": "# Live\n", name: "x\n"}
+    make_skill(tmp_path / "without", body=map_body("live.md"), files=files)
+    faults, _, _ = run(tmp_path / "without", rules)
+    assert rule_ids(faults) == ["linked-from-skill", "map"]
+    assert {f.detail for f in faults} == {name, f"no row: {name}"}
+
+    make_skill(tmp_path / "with", body=map_body("live.md", name), files=files)
+    assert run(tmp_path / "with", rules)[0] == []
+
+
+def test_a_one_file_skill_with_any_other_file_needs_the_map(tmp_path, rules):
+    make_skill(tmp_path, body="\n# Skill\n\nOne file, and some data.\n", files={"data.json": "{}\n"})
+    faults, _, _ = run(tmp_path, rules)
+    assert sorted(f.detail for f in faults) == ["data.json", "heading: Which file to read"]
+
+
+def test_the_lint_checks_the_files_the_installer_copies(tmp_path):
+    """One list: what the installer leaves out (dotfiles, dot folders, compiled
+    Python) the lint leaves out too, and nothing else."""
+    skill_dir = make_skill(tmp_path, body=map_body("a.md"), files={
+        "a.md": "# A\n", "sub/b.txt": "b\n", ".notes.md": "n\n", ".git/config": "c\n",
+        "__pycache__/m.cpython-311.pyc": "", "c.pyc": "", "d.pyo": ""})
+    assert skill_lint.skill_files(skill_dir) == ["SKILL.md", "a.md", "sub/b.txt"]
+    scripts = str(REPO / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import install_skills
+    skills, problems = install_skills.discover_skills(tmp_path)
+    assert problems == []
+    assert skills[0].files == skill_lint.skill_files(skill_dir)
+
+
+def test_a_link_to_a_file_the_installer_leaves_out(tmp_path, rules):
+    body = map_body("live.md", extra="Notes for us: [here](.notes.md).\n")
+    make_skill(tmp_path, body=body, files={"live.md": "# Live\n", ".notes.md": "n\n"})
+    faults, _, _ = run(tmp_path, rules)
+    assert rule_ids(faults) == ["link-resolves"]
+    assert faults[0].detail == ".notes.md"
+    assert "does not copy" in faults[0].message
+
+
+def test_a_markdown_file_by_another_name_gets_the_text_rules(tmp_path, rules):
+    files = {"big.markdown": "# Big\n\n" + "x" * 16001 + "\n"}
+    make_skill(tmp_path, body=map_body("big.markdown"), files=files)
+    assert rule_ids(run(tmp_path, rules)[0]) == ["file-budget"]
+
+
+MAP_IN_A_COMMENT = """
+# Skill
+
+<!--
+## Which file to read
+
+| The task involves | Read | It holds |
+|---|---|---|
+| Working live | [live](live.md) | Live work |
+-->
+
+## Rules
+"""
+
+
+def test_a_map_inside_an_html_comment_does_not_count(tmp_path, rules):
+    """Claude Code strips block-level HTML comments from CLAUDE.md before the
+    model reads it; for a skill file it documents neither way. A map in a
+    comment is hidden from one reader or the other, so it is no map."""
+    make_skill(tmp_path, body=MAP_IN_A_COMMENT, files={"live.md": "# Live\n"})
+    faults, _, _ = run(tmp_path, rules)
+    assert sorted(f.detail for f in faults) == ["heading: Which file to read", "live.md"]
+
+
+def test_a_link_in_an_inline_comment_does_not_count(tmp_path, rules):
+    body = map_body("live.md", extra="Read <!-- [glsl](glsl.md) --> the rest.\n")
+    make_skill(tmp_path, body=body, files={"live.md": "# Live\n", "glsl.md": "# GLSL\n"})
+    faults, _, _ = run(tmp_path, rules)
+    assert sorted(f.detail for f in faults) == ["glsl.md", "no row: glsl.md"]
+
+
+def test_comment_marks_in_code_open_no_comment(tmp_path, rules):
+    """`<!--` in inline code or a fence is text; a comment closed on its line
+    hides only itself."""
+    body = ("\n# Skill\n\nA comment starts with `<!--` in HTML.\n\n```html\n<!-- in code\n```\n\n"
+            "## Which file to read\n\n| The task involves | Read | It holds |\n|---|---|---|\n"
+            "| Working live | <!-- x --> [live](live.md) | Live work |\n")
+    make_skill(tmp_path, body=body, files={"live.md": "# Live\n"})
     assert run(tmp_path, rules)[0] == []
 
 

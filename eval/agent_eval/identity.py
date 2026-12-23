@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -132,10 +133,59 @@ def with_known_setting_sources(ident: dict | None) -> dict | None:
 
 def arm_identity_mismatches(current: dict, prior: dict | None) -> list:
     """[(field, prior, current)] over AGENT_IDENTITY_ARM_FIELDS, comparing a
-    field only when at least one side carries it (absent = no arm)."""
+    field only when at least one side carries it (absent = no arm). A run with
+    settings from a `.env` file matches no other run, not even one with the same
+    names: the values are not stored, so nobody can say they were the same."""
     prior = prior or {}
-    return [(f, prior.get(f), current.get(f)) for f in AGENT_IDENTITY_ARM_FIELDS
-            if (f in current or f in prior) and current.get(f) != prior.get(f)]
+    out = [(f, prior.get(f), current.get(f)) for f in AGENT_IDENTITY_ARM_FIELDS
+           if (f in current or f in prior) and current.get(f) != prior.get(f)]
+    if any(env_file_changes_a_run(i.get("env_file")) for i in (current, prior)):
+        out.append(("env_file", prior.get("env_file"), current.get("env_file")))
+    return out
+
+
+# Where the offline server looks for a settings file, below the checkout's root;
+# it loads the first one there is (MCP/server_core/config/__init__.py). The live
+# server loads none.
+ENV_FILE_PLACES = (".env", "MCP/server_core/.env")
+# The names our servers and their model libraries read, by their first word.
+_SETTING = re.compile(r"(?:TD|RS|EMBEDDING|UNIFIED|GRAPH|HF|TRANSFORMERS|SENTENCE_TRANSFORMERS|"
+                      r"TOKENIZERS|TORCH|CUDA|OMP|MKL|OPENBLAS|NUMEXPR)(?:_[A-Z0-9]+)+", re.I)
+_PLAIN_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
+
+
+def is_setting(name: str) -> bool:
+    return bool(_SETTING.fullmatch(name))
+
+
+def env_file(repo_root: Path) -> dict | None:
+    """The settings file of this checkout that every trial's server loads, by
+    name only; None when there is none.
+
+    {"file", "settings": names our servers or their model libraries read,
+    "others": other names, "names_not_shown": how many more}. The server takes
+    everything before a line's first "=" for a name, so the last line of a key
+    pasted over several lines is one too: a name that does not look like one is
+    counted and never shown. {"file", "unreadable": True} when it cannot be read."""
+    for place in ENV_FILE_PLACES:
+        path = Path(repo_root) / place
+        if not path.exists():
+            continue
+        try:
+            lines = [ln.strip() for ln in path.read_text(encoding="utf-8").splitlines()]
+        except (OSError, UnicodeDecodeError):
+            return {"file": place, "unreadable": True}
+        names = {ln.partition("=")[0].strip() for ln in lines
+                 if "=" in ln and not ln.startswith("#")} - {""}
+        settings = sorted(n for n in names if is_setting(n))
+        others = sorted(n for n in names if not is_setting(n) and _PLAIN_NAME.fullmatch(n))
+        return {"file": place, "settings": settings, "others": others,
+                "names_not_shown": len(names) - len(settings) - len(others)}
+    return None
+
+
+def env_file_changes_a_run(found: dict | None) -> bool:
+    return bool(found and (found.get("settings") or found.get("unreadable")))
 
 
 def redact_path(p, extra_roots: tuple[Path, ...] = ()) -> str:

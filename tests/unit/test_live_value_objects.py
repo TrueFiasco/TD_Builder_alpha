@@ -2,11 +2,12 @@
 the client's half).
 
 ``{"mode": "expression", "expression": "me.time.frame"}`` has its text under a wrong key.
-The webserver component reads the missing ``expr`` as an empty text, writes that over the
-expression the parameter had, compares the parameter with the same empty text and answers
-"read back as asked". A constant without a value takes the parameter out of its expression
-before it fails. So the client refuses such an object, with the right form in the reason,
-and sends nothing: not the edit, and not the read of the error check either.
+The webserver component reads the missing ``expr`` as an empty text and writes it: on
+TouchDesigner 2025.33550 the parameter's expression is gone, its mode is constant, and the
+answer counts it as updated. An object without a known mode fails on a number, but a text
+parameter takes it and holds the text ``{'a': 1}``. So the client refuses such an object
+whatever the parameter, with the right form in the reason, and sends nothing: not the edit,
+and not the read of the error check either.
 
 Run through ``call_live_tool`` against scripted replies (``live_answers_harness``), so every
 request is seen. Nothing here needs TouchDesigner.
@@ -101,7 +102,7 @@ REFUSED = [
 NO_MODE = [
     {"expr": "me.time.frame"}, {"bindExpr": "op('a').par.x"}, {"value": 2}, {"val": 2}, {},
     {"mode": "python", "expr": "1"}, {"mode": None, "expr": "1"}, {"mode": 5},
-    {"raw": 1, "note": "x"},
+    {"raw": 1, "note": "x"}, {"a": 1},
 ]
 
 
@@ -124,6 +125,14 @@ def test_an_object_without_a_known_mode_is_told_all_the_forms(write, value):
     said = _text(outcome)
     for form in (EXPRESSION_FORM, BIND_FORM, CONSTANT_FORM, '{"raw": <value>}'):
         assert form in said
+
+
+@pytest.mark.parametrize("name", ["text", "file", "opacity", "wavetype", "Custompar", "nodeX"])
+def test_the_refusal_does_not_depend_on_the_parameter(name):
+    """A number refuses an object by itself; a text parameter takes it as its text."""
+    for value in ({"a": 1}, {"mode": "constant", "val": {"a": 1}}, {"mode": "expression"}):
+        outcome = _update({name: value})
+        assert outcome["events"] == [] and f"  - {name}: " in _text(outcome), value
 
 
 def test_one_wrong_object_stops_the_whole_call_and_every_wrong_one_is_named():

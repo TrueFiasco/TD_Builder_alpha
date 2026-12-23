@@ -57,6 +57,8 @@ class FakeTD:
                       "/project1/other", "/ui", "/sys"}
         self.problems = [_problem("/ui/dialogs/x", "interface warning", "warning")]
         self.requests = []
+        self.not_checked = []                      # GLSL COMPs the component did not read
+        self.why = "cooking is switched off"       # and why
         self.edit = lambda request: None          # may change self.problems / self.paths
         self.edit_response = None                  # default: a success for the route
         self.fail = None                           # (method, path, n) -> exception or Response
@@ -85,8 +87,13 @@ class FakeTD:
                       if p["nodePath"] == where or p["nodePath"].startswith(where.rstrip("/") + "/")]
             errors = [p for p in inside if p["severity"] == "error"]
             warnings = [p for p in inside if p["severity"] == "warning"]
-            return _ok({"nodePath": where, "errorCount": len(errors), "errors": errors,
-                        "warningCount": len(warnings), "warnings": warnings})
+            data = {"nodePath": where, "errorCount": len(errors), "errors": errors,
+                    "warningCount": len(warnings), "warnings": warnings}
+            if self.not_checked:
+                data["glslNotChecked"] = [{"path": p, "why": self.why}
+                                          for p in self.not_checked]
+                data["glslNote"] = "each of these may be broken"
+            return _ok(data)
         self.edit(request)
         if self.edit_response is not None:
             return self.edit_response
@@ -171,6 +178,72 @@ def test_a_new_error_in_the_component_is_reported_with_its_path(td):
     report = out[1].text
     assert report.startswith("Error check: 1 new problem in /project1/comp since this edit:")
     assert "- error in /project1/comp/math1: Error: TypeError" in report
+
+
+# ---- a GLSL COMP whose shader the component did not read (ticket 165) -------
+
+_GLSL = "/project1/comp/glsl1"
+_GLSL_FAILED = ("GLSL COMPILE FAILURE: the Info DAT /project1/comp/glsl1_info says:\n"
+                "ERROR: /project1/comp/glsl1_pixel:3: 'x' : undeclared identifier")
+_GLSL_LINE = ("- error in /project1/comp/glsl1: GLSL COMPILE FAILURE: the Info DAT "
+              "/project1/comp/glsl1_info says: | ERROR: /project1/comp/glsl1_pixel:3: 'x' : "
+              "undeclared identifier")
+
+
+def _gain(td):
+    return _call("update_td_node_parameters",
+                 {"node_path": "/project1/comp/math1", "properties": {"gain": 2}})
+
+
+def test_one_that_is_not_checked_after_the_edit_is_not_a_new_problem(td):
+    td.edit = lambda request: td.not_checked.append(_GLSL)
+    assert len(_gain(td)) == 1
+
+
+_LEFT_LINE = ("Error check: these GLSL COMPs were not checked after this edit, since compiling the "
+              "shaders before them took the time one read has: {}. Each may be broken: call "
+              "get_glsl_status on it, or get_td_node_errors again, which goes further.")
+
+
+def test_one_the_limit_left_out_is_said_and_not_counted_as_a_problem(td):
+    """An edit that changes many shaders: silence would call the rest clean."""
+    td.why = "left for the next call"
+    td.edit = lambda request: td.not_checked.append(_GLSL)
+    out = _gain(td)
+    assert [block.text for block in out[1:]] == [_LEFT_LINE.format(_GLSL)]
+
+
+def test_those_the_limit_left_out_come_after_the_new_problems(td):
+    td.why = "left for the next call"
+    td.not_checked = [f"/project1/comp/g{n}" for n in range(7)]      # before the edit too
+    _breaks(td, "/project1/comp/math1")
+    lines = _gain(td)[1].text.splitlines()
+    assert lines[0] == "Error check: 1 new problem in /project1/comp since this edit:"
+    assert lines[2:] == [_LEFT_LINE.format(", ".join(td.not_checked[:5]) + " and 2 more")]
+
+
+def test_the_client_knows_the_component_s_words_for_it():
+    import re
+    source = os.path.join(_REPO_ROOT, "MCP", "td-webserver", "modules", "utils", "td_errors.py")
+    with open(source, encoding="utf-8") as f:
+        assert re.search(r'^GLSL_LEFT = "(.*)"$', f.read(), re.M).group(1) == live._GLSL_LEFT
+
+
+def test_a_shader_the_edit_broke_is_reported_with_its_place(td):
+    _breaks(td, _GLSL, _GLSL_FAILED)
+    assert _gain(td)[1].text.splitlines()[1:] == [_GLSL_LINE]
+
+
+def test_a_failure_found_only_after_the_edit_is_not_called_the_edit_s(td):
+    """The read before the edit stopped at its limit, the one after it got further."""
+    td.not_checked.append(_GLSL)
+
+    def edit(_request):
+        td.not_checked.clear()
+        td.problems.append(dict(_problem(_GLSL, _GLSL_FAILED), isGlslCompileFailure=True))
+    td.edit = edit
+    assert _gain(td)[1].text.splitlines()[1:] == [
+        _GLSL_LINE + " (not checked before the edit, so it may be older)"]
 
 
 def test_new_warnings_count_too_and_errors_come_first(td):

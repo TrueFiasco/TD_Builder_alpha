@@ -136,6 +136,12 @@ def _has_key(key):
     return lambda reply, **_: key in reply
 
 
+def _errors_are_whole(reply, **_) -> bool:
+    """No compiler error ends in a colon, that is, announces lines that are not there."""
+    return not any(str(entry).rstrip().endswith(":")
+                   for entry in reply.get("compiler_errors") or [])
+
+
 _FOLLOW_STATES = ("on", "off", "absent")
 
 _ROWS = (
@@ -701,6 +707,44 @@ _ROWS = (
         readme="names it as missing in the receipt after an edit",
         has_example={"is_glsl": True, "unused_shader_pars": ["computedat"]},
         lacks_example={"is_glsl": True}),
+    # ---- 1.19.0 --------------------------------------------------------------
+    Capability(
+        key="glsl_comp_errors", since="1.19.0", kind="cannot_tell",
+        tools=("get_cook_errors", "get_error_summary", "get_td_node_errors"),
+        shows="nothing: an older component calls a GLSL COMP whose shader does not compile "
+              "clean, as TouchDesigner does; get_glsl_status reads it. A current one reads "
+              "the Info DATs until the reads have taken 50 ms, which is looked at before each "
+              "read, so one long compile goes over it, and names the GLSL COMPs it left out",
+        readme="calls a GLSL COMP whose shader does not compile clean"),
+    Capability(
+        key="glsl_cooking_off", since="1.19.0", kind="cannot_tell",
+        tools=("create_td_node", "get_glsl_status", "update_td_node_parameters"),
+        shows="nothing: with cooking off on a GLSL operator or on a component above it an "
+              "older component reads the Info DAT text of the last compile as the present "
+              'result, so a shader broken since is "ok" (a current one names where cooking '
+              'is off as "cooking_off" and gives no "ok")',
+        readme="calls a GLSL operator whose cooking is off ok"),
+    Capability(
+        key="glsl_error_lines", since="1.19.0", kind="does_it_here",
+        tools=("get_glsl_status",),
+        shows='a "compiler_errors" entry ends in a colon: the lines that belong to it are '
+              "missing, and the client takes them from the Info DAT text the status "
+              "carries",
+        present=_errors_are_whole,
+        readme="leaves out the lines after a compiler error that ends in a colon",
+        has_example={"compiler_errors": ["ERROR: Types must match:\nvertex stage: vec2 v"]},
+        lacks_example={"compiler_errors": ["ERROR: Types must match:"]}),
+    Capability(
+        key="glsl_receipt_error_lines", since="1.19.0", kind="says",
+        tools=("create_td_node", "update_td_node_parameters"),
+        shows='the GLSL receipt after an edit has a "compiler_errors" entry that ends in a '
+              "colon: a receipt carries no Info DAT text to take the lines from",
+        present=_errors_are_whole,
+        sentence=("This webserver component is older than MCP API 1.19.0 and leaves out the "
+                  "lines after an error that ends in a colon: get_glsl_status shows them."),
+        readme="leaves them out of the receipt after an edit",
+        has_example={"compiler_errors": ["ERROR: Types must match:\nvertex stage: vec2 v"]},
+        lacks_example={"compiler_errors": ["ERROR: Types must match:"]}),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

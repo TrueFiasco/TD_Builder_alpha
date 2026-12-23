@@ -339,7 +339,8 @@ class Node:
 
     ``raw``         the design's own object for it (never written to; ``{}`` for a parent
                     container made up for a ``"parent"`` nobody defines)
-    ``name``        its name, as text (``op<index>`` / ``container`` when it gives none)
+    ``name``        its name, as text (when it gives none: ``op<index>``, or ``container``
+                    for a node the container writer writes)
     ``scope``       the names of the containers above it, below the root: ``()`` at the top
     ``index``       its place in the list it stands in
     ``kind``        ``"operator"`` (listed among operators), ``"container"`` (listed among
@@ -529,8 +530,10 @@ def read(design, *, as_tox: bool = False, root: str = PROJECT_ROOT, roots=None) 
 
     def make(raw, scope, index, kind):
         """The node of ``raw`` and, when it is written as a container, its tree."""
-        default = f"op{index}" if kind == "operator" else "container"
-        holds = (kind == "container" or is_comp_with_children(raw)) and not raw.get("palette")
+        # the container writer names a node "container", the operator writer op<index>
+        as_container = kind == "container" or is_comp_with_children(raw)
+        default = "container" if as_container else f"op{index}"
+        holds = as_container and not raw.get("palette")
         node = remember(Node(out, raw, raw.get("name", default), scope, index, kind, holds))
         if holds:
             fill(node, *children(raw))

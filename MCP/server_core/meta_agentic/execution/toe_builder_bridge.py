@@ -173,9 +173,12 @@ def _import_manifest_module():
 
 
 # The rules the builder shares with td_validate, each one module of MCP/engine/core:
-# GLSL uniforms, custom parameters, how wires are read, the item lists of a POP / Layer
-# Mix TOP, every placement number (tile sizes, automatic layout, docked DATs) and how
-# many inputs each operator type takes.
+# How a design is read (core/design.py: the children of a node, its merged parameters,
+# the "parent" form; td_validate reads it through the same module), GLSL uniforms, custom
+# parameters, how wires are read, the item lists of a POP / Layer Mix TOP, every placement
+# number (tile sizes, automatic layout, docked DATs) and how many inputs each operator
+# type takes.
+_DESIGN = _import_engine_core("design", "read")
 _GLSL_UNIFORMS = _import_engine_core("glsl_uniforms", "check_uniforms")
 _CUSTOM_PARS = _import_engine_core("custom_pars", "check_custom_pars")
 _WIRES = _import_engine_core("wires", "design_wire_problems")
@@ -709,27 +712,9 @@ class ToeBuilderBridge:
         """The parameters an operator or container asks for, as a copy: `parameters`, or
         `params` (td_convert's and td_validate's spelling), with its own `expressions`
         ({"sx": "op('null1')['scale']"}) and the ones listed elsewhere in the design
-        (_sort_expressions) merged in."""
-        out = {}
-        listed = self._design_exprs.get(id(op))
-        for key in ("params", "parameters", "expressions", "listed"):
-            got = listed if key == "listed" else op.get(key)
-            if not got or (key == "expressions" and isinstance(got, (list, tuple))):
-                continue      # a list was read by _sort_expressions
-            if not isinstance(got, dict):
-                raise ValueError(
-                    f"'{op.get('name')}': \"{key}\" must be an object of parameter names, e.g. "
-                    + ('{"tx": "absTime.seconds"}' if key == "expressions" else '{"period": 2}')
-                    + f"; got {type(got).__name__}.")
-            if key not in ("expressions", "listed"):
-                out.update(got)
-                continue
-            for pname, expr in got.items():
-                old = out.get(pname, 0)
-                # an existing constant value is kept beside the expression
-                out[pname] = (dict(old, expr=expr) if isinstance(old, dict)
-                              else {"expr": expr, "value": old})
-        return out
+        (_sort_expressions) merged in. The one merge every reader of a design uses
+        (core/design.py)."""
+        return _DESIGN.merged_params(op, self._design_exprs.get(id(op)))
 
     @staticmethod
     def _value_and_expr(owner, pname, v) -> tuple:
@@ -774,7 +759,7 @@ class ToeBuilderBridge:
                     shown.append(f"'{k}'" + (f" (did you mean '{near}'?)" if near else ""))
                 self._warn(f"'{node.get('name')}': the builder does not read "
                            f"{', '.join(shown)}, so it had no effect.")
-            ops, _, nested = _WIRES.scope_parts(node)
+            ops, _, nested = _DESIGN.children(node)
             self._warn_unread_keys(list(ops) + list(nested), known)
 
     def _plan_layout(self, network: dict, root: str):
@@ -961,60 +946,12 @@ class ToeBuilderBridge:
         designer expert writes, {"operator": "viz/level1", "param": "opacity",
         "expression": "..."}, or {"parameter": "viz/level1/opacity", "expression": "..."}.
         _parameters merges them like the operator's own `expressions`. An entry that
-        names no operator of the design is a warning."""
-        self._design_exprs, at, lists = {}, {}, [("", network.get("expressions"))]
-        by_parent = {}         # name -> its operators in the flat `"parent": "geo1"` form
+        names no operator of the design is a warning. Read by core/design.py; the top
+        level may be called project1 or by the name of the file being built."""
         roots = ("project1", (self._artifact or "").rpartition(".")[0])
-
-        def walk(nodes, scope):
-            for n in nodes or []:
-                if not isinstance(n, dict) or not n.get("name"):
-                    continue
-                parent = str(n.get("parent") or "").strip("/") if not scope else ""
-                path = "/".join(p for p in (scope, parent, str(n["name"]).strip("/")) if p)
-                at[path] = n
-                if parent:
-                    by_parent.setdefault(str(n["name"]), []).append(n)
-                if isinstance(n.get("expressions"), (list, tuple)):
-                    lists.append((path, n["expressions"]))
-                ops, _, nested = _WIRES.scope_parts(n)
-                walk(list(ops) + list(nested), path)
-
-        walk(list(network.get("operators") or []) + list(network.get("containers") or []), "")
-
-        def find(scope, path):
-            segs = [p for p in str(path).split("/") if p]
-            whole = "/".join(segs)
-            if scope and f"{scope}/{whole}" in at:
-                return at[f"{scope}/{whole}"]
-            # the full path, with or without the project's own root in front; a list on a
-            # container speaks of that container only
-            for full in (whole, "/".join(segs[1:]) if segs and segs[0] in roots else ""):
-                if full in at and (not scope or f"{full}/".startswith(f"{scope}/")):
-                    return at[full]
-            flat = by_parent.get(whole, []) if not scope else []
-            return flat[0] if len(flat) == 1 else None
-
-        for scope, entries in lists:
-            if isinstance(entries, dict):      # design level {"viz/level1/opacity": "..."}
-                entries = [{"parameter": k, "expression": v} for k, v in entries.items()]
-            for e in entries or []:
-                node = par = expr = None
-                if isinstance(e, dict):
-                    expr = e.get("expression") or e.get("expr")
-                    par, path = e.get("param") or e.get("parameter"), e.get("operator") or e.get("op")
-                    if isinstance(par, str) and not path:
-                        path, par = par.rpartition("/")[::2]
-                    node = find(scope, path) if path else at.get(scope)
-                if node is None or not isinstance(par, str) or not par or not isinstance(expr, str):
-                    self._warn(
-                        f"expression {str(e)[:160]} had no effect: "
-                        + ("no operator of the design has that path."
-                           if isinstance(e, dict) and par and isinstance(expr, str) else
-                           "it cannot be read.")
-                        + ' Write {"operator": "viz/level1", "param": "opacity", "expression": "..."}.')
-                    continue
-                self._design_exprs.setdefault(id(node), {})[par] = expr
+        self._design_exprs, unread = _DESIGN.listed_expressions(network, roots)
+        for sentence in unread:
+            self._warn(sentence)
 
     def _write_system_files(self):
         """Write root-level system files for a `.toe` project (Round-4 #8 — make `.toe`
@@ -1107,11 +1044,8 @@ class ToeBuilderBridge:
         # Flat: {"operators": [...], "connections": [...]}
         # Nested: {"network": {"operators": [...], "connections": [...]}}
         # Children: {"children": [...]} - alternative operator specification
-        network = container.get("network", {})
-        # BUG-002 FIX: Also check for "children" field as alternative to "operators"
-        operators = (container.get("operators", []) or
-                     network.get("operators", []) or
-                     container.get("children", []))
+        # The one child rule (core/design.py): "operators", else "network", else "children".
+        operators, container_connections, nested_containers = _DESIGN.children(container)
 
         container_path = f"{parent_path}/{name}"
 
@@ -1163,8 +1097,6 @@ end
 
         # Process container-internal connections (copy-paste friendly)
         # Expand local names to full paths and add to global connection map
-        # Support both flat and nested network format
-        container_connections = container.get("connections", []) or network.get("connections", [])
         # Both builders settle every wire up front (_prepass_design_comps rebuilds the
         # connection map from each wire's one spelling); this registration is only for
         # a direct call that skipped the pre-pass.
@@ -1201,7 +1133,6 @@ end
             self._write_operator(op, container_path, idx)
 
         # BUG-J FIX: Recursively process nested containers
-        nested_containers = container.get("containers", []) or network.get("containers", [])
         for nested in nested_containers:
             self._write_container(nested, container_path)
 
@@ -2160,11 +2091,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 yield o, parent
             for c in containers or []:
                 yield c, parent  # container-level palette reference (dict shape compatible)
-                inner = c.get("network", {}) or {}
-                yield from walk(
-                    c.get("operators") or inner.get("operators") or c.get("children") or [],
-                    c.get("containers") or inner.get("containers") or [],
-                    c.get("name"))
+                inner_ops, _, inner_containers = _DESIGN.children(c)
+                yield from walk(inner_ops, inner_containers, c.get("name"))
 
         for op, parent in walk(network.get("operators", []), network.get("containers", [])):
             if not isinstance(op, dict):
@@ -2197,8 +2125,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
     def _is_comp_with_children(self, op) -> bool:
         """BUG-002: a COMP operator listing its own children is written as a container
         (_write_container), unless it is an external_tox placeholder. The rule td_validate
-        shares (core/wires.py)."""
-        return _WIRES.is_comp_with_children(op)
+        shares (core/design.py)."""
+        return _DESIGN.is_comp_with_children(op)
 
     def _prepass_design_comps(self, network: dict):
         """Prime the interface of every component the design defines itself, BEFORE any
@@ -2289,7 +2217,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             if c.get("palette"):
                 continue
             name = c.get("name", "container")
-            c_ops, c_conns, c_nested = _WIRES.scope_parts(c)
+            c_ops, c_conns, c_nested = _DESIGN.children(c)
             ins, outs = [], []
             for idx, o in enumerate(c_ops):
                 if (not isinstance(o, dict) or self._is_comp_with_children(o)

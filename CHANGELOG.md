@@ -571,6 +571,22 @@
 - **An overlap advisory in `td_validate` and `td_build_project`** (ticket 17, offline
   half): they name nodes that would overlap once built, docked helper DATs included
   (advisory, never an error).
+- **The rule for menu values, and an index of the KB's menu lists** (ticket 106, part A; two
+  new engine modules that nothing calls yet, so no build and no `td_validate` answer changes).
+  A menu parameter takes one of the menu's words; designs often hold its label, a position or
+  a misspelt word.
+  - `MCP/engine/core/menu_rule.py` judges one value. It writes the menu's own word only where
+    that is certain: an old word, another case, the whole label, the same letters and digits
+    (`hard_light` for `hardlight`), or a position no entry contradicts. Anything else is
+    refused with the menu's words and labels, the likely word if there is one, and
+    `{"raw": ...}` as the way to write the value unchecked. Render TOP `antialias` 4 is
+    refused: position 4 is `aa16`, and an entry `aa4` exists.
+  - `MCP/engine/core/menu_index.py` finds the KB's record for a node's parameter, also under
+    an old parameter name. It computes `menus_digest` again (ticket 95), and only a list the
+    KB build compared with TouchDesigner, unchanged since, lets the rule refuse. The published
+    KB 0.2.2 carries no such record, so on it nothing would be refused.
+  - On the staged KB for 2025.33550 the rule writes no wrong entry for 86,297 spelled labels
+    (482 refused), and for 27,561 position numbers it writes 25,800 and refuses 1,761.
 - **A skill installer with a manifest and a drift check** (ticket 23):
   `scripts/install_skills.py` (`install`/`update`, `check`, `uninstall`) copies every
   `Agents/<folder>/SKILL.md` and the files beside it, writes `.td-builder-skills.json`

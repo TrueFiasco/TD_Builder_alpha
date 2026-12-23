@@ -3,6 +3,30 @@
 ## Unreleased
 
 ### Changed
+- **The build answer names the files a design's parameters name** (ticket 128; answer
+  text only, no built file changes). `files_needed` ends the `td_build_project` answer
+  with what the built file needs beside it. It listed linked shader, script and table
+  files and `external_tox` components only, so a design whose Movie File In TOP names
+  `media/clip.mov` got "self-contained", and a user who moved the built file lost the
+  media without a word. Now it also lists every file or folder a constant of the design
+  names in a parameter of style File or Folder:
+  - a relative path as written, beside the `.toe` (or the `.toe` that loads the `.tox`);
+  - a path that is not relative (a drive, a root, a network share, a `$` variable) apart,
+    with the advice to copy it into the project folder;
+  - a folder as a folder, one path once with every operator that names it, and a file
+    ticket 72 already lists not again.
+
+  Not listed: a parameter the design leaves out (ticket 101's starting values included),
+  an expression, an empty value, a web address, and TouchDesigner's own folders `$TT/` and
+  `$TFS/`, where many declared defaults point. Which parameters name a file comes from
+  `MCP/engine/core/file_parameters.json`: per build token, the codes TouchDesigner
+  2025.33550 gives the style File or Folder, 108 parameters on 96 operators.
+  `scripts/gen_file_parameters.py` writes it from the measurement of 18 December 2026; the
+  KB keeps no style. Style FileSave, a file the operator writes, is left out; File Out POP
+  and Alembic Out POP give their `file` the style File and are listed as measured. A design
+  with no such parameter gets the answer it got before, byte for byte: of the 1,761 designs
+  of the design corpus, the 70 that changed differ in `files_needed` alone, and each sets a
+  file parameter. The corpus snapshot now records `files_needed`.
 - **The Python expert's extension patterns** (ticket 120, the expertise half of ticket 46;
   expertise data only, no skill text, no KB build input). `Agents/expertise/td_python.yaml`
   gains what a live check on TouchDesigner 2025.33550 found about extensions and the KB

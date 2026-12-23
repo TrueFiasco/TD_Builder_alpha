@@ -61,9 +61,8 @@ def test_the_list_has_its_shape():
     # Style FileSave is a file the operator writes: not in the list.
     assert "TOP:moviefileout" not in ops and "DAT:fileout" not in ops
     assert "file" not in ops.get("CHOP:audiofileout", {})
-    # One line per token, as the script writes it.
-    text = DATA.read_text(encoding="utf-8")
-    assert text.count("\n") == len(ops) + 2 and "\r" not in text
+    # One line per token, as the script writes it (read_text joins a CRLF checkout's lines).
+    assert len(DATA.read_text(encoding="utf-8").splitlines()) == len(ops) + 2
 
 
 def test_kind_and_named():

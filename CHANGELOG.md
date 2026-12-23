@@ -721,16 +721,17 @@
   before and after; 2 were refused then and are refused now; 1 of round 1 fails as
   before (the model left an operator out). The 12 failed builds are a tracked fixture
   (`tests/fixtures/ab_rounds_lost_parts.json`) with a test each.
-  *The design corpus* (`scripts/design_corpus/`), 1,765 designs: the 1,595 of ticket 74,
-  the 12 stored builds, 40 shapes written for this ticket, 118 from its tests. 1,647 are
+  *The design corpus* (`scripts/design_corpus/`), 1,794 designs: the 1,595 of ticket 74,
+  the 12 stored builds, 42 shapes written for this ticket, 145 from its tests. 1,672 are
   identical. 62 build before and after with other files: 33 a component described
   twice, 17 a text in the DAT the build makes for it, 10 a text in the design's own
-  DAT, 1 the link to such a DAT, 1 the order of its files. 56 are refused and were
-  built with a part left out: 14 a pair that cannot be one node, 10 two child lists on
-  one node, 8 a text beside a link that cannot be followed, 6 rows in `table_data`, 4
-  two nodes of one name, 4 a text with no DAT for it, 4 one text in two fields, 2
-  operators inside an operator that is no component, 2 inside a component that loads a
-  file, 2 the `"parent"` form beside a list of its own (the `.tox` build only). Among
+  DAT, 1 the link to such a DAT, 1 the order of its files. 60 are refused. 56 of them
+  were built with a part left out: 14 a pair that cannot be one node, 10 two child
+  lists on one node, 8 a text beside a link that cannot be followed, 6 rows in
+  `table_data`, 4 two nodes of one name, 4 a text with no DAT for it, 4 one text in two
+  fields, 2 operators inside an operator that is no component, 2 inside a component
+  that loads a file, 2 the `"parent"` form beside a list of its own (the `.tox` build
+  only). The other 4 give a child key as an object and ended in the Python error. Among
   the 1,595 older designs 11 differ: 10 of those refusals (7 two child lists, 1 the
   children of an operator that is no component, 1 the `"parent"` form, 1 two operators
   of one name), each a design written earlier to pin that reading, and one GLSL TOP

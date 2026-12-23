@@ -33,6 +33,7 @@ py -3.11 eval/run_eval.py --backend enhanced --repeats 5 \
 | `base_registry.py` | — | keeps and finds the registry a build starts from (below) |
 | `corrections.py` | — | applies `corrections_data/kb_<build>.json` to the registry in `Identity.__init__` |
 | `gen_corrections.py` | — | regenerates that file from the approved edit list and the measurement (`--check`); for a later build also from what it changed (`--previous-measured`) |
+| `gen_starting_values.py` | — | makes `corrections_data/starting-values-<build>.json` from the measurement of new operators (`--check`) |
 | `machine_menus.py` | — | drops the values of menus TouchDesigner fills from the machine (addresses, fonts, devices, screens) and marks them `machine_menu`; used by both of the above |
 | `td_stubs.py` / `opsnippets.py` | — | read Python facts and OPSnippets examples from the installed TouchDesigner |
 | `wiki_html.py` | — | one parse for every wiki page the build reads: paragraphs, list items, table rows and code blocks as plain text; the table of contents, edit links, glossary tooltips, the box that links a category's pages, the build picker and the wiki's own error messages are not text |
@@ -103,6 +104,24 @@ name the eight found on 18 December 2026. The result of the full trial (ticket 9
 measured, into `corrections_data/menus-that-keep-any-word-<build>.json`: the build adds its menus
 to the eight and names the file in the lock. Without the file the eight stand alone. The file
 holds operator and parameter names only.
+
+**The value a new operator starts with** (ticket 101). TouchDesigner sets some parameters of an
+operator it has just made to another value than the declared default: Camera COMP `tz` is declared
+0 and starts at 5. A parameter record then has `starts_at` beside `default`, which stays the
+declared one:
+
+- `{"val": <constant>}` or `{"expr": "<text>"}`, always one of the two;
+- with `"points_at"` when the value names an operator a built file may not hold: `own_operators`
+  (inside the component itself) or `touchdesigner` (a component built into TouchDesigner). A
+  builder must not write those.
+
+`metadata.starts_measured_on` is the TouchDesigner build. The values are tracked in
+`corrections_data/starting-values-<build>.json`, made by `gen_starting_values.py` from the
+measurement (ticket 92: each operator made by a script). The generator leaves out, and counts, what
+is no value for another machine or another operator; it prints no value. A parameter of the 65
+device and window operators was not measured: there, no `starts_at` says nothing. The build stops
+when the file is missing, is for another TouchDesigner build, or names a parameter the registry
+lacks or one TouchDesigner fills from the machine.
 
 **Checked facts.** A fact about one operator goes in `common.OP_SUMMARY_NOTES` (read with
 `get_operator_info`) or, for one parameter, `common.PARAM_RULES` (`get_parameter_detail`);

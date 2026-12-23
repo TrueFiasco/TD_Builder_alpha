@@ -1027,7 +1027,7 @@ class Identity:
             page_of=lambda fam, name: pages.get((fam, _norm(name))),
             in_census=in_census)
         # What was compared, taken at once: nothing below may change a menu list.
-        self.menu_record: dict = corrections.menu_record(self.operators, data, measured)
+        self.measured_record: dict = corrections.measured_record(self.operators, data, measured)
         # Grounded write-rules + wrong-token prose fixes (same mutate-raw contract)
         self.param_rules_applied: int = enrich_param_rules(self.operators)
         # Live-harvested docked-DAT summaries (same mutate-raw contract)

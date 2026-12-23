@@ -49,6 +49,12 @@ the build in one sentence (ticket 88; the build said these alone before):
   * a wire from a component into itself (``into_itself``).
 A component with nothing listed inside it (a Geometry COMP wired to a Render TOP) is not
 judged here; nor is the parent a ``.tox`` design names with ``"parent"``.
+
+Where a wire is (ticket 157): the place the caller wrote it, for td_validate's
+``location`` and in brackets after the build's sentence. ``connections[N].from`` / ``.to``
+for an entry of the design's own list, ``operators[K].inputs[M]`` for a wire written on an
+operator (``inputs_at``; the entry names one operator, so no end is added); inside a
+component both by its path: ``/project1/c.connections[N].to``, ``/project1/c/b.inputs[M]``.
 """
 from __future__ import annotations
 
@@ -78,12 +84,73 @@ natural_key = _design.natural_key
 connector_key = _design.connector_key
 _number = _design.whole_number
 
+_INPUTS_ENTRY = re.compile(r"\.inputs\[\d+\]$")
 _IN_SUFFIX = re.compile(r"in(?:put)?(\d*)")
 _OUT_SUFFIX = re.compile(r"out(?:put)?\d*")
 
 
 def label(src, dst) -> str:
     return f"'{src}' -> '{dst}'"
+
+
+def inputs_at(design) -> Callable[[dict, int], Optional[str]]:
+    """A function: (a top-level node, M) -> where entry M of its ``inputs`` stands in
+    ``design`` as the caller wrote it (``operators[1].inputs[0]``, ``containers[0].inputs[0]``),
+    or None for any other node. ``design`` is the one the caller gave, before a component
+    described twice is joined (core/design.py ``joined``): the joined node is a copy, and is
+    known by its ``inputs`` list, so a list that came from the ``containers`` entry is named
+    there."""
+    by_node: Dict[int, str] = {}
+    by_list: Dict[int, str] = {}
+    for key in ("operators", "containers"):
+        nodes = design.get(key) if isinstance(design, dict) else None
+        for i, node in enumerate(nodes if isinstance(nodes, list) else []):
+            if isinstance(node, dict):
+                by_node.setdefault(id(node), f"{key}[{i}]")
+                if isinstance(node.get("inputs"), list):
+                    by_list.setdefault(id(node["inputs"]), f"{key}[{i}]")
+
+    def at(node, m, _alive=design):    # the ids hold while the design does
+        where = by_node.get(id(node)) or by_list.get(id(node.get("inputs")))
+        return where and f"{where}.inputs[{m}]"
+    return at
+
+
+def place_of(entry: Optional[str], end: Optional[str] = None) -> Optional[str]:
+    """The place of one end (``"from"`` or ``"to"``) of the wire written at ``entry``."""
+    if not entry or not end or _INPUTS_ENTRY.search(entry):
+        return entry
+    return f"{entry}.{end}"
+
+
+def connection_place(network, idx: int, end: Optional[str] = None) -> str:
+    """``place_of`` for wire ``idx`` of the list td_validate judges. A network read from a
+    builder design carries the caller's entry for each (``wire_places``, set by
+    core/format_converter.py): its list holds the operators' own wires first. Any other
+    network's list is the caller's own."""
+    places = getattr(network, "wire_places", None) or []
+    entry = places[idx] if idx < len(places) else None
+    return place_of(entry or f"connections[{idx}]", end)
+
+
+def with_place(sentence: str, entry: Optional[str], end: Optional[str] = None) -> str:
+    """A refusal with the wire's place in brackets, as an operator type's has it."""
+    place = place_of(entry, end)
+    return f"{sentence.rstrip('.')} ({place})." if place else sentence
+
+
+def names_an_operator(name: str, names, docked_specs: Optional[dict]) -> bool:
+    """True when ``name`` is one of ``names`` (the operators of a scope), or a helper DAT
+    the builder docks onto one (``<host><suffix>``, e.g. glsl1_pixel). ``docked_specs`` is
+    core/node_layout.py ``load_docked_specs``' answer."""
+    if name in names:
+        return True
+    suffixes = {"_info"}
+    for specs in (docked_specs or {}).values():
+        for spec in specs or []:
+            if isinstance(spec, dict) and spec.get("suffix"):
+                suffixes.add(spec["suffix"])
+    return any(name == host + sfx for host in names for sfx in suffixes)
 
 
 def _keys(keys) -> str:
@@ -174,7 +241,8 @@ def read_wire(conn, where: str) -> Tuple[Optional[dict], Optional[str]]:
 
 
 def read_op_inputs(op: dict, where: str) -> Tuple[List[dict], List[str]]:
-    """An operator's own ``inputs`` list -> (wires into it, problems)."""
+    """An operator's own ``inputs`` list -> (wires into it, problems). ``"at"`` is a wire's
+    place in that list."""
     items = op.get("inputs")
     if items is None or items == []:
         return [], []
@@ -192,7 +260,8 @@ def read_op_inputs(op: dict, where: str) -> Tuple[List[dict], List[str]]:
                 problems.append(f"{w} is empty. Name the source operator, or write null "
                                 f"to leave input {i} empty.")
                 continue
-            wires.append({"from": item, "to": name, "input": i, "label": label(item, name)})
+            wires.append({"from": item, "to": name, "input": i, "label": label(item, name),
+                          "at": i})
             continue
         if not isinstance(item, dict):
             problems.append(f"{w} must be a source operator name or an object, e.g. "
@@ -212,7 +281,8 @@ def read_op_inputs(op: dict, where: str) -> Tuple[List[dict], List[str]]:
         if problem:
             problems.append(problem)
             continue
-        wires.append({"from": src, "to": name, "input": number, "label": label(src, name)})
+        wires.append({"from": src, "to": name, "input": number, "label": label(src, name),
+                      "at": i})
     return wires, problems
 
 
@@ -433,7 +503,9 @@ def design_wire_problems(design: dict,
                          component_inputs: Optional[Callable[[dict], Any]] = None,
                          input_limits: Optional[Callable[[dict, Optional[str]], Any]] = None,
                          notes: Optional[List[str]] = None,
-                         listed: Optional[Dict[int, dict]] = None) -> List[str]:
+                         listed: Optional[Dict[int, dict]] = None,
+                         missing: Optional[List[dict]] = None,
+                         docked_specs: Optional[dict] = None) -> List[str]:
     """Every wire problem in a builder design, at any depth: wires that cannot be read,
     two wires on one input, an input number a component does not have, a wire that
     enters or leaves a component the design defines other than through its In and Out
@@ -447,7 +519,13 @@ def design_wire_problems(design: dict,
     ``notes``, when given, receives one hint per operator with fewer wires than it needs.
     ``listed`` is the map of the expressions listed apart from their operators
     (core/design.py ``listed_expressions``; read here when not given): a parameter set that
-    way counts like any other."""
+    way counts like any other.
+    ``missing``, when given, receives each end of a wire written inside a component that
+    names no operator there: {"entry": where the wire is written, "end": "from" or "to",
+    "path": what it names}, both paths below the top level. The build stops on such a wire
+    (``toe_builder_bridge._settle_wire``, ``_raise_on_unwritten_wires``). A wire of the
+    design's own list is the reference stage's to judge, whatever it reaches.
+    ``docked_specs``: see ``names_an_operator``."""
     problems: List[str] = []
     if not isinstance(design, dict):
         return problems
@@ -504,6 +582,11 @@ def design_wire_problems(design: dict,
             """... and as the wire wrote it: a wire written in a list above this one
             names the components on the way down."""
             return w.get("prefix", "") + name
+
+        def names_nothing(w, end, parts):
+            if missing is not None and w.get("entry") and parts[0] != "..":
+                missing.append({"entry": w["entry"], "end": end,
+                                "path": "/".join([scope_label, *parts])})
         if top:
             for o in ops:  # the "parent" form: named parents are containers too
                 if o.get("parent"):
@@ -515,12 +598,13 @@ def design_wire_problems(design: dict,
             if problem:
                 problems.append(problem)
             elif w:
-                wires.append(w)
+                wires.append(w if top else dict(w, entry=f"{prefix}[{i}]"))
         for o in ops + nested:
             where = f"'{o.get('name')}'" + ("" if top else f" in '{scope_label}'")
             got, probs = read_op_inputs(o, f"operator {where}")
             problems.extend(probs)
-            wires.extend(got)
+            wires.extend(got if top else (
+                dict(w, entry=f"{scope_label}/{o.get('name')}.inputs[{w['at']}]") for w in got))
         groups: Dict[str, List[dict]] = {}
         carry: Dict[str, List[dict]] = {}
         claims: Dict[tuple, Dict[str, dict]] = {}
@@ -529,6 +613,8 @@ def design_wire_problems(design: dict,
             s = [p for p in w["from"].split("/") if p]
             d = [p for p in w["to"].split("/") if p]
             if not s or not d or s[0] == "..":
+                if s and d and d[0] not in nodes:
+                    names_nothing(w, "to", d)
                 uncounted.update(d)
                 continue
             for parts in (s, d):
@@ -540,6 +626,8 @@ def design_wire_problems(design: dict,
                     dict(w, **{"from": "/".join(s[1:]), "to": "/".join(d[1:]),
                                "prefix": written(w, s[0]) + "/"}))
                 continue
+            if missing is not None and not names_an_operator(s[0], nodes, docked_specs):
+                names_nothing(w, "from", s)
             # A wire joins operators that share a parent. The build found each of the
             # faults below as it wrote the component; said here, in its words,
             # td_validate says them too, at any depth and before a file is written. A
@@ -552,6 +640,7 @@ def design_wire_problems(design: dict,
                                                   written(w, s[0])))
             node = nodes.get(d[0])
             if node is None:
+                names_nothing(w, "to", d)
                 uncounted.update(d)
                 continue  # an unknown name: the build and the reference stage say so
             if d[0] in defined and s == [d[0]]:

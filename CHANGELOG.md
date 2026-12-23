@@ -2041,6 +2041,29 @@
   design's form and says the type sentence once that is gone, while the tool says the
   type first; and `td_validate` refuses an operator with no `"name"`, which the build
   writes as `op0`.
+- **A finding about a wire names the place where the design holds that wire** (ticket 157;
+  finding 56 of the review of pull request 207). `td_validate` counted a wire's `location`
+  in the validator's own list, which holds the wires written on operators
+  (`"inputs": [...]`) before the design's `connections`. With two operators that name
+  their input and one connection, a fault in that connection was called
+  `connections[2].to`, an entry the design does not have. The place is now the caller's:
+  `connections[N].from` or `.to`, N counted in the design's own list, and
+  `operators[K].inputs[M]` for a wire written on an operator. The reference, component and
+  family findings all use it. `td_build_project` writes the same place in brackets after
+  its sentence about a wire: a source that names no operator, a wire that could not be
+  written, and the In and Out ops of a palette or external component. Both tools read it
+  from `MCP/engine/core/wires.py`.
+  Inside a component the place is a path, as for an operator's type:
+  `/project1/c.connections[0].to`, `/project1/c/b.inputs[0]`. There `td_validate` had no
+  finding at all: **it called a wire to an operator that does not exist valid, and only the
+  build refused it. It now reports that wire**, in the sentence it has at the top level.
+  Measured with KB 0.2.2: on the 925 designs of ticket 150, plain and verbose, all 1,850
+  answers are byte for byte the same (no design there has a wire fault and a wire on an
+  operator). On 50 of them with every second connection written as an input and one
+  connection to nowhere added, all 100 answers are equal once `location` is taken out, and
+  112 wire locations changed. On 170 random designs, flat and up to two components deep,
+  both tools name the place of each of the 97 broken wires, and none of the 52 sound
+  designs with wires inside a component is refused.
 - **`td_validate` stops a very long list of findings at the answer budget, and its command
   line says where too** (ticket 150; the offline server's answer and the command line; the
   validator is unchanged). The tool listed every finding: 400 operators of a type that does

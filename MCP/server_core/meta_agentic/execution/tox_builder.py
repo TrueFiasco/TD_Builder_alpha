@@ -61,11 +61,8 @@ osversion 10
         self._write_file(".build", build_content)
 
         self.log("[2/4] Creating root component...")
-        comp_n = """COMP:base
-tile 0 0 200 150
-flags =  parlanguage 0
-end
-"""
+        comp_n = (f"COMP:base\n{_LAYOUT.tile_line(*_LAYOUT.TOX_ROOT_TILE)}\n"
+                  "flags =  parlanguage 0\nend\n")
         self._write_file(f"{component_name}.n", comp_n)
         parm_content = """?
 ?

@@ -33,7 +33,7 @@ if str(_REPO_ROOT) not in sys.path:
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
-from core import node_layout, wires  # noqa: E402
+from core import design as reader, node_layout, wires  # noqa: E402
 from core.format_converter import DesignError, FormatConverter  # noqa: E402
 
 
@@ -159,13 +159,17 @@ def test_td_validate_does_not_refuse_it_either(design):
     assert _validate_refusal(design) == []
 
 
-def test_a_parent_of_the_parent_form_is_left_to_the_build(tmp_path):
-    """Its children are the operators that name it, which the wire rules do not read, so
-    they do not claim it has no In ops. The .tox build stops on the wire in its own words."""
+@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
+def test_a_parent_of_the_parent_form_takes_a_wire_through_its_in_op(tmp_path, tox):
+    """Its inside is the operators that name it (ticket 97). The .tox build stopped on this
+    wire, and the .toe build wrote it to a component with nothing inside."""
     design = {"operators": [_top("a"), {"name": "c", "type": "base", "family": "COMP"},
                             dict(_in(), parent="c")], "connections": _WIRE}
-    assert wires.design_wire_problems(design) == []
-    assert "could not be written" in _build_refusal(tmp_path, design, tox=True)
+    assert wires.design_wire_problems(reader.read(design).network) == []
+    b = _build(tmp_path, design, tox)
+    assert b.wires_written == 1
+    top = b.project_dir / ("p" if tox else "project1")
+    assert "compinputs" in (top / "c.network").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("design", [

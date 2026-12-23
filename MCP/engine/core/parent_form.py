@@ -1,0 +1,436 @@
+"""The ``"parent"`` form: what is inside a component, listed beside it.
+
+A design may list a component's inside as nodes of the top level that name it::
+
+    {"operators": [{"name": "geo1", "type": "COMP:geo"},
+                   {"name": "sphere1", "type": "SOP:sphere", "parent": "geo1"}]}
+
+That is the design that lists ``sphere1`` in ``geo1``'s own ``"operators"``, and ``folded``
+reads it as that one, once, for td_validate and for both builders (``design.read`` calls
+it). Nothing after it knows the form.
+
+Which component a ``"parent"`` names:
+
+  its name, ``"geo1"``, or its path, ``"/project1/viz/geo1"``
+      ``project1`` and the names the design gives its root (``design.own_roots``) in front
+      of a path are the top level itself; a ``"parent"`` that is only such a name leaves
+      the node at the top.
+  whatever the component is
+      an operator, a ``containers`` entry, a node that names a parent of its own, a
+      component listed inside another. It keeps its type, its parameters and the nodes it
+      lists itself; the nodes that name it come after those.
+  a component nobody describes
+      is a Base COMP made up for it, one for each part of a path.
+
+A ``"parent"`` nobody can follow is a refusal: a name two components have, a component that
+loads its inside from a file, an operator that is no component, two nodes inside each other,
+a value that is not text.
+
+The wires follow. A wire of the design's list joins the two nodes where they are now: two
+ends side by side in a component are written with their paths (``geo1/sphere1``) at the
+wire's own place in the list, and an operator's ``inputs`` likewise. A wire that crosses the
+edge of a component is judged by the wire rules (core/wires.py), as in a design that lists
+the nodes inside: it enters through an In op, leaves through an Out op, or is refused.
+"""
+from __future__ import annotations
+
+from typing import Dict, List, NamedTuple, Optional, Tuple
+
+from . import design as _design
+
+LISTS = ("operators", "containers")
+
+
+class Folded:
+    """What ``folded`` made of a design.
+
+    ``network``   the design with every node inside the component it names
+    ``problems``  one sentence for each ``"parent"`` no build can follow
+    ``remarks``   one sentence for each ``"parent"`` that is not where the node is built
+    ``made``      {id(node object): node object}: the components made up for a name the
+                  design does not describe
+    """
+
+    def __init__(self, network):
+        self.network = network
+        self.problems: List[str] = []
+        self.remarks: List[str] = []
+        self.made: Dict[int, dict] = {}
+
+
+class Spot(NamedTuple):
+    """A component a ``"parent"`` can mean."""
+    path: Tuple[str, ...]    # where the design says it is
+    node: dict
+    top: dict                # the node of the top level it is, or is inside of
+    below: Tuple[str, ...]   # the names from that one down to it
+
+
+def folded(network: dict, roots=None, copies: Optional[dict] = None, place=None) -> Folded:
+    """``network`` with every node of the top level that names a ``"parent"`` inside that
+    component (``Folded``). ``roots`` are the names a path may call the top level
+    (``design.own_roots`` when left out); ``copies`` receives what each copy stands for
+    (``design.Design.own``); ``place(node)`` is where the design lists a node, for the
+    sentences.
+
+    The design passed in is not written to. One without the form comes back as it is, and
+    so does a folded one."""
+    return _Fold(network, _design.own_roots(network) if roots is None else tuple(roots),
+                 {} if copies is None else copies, place).fold()
+
+
+def _loads(node: dict):
+    """The file or the palette component a node loads its inside from, or None."""
+    return node.get("palette") or node.get("external_tox") or node.get("externaltox")
+
+
+def _shared(a: tuple, b: tuple) -> int:
+    """How many names two paths have in common when one is the end of the other; else 0."""
+    n = min(len(a), len(b))
+    return n if n and a[-n:] == b[-n:] else 0
+
+
+def _blank(value) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+class _Fold:
+    def __init__(self, network, roots, copies, place):
+        self.out = Folded(network)
+        self.network, self.roots, self.copies = network, roots, copies
+        self.place = place or (lambda node: "")
+        self.listed = {key: network.get(key) if isinstance(network.get(key), list) else []
+                       for key in LISTS}
+        self.tops = [n for key in LISTS for n in self.listed[key] if isinstance(n, dict)]
+        self.entries = {id(n) for n in self.listed["containers"]}
+        self.names = {id(n): str(n.get("name", "container" if id(n) in self.entries else
+                                       f"op{i}")) for i, n in enumerate(self.tops)}
+        self.top_names = set(self.names.values())
+        self.want: Dict[int, tuple] = {}         # the path each "parent" gives
+        self.spots: Dict[str, List[Spot]] = {}   # name -> the components that have it
+        self.held: Dict[int, Spot] = {}          # id(node) -> the component it goes in
+
+    # ---- the steps -------------------------------------------------------------------
+    def fold(self) -> Folded:
+        named = [n for n in self.tops if n.get("parent")]
+        for node in self.tops:
+            self.want[id(node)] = self._path_named(node) if node.get("parent") else ()
+        for node in self.tops:
+            self._note(Spot(self.want[id(node)] + (self.names[id(node)],), node, node, ()))
+        members = [n for n in named if self.want[id(n)]]
+        if members:
+            self._place_members(members)
+            self._stop_circles(members)
+        self._remark_on_the_rest()
+        if self.held:
+            self._rebuild()
+        return self.out
+
+    def _path_named(self, node) -> tuple:
+        value = node["parent"]
+        if not isinstance(value, str):
+            self.out.problems.append(
+                f"{self._label(node)}: \"parent\" is {_design.kind_of(value)}. Write the "
+                f"name or the path of the component it sits in, e.g. \"parent\": \"geo1\".")
+            return ()
+        parts = [p for p in (part.strip() for part in value.split("/")) if p not in ("", ".")]
+        while parts and parts[0] in self.roots and parts[0] not in self.top_names:
+            del parts[0]
+        return tuple(parts)
+
+    def _note(self, spot: Spot):
+        """Remember ``spot``, and every component inside it."""
+        self.spots.setdefault(spot.path[-1], []).append(spot)
+        node = spot.node
+        if _loads(node) or not (id(node) in self.entries or spot.below
+                                or _design.is_comp_type(node)):
+            return
+        ops, _wires, nested = _design.children(node)
+        for group, entry in ((ops, False), (nested, True)):
+            for child in group if isinstance(group, list) else []:
+                if isinstance(child, dict) and _design.usable_name(child.get("name")) \
+                        and (entry or _loads(child) or _design.is_comp_type(child)):
+                    name = child["name"]
+                    self._note(Spot(spot.path + (name,), child, spot.top,
+                                    spot.below + (name,)))
+
+    def _find(self, want: tuple, me: dict) -> List[Spot]:
+        """The components ``want`` can mean: the one with that very path, else those whose
+        path has the longest ending in common with it."""
+        best: List[Spot] = []
+        score = (False, 0)
+        for spot in self.spots.get(want[-1], ()):
+            shared = _shared(spot.path, want)
+            if spot.top is me or not shared:
+                continue
+            got = (spot.path == want, shared)
+            if got > score:
+                best, score = [spot], got
+            elif got == score and spot.path != best[0].path:
+                best.append(spot)
+        return best
+
+    def _component(self, want: tuple, me: dict) -> List[Spot]:
+        """The component ``want`` names, made up when the design describes none. More than
+        one: nobody can say which."""
+        found = self._find(want, me)
+        if found:
+            return found
+        above = self._component(want[:-1], me) if len(want) > 1 else []
+        if len(above) > 1:
+            return above
+        made = {"name": want[-1], "type": "base", "family": "COMP", "operators": []}
+        self.out.made[id(made)] = made
+        self.names[id(made)] = want[-1]
+        spot = Spot(want, made, made, ())
+        self.spots.setdefault(want[-1], []).append(spot)
+        if above:
+            self.held[id(made)] = above[0]
+        return [spot]
+
+    def _place_members(self, members):
+        cannot: Dict[int, list] = {}       # a node that holds nothing -> those that name it
+        # a path before a name: a component made up for "a/b" is the one "b" means
+        for node in sorted(members, key=lambda n: -len(self.want[id(n)])):
+            found = self._component(self.want[id(node)], node)
+            spot = found[0]
+            if len(found) > 1:
+                paths = ", ".join(f"'{'/'.join(s.path)}'" for s in found)
+                self.out.problems.append(
+                    f"{self._label(node)} names the parent '{node['parent']}', and the "
+                    f"design has {len(found)} components of that name: {paths}. Give the "
+                    f"path of the one that is meant, e.g. \"parent\": "
+                    f"\"{'/'.join(spot.path)}\".")
+            elif _loads(spot.node) or not self._can_hold(spot.node):
+                cannot.setdefault(id(spot.node), [spot.node]).append(node)
+            else:
+                self.held[id(node)] = spot
+        for holder, *inside in cannot.values():
+            names = ", ".join(f"'{self.names[id(n)]}'" for n in inside[:5]) + (
+                f" and {len(inside) - 5} more" if len(inside) > 5 else "")
+            if _loads(holder):
+                self.out.problems.append(
+                    f"{self._label(holder)} loads its inside from '{_loads(holder)}', so the "
+                    f"operators that name it as \"parent\" would not be built inside it: "
+                    f"{names}. Take their \"parent\" out, or name a component of the design.")
+                continue
+            token = _design.token(holder)
+            self.out.problems.append(
+                f"{self._label(holder)} is a {token}, not a component, and the operators "
+                f"that name it as \"parent\" go inside it: {names}. Make it a component "
+                f"(e.g. \"type\": \"base\", \"family\": \"COMP\"), or take their "
+                f"\"parent\" out.")
+
+    def _can_hold(self, node) -> bool:
+        """An operator that gives no type and no family is a Base COMP when it is a
+        parent; a ``containers`` entry is a component whatever it says."""
+        return (id(node) in self.entries or _design.is_comp_type(node)
+                or (_blank(node.get("type")) and _blank(node.get("family"))))
+
+    def _stop_circles(self, members):
+        """Two nodes that name each other as ``"parent"`` have no place."""
+        for node in members:
+            ring, at = [node], node
+            while id(at) in self.held:
+                at = self.held[id(at)].top
+                if at is node:
+                    names = " and ".join(f"'{self.names[id(n)]}'" for n in ring)
+                    self.out.problems.append(
+                        f"{names} are inside each other by their \"parent\": no build can "
+                        f"place them. Take one \"parent\" out.")
+                    for n in ring:
+                        self.held.pop(id(n), None)
+                    break
+                if any(at is n for n in ring):
+                    break                       # a ring further up, found from its own nodes
+                ring.append(at)
+
+    def _home(self, node) -> tuple:
+        """The path of a top-level node in the folded design."""
+        spot = self.held.get(id(node))
+        return (self.names[id(node)],) if spot is None else \
+            self._home(spot.top) + spot.below + (self.names[id(node)],)
+
+    # ---- the sentences ---------------------------------------------------------------
+    def _label(self, node) -> str:
+        where, name = self.place(node), self.names[id(node)]
+        return f"{where} ('{name}')" if where else f"'{name}'"
+
+    def _remark_on_the_rest(self):
+        """A ``"parent"`` that says another place than the one the node is built in."""
+        def differs(want, path):
+            shared = _shared(want, path)
+            return not shared or any(p in self.spots for p in want[:-shared])
+
+        for node in self.tops:
+            if id(node) in self.held:
+                want, path = self.want[id(node)], self._home(node)[:-1]
+                if differs(want, path):
+                    self.out.remarks.append(
+                        f"{self._label(node)} names the parent '{node['parent']}', and the "
+                        f"design has that component at '{'/'.join(path)}': it is built "
+                        f"there. Give '{path[-1]}' the \"parent\" it belongs in if that is "
+                        f"not meant.")
+
+        def walk(node, path):
+            ops, _wires, nested = _design.children(node)
+            for child in [c for group in (ops, nested) if isinstance(group, list)
+                          for c in group if isinstance(c, dict)]:
+                value, name = child.get("parent"), str(child.get("name", "?"))
+                if value and (not isinstance(value, str)
+                              or differs(self._path_of(value), path)):
+                    self.out.remarks.append(
+                        f"'{name}' is listed inside '{'/'.join(path)}' and names the parent "
+                        f"{value!r}: it is built where it is listed, and \"parent\" has no "
+                        f"effect. List it in the component it belongs in.")
+                if not _loads(child):
+                    walk(child, path + (name,))
+        for node in self.tops:
+            if not _loads(node) and (id(node) in self.entries or _design.is_comp_type(node)):
+                walk(node, self._home(node))
+
+    def _path_of(self, value: str) -> tuple:
+        parts = [p for p in value.split("/") if p not in ("", ".")]
+        return tuple(parts[1:] if parts and parts[0] in self.roots
+                     and parts[0] not in self.top_names else parts)
+
+    # ---- the folded design -----------------------------------------------------------
+    def _rebuild(self):
+        first = {id(n): i for i, n in enumerate(self.tops)}
+
+        def rank(node):      # a made-up component stands where the first node naming it does
+            return first[id(node)] if id(node) in first else min(
+                (rank(n) for n in [*self.tops, *self.out.made.values()]
+                 if self.held.get(id(n)) and self.held[id(n)].node is node),
+                default=len(first))
+
+        everyone = [*self.tops, *sorted(self.out.made.values(), key=rank)]
+        self.adds: Dict[int, list] = {}
+        for node in sorted((n for n in everyone if id(n) in self.held), key=rank):
+            self.adds.setdefault(id(self.held[id(node)].node), []).append(node)
+        self.homes: Dict[str, List[tuple]] = {}
+        for node in everyone:
+            self.homes.setdefault(self.names[id(node)], []).append(self._home(node))
+
+        ops, nested = ([self._built(n) if isinstance(n, dict) else n
+                        for n in self.listed[key] if id(n) not in self.held] for key in LISTS)
+        nested += [self._built(n) for n in everyone
+                   if id(n) in self.out.made and id(n) not in self.held]
+        network = _design.with_lists(self.network, True, ops, nested, self.copies)
+        if isinstance(self.network.get("connections"), list):
+            network["connections"] = [w for wire in self.network["connections"]
+                                      for w in self._rewired(wire)]
+        self.out.network = network
+
+    def _built(self, node: dict) -> dict:
+        """``node`` with every node that goes inside it, at any depth."""
+        given, node = node, self._with_inputs(node)
+        added = self.adds.get(id(given), [])
+        found = _design.child_lists(node, False)
+        lists = [at[0][at[1]] if at else [] for at in found]
+        if _loads(node) or not all(isinstance(group, list) for group in lists):
+            return node
+        ops, nested = ([self._built(n) if isinstance(n, dict) else n for n in group]
+                       for group in lists)
+        for child in added:
+            (nested if id(child) in self.entries or id(child) in self.out.made
+             else ops).append(self._built(child))
+        if id(node) in self.out.made:
+            node["operators"] = ops
+            if nested:
+                node["containers"] = nested
+            return node
+        if len(ops) == len(lists[0]) and len(nested) == len(lists[1]) and all(
+                a is b for a, b in zip([*ops, *nested], [*lists[0], *lists[1]])):
+            return node
+        one = _design.with_lists(node, False, ops, nested, self.copies)
+        if added and id(given) not in self.entries and _blank(one.get("type")):
+            one["type"], one["family"] = "base", "COMP"
+        return one
+
+    # ---- the wires -------------------------------------------------------------------
+    def _ends(self, value) -> List[Tuple[tuple, tuple]]:
+        """(the component it is in, the path) of what an end of a wire can name; nothing
+        for a name the top level never had."""
+        parts = self._wire_parts(value)
+        if not parts or parts[0] == "..":
+            return []
+        homes = self.homes.get(parts[0])
+        if homes is None:         # a helper DAT is beside its operator: glsl1_pixel
+            hosts = [n for n in self.homes if parts[0].startswith(n + "_")]
+            homes = [h[:-1] + (parts[0],) for h in self.homes[max(hosts, key=len)]] \
+                if hosts else []
+        return [(home[:-1], home + tuple(parts[1:])) for home in homes]
+
+    def _wire_parts(self, value) -> list:
+        parts = [p for p in value.split("/") if p] if isinstance(value, str) else []
+        root = _design.PROJECT_ROOT
+        return parts[1:] if len(parts) > 1 and parts[0] == root and root not in self.homes \
+            else parts
+
+    def _rewired(self, wire) -> list:
+        """The wire where its two ends are now: itself, one with their paths, or one for
+        each component that has both (names two components have)."""
+        if not isinstance(wire, dict):
+            return [wire]
+        given = [next((wire[k] for k in keys if wire.get(k) is not None), None)
+                 for keys in (_design.WIRE_SOURCE_KEYS, _design.WIRE_TARGET_KEYS)]
+        sources, targets = map(self._ends, given)
+        if len(targets) == 1 and not sources:      # a name nobody has: looked for there
+            parts = self._wire_parts(given[0])
+            sources = [(targets[0][0], targets[0][0] + tuple(parts))] \
+                if parts and parts[0] != ".." else []
+        elif len(sources) == 1 and not targets:
+            parts = self._wire_parts(given[1])
+            targets = [(sources[0][0], sources[0][0] + tuple(parts))] if parts else []
+        pairs = [(s, d) for s in sources for d in targets if s[0] == d[0]]
+        if not pairs and len(sources) == len(targets) == 1:
+            pairs = [(sources[0], targets[0])]
+        if not pairs and len(targets) == 1:        # "../x", written as given
+            pairs = [(None, targets[0])]
+        out = []
+        for ends in pairs:
+            changed = {}
+            for keys, value, end in zip((_design.WIRE_SOURCE_KEYS, _design.WIRE_TARGET_KEYS),
+                                        given, ends):
+                if end and list(end[1]) != self._wire_parts(value):
+                    changed.update({k: "/".join(end[1]) for k in keys
+                                    if wire.get(k) is not None})
+            one = {**wire, **changed} if changed else wire
+            if one is not wire:
+                self.copies[id(one)] = (one, wire)
+            out.append(one)
+        return out or [wire]
+
+    def _with_inputs(self, node: dict) -> dict:
+        """``node`` with the sources of its own ``inputs`` as they are named where it is
+        now: by name beside it, by path from the top level."""
+        if id(node) not in self.names or not isinstance(node.get("inputs"), list):
+            return node
+        here = self._home(node)[:-1]
+
+        def named(value):
+            ends = self._ends(value)
+            beside = [e for e in ends if e[0] == here]
+            if not beside and len(ends) != 1:
+                return value
+            path = (beside or ends)[0][1]
+            if path[:len(here)] != here or len(path) == len(here):
+                return value                       # outside: the wire rules name it
+            told = list(path[len(here):])
+            return value if told == self._wire_parts(value) else "/".join(told)
+
+        inputs = []
+        for item in node["inputs"]:
+            if isinstance(item, dict):
+                keys = [k for k in ("src",) + _design.WIRE_SOURCE_KEYS if item.get(k) is not None]
+                new = {k: named(item[k]) for k in keys}
+                item = {**item, **new} if any(new[k] is not item[k] for k in keys) else item
+            elif isinstance(item, str):
+                item = named(item)
+            inputs.append(item)
+        if all(a is b for a, b in zip(inputs, node["inputs"])):
+            return node
+        one = dict(node, inputs=inputs)
+        self.copies[id(one)] = (one, node)
+        return one

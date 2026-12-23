@@ -2343,7 +2343,7 @@ async def list_tools() -> list[Tool]:
                     },
                     "table_data": {
                         "type": "object",
-                        "description": "Dict mapping Table DAT names to 2D arrays of cell values"
+                        "description": "{Table DAT name: rows}. Rows are a list of rows, each a list of cells, or text with one row a line and tabs between the cells. A flat list of cells is ONE row."
                     },
                     "project_name": {
                         "type": "string",

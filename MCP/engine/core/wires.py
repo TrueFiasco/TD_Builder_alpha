@@ -64,8 +64,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from . import design as _design
 from . import param_values as _values
 
-SOURCE_KEYS = ("from", "source")
-TARGET_KEYS = ("to", "target")
+SOURCE_KEYS = _design.WIRE_SOURCE_KEYS
+TARGET_KEYS = _design.WIRE_TARGET_KEYS
 INPUT_KEYS = ("to_input", "target_input", "index", "input_index")
 OUTPUT_KEYS = ("from_output", "source_output")
 TEXT_KEYS = ("reason", "comment", "comments", "note", "notes", "description", "label", "why")
@@ -98,26 +98,31 @@ def is_reference(node: dict) -> bool:
     return bool(node.get("palette") or node.get("external_tox") or node.get("externaltox"))
 
 
-def inputs_at(design) -> Callable[[dict, int], Optional[str]]:
+def inputs_at(design, copies: Optional[dict] = None) -> Callable[..., Optional[str]]:
     """A function: (a top-level node, M) -> where entry M of its ``inputs`` stands in
     ``design`` as the caller wrote it (``operators[1].inputs[0]``, ``containers[0].inputs[0]``),
-    or None for any other node. ``design`` is the one the caller gave, before a component
-    described twice is joined (core/design.py ``joined``): the joined node is a copy, and is
-    known by its ``inputs`` list, so a list that came from the ``containers`` entry is named
-    there."""
+    (a wire of the top level's list) -> where that stands (``connections[3]``), or None for
+    any other object. ``design`` is the one the caller gave. What is read in its place can
+    be a copy: a component described twice is joined, a node that names a ``"parent"`` and
+    its wires are moved into it (core/design.py). A joined node is known by its ``inputs``
+    list, so a list that came from the ``containers`` entry is named there; any other copy
+    by what ``copies`` (``Design.copies``) says it stands for."""
     by_node: Dict[int, str] = {}
     by_list: Dict[int, str] = {}
-    for key in ("operators", "containers"):
+    for key in ("operators", "containers", "connections"):
         nodes = design.get(key) if isinstance(design, dict) else None
         for i, node in enumerate(nodes if isinstance(nodes, list) else []):
             if isinstance(node, dict):
                 by_node.setdefault(id(node), f"{key}[{i}]")
-                if isinstance(node.get("inputs"), list):
+                if key != "connections" and isinstance(node.get("inputs"), list):
                     by_list.setdefault(id(node["inputs"]), f"{key}[{i}]")
 
-    def at(node, m, _alive=design):    # the ids hold while the design does
-        where = by_node.get(id(node)) or by_list.get(id(node.get("inputs")))
-        return where and f"{where}.inputs[{m}]"
+    def at(node, m=None, _alive=design):    # the ids hold while the design does
+        while True:
+            where = by_node.get(id(node)) or by_list.get(id(node.get("inputs")))
+            if where or id(node) not in (copies or {}):
+                return where and (where if m is None else f"{where}.inputs[{m}]")
+            node = copies[id(node)][1]
     return at
 
 
@@ -564,7 +569,10 @@ def design_wire_problems(design: dict,
     ``docked_specs``: see ``names_an_operator``. ``docked``: the helper DATs the build docks
     (core/node_layout.py ``docked_paths``); with it a source at the top level that only looks
     like one (``noise1_pixel``) is missing too. ``written_at``: ``inputs_at`` of the design
-    as the caller wrote it, for the wires written on a top-level operator."""
+    as the caller wrote it, for the wires of its top level.
+
+    ``design`` is the design as it is built (``Design.network``): a node that names a
+    ``"parent"`` is inside it, and so are its wires."""
     problems: List[str] = []
     if not isinstance(design, dict):
         return problems
@@ -588,7 +596,7 @@ def design_wire_problems(design: dict,
             return None
         return got
 
-    def walk(scope_label, scope_name, ops, conns, nested, top, carried, guests=()):
+    def walk(scope_label, scope_name, ops, conns, nested, top, carried):
         nodes: Dict[str, dict] = {}
         name_of: Dict[int, str] = {}    # a node with no name goes by its place in the list
         for key, listed_here in (("operators", ops), ("containers", nested)):
@@ -628,35 +636,32 @@ def design_wire_problems(design: dict,
         def names_nothing(w, end, name, written_so=False):
             if missing is None or name == "..":
                 return
-            said = no_such_operator(w["label"], end, name, scope_label, [*nodes, *guests])
+            said = no_such_operator(w["label"], end, name, scope_label, nodes)
             if all(m["sentence"] != said for m in missing):    # a wire written twice: once
                 missing.append({"entry": w.get("entry"), "end": end, "written": written_so,
                                 "nested": w.get("nested", False), "sentence": said})
-        by_parent: Dict[str, List[str]] = {}
-        if top:
-            for o in ops:  # the "parent" form: named parents are containers too
-                if o.get("parent"):
-                    parent = str(o["parent"]).strip("/").split("/")[-1]
-                    inside.add(parent)
-                    by_parent.setdefault(parent, []).append(name_of[id(o)])
-        # The helper DATs of this list's own operators, also of one whose "parent" is named.
-        helpers = {path.split("/")[-1] for path, host in (docked or {}).items() if top
-                   and host in nodes and path.split("/")[0] in {path, *by_parent}}
+        # the helper DATs of the top level's own operators
+        helpers = {path for path, host in (docked or {}).items() if top
+                   and host in nodes and "/" not in path}
         wires = list(carried)
         prefix = "connections" if top else f"{scope_label}.connections"
         for i, conn in enumerate(conns if isinstance(conns, list) else []):
-            w, problem = read_wire(conn, f"{prefix}[{i}]")
+            entry = (written_at(conn) if top and written_at and isinstance(conn, dict)
+                     else None) or f"{prefix}[{i}]"
+            w, problem = read_wire(conn, entry)
             if problem:
                 problems.append(problem)
             elif w:
-                wires.append(dict(w, entry=f"{prefix}[{i}]", nested=not top))
+                wires.append(dict(w, entry=entry, nested=not top))
         for o in ops + nested:
             where = f"'{name_of[id(o)]}'" + ("" if top else f" in '{scope_label}'")
             got, probs = read_op_inputs(o, f"operator {where}")
             problems.extend(probs)
-            wires.extend(dict(w, nested=not top, entry=(
-                (written_at(o, w["at"]) if written_at else None) if top else
-                f"{scope_label}/{name_of[id(o)]}.inputs[{w['at']}]")) for w in got)
+            for w in got:       # where the caller wrote it, else its path in the design
+                entry = written_at(o, w["at"]) if written_at else None
+                below = entry is None and not top
+                wires.append(dict(w, nested=below, entry=(
+                    f"{scope_label}/{name_of[id(o)]}.inputs[{w['at']}]" if below else entry)))
         groups: Dict[str, List[dict]] = {}
         carry: Dict[str, List[dict]] = {}
         claims: Dict[tuple, List[dict]] = {}
@@ -665,7 +670,7 @@ def design_wire_problems(design: dict,
             s = [p for p in w["from"].split("/") if p]
             d = [p for p in w["to"].split("/") if p]
             if not s or not d or s[0] == "..":
-                if s and d and d[0] not in nodes and d[0] not in guests:
+                if s and d and d[0] not in nodes:
                     names_nothing(w, "to", d[0])
                 uncounted.update(d)
                 continue
@@ -678,8 +683,8 @@ def design_wire_problems(design: dict,
                     dict(w, **{"from": "/".join(s[1:]), "to": "/".join(d[1:]),
                                "prefix": written(w, s[0]) + "/"}))
                 continue
-            if missing is not None and s[0] not in guests:
-                if s[0] not in by_parent and not names_an_operator(s[0], nodes, docked_specs):
+            if missing is not None:
+                if not names_an_operator(s[0], nodes, docked_specs):
                     names_nothing(w, "from", s[0])
                 elif top and s[0] in nodes and s[0] not in inside \
                         and not is_reference(nodes[s[0]]) \
@@ -701,8 +706,7 @@ def design_wire_problems(design: dict,
                                                   written(w, s[0])))
             node = nodes.get(d[0])
             if node is None:
-                if d[0] not in guests:
-                    names_nothing(w, "to", d[0])
+                names_nothing(w, "to", d[0])
                 uncounted.update(d)
                 continue  # an unknown name: the build and the reference stage say so
             if d[0] in defined and s[0] == d[0]:    # fx, or one of its Out ops, to fx
@@ -799,7 +803,7 @@ def design_wire_problems(design: dict,
             for o in ops:
                 name = o.get("name")
                 flags = o.get("flags") if isinstance(o.get("flags"), dict) else {}
-                if (not isinstance(name, str) or name in inside or o.get("parent")
+                if (not isinstance(name, str) or name in inside
                         or nodes.get(name) is not o or flags.get("lock")):
                     continue  # a locked operator keeps its content without a wire
                 lim = limits_of(o, scope_name)
@@ -822,12 +826,9 @@ def design_wire_problems(design: dict,
                 shown = comp if top else f"{scope_label}/{comp}"
                 problems.append(two_wires(shown, f"In op '{in_op}'", ws))
         for name in sorted(inside):
-            node = nodes.get(name)
-            if node is not None and node.get("palette"):
-                continue
-            c_ops, c_conns, c_nested = scope_parts(node or {})    # {}: a parent only named
+            c_ops, c_conns, c_nested = scope_parts(nodes[name])
             walk(name if top else f"{scope_label}/{name}", name, c_ops, c_conns, c_nested,
-                 False, carry.get(name, []), by_parent.get(name, ()))
+                 False, carry.get(name, []))
 
     walk(None, None, design.get("operators") or [], design.get("connections") or [],
          design.get("containers") or [], True, [])

@@ -102,8 +102,14 @@ def extract_component_io(node: Dict[str, Any], family: "OperatorFamily",
     }
 
 
-def declared_paths(builder_json: Dict[str, Any], root_comp: str = "project1",
-                   as_tox: bool = False) -> set:
+def _built(tree, node: Dict[str, Any]) -> Dict[str, Any]:
+    """The node a build writes for ``node``, one of the top level as the design ``tree``
+    lists it (core/design.py): with everything that names it as ``"parent"`` inside it."""
+    at = tree.node_of(tree.own(node))
+    return node if at is None else at.raw
+
+
+def declared_paths(builder_json: Dict[str, Any], root_comp: str = "project1") -> set:
     """Every absolute path the builder will create for a builder-shape design: top-level
     operators, every container, and every operator inside a container at any depth.
 
@@ -111,12 +117,13 @@ def declared_paths(builder_json: Dict[str, Any], root_comp: str = "project1",
     as ``A/out1`` -> ``B/in1`` resolves to ``/project1/A/out1`` yet nothing in the converted
     network owns that path. The reference stage unions this set in so it knows what the
     builder knows: the nodes core/design.py reads, which are the nodes the builder writes
-    (``as_tox``: an operator that names a ``"parent"`` sits inside it). A top-level node
-    that gives a ``"path"`` (td_convert's shape) keeps it.
+    (an operator that names a ``"parent"`` sits inside it). A top-level node that gives a
+    ``"path"`` (td_convert's shape) keeps it. A design that was read already
+    (``design.Design``) is taken as it is.
     """
     paths: set = set()
     root = f"/{root_comp}"
-    for node in _design.read(builder_json, as_tox=as_tox, root=root_comp).walk():
+    for node in _design.read(builder_json, root=root_comp).walk():
         named = node.raw.get("path") if not node.scope else None
         if not (named or node.raw.get("name") or node.kind == "parent"):
             continue        # a node that gives no name: nothing can be wired to it by name
@@ -194,55 +201,55 @@ class FormatConverter:
             root_comp=_root_comp(meta)
         )
 
-        written_at = _wires.inputs_at(builder_json)    # before two descriptions are joined
-        builder_json, part_problems = self._as_built(builder_json, meta)
+        # The design read once, as both builds read it (core/design_parts.py): ``tree`` is
+        # what is built of it, ``flat`` its top level as the caller lists it, and
+        # ``problems`` has a sentence for each part no build would write (ticket 78).
+        parts = _design_parts.settle(builder_json, root=metadata.root_comp)
+        tree = parts.design
+        flat = tree.listed_as
+        written_at = _wires.inputs_at(builder_json, tree.copies)
 
         # Every node is checked before conversion: a malformed one becomes a sentence in
         # DesignError (reported as a validation error), never a Python exception.
         problems: List[str] = []
         nodes = []
         for key in ("operators", "containers", "connections"):
-            if not isinstance(builder_json.get(key) or [], list):
+            if not isinstance(flat.get(key) or [], list):
                 problems.append(f'"{key}" must be a list.')
         listed = []
-        for _where, node, problem, _about_type in self._top_level(builder_json):
+        for _where, node, problem, _about_type in self._top_level(tree):
             listed.append(node)
             if problem:
                 problems.append(problem)
             else:
                 nodes.append(node)
         problems.extend(found["message"] for found in self._types_not_text(
-            builder_json, listed, metadata.root_comp, meta))
+            tree, listed, metadata.root_comp))
 
-        top_level = builder_json.get("connections") or []
+        top_level = flat.get("connections") or []
         if not isinstance(top_level, list):
             top_level = []
         # Every wire, at any depth, read by the rules the builder uses (core/wires.py):
         # the same refusals in the same words.
-        registry_cache: Dict[str, Any] = {}
-        try:    # expressions listed apart from their operator (connector order reads them)
-            registry_cache["listed"] = _design.listed_expressions(builder_json)[0]
-        except Exception:  # noqa: BLE001 -- lists that cannot be walked set nothing
-            registry_cache["listed"] = {}
-        # A design whose operators name a "parent" is read the way the .tox builder groups
-        # them, unless it says it is a .toe (meta.mode), which does not read "parent".
-        as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
-                  and _design.uses_parent_form(builder_json))
+        # (connector order reads the expressions listed apart from their operator)
+        registry_cache: Dict[str, Any] = {"listed": tree.listed}
         input_notes: List[str] = []
         missing_ends: List[dict] = []
-        problems.extend(part_problems)
+        problems.extend(parts.problems)
         problems.extend(_wires.design_wire_problems(
-            builder_json, lambda node: self._wire_component_inputs(node, registry_cache),
-            self._wire_input_limits, input_notes, missing=missing_ends,
+            tree.network, lambda node: self._wire_component_inputs(node, registry_cache),
+            self._wire_input_limits, input_notes, tree.listed, missing=missing_ends,
             docked_specs=_node_layout.load_docked_specs(), written_at=written_at,
-            docked=_node_layout.docked_paths(builder_json, as_tox=as_tox)))
+            docked=_node_layout.docked_paths(tree)))
         if problems:    # the parts check says some of the top level's sentences too
             raise DesignError(list(dict.fromkeys(problems)))
 
         # Convert operators list to Operator objects
         operators = []
         for node in nodes:
-            operator = self._builder_node_to_operator(node, metadata.root_comp, registry_cache)
+            at = tree.node_of(tree.own(node))
+            operator = self._builder_node_to_operator(
+                _built(tree, node), metadata.root_comp, registry_cache, at.scope if at else ())
             operators.append(operator)
 
         # The input each wire goes to, decided as the builder decides it (per-operator
@@ -289,26 +296,26 @@ class FormatConverter:
         # writes (core/design.py reads them: containers and what is inside them, at any
         # depth) is kept for the reference stage (its path) and the semantic stage (its
         # operator type; not its parameters, see _nested_operators).
-        network.declared_paths = declared_paths(builder_json, metadata.root_comp, as_tox)
+        network.declared_paths = declared_paths(tree, metadata.root_comp)
         # The custom parameters each top-level operator declares, by its path: its own
         # parameters, which the semantic stage must not take for unknown ones.
         network.custom_par_names = {
             operator.path: sorted(names) for node, operator in zip(nodes, operators)
             for names in [_declared_custom_names(node)] if names}
-        network.nested_operators = self._nested_operators(
-            builder_json, nodes, metadata.root_comp, as_tox)
+        network.nested_operators = self._nested_operators(tree, nodes, metadata.root_comp)
         # Same reason for GLSL `uniforms`: judged on the design, at any depth, by the rule
         # set the builder uses (core/glsl_uniforms.py); the td_rules stage reports them.
-        network.uniform_findings = design_uniform_findings(builder_json, as_tox)
-        network.custom_par_findings = design_custom_par_findings(builder_json, as_tox)
-        network.item_list_findings = design_item_list_findings(builder_json, as_tox=as_tox)
+        network.uniform_findings = design_uniform_findings(tree)
+        network.custom_par_findings = design_custom_par_findings(tree)
+        network.item_list_findings = design_item_list_findings(tree)
         # Operators wired below the inputs they need: a hint, never an error.
         network.input_findings = input_notes
         # Nodes the builder would put on top of each other, docked helper DATs included,
         # placed by the builder's own numbers and read by its own rules (core/node_layout.py:
         # the token the builder writes, the helpers it docks): advice, never an error.
-        network.layout_findings = _node_layout.design_layout_findings(
-            builder_json, as_tox=as_tox)
+        network.layout_findings = _node_layout.design_layout_findings(tree)
+        # A "parent" that is not where the node is built: the build says the same.
+        network.parent_findings = parts.remarks
 
         return network
 
@@ -354,47 +361,26 @@ class FormatConverter:
     # (family, type) the way the builder reads them (core/node_layout.py).
     _split_family = staticmethod(_node_layout.split_family)
 
-    @staticmethod
-    def _as_built(builder_json: Dict[str, Any], meta: Dict[str, Any]):
-        """(the design with a component it describes twice joined, the sentences for the
-        parts of it no build would write).
-
-        Ticket 78: a component the design describes twice (an operator and a
-        "containers" entry of its name) is one node, here as in the build; and a part
-        of the design no build would write is a refusal, in the build's own words
-        (core/design_parts.py). Read as the build reads it: the "parent" form the way
-        the .tox builder groups it, unless the design says it is a .toe."""
-        part_problems: List[str] = []
-        if _design.network_of(builder_json) is builder_json:
-            try:
-                builder_json = _design.joined(builder_json)[0]
-                part_problems = _design_parts.settle(
-                    builder_json,
-                    as_tox=(str(meta.get("mode") or "").strip().lower() != "toe"
-                            and _design.uses_parent_form(builder_json))).problems
-            except Exception:  # noqa: BLE001 -- a design no reader can walk; named below
-                part_problems = []
-        return builder_json, part_problems
-
-    def _top_level(self, builder_json: Dict[str, Any]):
+    def _top_level(self, tree):
         """(where, the node, the sentence for what is wrong with it or None, whether that
-        sentence is about its type) for each top-level node td_validate converts: the
-        operators, and a top-level container that is a palette / external .tox reference
-        (the builder writes it as that component, so it is a component node here too)."""
+        sentence is about its type) for each node of the top level td_validate converts,
+        as the design lists it: the operators, also one that names a ``"parent"``, and a
+        container that is a palette / external .tox reference (the builder writes it as
+        that component, so it is a component node here too). The type is judged on the node
+        as it is built: an operator with no type that others name as their ``"parent"`` is
+        a Base COMP."""
         def judged(node, where):
             problem = self._form_problem(node, where)
             if problem:
                 return where, node, problem, False
-            problem = self._type_problem(node, where)
+            problem = self._type_problem(_built(tree, node), where)
             return where, node, problem, bool(problem)
 
-        operators = builder_json.get("operators")
-        for idx, node in enumerate(operators if isinstance(operators, list) else []):
-            yield judged(node, f"operators[{idx}]")
-        containers = builder_json.get("containers")
-        for idx, node in enumerate(containers if isinstance(containers, list) else []):
-            if isinstance(node, dict) and _is_component_node(node):
-                yield judged(node, f"containers[{idx}]")
+        for key in ("operators", "containers"):
+            nodes = tree.listed_as.get(key)
+            for idx, node in enumerate(nodes if isinstance(nodes, list) else []):
+                if key == "operators" or (isinstance(node, dict) and _is_component_node(node)):
+                    yield judged(node, tree.place_of(node) or f"{key}[{idx}]")
 
     def _node_problem(self, node: Any, where: str) -> Optional[str]:
         """One sentence naming what is wrong with a builder node and the form to use, or
@@ -405,8 +391,7 @@ class FormatConverter:
         """What is wrong with a builder node apart from its type: it is no object, it has
         no name, or it names its component with something that is not text."""
         if not isinstance(node, dict):
-            return (f"{where} is not an object. Write each operator as {_OPERATOR_FORM}, or "
-                    f"{_COMPONENT_FORM} for a palette component.")
+            return _design_parts.not_an_object(where, node)
         name = node.get("path") or node.get("name")
         if not isinstance(name, str) or not name.strip("/").strip():
             return _design_parts.no_name(where)
@@ -443,8 +428,7 @@ class FormatConverter:
             return _design_parts.not_a_family(label, family_str, _FAMILIES)
         return None
 
-    def _types_not_text(self, builder_json, top_level, root_comp: str,
-                        meta: Dict[str, Any]) -> List[Dict[str, Any]]:
+    def _types_not_text(self, tree, top_level, root_comp: str) -> List[Dict[str, Any]]:
         """One ``{"message", "stated"}`` for every node below the top level whose "type" or
         "family" is given and is not text: the sentence a top-level node gets for it
         (``_type_problem``), with the node named by its place ('comp1/x'). No token can be
@@ -452,15 +436,12 @@ class FormatConverter:
         stop on it without a sentence (ticket 84). A palette / external .tox reference
         states no type to judge. A design no reader can walk gives nothing: the build
         names that."""
-        seen = {id(n) for n in top_level}
+        seen = {id(tree.own(n)) for n in top_level}
         out: List[Dict[str, Any]] = []
         try:
-            as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
-                      and _design.uses_parent_form(builder_json))
-            for node in _design.read(builder_json, as_tox=as_tox,
-                                     root=root_comp).in_design_order():
+            for node in tree.in_design_order():
                 raw = node.raw
-                if id(raw) in seen or node.kind == "parent" or _is_component_node(raw):
+                if id(node.given) in seen or node.kind == "parent" or _is_component_node(raw):
                     continue
                 key = _key_not_text(raw)
                 if key:
@@ -513,35 +494,31 @@ class FormatConverter:
             return [], []
         builder_json = _design.network_of(builder_json)
         meta = builder_json.get("meta")
-        if not isinstance(meta, dict):
-            meta = {}
-        builder_json = self._as_built(builder_json, meta)[0]
+        root_comp = _root_comp(meta if isinstance(meta, dict) else {})
+        tree = _design_parts.settle(builder_json, root=root_comp).design
         unreadable: List[Dict[str, Any]] = []
         operators: List[Dict[str, Any]] = []
         top_level = []
-        for at, (where, node, problem, about_type) in enumerate(self._top_level(builder_json)):
+        for at, (where, node, problem, about_type) in enumerate(self._top_level(tree)):
             top_level.append(node)
             if problem and not about_type and isinstance(node, dict) \
                     and not _is_component_node(node):
                 # Ticket 145: an operator with no usable name. The build writes it all the
                 # same (``op1``), so its type is judged all the same.
-                problem = self._type_problem(node, where)
+                problem = self._type_problem(_built(tree, node), where)
                 about_type = bool(problem)
             if problem:
                 if about_type:
                     unreadable.append({"message": problem, "stated": node.get("type")})
                 continue
-            family, type_name = self._top_level_type(node)
+            family, type_name = self._top_level_type(_built(tree, node))
             name = str(node.get("path") or node.get("name") or f"op{at}").strip("/") or f"op{at}"
             operators.append({"path": "/" + name, "name": name.split("/")[-1],
                               "family": family, "type": type_name, "parameters": {},
                               "location": where, "stated": node.get("type")})
-        root_comp = _root_comp(meta)
-        unreadable.extend(self._types_not_text(builder_json, top_level, root_comp, meta))
+        unreadable.extend(self._types_not_text(tree, top_level, root_comp))
         try:
-            as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
-                      and _design.uses_parent_form(builder_json))
-            nested = self._nested_operators(builder_json, top_level, root_comp, as_tox)
+            nested = self._nested_operators(tree, top_level, root_comp)
         except Exception as fault:  # noqa: BLE001 -- not judged is refused, never passed
             nested = []
             unreadable.append({"message": (
@@ -550,8 +527,7 @@ class FormatConverter:
                 "stated": None})
         return unreadable, operators + nested
 
-    def _nested_operators(self, builder_json, converted, root_comp: str,
-                          as_tox: bool) -> List[Dict[str, Any]]:
+    def _nested_operators(self, tree, converted, root_comp: str) -> List[Dict[str, Any]]:
         """Every node the builder writes that is not one of the ``converted`` top-level
         nodes, as the semantic stage reads an operator: {"path", "name", "family", "type",
         "parameters", "custom_parameters", "location"}. Family and type are the ones the
@@ -569,11 +545,11 @@ class FormatConverter:
         parameters would be refused. The day the check is widened (ticket 59, stage 3),
         the parameters go here; ``"custom_parameters"`` already names the node's own
         declared ones, which are never unknown."""
-        seen = {id(n) for n in converted}
+        seen = {id(tree.own(n)) for n in converted}
         out: List[Dict[str, Any]] = []
-        for node in _design.read(builder_json, as_tox=as_tox, root=root_comp).in_design_order():
+        for node in tree.in_design_order():
             raw = node.raw
-            if id(raw) in seen:
+            if id(node.given) in seen:
                 continue
             family, type_name, placed = "", "", False
             if node.kind == "parent" or _is_component_node(raw):
@@ -645,14 +621,18 @@ class FormatConverter:
                 "outputs": [connector(e) for e in outs]}
 
     def _builder_node_to_operator(self, node: Dict[str, Any], root_comp: str,
-                                  registry_cache: Optional[Dict[str, Any]] = None) -> Operator:
-        """Convert builder node to Operator."""
+                                  registry_cache: Optional[Dict[str, Any]] = None,
+                                  scope: tuple = ()) -> Operator:
+        """Convert builder node to Operator. ``scope`` are the names of the components it
+        is built in, for a node of the top level that names a ``"parent"``."""
         # Accept the AI-friendly builder shape: prefer explicit "path", but
         # fall back to "name" (what td_build_project accepts and what
         # td_validate/td_convert callers actually send). Without this,
         # name-only operators collapse to path "/" and fail schema with
         # "'' does not match ..." (cascading to duplicate-path errors).
         path = node.get("path") or node.get("name") or ""
+        if scope and not node.get("path"):
+            path = "/" + "/".join((root_comp, *scope, path.strip("/")))
 
         # Ensure absolute path
         if not path.startswith("/"):

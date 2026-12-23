@@ -8,8 +8,8 @@ once; these tests hold its reading against the builder's, spelling by spelling:
 
   * the children of a node: ``operators``, ``network.operators``, ``children``, and which
     one counts when a node gives two;
-  * the ``"parent"`` form, as the ``.tox`` builder groups it and as the ``.toe`` builder
-    (which does not read it) writes it;
+  * the ``"parent"`` form, which both builders write as the design that lists the nodes
+    inside (ticket 97; ``test_parent_form_has_one_reading.py``);
   * the parameters of a node: ``params``, ``parameters``, ``expressions``, and the
     expressions listed apart from their operator in each way they can be written;
   * the operator's token;
@@ -20,6 +20,7 @@ once; these tests hold its reading against the builder's, spelling by spelling:
 KB-free unless marked (a build that writes a parameter reads its name in the KB).
 """
 import copy
+import re
 import sys
 from pathlib import Path
 
@@ -177,12 +178,16 @@ def test_what_is_not_an_object_is_left_out():
     assert _read("not a design") == {} == _read({"operators": "nope", "containers": 3})
 
 
-@pytest.mark.parametrize("operators", [["noise1"], [_null("n"), 7], {"name": "a"}])
-def test_a_tox_build_stops_on_an_operator_that_is_not_an_object(tmp_path, operators):
-    """The reader skips it (td_validate names it); the .tox build, which groups its
-    operators through the reader, still stops, with a sentence."""
-    with pytest.raises(ValueError, match="must be a list of objects"):
-        _build(tmp_path, {"operators": operators}, tox=True)
+@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
+@pytest.mark.parametrize("operators, said", [
+    (["noise1"], "operators[0] is not an object"),
+    ([_null("n"), 7], "operators[1] is not an object"),
+    ({"name": "a"}, '"operators" must be a list')])
+def test_a_build_stops_on_an_operator_that_is_not_an_object(tmp_path, operators, said, tox):
+    """The reader skips it. Both builds stop with td_validate's sentence for it; the .tox
+    build had one of its own, and the .toe build ended in a Python error (ticket 97)."""
+    with pytest.raises(ValueError, match=re.escape(said)):
+        _build(tmp_path, {"operators": operators}, tox)
 
 
 def test_a_design_inside_the_network_design_wrapper():
@@ -215,40 +220,30 @@ PARENTS = {"operators": [
     "containers": [{"name": "c1", "operators": [_null("n")]}]}
 
 
-def test_the_tox_reading_puts_an_operator_inside_the_parent_it_names(tmp_path):
-    got = _same_nodes(tmp_path, PARENTS, tox=True)
-    assert got == {"": ["geo1", "made_up", "a", "z", "c1"], "geo1": ["in1", "in2"],
-                   "made_up": ["k"], "c1": ["n"]}
-    top = {n.name: n for n in reader.read(PARENTS, as_tox=True).top}
+@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
+def test_an_operator_is_inside_the_parent_it_names(tmp_path, tox):
+    """In both modes. The .toe builder did not read the key and wrote ``in1``, ``in2`` and
+    ``k`` at the top level (ticket 97)."""
+    got = _same_nodes(tmp_path, PARENTS, tox)
+    # a component nobody describes is an entry of ``containers``, behind the design's own:
+    # the .toe builder writes those before the operators, the .tox builder after them
+    assert got.pop("") == (["a", "geo1", "z", "c1", "made_up"] if tox else
+                           ["c1", "made_up", "a", "geo1", "z"])
+    assert got == {"geo1": ["in1", "in2"], "made_up": ["k"], "c1": ["n"]}
+    top = {n.name: n for n in reader.read(PARENTS, as_tox=tox).top}
     assert top["geo1"].kind == "operator" and top["geo1"].holds
-    assert top["made_up"].kind == "parent" and top["made_up"].raw == {}
+    assert top["made_up"].kind == "parent" and top["made_up"].token == "COMP:base"
     assert [c.name for c in top["geo1"].operators] == ["in1", "in2"]
 
 
-def test_the_toe_reading_does_not_read_parent(tmp_path):
-    got = _same_nodes(tmp_path, PARENTS, tox=False)
-    assert got == {"": ["c1", "a", "geo1", "in1", "in2", "k", "z"], "c1": ["n"]}
-
-
-def test_uses_parent_form():
-    assert reader.uses_parent_form(PARENTS)
-    assert reader.uses_parent_form({"network_design": PARENTS})
-    assert not reader.uses_parent_form({"operators": [_null("a")]})
-    # only the top level: the .tox builder groups its flat list, nothing deeper
-    assert not reader.uses_parent_form(
-        {"containers": [{"name": "c", "operators": [_null("a", parent="x")]}]})
-
-
-def test_a_parent_s_own_child_list_is_not_read_in_the_parent_form(tmp_path):
-    """The .tox builder writes a parent of the "parent" form with the operators that name
-    it, and no more. It left the parent's own list out without a word; since ticket 78
-    it refuses the design and names the operator."""
+@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
+def test_a_parent_s_own_child_list_comes_before_what_names_it(tmp_path, tox):
+    """The .tox builder wrote a parent with the operators that name it and no more: first
+    the parent's own list was left out without a word, then the design was refused."""
     design = {"operators": [
         {"name": "geo1", "type": "geo", "family": "COMP", "operators": [_null("own")]},
         _null("named", parent="geo1")]}
-    assert _read(design, tox=True) == {"": ["geo1"], "geo1": ["named"]}
-    with pytest.raises(ValueError, match="'own'"):
-        _build(tmp_path, design, tox=True)
+    assert _same_nodes(tmp_path, design, tox) == {"": ["geo1"], "geo1": ["own", "named"]}
 
 
 # ---------------------------------------------------------------------------
@@ -259,8 +254,9 @@ def _builder_params(design, name, tox=False):
     from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
     b = ToeBuilderBridge(Path("."), verbose=False)
     b._artifact = "p.toe"
-    b._sort_expressions(design)
-    node = [n for n in reader.read(design, as_tox=tox).walk() if n.name == name][0]
+    tree = reader.read(design, as_tox=tox)
+    b._sort_expressions(tree.network)            # the design as read is what a build works on
+    node = [n for n in tree.walk() if n.name == name][0]
     return b._parameters(node.raw)
 
 
@@ -442,10 +438,9 @@ BIG = {
 @pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
 def test_the_nodes_come_in_the_order_the_builder_writes_them(tmp_path, tox):
     got = _same_nodes(tmp_path, BIG, tox)
-    if tox:
-        assert got[""] == ["comp2", "a", "comp1", "g1", "box"] and got["comp2"] == ["p1"]
-    else:
-        assert got[""] == ["box", "a", "comp1", "p1", "g1"]
+    assert got[""] == (["a", "comp1", "g1", "box", "comp2"] if tox else
+                       ["box", "comp2", "a", "comp1", "g1"])
+    assert got["comp2"] == ["p1"]
     assert got["comp1"] == ["c1a", "c1b", "deep"] and got["comp1/deep"] == ["d1"]
     assert got["box"] == ["b1", "inner"] and got["box/inner"] == ["i1"]
 
@@ -453,7 +448,7 @@ def test_the_nodes_come_in_the_order_the_builder_writes_them(tmp_path, tox):
 def test_design_order_puts_the_top_level_operators_first():
     got = [n.rel_path for n in reader.read(BIG).in_design_order()]
     assert got == ["a", "comp1", "comp1/c1a", "comp1/c1b", "comp1/deep", "comp1/deep/d1",
-                   "p1", "g1", "box", "box/b1", "box/inner", "box/inner/i1"]
+                   "g1", "box", "box/b1", "box/inner", "box/inner/i1", "comp2", "comp2/p1"]
     tox = reader.read(BIG, as_tox=True)
     assert list(tox.in_design_order()) == list(tox.walk())
 
@@ -550,14 +545,11 @@ def test_every_node_is_found_by_the_object_it_was_read_from():
 # Loading
 # ---------------------------------------------------------------------------
 def test_the_rules_other_modules_offer_are_this_module_s():
-    from core import node_layout, wires
+    from core import wires
     assert wires.scope_parts is reader.children
     assert wires.is_comp_with_children is reader.is_comp_with_children
     assert wires.COMP_TYPES is reader.COMP_TYPES
     assert wires.natural_key is reader.natural_key
-    assert node_layout.parent_groups(PARENTS) == reader.parent_groups(PARENTS)
-    assert node_layout.uses_parent_form(PARENTS) is True
-    assert node_layout.uses_parent_form({"operators": [_null("a")]}) is False
 
 
 def test_the_module_loads_through_the_builders_by_file_fallback(monkeypatch):

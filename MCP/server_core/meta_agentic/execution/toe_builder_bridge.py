@@ -634,11 +634,7 @@ _DATS_WITH_READ_ENCODING = frozenset((
 _DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
 
-def _truthy(value) -> bool:
-    """A design toggle as a bool: True/1/'on'/'true'/'1' -> True."""
-    if isinstance(value, str):
-        return value.strip().lower() in ("on", "true", "1", "yes")
-    return bool(value)
+_truthy = _DESIGN.truthy     # a design toggle as true or false
 
 
 def _checked_relative_file(op_name: str, path, output_dir: Path) -> str:
@@ -665,11 +661,6 @@ def _checked_relative_file(op_name: str, path, output_dir: Path) -> str:
             f"operator '{op_name}': file path '{raw}' refused ({why}). Give a path "
             f"relative to the output folder with forward slashes, e.g. 'shaders/{op_name}.glsl'.")
     return rel
-
-
-def _table_text(rows) -> str:
-    """Table rows (list of lists) as the tab-separated text a Table DAT file holds."""
-    return "".join("\t".join(str(c) for c in row) + "\n" for row in rows)
 
 
 class ToeBuilderBridge:
@@ -784,15 +775,16 @@ class ToeBuilderBridge:
             return worked_out
         return _PARTS.writer_params(node, parts, own=own, linked=linked)
 
-    def _warn_unread_keys(self, nodes, known=None):
-        """Name every key of an operator or container the builder does not read."""
-        if known is None:
-            known = set(_NODE_KEYS)
-            for specs in _load_docked_dats().values():
-                known.update(s["content"] for s in specs if isinstance(s.get("content"), str))
+    def _warn_unread_keys(self, nodes):
+        """Name every key of an operator or container the builder does not read. The field
+        that carries the text of a helper DAT ("keys" of a Ramp TOP) is read on an operator
+        that has this helper."""
+        parts = getattr(self, "_parts", None)
         for node in nodes or []:
             if not isinstance(node, dict):
                 continue
+            of = parts.design.node_of(node) if parts is not None else None
+            known = _NODE_KEYS | _PARTS.helper_fields(of, _load_docked_dats())
             unread = [k for k in node if isinstance(k, str) and k not in known
                       and not k.startswith("_")]
             if unread:
@@ -807,20 +799,18 @@ class ToeBuilderBridge:
                 self._warn(f"'{node.get('name')}': the builder does not read "
                            f"{', '.join(shown)}, so it had no effect.")
             ops, _, nested = _DESIGN.children(node)
-            self._warn_unread_keys(list(ops) + list(nested), known)
+            self._warn_unread_keys(list(ops) + list(nested))
 
-    def _plan_layout(self, network: dict, root: str, grouped: dict = None):
+    def _plan_layout(self, network: dict, root: str):
         """Where every node with no position goes (core/node_layout.py, ticket 19): the
         same places td_validate predicts. ``root`` is the path the top level is written
-        in; ``grouped`` is the design with its ``"parent"`` form regrouped (the .tox
-        builder), laid out in place of ``network``."""
+        in."""
         try:    # an expression listed apart can set the parameter a docked DAT stands for
             listed = _DESIGN.listed_expressions(network, self._listed_roots())[0]
         except Exception:  # noqa: BLE001 -- _sort_expressions names what is wrong
             listed = {}
-        self._auto = _LAYOUT.auto_positions(network if grouped is None else grouped,
-                                            _load_docked_dats(), _LAYOUT.builder_type, root,
-                                            listed)
+        self._auto = _LAYOUT.auto_positions(network, _load_docked_dats(),
+                                            _LAYOUT.builder_type, root, listed)
         self._auto_root = root
 
     def _auto_default(self, node: dict, parent_path: str, name, fallback) -> list:
@@ -1106,6 +1096,11 @@ class ToeBuilderBridge:
     def _write_container(self, container: dict, parent_path: str):
         """Write a container and its operators."""
         name = container.get("name", "container")
+        if container.get("external_tox") or container.get("externaltox"):
+            # Ticket 97: the component that file is, like an operator that names one. It
+            # was written as an empty Container COMP that named no file.
+            self._write_operator(container, parent_path, 0, name)
+            return
         position = self._position(container, self._auto_default(
             container, parent_path, name, _LAYOUT.CONTAINER_HOME))
 
@@ -1314,9 +1309,9 @@ end
 
         return lines
 
-    def _write_operator(self, op: dict, container_path: str, idx: int):
+    def _write_operator(self, op: dict, container_path: str, idx: int, default_name=None):
         """Write a single operator."""
-        name = op.get("name", f"op{idx}")
+        name = op.get("name", default_name or f"op{idx}")
         op_type = op.get("type", "null")
         op_family = op.get("family")  # Extract explicit family field
         position = self._position(op, self._auto_default(
@@ -1621,16 +1616,32 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
 
         # Ticket 17: the DAT's file text, and in a linked build its relative link.
         # The fields are read in core/design_parts.py, where td_validate reads them too.
-        script = _PARTS.dat_script(op)[1] or ""
+        is_table = td_type.startswith("DAT:") and "table" in td_type.lower()
+        table_data = getattr(self, "table_data_map", {})
+        script, rows_given = _PARTS.dat_script(op)[1] or "", None
+        if is_table:                  # its rows, in whichever place the design gives them
+            script, rows_given = "", next(
+                (v for _, v in _PARTS.table_places(op, table_data, name)), None)
+        else:
+            found = _PARTS.dat_rows(op, table_data, name)[1]
+            rows_given = found if isinstance(found, list) else None
         given = self._given(op)       # the text of the operator that links this DAT
-        if isinstance(given, str):
-            script = given
+        if given is not None:
+            if is_table or isinstance(given, list):
+                rows_given = given
+            else:
+                script = given
             of = self._parts.defaulted.get(id(op))
             if of is not None:
                 self._adjusted[f"{name}: given without text, so it holds the default text "
                                f"of the helper DAT of '{of}'"] = True
         if file_link:
-            script = self._apply_file_link(op, name, file_link, script, parm_lines, td_type)
+            held = self._apply_file_link(name, file_link, script or rows_given, parm_lines,
+                                         td_type)
+            if is_table:
+                rows_given = held
+            elif isinstance(held, str):
+                script = held
 
         # external-tox reference lines (raw, see the external_tox block above).
         parm_lines.extend(external_raw_lines)
@@ -1655,25 +1666,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         if external_tox:
             self._write_palette_network_file(name, container_path)
 
-        # Write .text file for DATs with script/text content
-        # Accept multiple field names: script, text, textContent, content (read above)
+        # The text of a DAT in its .text file, the rows of a table in its .table file.
         if script and isinstance(script, str) and "DAT" in td_type:
-            # Table DAT uses binary .table file format
-            if "table" in td_type.lower():
-                # Tab-separated text into rows
-                self._write_binary_table(f"{full_path}.table", _PARTS.tsv_rows(script))
-            else:
-                # Use binary format for .text files (required for GLSL shaders)
-                self._write_binary_text(f"{full_path}.text", script)
-
-        # Write .table file for Table DATs with content (2D array)
-        # Accept multiple field names: content, rows, data, tableData
-        # BUG-012 FIX: Also check design-level table_data_map
-        content = _PARTS.dat_rows(op, getattr(self, 'table_data_map', {}), name)[1] or []
-        if isinstance(given, list):
-            content = given
-        if content and "DAT" in td_type and isinstance(content, list):
-            self._write_binary_table(f"{full_path}.table", content)
+            self._write_binary_text(f"{full_path}.text", script)
+        if rows_given and "DAT" in td_type:
+            self._write_binary_table(f"{full_path}.table", rows_given)
 
         # BUG-003 FIX: custom parameters live in a .cparm beside the COMP's .parm
         if custom:
@@ -1814,9 +1811,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         sync = _truthy(op.get("sync")) or _truthy(_VALUES.plain(taken.get("syncfile", False)))
         return {"path": rel, "sync": sync}
 
-    def _apply_file_link(self, op: dict, name: str, link: dict, script, parm_lines: list,
+    def _apply_file_link(self, name: str, link: dict, held, parm_lines: list,
                          td_type: str = ""):
-        """Ticket 17: carry out a DAT's file link. Returns the text to embed in the DAT.
+        """Ticket 17: carry out a DAT's file link. ``held`` is the text or the rows the
+        design gives the DAT, if any; returns what to embed in it.
 
         Linked build ("standalone": false): write `file` (+ `syncfile on`/`loadonstart
         on` when synced) into the .parm and the file under the output folder -- the
@@ -1827,24 +1825,20 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         build_warnings says so."""
         rel = link["path"]
         fpath = self.output_dir / rel
-        rows = op.get("content") or op.get("rows") or op.get("data") or op.get("tableData")
-        if isinstance(script, str) and script:
-            text = script
-        elif isinstance(rows, list) and rows:
-            text = _table_text(rows)
-        else:
-            text = None
+        text = held or None
+        if isinstance(text, list) or (text is not None and "table" in td_type.lower()):
+            text = _PARTS.table_file_text(text)
         if self.standalone:
             if text is None and fpath.is_file():
                 # bytes -> str with no newline translation: CRLF/tabs survive as-is
-                script = fpath.read_bytes().decode("utf-8")
+                held = fpath.read_bytes().decode("utf-8")
             self._files_spoken_for.add(rel)   # this warning names it already
             w = (f"'{name}': text embedded in {self._artifact or 'the built file'} "
                  f"(standalone build); file '{rel}' is not linked. Pass \"standalone\": "
                  f"false to link it by relative path.")
             self.build_warnings.append(w)
             self.log(f"    {w}")
-            return script
+            return held
         parm_lines.append(_parm_line("file", 0, rel))
         if link["sync"]:
             parm_lines.append(_parm_line("syncfile", 0, "on"))
@@ -1861,7 +1855,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         else:
             self._guard().write(rel, b"")
         self._linked_files.append(rel)
-        return script
+        return held
 
     def _write_docked_dats(self, host_name, container_path, position, td_type, op):
         """Create + dock the helper DATs a live create() makes for this op, per the
@@ -1947,7 +1941,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                     # picked this file name, and in a shared output folder it may belong to
                     # an unrelated earlier build of an op with the same name.
                     body = authored or spec.get("stub", "")
-                    rel = f"{spec['file_dir']}/{child}.{spec['file_ext']}"
+                    rel = _PARTS.linked_name(spec, child)
                     found = self.output_dir / rel
                     if found.is_file():
                         self._unused_files.append(rel)
@@ -1968,11 +1962,12 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                     if body and dat == "text":
                         self._write_binary_text(f"{child_rel}.text", body)
                     elif body:
-                        rows = body if isinstance(body, list) else _PARTS.tsv_rows(body)
-                        self._write_binary_table(f"{child_rel}.table", rows)
+                        self._write_binary_table(f"{child_rel}.table", body)
                     parm = "?\n"
                 else:
-                    rel = f"{spec['file_dir']}/{child}.{spec['file_ext']}"
+                    # (another file where the usual one holds another text, ticket 97)
+                    rel = (parts.linked_as.get((id(op), spec.get("suffix", "")))
+                           if parts is not None else None) or _PARTS.linked_name(spec, child)
                     fpath = self.output_dir / rel
                     # Design-authored content is the source of truth. When the design carries
                     # none, an existing on-disk file is syncfile-authored work (a hand-edited
@@ -1980,7 +1975,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                     # Replacing a file the builder did not last write keeps a Backup/ copy
                     # first (output_guard) and the build's warnings say where.
                     if authored:
-                        self._guard().write(rel, authored.encode("utf-8"))
+                        self._guard().write(rel, (_PARTS.table_file_text(authored) if dat == "table"
+                                                  else authored).encode("utf-8"))
                     elif fpath.exists():
                         self.log(f"    [docking] {host_name}: keeping existing {fpath.name} "
                                  f"(design authors no {spec.get('role') or dat} content; not re-stubbing)")
@@ -2193,15 +2189,21 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         (_resolve_palette_source / _write_palette_network_file), which run after the
         relevant connections are registered — container-local connections only enter
         self.connections during _write_container."""
-        def walk(ops, containers, parent=None):
+        def walk(ops, containers, parent=None, inside_operators=False):
             for o in ops or []:
                 yield o, parent
+                if inside_operators and self._is_comp_with_children(o):
+                    inner_ops, _, inner_containers = _DESIGN.children(o)
+                    yield from walk(inner_ops, inner_containers, o.get("name"), True)
             for c in containers or []:
                 yield c, parent  # container-level palette reference (dict shape compatible)
                 inner_ops, _, inner_containers = _DESIGN.children(c)
-                yield from walk(inner_ops, inner_containers, c.get("name"))
+                yield from walk(inner_ops, inner_containers, c.get("name"), inside_operators)
 
-        for op, parent in walk(network.get("operators", []), network.get("containers", [])):
+        # A second pass for the inside of components listed among the operators: a name
+        # the first pass has seen keeps the component it had there.
+        lists = network.get("operators", []), network.get("containers", [])
+        for op, parent in [*walk(*lists), *walk(*lists, inside_operators=True)]:
             if not isinstance(op, dict):
                 continue
             name = op.get("name")
@@ -2282,10 +2284,6 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self._sort_expressions(network)
         top = self._design_tree(None, top_ops, network.get("containers", []) or [])
         top_names = self._scope_names(top_ops, network.get("containers", []) or [])
-        # ToxBuilder's `"parent"` field form: the named parents are containers too.
-        for o in top_ops:
-            if isinstance(o, dict) and o.get("parent"):
-                top_names[str(o["parent"]).strip("/").split("/")[-1]] = "comp"
         # The connection map is rebuilt here from each wire's one settled spelling, so
         # the wire the builder writes and the wire it declared are the same pair.
         self.connections = {}
@@ -2326,7 +2324,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         candidates = [c for c in containers if isinstance(c, dict)]
         candidates += [o for o in ops if self._is_comp_with_children(o)]
         for c in candidates:
-            if c.get("palette"):
+            if _WIRES.is_reference(c):
                 continue
             name = c.get("name", "container")
             c_ops, c_conns, c_nested = _DESIGN.children(c)
@@ -2390,14 +2388,15 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             w, problem = _WIRES.read_wire(conn, f"connections[{i}]")
             if problem:
                 raise ValueError(problem)
-            wires.append(dict(w, entry=f"{lists}[{i}]"))
+            wires.append(dict(w, entry=(None if path else self._inputs_at(conn))
+                              or f"{lists}[{i}]"))
         for o in carriers or ():
             if isinstance(o, dict):
                 got, problems = _WIRES.read_op_inputs(o, f"operator '{o.get('name')}'")
                 if problems:
                     raise ValueError(problems[0])
-                wires.extend(dict(w, entry=(f"{path}/{o.get('name')}.inputs[{w['at']}]" if path
-                                            else self._inputs_at(o, w["at"]))) for w in got)
+                wires.extend(dict(w, entry=self._inputs_at(o, w["at"]) or (
+                    f"{path}/{o.get('name')}.inputs[{w['at']}]" if path else None)) for w in got)
         for w in wires:
             key, key_src, number = self._settle_wire(scope_name, children, names, w["from"],
                                                      w["to"], w["input"], w["label"], w["entry"])
@@ -2599,7 +2598,6 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self._parts = None
         if not isinstance(network, dict):
             return network
-        self._inputs_at = _WIRES.inputs_at(network)
         meta = network.get("meta")
         self._place_root = str((meta if isinstance(meta, dict) else {}).get("root_comp")
                                or "project1")     # the root td_validate names a path from
@@ -2607,6 +2605,9 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                               roots=self._listed_roots(), specs=_load_docked_dats())
         if parts.problems:
             raise ValueError(" ".join(parts.problems))
+        self._inputs_at = _WIRES.inputs_at(network, parts.design.copies)
+        for sentence in parts.remarks:
+            self._warn(sentence)
         self._parts = parts
         return parts.design.network
 
@@ -2633,9 +2634,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         parts = getattr(self, "_parts", None)
         if parts is None:           # a direct call that skipped the build's entry point
             return
-        lost = _PARTS.missing(parts, self.project_dir, self.output_dir, self._linked_files)
+        lost = _PARTS.missing(parts, self.project_dir, self.output_dir)
         if lost:
-            raise ValueError(_PARTS.lost_parts_message(lost, self._artifact or ""))
+            raise ValueError(_PARTS.lost_parts_message(lost, self._artifact or "",
+                                                       self._linked_files))
 
     def _raise_on_unwritten_wires(self):
         """Fail the build when a declared wire is not in the file. Such a wire used to
@@ -3252,56 +3254,30 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         for w in _LAYOUT.overlap_advisories(self._placed):
             self._warn(w)
 
-    def _write_binary_table(self, rel_path: str, rows: list):
-        """Write a binary .table file for Table DAT in TD's native format.
+    def _write_binary_table(self, rel_path: str, rows):
+        """Write a binary .table file for Table DAT in TD's native format. ``rows`` is what
+        the design gives, a list or text (core/design_parts.table_rows).
 
-        Format discovered from working TD files:
-        - Header: "1\n*" + 3 padding bytes + 4 uint32 fields (unknown1, rows, cols, unknown2)
-        - Cell data: For each cell: type(4 bytes) + length(1 byte) + content + padding(3 bytes)
+        Read back from 70 tables TouchDesigner saved: "1\\n*", then numbers of four bytes
+        with the high byte first: 1, rows, columns, 0, and for each cell 2 (text), the
+        length and the bytes. (Ticket 97: the numbers were written low byte first and the
+        length as one byte, with three zero bytes after each text. That is the same file
+        while every number is below 256; a longer cell was a Python error, and more rows
+        or columns a table of another size.) The three zero bytes at the end are the
+        builder's own and stay: TouchDesigner reads such a file.
         """
         import struct
 
         file_path = self.project_dir / rel_path
         file_path.parent.mkdir(parents=True, exist_ok=True)
-
-        # Ensure rows is 2D list
-        if not rows:
-            rows = [[""]]
-        if not isinstance(rows[0], list):
-            rows = [[str(cell) for cell in rows]]
-
-        num_rows = len(rows)
-        num_cols = max(len(row) for row in rows) if rows else 1
-
-        # Build cell data
-        cell_data = bytearray()
+        rows = _PARTS.table_rows(rows) or [[""]]
+        columns = max(len(row) for row in rows)
+        data = bytearray(b"1\n*" + struct.pack(">4I", 1, len(rows), columns, 0))
         for row in rows:
-            for col_idx in range(num_cols):
-                cell = str(row[col_idx]) if col_idx < len(row) else ""
-                cell_bytes = cell.encode('utf-8')
-                cell_len = len(cell_bytes)
-
-                # Cell type (2 = string), then length byte, then string, then 3-byte padding
-                cell_data.extend(struct.pack('<I', 2))  # type = 2 (string)
-                cell_data.append(cell_len)  # length byte
-                cell_data.extend(cell_bytes)  # string content
-                # TD uses 3-byte padding after each cell content
-                cell_data.extend(b'\x00\x00\x00')
-
-        # Build header: "1\n*" + 3 padding + 4 uint32 fields
-        header = bytearray()
-        header.extend(b'1\n*')  # Version line with binary marker
-        header.extend(b'\x00\x00\x00')  # 3 padding bytes to 4-byte align
-        header.extend(struct.pack('<I', 1))  # Unknown field = 1
-        header.extend(struct.pack('<I', num_rows))
-        header.extend(struct.pack('<I', num_cols))
-        header.extend(struct.pack('<I', 0))  # Unknown field = 0
-
-        # Write binary file
-        with open(file_path, 'wb') as f:
-            f.write(header)
-            f.write(cell_data)
-
+            for cell in row + [""] * (columns - len(row)):
+                cell = cell.encode("utf-8")
+                data += struct.pack(">2I", 2, len(cell)) + cell
+        file_path.write_bytes(bytes(data) + b"\x00\x00\x00")
         self.toc_entries.append(rel_path)
 
     def _write_binary_text(self, rel_path: str, content: str):

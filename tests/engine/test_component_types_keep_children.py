@@ -258,7 +258,7 @@ def test_td_validate_knows_the_paths_the_build_writes(tmp_path, kind, family, to
     written = {"/project1/" + "/".join(p for p in (scope, name) if p)
                for scope, tiles in b._placed.items() for name, tile in tiles.items()
                if not tile[4]}
-    assert declared_paths(design, as_tox=tox) == written
+    assert declared_paths(design) == written
     assert "/project1/c/inside" in written and "/project1/box/c/inside" in written
 
 

@@ -269,14 +269,14 @@ PARENT_IS_A_SOP = {"operators": [{"name": "in1", "type": "inSOP"},
 
 
 def test_a_parent_that_is_no_component_is_not_written_as_one(tmp_path):
-    """The ``.tox`` build wrote ``COMP:inSOP`` for it. A ``.toe`` build reads no
-    ``"parent"`` and writes an In SOP."""
-    said = design_parts.settle(copy.deepcopy(PARENT_IS_A_SOP), as_tox=True).problems
+    """The ``.tox`` build wrote ``COMP:inSOP`` for it. A ``.toe`` build left the operator
+    beside it without a word (ticket 97)."""
+    said = design_parts.settle(copy.deepcopy(PARENT_IS_A_SOP)).problems
     assert len(said) == 1 and said[0].startswith("operators[0] ('in1')"), said
     assert "SOP:in" in said[0] and "not a component" in said[0]
-    assert design_parts.settle(copy.deepcopy(PARENT_IS_A_SOP)).problems == []
     assert said[0] in _refused(PARENT_IS_A_SOP)
-    assert _class_refusal(tmp_path, PARENT_IS_A_SOP, True) == said[0]
+    for tox in (False, True):
+        assert _class_refusal(tmp_path / str(tox), PARENT_IS_A_SOP, tox) == said[0]
 
 
 @pytest.mark.parametrize("parent", [

@@ -325,15 +325,13 @@ def cparm_text(base: str, fields: Dict[str, Field]) -> str:
 
 
 def design_item_list_findings(builder_json,
-                              token_of: Optional[Callable[[dict], Optional[str]]] = None,
-                              as_tox: bool = False):
+                              token_of: Optional[Callable[[dict], Optional[str]]] = None):
     """td_validate's half: [("error" | "warning", message)] for every list in a builder-shape
     design, at any depth, in the builder's words. The nodes are the ones the builder
-    writes, each with the parameters it merges and the token it writes (core/design.py;
-    ``as_tox`` reads the ``"parent"`` form as the .tox builder does). ``token_of(node)``
-    -> "POP:line" or None, when given, stands in for the token."""
+    writes, each with the parameters it merges and the token it writes (core/design.py).
+    ``token_of(node)`` -> "POP:line" or None, when given, stands in for the token."""
     findings = []
-    for node in _design.read(builder_json, as_tox=as_tox).in_design_order():
+    for node in _design.read(builder_json).in_design_order():
         params = node.params_or_none()     # None: the build refuses the node itself
         if params and not node.is_palette:
             name = str(node.raw.get("name") or node.raw.get("path") or "?")

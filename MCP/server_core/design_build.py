@@ -315,8 +315,10 @@ def with_table_data(design_like, table_data):
     beside ``network_design`` the argument never reached the builder and the Table DAT
     was built empty; beside ``design`` it replaced the design's own entries. Now both are
     kept, on either route. The design passed in is not written to. Ticket 153: rows that
-    are no ``{table name: rows}``, in either place, are refused and not left out."""
-    from core.design_parts import table_data_problem
+    are no ``{table name: rows}``, in either place, are refused and not left out. Which
+    rows a value stands for is ``core/design_parts.table_rows``, the one the builder asks
+    (ticket 97)."""
+    from core.design_parts import same_rows, table_data_problem
     if not table_data or not isinstance(design_like, dict):
         return design_like, None
     wrong = table_data_problem(table_data) or table_data_problem(design_like.get("table_data"))
@@ -324,10 +326,8 @@ def with_table_data(design_like, table_data):
         return None, {"status": "ERROR", "message": wrong}
     own = design_like.get("table_data")
     if isinstance(own, dict) and own and isinstance(table_data, dict):
-        def rows(value):
-            return [[str(c) for c in (r if isinstance(r, list) else [r])]
-                    for r in (value if isinstance(value, list) else [value])]
-        clash = sorted(n for n in table_data if n in own and rows(own[n]) != rows(table_data[n]))
+        clash = sorted(n for n in table_data
+                       if n in own and not same_rows(own[n], table_data[n]))
         if clash:
             return None, {
                 "status": "ERROR",

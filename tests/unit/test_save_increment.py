@@ -673,3 +673,282 @@ def test_a_script_save_with_both_numbers_free_goes_through(td_like, tmp_path):
     assert r["success"] is True, r.get("error")
     assert proj.calls == [(str(tmp_path).replace("\\", "/") + "/show.3.toe",)]
     assert proj.name == "show.4.toe"      # the preference is on: TouchDesigner's own bump
+
+
+# ---- ticket 79: the guard follows the script in order ------------------------------
+#
+# Code review of 2026-12-23, findings 17 and 19. The guard read the Increment Filename
+# preference once, before the script ran, and judged every save in the script with it,
+# each against the disk as it was then. So a script that switched the preference off
+# for its own save was refused, with a sentence that was not true for it; and a script
+# that switched the preference ON before its save, a save to None, and the same new
+# file saved twice all passed. Never run live: each failing case is the dialog.
+
+_SWITCHED_OFF = (
+    "ui.preferences['general.inc'] = 0\n"
+    "project.save('<dir>/show.3.toe')\n"
+    "ui.preferences['general.inc'] = 2\n"
+)
+_SWITCHED_OFF_TRY = (
+    "old = ui.preferences['general.inc']\n"
+    "ui.preferences['general.inc'] = 0\n"
+    "try:\n"
+    "    project.save('<dir>/show.3.toe')\n"
+    "finally:\n"
+    "    ui.preferences['general.inc'] = old\n"
+)
+_SWITCHED_OFF_IN_TRY = (
+    "old = td.ui.preferences['general.inc']\n"
+    "try:\n"
+    "    td.ui.preferences['general.inc'] = 0\n"
+    "    td.project.save(path='<dir>/show.3.toe')\n"
+    "finally:\n"
+    "    td.ui.preferences['general.inc'] = old\n"
+)
+
+
+@pytest.mark.parametrize("script", [_SWITCHED_OFF, _SWITCHED_OFF_TRY, _SWITCHED_OFF_IN_TRY])
+def test_a_script_that_switches_the_preference_off_for_its_save_is_allowed(
+        td_like, tmp_path, script):
+    """Finding 17: this save writes exactly the name asked, as
+    ``save_td_project(mode="increment")`` does itself. 1.14.0 allowed it."""
+    prefs = _Prefs(value=2)
+    r, proj = _script_save(td_like, tmp_path, script, {"show.4.toe": b"the user's show.4"},
+                           prefs=prefs)
+    assert r["success"] is True, r.get("error")
+    assert proj.name == "show.3.toe" and proj.pref_during_save == [0]
+    assert (tmp_path / "show.4.toe").read_bytes() == b"the user's show.4"
+    assert prefs["general.inc"] == 2
+
+
+def test_the_same_save_without_the_switch_is_still_refused(td_like, tmp_path):
+    r, proj = _script_save(td_like, tmp_path, "project.save('<dir>/show.3.toe')",
+                           {"show.4.toe": b"the user's show.4"})
+    assert r["success"] is False and proj.calls == []
+    assert "show.4.toe" in r["error"] and "(it is 2)" in r["error"]
+
+
+def test_a_save_after_the_script_switched_the_preference_back_on_is_judged_with_it(
+        td_like, tmp_path):
+    script = _SWITCHED_OFF + "project.save('<dir>/later.7.toe')\n"
+    prefs = _Prefs(value=0)
+    r, proj = _script_save(td_like, tmp_path, script, {"later.8.toe": b"the user's later.8"},
+                           prefs=prefs)
+    assert r["success"] is False
+    assert proj.calls == [] and prefs.writes == []        # refused before anything ran
+    assert "later.8.toe" in r["error"] and "already exists" in r["error"]
+    assert "the script sets it to 2 before this save" in r["error"]
+    assert "(it is" not in r["error"]                     # not the value read before the script
+
+
+def test_a_script_that_switches_the_preference_on_and_saves_is_refused(td_like, tmp_path):
+    """Finding 19: the mirror of finding 17. The preference read 0 before the script."""
+    script = "ui.preferences['general.inc'] = 1\nproject.save('<dir>/show.3.toe')\n"
+    prefs = _Prefs(value=0)
+    r, proj = _script_save(td_like, tmp_path, script, {"show.4.toe": b"the user's show.4"},
+                           prefs=prefs)
+    assert r["success"] is False
+    assert proj.calls == [] and prefs.writes == []
+    assert (tmp_path / "show.4.toe").read_bytes() == b"the user's show.4"
+    assert "show.4.toe" in r["error"] and "the script sets it to 1 before this save" in r["error"]
+    assert "(it is" not in r["error"]
+    assert 'save_td_project(mode="increment")' in r["error"] and "dialog" in r["error"]
+
+
+@pytest.mark.parametrize("change", [
+    "if True:\n    ui.preferences['general.inc'] = 0",              # in a branch
+    "for v in (0,):\n    ui.preferences['general.inc'] = v",        # in a loop
+    "def off():\n    ui.preferences['general.inc'] = 0\noff()",     # in a function
+    "ui.preferences['general.inc'] = int('0')",                     # not a number written out
+    "ui.preferences['general.inc'] -= 2",
+    "key = 'general.inc'\nui.preferences[key] = 0",                 # which preference?
+    "ui.preferences.resetToDefaults()",
+    # a handler ran after however much of the body ran
+    "try:\n    ui.preferences['general.inc'] = 0\n    op('/nothing').par.x\nexcept Exception:\n    pass",
+])
+def test_a_change_of_the_preference_the_guard_cannot_follow_counts_as_on(
+        td_like, tmp_path, change):
+    script = change + "\nproject.save('<dir>/show.3.toe')\n"
+    prefs = _Prefs(value=0)
+    r, proj = _script_save(td_like, tmp_path, script, {"show.4.toe": b"the user's show.4"},
+                           prefs=prefs)
+    assert r["success"] is False
+    assert proj.calls == [] and prefs.writes == []
+    assert "show.4.toe" in r["error"] and "cannot follow" in r["error"]
+    assert "(it is" not in r["error"]      # no value is named that the script may have changed
+    assert 'save_td_project(mode="increment")' in r["error"]
+
+
+def test_a_save_in_a_handler_is_judged_without_a_value_once_the_body_sets_the_preference(
+        td_like, tmp_path):
+    script = ("try:\n    ui.preferences['general.inc'] = 0\n    project.save('<dir>/a.1.toe')\n"
+              "except Exception:\n    project.save('<dir>/show.3.toe')\n")
+    r, proj = _script_save(td_like, tmp_path, script, {"show.4.toe": b"the user's show.4"},
+                           prefs=_Prefs(value=0))
+    assert r["success"] is False and proj.calls == []
+    assert "show.4.toe" in r["error"] and "cannot follow" in r["error"]
+
+
+def test_a_number_set_in_finally_is_the_value_after_the_try(td_like, tmp_path):
+    script = ("try:\n    ui.preferences['general.inc'] = 2\nfinally:\n"
+              "    ui.preferences['general.inc'] = 0\nproject.save('<dir>/show.3.toe')\n")
+    r, proj = _script_save(td_like, tmp_path, script, {"show.4.toe": b"the user's show.4"},
+                           prefs=_Prefs(value=2))
+    assert r["success"] is True, r.get("error")
+    assert proj.name == "show.3.toe"
+
+
+def test_a_save_in_a_function_is_not_followed_when_the_script_sets_the_preference(
+        td_like, tmp_path):
+    script = ("def snap():\n    project.save('<dir>/show.3.toe')\n"
+              "ui.preferences['general.inc'] = 2\nsnap()\n")
+    r, proj = _script_save(td_like, tmp_path, script, {"show.4.toe": b"the user's show.4"},
+                           prefs=_Prefs(value=0))
+    assert r["success"] is False and proj.calls == []
+    assert "show.4.toe" in r["error"] and "cannot follow" in r["error"]
+
+
+def test_a_change_of_another_preference_is_not_the_guard_s_business(td_like, tmp_path):
+    script = "ui.preferences['general.other'] = 1\nproject.save('<dir>/show.3.toe')\n"
+    r, proj = _script_save(td_like, tmp_path, script, {"show.4.toe": b"the user's show.4"},
+                           prefs=_Prefs(value=0))
+    assert r["success"] is True, r.get("error")
+    assert proj.name == "show.3.toe"
+
+
+@pytest.mark.parametrize("script, shown", [
+    ("project.save(None)", "project.save(None)"),
+    ("project.save(path=None)", "project.save(path=None)"),
+    ("td.project.save(None, saveExternalToxs=True)", "project.save(None)"),
+])
+def test_a_save_to_none_is_refused_as_a_save_with_no_path(td_like, tmp_path, script, shown):
+    """Finding 19. Not measured in TouchDesigner: if None is taken as no path, the
+    measurement is the save this guard exists to stop."""
+    r, proj = _script_save(td_like, tmp_path, script, {})
+    assert r["success"] is False and proj.calls == []
+    assert r["error"].startswith(
+        f"{shown} is taken as a save with no path, which is not allowed in "
+        "execute_python_script: it can open TouchDesigner's overwrite dialog. Whether "
+        "TouchDesigner takes None as no path was not measured; it is refused to be safe. ")
+    assert 'save_td_project(mode="increment")' in r["error"]
+
+
+@pytest.mark.parametrize("value", [0, 2])
+@pytest.mark.parametrize("second", ["'<dir>/snap.1.toe'", "'snap.1.toe'", "path='<dir>/snap.1.toe'"])
+def test_the_same_new_file_twice_in_one_script_is_refused(td_like, tmp_path, value, second):
+    """Finding 19: the file is not there when the script is read; the second save lands
+    on the file the first one wrote."""
+    script = f"project.save('<dir>/snap.1.toe')\nproject.save({second})\n"
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=value))
+    assert r["success"] is False and proj.calls == []
+    assert not (tmp_path / "snap.1.toe").exists() and not (tmp_path / "snap.2.toe").exists()
+    assert "snap.1.toe" in r["error"]
+    assert "an earlier project.save in this script writes" in r["error"]
+    assert "already exists" not in r["error"]
+    assert 'save_td_project(mode="increment")' in r["error"] and "dialog" in r["error"]
+
+
+def test_with_the_preference_on_a_numbered_save_writes_the_next_number_not_its_own(
+        td_like, tmp_path):
+    """Measured (ticket 15): asked for ``snap.2.toe`` TouchDesigner writes ``snap.3.toe``
+    and no ``snap.2.toe``. So a second save asked for ``snap.1.toe`` lands on a free
+    ``snap.2.toe``: refusing it would say something that is not true."""
+    script = "project.save('<dir>/snap.2.toe')\nproject.save('<dir>/snap.1.toe')\n"
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=2))
+    assert r["success"] is True, r.get("error")
+    assert len(proj.calls) == 2
+    assert (tmp_path / "snap.3.toe").exists() and (tmp_path / "snap.2.toe").exists()
+
+
+def test_with_the_preference_on_a_save_named_after_the_file_an_earlier_one_wrote_is_refused(
+        td_like, tmp_path):
+    """The first save, asked for ``snap.1.toe``, writes ``snap.2.toe``; the second names
+    that file. A save that names a file which is there is refused whatever the
+    preference, as for a file on disk."""
+    script = "project.save('<dir>/snap.1.toe')\nproject.save('<dir>/snap.2.toe')\n"
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=2))
+    assert r["success"] is False and proj.calls == []
+    assert "targets " in r["error"] and "snap.2.toe, which an earlier project.save in this script writes: the file exists by then" in r["error"]
+    assert "already exists" not in r["error"]
+
+
+@pytest.mark.parametrize("value", [0, 2])
+def test_the_unnumbered_file_a_numbered_save_writes_counts_as_written(td_like, tmp_path, value):
+    """Measured (ticket 15): every numbered save writes ``<base>.toe`` as well."""
+    script = "project.save('<dir>/snap.1.toe')\nproject.save('<dir>/snap.toe')\n"
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=value))
+    assert r["success"] is False and proj.calls == []
+    assert "snap.toe, which an earlier project.save in this script writes" in r["error"]
+
+
+@pytest.mark.parametrize("value, second", [(0, "snap.1.toe"), (2, "snap.2.toe"), (2, "snap.1.toe")])
+def test_the_two_arms_of_a_branch_are_not_compared_with_each_other(
+        td_like, tmp_path, value, second):
+    """Only one of them runs. Saying "an earlier save writes it" would not be true."""
+    script = (f"if len('a') == 1:\n    project.save('<dir>/snap.1.toe')\n"
+              f"else:\n    project.save('<dir>/{second}')\n")
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=value))
+    assert r["success"] is True, r.get("error")
+    assert len(proj.calls) == 1
+
+
+@pytest.mark.parametrize("first", [
+    "if len('a') == 2:\n    project.save('<dir>/snap.1.toe')",                 # a branch not taken
+    "for _ in ():\n    project.save('<dir>/snap.1.toe')",                      # a loop
+    "def snap():\n    project.save('<dir>/snap.1.toe')",                       # a function not called
+    "try:\n    project.save('<dir>/snap.1.toe')\nexcept Exception:\n    pass",  # may have stopped short
+])
+def test_a_file_a_save_may_have_written_is_said_as_may(td_like, tmp_path, first):
+    """A save in a branch, a loop, a function, or a ``try`` body with a handler may not
+    have run when the next one does. The refusal says "may write", not "writes"."""
+    script = first + "\nproject.save('<dir>/snap.1.toe')\n"
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
+    assert r["success"] is False and proj.calls == []
+    assert ("snap.1.toe, which another project.save in this script may write: the file "
+            "can exist by then, which can open TouchDesigner's overwrite dialog.") in r["error"]
+    assert "an earlier project.save in this script writes" not in r["error"]
+    assert 'save_td_project(mode="increment")' in r["error"]
+
+
+def test_a_handler_s_save_onto_the_file_the_body_asked_for_is_refused_as_may(td_like, tmp_path):
+    script = ("try:\n    project.save('<dir>/snap.1.toe')\n"
+              "except Exception:\n    project.save('<dir>/snap.1.toe')\n")
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
+    assert r["success"] is False and proj.calls == []
+    assert "which another project.save in this script may write" in r["error"]
+
+
+def test_two_handlers_are_not_compared_with_each_other(td_like, tmp_path):
+    script = ("try:\n    op('/nothing')\n"
+              "except KeyError:\n    project.save('<dir>/snap.1.toe')\n"
+              "except Exception:\n    project.save('<dir>/snap.1.toe')\n")
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
+    assert r["success"] is True, r.get("error")
+
+
+def test_a_save_under_a_preference_that_is_not_known_may_write_either_file(td_like, tmp_path):
+    """The preference cannot be read: the first save writes ``snap.1.toe`` or
+    ``snap.2.toe``. A second save asked for ``snap.2.toe`` may land on it."""
+    script = "project.save('<dir>/snap.1.toe')\nproject.save('<dir>/snap.2.toe')\n"
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(fail_read=True))
+    assert r["success"] is False and proj.calls == []
+    assert "snap.2.toe, which another project.save in this script may write" in r["error"]
+
+
+@pytest.mark.parametrize("value", [0, 2])
+def test_two_saves_to_two_free_names_in_one_script_still_pass(td_like, tmp_path, value):
+    script = "project.save('<dir>/a.1.toe')\nproject.save('<dir>/b.1.toe')\n"
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=value))
+    assert r["success"] is True, r.get("error")
+    assert len(proj.calls) == 2
+
+
+def test_a_relative_path_after_a_save_elsewhere_is_read_from_the_new_folder(td_like, tmp_path):
+    """The project moves to the folder of its first save, so the second, relative one
+    lands beside it."""
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b.1.toe").write_bytes(b"the user's b.1")
+    script = "project.save('<dir>/sub/a.1.toe')\nproject.save('b.1.toe')\n"
+    r, proj = _script_save(td_like, tmp_path, script, {}, prefs=_Prefs(value=0))
+    assert r["success"] is False and proj.calls == []
+    assert "b.1.toe" in r["error"] and "already exists" in r["error"]

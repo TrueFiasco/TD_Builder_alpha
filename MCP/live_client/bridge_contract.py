@@ -542,6 +542,81 @@ _ROWS = (
         shows="nothing: an older component lists each line of an error of several lines "
               "as its own entry",
         readme="lists every line of an error of several lines as its own entry"),
+    Capability(
+        key="compile_failure_beside_a_failed_callback", since="1.15.0", kind="cannot_tell",
+        tools=("get_cook_errors", "get_error_summary", "get_python_exceptions"),
+        shows="nothing: an older component drops a GLSL compile-failure record on a "
+              "callbacks DAT, or on the operator it is docked to, whose text holds the "
+              "failed callback's exception line",
+        readme="drops a compile-failure record that repeats a failed callback"),
+    Capability(
+        key="warning_of_a_gone_operator", since="1.15.0", kind="cannot_tell",
+        tools=("get_td_node_errors",),
+        shows="nothing: an older component tests a warning that names an operator which "
+              "is gone, as a repeat of a failed callback, by the path of the node asked for",
+        readme="by the path of the node asked for"),
+    # ---- 1.16.0 --------------------------------------------------------------
+    Capability(
+        key="cooking_off_refused", since="1.16.0", kind="cannot_tell",
+        tools=("update_td_node_parameters",),
+        shows="nothing: an older component switches allowCooking off on a component "
+              "that holds it, and its port closes",
+        readme="switches `allowCooking` off on a component that holds it"),
+    Capability(
+        key="script_saves_in_order", since="1.16.0", kind="cannot_tell",
+        tools=("execute_python_script",),
+        shows="nothing: an older component judges every project.save of a script with "
+              "the Increment Filename preference as read before the script, each against "
+              "the disk as it was then",
+        readme="judges every `project.save` of a script with the Increment Filename "
+               "preference as it was before the script"),
+    Capability(
+        key="script_save_none_refused", since="1.16.0", kind="cannot_tell",
+        tools=("execute_python_script",),
+        shows="nothing: an older component lets a script's project.save(None) through",
+        readme="lets `project.save(None)` through"),
+    Capability(
+        key="unread_result_answered", since="1.16.0", kind="cannot_tell",
+        tools=("execute_python_script", "exec_node_method"),
+        shows='nothing: an older component answers "Handler execution error" and records '
+              "no edit when a script's result or a method's return value raises while it "
+              "is read",
+        readme="records no edit when a script's `result` or a method's return value "
+               "cannot be read"),
+    Capability(
+        key="glsl_compiled", since="1.16.0", kind="does_it_here",
+        tools=("get_glsl_status",),
+        shows='a GLSL status has no "compiled", and says "ok" for an operator that has '
+              "no error: the client reads the Info DAT text the status carries, and "
+              "names a shader DAT that is not there",
+        present=_has_key("compiled"),
+        readme='calls a GLSL operator "ok" when nothing failed',
+        has_example={"is_glsl": True, "ok": True, "compiled": True},
+        lacks_example={"is_glsl": True, "ok": True}),
+    Capability(
+        key="glsl_receipt_compiled", since="1.16.0", kind="says",
+        tools=("create_td_node", "update_td_node_parameters"),
+        shows='the GLSL receipt after an edit has no "compiled", no compile failure, and '
+              "names no shader DAT that is not there",
+        present=_has_key("compiled"),
+        sentence=("No GLSL compile error on `{node}`. This webserver component is older "
+                  "than MCP API 1.16.0 and does not say whether the shader was compiled: "
+                  "check with get_glsl_status."),
+        readme="does not say in the receipt after an edit whether the shader was compiled",
+        has_example={"is_glsl": True, "compiled": True},
+        lacks_example={"is_glsl": True},
+        context={"node": "/project1/glsl1"}),
+    Capability(
+        key="glsl_empty_dat", since="1.16.0", kind="leaves_out",
+        tools=("get_glsl_status", "create_td_node", "update_td_node_parameters"),
+        shows='a GLSL status or receipt has no "shader_pars", and no source of it is '
+              'marked "empty": the client does not name an empty shader DAT and does '
+              "not say that no parameter names a DAT. Such an operator reads as no "
+              "compile result, or as the compile error TouchDesigner reports for it",
+        present=_has_key("shader_pars"),
+        readme="does not say that a shader DAT is empty",
+        has_example={"is_glsl": True, "shader_pars": ["computedat"]},
+        lacks_example={"is_glsl": True}),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

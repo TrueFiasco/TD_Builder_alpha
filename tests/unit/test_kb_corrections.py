@@ -364,7 +364,8 @@ def test_tracked_data_sizes_are_the_approved_ones():
     assert total("limits") == 1866
     assert sum(1 for o in ops if o.get("drop_menu_block")) == 4     # edit 14
     assert total("update") == 4                   # edit 17
-    assert total("menus") == 4885                 # edit 18
+    # edit 18; two fewer since typeface on Text TOP and Text COMP is a machine menu
+    assert total("menus") == 4885 - 2
     assert total("text_menus") == 3
     assert sum(len(w) for o in ops for w in o.get("former_words", {}).values()) == 11  # edit 19
 

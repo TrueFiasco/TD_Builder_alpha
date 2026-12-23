@@ -402,10 +402,14 @@ compares quietly against a run without it.
 ## Auth (D-A) — subscription only, no API key
 
 Lane M uses the maintainer's logged-in Claude CLI. A trial's process gets only
-the environment variables on a fixed list (`run_agent_eval.TRIAL_ENV_KEPT`);
-`ANTHROPIC_API_KEY`, other credentials and model overrides are not on it, so
-they are **dropped** — there is no API-key path anywhere in this harness, and
-the shipped product stays key-free. Lane M **never runs on fork PRs or hosted CI**.
+the environment variables on a fixed list of exact names
+(`run_agent_eval.TRIAL_ENV_KEPT`); `ANTHROPIC_API_KEY`, `HF_TOKEN`, other
+credentials and model overrides are not on it, so they are **dropped** — there
+is no API-key path anywhere in this harness, and the shipped product stays
+key-free. What can still hold a secret: `CLAUDE_CODE_OAUTH_TOKEN` (the login the
+trial runs on), a proxy address with a password in it, and, only in a scenario
+with `"surface": "live"`, the bridge's `TD_API_TOKEN` or `TD_API_TOKEN_FILE`
+(`TRIAL_ENV_KEPT_LIVE`). Lane M **never runs on fork PRs or hosted CI**.
 
 ## CI placement & promotion path
 
@@ -542,7 +546,9 @@ Before tagging any post-remediation release:
   drift allowed compared 6 before and 5 after (s18 now not compared), 0
   regressions.
 - **A trial's environment is a fixed list; two minutes for the server to start**
-  (ticket 80, 2026-12-23). `TRIAL_ENV_KEPT` replaces the list of names to drop;
+  (ticket 80, 2026-12-23). `TRIAL_ENV_KEPT` replaces the list of names to drop
+  (exact names only since ticket 98: whole families such as `HF_*` and `TD_*`
+  had let `HF_TOKEN` and the bridge's token into every trial);
   `TRIAL_ENV_SET` holds what every trial gets (auto-memory off, `MCP_TIMEOUT`,
   no CLI update). Claude Code's own "No such tool available" is no longer
   connection evidence (R-3). Checked free with the stand-in API: the requests

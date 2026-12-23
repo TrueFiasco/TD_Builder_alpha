@@ -3,7 +3,10 @@
 Each item of the ticket has its test here, on unusual inputs:
 
 * finding 9: a retry of ``create_td_node`` after a timeout, with a name
-  TouchDesigner cleans (``noise 1`` -> ``noise_1``), made a second node;
+  TouchDesigner cleans (``noise 1`` -> ``noise_1``), would make a second node.
+  NOT REAL: measured on TouchDesigner 2025.33550 (2026-12-23), ``create()`` cleans
+  nothing, it refuses such a name (``Illegal node name specified``) and makes no
+  node. The tool now refuses the name itself and gives the legal form;
 * finding 21: one parameter too large for a page made ``get_td_node_parameters``
   answer an empty page whose "call again with offset=N" never moved;
 * a script raising ``SystemExit`` left the bridge's handler and got no answer;
@@ -54,13 +57,30 @@ def service(monkeypatch):
 
 
 # =============================================================================
-# Finding 9: a retry of create_td_node after a timeout, name cleaned by TouchDesigner
+# Finding 9: create_td_node with a name a node cannot have
+#
+# Measured on TouchDesigner 2025.33550 (2026-12-23, in a scratch container):
+#   name asked   tdu.legalName   create(noiseTOP, name)
+#   "noise 1"    "noise_1"       tdError: Illegal node name specified
+#   "noise-1"    "noise_1"       tdError (same)
+#   "noise.1"    "noise_1"       tdError
+#   "noise#1"    "noise_1"       tdError
+#   "noise1 "    "noise1_"       tdError
+#   " noise1"    "_noise1"       tdError
+#   "nöise"      "n_ise"         tdError
+#   "noise/1"    "noise/1"       tdError (legalName leaves it; create() decides)
+#   "1noise", "Noise1", "noise_1": unchanged, created under that name
+# So a name is never cleaned on the way in, and a retry cannot make a second node.
 # =============================================================================
 
 def _legal_name(name):
     """What ``tdu.legalName`` does to a node name: every character a name cannot
     hold becomes an underscore."""
     return re.sub(r"[^A-Za-z0-9_]", "_", str(name))
+
+
+class _IllegalName(Exception):
+    """Stands in for TouchDesigner's ``tdError``."""
 
 
 class _Op:
@@ -74,17 +94,21 @@ class _Op:
 
 
 class _Parent:
-    """A component whose ``create`` names a node as TouchDesigner does: the name
-    cleaned, and a number added when that name is taken."""
+    """A component whose ``create`` names a node as TouchDesigner does: a name a
+    node cannot have is refused, and a number is added when the name is taken."""
 
     valid = True
     path = "/project1"
 
     def __init__(self):
         self.children = []
+        self.create_calls = []
 
     def create(self, node_type, name=None):
-        name = _legal_name(name) if name else "noise1"
+        self.create_calls.append(name)
+        if name and _legal_name(name) != name:
+            raise _IllegalName(f"Illegal node name specified Value:({node_type!r}, {name!r})")
+        name = name or "noise1"
         taken = {c.name for c in self.children}
         final, n = name, 1
         while final in taken:
@@ -104,34 +128,56 @@ def creating(service, monkeypatch):
     return types.SimpleNamespace(svc=service, parent=parent)
 
 
-def test_a_retry_with_a_name_touchdesigner_cleans_finds_the_first_node(creating):
-    first = creating.svc.create_node("/project1", "noiseTOP", "noise 1")
-    assert first["success"] is True and first["data"]["name"] == "noise_1"
-    # The client timed out and asks again, with the name as it first asked it.
+@pytest.mark.parametrize("asked, legal", [
+    ("noise 1", "noise_1"), ("noise-1", "noise_1"), ("noise.1", "noise_1"),
+    ("noise1 ", "noise1_"), (" noise1", "_noise1"), ("n\u00f6ise", "n_ise"),
+])
+def test_a_name_a_node_cannot_have_is_refused_with_its_legal_form(creating, asked, legal):
+    r = creating.svc.create_node("/project1", "noiseTOP", asked)
+    assert r["success"] is False
+    assert creating.parent.create_calls == [], "TouchDesigner was asked, and would have raised"
+    assert creating.parent.children == []
+    assert r["error"] == (
+        f"`{asked}` is not a name a node can have, and TouchDesigner refuses it. Nothing "
+        f"was created. With each character a node name cannot hold replaced by `_` it is "
+        f"`{legal}`. Call create_td_node again with `{legal}` or another legal name."
+    )
+    assert r["legalName"] == legal and "existing" not in r
+
+
+def test_the_refusal_names_the_node_that_carries_the_legal_form(creating):
+    """The case the review had in mind: ``noise_1`` is there and ``noise 1`` is asked
+    again. Nothing is made (on 33550 nothing could be), and the answer points at the
+    node there."""
+    assert creating.svc.create_node("/project1", "noiseTOP", "noise_1")["success"] is True
     again = creating.svc.create_node("/project1", "noiseTOP", "noise 1")
-    assert [c.name for c in creating.parent.children] == ["noise_1"], "the retry made a second node"
+    assert [c.name for c in creating.parent.children] == ["noise_1"]
+    assert creating.parent.create_calls == ["noise_1"]
     assert again["success"] is False
-    assert again["existing"]["name"] == "noise_1"
-    assert again["existing"]["path"] == "/project1/noise_1"
-    # The refusal says how the name asked became the name that is there.
-    assert "`noise 1`" in again["error"] and "`noise_1`" in again["error"]
-    assert "Nothing was created" in again["error"] and "timed out" in again["error"]
+    assert again["error"].endswith(
+        "it is `noise_1`. A node named `noise_1` already exists at /project1/noise_1 "
+        "(noiseTOP): use it, or call create_td_node again with another legal name."
+    )
+    assert again["existing"] == {"name": "noise_1", "type": "noiseTOP", "path": "/project1/noise_1"}
 
 
-def test_a_name_that_needs_no_cleaning_reads_as_before(creating):
+def test_a_legal_name_that_is_taken_reads_as_before(creating):
     creating.svc.create_node("/project1", "noiseTOP", "noise1")
     again = creating.svc.create_node("/project1", "noiseTOP", "noise1")
     assert again["error"].startswith("A node named `noise1` already exists at /project1/noise1")
+    assert "timed out" in again["error"] and "legalName" not in again
 
 
-def test_a_cleaned_name_that_is_free_is_created(creating):
-    made = creating.svc.create_node("/project1", "noiseTOP", "my node")
-    assert made["success"] is True and made["data"]["name"] == "my_node"
+@pytest.mark.parametrize("name", ["1noise", "Noise1", "noise_1"])
+def test_a_legal_name_is_created_under_that_name(creating, name):
+    made = creating.svc.create_node("/project1", "noiseTOP", name)
+    assert made["success"] is True and made["data"]["name"] == name
 
 
-def test_no_legal_name_helper_falls_back_to_the_exact_name(service, monkeypatch):
-    """An interpreter without ``tdu.legalName`` (or one that raises): the exact name
-    is still compared, and nothing fails."""
+def test_without_the_legal_name_helper_touchdesigner_decides(service, monkeypatch):
+    """An interpreter without ``tdu.legalName`` (or one that raises): a legal name
+    is created and then found taken as before, and a name a node cannot have goes
+    to ``create()``, whose refusal is passed on."""
     parent = _Parent()
     monkeypatch.setattr(api.td, "op", lambda path: parent)
     monkeypatch.setattr(service, "_get_node_summary", lambda n: {"name": n.name})
@@ -142,6 +188,9 @@ def test_no_legal_name_helper_falls_back_to_the_exact_name(service, monkeypatch)
     monkeypatch.setattr(api.tdu, "legalName", boom, raising=False)
     assert service.create_node("/project1", "noiseTOP", "noise1")["success"] is True
     assert service.create_node("/project1", "noiseTOP", "noise1")["success"] is False
+    with pytest.raises(_IllegalName):
+        service.create_node("/project1", "noiseTOP", "noise 1")
+    assert [c.name for c in parent.children] == ["noise1"]
 
 
 # =============================================================================
@@ -150,6 +199,9 @@ def test_no_legal_name_helper_falls_back_to_the_exact_name(service, monkeypatch)
 
 @pytest.mark.parametrize("script, shown", [
     ("print('before')\nraise SystemExit(3)", "SystemExit(3)"),
+    # In TouchDesigner 2025.33550 sys.exit() raises nothing (TouchDesigner replaces
+    # it: it prints "System exit requested with arguments: ..." and the script goes
+    # on, measured 2026-12-23). Here, in plain Python, it raises like the line above.
     ("import sys\nsys.exit()", "SystemExit()"),
     ("raise KeyboardInterrupt", "KeyboardInterrupt()"),
 ])
@@ -160,10 +212,10 @@ def test_a_script_that_exits_gets_an_error_answer(service, monkeypatch, script, 
     except BaseException as escaped:  # noqa: BLE001 - it would stop the whole test run
         pytest.fail(f"{escaped!r} left the handler: the request gets no answer")
     assert r["success"] is False
-    assert r["error"].startswith("Script execution failed: ")
-    assert shown in r["error"]
-    if "SystemExit" in shown:
-        assert "TouchDesigner was not closed" in r["error"]
+    assert r["error"].startswith(
+        f"Script execution failed: the script raised {shown}. That only stopped the "
+        "script: TouchDesigner was not closed and the connection still works."
+    )
     # Like any failed script: the session is marked dirty and the result is kept.
     assert service._dirty_since_snapshot is True
     kept = service.get_mutation_status(script_id="exit1")["data"]["script"]

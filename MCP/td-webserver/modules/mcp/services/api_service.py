@@ -169,35 +169,33 @@ def _bridge_refusal(path, action: str, around: bool = False) -> Optional[Result]
 	)
 
 
-def _cleaned_name(name: str) -> Optional[str]:
-	"""The name TouchDesigner gives a node asked for as ``name`` when that differs
-	(``tdu.legalName``: a character a name cannot hold becomes ``_``, so ``noise 1``
-	is created as ``noise_1``). None when the name stays as asked, or when it cannot
-	be worked out."""
+def _legal_form(name: str) -> Optional[str]:
+	"""``tdu.legalName(name)`` when it differs from ``name``, that is when ``name``
+	holds a character a node name cannot hold (``noise 1`` -> ``noise_1``). None when
+	the name is legal as asked, or when it cannot be judged.
+
+	Measured on TouchDesigner 2025.33550 (ticket 68): ``create()`` does NOT clean
+	such a name. It raises ``tdError: Illegal node name specified`` for every name
+	``tdu.legalName`` changes (space, ``-``, ``.``, ``#``, a letter outside ASCII,
+	a leading or trailing space) and makes nothing. ``noise/1`` is refused too,
+	though ``tdu.legalName`` leaves it alone; that one is left to ``create()``."""
 	try:
-		cleaned = tdu.legalName(name)
-	except Exception:  # noqa: BLE001 — no such helper: only the exact name is compared
+		legal = tdu.legalName(name)
+	except Exception:  # noqa: BLE001 — no such helper: create() decides
 		return None
-	return cleaned if isinstance(cleaned, str) and cleaned and cleaned != name else None
+	return legal if isinstance(legal, str) and legal and legal != name else None
 
 
 def _child_named(parent, name: str):
-	"""The child of ``parent`` a node asked for as ``name`` would collide with, or
-	None: the child named exactly ``name``, else the child that carries the name
-	TouchDesigner would clean ``name`` to (ticket 68: a retry of ``noise 1`` after a
-	timeout found no ``noise 1``, and made ``noise_2`` beside the first ``noise_1``).
-	Compares names, so wildcard characters in ``name`` match nothing but themselves
-	(``parent.op()`` would treat them as a pattern)."""
+	"""The child of ``parent`` named exactly ``name``, or None. Compares names, so
+	wildcard characters in ``name`` match nothing but themselves (``parent.op()``
+	would treat them as a pattern)."""
 	try:
-		children = list(getattr(parent, "children", None) or [])
+		for child in getattr(parent, "children", None) or []:
+			if getattr(child, "name", None) == name:
+				return child
 	except Exception:  # noqa: BLE001 — a parent that cannot list: leave it to create()
 		return None
-	for wanted in (name, _cleaned_name(name)):
-		if wanted is None:
-			continue
-		for child in children:
-			if getattr(child, "name", None) == wanted:
-				return child
 	return None
 
 
@@ -1963,6 +1961,11 @@ class TouchDesignerApiService(IApiService):
 		# the type there. TouchDesigner's create() would add a number (noise1 ->
 		# noise2), so a retry after a timeout made a second node.
 		if node_name is not None:
+			# Ticket 68: a name a node cannot have is refused here, with its legal
+			# form, instead of by TouchDesigner's "Illegal node name specified".
+			legal = _legal_form(node_name)
+			if legal is not None:
+				return self._name_not_legal(node_name, legal, _child_named(parent_node, legal))
 			taken = _child_named(parent_node, node_name)
 			if taken is not None:
 				return self._name_taken(taken, node_name)
@@ -2044,20 +2047,35 @@ class TouchDesignerApiService(IApiService):
 		with contextlib.suppress(Exception):
 			docked = [str(getattr(d, "name", "")) for d in (getattr(taken, "docked", None) or [])]
 		helpers = f", with docked {', '.join(docked)}" if docked else ""
-		there = str(getattr(taken, "name", node_name))
-		# Ticket 68: the name asked is not a legal node name, and the name
-		# TouchDesigner would give instead is the one that is taken.
-		cleaned = (
-			f"TouchDesigner would name a node asked for as `{node_name}` `{there}` "
-			"(a character a node name cannot hold becomes `_`). "
-		) if there != node_name else ""
 		return error_result(
-			f"{cleaned}A node named `{there}` already exists at {path} ({op_type}{helpers}). "
+			f"A node named `{node_name}` already exists at {path} ({op_type}{helpers}). "
 			"Nothing was created. Use it (get_td_node_parameters / "
 			f"update_td_node_parameters on {path}), or choose another name. If an earlier "
 			"create_td_node call timed out, this may be the node it made.",
-			{"existing": {"name": there, "type": op_type,
+			{"existing": {"name": str(getattr(taken, "name", node_name)), "type": op_type,
 						  "path": path, "docked": docked}},
+		)
+
+	@staticmethod
+	def _name_not_legal(node_name: str, legal: str, taken) -> Result:
+		"""The refusal for a name a node cannot have (ticket 68): the legal form, and
+		the node that already carries it when there is one."""
+		details = {"legalName": legal}
+		if taken is None:
+			then = f"Call create_td_node again with `{legal}` or another legal name."
+		else:
+			path = str(getattr(taken, "path", ""))
+			op_type = str(getattr(taken, "OPType", "") or type(taken).__name__)
+			then = (
+				f"A node named `{legal}` already exists at {path} ({op_type}): use it, or "
+				"call create_td_node again with another legal name."
+			)
+			details["existing"] = {"name": legal, "type": op_type, "path": path}
+		return error_result(
+			f"`{node_name}` is not a name a node can have, and TouchDesigner refuses it. "
+			f"Nothing was created. With each character a node name cannot hold replaced "
+			f"by `_` it is `{legal}`. {then}",
+			details,
 		)
 
 	def delete_node(self, node_path: str) -> Result:
@@ -2457,9 +2475,12 @@ class TouchDesignerApiService(IApiService):
 					# access to this module's own globals; td/tdu are injected into local_vars.
 					exec(code, local_vars)
 				except BaseException as caught:  # noqa: BLE001
-					# Ticket 68: SystemExit (sys.exit(), exit(), quit()) and
+					# Ticket 68: SystemExit (``raise SystemExit``, exit(), quit()) and
 					# KeyboardInterrupt are not Exceptions. They left this handler,
 					# so the request got no answer and the session stayed unmarked.
+					# Measured on 2025.33550: sys.exit() raises nothing there.
+					# TouchDesigner replaces it by a function that prints "System
+					# exit requested with arguments: ..." and the script goes on.
 					exec_error = caught
 			if exec_error is not None:
 				# R1: the script may have mutated the graph before raising — flag
@@ -2475,10 +2496,8 @@ class TouchDesignerApiService(IApiService):
 					message = f"Script execution failed: {str(exec_error)}"
 				else:
 					message = (
-						f"Script execution failed: the script raised {exec_error!r}"
-						+ (" (sys.exit(), exit() or quit())"
-						   if isinstance(exec_error, SystemExit) else "")
-						+ ". That only stopped the script: TouchDesigner was not closed "
+						f"Script execution failed: the script raised {exec_error!r}. "
+						"That only stopped the script: TouchDesigner was not closed "
 						"and the connection still works."
 					)
 				message += undo_steps.failure_note(undo_report)

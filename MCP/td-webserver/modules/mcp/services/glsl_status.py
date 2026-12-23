@@ -209,8 +209,9 @@ class GlslStatusService:
 
     def _capped_project_ops(self, root: Any, lane: str) -> list:
         """All project ops, truncated at ``_PROJECT_SCAN_CAP``. TouchDesigner's own
-        interface (/ui, /sys: about 32,000 ops, which used up the cap on their
-        own) is not walked: ``utils.td_errors.project_ops``. A cap hit is LOGGED —
+        interface (/ui, /sys: about 32,000 ops) is not walked:
+        ``utils.td_errors.project_ops`` (on 2025.33550 ``td.root.findChildren()``
+        left it out already, so the count is the same). A cap hit is LOGGED —
         past the cap either lane silently misses (a shader DAT / a cross-container
         consumer), and that must at least be visible. Raises whatever findChildren
         raises; each caller keeps its own degrade story (error_result vs

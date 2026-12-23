@@ -608,7 +608,13 @@ def test_glsl_status_keeps_an_error_of_several_lines_together(glsl_service):
 
 def test_the_shader_file_scan_does_not_walk_the_interface(glsl_service, net):
     """A DAT in /ui synced to a file of the same name is not the project's shader,
-    and /ui and /sys (about 32,000 operators) are not walked at all."""
+    and /ui and /sys (about 32,000 operators) are not walked at all.
+
+    This stand-in's root hands /ui and /sys back from ``findChildren()``. The root
+    of TouchDesigner 2025.33550 does not (measured 2026-12-23: 847 operators from
+    ``op('/').findChildren()``, none of them under /ui or /sys), so there the old
+    plain walk scanned the same operators. The test holds the rule for a
+    TouchDesigner that does hand them back."""
     theirs = net.add("/ui/dialogs/pixel", "textDAT")
     theirs.par.file = Par("C:/TouchDesigner/ui/pixel.glsl")
     walked = []

@@ -111,12 +111,11 @@ client's wait cannot be collected with `get_mutation_status(script_id=…)`, and
 client says so in one line.
 A component older than 1.15.0 checks a script's `project.save(path)` against the
 file named only (not the next number, which TouchDesigner writes while its
-Increment Filename preference is on, and not the `path=` form), makes a second
-node when a `create_td_node` whose name it cleans (`noise 1` becomes `noise_1`)
-is sent again, gives no answer to a script that raises `SystemExit`, lists every
-line of an error of several lines as its own entry in `get_glsl_status`, and walks
-`/ui` and `/sys` when `get_glsl_status` looks for a shader file. Nothing in the
-client says so: swap the component.
+Increment Filename preference is on, and not the `path=` form), passes on
+TouchDesigner's own `Illegal node name specified` for a `create_td_node` name a
+node cannot have, gives no answer to a script that raises `SystemExit`, and lists
+every line of an error of several lines as its own entry in `get_glsl_status`.
+Nothing in the client says so: swap the component.
 
 ## Request size limit
 
@@ -397,8 +396,10 @@ the same fields (`kind`, `path`, `named`, `found`, `name`, `op_type`, `message`,
 `/sys` are handed back apart unless the caller asks for them. `get_td_node_errors`,
 `get_cook_errors`, `get_error_summary`, `get_python_exceptions` and
 `get_glsl_status` are views over it; their answers are as before, except that
-`get_glsl_status` now gives an error of several lines as one entry and no longer
-walks `/ui` and `/sys` when it looks for the operators fed by a shader file.
+`get_glsl_status` now gives an error of several lines as one entry. Its search for
+the operators a shader file feeds leaves `/ui` and `/sys` out by the same rule; on
+TouchDesigner 2025.33550 `op('/').findChildren()` left them out already, so that
+search scans the same operators as before.
 
 ## Creating a node with a name that is taken
 
@@ -410,11 +411,13 @@ first attempt made the node, instead of making a second one. Scripts are not
 affected: `create()` in a script still adds a number. A component older than
 1.10.0 adds the number (`noise1` -> `noise2`); the client says so.
 
-Since MCP API 1.15.0 the check also knows the name TouchDesigner would give: a
-character a node name cannot hold becomes `_` (`tdu.legalName`), so `noise 1` is
-created as `noise_1`, and a second `create_td_node` for `noise 1` is told that
-`noise_1` is there. Before, the retry found no node named `noise 1` and made
-`noise_2`.
+A `node_name` a node cannot have (`noise 1`, `noise-1`, `noise.1`: any name
+`tdu.legalName` changes) is refused by TouchDesigner itself: measured on
+2025.33550, `create()` raises `Illegal node name specified` and makes nothing; it
+does not clean the name. Since MCP API 1.15.0 the tool refuses such a name before
+TouchDesigner is asked and gives the legal form (`noise_1`), and names the node
+that already carries it when there is one. `noise/1` is refused by TouchDesigner
+too, though `tdu.legalName` leaves it alone; that answer is still TouchDesigner's.
 
 ## The node tools leave this component alone
 

@@ -10,15 +10,18 @@
   failures, Engine COMP problems and failed Python callbacks through one function
   (`collect` in the component's `utils/td_errors.py`), which gives every finding the same
   fields. The rule that makes a compile-failure warning an error, the Engine COMP read
-  and the callback read each existed two or three times. The tools answer as before
-  (their answers on one test network were written down first and still hold), with two
-  changes: `get_glsl_status` gives an error or warning of several lines as **one** entry
-  of `errors` / `warnings` (it was one entry per line, and only the last line named the
-  operator), and `get_glsl_status(file_path=…)` and the compile receipt after an edit no
-  longer walk TouchDesigner's own `/ui` and `/sys` when they look for the operators a
-  shader feeds (those 32,000 operators used up the scan's limit of 8,000; "scanned N
-  ops" in the not-found answer now counts the project only). `GLSL COMPILE FAILED` and
-  `GLSL COMPILE OK` read as before.
+  and the callback read each existed two or three times. The tools answer as before:
+  their answers on one test network were written down first and still hold, and on
+  TouchDesigner 2025.33550 the 1.14.0 and the 1.15.0 component, side by side in one
+  project, gave the same bytes for all five tools on a network with a shader that does
+  not compile, a failed callback, a warning and a plain error. One change:
+  `get_glsl_status` gives an error or warning of several lines as **one** entry of
+  `errors` / `warnings` (it was one entry per line, and only the last line named the
+  operator). The search for the operators a shader file feeds
+  (`get_glsl_status(file_path=…)`, the compile receipt) now leaves `/ui` and `/sys` out
+  by the same rule as the error tools; on 2025.33550 a walk from the root left them out
+  already (measured: 847 operators both ways), so its answers are the same there.
+  `GLSL COMPILE FAILED` and `GLSL COMPILE OK` read as before.
 - **A `.toe` build embeds its shader text by default** (ticket 72; behaviour change, owner
   ruling 2026-12-23: "Embed by default"). A `.toe` built with no `standalone` key is now
   one self-contained file, as a `.tox` already was: its docked shader, script and table
@@ -380,20 +383,28 @@
   number after the one asked.` and names `save_td_project(mode="increment")`, as the
   other two do.
 - **Smaller faults of the live tools, each with its test** (ticket 68; MCP API 1.15.0).
-  - `create_td_node`: sent again after a timeout with a name TouchDesigner cleans
-    (`noise 1` is created as `noise_1`), it found no node named `noise 1` and made
-    `noise_2`. The check now also looks for the cleaned name, and the refusal starts
-    ``TouchDesigner would name a node asked for as `noise 1` `noise_1` ``.
+  - `create_td_node`: the review expected TouchDesigner to clean a name such as
+    `noise 1` to `noise_1`, so that a call sent again after a timeout would make a
+    second node. Measured on 2025.33550 it does not happen: `create()` refuses every
+    such name (`Illegal node name specified`) and makes nothing. The tool now refuses
+    the name itself, before TouchDesigner is asked, and gives the legal form: `` `noise
+    1` is not a name a node can have, and TouchDesigner refuses it. Nothing was
+    created. With each character a node name cannot hold replaced by `_` it is
+    `noise_1`. `` followed by what to do (use that name, or the node that already
+    carries it). Before, the answer was `INTERNAL: Handler execution error: Illegal
+    node name specified …`.
   - `get_td_node_parameters`: one parameter too large for a page (a long expression)
     gave an empty page whose "call again with offset=N" named the same offset for ever.
     A long expression is shortened like a long value, an entry that still cannot fit is
     replaced by `[this value is too large for one answer (N bytes as JSON); read it with
     a script]`, and a page always holds at least one entry.
-  - `execute_python_script`: a script that raised `SystemExit` (`sys.exit()`, `exit()`,
-    `quit()`) or `KeyboardInterrupt` got no answer at all. It now gets `Script execution
-    failed: the script raised SystemExit(3) (sys.exit(), exit() or quit()). That only
-    stopped the script: TouchDesigner was not closed and the connection still works.`,
-    with what it printed before.
+  - `execute_python_script`: a script that raised `SystemExit` (`raise SystemExit`,
+    `exit()`, `quit()`) or `KeyboardInterrupt` got no answer at all. It now gets `Script
+    execution failed: the script raised SystemExit(3). That only stopped the script:
+    TouchDesigner was not closed and the connection still works.`, with what it printed
+    before. (`sys.exit()` raises nothing in TouchDesigner 2025.33550: TouchDesigner
+    replaces it, it prints `System exit requested with arguments: …` and the script
+    goes on.)
   - `exec_node_method` and `get_td_class_details`: an answer cut at the answer limit now
     says `The JSON above is cut in the middle, so it does not parse: read it as text.`
     A cut method result no longer advises to "print less"; it says to call the method in

@@ -115,7 +115,13 @@ def project_roots(root: Any) -> List[Any]:
 def project_ops(root: Any) -> List[Any]:
 	"""Every operator of the project under ``root``. /ui and /sys (about 32,000
 	operators of TouchDesigner's own interface) are not walked at all. Raises what
-	``findChildren`` raises."""
+	``findChildren`` raises.
+
+	Measured on TouchDesigner 2025.33550: ``op('/').findChildren()`` leaves /ui and
+	/sys out by itself (847 operators from the root of the test project, against
+	22,635 under /ui and 9,563 under /sys when asked there), so there this returns
+	the same operators as the plain walk it replaced. It states the rule here
+	instead of relying on that."""
 	found: List[Any] = []
 	for top in project_roots(root):
 		found.append(top)

@@ -319,6 +319,17 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **The skill installer stays inside the skill folders it manages** (ticket 69,
+  `scripts/install_skills.py`). A damaged manifest could steer a delete out of them:
+  a file entry `"../x"` deleted a file beside the skill folder, and an absolute entry
+  deleted that file and then looped for ever. Every skill name and file entry is now
+  checked when the manifest is read, and a bad one stops the run with nothing changed
+  (`Stopped: the manifest … lists a file outside the folder of skill alpha-skill: '../x'`).
+  A link or junction anywhere inside a skill folder, not only the folder itself, now
+  leaves that skill alone (`sub inside the folder is a link or junction; left alone`),
+  and a linked backups folder stops the run; before, `install` wrote through a junction
+  and `uninstall` deleted through it. The tests make real junctions on Windows, inside
+  pytest's temporary folder only.
 - **Every live tool call answers about 0.4 s sooner.** Each call builds a new HTTP
   client, and httpx loaded the whole certificate bundle for each one: about 450 ms on
   Windows, although TouchDesigner is reached over plain HTTP. The clients now share one

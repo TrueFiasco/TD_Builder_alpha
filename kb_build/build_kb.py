@@ -5,6 +5,7 @@ Runs the implemented §6 ingesters in plan order, accumulates condensed pointer
 chunks, and stages the rebuilt KB under ``New KB build/Output/KB``:
   vector_db/                  — ChromaDB collection ``td_unified`` (MiniLM)
   operators.json              — identity/hydration registry (name-integrity GT)
+  operators.base.json.xz      — the registry this build started from, for the next build
   knowledge_graph_enhanced.gpickle — reused shipped graph (adapter load only)
   manifest.json               — model, counts, chunk_type/store histograms
   sources.lock.json           — pinned inputs (sha256 + size) + TD build
@@ -30,6 +31,7 @@ from pathlib import Path
 from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import base_registry
 import common as C
 import corrections
 import opsnippets
@@ -262,6 +264,18 @@ def registry_header(meta: dict, n_operators: int, td_build: str) -> dict:
     return out
 
 
+def stage_registry(idn, out_dir: Path, td_build: str, page_stats: dict) -> None:
+    """Write the Identity's registry into ``out_dir`` as operators.json, and the registry it
+    started from beside it for the next build (base_registry.py)."""
+    idn.raw["metadata"] = registry_header(idn.raw.get("metadata"), len(idn.operators), td_build)
+    # `parser_version` above is the 2025 parse of the operator pages; this says
+    # which parse wrote the page records' text and names in this build.
+    idn.raw["metadata"]["concept_pages"] = wiki_pages.summary(page_stats)
+    (out_dir / "operators.json").write_text(
+        json.dumps(idn.raw, indent=2, ensure_ascii=False), encoding="utf-8")
+    base_registry.keep(idn.source_path, out_dir)
+
+
 def write_sources_lock(inputs: list[Path], out_dir: Path, td_build: str):
     recs = []
     for p in sorted(set(inputs), key=lambda x: str(x)):
@@ -376,12 +390,7 @@ def main():
     # runtime get_parameter_detail resolves tuplet codes (lag1=0.2) and the staged
     # registry matches the chunks. Classes are preserved; the concept (page)
     # records were read again above (wiki_pages.refresh).
-    idn.raw["metadata"] = registry_header(idn.raw.get("metadata"), len(idn.operators), td_build)
-    # `parser_version` above is the 2025 parse of the operator pages; this says
-    # which parse wrote the page records' text and names in this build.
-    idn.raw["metadata"]["concept_pages"] = wiki_pages.summary(page_stats)
-    (out_dir / "operators.json").write_text(
-        json.dumps(idn.raw, indent=2, ensure_ascii=False), encoding="utf-8")
+    stage_registry(idn, out_dir, td_build, page_stats)
     print(f"[operators] registry source={idn.source_path.name}  "
           f"operators={len(idn.operators)}  tuplet components injected={idn.tuplets_injected}  "
           f"rules/fixes={idn.param_rules_applied}  docked summaries={idn.docked_attached}")

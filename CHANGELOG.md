@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Changed
+- **A KB build can start from the KB of an earlier build** (ticket 77; build only). A build
+  writes its notes and corrections into the registry it reads, so over an earlier build's
+  output a removed note stayed, a reworded one was there twice, and the corrections of the
+  last TouchDesigner build showed under the new ones. Each build now keeps the registry it
+  started from beside its output (`operators.base.json.xz`, 1.3 MB; nothing else reads it),
+  and the next build and `reground_operators.py` start from that. A registry a build wrote is
+  refused before anything is written; the regrounding used to replace the only copy of the
+  right one. A release after 0.2.2 must contain the new file (`kb_build/README.md`).
 - **KB build: guide and page text reaches search** (ticket 73; build code only, takes
   effect at the next KB rebuild, no KB was built here). Five faults ticket 56's count found:
   - *Authoring guides are split, not cut.* Every section of the ten `Write a …` guides was

@@ -512,6 +512,35 @@
   The entry of ticket 81 below and a comment in `kb_build/user_components.py` said a button
   has no default. A button that a saved expression or binding sets keeps that expression
   as its default; both texts say so now, and the reader itself is unchanged.
+- **A live edit that would delete an expression is not sent, and one without an answer is
+  said to be possible still** (tickets 190 and 194, the live client's half; no component
+  change, so it helps with the component a project already holds).
+  - A parameter value given as an object is checked before `update_td_node_parameters` or
+    `create_td_node` sends anything, the read of the error check included. An expression
+    needs `expr`, a bind `bindExpr` or `expr`, a constant `val` or `value`. Until now
+    `{"mode": "expression", "expression": "..."}` deleted the parameter's expression, made
+    it a constant and counted it as updated. A wrong object stops the whole call; the reason
+    names each one with the right form. An object without a mode is refused too (`{"raw": X}`
+    stays): a number does not take one, but a text parameter then holds the text `{'a': 1}`
+    (measured on TouchDesigner 2025.33550). The client does not know the parameter's type,
+    so it refuses either.
+    What `get_td_node_parameters` gives under `_expressions` goes out as it is, an
+    export, an `eval_error` and an unused `expr` beside `bindExpr` included; an entry with
+    a mode and no text says nothing to write and is refused.
+  - The text of `update_td_node_parameters` states the form; `create_td_node` points to it.
+  - When the read of the errors before an edit gets no answer within 5 s, the edit is not
+    sent and the answer says so, for all six tools with an error check. It was sent all the
+    same, to run when TouchDesigner answers again. After any other fault of that read the
+    edit goes ahead, as before. `TD_LIVE_ERROR_CHECK=0` sends edits without the read.
+  - After a time-out or a lost connection, create, update, delete, wire and save say that
+    the edit may still be carried out and that `get_mutation_status` tells whether it was
+    (an edit under `last_mutation`, a save under `last_snapshot`). The sentences for scripts
+    and methods are unchanged.
+  - The request size limit counts the bytes that are sent. Japanese text was counted at
+    twice its size and refused at half the limit.
+  - Recorded live answers: 14 changed (`check.before_timeout`, `every.*.no_answer_in_time`
+    and `every.*.connection_lost` of the five tools, `status_line.create_td_node.read_error`,
+    and the byte count in two `request_too_large`), four added.
 - **The guard on KB notes checks menu words written bare** (ticket 131; a test and the build's
   README, no note changes). A menu word without quotes passed however it was misspelt. Now a
   bare word one letter from a menu word of five letters or more is reported, and so is any

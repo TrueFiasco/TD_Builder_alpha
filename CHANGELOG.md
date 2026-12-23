@@ -1040,6 +1040,13 @@
   program keeps in the environment. It now keeps a fixed list (`TRIAL_ENV_KEPT`) and drops
   the rest; `preflight.py` prints what it leaves out. A free check found that the fifteen
   had not changed what a model was sent.
+  - *No key by its family name* (ticket 98, finding 37 of the same review). The first list
+    kept every name beginning with `TD_`, `HF_`, `EMBEDDING_`, `RS_`, `UNIFIED_`, `XDG_`,
+    `TORCH_` and ten more, so `HF_TOKEN` and `TD_API_TOKEN` reached every trial. The list
+    now holds exact names. The bridge's address and token go only to a scenario with
+    `"surface": "live"` (`TRIAL_ENV_KEPT_LIVE`). What can still hold a secret is the CLI's
+    own login and a proxy address with a password in it. A test compares the list with the
+    settings our servers read. `EVAL_TESTS_FLOOR` goes from 249 to 252.
   - One trial of the second A/B round ran without a single tool: Claude Code gives a tool
     server 30 seconds to start. A trial now sets `MCP_TIMEOUT` to 120 seconds.
   - A trial whose server is missing is an ERROR also when the model calls one of our tools

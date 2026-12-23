@@ -600,6 +600,17 @@ def test_a_stub_file_of_the_wrong_shape_counts_as_missing(content, capsys):
     assert len(_log_lines(capsys)) == 1                                   # said once, with the file
 
 
+def test_a_stub_file_nested_too_deep_counts_as_missing(capsys):
+    """Python's JSON reader raises RecursionError on a file nested deep enough, not a
+    ValueError: every get_operator_info answered "internal error" (ticket 133, item 6)."""
+    gp.STUBS_PATH.write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
+    assert _ask(operator_name="Particle")["name"] == "Particle SOP"
+    d = _ask(operator_name="Extensions")
+    assert d["stub"].startswith("intro0 intro1") and "no stub" in d["stub_note"]
+    lines = _log_lines(capsys)
+    assert len(lines) == 1 and "cannot be read as JSON" in lines[0], lines
+
+
 def test_a_stub_entry_of_the_wrong_shape_counts_as_no_stub_for_its_page_alone(capsys):
     doc = json.loads(json.dumps(STUBS))
     doc["pages"]["Extensions.htm"] = "a text"

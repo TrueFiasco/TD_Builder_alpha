@@ -117,9 +117,10 @@ _PARM_BINDING_BIT = 0x200
 
 
 def _parm_mode(td_mode) -> str:
-    """The mode in use: the last two bits of the mode number, 0 to 3. The names are the ones
-    expand_toe_file's summary shows and the td-network-analysis skill explains; "reference"
-    is an exported parameter. The one place that reads these bits (ticket 134)."""
+    """The mode in use: the last two bits of the mode number, 0 to 3. Read live in 2025.33550
+    (ticket 134): par.mode agreed on 40 of 40 saved parameters, ten of each mode. The names
+    are the ones expand_toe_file's summary shows and the td-network-analysis skill explains;
+    "reference" is an exported parameter. The one place that reads these bits."""
     return ("constant", "expression", "reference", "bind")[td_mode & 3]
 
 

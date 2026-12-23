@@ -45,6 +45,16 @@ After setting up or editing an extension, read `comp.extensions` and the compone
 `scriptErrors()` in a later call: a `None` in the list is a block that is empty or did
 not build.
 
+### Script operators
+
+A failed Python callback (Script CHOP/DAT `onCook`, an Execute DAT) leaves `errors()`
+and `warnings()` empty; its traceback is only in `scriptErrors()` of the DAT holding
+it. `get_error_summary`, `get_cook_errors` and `get_td_node_errors` list it once, with
+that DAT and the op it is docked to; `get_td_node_errors` on the Script CHOP reads its
+callbacks DAT too. A Script operator that cooks once and never again, cooks every frame
+or needs state between cooks: see the Script operator rows of
+[errors-and-symptoms.md](errors-and-symptoms.md).
+
 ### Time and name patterns in a script
 
 - **The time step.** For the seconds since the last frame use `absTime.stepSeconds`. It is

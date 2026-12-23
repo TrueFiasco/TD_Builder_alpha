@@ -69,6 +69,19 @@ def test_critic_prose_uses_the_same_pass_marks():
         assert float(m.group(1)) == scoring["pass_threshold"]
 
 
+def test_critique_patterns_uses_the_configs_pass_marks():
+    """The critic's config lists critique_patterns.yaml as its expertise, whose
+    approval_thresholds still passed creative and technical reviews at 0.65 where the
+    config passes them at 0.75 (ticket 133, item 5)."""
+    cfg = yaml.safe_load(_read(AGENTS / "experts" / "critic" / "config.yaml"))["review_types"]
+    patterns = yaml.safe_load(_read(AGENTS / "expertise" / "critique_patterns.yaml"))
+    marks = patterns["approval_thresholds"]
+    # final_approval is not held here: 0.95 there ("high bar for rigorous testing"),
+    # 0.75 in the config; which is meant is not decided (pull request of ticket 133).
+    for name in ("creative_review", "technical_review"):
+        assert marks[name]["overall_threshold"] == cfg[name]["overall_threshold"], name
+
+
 # --- 2. one name for shader / DAT text ----------------------------------------
 
 def test_the_taught_names_are_the_builders_own():

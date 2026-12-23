@@ -154,6 +154,21 @@ RECIPES = [
         "hydrate": "find_operator_examples('lfoCHOP_Class')",
     },
     {
+        # Ticket 25's salvaged speed line (ticket 133, item 7), from the Speed CHOP's
+        # own KB record: a rate in, a running total out, added up on every frame it cooks.
+        "id": "speed_control_smooth",
+        "title": "A speed control that changes smoothly (Speed CHOP)",
+        "text": "RECIPE — A speed control that changes smoothly. Time multiplied by a speed "
+                "(absTime.seconds * speed, or uTime * uSpeed in a shader) jumps whenever the "
+                "control moves, and nothing reports it: the whole product is worked out again. "
+                "Feed the control into a Speed CHOP instead and use its output: it adds the "
+                "speed up frame by frame, so a new speed only changes how fast the value moves "
+                "on from where it is. Keywords: speed control, smooth speed change, phase, "
+                "integrate speed, time times speed jumps, uTime uSpeed.",
+        "ops": ["Speed CHOP"],
+        "hydrate": "find_operator_examples('speedCHOP_Class')",
+    },
+    {
         "id": "blend_modes_composite",
         "title": "Composite layers using blend modes",
         "text": "RECIPE — Composite layers using different blend modes. Stack layers with a Composite "

@@ -59,3 +59,16 @@ def test_build_md_documents_execute_dat_gotchas():
     assert "onPulse" in text
     assert "source-blind" in text
     assert "ONLY on UI edits" not in text
+
+
+def test_python_md_holds_what_the_skill_map_sends_there_for_a_script_operator():
+    """SKILL.md's map row sends "a Script operator" to python.md, which said nothing of
+    them (ticket 133, item 8). The failed-callback paragraph lives there now, moved from
+    glsl.md and not copied, and points to the Script operator rows of the symptoms table."""
+    row = next(line for line in _read(_SKILL_DIR / "SKILL.md").splitlines()
+               if "a Script operator" in line)
+    assert "(python.md)" in row
+    text = _read(_SKILL_PYTHON)
+    part = text.split("### Script operators", 1)[1].split("\n### ", 1)[0]
+    assert "scriptErrors()" in part and "(errors-and-symptoms.md)" in part
+    assert "A failed Python callback" not in _read(_SKILL_DIR / "glsl.md")

@@ -11,7 +11,8 @@ logger = logging.getLogger(__name__)
 
 from paths import resolve_td_tool, td_tool_missing_error
 
-from .toe_builder_bridge import ToeBuilderBridge, _truthy, _LAYOUT, COMP_TILE_W, COMP_TILE_H
+from .toe_builder_bridge import (ToeBuilderBridge, _truthy, _DESIGN, _LAYOUT, COMP_TILE_W,
+                                 COMP_TILE_H)
 
 # Hang-guard for the toecollapse subprocess. Generous (toecollapse is normally fast);
 # this only catches a genuinely stuck process so the build can't block forever. NOTE:
@@ -79,23 +80,10 @@ osversion 10
             # Group operators by parent, write containers first, then children
             # =================================================================
 
-            # Step 1: Identify parent containers and group children
-            parent_containers = {}  # parent_name -> list of child operators
-            root_operators = []     # operators without parent field
-            container_ops = {}      # name -> operator (for container creation)
-
-            for op in flat_operators:
-                parent = op.get("parent")
-                if parent:
-                    # Normalize parent name (strip leading slashes, path prefixes)
-                    parent = parent.lstrip("/").split("/")[-1]
-                    if parent not in parent_containers:
-                        parent_containers[parent] = []
-                    parent_containers[parent].append(op)
-                else:
-                    root_operators.append(op)
-                    # Track if this is a container that will have children
-                    container_ops[op.get("name")] = op
+            # Step 1: Identify parent containers and group children (core/design.py, the
+            # one reading of the "parent" form): parent name -> the operators that name
+            # it, the operators that name none, and those by name.
+            parent_containers, root_operators, container_ops = _DESIGN.parent_groups(network)
 
             # Step 2: Write parent containers first (create directories)
             for parent_name in parent_containers.keys():

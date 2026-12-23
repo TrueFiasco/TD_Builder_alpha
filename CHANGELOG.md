@@ -667,10 +667,10 @@
   every other file has exactly one row in it with a first cell that says something
   (`map`); a file beside `SKILL.md` of more than 100 lines lists its `##` sections in its
   first 20 lines (`table-of-contents`); a line of 80 characters or more may not stand in
-  two files of one skill (`repeated-line`, one home per fact). Two known faults, both in
-  text ticket 113 rewrites: `reference.md` has no table of contents, and the line each
-  domain file opens with is 93 characters in seven files. Ticket 113's pull request deletes
-  both entries.
+  two files of one skill (`repeated-line`, one home per fact). On the folder as ticket 112
+  left it the rules found two faults (`reference.md` had no table of contents; seven domain
+  files opened with the same 93-character line); ticket 113 had removed both, so the lint
+  passes on `main` with no known faults.
 - **A setup page for Claude Code** (`docs/SETUP/claude-code.md`): both servers with
   `claude mcp add`, the token, the local-only lock, installing the skill, a first check
   and removal. Every command on it was run on Windows; it says what was not run.

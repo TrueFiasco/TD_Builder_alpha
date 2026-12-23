@@ -81,21 +81,6 @@
     }
   },
 
-  "_known_faults_comment": "Each entry excuses one exact fault: {rule, skill, detail, reason, removed_by}, where skill is the skill folder and detail the wrong value the lint prints. Any other fault fails, including a new one of the same kind. When the fault is fixed the entry must go: the lint reports a leftover entry as rules-stale. Empty from 2026-12-19 (ticket 22 renamed the network-analysis folder) until 2026-12-23, when ticket 114's new rules found two faults in text that ticket 113 rewrites.",
-  "known_faults": [
-    {
-      "rule": "table-of-contents",
-      "skill": "Agents/td-builder-howto",
-      "detail": "reference.md",
-      "reason": "reference.md (126 lines) predates the table-of-contents rule of ticket 114 and lists none of its five sections at its top. It is the file the second slice of the restructure folds into the domain files and deletes, so a contents list written now would go with it.",
-      "removed_by": "ticket 113 (draft B of the guidance restructure), which folds reference.md into the domain files; that pull request deletes this entry, and any domain file it makes longer than 100 lines needs its own contents list"
-    },
-    {
-      "rule": "repeated-line",
-      "skill": "Agents/td-builder-howto",
-      "detail": "This file is part of the `td-builder-howto` skill. [SKILL.md](SKILL.md) says when to read it.",
-      "reason": "The orientation line each domain file opens with (ticket 112) is 93 characters and stands in all seven domain files. It is a signpost, not a fact, but it is a copy all the same, and the rule cannot tell them apart.",
-      "removed_by": "ticket 113 (draft B of the guidance restructure), whose work in progress already shortens the line below 80 characters; that pull request deletes this entry"
-    }
-  ]
+  "_known_faults_comment": "Each entry excuses one exact fault: {rule, skill, detail, reason, removed_by}, where skill is the skill folder and detail the wrong value the lint prints. Any other fault fails, including a new one of the same kind. When the fault is fixed the entry must go: the lint reports a leftover entry as rules-stale. Empty since 2026-12-19, when ticket 22 renamed the network-analysis folder. Ticket 114's rules (2026-12-23) found two faults on the folder as ticket 112 left it (reference.md had no contents list; seven domain files opened with the same 93-character line); ticket 113 removed both before 114 merged, so no entry was needed.",
+  "known_faults": []
 }

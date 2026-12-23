@@ -6,7 +6,7 @@ limits CI applies. One good skill passes; one bad skill per rule fails with
 that rule's id. The rules for a skill that is a folder (ticket 114: budgets per
 file, linked from SKILL.md itself, anchors, the map, tables of contents,
 repeated lines) have a section each. The last tests run the lint on this repo:
-it passes, and every fault it excuses is one ticket 113 removes.
+it passes with nothing excused.
 """
 from __future__ import annotations
 
@@ -702,17 +702,13 @@ def test_repeated_lines_can_be_switched_off(tmp_path, rules):
 # ---------------------------------------------------------------------------
 # This repo
 # ---------------------------------------------------------------------------
-def test_repo_skills_pass():
-    """Both skills pass. What is excused is only what ticket 113 removes (it
-    folds reference.md away and shortens the line each domain file opens with);
-    its pull request deletes those entries, or the lint fails as rules-stale."""
+def test_repo_skills_pass_with_no_known_faults():
+    """Both skills pass and nothing is excused: a fault that came back would fail
+    here rather than hide in known_faults."""
+    assert REAL_RULES["known_faults"] == []
     faults, known, n = skill_lint.lint(REPO, REAL_RULES)
     assert faults == [], "\n".join(f"{f.path}:{f.line} [{f.rule}] {f.message}" for f in faults)
-    assert n == 2
-    assert len(known) == len(REAL_RULES["known_faults"])
-    for entry in REAL_RULES["known_faults"]:
-        assert entry["skill"] == "Agents/td-builder-howto"
-        assert "ticket 113" in entry["removed_by"]
+    assert known == [] and n == 2
     howto = REPO / "Agents" / "td-builder-howto"
     assert len(list(howto.rglob("*.md"))) >= 2, "the worked detail moved out of SKILL.md is gone"
 

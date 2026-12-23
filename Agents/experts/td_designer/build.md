@@ -754,7 +754,7 @@ The keys in `table_data` MUST **exactly match** the Table DAT operator `name` fi
     {"name": "config_table", "type": "table", "family": "DAT"}
   ],
   "table_data": {
-    "configTable": [["header"], ["value"]]  // ERROR: "configTable" != "config_table"
+    "configTable": [["header"], ["value"]]  // REFUSED: the design has no operator of that name
   }
 }
 ```

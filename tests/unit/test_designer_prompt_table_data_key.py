@@ -100,6 +100,16 @@ def test_the_prompt_quotes_the_refusal_of_its_own_wrong_example():
         + sentence)
 
 
+def test_the_remark_in_the_wrong_example_uses_the_refusals_words():
+    rule = _rule()
+    _, wrong = examples(rule)
+    (key,) = wrong["table_data"]
+    (sentence,) = refused_with(wrong)
+    remark = re.search(rf'^\s*"{re.escape(key)}":.*//\s*REFUSED: (.+?)\s*$', rule, re.M)
+    assert remark, "the WRONG key carries no `// REFUSED: ...` remark"
+    assert remark.group(1) in sentence, (remark.group(1), sentence)
+
+
 def test_the_prompt_names_both_tools_beside_the_sentence():
     # Both give it: tests/engine/test_validate_and_build_agree_on_wires.py holds that.
     rule = _rule()

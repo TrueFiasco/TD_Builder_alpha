@@ -1596,6 +1596,50 @@ def _param_type(p: dict) -> str:
     return p.get("type") or ("group" if _is_group(p) else "unknown")
 
 
+def _starts_elsewhere(p: dict):
+    """(declared default, starting value, where it points) in words, for a parameter that a
+    new operator does not start at its declared default; None where the KB does not say so.
+
+    The KB's `starts_at` holds `val` or `expr`, and `points_at` when the value names an
+    operator (kb_build/README.md). No field says nothing: the device and window operators
+    were not measured."""
+    starts = p.get("starts_at")
+    if not isinstance(starts, dict) or not ("val" in starts or "expr" in starts):
+        return None
+
+    def words(v):
+        return repr(v) if isinstance(v, str) else json.dumps(v)
+
+    where = ""
+    if starts.get("points_at"):
+        names = {"own_operators": "an operator inside the component itself",
+                 "touchdesigner": "a component built into TouchDesigner",
+                 }.get(starts["points_at"], "an operator")
+        where = f" It names {names}, which a built file may not hold."
+    return (words(p.get("default")),
+            words(starts["val"]) if "val" in starts else f"the expression {starts['expr']}",
+            where)
+
+
+def _starts_build() -> str:
+    """The TouchDesigner build the starting values were read on, as people know it
+    ("2025.33550"); "" when the KB does not name one."""
+    build = getattr(knowledge_graph, "starts_measured_on", "") or ""
+    return build.removeprefix("099.")
+
+
+def _default_note(p: dict) -> dict:
+    """get_parameter_detail's line beside `default`, or nothing."""
+    found = _starts_elsewhere(p)
+    if not found:
+        return {}
+    default, start, where = found
+    build = _starts_build()
+    measured = f" (measured on TouchDesigner {build})" if build else ""
+    return {"default_note": f"Declared default {default}; a new operator starts at "
+                            f"{start}{measured}.{where}"}
+
+
 def _find_param_code(wiki_params, code: str):
     """Exact, case-insensitive lookup of ``code`` in a wiki_parameters dict OR list.
 
@@ -1615,6 +1659,7 @@ def _find_param_code(wiki_params, code: str):
                 "description": p.get("description", "No description available"),
                 "section": p.get("section", ""),
                 "default": p.get("default"),
+                **_default_note(p),
                 "options": _build_menu_options(p),
                 "range": p.get("range"),
                 # Hard limits only (TouchDesigner clamps outside them).
@@ -1641,14 +1686,31 @@ def _find_param_code(wiki_params, code: str):
     return None
 
 
+def _param_records(wiki_params) -> list:
+    """(code, record) of a wiki_parameters dict OR list."""
+    items = (wiki_params.items() if isinstance(wiki_params, dict) else
+             [(p.get("code"), p) for p in wiki_params or [] if isinstance(p, dict)])
+    return [(c, p) for c, p in items if isinstance(p, dict)]
+
+
+def _starting_values(wiki_params) -> dict:
+    """The short get_operator_info's list: the parameters a new operator does not start at
+    their declared default, each with both values."""
+    out = {}
+    for code, p in _param_records(wiki_params):
+        found = _starts_elsewhere(p)
+        if found:
+            default, start, where = found
+            out[code] = f"{start} (declared default {default})" + (f".{where}" if where else "")
+    return out
+
+
 def _current_param_code(wiki_params, old: Optional[str]) -> Optional[str]:
     """What TouchDesigner calls a parameter it renamed: 'inset' on an Extrude POP is
     'taper'. None when ``old`` is not a former name on this operator."""
-    items = (wiki_params.items() if isinstance(wiki_params, dict) else
-             [(p.get("code"), p) for p in wiki_params or [] if isinstance(p, dict)])
     want = (old or "").lower()
-    return next((c for c, p in items if isinstance(p, dict)
-                 and want in (p.get("former_names") or [])), None)
+    return next((c for c, p in _param_records(wiki_params)
+                 if want in (p.get("former_names") or [])), None)
 
 
 def _param_codes_of(wiki_params) -> list:
@@ -3688,6 +3750,9 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     "summary": info.get("summary") or info.get("description", "")[:200],
                     "parameters": params_compact,
                 }
+                starts = _starting_values(wiki_params)
+                if starts:
+                    compact_info["new_operator_starts_at"] = starts
                 # Whether exemplars exist is cheap and steers the next call
                 # (find_operator_examples); carry it when the KB has it.
                 for _k in ("example_count", "has_examples", "lifecycle", "successor"):
@@ -3699,6 +3764,12 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     "For everything (every parameter's description, can be large): "
                     "get_operator_info(..., compact=false)."
                 )
+                if starts:
+                    build = _starts_build()
+                    compact_info["_note"] += (
+                        " new_operator_starts_at: these parameters of an operator just made in "
+                        f"TouchDesigner{' ' + build if build else ''} do not stand at their "
+                        "declared default.")
                 if guide_pointer:
                     compact_info["guide_page"] = guide_pointer
                 return [TextContent(

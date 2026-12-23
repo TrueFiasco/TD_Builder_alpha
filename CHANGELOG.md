@@ -615,6 +615,14 @@
   `kb_build/gen_starting_values.py`, none is typed by hand, and none comes from the machine it was
   measured on. No search text changes, and no answer of the server is changed here; the long
   forms (`compact=false`) pass the field on.
+- **The lookup answers say what a new operator starts with** (ticket 127; takes effect with the
+  next KB, which carries the field). An agent that asked for the default of `tz` on a Camera COMP
+  read 0, while a new camera stands at 5. `get_parameter_detail` now has a `default_note` beside
+  `default`: "Declared default 0.0; a new operator starts at 5.0 (measured on TouchDesigner
+  2025.33550)." The short `get_operator_info` lists such parameters with both values under
+  `new_operator_starts_at`. A value that names an operator a built file may not hold says so.
+  Where the KB has no such field both answers stay as they were: for the 65 device and window
+  operators that were not measured, and for the whole of KB 0.2.2. No tool description changes.
 - **The documents no longer say the live bridge cannot be kept to this machine.**
   Three places said the Web Server DAT binds every interface and cannot be
   restricted. Measured on TouchDesigner 2025.33070: left blank, its Local Address

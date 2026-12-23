@@ -92,6 +92,32 @@ class Entry(NamedTuple):
     names: tuple = ()
 
 
+def split_list(param_name, value) -> Optional[tuple]:
+    """How the build splits a list given for a parameter: (``RESOLUTION``, ``VECTOR`` or
+    ``INDEXED``, the names it goes by as ``Entry.names`` has them). None for a value that is
+    no list, and for a list the build writes as one text."""
+    if not isinstance(value, (list, tuple)):
+        return None
+    lower = str(param_name).lower()
+    if lower == "resolution":
+        return RESOLUTION, ("resolutionw", "resolutionh")
+    if lower in VECTOR_PARAMS and len(value) > 1:
+        return VECTOR, tuple(VECTOR_PARAMS[lower])
+    if lower in INDEXED_PARAMS:
+        return INDEXED, (INDEXED_PARAMS[lower],)
+    return None
+
+
+def component_names(param_name, value) -> Optional[tuple]:
+    """The name each component of a list is written under, or None (``split_list``). A
+    vector has as many as TouchDesigner gives it: a component beyond them is not written."""
+    split = split_list(param_name, value)
+    if split is None:
+        return None
+    kind, names = split
+    return tuple(f"{names[0]}{i + 1}" for i in range(len(value))) if kind == INDEXED else names
+
+
 def entries(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
             strict: bool = True) -> Iterator[Entry]:
     """Each parameter of ``params`` on its way into the file, in the order written.
@@ -122,23 +148,9 @@ def entries(params: dict, td_type: str, op_type: str, owner: str, *, resolve=Non
             if strict:
                 raise
             continue
-        lower = param_name.lower()
-        # Handle resolution specially
-        if lower == "resolution" and isinstance(param_value, (list, tuple)):
-            yield Entry(RESOLUTION, param_name, "", param_value, inline_expression,
-                        ("resolutionw", "resolutionh"))
-            continue
-
-        if lower in VECTOR_PARAMS and isinstance(param_value, (list, tuple)) \
-                and len(param_value) > 1:
-            yield Entry(VECTOR, param_name, "", param_value, inline_expression,
-                        tuple(VECTOR_PARAMS[lower]))
-            continue
-
-        # Handle indexed params like fromrange: [0, 1] -> fromrange1: 0, fromrange2: 1
-        if lower in INDEXED_PARAMS and isinstance(param_value, (list, tuple)):
-            yield Entry(INDEXED, param_name, "", param_value, inline_expression,
-                        (INDEXED_PARAMS[lower],))
+        split = split_list(param_name, param_value)
+        if split is not None:
+            yield Entry(split[0], param_name, "", param_value, inline_expression, split[1])
             continue
 
         # The name it is written under: the KB-derived resolver, then the sibling rule

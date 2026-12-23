@@ -96,7 +96,7 @@ def _said(design) -> list:
 
 def _refused(design) -> list:
     with pytest.raises(DesignError) as stop:
-        FormatConverter().from_builder(copy.deepcopy(design))
+        FormatConverter(registry=object()).from_builder(copy.deepcopy(design))
     return list(stop.value.problems)
 
 
@@ -258,7 +258,7 @@ def test_flags_that_are_null_are_no_flags(tmp_path, tox):
     Python error on it."""
     design = {"operators": [{**NOISE, "flags": None}]}
     assert _said(design) == []
-    assert [o.flags.viewer for o in FormatConverter().from_builder(design).operators] == [False]
+    assert [o.flags.viewer for o in FormatConverter(registry=object()).from_builder(design).operators] == [False]
     _class_build(tmp_path, design, tox)
 
 
@@ -292,15 +292,15 @@ def test_a_parent_that_is_a_component_has_no_problem(parent):
 @pytest.mark.parametrize("root", [None, 5, [], {}, True, "", " "], ids=repr)
 def test_a_root_name_that_is_not_text_is_project1(root):
     design = {**_inside({"name": "x", "type": "TOP:noise"}), "meta": {"root_comp": root}}
-    network = FormatConverter().from_builder(copy.deepcopy(design))
+    network = FormatConverter(registry=object()).from_builder(copy.deepcopy(design))
     assert network.metadata.root_comp == "project1"
-    judged = FormatConverter().operator_types(copy.deepcopy(design))[1]
+    judged = FormatConverter(registry=object()).operator_types(copy.deepcopy(design))[1]
     assert "/project1/c/x" in [o["path"] for o in judged]
 
 
 def test_a_top_level_operator_with_no_name_is_judged():
     design = {"operators": [dict(NOISE), {"type": "TOP:zzmade"}, {"type": "noise"}]}
-    unreadable, judged = FormatConverter().operator_types(design)
+    unreadable, judged = FormatConverter(registry=object()).operator_types(design)
     assert [(o["family"], o["type"], o["location"]) for o in judged] \
         == [("TOP", "noise", "operators[0]"), ("TOP", "zzmade", "operators[1]")]
     assert len(unreadable) == 1

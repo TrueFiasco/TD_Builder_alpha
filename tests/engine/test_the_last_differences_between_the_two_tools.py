@@ -78,13 +78,13 @@ def _stopped(tmp_path, design, tox) -> str:
 
 def _refused(design) -> list:
     with pytest.raises(DesignError) as stop:
-        FormatConverter().from_builder(copy.deepcopy(design))
+        FormatConverter(registry=object()).from_builder(copy.deepcopy(design))
     return list(stop.value.problems)
 
 
 def _references(design) -> list:
     """(sentence, place) of each finding of td_validate's reference stage."""
-    network = FormatConverter().from_builder(copy.deepcopy(design))
+    network = FormatConverter(registry=object()).from_builder(copy.deepcopy(design))
     return [(e.message, e.location) for e in ReferenceValidator().validate(network).errors]
 
 
@@ -150,8 +150,8 @@ def test_the_build_says_the_same_with_the_place_and_writes_nothing(case, tox, tm
         f"{said.rstrip('.')} ({place})." for said, place in _sentences(rows))
 
 
-def test_a_component_with_nothing_inside_says_none():
-    design = {"operators": [T("a"), B("c", connections=[W("x", "y")])]}
+def test_a_design_with_no_operator_at_all_says_none():
+    design = {"operators": [], "connections": [W("x", "y")]}
     said = [s for s, _ in _references(design)]
     assert len(said) == 2 and all(s.endswith("Operators there: none.") for s in said), said
 
@@ -214,7 +214,7 @@ def test_a_containers_entry_with_a_name_that_is_none_is_refused(name, tmp_path):
 @BOTH
 def test_a_containers_entry_that_leaves_the_name_out_is_still_container(tox, tmp_path):
     design = {"containers": [{"operators": [T("a")]}]}
-    FormatConverter().from_builder(copy.deepcopy(design))
+    FormatConverter(registry=object()).from_builder(copy.deepcopy(design))
     _build(tmp_path, design, tox)
     assert any(f.endswith("/container/a.n") for f in _files(tmp_path)), _files(tmp_path)
 
@@ -237,7 +237,8 @@ def test_a_wire_sentence_holds_no_empty_name(key, unnamed):
     inner = {"operators": [B("op3", *ins("in1", "in2")), T("n")], "connections": [W("n", "op3")]}
     if key == "operators":
         inner.update(type="base", family="COMP")
-    design = {"operators": [{**B("comp1"), key: [{**inner, **unnamed}]}]}
+    design = {"containers": [{"name": "comp1", "operators": [T("z")],
+                              **{key: [{**inner, **unnamed}]}}]}
     said = wires.design_wire_problems(design)
     assert len(said) == 1, said
     part = "container" if key == "containers" and not unnamed else f"{key}[0]"

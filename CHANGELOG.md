@@ -833,6 +833,18 @@
 - **What is tested, and what is not** (`docs/WHAT_IS_TESTED.md`): operating systems,
   Python, TouchDesigner builds, clients and kinds of project, each line from CI, the
   tests or a dated record. A pull request that adds or removes live coverage updates it.
+- **Agent eval: which files of a skill were read** (ticket 116). The how-to skill is now a
+  core with files beside it, and the A/B report gave one number for all reads together.
+  `ab_report.py` now lists every file of the skill: in how many trials it was read, in how
+  many before the first build, and in how many the task called for it but it was not read.
+  Reads that failed are listed apart, by the name the model tried. What a task calls for is
+  in `eval/agent_eval/expected_skill_files.json` (s02, s04, s06 and s07); it is advisory and
+  changes no verdict, scenario or baseline. A skill-arm run records the files its skill had
+  (`arm.skill_files`), so a file nobody opened shows too. `preflight.py` reads every Markdown
+  file of a skill under test and fails when one cannot be read. A skill file read by a
+  relative path was recorded under a wrong name; it now has the same name as an absolute
+  read. In the report's first table `reads` now counts only reads that worked. No model was
+  run. `EVAL_TESTS_FLOOR` goes from 252 to 262.
 - **One page with every ticket** (`scripts/ticket_board.py`). It reads every ticket map
   named in a local sources file (ticket folders on disk or on a branch, and the defect
   triage board), checks each status against the pull requests it names on GitHub, and

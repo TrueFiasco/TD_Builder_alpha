@@ -102,6 +102,15 @@ def skills_identity(skill_dirs) -> dict:
     return {"skills": sorted(d.name for d in dirs), "skills_hash": h.hexdigest()}
 
 
+def skill_markdown_files(skill_dirs) -> list:
+    """Every Markdown file of the skill folders, as a trial's model finds them:
+    "<folder name>/<relative path>", sorted. Same folders left out as above."""
+    return sorted(f"{d.name}/{f.relative_to(d).as_posix()}"
+                  for d in map(Path, skill_dirs) for f in d.rglob("*")
+                  if f.is_file() and f.suffix.lower() == ".md"
+                  and not _skill_file_skipped(f, d))
+
+
 # Never part of a skill: version-control and Python cache folders.
 SKILL_COPY_IGNORE = (".git", "__pycache__")
 

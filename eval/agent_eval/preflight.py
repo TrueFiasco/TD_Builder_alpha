@@ -14,6 +14,8 @@ calls. Then it reports:
     Code cuts descriptions when the skill list is too long, and says nothing)
   * skill arm: whether each staged skill loads FROM the trial's skills folder,
     and whether each skill in ~/.claude/skills can be loaded (it must not)
+  * skill arm: whether the model can Read every Markdown file of each staged
+    skill (one scripted Read per file)
   * files above the trial that would add context (run_agent_eval refuses
     those trials, in every arm)
   * which plugins load (Claude Code's own "@builtin" ones are expected; one
@@ -180,8 +182,10 @@ def _hooks_run(transcript_lines: list) -> list:
 
 def analyse(first_request: dict | None, transcript_lines: list,
             skills_root: Path | None, staged: list, user_skills: list, *,
-            requests: list | None = None, hook_marker: str | None = None) -> dict:
+            staged_files: list = (), requests: list | None = None,
+            hook_marker: str | None = None) -> dict:
     """The verdict from the first main-loop request body and the transcript.
+    `staged_files`: the skill files the script read ("<skill>/<path>").
     `requests` (every request body) and `hook_marker` (the stand-in user
     config's marker): whether a hook's output reached any request."""
     body = (first_request or {}).get("body") or {}
@@ -198,6 +202,7 @@ def analyse(first_request: dict | None, transcript_lines: list,
                       if not re.search(rf"^- {re.escape(n)}: *\S", block, re.MULTILINE)]
     staged_ok = {name: any(x["skill"] == name and x.get("from_trial_skills") for x in loads)
                  for name in staged}
+    unread = _unread_files(run, skills_root, staged_files)
     user_loaded = sorted({x["skill"] for x in loads
                           if x["ok"] and x["skill"] in user_skills and x["skill"] not in staged})
     plugins = [p for p in (_init_event(transcript_lines).get("plugins") or [])
@@ -216,6 +221,8 @@ def analyse(first_request: dict | None, transcript_lines: list,
         "user_skills_listed": [n for n in listed if n in user_skills and n not in staged],
         "staged_loaded_from_trial": staged_ok,
         "staged_without_description": no_description,
+        "staged_files_read": [f for f in staged_files if f not in unread],
+        "staged_files_not_read": unread,
         "skill_list_chars": len(block),
         "user_skills_loadable": user_loaded,
         "builtin_plugins": builtin,
@@ -241,6 +248,9 @@ def analyse(first_request: dict | None, transcript_lines: list,
         leaks.append(f"user skills can be loaded: {user_loaded}")
     if skills_root and not all(staged_ok.values()):
         leaks.append(f"a staged skill did not load from the trial: {staged_ok}")
+    if unread:
+        leaks.append("the model cannot read these files of a staged skill: "
+                     + "; ".join(f"{f} ({why})" for f, why in unread.items()))
     if skills_root and no_description:
         leaks.append("a staged skill is listed without its description, so the arm tests "
                      f"less than the skill: {no_description} (skill list {len(block)} characters)")
@@ -252,6 +262,32 @@ def analyse(first_request: dict | None, transcript_lines: list,
         leaks.append("hook output from user settings reached the model's context")
     report["leaks"] = leaks
     return report
+
+
+def _unread_files(run, skills_root: Path | None, files) -> dict:
+    """{file: why} for the skill files whose scripted Read brought no content."""
+    answers = {S.skill_file_name(tc.args.get("file_path"), skills_root): tc
+               for tc in run.builtin_calls if tc.name == "Read"} if files else {}
+    out = {}
+    for f in files:
+        tc = answers.get(f)
+        if tc is None or not tc.result_text:
+            out[f] = "no answer to the Read"
+        elif not tc.ok:
+            out[f] = "Claude Code answered: " + " ".join(tc.result_text.split())[:160]
+    return out
+
+
+def script_for(staged: list, staged_files: list, user_skills: list,
+               skills_root: Path) -> list:
+    """The skill arm's scripted calls: load each staged skill, read each of its
+    Markdown files (by absolute path, as the model builds it from the skill's
+    "Base directory" line), then try to load each of the user's own skills."""
+    return ([{"tool": "Skill", "input": {"skill": n}} for n in staged]
+            + [{"tool": "Read", "input": {"file_path": str(skills_root / f)}}
+               for f in staged_files]
+            + [{"tool": "Skill", "input": {"skill": n}} for n in user_skills
+               if n not in staged])
 
 
 def write_stand_in_user_config(folder: Path, marker: str) -> Path:
@@ -312,18 +348,16 @@ def preflight(arm: "R.Arm", timeout_s: int = 180, keep: bool = False) -> dict:
     work = trial / "work"
     work.mkdir(parents=True)
     staged = sorted(Path(d).name for d in arm.skill_dirs) if arm.skills else []
+    staged_files = R.identity_mod.skill_markdown_files(arm.skill_dirs) if arm.skills else []
     if arm.skills:
         R.stage_skills(arm.skill_dirs, trial)
     skills_root = R.skills_root_for(trial) if arm.skills else None
     (trial / "mcp.empty.json").write_text('{"mcpServers": {}}', encoding="utf-8")
     users = user_skill_names()
-    script = []
-    if arm.skills:
-        script += [{"tool": "Skill", "input": {"skill": n}} for n in staged]
-        script += [{"tool": "Skill", "input": {"skill": n}} for n in users if n not in staged]
+    script = script_for(staged, staged_files, users, skills_root) if arm.skills else []
     script.append({"text": "done"})
     first, _, lines = _run_cli(arm, cfg, trial, script, timeout_s)
-    report = analyse(first, lines, skills_root, staged, users)
+    report = analyse(first, lines, skills_root, staged, users, staged_files=staged_files)
 
     # The same command with hooks on every event in a stand-in user config,
     # and one tool call so the tool hooks have something to run around.

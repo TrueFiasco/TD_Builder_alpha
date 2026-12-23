@@ -161,6 +161,9 @@ class Arm:
         out = {"config": self.config, "experts": self.experts}
         if self.skills:
             out["skills"] = sorted(Path(d).name for d in self.skill_dirs)
+            # What the model could have read, so ab_report can also count the
+            # files no trial opened.
+            out["skill_files"] = identity_mod.skill_markdown_files(self.skill_dirs)
         return out
 
     def identity(self) -> dict:

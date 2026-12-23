@@ -174,6 +174,17 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     of the 16 operators tried differs between the three numbers. Texture Map POP
     `outsidenearfaru/v/w` are set to 0 after loading under the older number, whatever the file
     says. The runs in 2025.33070 are in its row above.
+  - The expertise files' sentences that said "checked live" or "verified live" without a
+    record (ticket 132), in a scratch container deleted afterwards (16 calls, installed MCP API
+    1.15.0): the whole GLSL-003 and GLSL-005 good examples of `td_glsl.yaml` and the GLSL
+    expert's GLSL TOP examples compiled; `active` and `input` as names fail as reserved words;
+    `uTDOutputInfo.res` read back from a pixel as (1/w, 1/h, w, h); a GLSL POP reads a TOP through
+    `TDIn_Tex()`; a Samplers-page sampler declared again in the source fails, a Vectors-page `vec3`
+    declared again compiled; every name `td_parameters.yaml` calls wrong is absent from a new
+    operator (`resolution` is only a parameter group); `points()` with two positional numbers
+    returned every point of a Grid POP, with `startIndex` and `count` the five asked for; a new
+    Camera COMP stands at `tz` 5, and at `tz` -5 a render of a sphere at the origin was empty.
+    Not compiled on 2025.33070.
 
 Sources: [CHANGELOG.md](../CHANGELOG.md) (the 0.2.1 section; "The knowledge base is rebuilt"; "Live
 tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-point entries);

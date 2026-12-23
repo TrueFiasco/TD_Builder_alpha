@@ -39,20 +39,29 @@ FACTS = {
     "TDIn_ keeps the attribute's case": [r"the name after `TDIn_` is the attribute's name, case kept"],
     "TDIn_Nebr returns a uint": [r"returns a `uint`", r"4294967295"],
 }
+# Compiled on 2025.33550 in ticket 132 (its pull request's table). The old text said every
+# page uniform declared again in the source fails; only the sampler did.
+FACTS_132 = {
+    "a Samplers-page sampler declared again fails": [r"`'sTex' : redefinition`"],
+    "a Vectors-page float or vec3 declared again compiled":
+        [r"Vectors-page `float` or `vec3` declared again in the source compiled"],
+    "a POP reads a TOP through TDIn_Tex": [r"`texture\(<name>, TDIn_Tex\(\)\.st\)`"],
+}
 
 
 def _flat(text: str) -> str:
-    return re.sub(r"\s+", " ", text)
+    """One line, block-quote markers dropped: a sentence may wrap inside a quote."""
+    return re.sub(r"\s+", " ", re.sub(r"(?m)^\s*>\s?", "", text))
 
 
-def missing_facts(text: str) -> list[str]:
+def missing_facts(text: str, facts: dict = FACTS) -> list[str]:
     flat = _flat(text)
-    return [f"{fact}: {words}" for fact, wordings in FACTS.items()
+    return [f"{fact}: {words}" for fact, wordings in facts.items()
             for words in wordings if not re.search(words.replace(" ", r"\s+"), flat)]
 
 
 def test_every_live_fact_is_stated():
-    gaps = missing_facts(BUILD.read_text(encoding="utf-8"))
+    gaps = missing_facts(BUILD.read_text(encoding="utf-8"), {**FACTS, **FACTS_132})
     assert gaps == [], "build.md no longer states:\n  " + "\n  ".join(gaps)
 
 

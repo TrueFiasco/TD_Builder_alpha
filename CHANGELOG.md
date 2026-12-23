@@ -705,6 +705,18 @@
   tab, a slash, a repeat, a number or an unsorted order, so a copy that treated one of these
   differently passed the test and gave another digest on a real KB. A second example holds
   them, and both copies are tested against one file, `tests/menus_digest_example.py`.
+- **25 declared defaults in the KB are the ones TouchDesigner has today** (ticket 158; build
+  code and data only, takes effect at the KB build after build three). They came from a
+  capture made with 2025.31760; 2025.33070 and 2025.33550 both declare another. 11 are menus:
+  `matattr0qualifier` on Attribute, GLSL, GLSL Advanced and GLSL Copy POP, `normal` and
+  `texture` on Circle POP, `pulseinpolarity` and `pulseoutpolarity` on Ouster TOP, `format`
+  on Screen Grab TOP, `polygons` on SOP to POP, `primattrclass` on Topology POP. The other 14:
+  `matattr0numrows` and `matattr0numcols` on the same four POPs, `lidarport`, `imuport` and
+  `nmeaignorevalidchar` on Ouster TOP, `rate` on MIDI In CHOP, `rootfolder` on Folder DAT and
+  `attribscope` on POP to CHOP. The generator of the corrections now compares every default
+  the KB lists with the measurement, and the build stops when a menu's default is not one of
+  its words. 18 menus whose default TouchDesigner itself keeps off the list
+  (`instancerottoorder` on Geometry COMP) are named in the data and pass.
 - **The KB says what is known about its menu lists** (ticket 95; build code and data only,
   takes effect at the next KB rebuild, no KB was built here). For a check of menu values that
   is still to come; nothing reads the new fields yet.

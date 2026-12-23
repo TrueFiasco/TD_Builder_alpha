@@ -17,6 +17,10 @@ Ticket 171. The other way round: ``td_validate`` refused a top-level operator wh
 a GLSL operator (``["g_pixel"]``), and the build wrote both. A name that is neither is
 refused as before, with its place.
 
+The last part asks the same of a palette component's wires (follow-up of tickets 170 and
+173): ``td_validate`` judged those of the design's own list only, so inside a component a
+wire the build refuses was valid.
+
 No KB is needed: ``td_validate`` runs on a registry of a few operator types, and the
 collapse step of a build, which needs TouchDesigner's file tool, is a placeholder file.
 """
@@ -425,6 +429,33 @@ def test_a_wire_written_above_the_component(tools, key):
     ((message, _),) = tools.errors(design)
     assert "no in op named 'in9'" in message and "\"to\": \"box/pal/in1\"" in message, message
     assert message in tools.build(design)["message"]
+
+
+@pytest.mark.parametrize("key", ["operators", "containers"])
+@pytest.mark.parametrize("ends", [("box/n", "box/pal/in1"), ("box/n", "box/pal"),
+                                  ("box/pal/out1", "box/k"), ("box/pal", "box/k"),
+                                  ("n", "box/pal/in1")])
+def test_the_connector_the_advice_names_is_taken_from_above(tools, key, ends):
+    """td_validate said that 'box/pal/in1' does not exist, and the build wrote the wire."""
+    box = _comp("box", _op("n", "noise"), {"name": "pal", "palette": "one"}, _op("k"))
+    design = {"operators": [_op("n", "noise")], "connections": [_wire(*ends)]}
+    design[key] = design.get(key, []) + [box]
+    said, built = tools.errors(design), tools.build(design)
+    assert (said == []) is (built["status"] == "SUCCESS"), (said, built)
+    if ends[0] != "n":
+        assert said == []
+
+
+def test_a_connector_of_an_external_tox_is_left_to_the_build_from_above(tools):
+    box = _comp("box", _op("n", "noise"), _op("ext", "base", "COMP", external_tox="tox/other.tox"))
+    assert tools.errors({"operators": [box], "connections": [_wire("box/n", "box/ext/in1")]}) == []
+
+
+def test_a_component_that_is_not_registered_has_no_connector(tools):
+    box = _comp("box", _op("n", "noise"), {"name": "pal", "palette": "nosuch"})
+    ((message, _),) = tools.errors({"operators": [box],
+                                    "connections": [_wire("box/n", "box/pal/in1")]})
+    assert message == "Connection target '/project1/box/pal/in1' does not exist"
 
 
 def test_an_external_tox_is_left_to_the_build(tools):

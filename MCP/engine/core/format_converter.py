@@ -289,6 +289,15 @@ class FormatConverter:
         # depth) is kept for the reference stage (its path) and the semantic stage (its
         # operator type; not its parameters, see _nested_operators).
         network.declared_paths = declared_paths(builder_json, metadata.root_comp, as_tox)
+        # Those of them whose inside is in another file, a registered palette component or an
+        # external .tox: 'box/pal/in1' names a connector, which core/wires.py judges for the
+        # first and the build alone for the second. It is no operator of the design.
+        network.loaded_paths = {
+            "/".join((f"/{metadata.root_comp}",) + node.scope + (str(node.name),))
+            for node in _design.read(builder_json, as_tox=as_tox, root=metadata.root_comp).walk()
+            if node.scope and _is_component_node(node.raw)
+            and (not node.raw.get("palette")
+                 or self._wire_component_inputs(node.raw, registry_cache) is not None)}
         # The helper DATs the build docks to them (``g_pixel`` beside a GLSL TOP ``g``) and
         # knows by name (core/wires.py): a wire may come from one, and none goes into one.
         network.docked_paths = {

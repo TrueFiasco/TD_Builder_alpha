@@ -57,6 +57,9 @@ class ReferenceValidator:
                 if kind in ("palette", "external_tox"):
                     component_roots.add(op.path.rstrip("/") + "/")
                     component_roots.add(f"{root_comp}/{op.name}/")
+            # ... and against the shared wire rules when it sits inside another component.
+            component_roots.update(
+                f"{path}/" for path in getattr(network_json, "loaded_paths", None) or ())
         else:
             operators_data = network_json.get("operators", [])
             connections_data = network_json.get("connections", [])

@@ -101,6 +101,7 @@ def test_two_nodes_at_the_same_position_are_named():
 
 
 def test_two_glsl_tops_150_apart_name_the_helper_dats_that_collide():
+    assert _advice(DESIGN_A) == []          # no positions: placed for you, no advice
     got = _advice(DESIGN_B)
     assert got == [
         "Advisory, the build goes ahead: nodes would sit on top of each other at the "
@@ -111,6 +112,7 @@ def test_two_glsl_tops_150_apart_name_the_helper_dats_that_collide():
 
 
 def test_one_operator_between_still_leaves_one_pair():
+    assert _advice(DESIGN_C) == []          # no positions: placed for you, no advice
     got = _advice(DESIGN_C_150)
     assert len(got) == 1 and "(1 overlap)" in got[0]
     assert "'glsl1_info' (docked to glsl1) and 'glsl2_compute' (docked to glsl2)" in got[0]
@@ -222,9 +224,10 @@ NESTED = {"containers": [{"name": "outer", "operators": [_null("x"), _glsl("g0")
           "operators": [_null("a"), _glsl("b", position=[100, 40])]}
 
 
-# Designs A and C (no positions) are compared in test_auto_layout.py.
-@pytest.mark.parametrize("design", [DESIGN_B, DESIGN_C_150, NESTED, TIDY],
-                         ids=["B", "C150", "nested", "tidy"])
+# A and C carry no positions: the prediction must also match where the build places
+# nodes on its own, tile for tile and in order.
+@pytest.mark.parametrize("design", [DESIGN_A, DESIGN_B, DESIGN_C, DESIGN_C_150, NESTED, TIDY],
+                         ids=["A", "B", "C", "C150", "nested", "tidy"])
 def test_validate_predicts_exactly_what_the_build_writes(tmp_path, design):
     b = _build(tmp_path, design)
     predicted = node_layout.design_layout(design, node_layout.type_key, node_layout.load_docked_specs())

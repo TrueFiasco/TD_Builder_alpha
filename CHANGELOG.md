@@ -1279,6 +1279,25 @@
   and a linked backups folder stops the run; before, `install` wrote through a junction
   and `uninstall` deleted through it. The tests make real junctions on Windows, inside
   pytest's temporary folder only.
+- **The skill installer handles a skill that grew from one file into a folder** (ticket 115,
+  `scripts/install_skills.py`; the how-to skill becomes a short `SKILL.md` with domain files
+  beside it). Four cases of a user who has the old one-file skill:
+  - `SKILL.md` is written last and files the repo dropped are removed after it. Before, it
+    was written first (it sorts first), so an install that failed part-way left a new core
+    whose map named files not written yet. A failed write now says where it stopped and that
+    the copy still has its old `SKILL.md` (`writing failed at domain/python.md (locked).
+    SKILL.md is written last, so the copy still has its old SKILL.md; ...`).
+  - `check` compares a folder it did not install file by file, not by `SKILL.md` alone: it
+    names the repo's files the copy lacks, the files it has that the repo does not, and the
+    other files that differ.
+  - `install --adopt` removes the folder's files that the repo does not have, after they are
+    in the zip, and names them (`removed (not in the repo, kept in the zip): reference.md`).
+    Before, a file the repo had dropped stayed in the adopted folder.
+  - `check` reports a link in an installed `SKILL.md` to a file of its folder that is not
+    there (`SKILL.md links 2 file(s) the folder does not have: ...`), in a copy it installed
+    and in one it did not, and exits 1. This is the `SKILL.md` copied alone over the old one.
+  The tests grow their own skill folders in pytest's temporary folders; none reads or
+  writes a real skills folder.
 - **A rebuild into a OneDrive folder works** (ticket 71). Every build leaves its
   working folder `<name>.toe.dir` / `<name>.tox.dir` and its `.toc` beside the output
   (the agent-eval scorer and the builder tests read them; that stays as it was), and the

@@ -51,10 +51,17 @@ py -3.11 scripts\install_skills.py check
 - **Only its own skills.** It never touches a folder it did not install: such folders are listed
   and left alone. `--adopt NAME` takes one over on purpose, for example a copy made by hand
   before this script existed. A copy edited after the install is left alone too, unless you add
-  `--force`. Both keep the old files first, as a zip file in `.td-builder-skills-backups/`.
+  `--force`. Both keep the old files first, as a zip file in `.td-builder-skills-backups/`. On
+  `--adopt`, the folder's files that the repo does not have are then removed (they stay in the
+  zip), and the output names them.
+- **A skill of several files.** `SKILL.md` is written last, and files the repo no longer has are
+  removed after it, so a copy whose install stops part-way still has its old `SKILL.md`; run
+  `install` again once the cause is fixed.
 - **`check`** writes nothing. It reports a copy edited after the install, files gone from the
-  copy, the repo changed since the install, skills no longer in the repo, and a skill's folder it
-  did not install (`NOT OURS`). It exits 1 when it finds any of these.
+  copy, the repo changed since the install, skills no longer in the repo, an installed
+  `SKILL.md` that links a file the folder does not have (a `SKILL.md` copied alone), and a
+  skill's folder it did not install (`NOT OURS`, with the repo's files it lacks and the files it
+  has that the repo does not). It exits 1 when it finds any of these.
 - **Other commands.** `--dry-run` says what `install` or `uninstall` would do and writes
   nothing. `--target FOLDER` uses another skills folder. `install --prune` removes skills it
   installed that the repo no longer has; `uninstall` removes the skills it installed and only

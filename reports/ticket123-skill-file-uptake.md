@@ -33,9 +33,21 @@ Round 2 ran the same arm with the one-file skill (`ticket31-ab-round-2.md`).
 
 - **The better verdicts are not evidence for the new skill.** All three s04 failures of round 2 had one cause: the design described `geo1` twice and the builder lost part of it. The builder has kept both since #158. In this run one of the three s04 designs (trial 3) describes `geo1` twice again, and passes. The builder changed in a second way too: a parameter a design leaves out now starts where a new operator starts (#192).
 - **The one FAIL (s02, trial 1)** is the model's: it wired feedback, level, composite where the task asks for feedback, composite, level. The build holds what the design said.
-- **A PASS does not mean the shader compiles.** The six GLSL builds were not opened in TouchDesigner.
+- **The eval does not check that a shader compiles.** Opened afterwards, all six GLSL builds do; see "What the stored builds hold".
 
 ## What the stored builds hold
+
+**All six GLSL builds compile.** They were loaded one at a time into TouchDesigner 2025.33550 on 23 December 2026, after the run and without a model.
+
+| Build | Verdict in the run | Shader | First compiler error | Warnings |
+|---|---|---|---|---|
+| s06, trials 1, 2 and 3 | PASS | compiled | none | none |
+| s07, trials 1, 2 and 3 | PASS | compiled | none | none |
+
+- **On s07 that is 3 of 3, against 4 of 11 in round 2** (1 of 2 in the same arm). By luck alone it would come up about 1 time in 10.
+- **There is a likely reason, and it is the GLSL expert, not the new skill files.** Round 2's shaders failed on five facts about GLSL POPs: `P` is a `vec3`, there is no `TDTime`, the point count is `TDNumElements()`, `local_size` is already set, and a new attribute has to be created. #166 added or corrected them in the expert's text between the rounds. All three trials read them there before they built, and all five stand in the first of its three parts. None of the skill's nine files held them. That this made the difference is likely, not tested.
+- **Every operator loaded as its own type,** with no warning on the container and no error on the shader.
+- **Compiling is all that was read.** Whether the picture or the motion is what the task asks for was not looked at.
 
 **No stored build names an operator by a word the knowledge base does not have.** Until #168, a design that gave a type as TouchDesigner's type name and no family (`geometryCOMP` without `"family": "COMP"`) got a word TouchDesigner does not know (`COMP:geometry` for `COMP:geo`). Such an operator loads as an empty Base COMP, with no error on it. Both runs used a builder from before that fix. So on 23 December 2026 all their stored builds were expanded, and the word of each of their 389 operators was compared with the 647 build words of KB 0.2.2, which both runs used.
 
@@ -85,7 +97,7 @@ A three-part text is read to the end on the GLSL POP and not on the simpler GLSL
 
 - **Live work.** Most of the skill's text is about an open project, and no scenario covers it.
 - **A context compaction.** The trials are too short.
-- **Whether the shaders compile.** Opening the six stored builds in TouchDesigner would show it, with no model run.
+- **Whether the shaders look right.** They compile; nobody looked at the result.
 - **A session that can read the guide pages.** The GLSL expert tells the model to read TouchDesigner's own page on GLSL, under `KB/wiki_supplemental/`. The harness denies every read of the KB folder, so all four trials that tried were refused, and went on without it. Round 2's expert arm had the same in 5 of 12 trials, so the two rounds compare fairly. A user's session is not refused.
 - **Small differences.** With three trials a cell, only a large effect is visible.
 

@@ -906,7 +906,9 @@
   cheaper: the model now fetches more expert text. All three GLSL POP trials read the third
   part of the GLSL expert's prompt; the GLSL TOP trials stopped at the first or fetched
   none. Five side files were called for by no task, so nothing is known about them.
-  `docs/WHAT_IS_TESTED.md` records the run.
+  `docs/WHAT_IS_TESTED.md` records the run. Afterwards (ticket 149) its six GLSL builds
+  were loaded in TouchDesigner 2025.33550 and all compile, and none of the 59 stored
+  builds of this run and of round 2 names an operator by a word the KB does not have.
 - **The KB's guide pages reach the agent** (ticket 56; owner ruling 2026-12-23: "stub by
   default", the whole page on request). The KB holds about 700 wiki pages (Extensions,
   Custom Parameters, the palette components, Python modules, the GLSL guides) that no tool

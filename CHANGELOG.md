@@ -365,6 +365,50 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **`td_validate` reads a node's type and level the way the build does** (ticket 65).
+  The layout planner decides where a node with no position goes and how much room the
+  helper DATs docked under it need, and `td_validate` reads the same plan to name
+  overlaps before a build. It read a node by its own rule, not the builder's, in three
+  places:
+  - *A GLSL type without a family* (`"glsl_top"`, `"glsltop"`, `"glslTop"`, `"glsl"`,
+    `"glslmulti"`, alone or inside a container). The builder's alias table makes it a
+    GLSL TOP with three helper DATs; the planner counted one. Two such operators wired in
+    a row were built 320 apart with `g1_info` on top of `g2_compute`, and `td_validate`
+    said nothing. They are now built 480 apart with no overlap. The same held for a
+    family the builder takes from the container's name (a `timer` inside `audio_in` is a
+    Timer CHOP with a docked callbacks DAT): the next node now starts 160 on, not 150.
+  - *With `KB/docked_dats.json` missing* the builder fell back to a built-in table (the
+    GLSL TOP) and the planner to nothing. There is one loader and one fallback now.
+  - *A `.tox` design that uses `"parent"`.* The `.tox` builder puts such an operator
+    inside the parent it names; `td_validate` read it at the top level and reported an
+    overlap between nodes on different levels. It now reads such a design the way the
+    `.tox` builder groups it, unless the design says `"meta": {"mode": "toe"}`.
+
+  The builder's operator-token rule (alias table, grounded KB tokens, family rules)
+  moved, unchanged, to `MCP/engine/core/op_types.py`; the builder and the planner call
+  that one function (`node_layout.builder_type`), and the planner looks helper DATs up
+  by the exact token, as the builder does. The docked-DAT loader and its built-in table
+  are `node_layout.load_docked_specs`, which the builder calls too. The tiles of
+  `/project1`, `/perform` and a `.tox` root come from `node_layout` (same numbers), so
+  no tile number is written in the builder sources. Engine modules loaded by file (the
+  builder's fallback when another `core` package is on the path) now share one module
+  per name, and `node_layout` no longer fails there on a relative import.
+
+  Also fixed: a parameter value that starts and ends with a double quote but is more
+  than one quoted token, such as the expression `"a" + "b"`, was written as it was. It
+  ended at its second quote and the rest broke the `.parm` line, which drops the
+  parameters after it. It is now wrapped and its quotes escaped, the form TouchDesigner
+  saves (`"\"a\" + \"b\""`); one quoted token (`"tx ty tz"`) is written as before.
+
+  What changes for a design: only the places of nodes that have no `"position"`, in a
+  design with a family-less GLSL or container-named type, and the `td_validate` overlap
+  advisory of a `"parent"`-form design. A design that gives every position builds the
+  same bytes. Measured on 1,195 designs (every design the tests build or validate, the
+  replay traces, one design per operator from Track A): 1,183 give the same validator
+  answer and the same files as before; the 12 that differ are the cases above.
+  Still open: a `.toe` build does not read `"parent"` (it writes the operator at the top
+  level and says nothing), and an expression listed at design level that sets a docked
+  DAT's parameter is not yet seen by the planner; both belong to ticket 59.
 - **A nightly replay compare that compared too little is red** (ticket 67). It exited 0
   on `compared 0, skipped 21`. `--compare` now exits 4 when fewer scenarios were
   compared than `--min-compared` (default 1), and the nightly passes 5, the number a

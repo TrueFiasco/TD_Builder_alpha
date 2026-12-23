@@ -19,7 +19,8 @@ build, not a saved file: do not use them here.
      `params[]` with `name`, `value`, `mode`. A parameter at its declared default
      is left out, so most entries are choices someone made. Some are not, such as
      the value a new operator starts with (`timeslice` on in many CHOPs, a Camera
-     COMP at `tz` 5, a Render TOP at 1280 by 720) and the unchanged parts of a
+     COMP at `tz` 5, a Render TOP at 1280 by 720; `get_operator_info` lists them in
+     `new_operator_starts_at` where the KB has them) and the unchanged parts of a
      vector (`tx` 0 beside that `tz`).
      `mode` is `constant`, `expression`, `reference` or `bind`.
    - `connections[]`: `from`, `to`, `source_output`, `target_input`.

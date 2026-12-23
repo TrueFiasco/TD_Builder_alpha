@@ -5,15 +5,16 @@ the codes of the parameters TouchDesigner 2025.33550 gives the style File, Folde
 FileSave, each with its style. kb_build/gen_file_parameters.py writes it from a
 measurement of that build. The list ships with the engine, so the build needs no knowledge
 base to say which files a built file names; the KB build reads the same file. Style
-FileSave (a file the operator writes) is passed over here: nothing has to carry it.
+FileSave (a file the operator writes) is passed over here: nothing has to carry it. Four
+writers TouchDesigner gives the style File are FileSave in the list (its ``_about``).
 
   ``style(token, code)``   "File", "Folder" or None.
   ``named(style, value, default=None)``
       what a constant a design gives a parameter of that style names: None when it names
       nothing a built file has to carry (empty, the declared ``default``, a web address,
       a place in TouchDesigner's own folders ``$TT/...`` or ``$TFS/...``), else (the path,
-      True when it is not relative: a drive, a root, a network share or another ``$``
-      variable). A relative path is given with ``/``. An expression is never passed here:
+      True when it is not relative: a drive, a root, a network share, a ``file://``
+      address or another ``$`` variable). A relative path is given with ``/``. An expression is never passed here:
       what it names is known only when it runs.
 
 An operator type the file does not know (a newer TouchDesigner) has no file parameter
@@ -32,9 +33,11 @@ STYLES = ("File", "Folder")
 _table: Optional[Dict[str, Dict[str, str]]] = None
 
 # "http://...", "https://...", "rtsp://...": TouchDesigner fetches it, nothing is carried.
-_WEB = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
-# "C:/media/a.mov", "C:\\media", "/Users/me/a.mov", "\\\\server\\share\\a.mov", "$MEDIA/a.mov"
-_ABSOLUTE = re.compile(r"^(?:[A-Za-z]:[\\/]|[\\/]|\$)")
+# "file:///..." is no such address: it names a file of this machine.
+_WEB = re.compile(r"^(?!(?i:file):)[A-Za-z][A-Za-z0-9+.-]*://")
+# "C:/media/a.mov", "C:\\media", "/Users/me/a.mov", "\\\\server\\share\\a.mov", "$MEDIA/a.mov",
+# "file:///C:/pages/a.html"
+_ABSOLUTE = re.compile(r"^(?:[A-Za-z]:[\\/]|[\\/]|\$|(?i:file):[\\/])")
 # TouchDesigner's own folders (the samples and the program's files): they come with it.
 _OWN = re.compile(r"^\$(?:TT|TFS)(?:[\\/]|$)")
 

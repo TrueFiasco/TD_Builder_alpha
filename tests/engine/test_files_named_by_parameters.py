@@ -72,6 +72,45 @@ def test_the_list_has_its_shape():
     assert DATA.read_text(encoding="utf-8") == gen.gen_corrections.dumps(data)
 
 
+# TouchDesigner gives these the style File, and the operator writes the file (ticket 180).
+WRITERS = [("CHOP", "midiout"), ("COMP", "gltfout"), ("POP", "alembicout"), ("POP", "fileout")]
+
+
+def test_an_operator_that_writes_its_file_takes_none():
+    ops = json.loads(DATA.read_text(encoding="utf-8"))["operators"]
+    assert sorted(gen.WRITES) == [(f"{family}:{kind}", "file") for family, kind in WRITERS]
+    for token, code in gen.WRITES:
+        assert ops[token][code] == "FileSave" and fp.style(token, code) is None, token
+        assert gen.WRITES[token, code], "each has its reason"
+        assert f"{token} {code}" in gen.ABOUT["not as measured"], token
+
+
+def _measured(style):
+    kb = {"operators": [{"type": "operator", "name": "Lamp Out TOP", "family": "TOP"},
+                        {"type": "operator", "name": "Lamp In TOP", "family": "TOP"}]}
+    pars = {"file": {"style": style}} if style else {"play": {"style": "Toggle"}}
+    return {"td_build": "099.2025.33550", "operators": {
+        "Lamp Out TOP": {"pars": pars}, "Lamp In TOP": {"pars": {"file": {"style": "File"}}}}}, kb
+
+
+def test_a_new_measurement_keeps_the_exceptions(monkeypatch):
+    monkeypatch.setattr(gen, "WRITES", {("TOP:lampout", "file"): "The lamp file to export."})
+    measured, kb = _measured("File")
+    assert gen.generate(measured, {}, {}, kb)["operators"] == {
+        "TOP:lampin": {"file": "File"}, "TOP:lampout": {"file": "FileSave"}}
+
+
+@pytest.mark.parametrize("style, match", [
+    ("FileSave", r"TOP:lampout file: TouchDesigner gives it the style FileSave now"),
+    (None, r"TOP:lampout file: the measurement does not list it"),
+])
+def test_an_exception_that_fits_the_measurement_no_more_is_refused(monkeypatch, style, match):
+    monkeypatch.setattr(gen, "WRITES", {("TOP:lampout", "file"): "The lamp file to export."})
+    measured, kb = _measured(style)
+    with pytest.raises(ValueError, match=match):
+        gen.generate(measured, {}, {}, kb)
+
+
 def test_a_stray_word_is_counted():
     data = json.loads(DATA.read_text(encoding="utf-8"))
     for spoil in (lambda d: d["operators"].__setitem__("TOP:moviefilein", {"file": "Str"}),
@@ -100,7 +139,10 @@ def test_style_and_named():
     assert named('"media/clip.mov"') == ("media/clip.mov", False)
     assert named("clip.mov") == ("clip.mov", False)
     for absolute in ("C:/media/clip.mov", "C:\\media\\clip.mov", "/media/clip.mov",
-                     "\\\\server\\share\\clip.mov", "$MEDIA/clip.mov"):
+                     "\\\\server\\share\\clip.mov", "$MEDIA/clip.mov",
+                     # The address of a file on this machine, not of the web (ticket 180).
+                     "file:///C:/pages/index.html", "FILE:///C:/pages/index.html",
+                     "file://server/share/index.html", "file:/C:/pages/index.html"):
         assert named(absolute) == (absolute, True), absolute
     # Nothing a built file has to carry: empty, a web address, TouchDesigner's own folders,
     # the declared default.
@@ -214,6 +256,15 @@ def test_what_names_no_file_of_the_project_is_not_listed(tmp_path, tox, op):
 
 @pytest.mark.requires_kb
 @BOTH
+@pytest.mark.parametrize("family, kind", WRITERS)
+def test_a_file_the_operator_writes_is_not_listed(tmp_path, tox, family, kind):
+    b = _build(tmp_path, [{"name": "a", "type": kind, "family": family,
+                           "parameters": {"file": "out/take1.dat"}}], tox)
+    assert b.files_needed() == SELF_CONTAINED.format("p.tox" if tox else "p.toe")
+
+
+@pytest.mark.requires_kb
+@BOTH
 def test_an_absolute_path_is_listed_and_flagged(tmp_path, tox):
     b = _build(tmp_path, [_movie(), _movie("movie2", "C:/media/other.mov")], tox)
     assert b.files_needed() == (
@@ -222,6 +273,20 @@ def test_an_absolute_path_is_listed_and_flagged(tmp_path, tox):
         f"by a path that is not relative, which a copy of the project on another machine "
         f"does not find (copy them into the project folder and name them by relative "
         f"path): 'C:/media/other.mov' (movie2 file)")
+
+
+@pytest.mark.requires_kb
+@BOTH
+def test_a_file_address_is_a_file_outside_the_project(tmp_path, tox):
+    def page(url):
+        return _build(tmp_path, [{"name": "page1", "type": "webrender", "family": "TOP",
+                                  "parameters": {"url": url}}], tox).files_needed()
+    assert page("file:///C:/pages/index.html") == (
+        "the 1 file(s) and folder(s) its parameters name by a path that is not relative, "
+        "which a copy of the project on another machine does not find (copy them into the "
+        "project folder and name them by relative path): 'file:///C:/pages/index.html' "
+        "(page1 url)")
+    assert page("https://example.com/") == SELF_CONTAINED.format("p.tox" if tox else "p.toe")
 
 
 @pytest.mark.requires_kb

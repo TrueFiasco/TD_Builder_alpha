@@ -1,6 +1,6 @@
 # What is tested, and what is not
 
-Last updated 2026-12-23, for `main` after v0.2.1 (checked on `0ee8f497`).
+Last updated 2026-12-23, for `main` after v0.2.1 (checked on `a2be8f60`).
 
 This page says what TD Builder has been run on and what it has never been run on, so you can
 decide how far to rely on it. Every line comes from the test suite, the CI lanes in

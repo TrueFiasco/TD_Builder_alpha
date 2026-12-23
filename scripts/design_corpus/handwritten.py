@@ -318,6 +318,56 @@ def designs() -> dict:
     out["wrapper/empty and meant/containers"] = {"containers": []}
     out["wrapper/empty and meant/connections"] = {"connections": []}
     out["wrapper/empty and meant/in network_design"] = {"network_design": {"operators": []}}
+    # --- a node whose type nobody judged, and flags (tickets 143 and 145) --------------
+    ok = {"name": "n1", "type": "TOP:noise"}
+
+    def base(*ops, **kw):
+        return {"name": "c", "type": "base", "family": "COMP", "operators": list(ops), **kw}
+
+    unjudged = {
+        "no type": {"name": "x"},
+        "type is null": {"name": "x", "type": None},
+        "type is empty": {"name": "x", "type": ""},
+        "a family and no type": {"name": "x", "family": "CHOP"},
+        "a family and spaces": {"name": "x", "type": " ", "family": "TOP"},
+        "a colon and nothing after it": {"name": "x", "type": "TOP:"},
+        "a family that is none": {"name": "x", "type": "noise", "family": "TOPS"},
+        "a prefix that is none": {"name": "x", "type": "XYZ:noise"},
+        "an empty family": {"name": "x", "type": "noise", "family": ""},
+        "no name and a made-up type": {"type": "TOP:zzmade"},
+        "no name and no family": {"type": "noise"},
+        "no name": {"type": "TOP:noise"},
+    }
+    for label, node in unjudged.items():
+        out[f"unjudged/at the top/{label}"] = {"operators": [ok, node]}
+        out[f"unjudged/in a component/{label}"] = {"operators": [base(ok, node)]}
+        out[f"unjudged/two levels down/{label}"] = {"operators": [ok, base(base(node))]}
+        out[f"unjudged/in a containers entry/{label}"] = {
+            "containers": [{"name": "k", "operators": [node]}]}
+        out[f"unjudged/a containers entry/{label}"] = {
+            "containers": [{"operators": [ok], **node}]}
+    for root in (None, 5, ["a"], "", "other"):
+        for word in ("zzmade", "noise"):
+            out[f"unjudged/root_comp {root!r}/{word}"] = {
+                "meta": {"root_comp": root},
+                "operators": [base({"name": "x", "type": f"TOP:{word}"})]}
+    for label, parent in (("an In SOP", {"type": "inSOP"}), ("a Noise TOP", {"type": "TOP:noise"}),
+                          ("a base COMP", {"type": "baseCOMP"})):
+        out[f"unjudged/a parent that is {label}"] = {"operators": [
+            {"name": "p", **parent}, {"name": "n", "type": "TOP:noise", "parent": "p"}]}
+    for label, value in (("a list", ["viewer"]), ("an empty list", []), ("text", "viewer"),
+                         ("null", None), ("a number", 1), ("an object", {"viewer": True})):
+        flagged = {"name": "x", "type": "TOP:noise", "flags": value}
+        out[f"flags/at the top/{label}"] = {"operators": [flagged]}
+        out[f"flags/in a component/{label}"] = {"operators": [base(flagged)]}
+        out[f"flags/a component with children/{label}"] = {"operators": [base(ok, flags=value)]}
+        out[f"flags/a containers entry/{label}"] = {
+            "containers": [{"name": "k", "operators": [ok], "flags": value}]}
+    for word in ("audioosc", "audiooscillator", "blend_top", "level_chop", "math_sop",
+                 "cache_chop", "copy_dat", "convert_chop", "line_chop", "clip_top",
+                 "cross_sop", "grid_top", "pattern_top", "slope_sop", "blend_mat",
+                 "particlesgpu", "forcegpu", "pointrender"):
+        out[f"alias/{word} in a component"] = {"operators": [base({"name": "x", "type": word})]}
     # --- docked DATs -----------------------------------------------------------------
     out["docked/glsl top with uniforms"] = {"operators": [
         _glsl("g1", uniforms={"uTime": {"expr": "absTime.seconds"}, "uCol": [1, 0.5, 0, 1]},
@@ -526,7 +576,7 @@ def designs() -> dict:
                              ("baseCOMP", None), ("basecomp", None), ("baseComp", None),
                              ("containerCOMP", None), ("geometryCOMP", None),
                              ("geoCOMP", None), ("cameraCOMP", None), ("nullCOMP", None),
-                             ("replicatorCOMP", None), ("particlesgpu", None)):
+                             ("replicatorCOMP", None)):
         def comp(name, key, kids=None, **kw):
             kids = kids or [_null("inside")]
             node = {"name": name, "type": spelling, **kw}

@@ -435,6 +435,17 @@ def test_two_entries_that_carry_the_number_are_joined_by_and():
         R.judge(two, 2), two, 2, node="n", operator="N TOP", param="p", build=BUILD))
 
 
+@pytest.mark.parametrize("build, shown", [
+    ("099.2025.33550", "2025.33550"), ("2025.33550", "2025.33550"), ("2026.10000.1 beta", "2026.10000.1 beta")])
+def test_the_build_is_printed_as_people_know_it(build, shown):
+    """The KB writes 099.2025.33550, a running TouchDesigner says 2025.33550."""
+    menu_ = {"type": "menu", "menuNames": ["on", "off"]}
+    for value in ("zz", 7):
+        text = R.refusal_message(R.judge(menu_, value), menu_, value, node="n", operator="N TOP",
+                                 param="p", build=build)
+        assert f"in TouchDesigner {shown}{'.' if value == 'zz' else ':'} " in text
+
+
 def test_at_most_twelve_words_are_printed_and_the_call_for_the_rest():
     text = message("TOP:comp operand", "wobble")
     listed = text.split("Its words: ")[1].split(WAY_OUT)[0]

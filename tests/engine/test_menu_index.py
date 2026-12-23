@@ -148,7 +148,7 @@ def _measured(registry) -> dict:
 
 def test_the_lists_are_measured_but_for_the_operators_left_out():
     index = MI.MenuIndex(_registry())
-    assert index.td_build == "2025.33550", "as TouchDesigner's window names it"
+    assert index.td_build == BUILD, "as the KB spells it"
     assert _measured(_registry()) == {
         "Lamp TOP.mode": True, "Old Lamp DAT.mode": False, "Wide-Lamp 2 COMP.mode": True}
 

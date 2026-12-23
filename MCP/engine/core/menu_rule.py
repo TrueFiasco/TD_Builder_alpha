@@ -250,8 +250,10 @@ def _carriers(words, labels, k):
 # --- the sentences ------------------------------------------------------------------
 def refusal_message(verdict, menu, value, *, node, operator, param, build) -> str:
     """The whole refusal, for a reader who has only this text. ``operator`` is the name the KB
-    or TouchDesigner shows ("Render TOP"), ``build`` the TouchDesigner build the list is from."""
+    or TouchDesigner shows ("Render TOP"), ``build`` the TouchDesigner build the list is from;
+    "099.2025.33550" is printed as people know it, 2025.33550."""
     words, labels = _lists(menu)
+    build = re.sub(r"^\d+\.(\d+\.\d+)$", r"\1", str(build))
     label_of = {}
     for w, label in zip(words, labels):
         label_of.setdefault(w, label)

@@ -49,8 +49,7 @@ class MenuIndex:
             logger.warning("KB/operators.json: the menu lists are not the ones compared with "
                            "TouchDesigner %s; none counts as measured", measured_on)
             measured_on = ""
-        # "099.2025.33550" in the file; TouchDesigner's window and its users say 2025.33550.
-        self.td_build = measured_on.removeprefix("099.")
+        self.td_build = measured_on     # as the KB spells it, "099.2025.33550"; "" if void
         self._not_measured = frozenset(said.get("menus_not_measured") or ())
         self._entries: Dict[str, _Entry] = {}
         # Build words first: a name never takes the place of another entry's build word.

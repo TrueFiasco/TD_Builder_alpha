@@ -17,9 +17,17 @@ self-hosted** (pre-CLA public-PR RCE risk).
 | `docs-lint` | PR + push | ubuntu | none (stdlib) | – | `python scripts/docs_lint.py`, then `python scripts/skill_lint.py` (rules and known faults: `scripts/skill_lint_rules.json`) | exit code of each |
 | `hermetic` | PR + push | ubuntu **+** windows | `.github/requirements-light.txt` | **absent** (guard step enforces) | `pytest tests/engine tests/unit -m "not requires_kb" -q` | 0 failures + collection floor **555** |
 | `engine-kb` | PR + push | windows | same light list | cached release fetch | `pytest tests/engine tests/unit -q` | 0 failures + collection floor **724** |
-| `kb-full` | nightly + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | acceptance+measure, then `tests/retrieval_user`, then retrieval eval vs committed baseline, then agent-eval Lane R `--compare` | 0 failures + pass floors **22** (acceptance) / **12** (retrieval_user); `scripts/ci_compare_eval.py` exit code; Lane R exit code (see [Lane R](#agent-eval-lane-r-kb-full)) |
+| `kb-full` | nightly + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | KF1 chroma guard (`tests/engine/test_chroma_guard.py`), then acceptance+measure, then `tests/retrieval_user`, then retrieval eval vs committed baseline, then the agent-eval scorer tests (`pytest eval/agent_eval/tests`), then agent-eval Lane R `--compare` | 0 failures + pass floors **6** (chroma guard) / **22** (acceptance) / **12** (retrieval_user); a clean tree after the eval (`git status --porcelain`); `scripts/ci_compare_eval.py` exit code; scorer tests exit code; Lane R exit code (see [Lane R](#agent-eval-lane-r-kb-full)) |
 | `fresh-install` | **weekly** (Mon 04:41 UTC) + dispatch (optional `ref`, e.g. a release tag) | windows | the README quick start in a venv, **no pip cache** | **no cache**: real `fetch_vector_db.py` download over public HTTPS + first-run HF download | clean-machine guard, `check_deps.py`, acceptance+measure | fetch must print `SHA256 verified` without the `gh` fallback; acceptance pass floor **22** — see [Fresh install](#fresh-install-weekly) |
 | `retrieval-pr` | PR, **path-filtered** + dispatch | windows | full `pip install ".[dev]"` | cached release fetch + HF model cache | KF1 chroma guard, then `tests/retrieval_user` | **advisory** (`continue-on-error: true`); pass floors **6** (chroma guard) / **12** (retrieval_user) — see [retrieval-pr](#retrieval-pr-path-filtered-advisory) |
+
+**A pull request that changes what is tested updates
+[`WHAT_IS_TESTED.md`](WHAT_IS_TESTED.md) in the same pull request**: a CI lane, runner operating
+system or Python version added or removed; a check against a running TouchDesigner or its file
+tools added, removed or moved in or out of CI; a run recorded on a TouchDesigner build, operating
+system or client that page does not list. The full list is on that page, "When this page
+changes". The docs lint fails when a live acceptance probe or a live eval scenario is not named
+there.
 
 **Runner rationale.** The repo is public (hosted minutes are free), so the
 trade is fidelity vs queue time. Local truth is **Windows py3.11**, and the
@@ -189,6 +197,10 @@ public HTTPS download did not happen and verify (`SHA256 verified`) or if it
 needed the `gh` fallback. Weekly and by hand only (dispatch with `ref` set to a
 release tag to prove that tag installs), never on pull requests: it downloads
 the ~116 MB KB and the full ML stack. No secrets — the release asset is public.
+
+It first ran on 2026-12-21, on the Monday schedule, and passed: the KB came over HTTPS and printed
+`SHA256 verified`, and the acceptance + measure suite gave 49 passed, 5 skipped. It has not been
+dispatched by hand, so no release tag has been installed this way yet.
 
 ## Retrieval-eval gate (kb-full)
 

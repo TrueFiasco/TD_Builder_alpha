@@ -22,6 +22,7 @@
 4. ``table_data`` as an argument of td_validate, read the way the build tool reads it.
 """
 import asyncio
+import contextlib
 import copy
 import json
 import sys
@@ -43,23 +44,33 @@ def _validate(server, design, **more):
 
 
 def _build(server, tmp_path, design, mode="toe", **more):
-    """td_build_project's answer. The .tox is not collapsed: these tests read the answer
-    and the folder of files."""
-    from meta_agentic.execution.tox_builder import ToxBuilder
-    keep = ToxBuilder._collapse_tox
-
-    def no_collapse(self, name):
-        path = Path(self.output_dir) / f"{name}.tox"
-        path.write_bytes(b"placeholder")
-        return path
-
-    ToxBuilder._collapse_tox = no_collapse
-    try:
+    """td_build_project's answer. The collapse step, which needs TouchDesigner's file
+    tool, is replaced by a placeholder file: these tests read the answer and the folder
+    of files, and run where TouchDesigner is not installed."""
+    with _no_collapse():
         return json.loads(asyncio.run(server.call_tool("td_build_project", {
             "network_design": copy.deepcopy(design), "project_name": "p",
             "output_dir": str(tmp_path / mode), "mode": mode, **more}))[0].text)
+
+
+@contextlib.contextmanager
+def _no_collapse():
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+    from meta_agentic.execution.tox_builder import ToxBuilder
+
+    def placeholder(ext):
+        def collapse(self, name):
+            path = Path(self.output_dir) / f"{name}.{ext}"
+            path.write_bytes(b"placeholder for a collapsed file " * 4)
+            return path
+        return collapse
+
+    keep = ToxBuilder._collapse_tox, ToeBuilderBridge._collapse
+    ToxBuilder._collapse_tox, ToeBuilderBridge._collapse = placeholder("tox"), placeholder("toe")
+    try:
+        yield
     finally:
-        ToxBuilder._collapse_tox = keep
+        ToxBuilder._collapse_tox, ToeBuilderBridge._collapse = keep
 
 
 def _messages(verdict):
@@ -340,9 +351,10 @@ def test_the_count_of_a_shader_operator_leaves_its_docked_dats_out(server, tmp_p
 
 
 def test_the_simple_design_argument_counts_the_same(server, tmp_path):
-    answer = json.loads(asyncio.run(server.call_tool("td_build_project", {
-        "design": copy.deepcopy(DEEP), "project_name": "p",
-        "output_dir": str(tmp_path / "simple"), "mode": "toe"}))[0].text)
+    with _no_collapse():
+        answer = json.loads(asyncio.run(server.call_tool("td_build_project", {
+            "design": copy.deepcopy(DEEP), "project_name": "p",
+            "output_dir": str(tmp_path / "simple"), "mode": "toe"}))[0].text)
     assert answer["status"] == "SUCCESS" and answer["operators"] == 9, answer
 
 

@@ -2332,8 +2332,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         if names.get(s[0]) == "plain" and len(s) == 2 and _WIRES.out_suffix(s[1]):
             s = s[:1]  # 'noise1/out1' on an ordinary operator is 'noise1'
 
-        # The four refusals below are the shared wire rules' (core/wires.py), which say
-        # them before anything is written; kept for a wire that arrives another way.
+        # The refusals below are the shared wire rules' (core/wires.py), which say them
+        # before anything is written; kept for a wire that arrives another way.
         here = _WIRES.label(src, dst)
         src_comp = node.get(s[0])
         if src_comp is not None and len(s) > 1 and (len(s) > 2 or s[1] not in src_comp["out_names"]):

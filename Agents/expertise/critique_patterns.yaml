@@ -194,7 +194,7 @@ approval_thresholds:
     required_criteria:
       - artistic_coherence: 0.6
       - creative_alignment: 0.7
-    overall_threshold: 0.65
+    overall_threshold: 0.75
     blocking_issues: ["vague_mood", "color_mood_conflict", "motion_mood_conflict"]
 
   technical_review:
@@ -202,7 +202,7 @@ approval_thresholds:
     required_criteria:
       - technical_feasibility: 0.7
       - implementation_clarity: 0.6
-    overall_threshold: 0.65
+    overall_threshold: 0.75
     blocking_issues: ["algorithm_mismatch", "performance_unrealistic", "missing_data_flow"]
 
   final_approval:

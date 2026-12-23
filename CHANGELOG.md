@@ -166,6 +166,33 @@
     says so in one line.
   - A test that made a build with no written stubs gave it `{"pages": {}}`. It now gives a
     file with one stub, for a page none of its records is.
+- **Eight small gaps from the check of every done ticket's criteria** (ticket 133).
+  - **Guide pages, server:** a `KB/guide_stubs.json` nested too deep for Python's JSON
+    reader raised `RecursionError`, and every `get_operator_info` call answered "internal
+    error". It now counts as missing, like any file that cannot be read: operators answer,
+    pages answer with their first words, and one line on stderr names the file.
+  - **KB build, recipes:** a new recipe, `speed_control_smooth`, takes effect at the next KB
+    build. It says that time multiplied by a speed jumps whenever the control moves and
+    nothing reports it, and that the control goes into a Speed CHOP whose output is used
+    instead. It is 116 word pieces, so the embedding model reads it whole. It is written
+    from the Speed CHOP's KB record, which explains the integration but not the jump. This
+    is the KB home of ticket 25's salvaged line; the skill's `ui.md` has had the line
+    since ticket 122.
+  - **Critic expertise:** `Agents/expertise/critique_patterns.yaml` now passes creative and
+    technical reviews at 0.75, as the critic's `config.yaml` does (it said 0.65), and a test
+    holds the two together. Its `final_approval` (0.95) still differs from the config's
+    0.75; which one is meant is not decided here.
+  - **How-to skill:** the failed-callback paragraph moved from `glsl.md` to a "Script
+    operators" section of `python.md`, the file `SKILL.md` sends a Script operator to. It
+    points to the Script operator rows of `errors-and-symptoms.md`; `glsl.md` keeps a
+    one-line pointer to it. `SKILL.md` is unchanged.
+  - **Documents:** `MCP/td-webserver/README.md` says why a POP's values come through
+    `get_top_info` and not a new tool (ticket 41). `kb_build/README.md` names the folder it
+    no longer reads in the same sentence (ticket 53).
+  - **Tests:** `get_cook_performance` is tested with one operator of each of the seven
+    families, each family filter giving its own (ticket 40); the old test had three.
+  - **Already right:** the KB build has read a recipe's `value:` since ticket 58. No key
+    parameter of the patterns file comes out empty, so nothing changed there.
 - **KB build: guide and page text reaches search** (ticket 73; build code only, takes
   effect at the next KB rebuild, no KB was built here). Five faults ticket 56's count found:
   - *Authoring guides are split, not cut.* Every section of the ten `Write a …` guides was

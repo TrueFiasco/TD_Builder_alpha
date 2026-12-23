@@ -463,6 +463,15 @@ def test_the_connectors_of_a_component_in_connector_order():
     assert [e["name"] for e in outs] == ["out1"]
 
 
+def test_the_builder_orders_a_component_s_connectors_the_same(tmp_path):
+    design = copy.deepcopy(CONNECTORS)
+    del design["operators"][-1]                      # no palette placeholder in a build
+    b = _build(tmp_path, {"operators": [design]})
+    entry = b.design_comp_by_rel["fx"]
+    assert entry["in_names"] == [e["name"] for e in reader.connectors(design)[0]]
+    assert entry["out_names"] == ["out1"]
+
+
 def test_a_listed_expression_on_connectorder_counts_as_not_set():
     comp = {"name": "fx", "operators": [
         {"name": "b", "type": "in", "family": "TOP", "parameters": {"connectorder": 3}},

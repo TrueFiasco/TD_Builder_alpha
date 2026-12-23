@@ -80,6 +80,85 @@ def test_a_conversion_operator_s_first_wire_without_the_expertise_file(monkeypat
     assert wires.design_wire_problems(design, None, _validate_limits) == []
 
 
+# ---------------------------------------------------------------------------
+# Wires: the merged parameters, the connectors the builder finds
+# ---------------------------------------------------------------------------
+def _render(**geo_ref):
+    """A Render TOP (no inputs) wired from the geometry it also names by parameter."""
+    return {"operators": [
+        {"name": "geo1", "type": "geo", "family": "COMP"},
+        dict({"name": "render1", "type": "render", "family": "TOP"}, **geo_ref)],
+        "connections": [{"from": "geo1", "to": "render1"}]}
+
+
+REFERENCES = {
+    "parameters": {"parameters": {"geometry": "geo1"}},
+    "params": {"params": {"geometry": "geo1"}},
+    "an expression": {"expressions": {"geometry": "op('geo1')"}},
+    "an expression beside a constant": {"parameters": {"geometry": ""},
+                                        "expressions": {"geometry": "op('geo1')"}},
+}
+
+
+@pytest.mark.parametrize("spelling", list(REFERENCES))
+def test_a_wire_that_repeats_a_reference_is_not_refused_in_any_spelling(spelling):
+    # parameter_names read "parameters" or "params" and no expression, so the same
+    # reference written as an expression saw its wire refused.
+    design = _render(**REFERENCES[spelling])
+    assert wires.design_wire_problems(design, None, _validate_limits) == []
+    assert "geo1" in wires.parameter_names(design["operators"][1])
+
+
+def test_a_reference_set_by_a_listed_expression_counts_too():
+    design = _render()
+    assert len(wires.design_wire_problems(design, None, _validate_limits)) == 1
+    design["expressions"] = [{"operator": "render1", "param": "geometry",
+                              "expression": "op('geo1')"}]
+    assert wires.design_wire_problems(design, None, _validate_limits) == []
+
+
+def _numbered(order):
+    """A wire to input 0 of a component whose In ops are `a` and `b`; `b` has the lower
+    connectorder, given under ``order``'s spelling."""
+    return {"operators": [
+        {"name": "src", "type": "noise", "family": "TOP"},
+        {"name": "other", "type": "noise", "family": "TOP"},
+        {"name": "fx", "type": "base", "family": "COMP", "operators": [
+            {"name": "a", "type": "in", "family": "TOP"},
+            dict({"name": "b", "type": "in", "family": "TOP"}, **order)]}],
+        "connections": [{"from": "src", "to": "fx", "to_input": 0},
+                        {"from": "other", "to": "fx/b"}]}
+
+
+@pytest.mark.parametrize("order", [{"parameters": {"connectorder": -1}},
+                                   {"params": {"connectorder": -1}},
+                                   {"params": {"connectorder": -1}, "parameters": {"cropx": 0}}],
+                         ids=["parameters", "params", "params beside parameters"])
+def test_input_numbers_follow_connectorder_in_every_spelling(tmp_path, order):
+    """Input 0 is In op `b` (connectorder -1), which the second wire also takes: refused,
+    by td_validate and by the build, in the same words. With ``params`` beside a
+    ``parameters`` that does not set it, connectorder was read as not set."""
+    design = _numbered(order)
+    found = wires.design_wire_problems(design, None, _validate_limits)
+    assert len(found) == 1 and "In op 'b'" in found[0]
+    with pytest.raises(ValueError) as refused:
+        _builder(tmp_path).build_from_design(copy.deepcopy(design), "p")
+    assert found[0] in str(refused.value)
+
+
+def test_td_validate_lists_a_component_s_connectors_in_connector_order():
+    # td_validate sorted In and Out ops by name alone; the builder by connectorder first.
+    comp = {"name": "fx", "type": "base", "family": "COMP", "operators": [
+        {"name": "in1", "type": "in", "family": "TOP"},
+        {"name": "in2", "type": "inCHOP", "parameters": {"connectorder": -1}},
+        {"name": "out1", "type": "out", "family": "TOP", "params": {"connectorder": 2}},
+        {"name": "out2", "type": "out", "family": "TOP"}]}
+    face = FormatConverter._component_interface(None, comp, {"kind": "comp"}, {})
+    assert [c["name"] for c in face["inputs"]] == ["in2", "in1"]
+    assert [c["family"] for c in face["inputs"]] == ["CHOP", "TOP"]
+    assert [c["name"] for c in face["outputs"]] == ["out2", "out1"]
+
+
 def test_the_builder_s_conversion_table_is_the_one_td_validate_reads():
     from meta_agentic.execution import toe_builder_bridge as tbb
     assert tbb.CONVERSION_OP_REQUIRED_PARAMS == input_limits.conversion_params()

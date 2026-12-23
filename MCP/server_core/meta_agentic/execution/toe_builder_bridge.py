@@ -914,10 +914,14 @@ class ToeBuilderBridge:
         _parameters merges them like the operator's own `expressions`. An entry that
         names no operator of the design is a warning. Read by core/design.py; the top
         level may be called project1 or by the name of the file being built."""
-        roots = ("project1", (self._artifact or "").rpartition(".")[0])
-        self._design_exprs, unread = _DESIGN.listed_expressions(network, roots)
+        self._design_exprs, unread = _DESIGN.listed_expressions(network, self._listed_roots())
         for sentence in unread:
             self._warn(sentence)
+
+    def _listed_roots(self) -> tuple:
+        """The names a listed expression may call the top level: project1, or the name of
+        the file being built."""
+        return ("project1", (self._artifact or "").rpartition(".")[0])
 
     def _write_system_files(self):
         """Write root-level system files for a `.toe` project (Round-4 #8 — make `.toe`
@@ -2121,8 +2125,12 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # Every wire is read by the rules td_validate shares: a wire that cannot be read,
         # two wires on one input or an input a component does not have stops the build
         # with td_validate's words, before anything is written.
+        try:    # read here already: a parameter an expression list sets counts in the check
+            listed = _DESIGN.listed_expressions(network, self._listed_roots())[0]
+        except Exception:  # noqa: BLE001 -- _sort_expressions below names what is wrong
+            listed = {}
         problems = _WIRES.design_wire_problems(network, self._component_inputs,
-                                               self._input_limits)
+                                               self._input_limits, listed=listed)
         if problems:
             more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
             raise ValueError(" ".join(problems[:3]) + more)
@@ -2179,23 +2187,10 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 continue
             name = c.get("name", "container")
             c_ops, c_conns, c_nested = _DESIGN.children(c)
-            ins, outs = [], []
-            for idx, o in enumerate(c_ops):
-                if (not isinstance(o, dict) or self._is_comp_with_children(o)
-                        or o.get("palette") or o.get("external_tox") or o.get("externaltox")):
-                    continue
-                token = self._map_op_type(str(o.get("type", "null")), name, o.get("family"))
-                family, _, base = token.partition(":")
-                io = {"name": o.get("name", f"op{idx}"), "family": family}
-                if base == "in":
-                    ins.append((io, o))
-                elif base == "out":
-                    outs.append((io, o))
-            # TD's connector order: the connectorder parameter, then the name (natural).
-            ins = [io for io, o in sorted(ins, key=lambda p: _WIRES.connector_key(
-                dict(p[1], name=p[0]["name"])))]
-            outs = [io for io, o in sorted(outs, key=lambda p: _WIRES.connector_key(
-                dict(p[1], name=p[0]["name"])))]
+            # Its In and Out ops in TD's connector order (the connectorder parameter of
+            # the merged set, then the name): the reading td_validate shares.
+            ins, outs = ([{"name": e["name"], "family": e["family"]} for e in found]
+                         for found in _DESIGN.connectors(c, self._design_exprs))
             rel = f"{scope_name}/{name}" if scope_name else name
             entry = {
                 "name": name, "rel_path": rel,

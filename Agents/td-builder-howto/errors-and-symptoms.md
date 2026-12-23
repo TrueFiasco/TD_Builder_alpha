@@ -13,6 +13,7 @@ Part of `td-builder-howto`. [SKILL.md](SKILL.md) says when to read this file.
 | Fix verified in-script but a POP to CHOP shows the old value | Its `downloadtype` `nextframe` lags one cook: cook it once, or set `immediate` |
 | Feedback sim won't iterate from `cook(force=True)` | Pulse `initializepulse` then `startpulse` via script and check the `play` toggle is on; something must cook the loop's end every frame; verify with poptoCHOP |
 | A render is empty, black or nearly black, and nothing reports an error | See *POPs that draw nothing* and *Materials and lights*, `pops-and-rendering.md` |
+| An animation jumps when its speed control moves | See the speed control in `ui.md` |
 | A menu sits on its first entry after a script set it | See *Setting a menu from a script*, `live.md` |
 | `node.errors()` clean but shader is broken | Read `<node>_info.text` — that's where GLSL errors actually live |
 | `"Compiled Successfully"` in info DAT + `op.warnings()` populated | Silent failure — typically a uniform assigned on the WRONG UI page (e.g. Constants instead of Vectors on a GLSL TOP). The shader runs; the uniform reads as 0 (GLSL TOP; undefined on a GLSL MAT). Check `op.warnings()` separately from the info DAT. |
@@ -29,6 +30,7 @@ Part of `td-builder-howto`. [SKILL.md](SKILL.md) says when to read this file.
 | A GLSL TOP needs a 4th input | GLSL TOP has 3 inputs. GLSL Multi TOP starts with one connector that takes many. |
 | Constant TOP colour reads lower than set when alpha is below 1 | Its `premultrgbbyalpha` toggle is on by default, so colour is multiplied by alpha (1, 0.5, 0.25 at alpha 0.5 reads 0.5, 0.25, 0.125). |
 | A live tool says TD "accepted the connection but did not answer" | The message names the reason Windows sees: busy, frozen, a dialog a script opened, minimized, cooking switched off, or closed. Call `get_td_info` once (it says why within a few seconds), then tell the user; do not retry in a loop. After a script, do not run it again: `get_mutation_status(script_id="last")` gives its result. |
+| A live tool stops answering right after a script called `loadTox()` | TouchDesigner may be waiting on a "File load version conflict" window: the `.tox` names a newer build than the running TouchDesigner (rule 3, `live.md`). Ask the user to look for that window and answer it; the row above says what to do next. |
 | `create_td_node`: name already exists | Use that node or pick another name |
 | Re-imported `.tox` has all-broken references | Export wrote absolute paths — should have built with relative refs from the start (see rule 5, `SKILL.md`) |
 | Project breaks when moved/zipped/opened elsewhere | Asset referenced by absolute path — copy assets into project folder, reference relatively |

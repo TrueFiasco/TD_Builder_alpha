@@ -85,7 +85,10 @@ expert fetch (`advisory.guidance`). Arms, commands, isolation and cost:
 ```
 run_agent_eval.py   THE one command (both lanes, capture/compare/bless)
 AB_GUIDANCE.md      the A/B of guidance delivery: arms, commands, isolation, cost
-ab_report.py        counts the A/B arms from runs/<id>/report.json
+ab_report.py        counts the A/B arms from runs/<id>/report.json, and which
+                    files of the skill each trial read
+expected_skill_files.json  scenario -> the skill files its task calls for
+                    (advisory; ab_report.py only, never a verdict)
 preflight.py        free check of what a trial's model sees (real CLI, stand-in API)
 score.py            deterministic scorer — assertion vocabulary, verdict taxonomy,
                     out-of-band ValidationPipeline, connection barrier (R-3)

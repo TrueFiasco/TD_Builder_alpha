@@ -130,7 +130,7 @@ def _skill_arm_transcript(skills_root: Path) -> list:
         *T.call("m1", "t1", "Skill", {"skill": "td-builder-howto"}),
         T.result("t1", "Launching skill: td-builder-howto"),
         T.skill_text(str(base).replace("/", "\\")),
-        *T.call("m2", "t2", "Read", {"file_path": (base / "references" / "glsl.md").as_posix()}),
+        *T.call("m2", "t2", "Read", {"file_path": (base / "glsl.md").as_posix()}),
         T.result("t2", "1\t# GLSL"),
         *T.call("m3", "t3", EXPERT, {"expert_name": "td_glsl_expert", "part": 2}),
         T.result("t3", "[get_expert_prompt td_glsl_expert/build: part 2 of 3. The prompt is "
@@ -404,8 +404,7 @@ def test_uptake_record_of_a_skill_arm_trial(tmp_path):
                          "from_trial_skills": True}],
         "skills_loaded": ["td-builder-howto"],
         "first_skill_load_turn": 1,
-        "skill_file_reads": [{"file": "td-builder-howto/references/glsl.md", "turn": 2,
-                              "ok": True}],
+        "skill_file_reads": [{"file": "td-builder-howto/glsl.md", "turn": 2, "ok": True}],
         "other_reads": 0,
         "expert_fetches": [{"expert": "td_glsl_expert", "phase": "build", "part": 2,
                             "turn": 3, "ok": True, "parts": 3}],
@@ -413,6 +412,33 @@ def test_uptake_record_of_a_skill_arm_trial(tmp_path):
         "first_build_turn": 4,
     }
     json.dumps(res.to_json())                    # the record serializes as is
+
+
+def test_a_skill_file_read_by_a_relative_path_keeps_its_name(tmp_path):
+    """Claude Code resolves a relative path against its cwd, the skills home:
+    '.claude/skills/<skill>/glsl.md' returns the file, 'glsl.md' finds nothing
+    (CLI 2.1.354, stand-in API, 2026-12-23). The record names the first like an
+    absolute read, or the A/B report would book an expected file as not read,
+    and keeps the guessed name of the second."""
+    root = tmp_path / "skills_home" / ".claude" / "skills"
+    (root / "td-builder-howto").mkdir(parents=True)
+    (root / "td-builder-howto" / "glsl.md").write_text("g", encoding="utf-8")
+    lines = [T.init(),
+             *T.call("m1", "t1", "Read",
+                     {"file_path": ".claude/skills/td-builder-howto/glsl.md"}),
+             T.result("t1", "1\tg"),
+             *T.call("m2", "t2", "Read", {"file_path": "glsl.md"}),
+             T.result("t2", "File does not exist.", is_error=True),
+             *T.call("m3", "t3", "Read", {"file_path": "../work/look.tox"}),
+             T.result("t3", "Claude requested permissions to read", is_error=True),
+             T.end()]
+    res = _score(_scenario(expect={"trace": []}), lines, tmp_path / "work", root)
+    assert res.verdict == "PASS", res.error
+    g = res.advisory["guidance"]
+    assert g["skill_file_reads"] == [
+        {"file": "td-builder-howto/glsl.md", "turn": 1, "ok": True},
+        {"file": "glsl.md", "turn": 2, "ok": False}]
+    assert g["other_reads"] == 1
 
 
 def test_uptake_record_of_todays_arms(tmp_path):
@@ -539,7 +565,8 @@ def _sweep_args(tmp_path, **kw):
 
 
 def test_stand_in_skill_arm_trial_end_to_end(stand_in, tmp_path, capsys):
-    skill = _skill(tmp_path, extra_files={"references/glsl.md": "g"})
+    skill = _skill(tmp_path, extra_files={"glsl.md": "g", "notes.txt": "n",
+                                          ".git/x.md": "never copied"})
     args = _sweep_args(tmp_path, config="skills", skill_dir=[str(skill)])
     sc = [_scenario()]
     sweep = R.run_sweep(args, R.load_config(), sc, "model", "m", {})
@@ -550,7 +577,7 @@ def test_stand_in_skill_arm_trial_end_to_end(stand_in, tmp_path, capsys):
     call, = stand_in
     assert Path(call["cwd"]) == trial / "skills_home"
     assert (trial / "skills_home" / ".claude" / "skills" / "td-builder-howto" /
-            "references" / "glsl.md").is_file()
+            "glsl.md").is_file()
     assert call["env"][R.AUTO_MEMORY_OFF_ENV] == "1"
     assert _flag(call["cmd"], "--setting-sources") == "project"
     assert "--append-system-prompt" not in call["cmd"]
@@ -562,11 +589,13 @@ def test_stand_in_skill_arm_trial_end_to_end(stand_in, tmp_path, capsys):
     score = json.loads((trial / "score.json").read_text(encoding="utf-8"))
     assert score["advisory"]["guidance"]["skills_loaded"] == ["td-builder-howto"]
     assert score["advisory"]["guidance"]["skill_file_reads"][0]["file"] == \
-        "td-builder-howto/references/glsl.md"
+        "td-builder-howto/glsl.md"
 
     assert R.write_outputs(args, R.load_config(), sweep, sc) == 0
     report = json.loads((tmp_path / "runs" / "t" / "report.json").read_text(encoding="utf-8"))
-    assert report["arm"] == {"config": "skills", "experts": True, "skills": ["td-builder-howto"]}
+    assert report["arm"] == {
+        "config": "skills", "experts": True, "skills": ["td-builder-howto"],
+        "skill_files": ["td-builder-howto/SKILL.md", "td-builder-howto/glsl.md"]}
     assert report["scenarios"]["sx_skill"]["trials"][0]["advisory"]["guidance"][
         "first_skill_load_turn"] == 1
     out = capsys.readouterr().out

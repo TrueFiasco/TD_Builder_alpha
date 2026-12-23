@@ -6,9 +6,10 @@ Part of `td-builder-howto`. [SKILL.md](SKILL.md) says when to read this file.
 
 Every op you create gets an explicit position the same call. If you create three ops without setting `nodeX`/`nodeY`, they all stack at (0,0) and the user has to manually drag them apart. This is the most common visual landmine in agent-built networks.
 
-**Default placement rules.** A node is 130 wide and 90 tall, docked helpers included (measured on 2025.33070), so the steps below leave a gap of 20 across and 60 between rows:
+**Default placement rules.** `nodeX` is a node's left edge, `nodeY` its **bottom** edge, and Y grows upward. A node is 130 wide and 90 tall, docked helpers included (measured on 2025.33070), so the steps below leave a gap of 20 across and 60 between rows:
 
 - **Downstream of an existing op** (you just wired its input from `upstream`): `new.nodeX = upstream.nodeX + 150`, `new.nodeY = upstream.nodeY`
+- **Right of a component**: a Base or Geometry COMP is larger, 160 wide and 130 tall (seen on 2025.33550 only), so a node 150 to its right overlaps it. Step 300
 - **Sibling of an existing op** (parallel chain, no connection): `new.nodeX = sibling.nodeX`, `new.nodeY = sibling.nodeY + 150`
 - **First op in an empty container**: start at `(0, 0)`; the next one grows right or down from there
 - **Sidecar ops** (Info DATs, callback DATs, helper Text DATs documenting an op): place ~150 below the op they document — they're not part of the data flow

@@ -352,8 +352,11 @@ vertex, primitive) with each attribute's name, type (`FLOAT32`, `UINT32`, ...),
 components and whether it is an array, and a sample of values: `sample_count`
 per attribute (5, at most 20) from `sample_start`; a value over 16 numbers is
 cut and named; at most 24 attributes per class are sampled. A TOP answer is
-unchanged; another family is refused, naming it. No new tool: `get_top_info` is
-the read-only tool that says what an operator's output holds without an image.
+unchanged; another family is refused, naming it. No new tool (ticket 41):
+`get_top_info` is the read-only tool that says what an operator's output holds
+without an image, and it already gives the cook age; `capture_op_viewer` renders a
+viewer over two requests and sends an image, and `get_td_node_parameters` is about
+parameters, not output.
 
 Measured on 2025.33550: `points(name, 5, 3)` with start and count given by
 position ignores them and returns every point, so the component passes only

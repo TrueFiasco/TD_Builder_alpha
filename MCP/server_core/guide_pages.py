@@ -274,9 +274,10 @@ class GuidePages:
     @classmethod
     def load(cls, records) -> "GuidePages":
         """The pages of ``records`` with the stubs of the stub file. A stub file that is
-        missing, not JSON or of another shape counts as missing: operators answer as
-        ever, every page answers with its first words, and one line on stderr names the
-        file. An entry of the wrong shape counts as no stub for its page alone."""
+        missing, not JSON (nested too deep included) or of another shape counts as
+        missing: operators answer as ever, every page answers with its first words, and
+        one line on stderr names the file. An entry of the wrong shape counts as no stub
+        for its page alone."""
         path = Path(STUBS_PATH)
         why = None
         try:
@@ -285,6 +286,8 @@ class GuidePages:
             doc, why = None, "is missing"
         except (OSError, ValueError):
             doc, why = None, "cannot be read as JSON"
+        except RecursionError:           # nested too deep for Python's JSON reader
+            doc, why = None, "cannot be read as JSON (nested too deep)"
         pages = cls(records, doc, SUPPL_DIR)
         if pages.stubs and pages.stub_problem:
             print(f"[WARN] guide stubs: {path} {pages.stub_problem}; their pages answer "

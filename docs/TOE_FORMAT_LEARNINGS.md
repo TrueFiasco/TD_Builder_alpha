@@ -7,8 +7,11 @@
 
 ## Key Insights About .tox/.toe Format
 
-### 1. Parameters Only Written When Non-Default
-**Critical Finding**: TouchDesigner does NOT write parameters to `.parm` files if they are at their default values.
+### 1. Parameters Only Written When They Differ From the Declared Default
+**Critical Finding**: TouchDesigner does NOT write a parameter to the `.parm` file if it is at its **declared default** (`par.default`). So a line in the file is not always a change someone made:
+
+- **A new operator starts some parameters away from the declared default**, and such a value is written: a Camera COMP at `tz 5`, a Render TOP at 1280 by 720, `timeslice` on in many CHOPs. Measured on 2025.33550: 199 values on 135 operators (`kb_build/corrections_data/starting-values-2025.33550.json`).
+- **The parts of a vector are written together.** When one differs, the others are written too, at their declared default: that camera has the lines `tx 0 0`, `ty 0 0` and `tz 0 5`.
 
 **Implication**: To capture all possible parameters for an operator, you must:
 1. Set every parameter to a non-default value

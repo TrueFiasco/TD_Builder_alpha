@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-for p in (str(REPO / "kb_build"), str(REPO / "MCP" / "server_core")):
+for p in (str(REPO / "kb_build"), str(REPO / "MCP" / "server_core"), str(REPO / "MCP" / "engine")):
     if p not in sys.path:
         sys.path.insert(0, p)
 
@@ -32,18 +32,34 @@ import corrections  # noqa: E402
 import ingest_concepts  # noqa: E402
 import ingest_python  # noqa: E402
 import ingest_recipes  # noqa: E402
+import machine_menus  # noqa: E402
+from core import menu_rule  # noqa: E402
 
 CENSUS = REPO / "eval" / "ground_truth" / "td_census.json"
 
 
 @pytest.fixture(scope="module")
 def names():
-    """({operator: its parameter names}, {operator: {parameter: its menu words}}) as measured
-    on the TouchDesigner build of the census. A menu TouchDesigner fills from the machine has
-    no words in the tracked data (machine_menus.py), so none can reach a message here."""
+    """({operator: its parameter names}, {operator: {parameter: its menu, as menu_rule reads
+    one}}) as measured on the TouchDesigner build of the census. A menu TouchDesigner fills from
+    the machine has no words in the tracked data (machine_menus.py), so none can reach a message
+    here."""
     data, params = corrections.load(C.source_td_build(CENSUS))
-    menus = corrections.measured_menus(data, params)
-    return params, {op: {code: words for code, (words, _) in m.items()} for op, m in menus.items()}
+    menus = {op: {code: {"type": "menu", "menuNames": words, "menuLabels": labels}
+                  for code, (words, labels) in m.items()}
+             for op, m in corrections.measured_menus(data, params).items()}
+    for op, c in data["operators"].items():
+        for code, old in c.get("former_words", {}).items():
+            menus[op][code]["former_words"] = old
+    for op, codes in params.items():
+        for code in codes & machine_menus.NAMES:
+            menus[op].setdefault(code, {})[machine_menus.MARK] = True
+    for key, mark in (("machine_menus", machine_menus.MARK),
+                      (corrections.ANY_WORD, corrections.ANY_WORD)):
+        for op, codes in data[key].items():
+            for code in codes:
+                menus[op].setdefault(code, {})[mark] = True
+    return params, menus
 
 
 # --- every note names something real ---------------------------------------------
@@ -59,6 +75,8 @@ NOT_NAMES = {
     "an argument of a Python method": "force fraction includeUtility",
     "a word of a search pattern": "or",
     "an old name TouchDesigner still accepts": "sizex",
+    "plain English one letter from a menu word":
+        "about constant found ignored input inputs modes named rendered script sound with",
     "plain English one letter from a parameter":
         "alone callback clamps close colour cycles driven emit initializes instances justify "
         "light materials mode offset panel passes renders reset size starts",
@@ -72,6 +90,9 @@ OPERATOR = re.compile(r"(?:[A-Z0-9][\w-]*|in|to|from)(?: (?:[A-Z0-9][\w-]*|in|to
 VALUE = re.compile(r"""\b([A-Za-z]\w*)=(?:'([^']*)'|(\w+))?""")             # cyclic='no', cyclic=no
 QUOTED = re.compile(r"""(?<!\w)(['"`])([a-z][a-z0-9_]*)\1(?!\w)""")       # 'replace', `gain`
 BARE = re.compile(r"(?<![\w.])[a-z][a-z0-9_]*(?![\w(])")                  # gain; not .gain, gain(
+SENTENCE = re.compile(r"(?<=[.;!?])\s+")
+NEXT = r"(?:, (?:or |and )?| or | and )"
+LIST = re.compile(rf"{BARE.pattern}(?:{NEXT}{BARE.pattern})+")            # reinit, restart or none
 
 
 def operators_named(text: str, params: dict) -> set[str]:
@@ -95,65 +116,115 @@ def one_letter_apart(a: str, b: str) -> bool:
     return any(long[:k] + long[k + 1:] == short for k in range(len(long)))
 
 
-def text_problems(label, ops, text, names, allowed=ALLOWED) -> list[str]:
-    """The parameters and menu words in ``text`` that do not exist, by three rules. Rules
-    2 and 3 are for lowercase words. The parameters and menus that count are those of the
-    operators the text is keyed to and of those it names in full.
+def takes_any_word(menu: dict) -> bool:
+    return menu_rule.why_silent(menu) in (menu_rule.MACHINE, menu_rule.ANY_WORD)
+
+
+def closest(menu: dict, word: str) -> str:
+    likely = menu_rule.judge(menu, word).candidates
+    return f"; closest: {', '.join(likely)}" if likely else ""
+
+
+def is_known(menu: dict, word: str) -> bool:
+    """A word of the menu, the label of one, or an old word TouchDesigner still accepts."""
+    verdict = menu_rule.judge(menu, word)
+    return verdict.kind == menu_rule.ACCEPT or verdict.why in (menu_rule.OLD_WORD, menu_rule.LABEL)
+
+
+def text_problems(label, ops, text, names, allowed=ALLOWED, param=None) -> list[str]:
+    """The parameters and menu words in ``text`` that do not exist, sentence by sentence. The
+    parameters and menus that count are those of the operators the text is keyed to and of
+    those it names in full. A sentence's own menus are those whose parameter it names, and that
+    of ``param``, the parameter the whole text is keyed to. Rules 2 to 4 are for lowercase words.
 
     1. ``name=word`` and ``name='word'``: the name is a parameter, and the word one of its
        menu words where it is a menu.
-    2. A quoted or backticked word is a parameter or one of the operators' menu words.
+    2. A quoted or backticked word is a parameter or a menu word: one of the sentence's own
+       menus where it has any (a label or an old word will do), else of any of the operators'.
     3. A bare word is one of the two when it has a digit or an underscore. Without them it is
-       a problem only when it is one letter from a parameter of five letters or more.
+       a problem only when it is one letter from a parameter or a menu word of five letters or
+       more; a final s too many or too few is no misspelling.
+    4. Where a sentence lists bare words and two or more are of one of its own menus, all are.
 
-    A number may be any block of a sequence (vec3name is checked as vec0name)."""
+    A menu that keeps any word, or that TouchDesigner fills from the machine, judges nothing: a
+    sentence that names one is checked only for ``name=`` and for a bare word one letter from
+    a parameter. What this cannot catch is in kb_build/README.md, "Checked facts". A number may
+    be any block of a sequence (vec3name is checked as vec0name)."""
     params, menus = names
     ops = {o for o in ops if o in params} | operators_named(text, params)
     codes = set().union(*(params[o] for o in ops))
-    words = {w for o in ops for menu in menus[o].values() for w in menu}
+    words = {w for o in ops for menu in menus[o].values() for w in menu.get("menuNames", ())}
+    judged = {w for o in ops for menu in menus[o].values() if not takes_any_word(menu)
+              for w in menu["menuNames"]}
+    long_codes, long_words = ([w for w in sorted(ws) if len(w) >= 5] for ws in (codes, judged))
 
     def code_of(token):
         return next((c for c in (token, re.sub(r"\d+", "0", token, count=1)) if c in codes), None)
 
-    bad = []
-    for name, quoted, plain in VALUE.findall(text):
-        code, word = code_of(name), quoted or plain
-        if code is None:
-            bad += [f"no parameter `{name}`"] * (name not in allowed)
-        elif word:
-            menu = [menus[o][code] for o in ops if code in menus[o]]
-            if menu and not any(word in m for m in menu):
-                bad.append(f"`{word}` is no menu word of {name}")
-    text = VALUE.sub(" ", text)
-    for _, token in QUOTED.findall(text):
-        if not (code_of(token) or token in words or token in allowed):
-            bad.append(f"`{token}` is no parameter and no menu word")
-    for token in BARE.findall(QUOTED.sub(" ", text)):
-        if code_of(token) or token in words or token in allowed:
-            continue
-        if re.search(r"[0-9_]", token):
-            bad.append(f"`{token}` is no parameter and no menu word")
-            continue
-        near = sorted(c for c in codes if len(c) >= 5 and one_letter_apart(token, c))
-        if near:
-            bad.append(f"`{token}` is one letter from the parameter {near[0]}")
-    return [f"{label}: {b}" for b in dict.fromkeys(bad)]
+    bad = {}        # the word: what is wrong with it
+    for sentence in SENTENCE.split(text):
+        named = {code_of(t) for t in BARE.findall(sentence)} | {param}
+        own = {f"{o} {c}": menus[o][c] for o in sorted(ops) for c in named if c in menus[o]}
+        any_word = any(map(takes_any_word, own.values()))
+        for name, quoted, plain in VALUE.findall(sentence):
+            code, word = code_of(name), quoted or plain
+            if code is None:
+                if name not in allowed:
+                    bad.setdefault(name, f"no parameter `{name}`")
+            elif word:
+                menu = [menus[o][code] for o in ops if code in menus[o]]
+                if menu and not any(takes_any_word(m) or word in m["menuNames"] for m in menu):
+                    bad.setdefault(word, f"`{word}` is no menu word of {name}"
+                                         f"{closest(menu[0], word)}")
+        sentence = VALUE.sub(" ", sentence)
+        for _, token in QUOTED.findall(sentence):
+            if code_of(token) or token in allowed or any_word:
+                continue
+            if own and not any(is_known(m, token) for m in own.values()):
+                code, menu = next(iter(own.items()))
+                bad.setdefault(token, f"`{token}` is no menu word of {code}{closest(menu, token)}")
+            elif not own and token not in words:
+                bad.setdefault(token, f"`{token}` is no parameter and no menu word")
+        sentence = QUOTED.sub(" ", sentence)
+        for run in LIST.findall(sentence) if own and not any_word else ():
+            listed = [t for t in re.split(NEXT, run) if t not in allowed]
+            for code, menu in own.items():
+                if sum(t in menu["menuNames"] for t in listed) >= 2:
+                    for t in listed:
+                        if not (code_of(t) or is_known(menu, t)):
+                            bad.setdefault(t, f"`{t}` is listed with words of {code} and is none"
+                                              f"{closest(menu, t)}")
+        for token in BARE.findall(sentence):
+            if code_of(token) or token in words or token in allowed or token in bad:
+                continue
+            if re.search(r"[0-9_]", token):
+                if not any_word:
+                    bad[token] = f"`{token}` is no parameter and no menu word"
+                continue
+            near = [f"parameter {c}" for c in long_codes if one_letter_apart(token, c)]
+            if not (near or any_word):
+                near = [f"menu word {w}" for w in long_words if one_letter_apart(token, w)
+                        and w + "s" != token and token + "s" != w]
+            if near:
+                bad[token] = f"`{token}` is one letter from the {near[0]}"
+    return [f"{label}: {b}" for b in bad.values()]
 
 
 def note_texts():
-    """(label, the operators it is keyed to, text) of all the build adds in words of its own."""
+    """(label, the operators and the parameter it is keyed to, text) of all the build adds in
+    words of its own."""
     for (_, name), text in C.OP_SUMMARY_NOTES.items():
-        yield f"note on {name}", [name], text
+        yield f"note on {name}", [name], None, text
     for (_, name, code), text in C.PARAM_RULES.items():
-        yield f"rule on {name}.{code}", [name], text
+        yield f"rule on {name}.{code}", [name], code, text
     for r in ingest_recipes.RECIPES:
-        yield f"recipe {r['id']}", r["ops"], r["text"]
+        yield f"recipe {r['id']}", r["ops"], None, r["text"]
     for term, text in ingest_concepts.CONCEPT_NOTES.items():
-        yield f"concept {term}", [], text
+        yield f"concept {term}", [], None, text
     for name, text in ingest_python.CALLBACK_FIXES.items():
-        yield f"callback {name}", [], text
+        yield f"callback {name}", [], None, text
     for _, text in C.SUMMARY_FIXES:
-        yield f"summary fix {text[:30]!r}", [], text
+        yield f"summary fix {text[:30]!r}", [], None, text
 
 
 def key_problems(summary_notes: dict, param_rules: dict, recipes: list, names) -> list[str]:
@@ -188,13 +259,13 @@ def test_a_key_the_build_would_drop_is_caught(notes, rules, recipes, names):
 
 
 def test_every_name_and_menu_word_in_the_texts_is_real(names):
-    assert [p for label, ops, text in note_texts()
-            for p in text_problems(label, ops, text, names)] == []
+    assert [p for label, ops, param, text in note_texts()
+            for p in text_problems(label, ops, text, names, param=param)] == []
 
 
 def test_the_allow_list_holds_nothing_unused(names):
-    needed = " ".join(p for label, ops, text in note_texts()
-                      for p in text_problems(label, ops, text, names, allowed=frozenset()))
+    needed = " ".join(p for label, ops, param, text in note_texts()
+                      for p in text_problems(label, ops, text, names, frozenset(), param))
     assert [w for words in NOT_NAMES.values() for w in words.split()
             if f"`{w}`" not in needed] == []
 
@@ -223,6 +294,18 @@ def test_the_allow_list_holds_nothing_unused(names):
     ("Environment Light COMP", "Turn 'attenuated' on.", "attenuated"),
     # with no operator named, a quoted word must be allowed by name
     (None, "Give 'cooktype' a word.", "cooktype"),
+    # a menu word written bare (ticket 131): one letter from a menu word, wherever it stands
+    ("Timer CHOP", "At the end it does restartnoinnit.", "restartnoinnit"),
+    ("Timer CHOP", "The donothng choice stops it there.", "donothng"),
+    ("Feedback TOP", "Keep the loop at rgba16flaot.", "rgba16flaot"),
+    # in a list of the words of a menu the sentence names, however short or far off
+    ("Timer CHOP", "ondone is one of these: donothing, reinti, restart or restartnoinit.", "reinti"),
+    ("Composite TOP", "The operand menu selects the mode (over, ad, multiply).", "ad"),
+    ("Composite TOP", "The operand menu selects the mode (over, darker, multiply).", "darker"),
+    # a quoted word beside the name of a menu, but of another menu of the operator
+    ("Timer CHOP", "Give ondone the word 'sequential'.", "sequential"),
+    # a menu that keeps any word silences its own sentence, not the next one
+    ("Camera COMP", "Set lookup first. Then give it 'anything'.", "anything"),
 ])
 def test_a_wrong_name_or_menu_word_is_caught(op, text, wrong, names):
     problems = text_problems("made up", [op] if op else [], text, names)
@@ -235,9 +318,37 @@ def test_a_wrong_name_or_menu_word_is_caught(op, text, wrong, names):
     ("Null CHOP", "Wire a Math CHOP first: chanop='len', then preoff."),
     ("GLSL TOP", "vec0name and vec7name name uniforms."),           # any block of a sequence
     ("Geometry COMP", "Set material='./mat1' and call onInitialize()."),    # not a menu
+    ("Timer CHOP", "ondone is one of these: donothing, reinit, restart or restartnoinit."),
+    ("Timer CHOP", "Of ondone, reinit, restart and reset one is no word of the menu."),
+    ("Timer CHOP", "A sample in one frame, two samples in two frames."),    # one or many
+    # two operators have a menu of that name: a word of either will do
+    ("Delete CHOP", "Its discard takes 'scoped', that of a Trim CHOP 'interior'."),
+    # an old word TouchDesigner still accepts, and a label
+    ("Render TOP", "For antialias the old word 'aa8mid' still loads."),
+    ("LFO CHOP", "Its wavetype 'sine' swings."),
+    # a menu that keeps any word, and one TouchDesigner fills from the machine
+    ("Evaluate DAT", "Set output='anything'."),
+    ("Evaluate DAT", "Its output may be 'anything'."),
+    ("Camera COMP", "The lookup menu takes 'anything' and perspectiv."),
+    ("Text TOP", "Its font may be 'anything'."),
 ])
 def test_a_right_text_passes(op, text, names):
     assert text_problems("made up", [op], text, names) == []
+
+
+def test_a_wrong_word_is_reported_with_the_closest_listed_one(names):
+    """A text with a parameter beside it is keyed to that one, as a rule in PARAM_RULES is."""
+    for text, param, problem in [
+            ("Set ondone='reinti'.", None, "is no menu word of ondone; closest: reinit"),
+            ("Give ondone the word 'reinti'.", None,
+             "is no menu word of Timer CHOP ondone; closest: reinit"),
+            ("Give it 'reinti'.", "ondone",
+             "is no menu word of Timer CHOP ondone; closest: reinit"),
+            ("Of restart, reinti and donothing take one.", "ondone",
+             "is listed with words of Timer CHOP ondone and is none; closest: reinit"),
+            ("It does a reinti.", None, "is one letter from the menu word reinit")]:
+        assert text_problems("made up", ["Timer CHOP"], text, names, param=param) == [
+            f"made up: `reinti` {problem}"]
 
 
 # --- the notes reach get_operator_info and get_parameter_detail --------------------
@@ -495,6 +606,10 @@ def test_an_empty_callback_corpus(monkeypatch):
     ("tree_lister", "Show a table as a tree", ["lowercase path column", "on the inner treeLister Container COMP", "OpenToPath(path)"]),
     ("tree_lister_json", "Show JSON as a tree",
      ["set Inputmode to JSON", "Callbacks_Only", "a tuple with one key per level", "ExpandAll() raised KeyError"]),
+    # ticket 25's salvaged line, its KB home (ticket 133, item 7)
+    ("speed_control_smooth", "A speed control that changes smoothly",
+     ["uTime * uSpeed", "jumps whenever the control moves", "nothing reports it",
+      "Feed the control into a Speed CHOP", "use its output"]),
 ])
 def test_a_recipe_becomes_a_searchable_row(rid, job, parts):
     row = {r["id"]: r for r in ingest_recipes.build(None)}[f"recipe:{rid}"]

@@ -677,6 +677,21 @@
   skill (name against folder, links that leave the skill folder, description limits,
   size budget). Fixing a known fault means deleting its entry in
   `scripts/skill_lint_rules.json`.
+- **The skill lint learns that a skill is a folder** (ticket 114, guidance restructure
+  draft C; lint and tests only, no guidance text). Seven rules, each with its reason and
+  its own switch in `scripts/skill_lint_rules.json`: every other Markdown file of a skill
+  folder may hold 16,000 characters (`file-budget`); the default `SKILL.md` budget is
+  16,000 characters, not 20,000, from the measured 3.5 characters a token; every file
+  beside `SKILL.md` is linked from `SKILL.md` itself, no longer "reached" through another
+  file (`linked-from-skill`, in place of `file-reached`); a link's `#section` names a
+  heading of its file (`link-anchor`); `SKILL.md` has the "Which file to read" table and
+  every other file has exactly one row in it with a first cell that says something
+  (`map`); a file beside `SKILL.md` of more than 100 lines lists its `##` sections in its
+  first 20 lines (`table-of-contents`); a line of 80 characters or more may not stand in
+  two files of one skill (`repeated-line`, one home per fact). On the folder as ticket 112
+  left it the rules found two faults (`reference.md` had no table of contents; seven domain
+  files opened with the same 93-character line); ticket 113 had removed both, so the lint
+  passes on `main` with no known faults.
 - **A setup page for Claude Code** (`docs/SETUP/claude-code.md`): both servers with
   `claude mcp add`, the token, the local-only lock, installing the skill, a first check
   and removal. Every command on it was run on Windows; it says what was not run.

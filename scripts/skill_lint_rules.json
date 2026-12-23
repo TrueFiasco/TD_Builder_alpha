@@ -26,17 +26,21 @@
   },
 
   "links": {
-    "_comment": "Links are read from every Markdown file in a skill folder (fenced code and inline code are skipped; URLs and in-page anchors are skipped). must_stay_inside_skill: a link may not leave the skill folder, because an installed copy of a skill is only that folder (the Agent Skills specification asks for paths relative to the skill root). must_resolve: a link inside the folder must find its file. every_markdown_file_reached: every Markdown file in the folder must be reached by links from SKILL.md, directly or through another reached file: a client loads SKILL.md and reaches the other files only by following its links, so a file nothing links to is never read (added 2026-12-19 with ticket 20, when worked detail first moved out of the td-builder-howto SKILL.md).",
+    "_comment": "Links are read from every Markdown file in a skill folder (fenced code and inline code are skipped; URLs are skipped). must_stay_inside_skill: a link may not leave the skill folder, because an installed copy of a skill is only that folder (the Agent Skills specification asks for paths relative to the skill root). must_resolve: a link inside the folder must find its file. anchors_match_a_heading (ticket 114, 2026-12-23): a link's #section, to another Markdown file of the folder or within its own file, must name a heading of that file, by the anchor GitHub gives the heading (lower case, punctuation dropped, spaces as hyphens, -1 and -2 for a repeated heading) or an <a id> anchor; otherwise a renamed heading leaves the link pointing at nothing while the file check still passes. The check that a file beside SKILL.md is linked from SKILL.md itself is folder.linked_from_skill_file below; until 2026-12-23 a file reached through another file counted (every_markdown_file_reached, added 2026-12-19 with ticket 20).",
     "must_stay_inside_skill": true,
     "must_resolve": true,
-    "every_markdown_file_reached": true
+    "anchors_match_a_heading": true
   },
 
   "size_budget": {
-    "_comment": "Budget for each SKILL.md, counted with one newline convention so Windows and Linux checkouts measure the same. default.max_lines = 500: Claude Code's skills page, section 'Add supporting files', advises keeping SKILL.md under 500 lines and moving detail to separate files. default.max_chars = 20000: roughly the Agent Skills specification's 'under 5000 tokens recommended' for the body (section 'Progressive disclosure') at about 4 characters a token; that ratio is an estimate, not a measurement. Sizes on 2026-12-18: td_network_analysis 474 lines, 15628 characters (inside the default; cut to a short skill on 2026-12-19, see its own budget below); td-builder-howto 470 lines, 40116 characters (outside it, so it has its own budget below). A skill listed in per_skill uses that budget instead of the default; every entry needs a reason.",
+    "_comment": "Budget for each SKILL.md, counted with one newline convention so Windows and Linux checkouts measure the same. default.max_lines = 500: Claude Code's skills page, section 'Add supporting files', advises keeping SKILL.md under 500 lines and moving detail to separate files. default.max_chars = 16000 (20000 until 2026-12-23, from 5000 tokens at an assumed 4 characters a token): the Agent Skills specification recommends a body under 5000 tokens (section 'Progressive disclosure'), and after a context compaction Claude Code puts back only the first 5000 tokens of a loaded skill. The how-to skill measured about 3.5 characters a token (agent eval, claude-sonnet-4-6, 18 trials: 11,866 tokens for about 42,040 characters; the restructure plan of 2026-12-23 gives 3.57), so 5000 tokens are about 17,700 characters, and 16000 keeps a tenth in hand for denser text or another model's token count. A skill listed in per_skill uses that budget instead of the default; every entry needs a reason. other_markdown_files (ticket 114): every other Markdown file of a skill folder may hold max_chars characters, because one Read returns a file of that size whole, and 16000 is also where the expert loader cuts a file (MCP/server_core/mcp_server.py, _load_expert_expertise), so one number means 'small enough to arrive whole' in both places.",
     "default": {
       "max_lines": 500,
-      "max_chars": 20000
+      "max_chars": 16000
+    },
+    "other_markdown_files": {
+      "enabled": true,
+      "max_chars": 16000
     },
     "per_skill": {
       "Agents/td-network-analysis": {
@@ -52,6 +56,31 @@
     }
   },
 
-  "_known_faults_comment": "Each entry excuses one exact fault: {rule, skill, detail, reason, removed_by}, where skill is the skill folder and detail the wrong value the lint prints. Any other fault fails, including a new one of the same kind. When the fault is fixed the entry must go: the lint reports a leftover entry as rules-stale. Empty since 2026-12-19: the last entry (the network-analysis skill's name not matching its folder td_network_analysis) went when ticket 22 renamed the folder to td-network-analysis.",
+  "folder": {
+    "_comment": "Rules for a skill that is a folder: a core SKILL.md and Markdown files beside it, each read with one call (ticket 114, from the guidance restructure plan of 2026-12-23, section 7.1). They only act when the folder holds more than SKILL.md. Each part has its own switch (enabled).",
+    "linked_from_skill_file": {
+      "_comment": "Every other Markdown file of the folder is linked from SKILL.md itself. A file reached only through another file may be read in part or not at all: a model reads SKILL.md, and the plan keeps every file one link deep.",
+      "enabled": true
+    },
+    "map": {
+      "_comment": "SKILL.md has a table under the heading named here (the map: which file to read for which task). Every other Markdown file of the folder is linked in exactly one row, and that row's first cell (what the task involves) is not empty. This is the place a model always looks to decide which file to read before acting (plan section 5.2). A file with no row fails, and so does a file in two rows; a row whose file is missing fails as link-resolves.",
+      "enabled": true,
+      "heading": "Which file to read"
+    },
+    "table_of_contents": {
+      "_comment": "A Markdown file beside SKILL.md of more than min_lines lines names each of its headings of heading_level (## by default) in a list within its first within_first_lines lines, by a link to the heading's anchor or by the heading's words. Anthropic's skill best-practices page advises a table of contents at the top of a long reference file, so that a read that stops early still shows what the file holds.",
+      "enabled": true,
+      "min_lines": 100,
+      "within_first_lines": 20,
+      "heading_level": 2
+    },
+    "repeated_lines": {
+      "_comment": "A line of min_chars characters or more (leading and trailing spaces left out), outside fenced code and holding a letter, that stands in two Markdown files of one skill folder fails, naming every place. One home per fact (plan section 6.3): two copies drift apart. It catches a copy, not a paraphrase.",
+      "enabled": true,
+      "min_chars": 80
+    }
+  },
+
+  "_known_faults_comment": "Each entry excuses one exact fault: {rule, skill, detail, reason, removed_by}, where skill is the skill folder and detail the wrong value the lint prints. Any other fault fails, including a new one of the same kind. When the fault is fixed the entry must go: the lint reports a leftover entry as rules-stale. Empty since 2026-12-19, when ticket 22 renamed the network-analysis folder. Ticket 114's rules (2026-12-23) found two faults on the folder as ticket 112 left it (reference.md had no contents list; seven domain files opened with the same 93-character line); ticket 113 removed both before 114 merged, so no entry was needed.",
   "known_faults": []
 }

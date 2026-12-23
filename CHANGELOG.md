@@ -3,34 +3,6 @@
 ## Unreleased
 
 ### Changed
-- **The build answer names the files a design's parameters name** (ticket 128; answer
-  text only, no built file changes). `files_needed` ends the `td_build_project` answer
-  with what the built file needs beside it. It listed linked shader, script and table
-  files and `external_tox` components only, so a design whose Movie File In TOP names
-  `media/clip.mov` got "self-contained", and a user who moved the built file lost the
-  media without a word. Now it also lists every file or folder a constant of the design
-  names in a parameter of style File or Folder, a custom parameter the design declares
-  with the style file or folder included (its value, else the default it declares):
-  - a relative path as written, beside the `.toe` (or the `.toe` that loads the `.tox`);
-  - a path that is not relative (a drive, a root, a network share, a `$` variable) apart,
-    with the advice to copy it into the project folder;
-  - a folder as a folder, one path once with every operator that names it, and a file
-    ticket 72 already lists not again.
-
-  Not listed: a parameter the design leaves out (ticket 101's starting values included;
-  none of its 199 sits on such a parameter), an expression, an empty value, a web address,
-  a value equal to the default the KB declares, and TouchDesigner's own folders `$TT/` and
-  `$TFS/`, where many declared defaults point. Which parameters name a file comes from
-  `MCP/engine/core/file_parameters.json`, a data file of the engine beside
-  `op_inputs.json`: per build token, each code TouchDesigner 2025.33550 gives the style
-  File or Folder with its style, 108 parameters on 96 operators, and nothing else.
-  `kb_build/gen_file_parameters.py` writes it from the measurement of 18 December 2026 and
-  counts any entry that is not a token, a code or a style word (none); the KB keeps no
-  style (ticket 139 adds one). Style FileSave, a file the operator writes, is left out; File Out POP
-  and Alembic Out POP give their `file` the style File and are listed as measured. A design
-  with no such parameter gets the answer it got before, byte for byte: of the 2,006 designs
-  of the design corpus, the 72 that changed differ in `files_needed` alone, and each sets a
-  file parameter. The corpus snapshot now records `files_needed`.
 - **The parameter writer's steps are engine modules that a check of a design can read**
   (ticket 104, menu check slice 2; a move: no built file and no `td_validate` answer
   changes, and nothing judges a value yet). A check of a design's menu values (tickets 106
@@ -51,7 +23,9 @@
     component, `subcompname` of an external component, a DAT's file link, a component's
     custom values, list items, and a GLSL TOP's shader links. In it are the values the build
     sets itself (`attribscope` on a SOP to CHOP, `outputattrs` on a GLSL POP). All four
-    calls of `_param_lines` take their dictionary from it.
+    calls of `_param_lines` take their dictionary from it. It follows ticket 160: a shader
+    link the design leaves empty is one the build writes also when the design's own DAT of
+    the helper's name stands before the operator.
   - `resolve_menu_value` and both value maps are untouched.
   - Proof: 6,196 designs (`scripts/design_corpus`, 39 of them new and hand-written
     for this move) snapshotted before and after: no built file, no warning and no
@@ -60,6 +34,23 @@
     under the same name and in the same order. The 38 values a check of the design alone
     does not see are the sources a build gives a conversion operator from its first wire,
     each an expression.
+- **A design may give a parameter value as `{"raw": X}`: X is written as it is** (ticket 105,
+  menu check slice 3). No map, no repair and no judgement touches X, and it is never taken
+  for an expression; the parameter's name is resolved like any other. The build names every
+  parameter given this way in one entry of `warnings`: "Written unchecked, as asked:
+  lfo1.wavetype, comp1.operand." (in the design's order; after 8, ", and 5 more"). Until now
+  the build stopped on the form while `td_validate` called the design valid.
+  - X is one text or one number. A truth value, a list, an object, or `raw` beside another
+    key is refused before anything is written, by `td_validate` and the build with the same
+    sentence, which shows the form.
+  - Defined once, in `MCP/engine/core/param_values.py` (`is_raw`, `plain`, `raw_problem`).
+    Every reader of a value asks it: the writer, a component's custom values, the order of
+    In and Out operators, the points and layers of a list operator, the DAT a link names, the
+    checks of wires and layouts, and the schema stage of `td_validate`.
+  - A value for a component's own menu may be a word that menu lacks: it is written into
+    the file as given. What TouchDesigner shows for it after loading is not measured; set
+    by script, such a menu falls to its first entry (ticket 159).
+  - `td_convert` keeps the form. A component of a list may use it.
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"
@@ -568,6 +559,34 @@
   `warnings` that the `shaders/` folder there is no longer used; it does not delete it.
   Links stay relative, never absolute (ticket 17). The `td_build_project` description, the
   skill's error table and the GLSL expert prompts say the same.
+- **The build answer names the files a design's parameters name** (ticket 128; answer
+  text only, no built file changes). `files_needed` ends the `td_build_project` answer
+  with what the built file needs beside it. It listed linked shader, script and table
+  files and `external_tox` components only, so a design whose Movie File In TOP names
+  `media/clip.mov` got "self-contained", and a user who moved the built file lost the
+  media without a word. Now it also lists every file or folder a constant of the design
+  names in a parameter of style File or Folder, a custom parameter the design declares
+  with the style file or folder included (its value, else the default it declares):
+  - a relative path as written, beside the `.toe` (or the `.toe` that loads the `.tox`);
+  - a path that is not relative (a drive, a root, a network share, a `$` variable) apart,
+    with the advice to copy it into the project folder;
+  - a folder as a folder, one path once with every operator that names it, and a file
+    ticket 72 already lists not again.
+
+  Not listed: a parameter the design leaves out (ticket 101's starting values included;
+  none of its 199 sits on such a parameter), an expression, an empty value, a web address,
+  a value equal to the default the KB declares, and TouchDesigner's own folders `$TT/` and
+  `$TFS/`, where many declared defaults point. Which parameters name a file comes from
+  `MCP/engine/core/file_parameters.json`, a data file of the engine beside
+  `op_inputs.json`: per build token, each code TouchDesigner 2025.33550 gives the style
+  File or Folder with its style, 108 parameters on 96 operators, and nothing else.
+  `kb_build/gen_file_parameters.py` writes it from the measurement of 18 December 2026 and
+  counts any entry that is not a token, a code or a style word (none); the KB keeps no
+  style (ticket 139 adds one). Style FileSave, a file the operator writes, is left out; File Out POP
+  and Alembic Out POP give their `file` the style File and are listed as measured. A design
+  with no such parameter gets the answer it got before, byte for byte: of the 2,006 designs
+  of the design corpus, the 72 that changed differ in `files_needed` alone, and each sets a
+  file parameter. The corpus snapshot now records `files_needed`.
 - **The offline command line builds with the build `td_build_project` runs** (ticket 111;
   behaviour change for `Tools/offline Builder tools/td_build.py`; the tool's answers and files
   do not change). The command had a writer of its own that checked nothing and read a design

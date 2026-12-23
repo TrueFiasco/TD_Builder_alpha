@@ -322,6 +322,80 @@ def test_uniforms_are_judged_by_the_token_the_builder_writes(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# td_validate: the nodes the builder writes, at every depth
+# ---------------------------------------------------------------------------
+def _written_paths(builder):
+    return {"/project1/" + "/".join(p for p in (scope, name) if p)
+            for scope, tiles in builder._placed.items() for name, tile in tiles.items()
+            if not tile[4]}
+
+
+def test_the_paths_td_validate_knows_are_the_nodes_the_builder_writes(tmp_path):
+    """A wire end is looked up among these paths. They came from a walk of td_validate's
+    own, which took both child lists of a node and the children of an operator that is
+    not a component: paths the build never makes."""
+    from core.format_converter import declared_paths
+    design = {"operators": [
+        _comp(operators=[_top("a")], children=[_top("never_written")]),
+        {"name": "n", "type": "null", "family": "TOP", "children": [_top("loose")]}],
+        "containers": [{"name": "box", "network": {
+            "operators": [_top("b")],
+            "containers": [{"name": "inner", "children": [_top("d")]}]}}]}
+    assert declared_paths(design) == {
+        "/project1/c", "/project1/c/a", "/project1/n", "/project1/box", "/project1/box/b",
+        "/project1/box/inner", "/project1/box/inner/d"}
+    b = _builder(tmp_path)
+    b.build_from_design(copy.deepcopy(design), "p")
+    assert declared_paths(design) == _written_paths(b)
+
+
+_NO_SUCH = {"name": "x", "type": "nosuchoperator", "family": "TOP"}
+MADE_UP_TYPES = {
+    # where the made-up type is: (the design, where the error points)
+    "at the top level": ({"operators": [_NO_SUCH]}, "operators[0].type"),
+    "in a container": ({"containers": [{"name": "box", "operators": [_NO_SUCH]}]},
+                       "/project1/box/x.type"),
+    "in a component operator": (
+        {"operators": [{"name": "c", "type": "base", "family": "COMP",
+                        "network": {"operators": [_NO_SUCH]}}]}, "/project1/c/x.type"),
+    "two levels down": (
+        {"containers": [{"name": "box", "containers": [
+            {"name": "inner", "children": [_NO_SUCH]}]}]}, "/project1/box/inner/x.type"),
+    "a container's own type": (
+        {"containers": [{"name": "box", "type": "nosuchcomp", "operators": []}]},
+        "/project1/box.type"),
+}
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("where", list(MADE_UP_TYPES))
+def test_an_operator_type_that_does_not_exist_is_an_error_at_every_depth(where):
+    # td_validate looked up the type of a top-level operator only.
+    from api.validate import build_validation_stack
+    design, location = MADE_UP_TYPES[where]
+    _registry, converter, pipeline = build_validation_stack()
+    report = pipeline.validate(converter.from_builder(copy.deepcopy(design)), "t")
+    found = [e for stage in report.stages for e in stage.errors
+             if e.code == "UNKNOWN_OPERATOR_TYPE"]
+    assert [e.location for e in found] == [location], [str(e) for e in found]
+    assert not report.valid
+
+
+@pytest.mark.requires_kb
+def test_a_real_type_inside_a_component_is_no_finding():
+    from api.validate import build_validation_stack
+    design = {"operators": [{"name": "c", "type": "base", "family": "COMP", "operators": [
+        {"name": "n1", "type": "noise", "family": "TOP"},
+        {"name": "g", "type": "glsl_top"},                 # the builder's alias, no family
+        {"name": "deep", "type": "container", "children": [
+            {"name": "m", "type": "mathCHOP"}]}]}],
+        "containers": [{"name": "box", "operators": [{"name": "l", "type": "POP:line"}]}]}
+    _registry, converter, pipeline = build_validation_stack()
+    report = pipeline.validate(converter.from_builder(copy.deepcopy(design)), "t")
+    assert report.valid, [str(e) for stage in report.stages for e in stage.errors]
+
+
+# ---------------------------------------------------------------------------
 # The property: what td_validate checked is what the builder wrote
 # ---------------------------------------------------------------------------
 def _top(name, **kw):

@@ -626,6 +626,23 @@
   `TOEBuilder` that wrote new projects is deleted (it now refuses a network that was not
   parsed from a file). The notes on "BASIC mode" in the README, the demo walkthrough, the known
   issues and the how-to skill's `offline.md` described that writer and are corrected.
+- **`td_convert` converts a design whole or refuses it** (ticket 186). The canonical form holds the
+  top-level operators (type, flags, position, the values under `params`) and their wires. Every
+  other part of a design was dropped without a word, by the tool and by the command line, which
+  ended with 0: containers and what is in them, `parameters`, expressions, shader and table text,
+  palette references, custom parameters.
+  - Such a design is refused now. The message names each part with the operators that have it and,
+    where the form has a place for the same thing, how to write it there (`parameters` under
+    `params`, an expression as `{"expr": "..."}`, a position as `{"tile": [x, y]}`). The command
+    line ends with 2 and writes no file.
+  - What is refused is everything the conversion does not carry, so a key the build learns later is
+    never dropped in silence. Notes and remarks are left out as before.
+  - The canonical file keeps `root_comp`, which it already read. Builder to builder gives the
+    design back as it is, in the tool as on the command line.
+  - `td_validate` and the build are not changed.
+- **The skill's `offline.md` names the right script for an expanded folder** (ticket 187):
+  `td_validate_expanded.py`, not `td_validate.py`, which takes a design and answered "Permission
+  denied" for a folder. It has a row of its own for checking a design.
 - **The KB's menu lists are guarded** (menu-token ticket 12). `scripts/census_guard.py`
   checked which operators the KB holds and nothing about their menus, so a KB in which a
   whole family had lost its lists passed every test. It now also pins, for each family,

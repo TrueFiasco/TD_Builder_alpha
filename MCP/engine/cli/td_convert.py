@@ -41,7 +41,8 @@ Format Layers:
 
 Exit codes:
   0 - Conversion successful
-  2 - Command error (file not found, invalid JSON, conversion failed, etc.)
+  2 - Command error (file not found, invalid JSON, conversion failed, etc.), or a
+      design the canonical form cannot hold whole: the message names the parts
         """
     )
 
@@ -111,28 +112,15 @@ Exit codes:
 
     # Convert
     try:
-        # If source == target, just pass through
-        if args.source_layer == args.target_layer:
-            output_json = input_json
-        else:
-            # Convert to TDNetwork (the in-memory Extended hub). 'extended' has no
-            # JSON (de)serializer in this release, so argparse restricts the
-            # choices to builder/canonical above.
-            if args.source_layer == "builder":
-                network = converter.from_builder(input_json)
-            else:  # canonical
-                network = converter.from_canonical(input_json)
-
-            # Convert to target format
-            if args.target_layer == "builder":
-                output_json = converter.to_builder(network)
-            else:  # canonical
-                output_json = converter.to_canonical(network)
+        # 'extended' (the in-memory TDNetwork hub) has no JSON (de)serializer in this
+        # release, so argparse restricts the choices to builder/canonical above.
+        output_json = converter.convert(input_json, args.source_layer, args.target_layer)
 
     except Exception as e:
         print(f"Error: Conversion failed: {e}", file=sys.stderr)
-        import traceback
-        traceback.print_exc(file=sys.stderr)
+        if not getattr(e, "problems", None):    # a refused design says it all itself
+            import traceback
+            traceback.print_exc(file=sys.stderr)
         return 2
 
     # Format JSON

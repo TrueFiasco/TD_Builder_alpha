@@ -2,16 +2,22 @@
 
 Parses the exact comps the ultra-audit reproduced A1–A4 on, straight from the
 local TouchDesigner install (toeexpand + parse_component). Skips wholesale on
-machines without TD 2025.32820 — the hermetic equivalents of every assertion
+machines without TouchDesigner — the hermetic equivalents of the assertions
 live in tests/unit/test_user_components_engine.py and the committed
 quotefont.tox.dir fixture; this file exists so a reviewer on a TD machine can
 re-check the real-world recovery with one command.
+
+The palette is the one of the installed TouchDesigner whose toeexpand the parser
+runs, never a path with a build number in it: with 2025.32820 written here, every
+test skipped from the day that build was replaced, and two expectations went stale
+unseen. The values below hold on 2025.33070 and 2025.33550.
 
 License note: nothing from the palette is committed — the comps are read from
 the user's own install at test time.
 """
 from __future__ import annotations
 
+import functools
 import sys
 from pathlib import Path
 
@@ -22,18 +28,40 @@ for p in (str(REPO), str(REPO / "MCP" / "server_core")):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+import paths  # noqa: E402
 from kb_build import user_components as uc  # noqa: E402
 
-PALETTE = Path("C:/Program Files/Derivative/TouchDesigner.2025.32820/Samples/Palette")
 
-pytestmark = pytest.mark.skipif(
-    not PALETTE.exists(), reason="TD 2025.32820 palette not installed")
+def installed_palette() -> Path | None:
+    """The palette shipped with the TouchDesigner whose file tools this repo uses."""
+    tool = paths.resolve_td_tool("toeexpand")
+    palette = tool.parents[1] / "Samples" / "Palette" if tool else None
+    return palette if palette and palette.is_dir() else None
 
 
+PALETTE = installed_palette()
+
+needs_palette = pytest.mark.skipif(
+    PALETTE is None, reason="no installed TouchDesigner with a palette found")
+
+
+@functools.lru_cache(maxsize=None)
 def _parse(rel: str):
     return uc.parse_component(PALETTE / rel)
 
 
+def test_the_palette_follows_the_installed_touchdesigner(tmp_path, monkeypatch):
+    root = tmp_path / "TouchDesigner.2031.10000"
+    tool = root / "bin" / "toeexpand.exe"
+    tool.parent.mkdir(parents=True)
+    tool.write_bytes(b"")
+    monkeypatch.setenv("TD_TOEEXPAND", str(tool))
+    assert installed_palette() is None          # tools without a palette: skip
+    (root / "Samples" / "Palette").mkdir(parents=True)
+    assert installed_palette() == root / "Samples" / "Palette"
+
+
+@needs_palette
 def test_masterradiomenu_escaped_quote_default_and_marker_tails():
     sk = _parse("UI/Basic Widgets/Core/masterRadioMenu.tox")
     by = {p["name"]: p for p in sk["custom_parameters"]}
@@ -49,15 +77,18 @@ def test_masterradiomenu_escaped_quote_default_and_marker_tails():
     assert len(by["Font"]["menu"]) == 166
 
 
-def test_movieplayer_file_override_untruncated():
+@needs_palette
+def test_movieplayer_file_is_the_saved_expression():
     sk = _parse("Tools/moviePlayer.tox")
     by = {p["name"]: p for p in sk["custom_parameters"]}
-    # A2: was '"C:/Users/greg/Desktop/Media/VJ' (truncated + quote-mangled)
-    assert by["File"]["default"] == \
-        "C:/Users/greg/Desktop/Media/VJ VIds iPhone 2015-2016/IMG_5661.MOV"
-    assert sk["parse_warnings"] == []
+    # The saved line holds a quoted path with spaces (A2: it was cut at the first
+    # space) and, after it, the expression the parameter runs on. The path is only
+    # the last value TouchDesigner cached, so the expression is the default (AM4).
+    assert by["File"]["default"] == "app.samplesFolder + '/Map/Nature/Movie.1.mp4'"
+    assert by["File"]["default_is_expression"] is True
 
 
+@needs_palette
 def test_noise_pixel_format_menu_recovered():
     sk = _parse("Generators/noise.tox")
     by = {p["name"]: p for p in sk["custom_parameters"]}
@@ -68,6 +99,7 @@ def test_noise_pixel_format_menu_recovered():
     assert sk["parse_warnings"] == []
 
 
+@needs_palette
 def test_changecolor_multiword_page_recovered():
     sk = _parse("ImageFilters/changeColor.tox")
     assert sk["parse_warnings"] == []
@@ -76,16 +108,43 @@ def test_changecolor_multiword_page_recovered():
     assert "Change Color" in pages
 
 
-def test_graphplot_one_honest_warning():
+def _switch_warnings(sk) -> list[str]:
+    """Saved on/off values the parser dropped (see the xfail at the end)."""
+    return [w for w in sk["parse_warnings"]
+            if "saved value 'on' is not a number" in w
+            or "saved value 'off' is not a number" in w]
+
+
+@needs_palette
+def test_graphplot_leaves_out_two_defaults_and_says_so():
     sk = _parse("Tools/graphPlot.tox")
     # 98 pars incl. 'X Units'/'Y Lines' multi-word pages (A3) and the
-    # '<enable> 1 <help>' tail (A4). Exactly ONE loud degrade remains:
-    # Rangeoctavesy's typecode-773198338 multi-range layout uses literal
-    # `None` slot placeholders — its default is honestly OMITTED (committing
-    # the string 'None' would be silent-wrong), page/order still recovered.
+    # '<enable> 1 <help>' tail (A4). Two defaults are honestly OMITTED:
+    #   Rangeoctavesy: its typecode-773198338 multi-range layout uses literal
+    #     `None` slot placeholders (committing the string 'None' would be
+    #     silent-wrong), page/order still recovered;
+    #   Viewrangey: its second component runs on an expression, so the numbers in
+    #     the file are not the pair a user sees (AM4).
     assert len(sk["custom_parameters"]) >= 90
-    warns = sk["parse_warnings"]
-    assert len(warns) == 1 and "Rangeoctavesy" in warns[0]
+    warns = [w for w in sk["parse_warnings"] if w not in _switch_warnings(sk)]
+    assert len(warns) == 2, warns
+    assert "Rangeoctavesy" in warns[0]
+    assert "Viewrangey2" in warns[1] and "expression" in warns[1]
     by = {p["name"]: p for p in sk["custom_parameters"]}
     assert by["Rangeoctavesy"]["page"] == "Y Units"
     assert "default" not in by["Rangeoctavesy"]
+    assert "default" not in by["Viewrangey"]
+
+
+@needs_palette
+@pytest.mark.xfail(strict=True, reason=(
+    "the .cparm parser has no switch type: it reads a switch as a number from 0 to 1 "
+    "and drops its saved 'on' or 'off'. Fix in kb_build/user_components.py, then "
+    "delete this mark and _switch_warnings"))
+@pytest.mark.parametrize("rel, name", [("Tools/graphPlot.tox", "Sopvectors"),
+                                       ("Tools/moviePlayer.tox", "Internalaudio")])
+def test_a_switch_keeps_its_saved_value(rel, name):
+    sk = _parse(rel)
+    by = {p["name"]: p for p in sk["custom_parameters"]}
+    assert _switch_warnings(sk) == []
+    assert "default" in by[name]

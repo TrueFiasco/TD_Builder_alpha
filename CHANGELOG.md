@@ -35,6 +35,18 @@
   which Ctrl+Z on changes nothing. `wire_td_node` gives its notes in the order of the
   other edit tools (restore point, undo, where the editor moved). A parameter matched by
   two patterns of `get_td_node_parameters` is listed and counted once.
+- **Work on files runs outside TouchDesigner** (ticket 70). In a head-to-head run a
+  script compared two videos with OpenCV inside TouchDesigner, which answered nothing
+  else for six minutes. `td-builder-howto` now says, beside "Keep every script short",
+  that work which only reads or writes files (video, images, large arrays) runs in a
+  shell script, and that TouchDesigner's `bin` folder (`app.binFolder`) holds a
+  `python.exe` with the same `numpy` and `cv2`, and `ffmpeg.exe` and `ffprobe.exe`
+  (seen on 2025.33070 and 2025.33550); the tool table and the `No module named` row say
+  the same. The skill is 4 characters shorter: text it said twice was cut. A script
+  that fails on `name 'X' is not defined` now gets one line from the live client saying
+  that each script starts with only TouchDesigner's own names and keeps nothing from an
+  earlier call, so import a module at the top of the script (client only; the webserver
+  component is unchanged).
 - **The always-on GLSL rule holds for every GLSL operator** (ticket 29). It said compile
   errors are invisible to `node.errors()` after a GLSL TOP or POP edit; measured on
   2025.33070 that is true of a GLSL TOP only, while a GLSL MAT and a GLSL POP report the
@@ -338,6 +350,19 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **A rebuild into a OneDrive folder works** (ticket 71). Every build leaves its
+  working folder `<name>.toe.dir` / `<name>.tox.dir` and its `.toc` beside the output
+  (the agent-eval scorer and the builder tests read them; that stays as it was), and the
+  next build with the same name removes them first. OneDrive marks the folders it syncs
+  read-only, and Windows refused to remove them: the second build stopped with a bare
+  `[WinError 5] Access is denied` on `clock.toe.dir\perform`. The read-only mark is now
+  cleared on what is removed, and a file another program holds is tried again for up
+  to 3 s. Still refused after that, the build stops before it writes anything with a
+  message that names the folder and the file inside it, says a sync tool such as
+  OneDrive may be holding it, and suggests an output folder outside the synced one;
+  the previous `.toe` / `.tox` and its `.toc` are as they were. The old `.toc` is now
+  removed with the old folder at the start of a build, rather than written over at the
+  end.
 - **Every live tool call answers about 0.4 s sooner.** Each call builds a new HTTP
   client, and httpx loaded the whole certificate bundle for each one: about 450 ms on
   Windows, although TouchDesigner is reached over plain HTTP. The clients now share one

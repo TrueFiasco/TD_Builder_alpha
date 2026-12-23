@@ -2,7 +2,6 @@
 TOX Builder - Build TouchDesigner .tox component files from design specs.
 """
 
-import shutil
 import subprocess
 from pathlib import Path
 from typing import Optional
@@ -40,10 +39,7 @@ class ToxBuilder(ToeBuilderBridge):
         self._artifact = f"{component_name}.tox"
 
         self.output_dir.mkdir(parents=True, exist_ok=True)
-        self.project_dir = self.output_dir / f"{component_name}.tox.dir"
-        if self.project_dir.exists():
-            shutil.rmtree(self.project_dir)
-        self.project_dir.mkdir(parents=True)
+        self.project_dir = self._fresh_working_folder(self._artifact)
         self.toc_entries = []
         self._placed = {}
         self._plan_layout(_LAYOUT.with_parent_groups(network), component_name)

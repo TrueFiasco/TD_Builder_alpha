@@ -1857,8 +1857,14 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                              f"skipping auto-dock of {spec['suffix']}")
                 continue
             child_rel = f"{container_path}/{child}"
-            if (self.project_dir / f"{child_rel}.n").exists():
-                continue  # don't clobber a DAT the design already provided
+            written = self.project_dir / f"{child_rel}.n"
+            if written.exists():
+                # The design's own DAT of that name, listed before this operator: it is
+                # not written over, but it is linked, as it is when listed after (its
+                # files then replace the helper's). An operator that is no DAT is not.
+                if hp and not set_to and written.read_text(encoding="utf-8").startswith("DAT:"):
+                    wiring[hp] = child
+                continue
             ix, iy = _LAYOUT.docked_position(position, i)
             flags = spec.get("flags", "viewer 1")
             dat = spec["dat"]

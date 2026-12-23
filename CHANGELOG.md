@@ -600,6 +600,14 @@
       then `Nothing shows that a shader was compiled: the Info DAT holds no "Compiled
       Successfully". This is not a pass.` (or, when another stage did compile, `The
       Info DAT does say "Compiled Successfully" for what it compiled.`).
+    - A shader DAT that is not there or is empty is named first also when TouchDesigner
+      reports a compile error for the operator: `⚠️ MISSING SHADER`, the DAT, then
+      `TouchDesigner also reports a compile error (below). This is not a pass.` and the
+      compiler errors. Before: `❌ GLSL COMPILE FAILED`, with the DAT listed as a source
+      like any other. Measured: a GLSL TOP or GLSL Multi TOP whose pixel DAT is gone or
+      empty ends with such an error after a later cook, a GLSL POP whose compute DAT is
+      empty has one at once. A compile error with every shader DAT in place reads
+      `❌ GLSL COMPILE FAILED` as before.
     - `⚠️ NO COMPILE RESULT: <node> (<type>)` with `The Info DAT says neither "Compiled
       Successfully" nor an error, so nothing shows that the shader was compiled. This is
       not a pass.` and up to eight lines of what the Info DAT holds.
@@ -610,7 +618,9 @@
       gets one of the answers above.
     - With `file_path`: `⚠️ NOT EVERY SHADER WAS COMPILED — shader file …` when an
       operator the file feeds has no shader or no compile result. Before:
-      `✅ ALL SHADERS COMPILE OK`.
+      `✅ ALL SHADERS COMPILE OK`. The same headline when the file is empty and
+      TouchDesigner reports a compile error for it (before: `❌ GLSL COMPILE FAILED —
+      shader file …`); the operator below it reads `⚠️ MISSING SHADER`.
     - The receipt after `create_td_node` and `update_td_node_parameters`:
       `⚠️ MISSING SHADER on <node> after this edit: … Nothing shows that a shader was
       compiled: this is not a pass.` or `⚠️ No compile result on <node> after this edit:
@@ -618,6 +628,10 @@
       that the shader was compiled. This is not a pass; read it with get_glsl_status.`
       Before: `✅ GLSL compile OK on <node>.` After an edit of an operator without
       shader DAT parameters and without a compile result the receipt says nothing.
+      When the missing or empty DAT came with a compile error: `⚠️ MISSING SHADER on
+      <node> after this edit: … TouchDesigner also reports a compile error, so this is
+      not a pass:` and the compiler errors (before: `❌ GLSL COMPILE FAILED on <node>
+      after this edit:`).
     - The component's status and receipt have three new parts: `compiled`, `shader_pars`
       (the shader DAT parameters the operator has) and `"empty": true` on a source whose
       DAT holds no text. `ok` is false without `compiled`, and for a missing or empty
@@ -635,6 +649,12 @@
       <node>.` the client now says `No GLSL compile error on <node>. This webserver
       component is older than MCP API 1.16.0 and does not say whether the shader was
       compiled: check with get_glsl_status.`
+    - What each answer rests on was measured on TouchDesigner 2025.33550 for a GLSL
+      TOP, Multi TOP, POP, Advanced POP, Copy POP, Select POP and MAT: the Info DAT text
+      of a compiled operator, of one whose shader DAT was destroyed, emptied or whose
+      parameter was cleared, and of a healthy one without a docked Info DAT. The table
+      is in `MCP/td-webserver/README.md` ("A GLSL operator without a shader"); the
+      replies are `tests/fixtures/glsl_status_measured/replies_2025_33550.json`.
   - `update_td_node_parameters` refuses to switch `allowCooking` off on a component that
     holds the webserver component (with the default install `/`): `Refused: /project1
     contains the TD Builder webserver component …, which this tool talks through.
@@ -724,7 +744,11 @@
     `update.glsl_no_shader_none_set`, `update.glsl_no_shader_none_of_several_set`,
     `update.glsl_no_shader_to_check`, `update.glsl_no_compile_result`,
     `update.glsl_compiled_op_has_errors`, `update.older_glsl_compile_not_said`,
-    `update.older_glsl_no_shader_said_ok`). No recorded answer text changed. In seven
+    `update.older_glsl_no_shader_said_ok`), and 41 cases that read the replies of the
+    live run: `glsl.measured_*` (27), `glsl.measured_file_*` (2),
+    `glsl.measured_older_*` (6, the installed 1.15.0 component about the same
+    operators) and `update.measured_*` (6, receipts made of those statuses). No
+    recorded answer text changed. In seven
     cases only the stand-in reply did, which now carries `compiled` as a current
     component's reply does (`glsl.ok`, `glsl.op_errors_only`, `glsl.file_all_ok`,
     `glsl.file_op_errors`, `glsl.both_arguments`, `create.glsl_sidecars_ok`,

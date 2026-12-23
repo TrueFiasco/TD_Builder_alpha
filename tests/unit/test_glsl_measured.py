@@ -35,7 +35,7 @@ MISSING = "⚠️ MISSING SHADER"
 NO_RESULT = "⚠️ NO COMPILE RESULT"
 NOT_A_PASS = ("  Nothing shows that a shader was compiled: the Info DAT holds no "
               "\"Compiled Successfully\". This is not a pass.")
-COMPILE_ERROR = "  The Info DAT reports a compile error (below). This is not a pass."
+COMPILE_ERROR = "  TouchDesigner also reports a compile error (below). This is not a pass."
 NO_PIXEL = "ERROR: At least both a Vertex and a Pixel shader must be provided."
 G = "/tdb79/glsl/"
 
@@ -251,12 +251,13 @@ def test_the_receipt_names_a_missing_shader_that_came_with_a_compile_error(answe
         "Updated 1 parameters, read back as asked.",
         "",
         f"{MISSING} on `{G}top_empty` after this edit: `{G}top_empty_pixel` (named by "
-        "`pixeldat`) is empty. The Info DAT reports a compile error, so this is not a pass:",
+        "`pixeldat`) is empty. TouchDesigner also reports a compile error, so this is not a "
+        "pass:",
         "  - " + NO_PIXEL,
     ])
     assert answers("update.measured_top_dat_missing").splitlines()[2:] == [
         f"{MISSING} on `{G}top_missing` after this edit: `pixeldat` names "
-        "`top_missing_pixel`, and no such DAT exists. The Info DAT reports a compile "
+        "`top_missing_pixel`, and no such DAT exists. TouchDesigner also reports a compile "
         "error, so this is not a pass:",
         "  - " + NO_PIXEL,
     ]

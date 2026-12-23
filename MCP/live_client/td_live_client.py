@@ -628,6 +628,15 @@ def _glsl_status_note(gs) -> str:
     if not isinstance(gs, dict):
         return ""
     node = gs.get("checked_node", "?")
+    gaps = _glsl_shader_gaps(gs)
+    if gs.get("compile_failed") and gaps:
+        # The missing shader is the cause, so it is named first (see _glsl_verdict).
+        shown = (gs.get("compiler_errors") or gs.get("warnings") or [])[:10]
+        lines = [f"\n\n⚠️ MISSING SHADER on `{node}` after this edit: " + " ".join(gaps)
+                 + " TouchDesigner also reports a compile error, so this is not a pass"
+                 + (":" if shown else ".")]
+        lines.extend(_bullet(ln) for ln in shown)
+        return "\n".join(lines) + _missing_output_attrs_note(gs)
     if gs.get("compile_failed"):
         lines = [f"\n\n❌ GLSL COMPILE FAILED on `{node}` after this edit:"]
         for ln in (gs.get("compiler_errors") or [])[:10]:
@@ -644,7 +653,7 @@ def _glsl_status_note(gs) -> str:
     # Ticket 79: "no failure" is not "compiled". OK only on the Info DAT's own word.
     verdict = _glsl_verdict(gs, receipt=True)
     if verdict == "missing":
-        gaps = _glsl_shader_gaps(gs) or [_glsl_none_set(gs, capital=False)]
+        gaps = gaps or [_glsl_none_set(gs, capital=False)]
         note = f"⚠️ MISSING SHADER on `{node}` after this edit: " + " ".join(gaps)
         compiled = _glsl_compiled(gs)
         if compiled is False:
@@ -669,12 +678,29 @@ def _glsl_status_note(gs) -> str:
 # has no error and no compile error, only a warning, and its Info DAT holds no compile
 # result. "No failure" was read as OK. Only the Info DAT's "Compiled Successfully"
 # shows that a shader was compiled.
+#
+# Measured on 2025.33550 for each family (ticket 79, 23 December 2026; the replies are
+# tests/fixtures/glsl_status_measured/replies_2025_33550.json):
+# - Compiled: the Info DAT says "Compiled Successfully" once per stage (a GLSL TOP and
+#   Multi TOP for vertex and pixel, or for compute; a GLSL POP, Advanced POP and Copy
+#   POP for compute; a GLSL MAT for vertex and pixel, then "Linked Successfully").
+# - A GLSL TOP or Multi TOP whose pixel DAT is gone, is empty, or whose parameter is
+#   cleared: the error "A pixel shader must be specified." and "Shader Compiling..." in
+#   the Info DAT. With the DAT gone or empty the Info DAT held, after a later cook,
+#   "ERROR: At least both a Vertex and a Pixel shader must be provided."
+# - A GLSL POP: compute DAT gone or parameter cleared, no error and no compile result;
+#   compute DAT empty, a compile error at once ("Missing entry point"); no input, the
+#   error "No input POP" and no compile result.
+# - A GLSL MAT whose pixel DAT is gone, is empty, or whose parameter is cleared: the
+#   error "Both a vertex and a pixel shader must be specified." and an empty Info DAT.
+# So a missing shader comes with or without a compile error, by family and by moment.
 
 _GLSL_NO_RESULT = ('the Info DAT says neither "Compiled Successfully" nor an error, so '
                    "nothing shows that the shader was compiled.")
 _GLSL_NOT_A_PASS = ("Nothing shows that a shader was compiled: the Info DAT holds no "
                     '"Compiled Successfully". This is not a pass.')
 _GLSL_SOME_COMPILED = 'The Info DAT does say "Compiled Successfully" for what it compiled.'
+_GLSL_ALSO_FAILED = "TouchDesigner also reports a compile error (below). This is not a pass."
 
 
 def _glsl_compiled(s: dict):
@@ -724,15 +750,19 @@ def _glsl_none_set(s: dict, capital: bool = True) -> str:
 
 
 def _glsl_verdict(s: dict, receipt: bool = False) -> str:
-    """What one GLSL status comes to: ``failed``, ``missing`` (a shader DAT is not
-    there or is empty, or no parameter names one), ``unchecked`` (the op has no
+    """What one GLSL status comes to: ``missing`` (a shader DAT is not there or is
+    empty, or no parameter names one), ``failed``, ``unchecked`` (the op has no
     shader DAT parameter and no compile result), ``no_result`` (the Info DAT says
     neither success nor failure), ``older`` (a receipt that cannot tell),
-    ``op_errors`` or ``ok``."""
-    if s.get("compile_failed") or s.get("compiler_errors"):
-        return "failed"
+    ``op_errors`` or ``ok``.
+
+    A DAT that is not there or is empty comes first, also when TouchDesigner reports
+    a compile error: the same GLSL TOP reads "Shader Compiling..." at one moment and
+    a compile error at the next, and the missing shader is the cause of both."""
     if _glsl_shader_gaps(s):
         return "missing"
+    if s.get("compile_failed") or s.get("compiler_errors"):
+        return "failed"
     compiled = _glsl_compiled(s)
     if compiled is None and receipt:
         return "older"
@@ -1405,7 +1435,10 @@ def _glsl_status_lines(s: dict) -> list:
     elif verdict == "missing":
         lines = [f"⚠️ MISSING SHADER: {where}"]
         lines.extend("  " + gap for gap in _glsl_shader_gaps(s) or [_glsl_none_set(s)])
-        lines.append("  " + (_GLSL_SOME_COMPILED if _glsl_compiled(s) else _GLSL_NOT_A_PASS))
+        lines.append("  " + (_GLSL_ALSO_FAILED
+                             if s.get("compile_failed") or s.get("compiler_errors")
+                             else _GLSL_SOME_COMPILED if _glsl_compiled(s)
+                             else _GLSL_NOT_A_PASS))
     elif verdict == "unchecked":
         lines = [f"ℹ️ NO SHADER TO CHECK: {where}",
                  "  It has none of the shader DAT parameters this check reads, and its "
@@ -1464,8 +1497,10 @@ def _answer_get_glsl_status(data: dict, arguments: dict, sent: dict):
         # Each status is read here, so that a component older than MCP API 1.16.0,
         # whose "ok" only means "nothing failed", gets the same headline.
         verdicts = [_glsl_verdict(st) for st in d.get("statuses") or []]
+        # A compile error that came with a missing shader is read as the missing shader.
         head = ("❌ GLSL COMPILE FAILED"
-                if "failed" in verdicts or d.get("compile_failed", not verdicts)
+                if "failed" in verdicts
+                or (d.get("compile_failed", not verdicts) and "missing" not in verdicts)
                 else "✅ ALL SHADERS COMPILE OK"
                 if d.get("ok") and verdicts and all(v == "ok" for v in verdicts)
                 else "⚠️ NOT EVERY SHADER WAS COMPILED"

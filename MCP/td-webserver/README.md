@@ -619,22 +619,55 @@ no failure. `ok` needs it. What the tool answers for one operator:
   (`"dat": null` in `shader_sources`, as before), or one that holds no text
   (`"empty": true`, new), or when the operator has shader DAT parameters and
   none names a DAT. The answer names the parameter and the DAT, and says whether
-  the Info DAT reports a compile for another stage.
+  the Info DAT reports a compile for another stage. A DAT that is not there or
+  is empty comes first also when TouchDesigner reports a compile error for the
+  operator; the answer then says so and lists the compiler errors below.
 - **NO COMPILE RESULT** when the shader DATs are there and hold text, and the
   Info DAT says neither "Compiled Successfully" nor an error. The answer shows
   what the Info DAT holds.
 - **NO SHADER TO CHECK** when the operator has none of the shader DAT parameters
   this check reads (`shader_pars` is empty: a GLSL Select POP) and its Info DAT
   holds no compile result. It is neither a pass nor a fault.
-- **GLSL COMPILE FAILED**, and "compiled, but the op has errors", as before. The
-  second is now said only with "Compiled Successfully" in the Info DAT.
+- **GLSL COMPILE FAILED** when the compiler reports an error and every shader
+  DAT a parameter names is there and holds text. "Compiled, but the op has
+  errors" as before; it is now said only with "Compiled Successfully" in the
+  Info DAT.
 
 With `file_path` the headline is "ALL SHADERS COMPILE OK" only when every
 operator checked is OK; one that has no shader or no compile result makes it
 "NOT EVERY SHADER WAS COMPILED". The receipt after an edit says "GLSL compile
-OK" only with `compiled`; otherwise it names the missing or empty DAT, or says
-that there is no compile result. For an operator without shader DAT parameters
-and without a compile result it says nothing.
+OK" only with `compiled`; otherwise it names the missing or empty DAT (with the
+compiler errors, when there are any), or says that there is no compile result.
+For an operator without shader DAT parameters and without a compile result it
+says nothing.
+
+What these answers rest on, measured on TouchDesigner 2025.33550 (23 December
+2026) on operators made with `create()`; each line of the Info DAT is written
+between `/`, blank lines left out:
+
+| Operator | State | Operator's own errors | Info DAT |
+|---|---|---|---|
+| GLSL TOP, GLSL Multi TOP | compiled | none | `Vertex Shader Compile Results:` / `Compiled Successfully` / `=============` / `Pixel Shader Compile Results:` / `Compiled Successfully` |
+| GLSL TOP | compiled, compute mode | none | `=============` / `Compute Shader Compile Results:` / `Compiled Successfully` |
+| GLSL TOP, GLSL Multi TOP | pixel DAT destroyed or emptied | "A pixel shader must be specified."; destroyed, also a warning about the path | first `Shader Compiling...`; after a later cook `Vertex Shader Compile Results:` / `Compiled Successfully` / `ERROR: At least both a Vertex and a Pixel shader must be provided.` |
+| GLSL TOP | `pixeldat` cleared | "A pixel shader must be specified." | `Shader Compiling...`, still so two status calls later |
+| GLSL POP, GLSL Advanced POP, GLSL Copy POP | compiled | none | `=============` / `Compute Shader Compile Results:` / `Compiled Successfully` / `==========` |
+| GLSL POP | compute DAT destroyed | none; a warning about the path | `==========` |
+| GLSL POP | compute DAT emptied | "Compile failed" | `=============` / `Compute Shader Compile Results:` / `Compiled Successfully` / `ERROR: Linking compute stage: Missing entry point: Each stage requires one entry point` / `==========` |
+| GLSL POP | `computedat` cleared | none | `==========` |
+| GLSL POP | no input | "No input POP" | `==========` |
+| GLSL MAT | compiled | none | `Vertex Shader Compile Results:` / `Compiled Successfully` / `=============` / `Pixel Shader Compile Results:` / `Compiled Successfully` / `=============` / `Linked Successfully` |
+| GLSL MAT | pixel DAT destroyed or emptied, or `pdat` cleared | "Both a vertex and a pixel shader must be specified."; destroyed, also a warning about the path | empty |
+| GLSL Select POP | as created | none | it has no Info DAT docked and no shader DAT parameter |
+
+A shader that holds only a comment is a compile error ("Missing entry point"),
+not an empty DAT. A healthy operator without a docked Info DAT reads the same:
+the check makes an Info DAT for the read and removes it. What moves a GLSL TOP
+from `Shader Compiling...` to the error was not determined: it stood through two
+forced cooks on one operator and gave way at the first on another. So the same
+operator reads MISSING SHADER without a compile error at one moment and with
+one at the next. The replies are kept in
+`tests/fixtures/glsl_status_measured/replies_2025_33550.json`.
 
 The parameters read are `pixeldat`, `vertexdat`, `computedat` (GLSL TOP, GLSL
 Multi TOP, GLSL POP, GLSL Advanced POP, GLSL COMP), `pdat`, `vdat`, `gdat` (GLSL

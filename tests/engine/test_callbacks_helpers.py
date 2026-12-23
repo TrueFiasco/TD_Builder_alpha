@@ -30,7 +30,8 @@ BOTH = [pytest.param("POP", "script", id="Script POP"),
         pytest.param("COMP", "gltfin", id="glTF In COMP")]
 # (characters, md5) of the text a new operator gets, read live in TouchDesigner 2025.33550
 # on 2026-12-23.
-MEASURED = {"POP:script": (0, "?"), "COMP:gltfin": (0, "?")}
+MEASURED = {"POP:script": (2079, "f2ca3d0ec70a7fb0c28bdb14a8c72e20"),
+            "COMP:gltfin": (441, "b2d76fa07d6213c63190e300a14519d3")}
 
 # Every KB operator with a `callbacks` parameter that the table leaves out, and why.
 NO_HELPER_IN_TD = "TouchDesigner makes none: a new one has an empty `callbacks`"

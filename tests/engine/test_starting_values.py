@@ -399,7 +399,7 @@ def test_a_left_out_parameter_is_written_with_its_starting_value(tmp_path, kb, t
     assert _parm(top, "exec1") == {"language": "0 python"}
     assert _parm(top, "render1") == {"resolutionw": "0 1280", "resolutionh": "0 720"}
     assert _parm(top, "noise1") == {}
-    assert b.starting_values == 10
+    assert b.starting_values == 11
 
 
 @BOTH
@@ -523,7 +523,7 @@ def test_a_second_build_of_one_design_is_the_same(tmp_path, kb, tox):
     b1, top = _build(tmp_path, design, tox)
     first = _files(top.parent)
     b2, top = _build(tmp_path, design, tox)
-    assert _files(top.parent) == first and b1.starting_values == b2.starting_values == 10
+    assert _files(top.parent) == first and b1.starting_values == b2.starting_values == 11
 
 
 def test_a_writer_called_alone_writes_none(tmp_path, kb):
@@ -559,7 +559,7 @@ SET = [
     (_lag(params={"timeslice": {"value": "me.digits", "mode": "expression"}}),
      "timeslice", "49 0 me.digits", 0),
     (_lag(expressions={"timeslice": "me.digits"}), "timeslice", "49 0 me.digits", 0),
-    (_lag(parameters={"Time Slice": False}), "timeslice", "0 off", 0),
+    (_lag(parameters={"TIMESLICE": False}), "timeslice", "0 off", 0),
     (_lag(parameters={"timeSlice": False}), "timeslice", "0 off", 0),
     (_cam(parameters={"tz": 0}), "tz", "0 0", 0),
     (_cam(parameters={"tz": 0.0}), "tz", "0 0.0", 0),
@@ -590,6 +590,17 @@ def test_a_parameter_the_design_sets_is_never_overwritten(tmp_path, kb, tox, op,
     got = _parm(top, op["name"])              # (fails on a name written twice)
     assert got[code] == line
     assert b.starting_values == others
+
+
+@pytest.mark.requires_kb
+@BOTH
+def test_a_name_the_design_reader_refuses_is_a_parameter_left_out(tmp_path, kb, tox):
+    """The reader takes no label with a space in it: the build says the value was left out,
+    and what is left out starts where a new operator starts."""
+    b, top = _build(tmp_path, {"operators": [_lag(parameters={"Time Slice": False})]}, tox)
+    assert _parm(top, "lag1") == {"timeslice": "0 on"}
+    assert b.starting_values == 1
+    assert any("'Time Slice'" in w and "left out" in w for w in b.build_warnings)
 
 
 @pytest.mark.requires_kb
@@ -643,7 +654,7 @@ def test_the_answer_says_how_many(tmp_path, kb):
                                              str(tmp_path), mode))
             if out["status"] != "SUCCESS":
                 pytest.skip(f"no TouchDesigner file tools here: {out['message'][:80]}")
-            assert out["starting_values_written"] == 10, (mode, route)
+            assert out["starting_values_written"] == 11, (mode, route)
 
 
 @pytest.mark.requires_kb

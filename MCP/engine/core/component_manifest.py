@@ -47,6 +47,12 @@ def parm_quoted_fields(line: str):
 
     SINGLE SOURCE for the quoting convention (A1/A2): the Δ7 .cparm tokenizer
     in kb_build/user_components binds to this same function — do not fork."""
+    return [(field, quoted) for field, quoted, _start, _end in _parm_field_spans(line)]
+
+
+def _parm_field_spans(line: str):
+    """The scanner behind parm_quoted_fields: ``[(field, was_quoted, start, end)]``, so
+    ``line[start:end]`` is the field as the file has it, quotes and escapes included."""
     toks = []
     i, n = 0, len(line)
     while i < n:
@@ -54,6 +60,7 @@ def parm_quoted_fields(line: str):
         if ch in " \t":
             i += 1
             continue
+        start = i
         if ch in "\"'":
             q = ch
             i += 1
@@ -70,12 +77,12 @@ def parm_quoted_fields(line: str):
                 buf.append(c)
                 i += 1
             # unterminated quote: the accumulated rest is taken verbatim
-            toks.append(("".join(buf), True))
+            toks.append(("".join(buf), True, start, i))
         else:
             j = i
             while j < n and line[j] not in " \t":
                 j += 1
-            toks.append((line[i:j], False))
+            toks.append((line[i:j], False, start, j))
             i = j
     return toks
 
@@ -109,26 +116,66 @@ _PARM_TEXT_BITS = (0x10, 0x200, 0x200000)
 _PARM_BINDING_BIT = 0x200
 
 
+def _parm_mode(td_mode) -> str:
+    """The mode in use: the last two bits of the mode number, 0 to 3. Read live in 2025.33550
+    (ticket 134): par.mode agreed on 40 of 40 saved parameters, ten of each mode. The names
+    are the ones expand_toe_file's summary shows and the td-network-analysis skill explains;
+    "reference" is an exported parameter. The one place that reads these bits."""
+    return ("constant", "expression", "reference", "bind")[td_mode & 3]
+
+
 def _parm_text_in_use(td_mode) -> bool:
-    """Does the parameter run on a text saved after its constant? The last two bits of the
-    mode number are the mode in use: 0 constant, 1 expression, 2 export, 3 binding. In
-    constant mode TouchDesigner uses the constant and only keeps the text (ticket 124,
-    read live in 2025.33550), and an exported parameter runs on neither. A line without a
-    mode number says nothing: the text counts, as before."""
-    return td_mode is None or td_mode & 3 in (1, 3)
+    """Does the parameter run on a text saved after its constant? Only in expression and
+    binding mode. In constant mode TouchDesigner uses the constant and only keeps the text
+    (ticket 124, read live in 2025.33550), and an exported parameter runs on neither. A line
+    without a mode number says nothing: the text counts, as before."""
+    return td_mode is None or _parm_mode(td_mode) in ("expression", "bind")
 
 
 def _parm_driving_text(texts, td_mode) -> str:
     """The one text that drives a parameter, from the texts saved after its constant
     (ticket 90: joined, a bound parameter read "X X", which is no Python). The binding
-    when the parameter is bound (last two mode bits 3), else the first text saved. When
-    the mode number does not account for the texts, nothing is dropped: all, joined."""
+    when the parameter is bound, else the first text saved. When the mode number does not
+    account for the texts, nothing is dropped: all, joined."""
     bits = [b for b in _PARM_TEXT_BITS if (td_mode or 0) & b]
     if len(texts) < 2 or len(texts) != len(bits):
         return " ".join(texts)
-    if td_mode & 3 == 3 and _PARM_BINDING_BIT in bits:
+    if _parm_mode(td_mode) == "bind" and _PARM_BINDING_BIT in bits:
         return texts[bits.index(_PARM_BINDING_BIT)]
     return texts[0]
+
+
+def saved_parameter(pval):
+    """``(mode, value)``: what a parameter read from a .parm file runs on, for
+    expand_toe_file's summary (ticket 134). The rules are the ones register_component's
+    record goes by: _parm_text_in_use says whether a text or the constant counts,
+    _parm_driving_text which text. A text that is saved but not in use is left out. An
+    exported parameter ("reference") gives its own constant; the file does not hold the
+    exported value. Constants and texts are shown as the file has them, quotes included.
+    The parser cuts a quoted constant at its first space, so the line's tail is put
+    together again and split by the field scanner."""
+    value, text, td_mode = pval.value, pval.expression, pval.td_mode
+    if td_mode is None:                              # not from a .parm file
+        return ("expression", text) if text else ("constant", value)
+    in_use = _parm_text_in_use(td_mode)
+    mode = _parm_mode(td_mode)
+    own = "constant" if in_use else mode             # the name for a constant given back
+    if not text:
+        return own, value
+    raw = f"{value} {text}"
+    bits = sum(1 for b in _PARM_TEXT_BITS if td_mode & b)
+    if not bits:                                     # no text saved: all of it is the constant
+        return own, raw
+    # The parser's cut is right unless it fell inside a quoted constant. Code that only
+    # begins with a quote ('a'+str(b)) is no quoted field: TouchDesigner does not wrap it.
+    cut = max(len(value), _parm_field_spans(raw)[0][3])
+    constant, text = raw[:cut], raw[cut:].strip()
+    if not in_use or not text:
+        return own, constant
+    texts = [text[start:end] for _f, _q, start, end in _parm_field_spans(text)]
+    if bits == 1 or len(texts) != bits:              # one text, or not split as written
+        return mode, text
+    return mode, _parm_driving_text(texts, td_mode)
 
 
 def _engine_imports():

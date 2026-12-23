@@ -606,6 +606,10 @@ def test_an_empty_callback_corpus(monkeypatch):
     ("tree_lister", "Show a table as a tree", ["lowercase path column", "on the inner treeLister Container COMP", "OpenToPath(path)"]),
     ("tree_lister_json", "Show JSON as a tree",
      ["set Inputmode to JSON", "Callbacks_Only", "a tuple with one key per level", "ExpandAll() raised KeyError"]),
+    # ticket 25's salvaged line, its KB home (ticket 133, item 7)
+    ("speed_control_smooth", "A speed control that changes smoothly",
+     ["uTime * uSpeed", "jumps whenever the control moves", "nothing reports it",
+      "Feed the control into a Speed CHOP", "use its output"]),
 ])
 def test_a_recipe_becomes_a_searchable_row(rid, job, parts):
     row = {r["id"]: r for r in ingest_recipes.build(None)}[f"recipe:{rid}"]

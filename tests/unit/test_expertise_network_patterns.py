@@ -5,9 +5,10 @@ texture(sTD2DInputs[0], vUV) has no matching overload and the shader does not
 compile; vUV.st does (seen live on 2025.33550). The same check for
 td_glsl.yaml lives in test_expertise_glsl_and_parameters.py.
 
-The file reaches the network_builder and td_designer experts cut at 16,000
-characters (mcp_server._load_expert_expertise), so the shaders must also sit
-inside that part to be read at all.
+The loader cuts each file at 16,000 characters (mcp_server._load_expert_expertise),
+so since ticket 130 the subject is four files that each arrive whole:
+td_network_patterns.yaml and the three td_design_patterns_*.yaml files. Every check
+here reads all four.
 """
 from __future__ import annotations
 
@@ -17,9 +18,10 @@ from pathlib import Path
 import pytest
 
 yaml = pytest.importorskip("yaml", reason="pyyaml is in requirements-light")
+from expertise_files import paths  # noqa: E402  (after the yaml skip)
 
 REPO = Path(__file__).resolve().parents[2]
-PATTERNS = REPO / "Agents" / "expertise" / "td_network_patterns.yaml"
+PATTERN_FILES = paths("td_network_patterns")
 PER_FILE_CAP = 16000  # _load_expert_expertise(per_file_cap=16000)
 
 CODE_KEYS = {"code", "template", "shader_code", "snippet", "vertex", "pixel"}
@@ -57,19 +59,20 @@ def bare_vuv_lines(text: str) -> list[str]:
             if BARE_VUV.search(_code_part(line))]
 
 
-def _text() -> str:
-    return PATTERNS.read_text(encoding="utf-8")
+def _all_shaders():
+    return [(f"{p.name}:{path}", code) for p in PATTERN_FILES
+            for path, code in _shaders(p.read_text(encoding="utf-8"))]
 
 
 def test_the_shaders_are_found():
     # A guard against the sweep going quiet: six shaders in glsl_templates today.
-    assert len(_shaders(_text())) >= 6
+    assert len(_all_shaders()) >= 6
 
 
 def test_vuv_is_always_swizzled():
     """texture(sTD2DInputs[0], vUV) fails live with
     "'texture' : no matching overloaded function found"."""
-    bad = bare_vuv_lines(_text())
+    bad = [x for p in PATTERN_FILES for x in bare_vuv_lines(p.read_text(encoding="utf-8"))]
     assert bad == [], "use vUV.st (vUV is a vec3):\n  " + "\n  ".join(bad)
 
 
@@ -82,17 +85,15 @@ def test_the_check_catches_the_old_text():
 
 def test_no_shader_redeclares_vuv_or_writes_a_version_line():
     bad = [f"{path}: {line.strip()}"
-           for path, code in _shaders(_text())
+           for path, code in _all_shaders()
            for line in code.splitlines()
            if _code_part(line).strip().startswith("#version")
            or DECLARED_VUV.search(_code_part(line))]
     assert bad == [], "TouchDesigner declares these itself:\n  " + "\n  ".join(bad)
 
 
-def test_the_shaders_are_inside_the_delivered_part():
-    delivered = _text()[:PER_FILE_CAP]
-    missing = [path for path, code in _shaders(_text())
-               if not all(ln.strip() in delivered for ln in code.splitlines())]
-    assert missing == [], (
-        f"these shaders sit past the {PER_FILE_CAP}-character cut and reach "
-        "no expert:\n  " + "\n  ".join(missing))
+@pytest.mark.parametrize("path", PATTERN_FILES, ids=lambda p: p.name)
+def test_each_file_arrives_whole(path):
+    """Under the loader's cut, so every shader in it reaches the expert (ticket 130)."""
+    assert len(path.read_text(encoding="utf-8")) < PER_FILE_CAP, (
+        f"{path.name} is past the {PER_FILE_CAP}-character cut: split it again")

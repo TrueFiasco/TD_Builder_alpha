@@ -5,7 +5,7 @@ files) and ``record_live_answers.py`` (which writes them). Not a test module.
 
 A case is a dict: ``id``, ``tool``, ``arguments``, ``replies`` (what TouchDesigner
 answers, in order) and optional ``set`` (the answer limit, the error check, the
-request size limit, the stall check's answer). The call goes through
+request size limit, the stall check's answer, the KB's menu hints). The call goes through
 ``call_live_tool``, so the argument check and the error check after an edit are
 inside. The client's real ``TDClient`` talks to ``httpx.MockTransport``, so the
 request as sent is seen: method, path, query, body and the read wait.
@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import functools
 import hashlib
 import importlib.util
@@ -193,6 +194,11 @@ def _pinned(live, script: _Script, settings: dict):
         stack.enter_context(mock.patch.object(live.td_stall_probe, "diagnose", diagnose))
         stack.enter_context(mock.patch.object(live.secrets, "token_hex", lambda n=4: "5c1d0a7e"))
         stack.enter_context(mock.patch.object(live.asyncio, "sleep", sleep))
+        # What the installed KB knows about menus (ticket 108): none, or the case's own
+        # table. A client older than that has no such function.
+        stack.enter_context(mock.patch.object(
+            live, "_menu_hints", lambda: copy.deepcopy(settings.get("menu_hints") or {}),
+            create=True))
         yield
 
 

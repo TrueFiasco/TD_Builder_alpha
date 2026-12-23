@@ -45,7 +45,17 @@ After setting up or editing an extension, read `comp.extensions` and the compone
 `scriptErrors()` in a later call: a `None` in the list is a block that is empty or did
 not build.
 
-### Time and name patterns in a script
+### Script operators
+
+A failed Python callback (Script CHOP/DAT `onCook`, an Execute DAT) leaves `errors()`
+and `warnings()` empty; its traceback is only in `scriptErrors()` of the DAT holding
+it. `get_error_summary`, `get_cook_errors` and `get_td_node_errors` list it once, with
+that DAT and the op it is docked to; `get_td_node_errors` on the Script CHOP reads its
+callbacks DAT too. A Script operator that cooks once and never again, cooks every frame
+or needs state between cooks: see the Script operator rows of
+[errors-and-symptoms.md](errors-and-symptoms.md).
+
+### Time, name patterns and class members in a script
 
 - **The time step.** For the seconds since the last frame use `absTime.stepSeconds`. It is
   the real gap, so a dropped frame doubles it; `1/me.time.rate` is only the nominal one.
@@ -56,3 +66,6 @@ not build.
   `^` excludes; in a CHOP parameter `[0-2]` is the numbers 0 1 2, `~` excludes and `^`
   does not. A pattern written for the wrong one gives a wrong set of channels and no
   error, so try a channel pattern on the CHOP itself (seen on 2025.33550 only).
+- **The members of a class.** The KB knows common methods by name (`hybrid_search`). For the
+  list of what a class itself defines, ask `get_td_class_details(class_name='COMP')` on the
+  running TouchDesigner instead of guessing a name.

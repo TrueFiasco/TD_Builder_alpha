@@ -724,8 +724,9 @@ OP_SUMMARY_NOTES: dict[tuple[str, str], str] = {
         "P is a float3: read it into a vec3 and write a vec3, as a vec4 fails to compile "
         "(cannot convert). There is no TDTime and no TDNumPts(): count with TDNumElements() "
         "and bring time in as a uniform on the Vectors page. TouchDesigner sets the "
-        "workgroup size itself: leave local_size out, as a layout line that sets it again "
-        "can fail with \"cannot change previously set size\".",
+        "workgroup size itself, and the size depends on the graphics card: leave local_size "
+        "out, as a layout line with another size fails with \"cannot change previously set "
+        "size\".",
     ("MAT", "Point Sprite MAT"):  # T43 F5
         "NOTE: it also draws the point primitives of a POP, sized by pointsize and by the "
         "POP's PointScale attribute (pointscaleattrib). A Constant MAT draws them too, at a "

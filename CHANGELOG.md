@@ -11,14 +11,16 @@
   carry the attribute (or it is made on the Create Attributes page). The file now says so
   beside each write, and adds four facts where its templates show the pattern: `P` is a
   `vec3`, not a `vec4`; there is no `TDTime` and no `TDNumPts()` (count with
-  `TDNumElements()`, bring time in as a uniform); TouchDesigner sets the workgroup size, so
-  a `layout(local_size_x = ...) in;` line can fail; a GLSL TOP pixel shader declares
-  `out vec4 fragColor;` itself. The same facts go into the KB notes of the GLSL POP, its
-  `outputattrs` parameter and the GLSL TOP (`kb_build/common.py`). Each compiler error
-  quoted is one the round's stored builds gave in TouchDesigner 2025.33550
-  (`reports/ticket80-eval-follow-ups.md`, section 5); a shader of two or three lines per
-  fact is still to be compiled. The always-on rules and the skill are unchanged. New
-  hermetic checks in `tests/unit/test_expertise_glsl_and_parameters.py` hold
+  `TDNumElements()`, bring time in as a uniform); TouchDesigner sets the workgroup size,
+  which depends on the graphics card, so a `layout(local_size_x = ...) in;` line with
+  another size fails; a GLSL TOP pixel shader declares `out vec4 fragColor;` itself. Two
+  notes of its boids example are corrected too: `TDIn_Nebr` returns a `uint`, not a float,
+  and a `TDIn_` name keeps the attribute's case. The same facts go into the KB notes of the
+  GLSL POP, its `outputattrs` parameter and the GLSL TOP (`kb_build/common.py`). Each fact
+  was proven once in TouchDesigner 2025.33550 with a shader of two or three lines, compile
+  result read from the Info DAT, and every `td_glsl.yaml` template and every GLSL POP code
+  block of the expert file still compiles there. The always-on rules and the skill are
+  unchanged. New hermetic checks in `tests/unit/test_expertise_glsl_and_parameters.py` hold
   the expert's GLSL POP code to these facts and every template that writes `fragColor` to
   its declaration.
 - **KB build: a page's search entry holds its written stub and the call that reads it**

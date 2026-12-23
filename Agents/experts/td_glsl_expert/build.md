@@ -365,8 +365,10 @@ Vectors page (`vec0name = 'uTime'`, its value the expression `absTime.seconds`)
 and do not declare it in source (see "UI pages" below).
 
 Do NOT write a `layout(local_size_x = ...) in;` line: TD sets the workgroup
-size itself, and setting it again can fail with `'local_size' : cannot change
-previously set size`.
+size itself, and that size depends on the graphics card (the wiki gives 32 on
+NVIDIA, 64 on AMD). A line with another size fails with `'local_size' : cannot
+change previously set size`; one with TD's own size compiles, but would fail on
+a card whose size differs.
 
 ### Output attribute writes
 
@@ -480,10 +482,12 @@ void main()
 
 Notes on the example:
 - `TDIn_P` and `TDIn_v` are auto-generated from the POP's Input Attributes
-  config — names match the attribute display, lower-cased after the prefix
-  (verify against your specific POP's attribute list).
+  config — the name after `TDIn_` is the attribute's name, case kept
+  (`TDIn_P`, `TDIn_v`, `TDIn_Nebr`).
 - `TDIn_Nebr` is the 3-arg array form for the Neighbour POP's neighbour-id
-  attribute. Returns a float; cast to int explicitly.
+  attribute. It returns a `uint` (`Nebr` is a 32-bit unsigned attribute); a
+  missing neighbour is 4294967295, which `int()` turns into -1, hence the
+  `nbr < 0` test.
 - `P` and `v` MUST be on the input points (`v` made upstream, e.g. by an
   Attribute POP before the Neighbor POP) AND selected in the POP's Output
   Attributes for the `P[id]` / `v[id]` writes to compile. Selecting `v` does

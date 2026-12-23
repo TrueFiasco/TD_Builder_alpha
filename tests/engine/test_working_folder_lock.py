@@ -192,3 +192,49 @@ def test_a_missing_working_folder_is_nothing_to_remove(tmp_path):
     wf.clear(tmp_path / "never_built.toe.dir", "never_built.toe")
     wf.clear(tmp_path / "never_built.toe.toc", "never_built.toe")
     assert list(tmp_path.iterdir()) == []
+
+
+# ---------------------------------------------------------------------------
+# Ticket 178: the folder of a file is made when there is none, and not asked for before.
+# ---------------------------------------------------------------------------
+NESTED = {"operators": [
+    {"name": "a", "type": "null", "family": "TOP"},
+    {"name": "outer", "type": "base", "family": "COMP", "operators": [
+        {"name": "b", "type": "null", "family": "TOP"},
+        {"name": "inner", "type": "base", "family": "COMP", "operators": [
+            {"name": "t", "type": "text", "family": "DAT", "content": "one line"},
+            {"name": "r", "type": "table", "family": "DAT", "rows": [["a", "b"]]}]}]}]}
+
+
+def _builder(out_dir, kind):
+    return (bridge.ToeBuilderBridge(Path(out_dir), verbose=False) if kind == "toe"
+            else tb.ToxBuilder(str(out_dir), verbose=False))
+
+
+@KINDS
+def test_a_build_asks_for_each_folder_once(tmp_path, collapse, monkeypatch, kind):
+    """Before each of its files a build asked for the file's folder: half of its disk calls."""
+    asked, real = [], os.mkdir
+    monkeypatch.setattr(os, "mkdir", lambda path, *a, **k: (asked.append(Path(path)),
+                                                            real(path, *a, **k))[1])
+    b = _builder(tmp_path, kind)
+    assert (b.build_from_design if kind == "toe" else b.build_tox)(NESTED, "p")
+    monkeypatch.undo()
+    work = tmp_path / f"p.{kind}.dir"
+    made = [d for d in work.rglob("*") if d.is_dir()]
+    files = [f for f in work.rglob("*") if f.is_file()]
+    assert len(made) >= 3 and len(files) > 3 * len(made)      # the count below says something
+    twice = sorted({p.relative_to(tmp_path).as_posix() for p in asked if asked.count(p) > 1})
+    assert twice == []
+
+
+@KINDS
+def test_a_file_without_a_folder_gets_one(tmp_path, kind):
+    b = _builder(tmp_path, kind)
+    b.project_dir, b.toc_entries, b._placed = tmp_path / "p.dir", [], {}
+    b._write_file("one/two/n.n", "TOP:null\nend\n")
+    b._write_binary_text("three/t.text", "x")
+    b._write_binary_table("four/r.table", [["a"]])
+    assert b.toc_entries == ["one/two/n.n", "three/t.text", "four/r.table"]
+    assert all((b.project_dir / rel).is_file() for rel in b.toc_entries)
+    assert (b.project_dir / "one/two/n.n").read_bytes() == b"TOP:null\nend\n"

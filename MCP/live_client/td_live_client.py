@@ -132,8 +132,9 @@ class RequestTooLarge(Exception):
     """A request body over the limit; raised before anything is sent."""
 
 
-def _check_request_size(body) -> None:
-    size = len(json.dumps(body).encode("utf-8"))
+def _check_request_size(body: bytes) -> None:
+    """``body`` as it goes out, so what is counted is what TouchDesigner receives."""
+    size = len(body)
     limit = _max_request_bytes()
     if size > limit:
         raise RequestTooLarge(
@@ -176,13 +177,18 @@ class TDClient:
     async def get(self, endpoint: str, params: dict = None) -> httpx.Response:
         return _answered(await self._client.get(endpoint, params=params))
 
+    async def _send_body(self, method: str, endpoint: str, body) -> httpx.Response:
+        # httpx makes the bytes (how it writes text differs between its versions), then
+        # they are counted, then those same bytes are sent.
+        request = self._client.build_request(method, endpoint, json=body)
+        _check_request_size(request.content)
+        return _answered(await self._client.send(request))
+
     async def post(self, endpoint: str, json: dict = None) -> httpx.Response:
-        _check_request_size(json)
-        return _answered(await self._client.post(endpoint, json=json))
+        return await self._send_body("POST", endpoint, json)
 
     async def patch(self, endpoint: str, json: dict = None) -> httpx.Response:
-        _check_request_size(json)
-        return _answered(await self._client.patch(endpoint, json=json))
+        return await self._send_body("PATCH", endpoint, json)
 
     async def delete(self, endpoint: str, params: dict = None) -> httpx.Response:
         return _answered(await self._client.delete(endpoint, params=params))
@@ -320,8 +326,31 @@ def _script_note(script: bool, verdict: Optional[str], script_id: Optional[str] 
             "`get_mutation_status` before running it again.")
 
 
+def _edit_note(edit: Optional[str], verdict: Optional[str]) -> str:
+    """After an edit or a save without an answer (ticket 194): TouchDesigner has the
+    request and may still act on it, so a second one could do it twice. ``edit`` is the
+    word for it, None for a tool that writes nothing. ``get_mutation_status`` has an edit
+    under ``last_mutation`` and a save under ``last_snapshot``. Nothing after
+    TouchDesigner closed or crashed, as for a script."""
+    if not edit or verdict in ("closed", "gone"):
+        return ""
+    field = "last_snapshot" if edit == "save" else "last_mutation"
+    return (f" The {edit} may still be carried out, or may have been already. Do not send it "
+            "again before you know: once TouchDesigner answers, `get_mutation_status` tells "
+            f"whether it was (`{field}`).")
+
+
+def _edit_word(row: LiveTool) -> Optional[str]:
+    """What ``_edit_note`` calls this tool's request; None for a read, and for a script
+    or a method, which have their own sentence (``_script_note``)."""
+    if row.risk == "READ_ONLY" or row.script:
+        return None
+    return "save" if row.risk == "WRITE_CHECKPOINT" else "edit"
+
+
 def _exception_message(exc: BaseException, read_timeout: float = 20.0, script: bool = False,
-                       diagnosis=None, script_id: Optional[str] = None) -> str:
+                       diagnosis=None, script_id: Optional[str] = None,
+                       edit: Optional[str] = None) -> str:
     """Turn an exception from a live call into a sentence that says what to do.
 
     Never returns an empty or bare ``Error:`` line: httpx timeouts carry an empty
@@ -334,6 +363,7 @@ def _exception_message(exc: BaseException, read_timeout: float = 20.0, script: b
     name = type(exc).__name__
     verdict = getattr(diagnosis, "verdict", None)
     said = getattr(diagnosis, "sentence", "") or ""
+    may_still_run = _script_note(script, verdict, script_id) or _edit_note(edit, verdict)
     if isinstance(exc, httpx.ConnectError):
         text = _connection_error_message()
         return f"{text}\n\n{said}" if said else text
@@ -359,17 +389,18 @@ def _exception_message(exc: BaseException, read_timeout: float = 20.0, script: b
             f"Error ({name}): TouchDesigner accepted the connection but did not answer "
             f"in {secs} s. {reason} Do not retry in a loop."
         )
-        return text + _script_note(script, verdict, script_id)
+        return text + may_still_run
     detail = str(exc).strip()
     if said and _stall_stage(exc) == "lost":
         lost = f"Error ({name}): the connection to TouchDesigner was lost during the call"
         lost += f" ({detail})." if detail else "."
-        return f"{lost} {said} Do not retry in a loop." + _script_note(script, verdict, script_id)
+        return f"{lost} {said} Do not retry in a loop." + may_still_run
     return f"Error ({name}): {detail}" if detail else f"Error ({name}): no further detail from the exception."
 
 
 async def _failure_message(exc: BaseException, read_timeout: float = 20.0,
-                           script: bool = False, script_id: Optional[str] = None) -> str:
+                           script: bool = False, script_id: Optional[str] = None,
+                           edit: Optional[str] = None) -> str:
     """The one place a failed live call is explained. When TouchDesigner refused,
     timed out or dropped the connection, run the stall check off the event loop
     (the server keeps serving) and name the reason. A failing check gives the old
@@ -382,7 +413,7 @@ async def _failure_message(exc: BaseException, read_timeout: float = 20.0,
         except Exception:
             diagnosis = None
     return _exception_message(exc, read_timeout=read_timeout, script=script, diagnosis=diagnosis,
-                              script_id=script_id)
+                              script_id=script_id, edit=edit)
 
 
 def _status_message(response: httpx.Response) -> str:
@@ -641,9 +672,19 @@ def _glsl_status_note(gs) -> str:
                  + " TouchDesigner also reports a compile error, so this is not a pass"
                  + (":" if shown else ".")]
         lines.extend(_bullet(ln) for ln in shown)
+        lines.extend(_glsl_receipt_lines_note(gs))
         stage = _glsl_receipt_stage_note(gs)
         if stage:
             lines.append(stage)
+        return "\n".join(lines) + _missing_output_attrs_note(gs)
+    if gs.get("cooking_off") and not gaps:
+        lines = [f"\n\n⚠️ Cooking is switched off on `{gs['cooking_off']}`, so `{node}` was not "
+                 "compiled after this edit. This is not a pass. Switch cooking on and read it "
+                 "with get_glsl_status."]
+        old = (gs.get("compiler_errors") or gs.get("warnings") or [])[:10]
+        if gs.get("compile_failed") and old:
+            lines.append("The last compile, perhaps of an older shader, reported:")
+            lines.extend(_bullet(ln) for ln in old)
         return "\n".join(lines) + _missing_output_attrs_note(gs)
     if gs.get("compile_failed"):
         lines = [f"\n\n❌ GLSL COMPILE FAILED on `{node}` after this edit:"]
@@ -651,6 +692,7 @@ def _glsl_status_note(gs) -> str:
             lines.append(_bullet(ln))
         for ln in (gs.get("warnings") or [])[:10]:
             lines.append(_bullet(ln))
+        lines.extend(_glsl_receipt_lines_note(gs))
         # Point at what to edit: the DAT holding each shader stage, and the
         # on-disk file feeding it when the DAT is file-synced.
         lines.extend(_shader_source_lines(_glsl_sources(gs)))
@@ -726,6 +768,39 @@ def _glsl_compiled(s: dict):
         return None
     return ("compiled successfully" in " ".join(log.lower().split())
             and not (s.get("compile_failed") or s.get("compiler_errors")))
+
+
+def _glsl_compiler_errors(s: dict) -> list:
+    """The compiler errors of a status or a receipt, each with the lines that belong to
+    it. A component since MCP API 1.19.0 sends them so. An older one cuts "ERROR: ...
+    Types must match:" off at the colon; the indented lines after it, which name the
+    varying and its two types, are in the Info DAT text a status carries (measured on
+    2025.33550, ticket 165). A receipt after an edit carries no such text."""
+    entries = list(s.get("compiler_errors") or [])
+    log = s.get("compiler_log")
+    if bridge_contract.has("glsl_error_lines", s) or not isinstance(log, str):
+        return entries
+    held = log.splitlines()
+    at = 0
+    for n, entry in enumerate(entries):
+        first = str(entry).strip()
+        at = next((i for i in range(at, len(held)) if held[i].strip() == first), None)
+        if at is None:
+            break           # the entries follow the text's order: nothing left to match
+        at += 1
+        if not first.endswith(":"):
+            continue
+        while (at < len(held) and held[at].strip() and held[at][0].isspace()
+               and "ERROR:" not in held[at] and "Compile Failed" not in held[at]):
+            entries[n] = f"{entries[n]}\n{held[at].strip()}"
+            at += 1
+    return entries
+
+
+def _glsl_receipt_lines_note(gs: dict) -> list:
+    """For a receipt whose errors an older component cut off: where the rest is."""
+    note = bridge_contract.note_for("glsl_receipt_error_lines", gs)
+    return [note] if note else []
 
 
 def _glsl_source_gap(src) -> Optional[str]:
@@ -829,7 +904,8 @@ def _glsl_none_set(s: dict, capital: bool = True) -> str:
 
 def _glsl_verdict(s: dict, receipt: bool = False) -> str:
     """What one GLSL status comes to: ``missing`` (a shader DAT is not there or is
-    empty, or no parameter names one), ``failed``, ``unchecked`` (the op has no
+    empty, or no parameter names one), ``cooking_off`` (what the Info DAT says may be of
+    an older shader, MCP API 1.19.0), ``failed``, ``unchecked`` (the op has no
     shader DAT parameter and no compile result), ``no_result`` (the Info DAT says
     neither success nor failure), ``older`` (a receipt that cannot tell),
     ``op_errors`` or ``ok``.
@@ -839,6 +915,8 @@ def _glsl_verdict(s: dict, receipt: bool = False) -> str:
     a compile error at the next, and the missing shader is the cause of both."""
     if _glsl_shader_gaps(s):
         return "missing"
+    if s.get("cooking_off"):
+        return "cooking_off"
     if s.get("compile_failed") or s.get("compiler_errors"):
         return "failed"
     compiled = _glsl_compiled(s)
@@ -1171,12 +1249,19 @@ def _engine_notes(payload: dict) -> dict:
 
 
 def _engine_note_lines(notes: dict) -> list:
-    """One line when Engine COMPs are in scope: what these tools cannot see."""
-    engines = notes.get("engine_comps") or []
-    if not engines:
-        return []
-    shown = ", ".join(engines[:5]) + (f" and {len(engines) - 5} more" if len(engines) > 5 else "")
-    return [f"\nEngine COMP(s) here: {shown}. {notes.get('engine_note', '')}".rstrip()]
+    """What these tools cannot see: one line when Engine COMPs are in scope, and one
+    when the shader of a GLSL COMP was not checked (MCP API 1.19.0)."""
+    lines = []
+    for title, key, note in (("Engine COMP(s) here", "engine_comps", "engine_note"),
+                             ("GLSL COMP(s) not checked", "glsl_not_checked", "glsl_note")):
+        # A GLSL COMP comes with the reason it was not checked.
+        paths = [f"{p.get('path')} ({p.get('why')})" if isinstance(p, dict) else p
+                 for p in notes.get(key) or []]
+        if paths:
+            shown = ", ".join(paths[:5]) + (f" and {len(paths) - 5} more" if len(paths) > 5
+                                            else "")
+            lines.append(f"\n{title}: {shown}. {notes.get(note, '')}".rstrip())
+    return lines
 
 
 def _answer_get_cook_errors(data: dict, arguments: dict, sent: dict):
@@ -1538,6 +1623,14 @@ def _glsl_status_lines(s: dict) -> list:
     verdict = _glsl_verdict(s)
     if verdict == "failed":
         lines = [f"❌ GLSL COMPILE FAILED: {where}"]
+    elif verdict == "cooking_off":
+        old_errors = s.get("compile_failed") or s.get("compiler_errors")
+        lines = [f"⚠️ NOT COMPILED, COOKING IS OFF: {where}",
+                 f"  Cooking is switched off on `{s['cooking_off']}`, so TouchDesigner has not "
+                 "compiled what changed since. This is not a pass. Switch cooking on and ask "
+                 "again.",
+                 "  The last compile, perhaps of an older shader, reported "
+                 + ("the errors below." if old_errors else "no error.")]
     elif verdict == "missing":
         lines = [f"⚠️ MISSING SHADER: {where}"]
         lines.extend("  " + gap for gap in _glsl_shader_gaps(s) or [_glsl_none_set(s)])
@@ -1560,7 +1653,7 @@ def _glsl_status_lines(s: dict) -> list:
         lines = [f"⚠️ GLSL compiled, but the op has errors: {where}"]
     for title, key in (("Compiler errors", "compiler_errors"), ("Op errors", "errors"),
                        ("Warnings", "warnings")):
-        items = s.get(key) or []
+        items = _glsl_compiler_errors(s) if key == "compiler_errors" else s.get(key) or []
         if items:
             lines.append(f"**{title}:**")
             lines.extend(_bullet(ln) for ln in items[:20])
@@ -1609,11 +1702,13 @@ def _answer_get_glsl_status(data: dict, arguments: dict, sent: dict):
         # A compile error that came with a missing shader is read as the missing shader.
         head = ("❌ GLSL COMPILE FAILED"
                 if "failed" in verdicts
-                or (d.get("compile_failed", not verdicts) and "missing" not in verdicts)
+                or (d.get("compile_failed", not verdicts)
+                    and not {"missing", "cooking_off"} & set(verdicts))
                 else "✅ ALL SHADERS COMPILE OK"
                 if all_ok and verdicts and all(v == "ok" for v in verdicts)
                 else "⚠️ NOT EVERY SHADER WAS COMPILED"
-                if any(v in ("missing", "unchecked", "no_result") for v in verdicts)
+                if any(v in ("missing", "cooking_off", "unchecked", "no_result")
+                       for v in verdicts)
                 else "⚠️ SHADERS COMPILE, BUT AN OP HAS ERRORS")
         lines = [f"{head} — shader file {d.get('file_path')}"]
         lines.append(f"Checked: {', '.join(d.get('checked_ops') or [])} "
@@ -2215,6 +2310,74 @@ def _written(sent: dict, argument: str, names) -> list:
     raw = sent.get("menuRaw") or ()
     return [values[name] for name in names
             if isinstance(name, str) and name in values and name not in raw]
+
+
+# =============================================================================
+# VALUES GIVEN AS AN OBJECT (ticket 190)
+# =============================================================================
+# The component reads a missing ``expr`` as an empty text and writes it. Measured on
+# TouchDesigner 2025.33550 (ticket 202): ``par.expr = ''`` raises nothing, the expression
+# is gone and the mode is constant. A constant without a value sets the mode first; the
+# missing value then fails on a number and empties a text. An object as a value fails on a
+# number, but a text parameter takes it and holds the text ``{'a': 1}``. The client does
+# not know the parameter's type, so an object that does not say what to write is refused
+# here whatever the parameter, before anything is sent. What get_td_node_parameters gives
+# under ``_expressions`` passes as it is: other keys beside the one that counts are left
+# alone.
+
+# Per mode: the keys the component reads, the first one that is there counts, and the
+# form a refusal shows. An export has no text: the component sets the mode alone.
+_VALUE_MODES = {
+    "expression": (("expr",), '{"mode": "expression", "expr": "<text>"}'),
+    "bind": (("bindExpr", "expr"), '{"mode": "bind", "bindExpr": "<text>"}'),
+    "constant": (("val", "value"), '{"mode": "constant", "val": <value>}'),
+}
+_VALUE_FORMS = ", ".join(form for _keys, form in _VALUE_MODES.values()) + ' or {"raw": <value>}'
+_VALUE_FAULTS_SHOWN = 10        # wrong objects listed in a refusal; the rest are counted
+_VALUE_SHOWN_CHARS = 200
+
+
+def _value_fault(value) -> Optional[str]:
+    """The right form for an object that does not say what to write; None for one that
+    does, and for a value that is no object."""
+    if not isinstance(value, dict):
+        return None
+    mode = str(value.get("mode")).lower()       # the component takes any case
+    if mode == "export":
+        return None
+    if mode not in _VALUE_MODES:
+        return f"an object is {_VALUE_FORMS}"
+    keys, form = _VALUE_MODES[mode]
+    given = next((value[key] for key in keys if key in value), None)
+    if mode == "constant":
+        right = given is not None and not isinstance(given, dict)
+    else:
+        right = isinstance(given, str)          # an empty text counts: its key is there
+    return None if right else f"the form for mode {mode} is {form}"
+
+
+def _refuses_wrong_objects(tool: str, argument: str):
+    """The ``refuse`` of a tool that writes parameters: every wrong object is named."""
+    def refuse(arguments: dict) -> Optional[str]:
+        values = _plain_values(arguments.get(argument))[0]      # as they would go out
+        if not isinstance(values, dict):
+            return None
+        lines = []
+        for name, value in values.items():
+            fault = _value_fault(value)
+            if fault:
+                got = json.dumps(value, ensure_ascii=False, default=repr)
+                if len(got) > _VALUE_SHOWN_CHARS:
+                    got = got[:_VALUE_SHOWN_CHARS - 3] + "..."
+                lines.append(f"  - {name}: {fault}; got {got}")
+        if not lines:
+            return None
+        more = len(lines) - _VALUE_FAULTS_SHOWN
+        if more > 0:
+            lines[_VALUE_FAULTS_SHOWN:] = [f"  ... and {more} more"]
+        return "\n".join([f"{tool} was not run: a value given as an object does not say what "
+                          "to write.", *lines, "Nothing was sent to TouchDesigner."])
+    return refuse
 
 
 def _create_parameters(value, arguments: dict):
@@ -3202,7 +3365,7 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
                 "description": (
                     "Optional starting parameters, name: value, set in the same call "
                     "and the same undo step (the same values update_td_node_parameters "
-                    "takes, menu tokens included)"
+                    "takes, menu tokens, expressions and binds included)"
                 )
             }, to_wire=_create_parameters),
         ),
@@ -3212,6 +3375,7 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
         aliases={"name": "node_name", "properties": "parameters"},
         hints={"position": "use nodeX and nodeY"},
         answer=_answer_create_td_node,
+        refuse=_refuses_wrong_objects("create_td_node", "parameters"),
         read_timeout=60.0,
     ),
     LiveTool(
@@ -3231,6 +3395,9 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             "written as the word (the reply says so); any other value is NOT written and "
             "comes back as not set, with the menu's words. {\"raw\": value} writes a "
             "value unchecked. "
+            "To drive a parameter instead of setting it: {\"mode\": \"expression\", \"expr\": "
+            "\"...\"} or {\"mode\": \"bind\", \"bindExpr\": \"...\"}; back to a plain value: "
+            "{\"mode\": \"constant\", \"val\": ...}. "
             "Refused on the TD Builder webserver component this tool talks through and "
             "anything inside it (nothing is changed; reading them works).",
         args=(
@@ -3248,6 +3415,7 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
         error_check=_update_scope,
         hints={"parameters": "the argument is `properties` (a JSON object of name: value)"},
         answer=_answer_update_td_node_parameters,
+        refuse=_refuses_wrong_objects("update_td_node_parameters", "properties"),
         refused=_update_refused,
     ),
     LiveTool(
@@ -3616,7 +3784,7 @@ async def _run_tool(row: LiveTool, arguments: dict):
             return _fail(said or f"{row.failed}: {_why(data)}")
     except Exception as e:
         return _fail(await _failure_message(e, read_timeout=read_timeout, script=row.script,
-                                            script_id=script_id))
+                                            script_id=script_id, edit=_edit_word(row)))
 
 
 def _handler(row: LiveTool):
@@ -3655,7 +3823,10 @@ _ARGUMENT_HINTS = {row.name: dict(row.hints) for row in LIVE_TOOLS if row.hints}
 # After an edit that reached TouchDesigner, the client reads the errors and warnings
 # of the edited component and reports only those that were not there just before
 # the edit. Two read requests (one before, one after); results land a frame later,
-# so the read after is its own request. Renames and deletes read the whole project,
+# so the read after is its own request. When the read before gets no answer in time the
+# edit is not sent (ticket 194): TouchDesigner would run it later, with nobody waiting
+# for the answer. Any other fault of that read lets the edit go ahead, and the answer
+# says that nothing was checked. Renames and deletes read the whole project,
 # leaving out TouchDesigner's own /ui and /sys (about 32,000 operators of its own
 # interface: reading them costs a frame each time). Measured on TouchDesigner
 # 2025.33550: under 0.2 ms inside TouchDesigner for a 400-node component.
@@ -3670,6 +3841,15 @@ _INTERFACE_COMPS = ("ui", "sys")
 _NOT_COVERED_NOTE = (
     "Not covered by this check: an expression elsewhere that still uses the old name "
     "shows as an error only once its node cooks. Search for the old name to be sure."
+)
+
+
+_MAY_BE_OLDER = " (not checked before the edit, so it may be older)"
+_GLSL_LEFT = "left for the next call"       # the component's reason: its read limit was reached
+_GLSL_LEFT_LINE = (
+    "Error check: these GLSL COMPs were not checked after this edit, since compiling the shaders "
+    "before them took the time one read has: {}. Each may be broken: call get_glsl_status on it, "
+    "or get_td_node_errors again, which goes further."
 )
 
 
@@ -3716,7 +3896,8 @@ def _problem_key(entry: dict, severity: str):
 
 
 async def _scan_errors(scope: str):
-    """``({key: entry}, missing_paths)`` for every error and warning in scope.
+    """``({key: entry}, missing_paths, {path: why})`` for every error and warning in
+    scope; the last are the GLSL COMPs whose shader the component did not check.
     Raises _CheckFailed (or a transport error) when it could not read them."""
     async with TDClient(read_timeout=ERROR_CHECK_TIMEOUT) as client:
         if scope == _PROJECT_SCOPE:
@@ -3733,7 +3914,7 @@ async def _scan_errors(scope: str):
         answers = await asyncio.gather(*(
             client.get("/api/nodes/errors", params={"nodePath": where}) for where in paths
         ))
-    found, missing = {}, []
+    found, missing, unread = {}, [], {}
     for where, response in zip(paths, answers):
         if response.status_code != 200:
             raise _CheckFailed(f"the webserver answered HTTP {response.status_code}")
@@ -3744,11 +3925,13 @@ async def _scan_errors(scope: str):
                 continue
             raise _CheckFailed("the webserver could not read the errors")
         data = body.get("data") or {}
+        unread.update((str(entry.get("path")), entry.get("why"))
+                      for entry in data.get("glslNotChecked") or [] if isinstance(entry, dict))
         for severity, entries in (("error", data.get("errors")), ("warning", data.get("warnings"))):
             for entry in entries or []:
                 if isinstance(entry, dict):
                     found[_problem_key(entry, severity)] = dict(entry, severity=severity)
-    return found, missing
+    return found, missing, unread
 
 
 def _problem_line(entry: dict) -> str:
@@ -3764,18 +3947,28 @@ def _problem_line(entry: dict) -> str:
 
 async def _error_check_after(scope: str, renames: bool, before) -> str:
     """The text to add after an edit that reached TouchDesigner: the new problems,
-    one line when the check could not run, or nothing."""
+    one line when the check could not run, or nothing.
+
+    A GLSL COMP that is not checked is no problem (ticket 165). Those the read after the
+    edit left out because its limit was reached are named in a line of their own: the
+    edit may have broken them. One the read before the edit left out, and the read after
+    it found broken, is reported and said to be perhaps older."""
     notes = [_NOT_COVERED_NOTE] if renames else []
     if isinstance(before, BaseException):
         return "\n".join([f"Error check not run: {_check_reason(before)} before the edit."] + notes)
     try:
-        after, missing = await _scan_errors(scope)
+        after, missing, unread = await _scan_errors(scope)
     except Exception as exc:  # noqa: BLE001 - never let the check break the edit's answer
         return "\n".join([f"Error check not run: {_check_reason(exc)} after the edit."] + notes)
     if scope != _PROJECT_SCOPE and scope in missing:
         return "\n".join([f"Error check: {scope} does not exist after this edit, so nothing "
                           "there was checked."] + notes)
-    new = [entry for key, entry in after.items() if key not in before]
+    left = [path for path, why in unread.items() if why == _GLSL_LEFT]
+    if left:
+        shown = ", ".join(left[:5]) + (f" and {len(left) - 5} more" if len(left) > 5 else "")
+        notes.insert(0, _GLSL_LEFT_LINE.format(shown))
+    known, unread_before = before
+    new = [entry for key, entry in after.items() if key not in known]
     if not new:
         return "\n".join(notes)
     new.sort(key=lambda e: (e["severity"] != "error", str(e.get("nodePath")), str(e.get("message"))))
@@ -3783,12 +3976,26 @@ async def _error_check_after(scope: str, renames: bool, before) -> str:
              if scope == _PROJECT_SCOPE else scope)
     count = f"{len(new)} new problem{'s' if len(new) != 1 else ''}"
     lines = [f"Error check: {count} in {where} since this edit:"]
-    lines += [_problem_line(entry) for entry in new[:ERROR_CHECK_SHOWN]]
+    lines += [_problem_line(entry) + (_MAY_BE_OLDER if entry.get("nodePath") in unread_before
+                                      and entry.get("isGlslCompileFailure") else "")
+              for entry in new[:ERROR_CHECK_SHOWN]]
     if len(new) > ERROR_CHECK_SHOWN:
         ask = scope if scope != _PROJECT_SCOPE else "/project1"
         lines.append(f"... and {len(new) - ERROR_CHECK_SHOWN} more: "
                      f'get_td_node_errors(node_path="{ask}") lists them all.')
     return "\n".join(lines + notes)
+
+
+async def _not_sent_message(tool_name: str, exc: httpx.TimeoutException) -> str:
+    """The answer for an edit held back because the read before it got no answer in time."""
+    why = await _failure_message(exc, read_timeout=ERROR_CHECK_TIMEOUT)
+    return (
+        f"{tool_name} was not sent, so nothing was changed: TouchDesigner did not answer the "
+        f"read of the errors before the edit in time.\n\n{why}\n\nSend it again once "
+        "TouchDesigner answers (`get_td_info`). Where every answer takes longer than "
+        f"{ERROR_CHECK_TIMEOUT:g} s, {ERROR_CHECK_ENV}=0 in this server's environment sends "
+        "edits without that read."
+    )
 
 
 def _unknown_argument_text(tool_name: str, key: str, known: list) -> str:
@@ -3880,8 +4087,16 @@ async def call_live_tool(tool_name: str, arguments: dict):
     plan = _error_check_plan(tool_name, args) if _error_check_on() else None
     before = None
     if plan is not None:
+        # What the tool itself refuses is refused before the check reads anything.
+        row = _ROWS_BY_NAME[tool_name]
+        refusal = row.refuse(args) if row.refuse is not None else None
+        if refusal:
+            return _fail(refusal)
         try:
-            before, _missing = await _scan_errors(plan[0])
+            known, _missing, unread = await _scan_errors(plan[0])
+            before = (known, unread)
+        except httpx.TimeoutException as exc:
+            return _fail(await _not_sent_message(tool_name, exc))
         except Exception as exc:  # noqa: BLE001 - the edit goes ahead; the answer says why
             before = exc
     token = _LAST_STATUS.set(None)

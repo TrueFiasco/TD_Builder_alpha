@@ -4,7 +4,8 @@ After an edit that reached TouchDesigner, the client reads the errors and warnin
 the edited component (the whole project for a rename or delete, leaving out
 TouchDesigner's own /ui and /sys) and adds to the answer only the ones that were not
 there just before the edit. Nothing is added when there is nothing new; when the
-check could not run, one short line says so.
+check could not run, one short line says so. When TouchDesigner does not answer the read
+before the edit in time, the edit is not sent at all (ticket 194).
 
 The client runs end to end here: its real TDClient talks to a stand-in TouchDesigner
 through httpx's MockTransport, so every request the check sends is seen.
@@ -56,6 +57,8 @@ class FakeTD:
                       "/project1/other", "/ui", "/sys"}
         self.problems = [_problem("/ui/dialogs/x", "interface warning", "warning")]
         self.requests = []
+        self.not_checked = []                      # GLSL COMPs the component did not read
+        self.why = "cooking is switched off"       # and why
         self.edit = lambda request: None          # may change self.problems / self.paths
         self.edit_response = None                  # default: a success for the route
         self.fail = None                           # (method, path, n) -> exception or Response
@@ -84,8 +87,13 @@ class FakeTD:
                       if p["nodePath"] == where or p["nodePath"].startswith(where.rstrip("/") + "/")]
             errors = [p for p in inside if p["severity"] == "error"]
             warnings = [p for p in inside if p["severity"] == "warning"]
-            return _ok({"nodePath": where, "errorCount": len(errors), "errors": errors,
-                        "warningCount": len(warnings), "warnings": warnings})
+            data = {"nodePath": where, "errorCount": len(errors), "errors": errors,
+                    "warningCount": len(warnings), "warnings": warnings}
+            if self.not_checked:
+                data["glslNotChecked"] = [{"path": p, "why": self.why}
+                                          for p in self.not_checked]
+                data["glslNote"] = "each of these may be broken"
+            return _ok(data)
         self.edit(request)
         if self.edit_response is not None:
             return self.edit_response
@@ -170,6 +178,72 @@ def test_a_new_error_in_the_component_is_reported_with_its_path(td):
     report = out[1].text
     assert report.startswith("Error check: 1 new problem in /project1/comp since this edit:")
     assert "- error in /project1/comp/math1: Error: TypeError" in report
+
+
+# ---- a GLSL COMP whose shader the component did not read (ticket 165) -------
+
+_GLSL = "/project1/comp/glsl1"
+_GLSL_FAILED = ("GLSL COMPILE FAILURE: the Info DAT /project1/comp/glsl1_info says:\n"
+                "ERROR: /project1/comp/glsl1_pixel:3: 'x' : undeclared identifier")
+_GLSL_LINE = ("- error in /project1/comp/glsl1: GLSL COMPILE FAILURE: the Info DAT "
+              "/project1/comp/glsl1_info says: | ERROR: /project1/comp/glsl1_pixel:3: 'x' : "
+              "undeclared identifier")
+
+
+def _gain(td):
+    return _call("update_td_node_parameters",
+                 {"node_path": "/project1/comp/math1", "properties": {"gain": 2}})
+
+
+def test_one_that_is_not_checked_after_the_edit_is_not_a_new_problem(td):
+    td.edit = lambda request: td.not_checked.append(_GLSL)
+    assert len(_gain(td)) == 1
+
+
+_LEFT_LINE = ("Error check: these GLSL COMPs were not checked after this edit, since compiling the "
+              "shaders before them took the time one read has: {}. Each may be broken: call "
+              "get_glsl_status on it, or get_td_node_errors again, which goes further.")
+
+
+def test_one_the_limit_left_out_is_said_and_not_counted_as_a_problem(td):
+    """An edit that changes many shaders: silence would call the rest clean."""
+    td.why = "left for the next call"
+    td.edit = lambda request: td.not_checked.append(_GLSL)
+    out = _gain(td)
+    assert [block.text for block in out[1:]] == [_LEFT_LINE.format(_GLSL)]
+
+
+def test_those_the_limit_left_out_come_after_the_new_problems(td):
+    td.why = "left for the next call"
+    td.not_checked = [f"/project1/comp/g{n}" for n in range(7)]      # before the edit too
+    _breaks(td, "/project1/comp/math1")
+    lines = _gain(td)[1].text.splitlines()
+    assert lines[0] == "Error check: 1 new problem in /project1/comp since this edit:"
+    assert lines[2:] == [_LEFT_LINE.format(", ".join(td.not_checked[:5]) + " and 2 more")]
+
+
+def test_the_client_knows_the_component_s_words_for_it():
+    import re
+    source = os.path.join(_REPO_ROOT, "MCP", "td-webserver", "modules", "utils", "td_errors.py")
+    with open(source, encoding="utf-8") as f:
+        assert re.search(r'^GLSL_LEFT = "(.*)"$', f.read(), re.M).group(1) == live._GLSL_LEFT
+
+
+def test_a_shader_the_edit_broke_is_reported_with_its_place(td):
+    _breaks(td, _GLSL, _GLSL_FAILED)
+    assert _gain(td)[1].text.splitlines()[1:] == [_GLSL_LINE]
+
+
+def test_a_failure_found_only_after_the_edit_is_not_called_the_edit_s(td):
+    """The read before the edit stopped at its limit, the one after it got further."""
+    td.not_checked.append(_GLSL)
+
+    def edit(_request):
+        td.not_checked.clear()
+        td.problems.append(dict(_problem(_GLSL, _GLSL_FAILED), isGlslCompileFailure=True))
+    td.edit = edit
+    assert _gain(td)[1].text.splitlines()[1:] == [
+        _GLSL_LINE + " (not checked before the edit, so it may be older)"]
 
 
 def test_new_warnings_count_too_and_errors_come_first(td):
@@ -366,15 +440,80 @@ def test_read_only_tools_are_not_checked(td):
 
 # ---- when the check itself could not run --------------------------------------
 
-def test_a_check_that_could_not_read_the_state_before_says_so_in_one_line(td):
-    td.fail = lambda method, path, n: (httpx.ReadTimeout("slow") if n == 1 else None)
+_EDITS = {
+    "create_td_node": {"parent_path": "/project1/comp", "node_type": "mathCHOP"},
+    "update_td_node_parameters": {"node_path": "/project1/comp/math1", "properties": {"gain": 2}},
+    "delete_td_node": {"node_path": "/project1/comp/math1"},
+    "wire_td_node": {"node_path": "/project1/comp/math1", "source_path": "lfo1"},
+    "execute_python_script": {"script": "result = 1"},
+    "exec_node_method": {"node_path": "/project1/comp/math1", "method": "cook"},
+}
+
+
+@pytest.mark.parametrize("slow", [httpx.ReadTimeout, httpx.ConnectTimeout])
+@pytest.mark.parametrize("tool", sorted(_EDITS))
+def test_an_edit_is_not_sent_when_the_check_before_it_gets_no_answer_in_time(td, tool, slow):
+    """TouchDesigner has just shown that it does not answer: an edit sent now would run
+    later, after the client has given up (ticket 194)."""
+    td.fail = lambda method, path, n: slow("") if method == "GET" else None
+    out = _call(tool, _EDITS[tool])
+    assert td.edits() == [], "no POST, PATCH or DELETE may go out"
+    assert isinstance(out, live.LiveFailure) and len(out) == 1
+    text = out[0].text
+    assert text.startswith(f"{tool} was not sent") and "nothing was changed" in text
+    assert slow.__name__ in text and "5 s" in text
+    assert "may still" not in text                     # nothing is on its way
+
+
+def test_the_edits_above_are_all_the_tools_with_a_check():
+    assert set(_EDITS) == set(live.ERROR_CHECK_TOOLS)
+
+
+def test_a_late_answer_to_the_second_read_stops_the_edit_too(td):
+    """The whole project is read in several requests; one without an answer is enough."""
+    td.fail = lambda method, path, n: httpx.ReadTimeout("") if n == 3 else None
+    out = _call("delete_td_node", {"node_path": "/project1/comp/math1"})
+    assert td.edits() == [] and "was not sent" in out[0].text
+
+
+def test_an_edit_not_sent_names_the_reason_the_stall_check_found(td, monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        live.td_stall_probe, "diagnose",
+        lambda url, stage="timeout", **k: seen.append(stage) or live.td_stall_probe.Diagnosis(
+            verdict="minimized", sentence="The TouchDesigner window is minimized.", signals={}))
+    td.fail = lambda method, path, n: httpx.ReadTimeout("")
+    text = _call("delete_td_node", {"node_path": "/project1/comp/math1"})[0].text
+    assert seen == ["timeout"] and "was not sent" in text
+    assert "The TouchDesigner window is minimized." in text
+
+
+@pytest.mark.parametrize("fault,reason", [
+    (lambda: httpx.ConnectError("refused"), "TouchDesigner did not answer"),
+    (lambda: httpx.RemoteProtocolError("gone"), "TouchDesigner did not answer"),
+    (lambda: httpx.Response(500, text="boom"), "the webserver answered HTTP 500"),
+    (lambda: httpx.Response(200, json={"success": False, "error": "no"}),
+     "the webserver could not read the errors"),
+    (lambda: httpx.Response(200, text="no json"), "JSONDecodeError in the check"),
+])
+def test_after_any_other_fault_of_the_check_the_edit_goes_ahead(td, fault, reason):
+    def fail(method, path, n):
+        return fault() if n == 1 else None
+    td.fail = fail
     out = _call("update_td_node_parameters",
                 {"node_path": "/project1/comp/math1", "properties": {"gain": 2}})
     assert not isinstance(out, live.LiveFailure)
     assert out[0].text.startswith("Updated 1 parameters")
-    assert out[1].text == ("Error check not run: TouchDesigner did not answer within 5 s "
-                           "before the edit.")
+    assert out[1].text == f"Error check not run: {reason} before the edit."
     assert td.scanned() == ["/project1/comp"]          # no read after: nothing to compare
+
+
+def test_without_the_check_the_edit_goes_out_as_before(td, monkeypatch):
+    monkeypatch.setenv("TD_LIVE_ERROR_CHECK", "0")
+    td.fail = lambda method, path, n: httpx.ReadTimeout("") if method == "GET" else None
+    out = _call("update_td_node_parameters",
+                {"node_path": "/project1/comp/math1", "properties": {"gain": 2}})
+    assert not isinstance(out, live.LiveFailure) and len(td.edits()) == 1
 
 
 def test_a_check_that_could_not_read_the_state_after_says_so_in_one_line(td):

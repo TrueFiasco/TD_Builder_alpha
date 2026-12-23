@@ -202,10 +202,10 @@ def test_the_planner_leaves_room_for_the_helpers_the_builder_docks(tmp_path, cas
         [w for w in b.build_warnings if w.startswith("Advisory")]
 
 
-def test_a_component_operator_without_a_name_is_planned_as_it_is_written(tmp_path):
-    design = {"operators": [{"name": "a", "type": "null", "family": "TOP"},
-                            {"type": "base", "family": "COMP", "operators": [
-                                {"name": "in1", "type": "in", "family": "TOP"}]}]}
+def test_a_containers_entry_without_a_name_is_planned_as_it_is_written(tmp_path):
+    design = {"operators": [{"name": "a", "type": "null", "family": "TOP"}],
+              "containers": [{"type": "base", "family": "COMP", "operators": [
+                  {"name": "in1", "type": "in", "family": "TOP"}]}]}
     b = _builder(tmp_path)
     b.build_from_design(copy.deepcopy(design), "p")
     assert node_layout.design_layout(design) == b._placed

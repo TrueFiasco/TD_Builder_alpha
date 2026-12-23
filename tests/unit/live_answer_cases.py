@@ -321,6 +321,22 @@ case("cook_errors.older_no_matched_count", "get_cook_errors", {},
 case("cook_errors.older_no_engine_notes", "get_cook_errors", {},
      D(without(COOK_ERRORS, "notes")),
      lacks="engine_notes", twin="cook_errors.listed")
+# Ticket 165: GLSL COMPs whose Info DAT is not there or holds no compile result.
+_GLSL_NOTES = {
+    "glsl_not_checked": [{"path": "/project1/glsl1", "why": "no compile result to read"}],
+    "glsl_note": ("TouchDesigner reports no error for a GLSL COMP whose shader does not "
+                  "compile, so each of these may be broken: call get_glsl_status on it.")}
+_GLSL_NOTES_LIMIT = {
+    "glsl_not_checked": _GLSL_NOTES["glsl_not_checked"]
+    + [{"path": "/project1/glsl2", "why": "cooking is switched off on /project1"}]
+    + [{"path": f"/project1/glsl{n}", "why": "left for the next call"} for n in range(3, 8)],
+    "glsl_note": _GLSL_NOTES["glsl_note"]
+    + (" Those left for the next call were not read because the compiles before them took "
+       "50 ms: asking again goes further, since a shader that is compiled is read at once."
+       " Where cooking is switched off, switch it on first: until then the compile result is "
+       "that of an older shader.")}
+case("cook_errors.glsl_not_checked", "get_cook_errors", {},
+     D({"errors": [], "matched_count": 0, "interface_left_out": 0, "notes": _GLSL_NOTES}))
 case("cook_errors.cut", "get_cook_errors", {},
      D(plus(COOK_ERRORS, errors=[{"source": f"/project1/op{i}", "severity": "error",
                                   "message": "m" * 200} for i in range(20)])),
@@ -337,6 +353,8 @@ SUMMARY = {"summary": {"error": {"count": 2}, "warning": {"count": 1}, "info": {
 case("summary.counted", "get_error_summary", {}, D(SUMMARY))
 case("summary.nothing", "get_error_summary", {"include_interface": True},
      D({"summary": {}, "total_count": 0, "interface_left_out": 0, "notes": {}}))
+case("summary.glsl_not_checked", "get_error_summary", {},
+     D(plus(SUMMARY, notes=plus(SUMMARY["notes"], **_GLSL_NOTES_LIMIT))))
 case("summary.older", "get_error_summary", {},
      D(without(SUMMARY, "interface_left_out", "notes")),
      lacks="summary_interface_count", twin="summary.counted")
@@ -513,6 +531,18 @@ case("glsl.file_all_ok", "get_glsl_status", {"file_path": _FILE},
         "checked_ops": ["/project1/glsl1", "/project1/glsl2"],
         "matched_dats": ["/project1/glsl1_pixel"],
         "statuses": [GLSL_OK, plus(GLSL_OK, node_path="/project1/glsl2")]}))
+# Ticket 165: with cooking off the Info DAT keeps the text of the last compile, so the
+# component gives no "ok" and no "compiled" and names where cooking is off.
+GLSL_COOKING_OFF = plus(GLSL_OK, ok=False, compiled=False, cooking_off="/project1")
+case("glsl.cooking_off", "get_glsl_status", {"node_path": "/project1/glsl1"},
+     D(GLSL_COOKING_OFF))
+case("glsl.cooking_off_failed", "get_glsl_status", {"node_path": "/project1/glsl1"},
+     D(plus(GLSL_COOKING_OFF, compile_failed=True, cooking_off="/project1/glsl1",
+            compiler_errors=["ERROR: 0:3: 'x' : undeclared identifier"])))
+case("glsl.file_cooking_off", "get_glsl_status", {"file_path": _FILE},
+     D({"file_path": _FILE, "ok": False, "compile_failed": False,
+        "checked_ops": ["/project1/glsl1"], "matched_dats": ["/project1/glsl1_pixel"],
+        "statuses": [GLSL_COOKING_OFF]}))
 case("glsl.file_failed", "get_glsl_status", {"file_path": _FILE},
      D({"file_path": _FILE, "ok": False, "compile_failed": True,
         "checked_ops": ["/project1/glsl1"], "matched_dats": ["/project1/glsl1_pixel"],
@@ -659,6 +689,17 @@ for _name, _reply in _MEASURED["mcp_api_1_18_0"].items():
     case(f"glsl.measured_1_18_{_name}", "get_glsl_status",
          {"node_path": _reply["node_path"]}, D(_reply))
 # The same operators as the installed MCP API 1.15.0 component answered about them.
+# Ticket 165: a varying with another type in each stage. A component since MCP API 1.19.0
+# keeps the lines after the error that name it; an older one sends the first line, and
+# the client takes the others from the Info DAT text beside it.
+GLSL_LINES_OLDER = _MEASURED["mcp_api_1_18_0"]["mat_link_types_differ"]
+GLSL_LINES = plus(GLSL_LINES_OLDER, compiler_errors=[
+    GLSL_LINES_OLDER["compiler_errors"][0]
+    + '\nvertex stage: " vec2 vTdb"\nfragment stage: " vec4 vTdb"'])
+case("glsl.error_lines", "get_glsl_status", {"node_path": GLSL_LINES["node_path"]},
+     D(GLSL_LINES))
+case("glsl.older_error_lines", "get_glsl_status", {"node_path": GLSL_LINES["node_path"]},
+     D(GLSL_LINES_OLDER), lacks="glsl_error_lines", twin="glsl.error_lines")
 for _name, _reply in _MEASURED["mcp_api_1_15_0"].items():
     case(f"glsl.measured_older_{_name}", "get_glsl_status",
          {"node_path": _reply["node_path"]}, D(_reply))
@@ -1029,6 +1070,11 @@ case("create.older_menu_rule", "create_td_node",
                                           menuRule=MENU["menuRule"] - 1))))
 
 
+case("create.wrong_object_not_sent", "create_td_node",
+     {"parent_path": "/project1", "node_type": "levelTOP",
+      "parameters": {"opacity": {"mode": "expression", "expression": "me.time.frame"}}})
+
+
 # =============================================================================
 # update_td_node_parameters
 # =============================================================================
@@ -1110,7 +1156,8 @@ def _receipt_of(status: dict) -> dict:
             "shader_sources": status["shader_sources"],
             "shader_pars": status["shader_pars"],
             **({"unused_shader_pars": status["unused_shader_pars"]}
-               if "unused_shader_pars" in status else {})}
+               if "unused_shader_pars" in status else {}),
+            **({"cooking_off": status["cooking_off"]} if "cooking_off" in status else {})}
 
 
 # Receipts made of the measured statuses: the edit is a made-up one on that operator.
@@ -1120,6 +1167,23 @@ for _name in ("top_dat_missing", "top_dat_emptied", "pop_dat_emptied", "mat_dat_
     case(f"update.measured_{_name}", "update_td_node_parameters",
          {"node_path": _status["node_path"], "properties": {"seed": 2}},
          D(plus(UPDATED, updated=["seed"], glslStatus=_receipt_of(_status))))
+# Ticket 165: a receipt carries no Info DAT text, so for a component older than 1.19.0 the
+# client cannot add the lines after the error and says which tool shows them.
+_EDIT_MAT = {"node_path": GLSL_LINES["node_path"], "properties": {"dodeform": True}}
+case("update.glsl_error_lines", "update_td_node_parameters", _EDIT_MAT,
+     D(plus(UPDATED, updated=["dodeform"], glslStatus=_receipt_of(GLSL_LINES))))
+case("update.older_glsl_error_lines", "update_td_node_parameters", _EDIT_MAT,
+     D(plus(UPDATED, updated=["dodeform"], glslStatus=_receipt_of(GLSL_LINES_OLDER))),
+     lacks="glsl_receipt_error_lines", twin="update.glsl_error_lines")
+_RECEIPT_COOKING_OFF = _receipt_of(plus(
+    GLSL_COOKING_OFF, shader_pars=["pixeldat"],
+    shader_sources=[{"par": "pixeldat", "dat": "/project1/glsl1_pixel", "file": ""}]))
+case("update.glsl_cooking_off", "update_td_node_parameters", _EDIT_SHADER_TEXT,
+     D(plus(UPDATED, updated=["text"], glslStatus=_RECEIPT_COOKING_OFF)))
+case("update.glsl_cooking_off_failed", "update_td_node_parameters", _EDIT_SHADER_TEXT,
+     D(plus(UPDATED, updated=["text"], glslStatus=plus(
+         _RECEIPT_COOKING_OFF, compile_failed=True, compiler_errors=[
+             "ERROR: 0:3: 'x' : undeclared identifier\nvertex stage: \" vec2 v\""]))))
 # Ticket 135: the receipt for a GLSL TOP in pixel mode whose compute DAT is gone. A
 # receipt carries no Info DAT text, so for a component older than 1.18.0 the client
 # cannot tell which stage runs: it says so beside the DAT the component named.
@@ -1183,6 +1247,19 @@ case("update.nothing_set_properties_not_an_object", "update_td_node_parameters",
      E("properties must be an object"))
 case("update.hint_parameters", "update_td_node_parameters",
      {"node_path": "/project1/noise1", "parameters": {"seed": 2}})
+
+# --- values given as an object (ticket 190) ---------------------------------------------
+case("update.wrong_objects_not_sent", "update_td_node_parameters",
+     {"node_path": "/project1/level1",
+      "properties": {"seed": 2, "opacity": {"mode": "expression", "expression": "me.time.frame"},
+                     "tx": {"mode": "bind"}, "ty": {"mode": "constant"}, "tz": {"expr": "1"}}})
+case("update.expressions_as_read_go_out_as_they_are", "update_td_node_parameters",
+     {"node_path": "/project1/level1",
+      "properties": {"tx": {"mode": "expression", "expr": "op('gone')[0]", "eval_error": "None"},
+                     "ty": {"mode": "bind", "expr": "unused", "bindExpr": "op('ctl').par.Y"},
+                     "tz": {"mode": "export", "exportOP": "/project1/lfo1",
+                            "exportSource": {"type": "Channel", "name": "chan1"}}}},
+     D(plus(UPDATED, updated=["tx", "ty", "tz"])))
 
 # --- menu values (ticket 108, MCP API 1.17.0) ------------------------------------------
 # The menus and the refusals are at the top of this file, beside MENU.
@@ -1725,8 +1802,8 @@ case("check.before_failed_http", "create_td_node", _IN_COMP, D(CREATED),
      check={"errors": [H(500, "scan broke"), _CLEAN]})
 case("check.before_failed_said_no", "create_td_node", _IN_COMP, D(CREATED),
      check={"errors": [E("could not read"), _CLEAN]})
-case("check.before_timeout", "create_td_node", _IN_COMP, D(CREATED),
-     check={"errors": [X("ReadTimeout"), _CLEAN]})
+# No reply for the create: one that went out all the same would stop the case.
+case("check.before_timeout", "create_td_node", _IN_COMP, check={"errors": [X("ReadTimeout")]})
 case("check.after_failed_connection", "create_td_node", _IN_COMP, D(CREATED),
      check={"errors": [_CLEAN, X("ConnectError", "gone")]})
 case("check.after_failed_other", "create_td_node", _IN_COMP, D(CREATED),
@@ -1737,6 +1814,9 @@ case("check.scope_gone_after_edit", "exec_node_method",
 case("check.update_in_parent", "update_td_node_parameters",
      {"node_path": "/project1/comp/math1", "properties": {"gain": 2}}, D(UPDATED),
      check={"errors": [_CLEAN, _problems(_NEW_ERROR)]})
+case("check.update_wrong_object_reads_nothing", "update_td_node_parameters",
+     {"node_path": "/project1/comp/math1", "properties": {"gain": {"mode": "expression"}}},
+     check={"errors": [_CLEAN]})
 case("check.update_rename_reads_project", "update_td_node_parameters",
      {"node_path": "/project1/comp/math1", "properties": {"name": "math2"}}, D(UPDATED),
      check={"listing": _LISTING, "errors": [_CLEAN, _CLEAN, _CLEAN, _problems(_NEW_ERROR)]})

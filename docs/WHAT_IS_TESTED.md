@@ -164,6 +164,7 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     does not list. Nothing was saved and the scratch components were deleted. In a second
     TouchDesigner, on a small test project of its own: a relative `project.save` after a save to
     another folder in the same script lands in that other folder.
+  - MCP API 1.19.0 (ticket 165) has not run live yet.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,
     three from the palette and a changed copy of one, were loaded into a scratch container with
     cooking off, only read, and deleted. TouchDesigner gives the constant, whatever text is saved

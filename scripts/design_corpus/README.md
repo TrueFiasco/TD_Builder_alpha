@@ -70,8 +70,9 @@ when part `types` holds a sentence. A checkout from before ticket 84 has no such
 For each design: the full `td_validate` answer (valid or not, every error and warning with its stage, or
 the sentence the design is refused with); the sentences the type check refuses it with and the types it
 names; and for each of the two builds the sha256 of every file written, the warnings, the adjusted
-lines, the wire count, where every node was placed, the sentence a refused build stops with, and whether
-the build changed the design it was given.
+lines, the wire count, where every node was placed, what the answer says the built file needs beside
+it (`files_needed`), the sentence a refused build stops with, and whether the build changed the design
+it was given.
 
 ## The Track A gate, before and after
 

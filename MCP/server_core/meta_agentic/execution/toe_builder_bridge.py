@@ -188,6 +188,8 @@ _LAYOUT = _import_engine_core("node_layout", "auto_positions")
 _PARTS = _import_engine_core("design_parts", "settle")
 # Where a new operator starts on a parameter the design leaves out (ticket 101).
 _STARTS = _import_engine_core("starting_values", "write")
+# Which parameters name a file or a folder, measured on 2025.33550 (ticket 128).
+_FILES = _import_engine_core("file_parameters", "named")
 TILE_W, TILE_H = _LAYOUT.TILE_W, _LAYOUT.TILE_H
 COMP_TILE_W, COMP_TILE_H = _LAYOUT.COMP_TILE_W, _LAYOUT.COMP_TILE_H
 
@@ -1260,6 +1262,7 @@ end
             else:
                 # Mode 0 = constant
                 lines.append(_parm_line(td_param_name, 0, td_value))
+                self._note_named_file(name, td_type, td_param_name, td_value)
             if isinstance(param_value, (list, tuple)) and not expression:
                 self._warn(f"'{name}': '{param_name}' was given a list, which the builder cannot "
                            f"split for this parameter; it was written as the text "
@@ -1664,27 +1667,59 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # and the ones a warning already names (_report_unused_files leaves those out).
         self._unused_files = []
         self._files_spoken_for = set()
+        # Ticket 128: what the design's own constants name in a parameter of style File
+        # or Folder, {path: (kind, not relative, [the operator and parameter, ...])}.
+        self._named_files = {}
+
+    def _note_named_file(self, name: str, td_type: str, code: str, value):
+        """Ticket 128: record a constant the design gives a file or folder parameter.
+        Called for the design's own parameter lines only: an expression, a parameter the
+        design leaves out (and so ticket 101's starting values) and the lines the builder
+        writes itself (a DAT's file link, an external_tox) never come here."""
+        found = _FILES.named(td_type, code, value)
+        if found is None:
+            return
+        path, kind, absolute = found
+        owners = self._named_files.setdefault(path, (kind, absolute, []))[2]
+        if f"{name} {code}" not in owners:
+            owners.append(f"{name} {code}")
 
     def files_needed(self) -> str:
         """Ticket 72, for the build answer: what must travel with the built file. A
         standalone build (the default) needs nothing beyond component files the design
-        loads by path; a linked build ("standalone": false) lists every file it links."""
+        loads by path; a linked build ("standalone": false) lists every file it links.
+        Ticket 128: and every file or folder a parameter of the design names (Movie File
+        In TOP `file`, Folder DAT `rootfolder`), a path that is not relative apart; one
+        that ticket 72 already lists is not named twice."""
         art = self._artifact or "the built file"
         linked = sorted(set(self._linked_files))
         comps = sorted({str(c.get("tox")) for c in self.external_components
                         if not str(c.get("tox", "")).startswith("palette:")})
-        if not linked and not comps:
+        listed = set(linked) | {c.replace("\\", "/") for c in comps}
+        named = {p: e for p, e in sorted(self._named_files.items()) if p not in listed}
+        if not linked and not comps and not named:
             return (f"none: {art} is self-contained (shader, script and table text "
                     f"embedded, no file linked)")
+        where = (f"beside {art}" if art.endswith(".toe")
+                 else f"beside the .toe that loads {art}")
         parts = []
         if linked:
             folders = sorted({p.split("/")[0] + "/" if "/" in p else p for p in linked})
-            where = (f"beside {art}" if art.endswith(".toe")
-                     else f"beside the .toe that loads {art}")
             parts.append(f"{', '.join(repr(f) for f in folders)} {where}, holding the "
                          f"{len(linked)} file(s) it links by relative path: {', '.join(linked)}")
         if comps:
             parts.append(f"the component file(s) it loads by path: {', '.join(comps)}")
+        for absolute, how in ((False, f"by relative path, {where}"),
+                              (True, "by a path that is not relative, which a copy of the "
+                                     "project on another machine does not find (copy them "
+                                     "into the project folder and name them by relative "
+                                     "path)")):
+            items = [(f"the folder '{p}'" if kind == "folder" else f"'{p}'")
+                     + f" ({', '.join(owners)})"
+                     for p, (kind, absl, owners) in named.items() if absl is absolute]
+            if items:
+                parts.append(f"the {len(items)} file(s) and folder(s) its parameters name "
+                             f"{how}: {', '.join(items)}")
         return "; ".join(parts)
 
     def _report_unused_files(self):

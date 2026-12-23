@@ -54,7 +54,10 @@ component from MCP API 1.8.0 on. See [`MCP/COMM_LAYER.md`](../../MCP/COMM_LAYER.
   `critic`). This loads deep TD-specific rules the model won't otherwise apply.
 - **Pre-prompts** — paste a primer from [`LLM/Pre-Prompts/README.md`](../../LLM/Pre-Prompts/README.md)
   at the start of a session (builder / GLSL / live-session variants).
-- **Agent skills** — clients that support skills (e.g. Claude Code: see [claude-code.md](claude-code.md)) can load
-  [`Agents/td-builder-howto/SKILL.md`](../../Agents/td-builder-howto/SKILL.md) (live-TD gotchas and
-  tool preferences) and [`Agents/td-network-analysis/SKILL.md`](../../Agents/td-network-analysis/SKILL.md)
-  (analyzing existing `.toe`/`.tox` files).
+- **Agent skills** — two skill folders: [`Agents/td-builder-howto/`](../../Agents/td-builder-howto/)
+  (live-TD gotchas and tool preferences) and [`Agents/td-network-analysis/`](../../Agents/td-network-analysis/)
+  (analyzing existing `.toe`/`.tox` files). Clients that support skills load them (e.g. Claude Code:
+  see [claude-code.md](claude-code.md)). The how-to skill is a folder of files: `SKILL.md` is its core,
+  and its table "Which file to read" names the file beside it that each task needs. A client that
+  cannot load skills needs the whole folder added to the conversation, or `SKILL.md` and the files
+  its table names for the work at hand. Given `SKILL.md` alone, the model has the core rules and a table that points at files it cannot read, so the detail for each subject (live editing, GLSL, Python callbacks and the rest) is missing; the servers' always-on rules still arrive.

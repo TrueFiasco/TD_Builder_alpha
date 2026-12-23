@@ -6,7 +6,7 @@ taught us — which patterns worked, which failed, and why — as a structured l
 
 ## Inputs
 - Execution results: {{execution_log}}
-- Current expertise: td_glsl.yaml, td_problems.yaml, td_parameters.yaml
+- Current expertise: td_glsl.yaml, td_problems.yaml, td_parameters.yaml, td_glsl_templates.yaml
 
 ## Lesson Rules
 - Include evidence pointers (source_path, chunk_id, excerpt_hash, td_version); >=3 only required for patterns/recipes.
@@ -15,7 +15,8 @@ taught us — which patterns worked, which failed, and why — as a structured l
 
 ## Procedure
 1) Decide what the lesson covers
-   - td_glsl.yaml: patterns (glsl_top/mat/pop), recipes, gotchas, performance tips.
+   - td_glsl_templates.yaml: patterns (glsl_top/mat/pop), recipes, performance tips.
+   - td_glsl.yaml: gotchas (anti-patterns, problems).
    - td_problems.yaml: GLSL/TD-specific issues with root causes.
 2) Record the lesson
 
@@ -51,7 +52,8 @@ self_improvement:
   lessons_reported: N
 
   updates:
-    td_glsl: ["glsl_top", "glsl_pop", "recipes", "problems"]
+    td_glsl: ["problems"]
+    td_glsl_templates: ["glsl_top", "glsl_pop", "recipes"]
     problems: ["PROB-..."]  # if logged
 
   confidence: 0.0-1.0

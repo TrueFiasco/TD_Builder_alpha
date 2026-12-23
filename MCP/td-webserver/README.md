@@ -145,10 +145,12 @@ NO COMPILE RESULT, or as GLSL COMPILE FAILED where TouchDesigner reports a
 compile error for it (a GLSL POP, and a GLSL TOP after a later cook), and a GLSL
 Select POP reads as NO COMPILE RESULT. The client says nothing about that.
 
-Each clause above has a row in `MCP/live_client/bridge_contract.py`: the version, what
+What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
-A new sentence here about an older component needs its row there;
-`tests/unit/test_bridge_contract.py` fails until it has one.
+`tests/unit/test_bridge_contract.py` checks two things about this section: a version
+paragraph with no row of that version fails, and so does a row whose words no longer
+stand in its paragraph. It does not read the clauses: a clause added to a paragraph
+that already has a row fails nothing, so add its row by hand.
 
 ## Reloading the component in an open project
 

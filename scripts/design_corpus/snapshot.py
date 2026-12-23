@@ -1,11 +1,13 @@
 """Run every design of a corpus through td_validate and both builders; write what came out.
 
     py -3.11 scripts/design_corpus/snapshot.py <corpus.jsonl> <out.json> [--repo <checkout>]
-                                               [--only validate|toe|tox] [--work <folder>]
+                                               [--only validate|toe|tox|types] [--work <folder>]
 
 For each design the snapshot holds
   validate   the answer td_validate gives: valid or not, every error and warning with its
              stage, or the sentence it refuses the design with;
+  types      what td_build_project answers for the design's operator types before it
+             builds: the sentences it refuses with and the types it names, or neither;
   toe, tox   for a ``.toe`` build and a ``.tox`` build, the sha256 of every file written
              (the node files, the ``.toc``, linked shader files, the record of what was
              written), the warnings, the adjusted lines, the wire count, where each node
@@ -36,7 +38,7 @@ import traceback
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-PARTS = ("validate", "toe", "tox")
+PARTS = ("validate", "toe", "tox", "types")
 # A folder the builder makes to read an external .tox: its name is random.
 _RANDOM_FOLDER = re.compile(r"td_extmanifest_[A-Za-z0-9_]+")
 
@@ -102,6 +104,16 @@ def take(repo: Path, rows, work: Path, parts=PARTS, progress=None) -> dict:
                 return {"valid": False, "design_error": list(problems)}
             return {"exception": f"{type(e).__name__}: {e}"}
 
+    def types(design):
+        # The check td_build_project makes in front of the builder (ticket 84): the
+        # validation pipeline's own judgement of the types. A checkout from before that
+        # ticket has no such method to ask.
+        if not hasattr(pipeline, "type_findings"):
+            return {"missing": "this checkout has no pipeline.type_findings (before ticket 84)"}
+        found = pipeline.type_findings(converter, design)
+        return {"refused": [f["message"] for f in found],
+                "unknown_types": sorted({f["type"] for f in found if f["type"]})}
+
     def tree(root: Path):
         return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in sorted(root.rglob("*")) if p.is_file()}
@@ -131,6 +143,7 @@ def take(repo: Path, rows, work: Path, parts=PARTS, progress=None) -> dict:
         return res
 
     runs = {"validate": validate,
+            "types": lambda d, n: types(d),
             "toe": lambda d, n: build(d, n, False),
             "tox": lambda d, n: build(d, n, True)}
     snap = {}

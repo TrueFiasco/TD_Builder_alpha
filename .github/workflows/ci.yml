@@ -240,7 +240,9 @@ jobs:
         env:
           LANE: ${{ matrix.lane }}
           FILES: ${{ inputs.files }}
-        run: bash "$RUNNER_TEMP/t178/t178_proof.sh"
+        run: |   # the checkout gives it Windows line endings
+          tr -d '\r' < "$RUNNER_TEMP/t178/t178_proof.sh" > "$RUNNER_TEMP/proof.sh"
+          bash "$RUNNER_TEMP/proof.sh"
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:

@@ -19,6 +19,8 @@ builders' file order does that).
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from . import design as _design
+
 MAX_ITEMS = 10000  # more is a typo in a number; a Grid or Point Generator POP makes many points
 POINT_POPS = {"POP:line", "POP:point", "POP:primitive"}
 _HEADS = {"pt": ["pages 1 Points", "202379544 pt Point Points 0"],
@@ -319,31 +321,21 @@ def cparm_text(base: str, fields: Dict[str, Field]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def design_item_list_findings(builder_json, token_of: Callable[[dict], Optional[str]]):
+def design_item_list_findings(builder_json,
+                              token_of: Optional[Callable[[dict], Optional[str]]] = None,
+                              as_tox: bool = False):
     """td_validate's half: [("error" | "warning", message)] for every list in a builder-shape
-    design, at any depth, in the builder's words. ``token_of(node)`` -> "POP:line", or None."""
+    design, at any depth, in the builder's words. The nodes are the ones the builder
+    writes, each with the parameters it merges and the token it writes (core/design.py;
+    ``as_tox`` reads the ``"parent"`` form as the .tox builder does). ``token_of(node)``
+    -> "POP:line" or None, when given, stands in for the token."""
     findings = []
-
-    def walk(nodes):
-        for node in nodes if isinstance(nodes, list) else []:
-            if not isinstance(node, dict):
-                continue
-            params = {}        # merged as the builder does
-            for key in ("params", "parameters"):
-                params.update(node[key] if isinstance(node.get(key), dict) else {})
-            if isinstance(node.get("expressions"), dict):
-                params.update({k: {"expr": e} for k, e in node["expressions"].items()})
-            if params and not node.get("palette"):
-                name = str(node.get("name") or node.get("path") or "?")
-                _c, _r, _v, errors, warnings = take(token_of(node) or "", params, name)
-                findings.extend([("error", e) for e in errors]
-                                + [("warning", w) for w in warnings])
-            inner = node.get("network") if isinstance(node.get("network"), dict) else {}
-            for key in ("operators", "containers"):
-                walk(node.get(key) or inner.get(key))
-            walk(node.get("children"))
-
-    if isinstance(builder_json, dict):
-        walk(builder_json.get("operators"))
-        walk(builder_json.get("containers"))
+    for node in _design.read(builder_json, as_tox=as_tox).in_design_order():
+        params = node.params_or_none()     # None: the build refuses the node itself
+        if params and not node.is_palette:
+            name = str(node.raw.get("name") or node.raw.get("path") or "?")
+            token = token_of(node.raw) if token_of else node.token
+            _c, _r, _v, errors, warnings = take(token or "", params, name)
+            findings.extend([("error", e) for e in errors]
+                            + [("warning", w) for w in warnings])
     return findings

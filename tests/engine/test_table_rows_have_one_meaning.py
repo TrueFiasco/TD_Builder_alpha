@@ -19,6 +19,7 @@ These tests go through the two tools as a caller sees them and read the files wi
 decoder of their own (``design_tools.cells``), written from tables TouchDesigner saved.
 """
 import copy
+from pathlib import Path
 
 import pytest
 
@@ -187,6 +188,17 @@ def test_a_stopped_linked_build_names_the_files_it_left(tmp_path, monkeypatch):
     assert "the rows of 'table1'" in str(stop.value)
     assert (tmp_path / "tables" / "ramp1_keys.tsv").is_file()
     assert "tables/ramp1_keys.tsv" in str(stop.value), str(stop.value)
+
+
+def test_the_scorer_of_the_model_trials_reads_those_files(tmp_path, monkeypatch):
+    """``eval/agent_eval/score.py`` reads the tables of a built file with code of its own,
+    which had the writer's narrow numbers."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "eval" / "agent_eval"))
+    import score
+    top, _b = run(tmp_path, _every_shape("rows"), False)
+    for i, shape in enumerate(SHAPES):
+        want = "".join("\t".join(row) + "\n" for row in _padded(SHAPES[shape][1]))
+        assert score._decode_dat_text(top / f"t{i}.table") == want, shape
 
 
 # ---------------------------------------------------------------------------

@@ -25,7 +25,7 @@ from design_tools import (BOTH, build, built, files_in, inputs, joined, refusal,
                           said_by, tree_of, validate)
 
 from core import design as reader  # design_tools has set the paths up
-from core import node_layout, parent_form
+from core import node_layout
 
 SHADER = "out vec4 fragColor;\nvoid main(){ fragColor = vec4(1.0); }\n"
 
@@ -168,6 +168,7 @@ def test_the_design_is_not_written_to_and_is_read_once(pair):
     assert design == before
     assert reader.read(tree) is tree
     # the folded design holds nothing left to fold
+    from core import parent_form
     again = parent_form.folded(tree.network)
     assert again.network is tree.network and not again.problems
 

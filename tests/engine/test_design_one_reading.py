@@ -20,7 +20,7 @@ import bootstrap  # noqa: E402
 bootstrap.setup()
 
 from core import design as reader  # noqa: E402
-from core import input_limits, node_layout, wires  # noqa: E402
+from core import custom_pars, glsl_uniforms, input_limits, item_lists, node_layout, wires  # noqa: E402
 from core.format_converter import FormatConverter  # noqa: E402
 
 
@@ -215,3 +215,196 @@ def test_the_builder_s_conversion_table_is_the_one_td_validate_reads():
     from meta_agentic.execution import toe_builder_bridge as tbb
     assert tbb.CONVERSION_OP_REQUIRED_PARAMS == input_limits.conversion_params()
     assert tbb.CONVERSION_OP_REQUIRED_PARAMS["CHOP:sopto"]["required"] == "sop"
+
+
+# ---------------------------------------------------------------------------
+# The item-list, custom-parameter and uniform checks: the nodes the builder writes, with
+# the parameters it merges and the token it writes
+# ---------------------------------------------------------------------------
+def _line(**kw):
+    """A Line POP with a line break on its first point: one warning, unless the design
+    switches ``multiplelinestrips`` on."""
+    return dict({"name": "l1", "type": "line", "family": "POP",
+                 "parameters": {"pt0linebreak": True}}, **kw)
+
+
+def _comp(**kids):
+    return dict({"name": "c", "type": "base", "family": "COMP"}, **kids)
+
+
+def _build_warnings(tmp_path, design):
+    b = _builder(tmp_path)
+    b.build_from_design(copy.deepcopy(design), "p")
+    return b.build_warnings
+
+
+def _refusal(tmp_path, design):
+    with pytest.raises(ValueError) as refused:
+        _builder(tmp_path).build_from_design(copy.deepcopy(design), "p")
+    return str(refused.value)
+
+
+def _warned(findings):
+    return [text for severity, text in findings if severity == "warning"]
+
+
+def test_an_item_list_is_checked_on_the_nodes_the_builder_writes(tmp_path):
+    # Of two child lists the builder writes the first; the check walked "operators" and
+    # "children" both, and warned about an operator that is never written.
+    both = {"operators": [_comp(operators=[_line()], children=[_line(name="never_written")])]}
+    found = item_lists.design_item_list_findings(both)
+    assert len(found) == 1 and "never_written" not in found[0][1]
+    assert _warned(found) == _build_warnings(tmp_path / "both", both)
+    # The children of an operator that is not a component are not written at all.
+    loose = {"operators": [{"name": "n", "type": "null", "family": "TOP", "children": [_line()]}]}
+    assert item_lists.design_item_list_findings(loose) == []
+    assert _build_warnings(tmp_path / "loose", loose) == []
+
+
+@pytest.mark.parametrize("spelled", ["operators", "network.operators", "children"])
+@pytest.mark.parametrize("holder", ["a component operator", "a container"])
+def test_an_item_list_inside_a_component_is_checked_in_every_spelling(tmp_path, holder, spelled):
+    kids = {"network": {"operators": [_line()]}} if "." in spelled else {spelled: [_line()]}
+    design = ({"operators": [_comp(**kids)]} if holder == "a component operator"
+              else {"containers": [dict({"name": "c"}, **kids)]})
+    found = item_lists.design_item_list_findings(design)
+    assert len(found) == 1
+    assert _warned(found) == _build_warnings(tmp_path, design)
+
+
+def test_an_item_list_reads_the_parameters_the_builder_merges(tmp_path):
+    # The setting is switched on by an expression listed apart from the operator: the
+    # builder merges it in and writes the field; the check did not see it and warned.
+    design = {"operators": [_line()], "expressions": [
+        {"operator": "l1", "param": "multiplelinestrips", "expression": "1"}]}
+    assert item_lists.design_item_list_findings(design) == []
+    assert _build_warnings(tmp_path, design) == []
+
+
+_CTL = {"name": "ctl", "type": "base", "family": "COMP",
+        "customPars": [{"name": "Mode", "type": "menu", "menuNames": ["narrow", "wide"]}]}
+
+
+@pytest.mark.parametrize("spelled", ["parameters", "params"])
+def test_a_custom_parameter_value_is_checked_in_every_spelling(tmp_path, spelled):
+    # The check read the values under "parameters" only; the build refuses the same bad
+    # value under "params".
+    design = {"operators": [dict(_CTL, **{spelled: {"Mode": "medium"}})]}
+    found = custom_pars.design_custom_par_findings(design)
+    assert [s for s, _ in found] == ["error"] and "not one of the menu's names" in found[0][1]
+    assert found[0][1] in _refusal(tmp_path, design)
+
+
+def test_custom_parameters_inside_a_component_under_network_are_checked(tmp_path):
+    design = {"operators": [_comp(network={"operators": [
+        dict(_CTL, parameters={"Mode": "medium"})]})]}
+    found = custom_pars.design_custom_par_findings(design)
+    assert [s for s, _ in found] == ["error"]
+    assert found[0][1] in _refusal(tmp_path, design)
+
+
+def test_custom_parameters_have_no_effect_by_the_family_the_builder_writes(tmp_path):
+    # No "family" key: the builder writes a Noise TOP all the same, and warns.
+    design = {"operators": [{"name": "n1", "type": "noiseTOP", "customPars": [{"name": "Gain"}]}]}
+    found = custom_pars.design_custom_par_findings(design)
+    assert [s for s, _ in found] == ["warning"] and "no effect" in found[0][1]
+    assert any("operator 'n1'" in w and "no effect" in w
+               for w in _build_warnings(tmp_path, design))
+
+
+def test_uniforms_are_judged_by_the_token_the_builder_writes(tmp_path):
+    # "glsl_top" with no family is a GLSL TOP to the builder, which refuses a uniform it
+    # cannot read; the check took it for an operator without uniforms and only warned.
+    design = {"operators": [{"name": "px", "type": "glsl_top", "uniforms": ["uScale"]}]}
+    found = glsl_uniforms.design_uniform_findings(design)
+    assert [s for s, _ in found] == ["error"]
+    assert found[0][1] in _refusal(tmp_path, design)
+
+
+# ---------------------------------------------------------------------------
+# The property: what td_validate checked is what the builder wrote
+# ---------------------------------------------------------------------------
+def _top(name, **kw):
+    return {"name": name, "type": "null", "family": "TOP", **kw}
+
+
+_FIXTURES = _REPO_ROOT / "tests" / "fixtures"
+DESIGNS = {
+    "fixture container_wires/comp_to_comp": _FIXTURES / "container_wires" / "containers_wire_comp_to_comp.json",
+    "fixture container_wires/inner_ops": _FIXTURES / "container_wires" / "containers_wire_inner_ops.json",
+    "fixture design_container_wiring_probe": _FIXTURES / "design_container_wiring_probe.json",
+    "children under operators": {"containers": [{"name": "box", "operators": [_top("a")]}]},
+    "children under network.operators": {
+        "containers": [{"name": "box", "network": {"operators": [_top("a")]}}]},
+    "children under children": {"containers": [{"name": "box", "children": [_top("a")]}]},
+    "a component operator, each spelling": {"operators": [
+        {"name": "c1", "type": "base", "family": "COMP", "operators": [_top("a")]},
+        {"name": "c2", "type": "container", "family": "COMP",
+         "network": {"operators": [_top("a")]}},
+        {"name": "c3", "type": "COMP:geo", "children": [
+            {"name": "s", "type": "sphere", "family": "SOP"}]}]},
+    "three levels": {"operators": [_top("a"), {"name": "c", "type": "base", "family": "COMP",
+                                               "operators": [_top("b"), _top("b2"), {
+                                                   "name": "deep", "type": "container",
+                                                   "children": [_top("d")]}],
+                                               "connections": [{"from": "b", "to": "b2"}]}],
+                     "containers": [{"name": "box", "operators": [_top("e")], "containers": [
+                         {"name": "inner", "operators": [_top("f")]}]}]},
+    "a helper is docked, not checked": {"operators": [
+        {"name": "g", "type": "glsl", "family": "TOP"},
+        {"name": "c", "type": "base", "family": "COMP", "operators": [
+            {"name": "g", "type": "glsl", "family": "TOP"}]}]},
+    "the parent form": {"operators": [
+        {"name": "geo1", "type": "geo", "family": "COMP"},
+        {"name": "s", "type": "sphere", "family": "SOP", "parent": "geo1"},
+        {"name": "n", "type": "noise", "family": "SOP", "parent": "made_up"},
+        _top("a")]},
+    "the parent form, built as a .toe": {"meta": {"mode": "toe"}, "operators": [
+        {"name": "geo1", "type": "geo", "family": "COMP"},
+        {"name": "s", "type": "sphere", "family": "SOP", "parent": "geo1"}, _top("a")]},
+}
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("case", list(DESIGNS))
+def test_the_operators_td_validate_checked_are_the_operators_the_builder_wrote(tmp_path, case):
+    """For each design fixture of the engine tests and each way a design can hold a node:
+    the operators the semantic stage checks (the converted top-level ones and
+    ``nested_operators``) are the nodes of the built file, helpers the builder docks left
+    out. td_validate reads the ``"parent"`` form as the .tox builder does unless the design
+    says it is a .toe, so that is the build compared with."""
+    import json
+    from api.validate import build_validation_stack
+    from meta_agentic.execution.tox_builder import ToxBuilder
+    design = DESIGNS[case]
+    if isinstance(design, Path):
+        design = json.loads(design.read_text(encoding="utf-8"))
+    as_tox = reader.uses_parent_form(design) and (design.get("meta") or {}).get("mode") != "toe"
+
+    _registry, converter, pipeline = build_validation_stack()
+    network = converter.from_builder(copy.deepcopy(design))
+    # below the root: a converted top-level operator's path is "/name", a nested
+    # operator's "/project1/outer/name"
+    root = "/project1/"
+    assert all(n["path"].startswith(root) for n in network.nested_operators)
+    checked = [op.path.lstrip("/") for op in network.operators] + \
+        [n["path"][len(root):] for n in network.nested_operators]
+    assert len(checked) == len(set(checked))
+
+    if as_tox:
+        b = ToxBuilder(str(tmp_path), verbose=False)
+        b._collapse_tox = lambda name: None
+        b.build_tox(copy.deepcopy(design), "p")
+    else:
+        b = _builder(tmp_path)
+        b.build_from_design(copy.deepcopy(design), "p")
+    written = ["/".join(p for p in (scope, name) if p)
+               for scope, tiles in b._placed.items() for name, tile in tiles.items()
+               if not tile[4]]                       # tile[4]: the operator it is docked to
+    if as_tox:
+        # A converted operator keeps the path "/name" also when the .tox builder writes it
+        # inside the parent it names: the same operators, compared by name.
+        checked, written = ([p.rpartition("/")[2] for p in paths] for paths in (checked, written))
+    assert sorted(checked) == sorted(written)
+    report = pipeline.validate(network, "t")
+    assert report.valid, [str(e) for stage in report.stages for e in stage.errors]

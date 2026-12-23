@@ -1698,6 +1698,20 @@
   acceptance run's 54 checks (it said about 34). A new docs-lint rule, `live-coverage-named`,
   fails when a live acceptance probe or a live eval scenario is not named on the tested page;
   `docs/CI.md` and `tests/README.md` tell pull-request authors to update that page.
+- **The tested page catches up with the runs of 20 to 23 December** (ticket 129).
+  `docs/WHAT_IS_TESTED.md` had stopped at webserver component 1.15.0 and one built `.tox`
+  opened in 2025.33550. It now lists, by date and each with its record: MCP API 1.16.0 as a
+  second copy (pull request 165); the three `.toe` files of ticket 72 opened in 2025.33550;
+  the GLSL POP facts of pull request 166; the starting values of ticket 92 and the menu
+  measurement of ticket 93 on 590 operators; the read of ticket 124; and the 48 trials of the
+  second skills A/B round (`reports/ticket31-ab-round-2.md`) with the compile test of its
+  stored builds (pull request 159). The rows for the maintainer's machine, 2025.32820 and
+  existing files read offline say what was never run there, and the page points to the lane
+  floors in `docs/CI.md`. The docs lint's `live-coverage-named` rule now also fails when the
+  page does not name the webserver version of the branch (`MCP_API_VERSION` in
+  `MCP/td-webserver/modules/utils/version.py`), and the tool-count rule reads the page too.
+  `docs/KNOWN_ISSUES.md` gets no row for a component written without a family (ticket 74):
+  since pull request 173, `td_build_project` refuses it in `td_validate`'s own sentence.
 - **Every live tool call answers about 0.4 s sooner.** Each call builds a new HTTP
   client, and httpx loaded the whole certificate bundle for each one: about 450 ms on
   Windows, although TouchDesigner is reached over plain HTTP. The clients now share one

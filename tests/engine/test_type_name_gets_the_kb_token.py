@@ -7,8 +7,9 @@ A design may name an operator's type three ways: the short name with a family
 ``build_token``) and gave the token TouchDesigner writes itself, ``CHOP:audiospect``. The
 third was never looked up: the suffix was cut off and the rest written as the token,
 ``CHOP:audiospectrum``. For 69 of the KB's 647 operators that is another word than
-TouchDesigner's, and TouchDesigner 2025.33550 does not make such an operator (measured,
-see the changelog entry). ``td_validate`` called the design valid and the build answered
+TouchDesigner's, and TouchDesigner 2025.33550 loads a Base COMP in its place, with a
+warning on the component it is loaded into and none on the operator (measured, see the
+changelog entry). ``td_validate`` called the design valid and the build answered
 SUCCESS.
 
 ``core/op_types.grounded_token`` now reads the family from the suffix when a type names

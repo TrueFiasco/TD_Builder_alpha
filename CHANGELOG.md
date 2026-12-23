@@ -1133,6 +1133,15 @@
   written them. For 69 of the KB's 647 operators the two differ (24 TOP, 15 CHOP, 10 DAT,
   8 COMP, 7 POP, 5 SOP). `td_validate` called such a design valid and the build answered
   SUCCESS.
+  Measured in TouchDesigner 2025.33550: one `.tox` built by `main`'s own tool, eight
+  operators in four pairs, loaded into a scratch component and read back in a separate
+  call. `COMP:geometry`, `CHOP:audiospectrum`, `TOP:threshold` and `COMP:buttonCOMP` each
+  load as a Base COMP at position 0, 0, whatever place the file gives, with no error
+  and no warning on the operator itself; the component the file was loaded into
+  carries one warning for each, `Bad node type found: "COMP:geometry"`. `COMP:geo`,
+  `CHOP:audiospect`, `TOP:thresh` and `COMP:button` beside them load as a Geometry COMP,
+  an Audio Spectrum CHOP, a Threshold TOP and a Button COMP, each at its place. So the
+  operator was lost and an empty component stood under its name.
   - *The type name.* `core/op_types.py` now reads the family from the end of a type that
     names none (`grounded_token`), in any case and with a space or an underscore before
     it, and asks the KB as it does for the other two spellings. So `geometryCOMP`,
@@ -1155,7 +1164,7 @@
     operator no build token: 22 of the 669 entries of KB 0.2.2, the Button, Slider and
     Annotate COMP among them. `td_validate` called the design valid, the build answered
     SUCCESS, and TouchDesigner loads a Base COMP from that word (found by ticket 92's
-    measurement). With no token from the KB the resolver's older rules decide, and their
+    measurement, and measured again above). With no token from the KB the resolver's older rules decide, and their
     step for a type with a family returned the word as written; the step that removes
     the family ending came after it. The ending is removed now, with or without the KB
     files: `COMP:button`, the word the spellings `button` + family, `COMP:button` and

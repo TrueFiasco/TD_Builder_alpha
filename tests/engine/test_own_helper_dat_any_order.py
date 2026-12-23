@@ -143,7 +143,8 @@ def test_an_operator_of_that_name_that_is_no_dat_is_not_linked(tmp_path):
 NO_DAT = {"chop": {"type": "constant", "family": "CHOP"},
           "component": {"type": "base", "family": "COMP"},
           "component with children": {"type": "base", "family": "COMP", "operators": [
-              {"name": "in_it", "type": "null", "family": "TOP"}]}}
+              {"name": "in_it", "type": "null", "family": "TOP"}]},
+          "palette component": {"palette": "audioAnalysis"}}
 
 
 def _files(folder, name):
@@ -190,6 +191,17 @@ def test_a_missing_info_dat_is_named_too(tmp_path, order):
     about = [w for w in warnings if "'cb_info'" in w]
     assert len(about) == 1 and "Info DAT" in about[0], warnings
     assert _links(folder, "pixeldat") == ["pixeldat 0 cb_pixel"]
+
+
+@pytest.mark.parametrize("order", ["before", "after"])
+def test_the_designs_own_helper_of_a_special_kind_is_no_reason_to_warn(tmp_path, order):
+    """The helper of a DMX Out POP is a DMX Map POP: no DAT, and still the helper."""
+    host = _host("POP:dmxout")
+    own = {"name": "cb_dmxmap", "type": "dmxmap", "family": "POP"}
+    folder, warnings = _build_and_warnings(
+        tmp_path, "tox", "top", [own, host] if order == "before" else [host, own])
+    assert (folder / "cb_dmxmap.n").read_text(encoding="utf-8").startswith("POP:dmxmap")
+    assert not [w for w in warnings if "has no" in w]
 
 
 @pytest.mark.parametrize("dat, token, param, suffix", [

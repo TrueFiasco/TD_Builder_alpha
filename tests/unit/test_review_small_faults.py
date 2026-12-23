@@ -499,12 +499,14 @@ def test_an_older_component_says_it_cannot_follow_in_get_td_info_only(client, mo
     no edit is "ignored": get_td_info says the component cannot follow, and an edit
     answer adds nothing (a sentence on every edit, for a switch that is off by
     default and cannot be on, would be noise). An edit answer from such a component
-    reads the same as one from a current component with the switch off."""
+    reads the same as one from a current component with the switch off. (The value is
+    a fraction: where such a component writes a text or a whole number, the client
+    says since ticket 108 that it does not check menu values.)"""
     older = {"path": "/project1/n", "updated": ["amp"], "failed": [],
              "readBackChecked": 1, "readBackDiffers": {}, "undo": {"recorded": True}}
     monkeypatch.setattr(client, "TDClient", lambda **kw: _FakeClient(_ok(older)))
     out = asyncio.run(client.update_td_node_parameters(
-        {"node_path": "/project1/n", "properties": {"amp": 1}}))
+        {"node_path": "/project1/n", "properties": {"amp": 0.5}}))
     assert out[0].text == "Updated 1 parameters, read back as asked."
 
     info = {"server": "TouchDesigner", "version": "099.2025.33550", "mcpApiVersion": "1.12.0"}

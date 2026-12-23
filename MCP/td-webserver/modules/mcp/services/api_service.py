@@ -37,6 +37,7 @@ from utils.td_errors import (
 	script_error_text,
 )
 from utils import follow as follow_editor
+from utils import menu_rule
 from utils import undo as undo_steps
 from utils.td_wires import wires_into
 from utils.types import LogLevel, Result
@@ -454,8 +455,10 @@ def _read_back(target, asked):
 	"""``(same, value)`` for a parameter (or node attribute) just written.
 
 	A ``{"mode": ...}`` write is checked by its mode and expression text; a plain
-	value by ``par.val``.
+	value by ``par.val``; ``{"raw": value}`` as the value inside.
 	"""
+	if _is_raw(asked):
+		asked = asked["raw"]
 	if isinstance(asked, dict) and "mode" in asked:
 		mode = getattr(getattr(target, "mode", None), "name", None) or str(getattr(target, "mode", ""))
 		want = str(asked["mode"]).upper()
@@ -472,6 +475,182 @@ def _read_back(target, asked):
 		return same, got
 	got = _plain(getattr(target, "val", target))
 	return _same_value(asked, got), got
+
+
+# --- menu values (ticket 108, MCP API 1.17.0) --------------------------------------
+# A plain value for a menu with a fixed list is judged before it is written: by the
+# component's copy of the engine's rule (utils/menu_rule.py, the same bytes as
+# MCP/engine/core/menu_rule.py) and with TouchDesigner's own list at that moment.
+# Measured on 2025.33550 (ticket 93): set by script, a word a menu does not list
+# becomes the menu's FIRST entry and nothing is raised (1,833 of 1,833 menus where it
+# can be seen). 78 menus keep any word, and nothing TouchDesigner says about a
+# parameter tells them apart, so the caller sends what the KB knows as hints.
+
+def _is_raw(value) -> bool:
+	"""``{"raw": value}``: the value is written as it is, never judged, never corrected."""
+	return isinstance(value, dict) and set(value) == {"raw"}
+
+
+def _names(value) -> set:
+	return {n for n in value if isinstance(n, str)} if isinstance(value, (list, tuple)) else set()
+
+
+def _operator_name(node) -> str:
+	"""The operator's type as TouchDesigner shows it, "Movie File In TOP": its label and
+	family. Its Python type where the label cannot be read."""
+	label, family = getattr(node, "label", None), getattr(node, "family", None)
+	if isinstance(label, str) and label and isinstance(family, str) and family:
+		return f"{label} {family}"
+	return str(getattr(node, "OPType", "") or type(node).__name__)
+
+
+def _hint_key(node) -> str:
+	"""The key of the operator's row in a call's hints: its label and family in lower-case
+	letters and digits ("moviefileintop"), which is how the KB entry's name reads too."""
+	return "".join(c for c in _operator_name(node).lower() if c.isalnum())
+
+
+def _running_build() -> str:
+	"""The TouchDesigner build a menu's list is read from, "2025.33550"."""
+	try:
+		return f"{td.app.version}.{td.app.build}"
+	except Exception:  # noqa: BLE001
+		return "(build unknown)"
+
+
+class _MenuWrites:
+	"""What one write call knows about menu values, and what it learns.
+
+	Knows: the ``hints`` sent with the call, ``{operator key: {"old": {parameter: {old
+	word: current word}}, "machine": [parameter, ...], "any": [parameter, ...]}}``, and
+	the parameter names it marks ``raw``. Hints that are not such a table are ignored: a
+	call without them is judged by TouchDesigner's list and the machine names alone.
+
+	Learns: how many written values the rule judged, and those written as another word
+	than the one asked.
+	"""
+
+	def __init__(self, hints=None, raw=None):
+		self.hints = hints if isinstance(hints, dict) else {}
+		self.raw = frozenset(_names(raw))
+		self.checked = 0
+		self.repaired = {}
+
+	def row(self, node) -> dict:
+		row = self.hints.get(_hint_key(node))
+		return row if isinstance(row, dict) else {}
+
+	def report(self) -> dict:
+		return {"menuRule": menu_rule.RULE_VERSION, "menuChecked": self.checked,
+				"menuRepaired": self.repaired}
+
+
+def _menu_value(name, value, menus):
+	"""``(True, the plain value)`` when a write hands the rule something to judge: a plain
+	value, or the constant object's (spelled ``val`` or ``value``). ``(False, None)`` for
+	a name the call marks raw, for ``{"raw": ...}``, and for every other mode."""
+	if name in menus.raw:
+		return False, None
+	if isinstance(value, dict):
+		if "mode" in value and str(value["mode"]).upper() == "CONSTANT":
+			return True, value.get("val", value.get("value"))
+		return False, None
+	return True, value
+
+
+def _menu_of(node, par, name, menus):
+	"""What the rule judges a value of ``par`` by: TouchDesigner's own list at this
+	moment, with what the machine names and the call's hints say about it. None for
+	anything but a menu with a fixed list (style ``Menu`` and at least one entry): a text
+	menu (``StrMenu``) takes any text, and a ``Menu`` without entries is no list."""
+	if str(getattr(par, "style", "")) != "Menu":
+		return None
+	words = getattr(par, "menuNames", None)
+	if not words:
+		return None
+	menu = {
+		"type": "menu",
+		"menuNames": [str(w) for w in words],
+		"menuLabels": [str(label) for label in (getattr(par, "menuLabels", None) or ())],
+	}
+	default = getattr(par, "default", None)
+	if isinstance(default, str):
+		menu["default"] = default
+	# An old parameter name is answered with the parameter itself, whose name is the
+	# current one; the hints know current names only.
+	names = {name, str(getattr(par, "name", name))}
+	row = menus.row(node)
+	if names & menu_rule.MACHINE_NAMES or names & _names(row.get("machine")):
+		menu["machine_menu"] = True
+	if names & _names(row.get("any")):
+		menu["keeps_any_word"] = True
+	old = row.get("old")
+	for known in names:
+		words_of = old.get(known) if isinstance(old, dict) else None
+		if isinstance(words_of, dict):
+			menu["former_words"] = {str(k): v for k, v in words_of.items() if isinstance(v, str)}
+	return menu
+
+
+def _menu_verdict(node, par, name, value, menus):
+	"""``(verdict, plain value, refusal)`` for a value about to be written to ``par``.
+
+	The verdict is None when the rule has nothing to say (not a menu with a fixed list, a
+	machine-filled or any-word menu, an expression, a value that is no text and no
+	number): the value is then written as before 1.17.0. ``refusal`` is the whole message
+	of a refused value, else None. Never raises: a fault in the check must not stop a
+	write, so it is logged and the value is written as given."""
+	try:
+		judged, plain = _menu_value(name, value, menus)
+		if not judged:
+			return None, None, None
+		menu = _menu_of(node, par, name, menus)
+		if menu is None:
+			return None, None, None
+		verdict = menu_rule.judge(menu, plain)
+		if verdict.kind == menu_rule.NOTHING:
+			return None, None, None
+		refusal = None
+		if verdict.kind == menu_rule.REFUSE:
+			refusal = menu_rule.refusal_message(
+				verdict, menu, plain, node=str(getattr(node, "name", "")),
+				operator=_operator_name(node), param=name, build=_running_build())
+		return verdict, plain, refusal
+	except Exception as e:  # noqa: BLE001
+		log_message(f"Menu check of {name} failed; written as given: {e}", LogLevel.ERROR)
+		return None, None, None
+
+
+def _with_word(value, word):
+	"""The write ``value`` with the menu's own word in place of what was asked."""
+	if isinstance(value, dict):
+		return {"mode": value["mode"], "val": word}
+	return word
+
+
+def set_menu(op_or_path, name, value):
+	"""For a script (execute_python_script): set one parameter through the rule the edit
+	tools use. Writes the menu's word and returns it. Where update_td_node_parameters
+	would refuse, it raises ValueError with the refusal's words and writes nothing. A
+	parameter that is no menu with a fixed list is written as given.
+
+	It has no hints from the KB: an old word of a menu is refused, and a menu that keeps
+	any word is held to its list. For those, set ``par.val`` yourself."""
+	node = td.op(op_or_path) if isinstance(op_or_path, str) else op_or_path
+	if node is None or not getattr(node, "valid", True):
+		where = f" at {op_or_path}" if isinstance(op_or_path, str) else ""
+		raise ValueError(f"set_menu: no operator{where}")
+	par = getattr(getattr(node, "par", None), str(name), None)
+	if par is None or not hasattr(par, "val"):
+		raise ValueError(f"set_menu: {getattr(node, 'name', node)} has no parameter {name!r}")
+	if isinstance(value, dict):
+		raise ValueError("set_menu: the value is a text or a number, not an object")
+	verdict, _plain_value, refusal = _menu_verdict(node, par, str(name), value, _MenuWrites())
+	if refusal:
+		raise ValueError(refusal)
+	word = verdict.word if verdict is not None and verdict.kind == menu_rule.REPAIR else value
+	par.val = word
+	return word
 
 
 # --- save_td_project(mode="increment") (build-review ticket 08) -----------------
@@ -1033,7 +1212,8 @@ class IApiService(Protocol):
 	def get_node_detail(self, node_path: str, pattern: Optional[str] = None,
 						limit: Optional[int] = None, offset: int = 0) -> Result: ...
 	def get_node_errors(self, node_path: str, recurse: bool = True) -> Result: ...
-	def update_node(self, node_path: str, properties: dict[str, Any]) -> Result: ...
+	def update_node(self, node_path: str, properties: dict[str, Any],
+					menu_hints=None, menu_raw=None) -> Result: ...
 	def exec_node_method(
 		self, node_path: str, method: str, args: list, kwargs: dict
 	) -> Result: ...
@@ -2317,6 +2497,8 @@ class TouchDesignerApiService(IApiService):
 		parameters: Optional[dict[str, Any]] = None,
 		node_x: Optional[int] = None,
 		node_y: Optional[int] = None,
+		menu_hints=None,
+		menu_raw=None,
 	) -> Result:
 		"""Create a new node under the specified parent path.
 
@@ -2324,6 +2506,9 @@ class TouchDesignerApiService(IApiService):
 		docked children, through the shared ``place``; a missing one keeps the node's
 		own coordinate. The answer always carries the node's position read back
 		(``nodeX``/``nodeY``) and whether it was placed.
+
+		``menu_hints`` and ``menu_raw`` are what the call knows about the menu values in
+		``parameters`` (see ``_MenuWrites``); both are optional.
 		"""
 
 		coords = {}
@@ -2385,11 +2570,14 @@ class TouchDesignerApiService(IApiService):
 			glsl_receipt = None
 			if parameters is not None:
 				# Every name not set is reported with its reason, never only logged.
-				set_names, failed, differs = self._write_properties(new_node, parameters)
+				menus = _MenuWrites(menu_hints, menu_raw)
+				set_names, failed, differs = self._write_properties(new_node, parameters, menus)
 				param_report = {"set": set_names, "failed": failed, "readBackDiffers": differs,
 								# Ticket 09 (MCP API 1.11.0): the same read-back count
 								# as update_td_node_parameters.
-								"readBackChecked": len(set_names)}
+								"readBackChecked": len(set_names),
+								# Ticket 108 (MCP API 1.17.0): the same menu report.
+								**menus.report()}
 				# The same GLSL compile receipt as update_td_node_parameters.
 				if set_names and isinstance(parameters, dict):
 					glsl_receipt = _run_glsl_receipt(new_node, parameters)
@@ -2783,6 +2971,8 @@ class TouchDesignerApiService(IApiService):
 			# Layout helper (module level, shared with create_node): move an op + its
 			# docked children as a group.
 			"place":     place,
+			# Set one menu parameter through the rule the edit tools use (ticket 108).
+			"set_menu":  set_menu,
 		})
 
 		# Ticket 50: only with the Follow Agent toggle on, note which operators exist
@@ -3019,7 +3209,11 @@ class TouchDesignerApiService(IApiService):
 		TD raises its own exceptions when a param doesn't support the requested
 		mode (e.g. menu-int params can't take expressions) — those propagate
 		up to update_node's failed[] list.
+
+		``{"raw": value}`` (MCP API 1.17.0) is the value itself, written as it is.
 		"""
+		if _is_raw(value):
+			value = value["raw"]
 		if isinstance(value, dict) and "mode" in value:
 			ParMode = type(par.mode)
 			mode_name = str(value["mode"]).upper()
@@ -3056,14 +3250,19 @@ class TouchDesignerApiService(IApiService):
 		# Scalar path — existing behavior, unchanged.
 		par.val = value
 
-	def _write_properties(self, node, properties) -> tuple:
+	def _write_properties(self, node, properties, menus=None) -> tuple:
 		"""Write ``{name: value}`` onto a node's parameters (or plain attributes).
 
 		Returns ``(updated, failed, differs)``: the names written, ``{name, reason}``
 		for each one not written, and ``{name: value read back}`` for each written
-		one whose value now is not the one asked for (a menu label stored as its
-		token, a clamped number, ...).
+		one whose value now is not the one written (a clamped number, ...).
+
+		A plain value for a menu with a fixed list is judged first (ticket 108; the
+		section "menu values" above). A listed word is written. A value whose word is
+		certain is written as that word, and ``menus`` (a ``_MenuWrites``) notes it. Any
+		other value is NOT written and goes into ``failed`` with the rule's message.
 		"""
+		menus = menus if menus is not None else _MenuWrites()
 		updated, failed, differs = [], [], {}
 		if not isinstance(properties, dict):
 			failed.append({
@@ -3072,51 +3271,89 @@ class TouchDesignerApiService(IApiService):
 				f"{type(properties).__name__}",
 			})
 			return updated, failed, differs
+		again = []
 		for prop_name, prop_value in properties.items():
-			try:
-				if hasattr(node.par, prop_name):
-					par = getattr(node.par, prop_name)
-					if hasattr(par, "val"):
-						# W6.1 (B33) — _apply_property handles scalar AND
-						# dict-shape {mode, expr/val/bindExpr/bindMaster} writes.
-						self._apply_property(par, prop_value)
-						updated.append(prop_name)
-						target = par
-					else:
-						failed.append({"name": prop_name, "reason": "Not a settable parameter"})
-						continue
-				elif hasattr(node, prop_name):
-					prop = getattr(node, prop_name)
-					if isinstance(prop, (int, float, str)):
-						setattr(node, prop_name, prop_value)
-						updated.append(prop_name)
-						target = None
-					else:
-						failed.append({"name": prop_name, "reason": "Not a settable property"})
-						continue
-				else:
-					failed.append({"name": prop_name, "reason": "Property not found on node"})
-					continue
-			except Exception as e:
-				log_message(
-					f"Error updating property {prop_name}: {str(e)}", LogLevel.ERROR
-				)
-				failed.append({"name": prop_name, "reason": str(e)})
-				continue
-			try:
-				if target is None:
-					got = _plain(getattr(node, prop_name))
-					same = _same_value(prop_value, got)
-				else:
-					same, got = _read_back(target, prop_value)
-				if not same:
-					differs[prop_name] = got
-			except Exception as e:  # noqa: BLE001 - a read-back must not undo a write
-				differs[prop_name] = f"(could not read back: {e})"
+			self._write_property(node, prop_name, prop_value, menus, updated, failed, differs, again)
+		# A menu's list can follow another parameter of the same call. What was refused is
+		# judged once more, against the list as it is now that the others are written, and
+		# only if it is refused again does it count as not written.
+		for prop_name, prop_value in again:
+			self._write_property(node, prop_name, prop_value, menus, updated, failed, differs, None)
+		if again:  # in the order of the call, whenever each was decided
+			order = {name: i for i, name in enumerate(properties)}
+			updated.sort(key=lambda name: order.get(name, len(order)))
+			failed.sort(key=lambda f: order.get(f.get("name"), len(order)))
 		return updated, failed, differs
 
-	def update_node(self, node_path: str, properties: dict[str, Any]) -> Result:
-		"""Update properties of the node at the specified path"""
+	def _write_property(self, node, prop_name, prop_value, menus, updated, failed, differs,
+						again) -> None:
+		"""One name of a write. ``again`` takes a refused menu value, to be judged once
+		more after the other names; None when this is that second time."""
+		written = prop_value
+		try:
+			if hasattr(node.par, prop_name):
+				par = getattr(node.par, prop_name)
+				if hasattr(par, "val"):
+					verdict, plain, refusal = _menu_verdict(node, par, prop_name, prop_value, menus)
+					if refusal is not None:
+						if again is not None:
+							again.append((prop_name, prop_value))
+						else:
+							failed.append({"name": prop_name, "reason": refusal})
+						return
+					if verdict is not None and verdict.kind == menu_rule.REPAIR:
+						written = _with_word(prop_value, verdict.word)
+					# W6.1 (B33) — _apply_property handles scalar AND
+					# dict-shape {mode, expr/val/bindExpr/bindMaster} writes.
+					self._apply_property(par, written)
+					updated.append(prop_name)
+					target = par
+					if verdict is not None:
+						menus.checked += 1
+						if verdict.kind == menu_rule.REPAIR:
+							menus.repaired[prop_name] = {
+								"asked": plain, "written": verdict.word,
+								"by": menu_rule.repair_reason(verdict, plain),
+							}
+				else:
+					failed.append({"name": prop_name, "reason": "Not a settable parameter"})
+					return
+			elif hasattr(node, prop_name):
+				prop = getattr(node, prop_name)
+				if isinstance(prop, (int, float, str)):
+					setattr(node, prop_name, prop_value)
+					updated.append(prop_name)
+					target = None
+				else:
+					failed.append({"name": prop_name, "reason": "Not a settable property"})
+					return
+			else:
+				failed.append({"name": prop_name, "reason": "Property not found on node"})
+				return
+		except Exception as e:
+			log_message(
+				f"Error updating property {prop_name}: {str(e)}", LogLevel.ERROR
+			)
+			failed.append({"name": prop_name, "reason": str(e)})
+			return
+		try:
+			if target is None:
+				got = _plain(getattr(node, prop_name))
+				same = _same_value(prop_value, got)
+			else:
+				# Against what was written: after a repair that is the menu's word.
+				same, got = _read_back(target, written)
+			if not same:
+				differs[prop_name] = got
+		except Exception as e:  # noqa: BLE001 - a read-back must not undo a write
+			differs[prop_name] = f"(could not read back: {e})"
+
+	def update_node(self, node_path: str, properties: dict[str, Any],
+					menu_hints=None, menu_raw=None) -> Result:
+		"""Update properties of the node at the specified path.
+
+		``menu_hints`` and ``menu_raw`` are what the call knows about menu values (see
+		``_MenuWrites``); both are optional."""
 
 		self._ensure_restore_point_tracked()
 		node = td.op(node_path)
@@ -3134,8 +3371,9 @@ class TouchDesignerApiService(IApiService):
 		with undo_steps.step(
 			td.ui, "update_td_node_parameters", getattr(node, "path", node_path)
 		) as undo_report:
+			menus = _MenuWrites(menu_hints, menu_raw)
 			updated_properties, failed_properties, differs = self._write_properties(
-				node, properties
+				node, properties, menus
 			)
 			# W-A3 — if this write could have affected a shader (GLSL op, or a
 			# .text / shader-source-par write on a DAT a GLSL op reads), staple the
@@ -3154,6 +3392,9 @@ class TouchDesignerApiService(IApiService):
 			# TouchDesigner holds for each one that is not what was asked.
 			"readBackChecked": len(updated_properties),
 			"readBackDiffers": differs,
+			# MCP API 1.17.0: the rule menu values were judged by, how many written
+			# values it judged, and those written as another word than the one asked.
+			**menus.report(),
 			"undo": undo_report,
 		}
 
@@ -3176,7 +3417,7 @@ class TouchDesignerApiService(IApiService):
 				)
 				return error_result(
 					f"Failed to update any properties ({reasons})",
-					{"failed": failed_properties},
+					{"failed": failed_properties, "menuRule": menu_rule.RULE_VERSION},
 				)
 			else:
 				return error_result("No matching properties to update")

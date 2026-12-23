@@ -398,6 +398,22 @@
   unseen are corrected against the shipped files. It also records a fault it found, as an
   expected failure: the parser reads an on/off switch as a number and drops its saved
   value (fixed since, ticket 75).
+- **`td_validate` says where each error and warning is** (ticket 144; the offline server's
+  answer only, the validator is unchanged). For an operator inside a component whose type
+  does not exist the tool answered with stage, message and severity alone: no name and no
+  path, also with `"verbose": true`. `td_build_project` names the place in brackets for the
+  same design. Every error and warning of the answer now has the validator's place in a
+  field of its own, `"location"`: `/project1/c/n1.type` for a node inside a component,
+  `operators[1].type` at the top level, `connections[0].to` for a wire. For an operator
+  type it is the place `td_build_project` writes in brackets. A finding for which the
+  validator has no place has no such field: the sentences for a design that cannot be read
+  name the node themselves. No message text changed; the tool's description and schema are
+  the same. Measured with KB 0.2.2 on 919 designs, plain and verbose (the corpus of
+  `scripts/design_corpus/` without the designs from the tests, and four invalid ones made
+  for this): each of the 1,838 answers is the former answer once `location` is taken out,
+  and 734 of them gained one. The places make the answer longer, and `td_validate` does not
+  cut its answer: forty unknown types in four components take 6,205 bytes (4,285 before),
+  and such an answer stays under the 24,576-byte answer budget up to 159 errors (233 before).
 - **A `.toe` build embeds its shader text by default** (ticket 72; behaviour change, owner
   ruling 2026-12-23: "Embed by default"). A `.toe` built with no `standalone` key is now
   one self-contained file, as a `.tox` already was: its docked shader, script and table
@@ -915,6 +931,54 @@
     KB 0.2.2 carries no such record, so on it nothing would be refused.
   - On the staged KB for 2025.33550 the rule writes no wrong entry for 86,297 spelled labels
     (482 refused), and for 27,561 position numbers it writes 25,800 and refuses 1,761.
+- **Live bridge, MCP API 1.17.0: the live edit tools refuse and repair menu values**
+  (ticket 108, menu check slice 6; rebuilt `mcp_webserver_base.tox`, swap or reload the
+  component as the README says). `update_td_node_parameters` and `create_td_node` with
+  `parameters` judge a value for a menu before it is written, by the rule of the offline
+  build (the component carries a copy of `menu_rule.py`; a test fails when the two files
+  differ) and with TouchDesigner's own list at that moment. Measured on 2025.33550 by
+  ticket 93: set by script, a word a menu does not list becomes the menu's first entry and
+  nothing is raised, so until now a wrong word wrote another setting without a word.
+  Every answer that changes:
+  - A value that is no word of the menu and has no certain word is **not written**. It
+    comes back as not set, with the menu's words and labels, the running build, the
+    likely word, and `{"raw": value}` as the way to write it unchecked. The other
+    parameters of the call are written and the call counts as failed (partly done); on
+    `create_td_node` the node stays. Before, the value was written and TouchDesigner
+    held the menu's first entry.
+  - A label, another case, the same letters and digits, a position no other entry
+    carries as a number, and (with the client's hints) an old word are written as the
+    menu's word, and the answer gains a line: `wavetype: 'Sine' written as 'sin' (the
+    label of that word).` Before, a label or another case fell to the first entry, and
+    the answer warned that the value read back differently.
+  - A whole number on a menu is a position only where the menu does not itself carry
+    that number on another entry: Render TOP `antialias` 4 is refused (position 4 is
+    `aa16`, and an entry `aa4` exists). Before, TouchDesigner took the position.
+  - `{"raw": value}` writes the value as it is. Written as before, unjudged: a text
+    menu, a menu without entries or of numbers, the ten parameter names TouchDesigner
+    fills from the machine, a parameter the KB marks machine-filled or any-word (the
+    client sends that as hints), and every mode but constant.
+  - A component older than 1.17.0 writes as before. Where it wrote a text or a whole
+    number the answer now ends with: `This webserver component is older than this
+    client (MCP API before 1.17.0) and does not check menu values: a word a menu does
+    not list becomes the menu's first entry without an error (measured on TouchDesigner
+    2025.33550; 78 menus keep any word).` One recorded answer changes for that
+    (`update.as_1_4_1`); 24 new ones record the cases above. A component whose rule has
+    another number than the client's is named, with which of the two to update.
+  - An answer that involves no menu is the same byte for byte.
+  - The two tools' descriptions say the check in one sentence each.
+  The live server reads the installed KB for the hints (`menu_index.live_hints`): once
+  per process, at the first write that carries a text or a number, 2 to 3 s and a peak
+  of about 340 MB that is released (measured in the live server at full machine load;
+  a read at start would delay every session's tool list, also those that never write).
+  On the published KB 0.2.2 the table is empty, so until a KB with marks is installed
+  an old word is refused and a menu that keeps any word is held to its list. A script
+  gets the rule as `set_menu(op_or_path, name, value)`. The reply carries `menuRule`,
+  `menuChecked` and `menuRepaired`. Run live on TouchDesigner 2025.33550 as a second
+  copy beside the installed 1.15.0 (the record is in `docs/WHAT_IS_TESTED.md`).
+  Measured there: written by script, a menu's own default that its list lacks gives
+  what a new operator holds (Remap TOP `interp`; GLSL TOP `glslversion`, where that is
+  not the first entry).
 - **A skill installer with a manifest and a drift check** (ticket 23):
   `scripts/install_skills.py` (`install`/`update`, `check`, `uninstall`) copies every
   `Agents/<folder>/SKILL.md` and the files beside it, writes `.td-builder-skills.json`
@@ -1872,6 +1936,24 @@
   that index was quarantined with `td_operators_v2.yaml`; the sentence now says what the
   KB covers and how it marks retired operators, as `plan.md` does. A test fails if an
   expert prompt, an expertise file or a skill names the operator index.
+- **The summary of `expand_toe_file` says what a parameter runs on** (ticket 134). It
+  looked the whole mode number of a saved line up in a table of 0 to 3, so a parameter
+  that sits at its constant with an old expression saved beside it was reported as that
+  expression: `alignorder` of the palette's `masterStringField` came back as
+  `-me.nodeY`, and TouchDesigner gives 0. The label now comes from the last two bits of
+  the number, by the rule `register_component` follows since ticket 124, in one function
+  both use. `constant` gives the constant and no text; `expression` gives the
+  expression; a binding is `bind`, with the text that drives it, where it was
+  `expression`; an exported parameter is `reference`, with the value saved in the file,
+  where it was `constant`, `reference` or an expression that is not in use. Two smaller
+  faults go with it: a value with a space (`"My value"`) was cut at the space and its
+  second half reported as an expression, and a line with two texts was reported with
+  both joined, as in ticket 90. On the 2025.33550 palette 27,736 of 457,223 saved
+  parameters read differently: 16,566 constants lose an unused text, 2,313 constants
+  with a space are whole again, 3,237 bindings and 3,555 exports get their own label
+  (248 of those exports lose an unused text), and 2,063 expressions lose a second text
+  or the end of their constant. The skill `td-network-analysis` says what the value of a
+  `reference` is and where its driver is named. `mode='full'` is unchanged.
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

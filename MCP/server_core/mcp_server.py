@@ -147,6 +147,7 @@ if EXPERT_WORKFLOW_ENABLED:
 # Import unified_system components for validation and format conversion
 try:
     from api.validate import build_validation_stack
+    from api.validate import refused_answer as _refused_answer
     from api.validate import validate_finding as _validate_finding
 
     # Initialize validation/conversion components via the engine's single
@@ -3929,7 +3930,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             # Ticket 151: no design, or one no build would read whole, is refused here,
             # before its types are judged and before a background build starts.
             refusal = (_no_design_given(arguments)
-                       or _the_design_itself(network_design or design)[1])
+                       or _the_design_itself(network_design or design)[1]
+                       or _with_table_data({}, table_data)[1])
             if refusal:
                 return [TextContent(type="text", text=json.dumps(refusal))]
 
@@ -4062,14 +4064,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 # does (ticket 169).
                 problems = getattr(e, "problems", None)
                 if problems:
-                    return [TextContent(type="text", text=json.dumps(_validate_lists_that_fit({
-                        "valid": False,
-                        "total_errors": len(problems),
-                        "total_warnings": 0,
-                        "errors": [{"stage": "schema", "message": m, "severity": "error"}
-                                   for m in problems],
-                        "warnings": [],
-                    })))]
+                    return [TextContent(type="text", text=json.dumps(
+                        _validate_lists_that_fit(_refused_answer(problems))))]
                 # Anything else is a fault of td_validate itself: the trace goes to the
                 # server log, never to the caller (it names local folders).
                 import traceback

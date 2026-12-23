@@ -24,6 +24,15 @@ What ``settle`` refuses:
       under a second child key of one node, inside an operator that is no component,
       inside a component that loads its inside from a file, for a ``.tox`` inside a
       parent of the ``"parent"`` form, or in a child key given as an object.
+  a node whose type nobody can judge
+      an operator inside a component with no type, any node with a family that is none or
+      with an empty type, a parent of the ``"parent"`` form that is no component. (An
+      operator of the top level has its sentence from td_validate's own check of a type,
+      which td_build_project asks too.)
+  ``"flags"`` that is no object; ``"table_data"`` that is no object of rows.
+  an operator with no name
+      The build wrote it as ``op0``, a name no wire of the design can know. A
+      ``containers`` entry that leaves the name out is named ``container``.
   a text with no DAT to hold it
       a text field on a node that has no DAT for it, the same text given in two fields
       with two contents, rows in ``table_data`` for a name no DAT has.
@@ -49,7 +58,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import design as _design
 from . import node_layout as _layout
+from . import op_types as _op_types
 from . import param_values as _values
+
+# The seven families in the order the sentences name them.
+FAMILY_ORDER = ("CHOP", "TOP", "SOP", "MAT", "DAT", "COMP", "POP")
 
 # Which design fields carry the text of an operator's docked DAT, by the DAT's role. A
 # role that is not listed is read from the field of its own name.
@@ -242,12 +255,113 @@ def _where(node) -> str:
     return f"inside '{'/'.join(node.scope)}'" if node.scope else "at the top level"
 
 
+def no_name(where: str) -> str:
+    """The sentence for an operator with no usable name, for td_validate's check of the
+    top level and for ``_form_problems`` at every level."""
+    return (f"{where} has no \"name\". Give every operator a unique name, e.g. "
+            f"{{\"name\": \"noise1\", \"type\": \"TOP:noise\"}}.")
+
+
+def table_data_problem(value) -> Optional[str]:
+    """What is wrong with a ``"table_data"``, in the design or as the tools' argument, or
+    None. Its rows were left out without a word when it was no object, and those of a table
+    that gives no list and no text (ticket 153)."""
+    if value and not isinstance(value, dict):
+        return (f"\"table_data\" is {_design.kind_of(value)}. Write it as an object of "
+                f"{{table name: rows}}, e.g. \"table_data\": {{\"table1\": "
+                f"[[\"name\", \"value\"], [\"a\", 1]]}}.")
+    for name, rows in (value or {}).items():
+        if not (rows is None or rows == {} or isinstance(rows, (list, str))):
+            return (f"\"table_data\" gives '{name}' {_design.kind_of(rows)} and no rows. "
+                    f"Write them as a list of rows, e.g. \"{name}\": "
+                    f"[[\"name\", \"value\"], [\"a\", 1]].")
+    return None
+
+
+def no_family(label: str) -> str:
+    """The sentence for an operator that names no family, for td_validate's check of the
+    top level and for ``_form_problems`` below it."""
+    return (f"{label} has no operator family. Give \"type\": \"TOP:noise\" (or \"type\": "
+            f"\"noise\" with \"family\": \"TOP\"); a palette component takes "
+            f"\"palette\": \"<name>\" and an external .tox \"external_tox\": "
+            f"\"<file>.tox\", with no type.")
+
+
+def not_a_family(label: str, family: str, families) -> str:
+    return (f"{label}: '{family}' is not an operator family. Use one of "
+            f"{', '.join(families)}, e.g. \"type\": \"TOP:noise\".")
+
+
+def _form_problems(tree) -> List[str]:
+    """Nodes a build would write although nobody can say what they are, and ``"flags"``
+    that no build can read (tickets 143 and 145). Each sentence starts with the place the
+    design lists the node in."""
+    out: List[str] = []
+    listed = tree.network.get("operators")
+    at_the_top = {id(op) for op in listed} if isinstance(listed, list) else set()
+
+    def blank(value) -> bool:
+        return value is None or (isinstance(value, str) and not value.strip())
+
+    for node in tree.in_design_order():
+        raw = node.raw
+        if node.kind == "parent":        # made up for a parent nobody describes
+            continue
+        entry = node.kind == "container"
+        name = raw.get("name")
+        label = tree.place_of(node) + (f" ('{name}')" if name else "")
+        if not _design.usable_name(name) and not (entry and "name" not in raw):
+            out.append(no_name(tree.place_of(node)))
+        flags = raw.get("flags")
+        if flags is not None and not isinstance(flags, dict):
+            out.append(f"{label}: \"flags\" is {_design.kind_of(flags)}. Write it as an "
+                       f"object, \"flags\": {{\"viewer\": true}}.")
+        if node.is_palette or node.is_external:
+            continue
+        kind, family = raw.get("type"), raw.get("family")
+        if not (blank(kind) or isinstance(kind, str)) or \
+                not (blank(family) or isinstance(family, str)):
+            continue                     # not text: td_validate's own sentence names it
+        if id(raw) in at_the_top:
+            # Its type is judged as a top-level operator's. The one thing that reading
+            # does not see: the .tox build writes a parent as a component whatever it is.
+            if node.parent_form and not blank(kind) and node.family == "COMP" \
+                    and not _design.is_comp_type(raw):
+                inside = _names([child.raw for child in node.operators])
+                stated = _op_types.resolve(kind, "", family)
+                out.append(f"{label} is a {stated}, not a component, and a .tox build puts "
+                           f"the operators that name it as \"parent\" inside it: {inside}. "
+                           f"Make it a component (e.g. \"type\": \"base\", \"family\": "
+                           f"\"COMP\"), or take their \"parent\" out.")
+            continue
+        no_type = (f"{label} has no operator type. Give \"type\": \"TOP:noise\" (or "
+                   f"\"type\": \"noise\" with \"family\": \"TOP\")."
+                   if not entry else
+                   f"{label} has no operator type. Give the component's, e.g. \"type\": "
+                   f"\"COMP:base\", or leave \"type\" out for a Container COMP.")
+        if entry and "type" not in raw:
+            continue                     # a containers entry is a Container COMP
+        stated_family = "" if blank(family) else family.strip().upper()
+        if stated_family and stated_family not in _op_types.FAMILIES:
+            out.append(not_a_family(label, stated_family, FAMILY_ORDER))
+        elif blank(kind):
+            out.append(no_type if entry or stated_family else no_family(label))
+        else:
+            written, _, base = node.token.partition(":")
+            if written not in _op_types.FAMILIES and written:
+                out.append(not_a_family(label, written, FAMILY_ORDER))
+            elif not base.strip():
+                out.append(no_type)
+    return out
+
+
 def _same_name_problems(tree) -> List[str]:
     """Two nodes that would be written to one path. An operator and one ``containers``
     entry of its name are one component, or a sentence of their own (``design.joined``)."""
     at: Dict[str, list] = {}
     for node in tree.walk():
-        at.setdefault(node.path, []).append(node)
+        if _design.usable_name(node.name):    # no name: _form_problems says so
+            at.setdefault(node.path, []).append(node)
     out = []
     for nodes in at.values():
         operators = sum(n.kind == "operator" for n in nodes)
@@ -333,6 +447,9 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
     parts = Parts(tree)
     parts.problems.extend(tree.described_twice)
     try:
+        parts.problems.extend(_form_problems(tree))
+        wrong = table_data_problem(tree.network.get("table_data"))
+        parts.problems.extend([wrong] if wrong else [])
         parts.problems.extend(_same_name_problems(tree))
         parts.problems.extend(_unread_problems(tree))
         parts.problems.extend(_value_problems(tree))
@@ -443,7 +560,7 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                     f"\"{field}\" as a list: no build writes it. Give it as one string.")
                 continue
             link_par = spec.get("host_param")
-            given = params.get(link_par) if link_par else None
+            given = _design.value_of(params, link_par) if link_par else None
             link = _values.plain(given)
             what = (f"'{node.name}' carries the text of its {role or 'helper'} DAT in "
                     f"\"{field}\"")
@@ -733,9 +850,10 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
     if own:
         params.update(own)
     host = glsl_uniforms.uniform_host(token)
-    if token == "CHOP:sopto" and "attribscope" not in params and "attscope" not in params:
+    named = {str(k).lower() for k in params}
+    if token == "CHOP:sopto" and not named & {"attribscope", "attscope"}:
         params["attribscope"] = "P"
-    if host == "POP" and "outputattrs" not in params:
+    if host == "POP" and "outputattrs" not in named:
         params["outputattrs"] = "P"
     if host == "TOP":
         uniforms, problems = glsl_uniforms.check_uniforms(raw.get("uniforms"), name)
@@ -748,8 +866,9 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
                 before = {n.name for n in (level[:level.index(node)] if node in level else ())
                           if not written_token(n).startswith("DAT:")}
                 linked = [spec["host_param"] for slot, spec in enumerate(specs.get(token) or [])
-                          if spec.get("host_param") and not given.get(spec["host_param"])
+                          if spec.get("host_param")
+                          and not _design.value_of(given, spec["host_param"])
                           and docked.get(slot) not in before]
             wired = set(linked) | {"pixeldat", "shader_dat"}
-            params = {k: v for k, v in params.items() if k not in wired}
+            params = {k: v for k, v in params.items() if str(k).lower() not in wired}
     return params

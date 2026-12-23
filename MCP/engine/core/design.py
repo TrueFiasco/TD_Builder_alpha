@@ -98,7 +98,13 @@ def network_of(design: dict) -> dict:
     return design
 
 
-def _kind_of(value) -> str:
+def usable_name(value) -> bool:
+    """True for a name a build can write and a wire can give: text that is not blank."""
+    return isinstance(value, str) and bool(value.strip("/").strip())
+
+
+def kind_of(value) -> str:
+    """What a value of a design is, in the words a sentence uses."""
     if value is None:
         return "null"
     if isinstance(value, bool):
@@ -109,6 +115,8 @@ def _kind_of(value) -> str:
         return "text"
     if isinstance(value, list):
         return "a list"
+    if isinstance(value, dict):
+        return "an object"
     return type(value).__name__
 
 
@@ -136,7 +144,7 @@ def wrapper_problems(design) -> List[str]:
         inner = level["network_design"]
         if not isinstance(inner, dict):
             return [f'"network_design" must be an object such as {DESIGN_FORM}; '
-                    f'it is {_kind_of(inner)}.']
+                    f'it is {kind_of(inner)}.']
         beside = [key for key in _BESIDE_THE_WRAPPER if level.get(key)]
         if beside:
             names = ", ".join(f'"{key}"' for key in beside)
@@ -226,6 +234,33 @@ def _child_lists(node: dict, top: bool):
     elif net.get("containers"):
         nested_at = (net, "containers")
     return ops_at, nested_at
+
+
+def _places(network: dict):
+    """({id(node object): its place}, {the names from the top level to it: its place}) for
+    every node ``network`` lists, as it is written: ``operators[0].operators[2]``,
+    ``containers[1].network.operators[0]``. Read before ``joined`` takes an entry out of a
+    list, so the numbers are the design's own."""
+    by_id: Dict[int, str] = {}
+    by_names: Dict[tuple, str] = {}
+
+    def level(node, before, names, top=False):
+        for at, entry in zip(_child_lists(node, top), (False, True)):
+            if at is None or not isinstance(at[0][at[1]], list):
+                continue
+            via = "" if at[0] is node else "network."
+            for idx, child in enumerate(at[0][at[1]]):
+                if not isinstance(child, dict):
+                    continue
+                place = f"{before}{via}{at[1]}[{idx}]"
+                default = "container" if entry or is_comp_with_children(child) else f"op{idx}"
+                inner = names + (str(child.get("name", default)),)
+                by_id.setdefault(id(child), place)
+                by_names.setdefault(inner, place)
+                level(child, place + ".", inner)
+
+    level(network, "", (), top=True)
+    return by_id, by_names
 
 
 def _lists_inside(node: dict) -> bool:
@@ -469,6 +504,17 @@ def merged_params(node: dict, listed: Optional[dict] = None) -> dict:
     return out
 
 
+def value_of(params: dict, code: str):
+    """What ``params`` (``merged_params``) gives for the built-in parameter ``code``, which
+    the builder looks for itself, or None: the build writes a name in any letter case as
+    the parameter it is (ticket 156). Given more than once, the last one counts."""
+    got = None
+    for name, value in params.items():
+        if str(name).lower() == code:
+            got = value
+    return got
+
+
 def listed_expressions(network: dict, roots=(PROJECT_ROOT,)) -> Tuple[Dict[int, dict], List[str]]:
     """Every expression listed apart from its operator, handed to that operator:
     ({id(node): {parameter: expression}}, [one sentence per entry that had no effect]).
@@ -592,7 +638,7 @@ def connector_key(op: dict, listed: Optional[dict] = None, name=None) -> tuple:
         params = merged_params(op, listed)
     except ValueError:
         params = {}
-    order = _values.plain(params.get("connectorder", 0))
+    order = _values.plain(value_of(params, "connectorder"))
     if isinstance(order, dict):
         order = order.get("value", 0) if not (order.get("expr") or order.get("expression")) else 0
     n, ok = whole_number(order)
@@ -779,6 +825,8 @@ class Design:
 
     def __init__(self, network, root, as_tox):
         self.network = network
+        self.given = network          # before ``joined``: what ``place_of`` counts in
+        self._place = None
         self.root = root
         self.as_tox = as_tox
         self.top: List[Node] = []
@@ -809,6 +857,15 @@ class Design:
         """The node read from this object of the design, or None."""
         return self._by_id.get(id(raw))
 
+    def place_of(self, node) -> str:
+        """Where the design lists the node, as a sentence names it:
+        ``operators[0].operators[2]``. A component described twice is at its operator. A
+        parent nobody describes (the ``"parent"`` form) has no place: "" """
+        if self._place is None:
+            self._place = _places(self.given) if isinstance(self.given, dict) else ({}, {})
+        by_id, by_names = self._place
+        return by_id.get(id(node.raw)) or by_names.get(node.scope + (node.name,), "")
+
     def scopes(self) -> Dict[tuple, List[Node]]:
         """{scope: its nodes in the order they are written}; ``()`` is the top level."""
         out: Dict[tuple, List[Node]] = {}
@@ -826,11 +883,13 @@ def read(design, *, as_tox: bool = False, root: str = PROJECT_ROOT, roots=None) 
     network = network_of(design)
     if not isinstance(network, dict):
         return Design({}, root, as_tox)
+    given = network
     try:
         network, twice = joined(network)
     except Exception:  # noqa: BLE001 -- lists that cannot be walked; the build names them
         twice = []
     out = Design(network, root, as_tox)
+    out.given = given
     out.described_twice = twice
     try:
         out.listed, out.problems = listed_expressions(

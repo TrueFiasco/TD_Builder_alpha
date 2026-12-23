@@ -121,7 +121,7 @@ end
                         op_type, container_path, component_name, parent_name)
                     parm_lines += custom_lines
                     parm_lines.append("?")
-                    self._write_file(f"{container_path}.parm", "\n".join(parm_lines) + "\n")
+                    self._write_parm(f"{container_path}.parm", parm_lines, parent_name)
                     if custom:
                         self._write_custom_parameters(container_path, *custom)
 

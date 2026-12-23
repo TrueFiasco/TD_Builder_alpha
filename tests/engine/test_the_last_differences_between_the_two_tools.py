@@ -1,0 +1,429 @@
+"""Ticket 153: five places where ``td_validate`` and ``td_build_project`` still answered
+one design differently, or unclearly.
+
+  1. A wire to or from an operator that does not exist: one sentence, which names the
+     wire, the missing operator and the operators there are. (A build stopped for a missing
+     *target* had written its files by then.)
+  2. An operator with no name: refused by both. The build wrote it as ``op0``, a name no
+     wire of the design can know. A ``containers`` entry that leaves the name out keeps its
+     default, ``container``.
+  3. A wire sentence never holds an empty name (``'comp1//op3'``).
+  4. A wire sentence names a nested component by its path, also the two that said its bare
+     name: a component with no In ops, and an input number a component does not have.
+  5. ``table_data`` that is no object (a list, JSON as text), and a table of it whose rows
+     are no rows (``{"t": 5}``): refused. The rows were left out without a word.
+"""
+import asyncio
+import copy
+import json
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+import bootstrap  # noqa: E402
+bootstrap.setup()
+
+from core import design_parts, wires  # noqa: E402
+from core.format_converter import DesignError, FormatConverter  # noqa: E402
+from validation.reference_validator import ReferenceValidator  # noqa: E402
+
+
+def T(name, **kw):
+    return {"name": name, "type": "TOP:null", **kw}
+
+
+def B(name, *ops, **kw):
+    return {"name": name, "type": "base", "family": "COMP", "operators": list(ops), **kw}
+
+
+def W(src, dst, **kw):
+    return {"from": src, "to": dst, **kw}
+
+
+def ins(*names):
+    return [{"name": n, "type": "TOP:in"} for n in names]
+
+
+BOTH = pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
+
+
+def _files(folder):
+    return sorted(p.relative_to(folder).as_posix() for p in Path(folder).rglob("*") if p.is_file())
+
+
+def _build(tmp_path, design, tox):
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+    from meta_agentic.execution.tox_builder import ToxBuilder
+    if tox:
+        b = ToxBuilder(str(tmp_path), verbose=False)
+        b._collapse_tox = lambda name: None
+        b.build_tox(copy.deepcopy(design), "p")
+    else:
+        b = ToeBuilderBridge(str(tmp_path), verbose=False)
+        b._collapse = lambda name: None
+        b.build_from_design(copy.deepcopy(design), "p")
+
+
+def _stopped(tmp_path, design, tox) -> str:
+    with pytest.raises(ValueError) as stop:
+        _build(tmp_path, design, tox)
+    assert _files(tmp_path) == [], "refused before a file is written"
+    return str(stop.value)
+
+
+def _refused(design) -> list:
+    with pytest.raises(DesignError) as stop:
+        FormatConverter(registry=object()).from_builder(copy.deepcopy(design))
+    return list(stop.value.problems)
+
+
+def _references(design) -> list:
+    """(sentence, place) of each finding of td_validate's reference stage."""
+    network = FormatConverter(registry=object()).from_builder(copy.deepcopy(design))
+    return [(e.message, e.location) for e in ReferenceValidator().validate(network).errors]
+
+
+# ---------------------------------------------------------------------------
+# 1. A wire to or from an operator that does not exist
+# ---------------------------------------------------------------------------
+
+# design, [(the wire, the end, the missing name, where, the operators there, the place)]
+MISSING = {
+    "a target": (
+        {"operators": [T("a"), T("b")], "connections": [W("a", "zzz")]},
+        [("'a' -> 'zzz'", "target", "zzz", "at the top level", "['a', 'b']", "connections[0].to")]),
+    "a source": (
+        {"operators": [T("a"), T("b")], "connections": [W("zzz", "b")]},
+        [("'zzz' -> 'b'", "source", "zzz", "at the top level", "['a', 'b']", "connections[0].from")]),
+    "both ends": (
+        {"operators": [T("a")], "connections": [W("yyy", "zzz")]},
+        [("'yyy' -> 'zzz'", "source", "yyy", "at the top level", "['a']", "connections[0].from"),
+         ("'yyy' -> 'zzz'", "target", "zzz", "at the top level", "['a']", "connections[0].to")]),
+    "two wires": (
+        {"operators": [T("a")], "connections": [W("a", "y"), W("a", "z")]},
+        [("'a' -> 'y'", "target", "y", "at the top level", "['a']", "connections[0].to"),
+         ("'a' -> 'z'", "target", "z", "at the top level", "['a']", "connections[1].to")]),
+    "a target with an In op's name": (
+        {"operators": [T("a"), B("c", *ins("in1"))], "connections": [W("a", "d/in1")]},
+        [("'a' -> 'd/in1'", "target", "d", "at the top level", "['a', 'c']", "connections[0].to")]),
+    "the inputs of an operator": (
+        {"operators": [T("b"), T("a", inputs=["zzz"])]},
+        [("'zzz' -> 'a'", "source", "zzz", "at the top level", "['a', 'b']", "operators[1].inputs[0]")]),
+    "a target inside a component": (
+        {"operators": [B("c", T("a"), connections=[W("a", "zzz")])]},
+        [("'a' -> 'zzz'", "target", "zzz", "inside 'c'", "['a']", "/project1/c.connections[0].to")]),
+    "a source two levels down": (
+        {"operators": [B("c", B("d", T("a"), connections=[W("zzz", "a")]))]},
+        [("'zzz' -> 'a'", "source", "zzz", "inside 'c/d'", "['a']",
+          "/project1/c/d.connections[0].from")]),
+    "the inputs of an operator inside a component": (
+        {"operators": [B("c", T("a", inputs=["zzz"]))]},
+        [("'zzz' -> 'a'", "source", "zzz", "inside 'c'", "['a']", "/project1/c/a.inputs[0]")]),
+    "a wire written in the list above": (
+        {"operators": [B("c", T("a"))], "connections": [W("c/a", "c/zzz")]},
+        [("'c/a' -> 'c/zzz'", "target", "zzz", "inside 'c'", "['a']", "connections[0].to")]),
+}
+
+
+def _sentences(rows):
+    return [(f"Connection {wire}: the {end} '{name}' names no operator {where}, so "
+             f"TouchDesigner would drop the wire. Operators there: {there}.", place)
+            for wire, end, name, where, there, place in rows]
+
+
+@pytest.mark.parametrize("case", list(MISSING))
+def test_the_reference_stage_names_the_wire_and_the_missing_operator(case):
+    design, rows = MISSING[case]
+    assert _references(design) == _sentences(rows)
+
+
+@BOTH
+@pytest.mark.parametrize("case", list(MISSING))
+def test_the_build_says_the_same_with_the_place_and_writes_nothing(case, tox, tmp_path):
+    design, rows = MISSING[case]
+    assert _stopped(tmp_path, design, tox) == " ".join(
+        f"{said.rstrip('.')} ({place})." for said, place in _sentences(rows))
+
+
+STILL_WRITTEN = {
+    "from inside an operator": (
+        {"operators": [T("a"), T("b")], "connections": [W("a/x", "b")]},
+        ["Connection 'a/x' -> 'b': the source 'a/x' names no operator at the top level, so "
+         "TouchDesigner would drop the wire. Operators there: ['a', 'b']."]),
+    "from inside an operator, in a component": (
+        {"operators": [B("c", T("a"), T("b"), connections=[W("a/x", "b")])]}, []),
+    "from a helper DAT no operator there has": (    # a Null docks none
+        {"operators": [T("a"), T("b")], "connections": [W("a_pixel", "b")]},
+        ["Connection 'a_pixel' -> 'b': the source 'a_pixel' names no operator at the top "
+         "level, so TouchDesigner would drop the wire. Operators there: ['a', 'b']."]),
+    "from the shader DAT of a GLSL TOP that names its own": (
+        {"operators": [{"name": "g", "type": "TOP:glsl", "parameters": {"pixeldat": "t"}},
+                       {"name": "t", "type": "DAT:text"}, {"name": "m", "type": "DAT:null"}],
+         "connections": [W("g_pixel", "m")]},
+        ["Connection 'g_pixel' -> 'm': the source 'g_pixel' names no operator at the top "
+         "level, so TouchDesigner would drop the wire. Operators there: ['g', 'm', 't']."]),
+    "from a parent that is only named": (
+        {"operators": [T("a", parent="p"), T("b", parent="p")],
+         "connections": [W("p", "b")]}, []),
+}
+
+
+@BOTH
+@pytest.mark.parametrize("case", [    # the build looks a GLSL TOP's parameter up in the KB
+    pytest.param(c, marks=pytest.mark.requires_kb) if "GLSL" in c else c for c in STILL_WRITTEN])
+def test_a_source_the_build_writes_as_it_stands_still_builds(case, tox, tmp_path):
+    """Ticket 153 moves no design from built to refused for a wire. td_validate answers these
+    as before, the first in the new sentence."""
+    design, said = STILL_WRITTEN[case]
+    assert [sentence for sentence, _ in _references(design)] == said
+    _build(tmp_path, design, tox)
+    assert _files(tmp_path)
+
+
+def test_a_design_with_no_operator_at_all_says_none():
+    design = {"operators": [], "connections": [W("x", "y")]}
+    said = [s for s, _ in _references(design)]
+    assert len(said) == 2 and all(s.endswith("Operators there: none.") for s in said), said
+
+
+@BOTH
+@pytest.mark.parametrize("design", [
+    {"operators": [T("a"), T("b")], "connections": [W("/project1/a", "project1/b")]},
+    {"operators": [T("a"), T("b")], "connections": [W("a/out1", "b/in1")]},
+    {"operators": [T("a"), B("c", *ins("in1"), {"name": "out1", "type": "TOP:out"},
+                             connections=[W("in1", "out1")]), T("b")],
+     "connections": [W("a", "c/in1"), W("c/out1", "b")]},
+    {"operators": [B("c", T("a"), T("b"))], "connections": [W("c/a", "c/b")]},
+    {"operators": [{"name": "g", "type": "TOP:glsl"},
+                   {"name": "t", "type": "DAT:text"}, {"name": "m", "type": "DAT:null"}],
+     "connections": [W("g_info", "m")]},
+], ids=["with the root's name", "with a connector's name", "through In and Out ops",
+        "written in the list above", "from a helper DAT the build docks"])
+def test_a_wire_whose_ends_exist_is_still_right(design, tox, tmp_path):
+    assert _references(design) == []
+    _build(tmp_path, design, tox)
+    assert _files(tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# 2. An operator with no name
+# ---------------------------------------------------------------------------
+
+NO_NAME = {"no key": {}, "empty": {"name": ""}, "spaces": {"name": "  "}, "null": {"name": None},
+           "a number": {"name": 5}, "a slash": {"name": "/"}}
+OPERATOR = {"type": "TOP:noise"}
+COMPONENT = {"type": "base", "family": "COMP", "operators": [T("a")]}
+PLACES = {
+    "at the top": (lambda n: {"operators": [T("n1"), n]}, "operators[1]"),
+    "in a component": (lambda n: {"operators": [B("c", T("n1"), n)]}, "operators[0].operators[1]"),
+    "in a containers entry": (lambda n: {"containers": [{"name": "k", "operators": [n]}]},
+                              "containers[0].operators[0]"),
+}
+
+
+@pytest.mark.parametrize("node", [OPERATOR, COMPONENT], ids=["an operator", "a component"])
+@pytest.mark.parametrize("where", list(PLACES))
+@pytest.mark.parametrize("name", list(NO_NAME))
+def test_an_operator_with_no_name_is_refused_with_its_place(name, where, node, tmp_path):
+    round_it, place = PLACES[where]
+    design = round_it({**copy.deepcopy(node), **NO_NAME[name]})
+    said = [p for p in _refused(design) if 'has no "name"' in p]
+    assert len(said) == 1 and said[0].startswith(f'{place} has no "name". Give every operator'), said
+    for tox in (False, True):
+        assert said[0] in _stopped(tmp_path, design, tox)
+
+
+@pytest.mark.parametrize("name", [k for k in NO_NAME if k != "no key"])
+def test_a_containers_entry_with_a_name_that_is_none_is_refused(name, tmp_path):
+    design = {"containers": [{"operators": [T("a")], **NO_NAME[name]}]}
+    said = [p for p in _refused(design) if 'has no "name"' in p]
+    assert len(said) == 1 and said[0].startswith('containers[0] has no "name"'), said
+    assert said[0] in _stopped(tmp_path, design, False)
+
+
+@BOTH
+def test_a_containers_entry_that_leaves_the_name_out_is_still_container(tox, tmp_path):
+    design = {"containers": [{"operators": [T("a")]}]}
+    FormatConverter(registry=object()).from_builder(copy.deepcopy(design))
+    _build(tmp_path, design, tox)
+    assert any(f.endswith("/container/a.n") for f in _files(tmp_path)), _files(tmp_path)
+
+
+def test_a_path_is_no_name_the_build_reads(tmp_path):
+    """td_validate took ``"path"`` for the name; the build wrote the operator as ``op0``."""
+    design = {"operators": [{"path": "/project1/x", "type": "TOP:noise"}]}
+    said = _refused(design)
+    assert len(said) == 1 and said[0].startswith('operators[0] has no "name"'), said
+    assert _stopped(tmp_path, design, False) == said[0]
+
+
+# ---------------------------------------------------------------------------
+# 3 and 4. A component in a wire sentence is named by its path
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("unnamed", [{"name": ""}, {"name": None}, {}], ids=["empty", "null", "no key"])
+@pytest.mark.parametrize("key", ["operators", "containers"])
+def test_a_wire_sentence_holds_no_empty_name(key, unnamed):
+    inner = {"operators": [B("op3", *ins("in1", "in2")), T("n")], "connections": [W("n", "op3")]}
+    if key == "operators":
+        inner.update(type="base", family="COMP")
+    design = {"containers": [{"name": "comp1", "operators": [T("z")],
+                              **{key: [{**inner, **unnamed}]}}]}
+    said = wires.design_wire_problems(design)
+    assert len(said) == 1, said
+    part = "container" if key == "containers" and not unnamed else f"{key}[0]"
+    assert f"'comp1/{part}/op3'" in said[0], said
+    assert not re.search(r"//|None/", said[0]), said
+
+
+# the wire into 'd', a component of 'c'; what the sentence says of 'c/d'
+BY_PATH = {
+    "no In ops": (B("d", T("x")), W("n", "d"), "into component 'c/d': 'c/d' contains no In"),
+    "no In ops, a number": (B("d", T("x")), W("n", "d", to_input=0),
+                            "input 0 of component 'c/d', which has no In ops"),
+    "a number too high": (B("d", *ins("in1")), W("n", "d", to_input=4),
+                          "input 4 of component 'c/d', which has 1 input(s): ['in1']"),
+    "a name and another number": (B("d", *ins("in1", "in2")), W("n", "d/in1", to_input=1),
+                                  "which is 'in2' on component 'c/d'"),
+}
+
+
+@pytest.mark.parametrize("case", list(BY_PATH))
+def test_a_nested_component_is_named_by_its_path(case, tmp_path):
+    comp, wire, says = BY_PATH[case]
+    design = {"operators": [B("c", comp, T("n"), connections=[wire])]}
+    said = _refused(design)
+    assert len(said) == 1 and says in said[0], said
+    for tox in (False, True):
+        assert _stopped(tmp_path, design, tox) == said[0]
+    # what to write stays as the wire writes it: beside the component, by its own name
+    if '"to": "' in said[0]:
+        assert '"to": "d/in1"' in said[0], said
+
+
+@pytest.mark.parametrize("case", list(BY_PATH))
+def test_at_the_top_level_the_name_is_the_path(case):
+    comp, wire, says = BY_PATH[case]
+    said = _refused({"operators": [comp, T("n")], "connections": [wire]})
+    assert len(said) == 1 and says.replace("c/d", "d") in said[0], said
+
+
+# ---------------------------------------------------------------------------
+# 5. table_data that is no object
+# ---------------------------------------------------------------------------
+
+TABLE = {"operators": [{"name": "t", "type": "DAT:table"}]}
+ROWS = {"a list": [["a", 1]], "text": '{"t": [["a"]]}', "a number": 3}
+NO_ROWS = {"a number": 5, "a number (zero)": 0, "true or false": True, "an object": {"a": 1}}
+
+
+@pytest.mark.parametrize("value", list(ROWS))
+def test_table_data_in_the_design_that_is_no_object_is_refused(value, tmp_path):
+    design = {**TABLE, "table_data": ROWS[value]}
+    said = _refused(design)
+    assert len(said) == 1 and said[0].startswith(f'"table_data" is {value}. '), said
+    assert "{table name: rows}" in said[0] and '"table_data": {"table1": [' in said[0], said
+    for tox in (False, True):
+        assert _stopped(tmp_path, design, tox) == said[0]
+
+
+@pytest.mark.parametrize("value", list(NO_ROWS))
+def test_a_table_whose_rows_are_no_rows_is_refused(value, tmp_path):
+    design = {**TABLE, "table_data": {"t": NO_ROWS[value]}}
+    said = _refused(design)
+    kind = value.partition(" (")[0]
+    assert said == [f'"table_data" gives \'t\' {kind} and no rows. Write them as a list of '
+                    f'rows, e.g. "t": [["name", "value"], ["a", 1]].']
+    for tox in (False, True):
+        assert _stopped(tmp_path, design, tox) == said[0]
+
+
+@pytest.mark.parametrize("value", [None, {}, [], {"t": None}, {"t": []}, {"t": {}}, {"t": ""}],
+                         ids=["null", "no tables", "an empty list", "null rows", "no rows",
+                              "an empty object as rows", "empty text as rows"])
+def test_table_data_with_nothing_in_it_loses_nothing(value):
+    assert design_parts.settle({**copy.deepcopy(TABLE), "table_data": value}).problems == []
+
+
+# ---------------------------------------------------------------------------
+# Through both tools
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def server(monkeypatch):
+    sys.path.insert(0, str(_REPO_ROOT / "MCP" / "server_core"))
+    import mcp_server
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+    from meta_agentic.execution.tox_builder import ToxBuilder
+
+    def placeholder(ext):
+        def collapse(self, name):
+            path = Path(self.output_dir) / f"{name}.{ext}"
+            path.write_bytes(b"placeholder " * 8)
+            return path
+        return collapse
+    monkeypatch.setattr(ToxBuilder, "_collapse_tox", placeholder("tox"))
+    monkeypatch.setattr(ToeBuilderBridge, "_collapse", placeholder("toe"))
+    return mcp_server
+
+
+def _ask(server, tool, args):
+    return json.loads(asyncio.run(server.call_tool(tool, copy.deepcopy(args)))[0].text)
+
+
+THROUGH = {
+    "1 a target": (MISSING["a target"][0], {}, "the target 'zzz' names no operator"),
+    "1 a source": (MISSING["a source"][0], {}, "the source 'zzz' names no operator"),
+    "1 inside a component": (MISSING["a target inside a component"][0], {},
+                             "the target 'zzz' names no operator inside 'c'"),
+    "2 at the top": ({"operators": [T("n1"), dict(OPERATOR)]}, {}, 'operators[1] has no "name"'),
+    "2 in a component": ({"operators": [B("c", dict(OPERATOR))]}, {},
+                         'operators[0].operators[0] has no "name"'),
+    "4 no In ops": ({"operators": [B("c", B("d", T("x")), T("n"), connections=[W("n", "d")])]},
+                    {}, "into component 'c/d'"),
+    "4 a number": ({"operators": [B("c", B("d", *ins("in1")), T("n"),
+                                    connections=[W("n", "d", to_input=4)])]},
+                   {}, "input 4 of component 'c/d'"),
+    "5 the argument": (TABLE, {"table_data": [["a", 1]]}, '"table_data" is a list'),
+    "5 the argument, beside the design's own": (
+        {**TABLE, "table_data": {"t": [["b", 2]]}}, {"table_data": [["a", 1]]},
+        '"table_data" is a list'),
+    "5 in the design": ({**TABLE, "table_data": [["a", 1]]}, {}, '"table_data" is a list'),
+    "5 JSON as text": (TABLE, {"table_data": '{"t": [["a"]]}'}, '"table_data" is text'),
+    "5 no rows": (TABLE, {"table_data": {"t": 5}}, "\"table_data\" gives 't' a number"),
+    "5 no rows, in the design": ({**TABLE, "table_data": {"t": 5}}, {},
+                                 "\"table_data\" gives 't' a number"),
+}
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("case", list(THROUGH))
+def test_both_tools_refuse_in_one_sentence_and_no_file(case, server, tmp_path):
+    design, args, says = THROUGH[case]
+    checked = _ask(server, "td_validate", {"network": design, **args})
+    found = [e for e in checked["errors"] if says in e["message"]]
+    assert checked["valid"] is False and len(found) == 1, checked
+    sentence, place = found[0]["message"], found[0].get("location")
+    if place:
+        sentence = f"{sentence.rstrip('.')} ({place})."
+    for key in ("network_design", "design"):
+        for mode in ("toe", "tox"):
+            built = _ask(server, "td_build_project", {
+                key: design, "project_name": "p", "output_dir": str(tmp_path), "mode": mode, **args})
+            assert built["status"] == "ERROR" and sentence in built["message"], (key, mode, built)
+    assert _files(tmp_path) == []
+
+
+@pytest.mark.parametrize("key", ["network_design", "design"])
+def test_the_argument_is_refused_before_a_background_build_starts(key, server, tmp_path):
+    built = _ask(server, "td_build_project", {
+        key: TABLE, "table_data": [["a", 1]], "project_name": "p", "output_dir": str(tmp_path),
+        "async_build": True})
+    assert built["status"] == "ERROR" and "job_id" not in built, built
+    assert "{table name: rows}" in built["message"]

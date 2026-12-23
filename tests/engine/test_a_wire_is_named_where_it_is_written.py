@@ -151,6 +151,12 @@ FOUR = {
 }
 
 
+def _lost(wire, name, scope, there):
+    """What both tools say of a wire whose target is not there (ticket 153)."""
+    return (f"Connection {wire}: the target '{name}' names no operator inside '{scope}', so "
+            f"TouchDesigner would drop the wire. Operators there: {there}.")
+
+
 def _flat(ops, conns):
     return {"operators": ops, **({} if conns is None else {"connections": conns})}
 
@@ -169,7 +175,7 @@ def _nested(ops, conns):
 def test_the_place_is_the_entry_the_caller_wrote(tools, name):
     ops, conns, end, place, _inside = FOUR[name]
     ((message, location),) = tools.places(_flat(ops, conns))
-    assert message.startswith(f"Connection {end} '") and message.endswith("zzz' does not exist")
+    assert f": the {end} 'zzz' names no operator at the top level" in message
     assert location == place
 
 
@@ -188,7 +194,7 @@ def test_the_build_names_the_same_place(tools, name, mode):
 def test_the_place_inside_a_component_is_its_path(tools, name):
     ops, conns, end, _place, inside = FOUR[name]
     ((message, location),) = tools.places(_nested(ops, conns))
-    assert message == f"Connection {end} '/project1/c/zzz' does not exist"
+    assert f": the {end} 'zzz' names no operator inside 'c'" in message
     assert location == inside
 
 
@@ -205,22 +211,21 @@ def test_two_components_deep(tools):
                 operators=[_op("a"), _op("b", ["a"])], connections=[_wire("a", "zzz")])
     design = {"operators": [_op("c", type_name="base", family="COMP", operators=[inner])]}
     assert tools.places(design) == [
-        ("Connection target '/project1/c/d/zzz' does not exist",
-         "/project1/c/d.connections[0].to")]
+        (_lost("'a' -> 'zzz'", "zzz", "c/d", ["a", "b"]), "/project1/c/d.connections[0].to")]
     assert "(/project1/c/d.connections[0].to)" in tools.build(design)["message"]
 
 
 def test_a_source_above_the_component_does_not_hide_its_target(tools):
     design = _nested([_op("a")], [_wire("../first", "zzz")])
     assert tools.places(design) == [
-        ("Connection target '/project1/c/zzz' does not exist", "/project1/c.connections[0].to")]
+        (_lost("'../first' -> 'zzz'", "zzz", "c", ["a"]), "/project1/c.connections[0].to")]
     assert "(/project1/c.connections[0].to)" in tools.build(design)["message"]
 
 
 def test_both_tools_take_the_root_from_the_design(tools):
     design = {"meta": {"root_comp": "show"}, **_nested([_op("a")], [_wire("a", "zzz")])}
     assert tools.places(design) == [
-        ("Connection target '/show/c/zzz' does not exist", "/show/c.connections[0].to")]
+        (_lost("'a' -> 'zzz'", "zzz", "c", ["a"]), "/show/c.connections[0].to")]
     assert "(/show/c.connections[0].to)" in tools.build(design)["message"]
 
 
@@ -259,7 +264,7 @@ def test_a_wire_written_beside_its_component_is_named_there(tools):
                             _op("c", type_name="base", family="COMP", operators=[_op("a")])],
               "connections": [_wire("c/a", "c/zzz")]}
     assert tools.places(design) == [
-        ("Connection target '/project1/c/zzz' does not exist", "connections[0].to")]
+        (_lost("'c/a' -> 'c/zzz'", "zzz", "c", ["a"]), "connections[0].to")]
     assert "(connections[0].to)" in tools.build(design)["message"]
 
 
@@ -351,5 +356,5 @@ def test_the_build_names_each_wire_it_lists(tools):
     """Several wires that could not be written: each with its own place beside it."""
     design = _flat([_op("a"), _op("b", ["a"])], [_wire("a", "y1"), _wire("b", "y2")])
     message = tools.build(design)["message"]
-    assert re.findall(r"'(\w+)' -> '(\w+)' \(([^)]*)\)", message) == [
+    assert re.findall(r"'(\w+)' -> '(\w+)':.*?\(([^)]*)\)", message) == [
         ("a", "y1", "connections[0].to"), ("b", "y2", "connections[1].to")]

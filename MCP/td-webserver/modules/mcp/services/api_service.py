@@ -171,6 +171,52 @@ def _bridge_refusal(path, action: str, around: bool = False) -> Optional[Result]
 	)
 
 
+# --- the node an edit names (ticket 191, MCP API 1.20.0) ----------------------------
+# What ``op()`` reads as a pattern, and the space it reads as "and then": no name of a
+# node can hold one of them, so a path with one is never the path of one node.
+_PATTERN_CHARS = frozenset('*?^[]@"')
+_MATCHES_SHOWN = 10
+
+
+def _node_to_edit(path, beside=None) -> tuple:
+	"""``(node, refusal)`` for the path an edit names; both None when there is no such node.
+
+	``op()`` gives the first match of a pattern, so an edit with one changed a node nobody
+	named. Such a path is refused, whatever it matches now, with the nodes it matches. The
+	reading tools go on taking patterns. ``beside`` is the network a name without a path is
+	looked up in first (the source of a wire)."""
+	text = str(path).strip()
+	places = [td] if beside is None or text.startswith("/") else [beside, td]
+	if not any(ch in _PATTERN_CHARS or ch.isspace() for ch in text):
+		for place in places:
+			node = None
+			with contextlib.suppress(Exception):
+				node = place.op(text)
+			if node is not None and getattr(node, "valid", True):
+				return node, None
+		return None, None
+	found = []
+	for place in places:
+		with contextlib.suppress(Exception):
+			found = found or [str(node.path) for node in place.ops(text)]
+	shown = ", ".join(found[:_MATCHES_SHOWN])
+	if len(found) > _MATCHES_SHOWN:
+		shown += f" and {len(found) - _MATCHES_SHOWN} more"
+	matches = f"{len(found)} nodes: {shown}" if len(found) > 1 else shown or "no node"
+	return None, error_result(
+		f"`{text}` is a pattern, not the path of one node, and an edit takes one node by its "
+		f"path. It matches {matches}. Nothing was changed. Call again for each node you mean.")
+
+
+def _path_now(node, before: str) -> str:
+	"""The node's path after an edit, which can have renamed it; the one it had before when
+	the edit removed it."""
+	try:
+		return str(node.path) if getattr(node, "valid", True) else before
+	except Exception:  # noqa: BLE001 - a removed node raises for its path
+		return before
+
+
 # What ``allowCooking`` can be asked to be that is not "on" (ticket 79).
 _OFF_WORDS = ("", "0", "false", "off", "no")
 
@@ -2657,8 +2703,10 @@ class TouchDesignerApiService(IApiService):
 			coords[label] = whole
 
 		self._ensure_restore_point_tracked()
-		parent_node = td.op(parent_path)
-		if parent_node is None or not parent_node.valid:
+		parent_node, refused = _node_to_edit(parent_path)
+		if refused is not None:
+			return refused
+		if parent_node is None:
 			return error_result(
 				f"Parent node not found at path: {parent_path}",
 			)
@@ -2795,29 +2843,29 @@ class TouchDesignerApiService(IApiService):
 		"""Delete the node at the specified path"""
 
 		self._ensure_restore_point_tracked()
-		node = td.op(node_path)
-		if node is None or not node.valid:
+		node, refused = _node_to_edit(node_path)
+		if refused is not None:
+			return refused
+		if node is None:
 			return error_result(f"Node not found at path: {node_path}")
-		refused = _bridge_refusal(getattr(node, "path", node_path), "deleting", around=True)
+		path = str(getattr(node, "path", node_path))
+		refused = _bridge_refusal(path, "deleting", around=True)
 		if refused is not None:
 			return refused
 
 		node_info = self._get_node_summary(node)
-		with undo_steps.step(
-			td.ui, "delete_td_node", getattr(node, "path", node_path)
-		) as undo_report:
+		with undo_steps.step(td.ui, "delete_td_node", path) as undo_report:
 			node.destroy()
 
-		if td.op(node_path) is None:
-			log_message(f"Node deleted successfully: {node_path}", LogLevel.DEBUG)
-			return success_result(self._stamp_mutation(
-				{"deleted": True, "node": node_info, "undo": undo_report},
-				"delete_td_node", node_path))
-		else:
-			log_message(
-				f"Failed to verify node deletion: {node_path}", LogLevel.WARNING
-			)
-			return error_result(f"Failed to delete node: {node_path}")
+		# The node itself is asked, not its path: a callback can have made another node
+		# there already.
+		if getattr(node, "valid", True):
+			log_message(f"Failed to verify node deletion: {path}", LogLevel.WARNING)
+			return error_result(f"Failed to delete node: {path}")
+		log_message(f"Node deleted successfully: {path}", LogLevel.DEBUG)
+		return success_result(self._stamp_mutation(
+			{"deleted": True, "node": node_info, "undo": undo_report},
+			"delete_td_node", path))
 
 	def wire_node(
 		self,
@@ -2851,8 +2899,10 @@ class TouchDesignerApiService(IApiService):
 		i_in, i_out = indexes["input_index"], indexes["output_index"]
 
 		self._ensure_restore_point_tracked()
-		target = td.op(node_path)
-		if target is None or not getattr(target, "valid", True):
+		target, refused = _node_to_edit(node_path)
+		if refused is not None:
+			return refused
+		if target is None:
 			return error_result(f"Node not found at path: {node_path}. Nothing was wired.")
 		target_path = str(getattr(target, "path", node_path))
 		refused = _bridge_refusal(target_path, "wiring")
@@ -2882,7 +2932,12 @@ class TouchDesignerApiService(IApiService):
 			return error_result(
 				"source_path is needed to connect (the node whose output feeds the input). "
 				"Nothing was wired.")
-		source = self._resolve_source(target, str(source_path))
+		beside = None
+		with contextlib.suppress(Exception):
+			beside = target.parent()
+		source, refused = _node_to_edit(source_path, beside)
+		if refused is not None:
+			return refused
 		if source is None:
 			return error_result(
 				f"Source node not found: {source_path} (a path, or the name of a node beside "
@@ -2946,22 +3001,6 @@ class TouchDesignerApiService(IApiService):
 			"wire_td_node", target_path, target)
 
 	@staticmethod
-	def _resolve_source(target, source_path: str):
-		"""A path, or a name beside the target (``parent().op(name)``)."""
-		if source_path.startswith("/"):
-			found = td.op(source_path)
-		else:
-			found = None
-			with contextlib.suppress(Exception):
-				found = target.parent().op(source_path)
-			if found is None:
-				with contextlib.suppress(Exception):
-					found = td.op(source_path)
-		if found is None or not getattr(found, "valid", True):
-			return None
-		return found
-
-	@staticmethod
 	def _wire_answer(target, action, i_in, source, i_out, changed, before, undo_report) -> dict:
 		answer = {
 			"action": action,
@@ -2985,15 +3024,18 @@ class TouchDesignerApiService(IApiService):
 		"""Call method on the specified node"""
 
 		self._ensure_restore_point_tracked()
-		node = td.op(node_path)
-		if node is None or not node.valid:
+		node, refused = _node_to_edit(node_path)
+		if refused is not None:
+			return refused
+		if node is None:
 			return error_result(f"Node not found at path: {node_path}")
+		path = str(getattr(node, "path", node_path))
 
 		if not hasattr(node, method):
-			return error_result(f"Method {method} not found on node {node_path}")
+			return error_result(f"Method {method} not found on node {path}")
 		if method in _BRIDGE_UNSAFE_METHODS:
 			refused = _bridge_refusal(
-				getattr(node, "path", node_path), f"calling {method}() on", around=(method == "destroy"))
+				path, f"calling {method}() on", around=(method == "destroy"))
 			if refused is not None:
 				return refused
 
@@ -3003,7 +3045,7 @@ class TouchDesignerApiService(IApiService):
 			return error_result(f"{method} is not a callable method")
 
 		with undo_steps.step(
-			td.ui, "exec_node_method", f"{getattr(node, 'path', node_path)}.{method_name}()"
+			td.ui, "exec_node_method", f"{path}.{method_name}()"
 		) as undo_report:
 			try:
 				result = method(*args, **kwargs)
@@ -3012,7 +3054,7 @@ class TouchDesignerApiService(IApiService):
 				# session dirty (NO seq bump) so recovery state stays honest, then let
 				# the exception propagate to the controller's error path unchanged.
 				# The undo block closes on the way out (utils/undo.py).
-				self._record_failed_mutation("exec_node_method", node_path)
+				self._record_failed_mutation("exec_node_method", _path_now(node, path))
 				raise
 
 		# Ticket 79: the method has run. Whatever reading its return value does (a
@@ -3027,11 +3069,12 @@ class TouchDesignerApiService(IApiService):
 			LogLevel.DEBUG,
 		)
 
-		data = {"result": processed_result}
+		path = _path_now(node, path)
+		data = {"path": path, "result": processed_result}
 		if unread:
 			data["resultError"] = unread
 		data["undo"] = undo_report
-		return self._done_edit(data, "exec_node_method", node_path, lambda: td.op(node_path))
+		return self._done_edit(data, "exec_node_method", path, lambda: td.op(path))
 
 	def exec_python_script(self, script: str, script_id=None) -> Result:
 		"""Execute a Python script directly in TouchDesigner
@@ -3488,21 +3531,21 @@ class TouchDesignerApiService(IApiService):
 		``_MenuWrites``); both are optional."""
 
 		self._ensure_restore_point_tracked()
-		node = td.op(node_path)
-
-		if node is None or not node.valid:
+		node, refused = _node_to_edit(node_path)
+		if refused is not None:
+			return refused
+		if node is None:
 			return error_result(f"Node not found at path: {node_path}")
-		refused = _bridge_refusal(getattr(node, "path", node_path), "changing parameters on")
+		path = str(getattr(node, "path", node_path))
+		refused = _bridge_refusal(path, "changing parameters on")
 		if refused is None:
-			refused = _cooking_off_refusal(getattr(node, "path", node_path), properties)
+			refused = _cooking_off_refusal(path, properties)
 		if refused is not None:
 			return refused
 
 		# One undo step: every parameter written, and the GLSL receipt's docked
 		# `<name>_info` DAT when it makes one (utils/undo.py).
-		with undo_steps.step(
-			td.ui, "update_td_node_parameters", getattr(node, "path", node_path)
-		) as undo_report:
+		with undo_steps.step(td.ui, "update_td_node_parameters", path) as undo_report:
 			menus = _MenuWrites(menu_hints, menu_raw)
 			updated_properties, failed_properties, differs = self._write_properties(
 				node, properties, menus
@@ -3515,8 +3558,9 @@ class TouchDesignerApiService(IApiService):
 				_run_glsl_receipt(node, properties) if updated_properties else None
 			)
 
+		path = _path_now(node, path)  # `name` is an attribute this tool can write
 		result = {
-			"path": node_path,
+			"path": path,
 			"updated": updated_properties,
 			"failed": failed_properties,
 			"message": f"Updated {len(updated_properties)} properties",
@@ -3537,7 +3581,7 @@ class TouchDesignerApiService(IApiService):
 			)
 			if glsl_receipt is not None:
 				result["glslStatus"] = glsl_receipt
-			return self._done_edit(result, "update_td_node_parameters", node_path, node)
+			return self._done_edit(result, "update_td_node_parameters", path, node)
 		else:
 			log_message(
 				f"No properties were updated. Failed: {failed_properties}",

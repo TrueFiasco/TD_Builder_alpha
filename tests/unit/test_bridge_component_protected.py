@@ -57,7 +57,7 @@ class _Op:
         self.par = types.SimpleNamespace(port=types.SimpleNamespace(val=9981))
 
     def destroy(self):
-        self.destroyed = True
+        self.destroyed, self.valid = True, False
 
     def changeType(self, t):
         self.changed.append(t)

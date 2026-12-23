@@ -661,7 +661,7 @@ def test_exec_node_method_failure_marks_dirty_no_seq_bump(
     td = sys.modules["td"]
     _saved_project(td, tmp_path, "proj.toe", b"bytes")
     node = mock.MagicMock(name="node")
-    node.valid = True
+    node.valid, node.path = True, "/x"
     node.cook = mock.Mock(side_effect=RuntimeError("cook exploded"))
     with mock.patch.object(td, "op", return_value=node):
         svc = api_service_mod.TouchDesignerApiService()

@@ -368,7 +368,7 @@ class _Op:
 
     def destroy(self):
         self._ui.undo.change("destroy")
-        self.destroyed = True
+        self.destroyed, self.valid = True, False
 
     def cook(self, force=False):
         return None
@@ -451,6 +451,7 @@ def test_delete_is_one_step(svc, ui, ops, monkeypatch):
     def destroy():
         ui.undo.change("destroy")
         ops["_deleted"].add(node.path)
+        node.valid = False
 
     node.destroy = destroy
     r = svc.delete_node("/project1/noise1")

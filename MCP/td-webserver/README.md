@@ -199,7 +199,8 @@ with two helper objects that hold a reference to it hangs TouchDesigner. It also
 a generator without an end for ever, and evaluates every parameter of every operator in
 a list that a script or a method returns. An edit deletes a parameter's expression when
 the new text comes under another key than `expr` (see "Expressions, binds and
-constants"). Nothing in the client says so: swap the component, and until
+constants"), and takes a path as a pattern: it changes the first node that matches (see
+"The node an edit names"). Nothing in the client says so: swap the component, and until
 then end a script with a text, a number or a list of names, and write an expression as
 `{"mode": "expression", "expr": "..."}`.
 
@@ -323,6 +324,21 @@ When TouchDesigner refuses a write, the parameter gets back the mode and the tex
 an older component left it in the new mode. What `_expressions` gives (see "Reading
 parameters") can be sent back as it is: `eval_error`, `exportOP` and `exportSource` are not
 looked at.
+
+## The node an edit names
+
+`create_td_node` (its parent), `update_td_node_parameters`, `delete_td_node`,
+`wire_td_node` (both ends) and `exec_node_method` change one node each, named by its path.
+TouchDesigner's `op()` takes patterns and gives the first match. Since MCP API 1.20.0 a path
+with a character of a pattern (`* ? ^ [ ] @ "`) or a space in it is refused before anything
+is changed, whatever it matches, and the answer names up to ten nodes it matches. An older
+component changed the first match and answered for the pattern; after a delete it said that
+the delete had failed when the pattern still found another node.
+
+Every other spelling of a path works as before (`/project1/noise1/`,
+`/project1/level1/../noise1`, a path without the first slash). The answer, the edit record
+and the undo step hold the node's own path, after a rename the new one. The reading tools
+take patterns as before.
 
 ## Menu values
 

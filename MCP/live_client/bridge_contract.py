@@ -766,6 +766,13 @@ _ROWS = (
               'an empty expression, deletes the one that is there and says that the value was '
               'read back as asked',
         readme="deletes a parameter's expression when the new text comes under another key"),
+    Capability(
+        key="edit_names_one_node", since="1.20.0", kind="cannot_tell",
+        tools=("create_td_node", "update_td_node_parameters", "delete_td_node", "wire_td_node",
+               "exec_node_method"),
+        shows="nothing the client says: an older component changes the first node a pattern "
+              "matches and gives the path back as it was sent",
+        readme="takes a path as a pattern: it changes the first node that matches"),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

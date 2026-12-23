@@ -1242,6 +1242,14 @@
     for a bind and a constant, a mode without its text and a text without its mode. When
     TouchDesigner itself refuses a write, the parameter gets back the mode and the text it had.
     What `get_td_node_parameters` gives under `_expressions` can be sent back as it is.
+  - **A path in an edit names one node** (ticket 191). `create_td_node`,
+    `update_td_node_parameters`, `delete_td_node`, `wire_td_node` and `exec_node_method` took a
+    pattern and changed the first node that matched. `delete_td_node("/project1/noise*")`
+    deleted one node, answered that the delete had failed because the pattern still found
+    another, and deleted the next one when it was sent again. A path with a character of a
+    pattern or a space in it is now refused, with up to ten nodes it matches. The answer and the
+    edit record hold the node's own path, after a rename the new one. `exec_node_method` answers
+    with the `path` too. The reading tools take patterns as before.
 - **Live bridge, MCP API 1.19.0: a GLSL COMP that does not compile is an error in the error
   tools, and a compiler error keeps the lines that name what is wrong** (ticket 165; rebuilt
   `mcp_webserver_base.tox`, swap or reload the component as the README says).

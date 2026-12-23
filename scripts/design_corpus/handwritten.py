@@ -241,6 +241,22 @@ def designs() -> dict:
         {"name": "glow", "palette": "bloom", "type": "nosuchthing"},
         {"name": "c", "type": "base", "family": "COMP", "operators": [
             {"name": "e", "external_tox": "x.tox", "type": "TOP:madeup"}]}]}
+    # a type or family that is not text, below the top level
+    for label, node in (("true", {"name": "x", "type": True}),
+                        ("a list", {"name": "x", "type": ["noise"]}),
+                        ("true with a family", {"name": "x", "type": True, "family": "TOP"}),
+                        ("a family that is a number",
+                         {"name": "x", "type": "noise", "family": 3})):
+        out[f"type check/not text in a base COMP, {label}"] = in_base(node)
+    out["type check/not text in a containers entry, a number"] = {"containers": [
+        {"name": "c", "operators": [{"name": "x", "type": 5}]}]}
+    out["type check/not text two levels down"] = in_base(
+        {"name": "d", "type": "base", "family": "COMP",
+         "operators": [{"name": "x", "type": {"a": 1}}]})
+    out["type check/not text, the type of a containers entry"] = {"containers": [
+        {"name": "c", "type": 5, "operators": [{"name": "x", "type": "TOP:noise"}]}]}
+    out["type check/not text on a palette component in a base COMP"] = in_base(
+        {"name": "glow", "palette": "bloom", "type": 5})
     # --- file links ------------------------------------------------------------------
     out["files/dat file sync"] = {"operators": [
         {"name": "d1", "type": "text", "family": "DAT", "file": "scripts/d1.py", "sync": True,

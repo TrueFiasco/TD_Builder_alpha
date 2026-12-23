@@ -297,6 +297,61 @@ def test_a_refused_type_is_refused_in_td_validate_s_sentence(server, tmp_path, c
         assert answer["status"] == "ERROR" and sentence in answer["message"], (mode, answer)
 
 
+# ---------------------------------------------------------------------------
+# A type that is not text, below the top level
+# ---------------------------------------------------------------------------
+# td_validate left such a node "to the build, which names it" and called the design valid.
+# The tool's old walk refused it; without that walk the builder met it and stopped on an
+# internal error. Both tools now say the sentence a top-level node gets.
+NOT_TEXT = {
+    "true, in a base COMP": (
+        {"operators": [_base({"name": "x", "type": True})]},
+        "'c/x': \"type\" must be a string", "True"),
+    "a list, in a base COMP": (
+        {"operators": [_base({"name": "x", "type": ["noise"]})]},
+        "'c/x': \"type\" must be a string", "['noise']"),
+    "a number, in a containers entry": (
+        {"containers": [{"name": "c", "operators": [{"name": "x", "type": 5}]}]},
+        "'c/x': \"type\" must be a string", "5"),
+    "true with a family": (
+        {"operators": [_base({"name": "x", "type": True, "family": "TOP"})]},
+        "'c/x': \"type\" must be a string", "True"),
+    "two levels down": (
+        {"operators": [_base(_base({"name": "x", "type": {"a": 1}}, name="d"))]},
+        "'c/d/x': \"type\" must be a string", "{'a': 1}"),
+    "a family that is not text": (
+        {"operators": [_base({"name": "x", "type": "noise", "family": 3})]},
+        "'c/x': \"family\" must be a string", "noise"),
+    "the type of a containers entry": (
+        {"containers": [{"name": "c", "type": 5,
+                         "operators": [{"name": "x", "type": "TOP:noise"}]}]},
+        "'c': \"type\" must be a string", "5"),
+}
+
+
+@pytest.mark.parametrize("case", list(NOT_TEXT))
+def test_a_type_that_is_not_text_is_refused_at_any_depth(server, tmp_path, case):
+    """The answer is the one a top-level node gets: the sentence, and the type as the
+    design wrote it under ``unknown_types``."""
+    design, sentence, written = NOT_TEXT[case]
+    sentences, built = _one_answer(server, tmp_path, design)
+    assert len(sentences) == 1 and sentences[0].startswith(sentence), sentences
+    assert sentences[0].endswith('e.g. "type": "TOP:noise" or "type": "noise" with "family": "TOP".')
+    for mode, answer in built.items():
+        assert answer["status"] == "ERROR" and answer["message"] == sentences[0], (mode, answer)
+        assert "internal error" not in answer["message"]
+        assert answer["unknown_types"] == [written], (mode, answer)
+        assert not list((tmp_path / mode).rglob("*.n")), mode
+
+
+def test_a_palette_component_below_the_top_level_states_no_type_to_judge(server, tmp_path):
+    design = {"operators": [_base({"name": "glow", "palette": "bloom", "type": 5})]}
+    assert _type_sentences(_validate(server, design)) == []
+    for mode in ("toe", "tox"):
+        answer = _build(server, tmp_path, design, mode)
+        assert "unknown_types" not in answer and "must be a string" not in str(answer.get("message"))
+
+
 def test_every_refused_type_of_a_design_is_named(server, tmp_path):
     design = {"operators": [{"name": "a", "type": "TOP:sparkle"}, {"name": "b", "type": "noise"},
                             _base({"name": "x", "type": "CHOP:madeup"})]}

@@ -51,6 +51,14 @@ def _is_component_node(node: Dict[str, Any]) -> bool:
     return bool(node.get("palette") or node.get("external_tox") or node.get("externaltox"))
 
 
+def _key_not_text(node: Dict[str, Any]) -> Optional[str]:
+    """``"type"`` or ``"family"`` when a node gives it and it is not text, else None."""
+    for key in ("type", "family"):
+        if node.get(key) is not None and not isinstance(node.get(key), str):
+            return key
+    return None
+
+
 def extract_component_io(node: Dict[str, Any], family: "OperatorFamily",
                          listed: Optional[Dict[int, dict]] = None) -> Optional[Dict[str, Any]]:
     """Capture a builder node's component interface BEFORE `from_builder` flattens the
@@ -181,11 +189,15 @@ class FormatConverter:
         for key in ("operators", "containers", "connections"):
             if not isinstance(builder_json.get(key) or [], list):
                 problems.append(f'"{key}" must be a list.')
+        listed = []
         for _where, node, problem, _about_type in self._top_level(builder_json):
+            listed.append(node)
             if problem:
                 problems.append(problem)
             else:
                 nodes.append(node)
+        problems.extend(found["message"] for found in self._types_not_text(
+            builder_json, listed, metadata.root_comp, meta))
 
         top_level = builder_json.get("connections") or []
         if not isinstance(top_level, list):
@@ -403,6 +415,37 @@ class FormatConverter:
                     f"{', '.join(_FAMILIES)}, e.g. \"type\": \"TOP:noise\".")
         return None
 
+    def _types_not_text(self, builder_json, top_level, root_comp: str,
+                        meta: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """One ``{"message", "stated"}`` for every node below the top level whose "type" or
+        "family" is given and is not text: the sentence a top-level node gets for it
+        (``_type_problem``), with the node named by its place ('comp1/x'). No token can be
+        read for such a node, so neither tool has a type to judge, and the builder would
+        stop on it without a sentence (ticket 84). A palette / external .tox reference
+        states no type to judge. A design no reader can walk gives nothing: the build
+        names that."""
+        seen = {id(n) for n in top_level}
+        out: List[Dict[str, Any]] = []
+        try:
+            as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
+                      and _design.uses_parent_form(builder_json))
+            for node in _design.read(builder_json, as_tox=as_tox,
+                                     root=root_comp).in_design_order():
+                raw = node.raw
+                if id(raw) in seen or node.kind == "parent" or _is_component_node(raw):
+                    continue
+                key = _key_not_text(raw)
+                if key:
+                    place = node.path[len(root_comp) + 1:] \
+                        if node.path.startswith(root_comp + "/") else node.path
+                    out.append({"message": (
+                        f"'{place}': \"{key}\" must be a string, e.g. \"type\": \"TOP:noise\" "
+                        f"or \"type\": \"noise\" with \"family\": \"TOP\"."),
+                        "stated": raw.get("type")})
+        except Exception:  # noqa: BLE001 -- a design no reader can walk: the build names it
+            pass
+        return out
+
     def _top_level_type(self, node: Dict[str, Any]):
         """(family, type) of a top-level node as its Operator carries them: an explicit
         `family` field or the `family:type` colon-form, any case (the builder upper-cases
@@ -423,8 +466,9 @@ class FormatConverter:
 
           unreadable  one ``{"message", "stated"}`` for each top-level node whose type
                       cannot be read (it is not text, names no family, two, or one that
-                      is none): the sentence ``from_builder`` raises for that node, and
-                      the type as the design wrote it;
+                      is none) and each node below it whose type is not text: the
+                      sentence ``from_builder`` raises for that node, and the type as
+                      the design wrote it;
           operators   every other node the build writes, as the semantic stage reads its
                       type ({"path", "name", "family", "type", "location", ...}): a
                       top-level one as its Operator carries it, the others as
@@ -457,6 +501,8 @@ class FormatConverter:
             operators.append({"path": "/" + name, "name": name.split("/")[-1],
                               "family": family, "type": type_name, "parameters": {},
                               "location": where, "stated": node.get("type")})
+        unreadable.extend(self._types_not_text(
+            builder_json, top_level, meta.get("root_comp", "project1"), meta))
         try:
             as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
                       and _design.uses_parent_form(builder_json))
@@ -474,7 +520,7 @@ class FormatConverter:
         node states (read as a top-level node's are), else those of the token the builder
         writes for it; a container that gives no type is a Container COMP, a palette or
         external .tox placeholder a Base COMP. A node whose type cannot be read at all is
-        left to the build, which names it.
+        not judged here: ``_types_not_text`` has the sentence for it.
 
         ``"parameters"`` is always empty: the semantic stage looks every name it is given
         up in the KB's parameter list, and that check stays at the top level until the
@@ -492,6 +538,8 @@ class FormatConverter:
             family, type_name, placed = "", "", False
             if node.kind == "parent" or _is_component_node(raw):
                 family, type_name = "COMP", "base"
+            elif _key_not_text(raw):
+                continue    # no token to judge: _types_not_text has the sentence for it
             else:
                 try:
                     family, type_name = self._split_family(raw)

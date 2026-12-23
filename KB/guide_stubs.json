@@ -2,7 +2,7 @@
  "about": "Own-words stubs for the guide pages the offline server returns through get_operator_info (ticket 56): the concepts list of KB/operators.json and the markdown guides in KB/wiki_supplemental/. Keyed by the page record's `file`; `page` names the page. `use` and `when` say whether and when an agent building or editing networks should read the page. `source` is the raw file the stub was written about (a path under the offline help folder the KB build reads, kb_build/common.py WIKI_DOCS, or a repo path for a markdown guide) and `source_sha256` its sha256 (a markdown guide: its text with one kind of line end). `text_sha256` is the sha256 of the parsed page text the stub was written from (the record's full_content). The server serves a stub whatever the hashes say and never tells the agent; scripts/check_guide_stubs.py lists the stubs whose source has changed, for a person to rewrite. Read at run time by MCP/server_core/guide_pages.py. No run of 8 words is shared with a page.",
  "written": "2026-12-23",
  "written_from": "kb-v0.2.2 KB/operators.json and the KB/wiki_supplemental guides",
- "how": "Claude Sonnet subagents wrote one stub per page from the stored text (14 batches); redirects, empty pages and duplicates by rule; seven legacy or wiki-system pages by hand; ten reworded by hand on 2026-12-23 to hold no address, path or person's name. Checked: every page covered, 200-450 characters, a 'Read when' sentence, names only from the page, 25 read against their pages, and scripts/check_guide_stubs.py (no run of 8 words shared with the page; no machine or personal data shapes). Sources: today's KB records were parsed from an earlier copy of the same offline help, numbered differently; a named file's source is the file of that name, a numbered file's source was found by the page's name or title and its text; where none was found unambiguously, the entry has no source and only text_sha256.",
+ "how": "Claude Sonnet subagents wrote one stub per page from the stored text (14 batches); redirects, empty pages and duplicates by rule; seven legacy or wiki-system pages by hand; ten reworded by hand on 2026-12-23 to hold no address, path or person's name. Four more reworded by hand on 2026-12-23 (ticket 85: Palette:convolve, Palette:mesh, Render Flag, SRT), where the page text the KB build now reads (kb_build/wiki_pages.py) shared a run of 8 words with them. Checked: every page covered, 200-450 characters, a 'Read when' sentence, names only from the page, 25 read against their pages, and scripts/check_guide_stubs.py (no run of 8 words shared with the page; no machine or personal data shapes). Sources: today's KB records were parsed from an earlier copy of the same offline help, numbered differently; a named file's source is the file of that name, a numbered file's source was found by the page's name or title and its text; where none was found unambiguously, the entry has no source and only text_sha256.",
  "counts": {
   "pages": 714,
   "empty (by rule)": 3,
@@ -16,7 +16,8 @@
   "use: useful": 323,
   "with a source file": 683,
   "parsed-text hash only": 31,
-  "reworded by hand, 2026-12-23": 10
+  "reworded by hand, 2026-12-23": 10,
+  "reworded by hand for the re-read text, 2026-12-23": 4
  },
  "pages": {
   ".htm": {
@@ -3377,7 +3378,7 @@
    "kind": "palette component page",
    "use": "useful",
    "when": "applying a custom convolution kernel for sharpen, blur or edge detection",
-   "stub": "convolve palette component: a simple front end for the Convolve TOP where the Line 1, Line 2 and Line 3 parameters form the convolution matrix. Read when you want quick sharpen, blur or edge-detect effects by typing kernel values. See Convolve TOP for full detail; the page is short and links convolve Ext.",
+   "stub": "convolve palette component: a small front end for the Convolve TOP. Three row parameters of three values each hold the 3x3 kernel, with a divisor for the coefficients and a dry/wet blend with the input. Read when you want quick sharpen, blur or edge-detect effects by typing kernel values. See Convolve TOP for full detail; the page is short and links convolve Ext.",
    "text_sha256": "c3c0ed65bde4a47373c4cad0f784b4a0b58c8228957566244cc736243fb6f169",
    "source": "Palette-convolve.htm",
    "source_sha256": "52644834a68081d28934401073867a2657ad14353de470cedecf9c6e8adbe660"
@@ -3797,7 +3798,7 @@
    "kind": "palette component page",
    "use": "useful",
    "when": "creating a parametric surface SOP from an equation",
-   "stub": "Mesh palette component that builds a SOP from a parametric equation picked with the shape parameter. Read when you need mathematically defined surfaces. For NURBS and Bezier surface types, Rows and Cols define the control hull, so neither may be smaller than the Order in U or V. Shape names are not listed; links mesh Ext.",
+   "stub": "Mesh palette component that builds a SOP from a parametric equation picked with the shape parameter. Read when you need mathematically defined surfaces. For NURBS and Bezier surface types, Rows and Cols set the control hull, so keep each at least as large as the U or V order. The surface itself is picked from the Shape menu; links mesh Ext.",
    "text_sha256": "2eb96205b5f6d3900cc55c29b2f56e3df40798e50c2942de7a3e969ce14d2346",
    "source": "Palette-mesh.htm",
    "source_sha256": "ce40dfe5591e35712e687f25aaa552ed6180809859b7b6ff4ac5bfe59d742210"
@@ -5501,7 +5502,7 @@
    "kind": "guide or concept page",
    "use": "useful",
    "when": "geometry does not appear in a Render TOP",
-   "stub": "The Render Flag, the purple flag on SOPs and Geometry COMPs that picks which SOP gets drawn when rendering (Render TOP, Render Pass TOP). The object must also be listed in the render TOP's 'Geometry' parameter. See also Display Flag and Flag. Read when a 3D object is missing from a render or when setting flags on SOPs inside a Geometry COMP. Short page.",
+   "stub": "The Render Flag, the purple flag on SOPs and Geometry COMPs that picks which SOP gets drawn when rendering (Render TOP, Render Pass TOP). The SOP and the Geometry COMP holding it both need the flag on, and the render node must name that COMP in its Geometry field. See also Display Flag and Flag. Read when a 3D object is missing from a render or when setting flags on SOPs inside a Geometry COMP. Short page.",
    "text_sha256": "c79975a4598ada596d352c4c8b51e320c8896f0536dd159f61ccec0574dce331",
    "source": "Render_Flag.htm",
    "source_sha256": "f32346f80e9a7da933524cf1086d8cb8a63b2dec14aa91f5496872d385af3108"
@@ -5843,7 +5844,7 @@
    "kind": "guide or concept page",
    "use": "situational",
    "when": "streaming video with SRT locally or over the internet",
-   "stub": "SRT streaming with Video Stream Out TOP and Video Stream In TOP in listener or caller roles, chosen by a mode option on the srt address; internet use through router port forwarding with the listener bound to every local address; phone app settings (Haivision Play Pro, latency, encryption off) and the srt-live-server relay. Read when setting up an SRT link.",
+   "stub": "SRT streaming with the Video Stream Out TOP as sender and the Video Stream In TOP as receiver, each in a listener or caller role chosen by a mode option on the srt address; internet use through router port forwarding with the listener bound to every local address; phone app settings (Haivision Play Pro, latency, encryption off) and the srt-live-server relay. Read when setting up an SRT link.",
    "text_sha256": "1c061dded5f1d2fa2b9a110317962fe158a547b529f971e550196dcd1d5e4201",
    "source": "SRT.htm",
    "source_sha256": "75e216235163279728d4bda42b97ba117646035e82349208cbfe2c13565359dc"

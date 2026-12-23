@@ -793,6 +793,27 @@
   Still open: a `.toe` build does not read `"parent"` (it writes the operator at the top
   level and says nothing), and an expression listed at design level that sets a docked
   DAT's parameter is not yet seen by the planner; both belong to ticket 59.
+- **A guide page no longer hides the operator a name stands for, and a bad stub file no
+  longer breaks the lookup** (ticket 85; review of pull request 146, findings 24 and 25).
+  `get_operator_info` answered a name the KB knows only from example networks with the
+  page of that name alone: `chromakey`, `opticalflow`, `pointgenerator` and
+  `pointtransform` gave a palette component page and no word of Chroma Key TOP, Optical
+  Flow TOP, Point Generator POP or Point Transform TOP. A name that is a documented
+  operator's name or TouchDesigner type written without its spaces now answers with that
+  operator, whose `guide_page` names the page (seven names on KB 0.2.2, with `artnet`,
+  `cubemap` and `nvidiaflow`); a name of several operators (`leapmotion`, `oculusrift`)
+  answers with the page and an `operators` list holding the call of each. A build token
+  does not count: `comp` is still the COMP page, not Composite TOP (`TOP:comp`). The 38
+  names still answered by a page alone are listed in `tests/unit/test_guide_pages_kb.py`,
+  so a KB rebuild that moves one fails there; KB build two moves none. A
+  `KB/guide_stubs.json` that is valid JSON of another shape (a list, a text, a number,
+  `{"pages": 7}`) broke every `get_operator_info` and `hybrid_search` call, and an entry
+  that is not an object broke its page. Such a file now counts as missing: operators
+  answer, every page answers with its first words and one line on stderr names the file;
+  a bad entry counts as no stub for its page alone. The KB build stops on such a file, as
+  on a missing one. Four stubs shared a run of eight words with the page text the KB build
+  now reads (pull request 143) and are reworded: `Palette:convolve`, `Palette:mesh` (which
+  no longer says its shapes are not listed), `Render Flag` and `SRT`.
 - **A registered component's on/off switches keep their saved values** (ticket 75).
   `register_component` read a switch as a number from 0 to 1, so a saved `on` or `off` was
   dropped with a warning, and a switch without a saved value came back as `0` or `1`. A

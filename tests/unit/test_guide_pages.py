@@ -509,3 +509,119 @@ def test_the_tracked_stub_file_is_well_formed():
         else:
             assert e["stub"].strip(), key           # a minimal stub, never none
     assert with_source >= len(pages) * 0.9
+
+
+# --- ticket 85: an operator's name written without its spaces ---------------------
+# `chromakey` is Chroma Key TOP without its spaces (its type is chromakeyTOP), and the
+# palette page Palette:chromaKey answers to it too. The graph knows `chromakey` only from
+# example networks, so before this the page answered alone, with no word of the operator.
+_CHROMA = _record("COMP", "Palette-chromaKey.htm", [_sec("Main Content", 30, "key")])
+_LEAP = _record("Leap Motion", "Leap_Motion.htm", [_sec("Main Content", 30, "hand")])
+_JOINED = {"chromakey": ["Chroma Key TOP"], "leapmotion": ["Leap Motion CHOP", "Leap Motion TOP"]}
+
+
+class _GraphWithJoinedNames(_FakeGraph):
+    guide_records = RECORDS + [_CHROMA, _LEAP]
+
+    def get_operator_info(self, name):
+        if name.lower() == "chroma key top":
+            return {"name": "Chroma Key TOP", "family": "TOP", "op_type": "chromakeyTOP",
+                    "summary": "Keys.", "wiki_parameters": {}}
+        if name.lower() in _JOINED:          # known only from example networks
+            return {"name": name, "summary": "No documentation ...", "has_wiki_docs": False,
+                    "has_enriched": False, "has_examples": True}
+        return super().get_operator_info(name)
+
+    def documented_without_spaces(self, name):
+        return list(_JOINED.get(name.lower(), []))
+
+
+def test_an_operators_name_without_spaces_answers_with_the_operator_and_names_the_page(monkeypatch):
+    monkeypatch.setattr(srv, "knowledge_graph", _GraphWithJoinedNames())
+    d = _ask(operator_name="chromakey")
+    assert d["name"] == "Chroma Key TOP" and "page" not in d
+    assert "get_operator_info(operator_name='guide:Palette:chromaKey')" in d["guide_page"]
+    assert "Chroma Key TOP" == _ask(operator_name="chromakey", compact=False)["name"]
+    assert _ask(operator_name="guide:Palette:chromaKey")["page"] == "Palette:chromaKey"
+
+
+def test_a_name_of_several_operators_without_spaces_names_each_beside_the_page(monkeypatch):
+    monkeypatch.setattr(srv, "knowledge_graph", _GraphWithJoinedNames())
+    d = _ask(operator_name="leapmotion")
+    assert d["page"] == "Leap Motion" and d["stub"]
+    assert d["operators"] == ["get_operator_info(operator_name='Leap Motion CHOP')",
+                              "get_operator_info(operator_name='Leap Motion TOP')"]
+
+
+def test_a_name_no_documented_operator_has_still_answers_with_the_page_alone(monkeypatch):
+    monkeypatch.setattr(srv, "knowledge_graph", _GraphWithJoinedNames())
+    d = _ask(operator_name="OSC")
+    assert d["page"] == "OSC" and "operators" not in d
+
+
+def test_only_an_operators_own_name_or_type_counts_as_its_name_without_spaces():
+    import types
+    import unified_graph_query as ugq
+
+    def op(name, fam, cls, token):
+        return {"operator_name": name, "family": fam, "python_class": cls, "build_token": token}
+
+    g = ugq.UnifiedGraphQuery.__new__(ugq.UnifiedGraphQuery)
+    g.wiki_data, g.enhanced_graph_query = {}, types.SimpleNamespace(nodes={})
+    g.enriched_wiki = {
+        "chroma key top": op("Chroma Key TOP", "TOP", "chromakeyTOP_Class", "TOP:chromakey"),
+        "composite top": op("Composite TOP", "TOP", "compositeTOP_Class", "TOP:comp"),
+        "nvidia flex top": op("Nvidia Flex TOP", "TOP", "flexTOP_Class", "TOP:flex"),
+        "leap motion chop": op("Leap Motion CHOP", "CHOP", "leapmotionCHOP_Class", "CHOP:leapmotion"),
+        "leap motion top": op("Leap Motion TOP", "TOP", "leapmotionTOP_Class", "TOP:leapmotion"),
+    }
+    assert g.documented_without_spaces("chromakey") == ["Chroma Key TOP"]
+    assert g.documented_without_spaces("Chroma Key") == ["Chroma Key TOP"]
+    assert g.documented_without_spaces("flex") == ["Nvidia Flex TOP"]      # its type, flexTOP
+    assert g.documented_without_spaces("leapmotion") == ["Leap Motion CHOP", "Leap Motion TOP"]
+    assert g.documented_without_spaces("comp") == []      # TOP:comp is a token, not a name
+    assert g.documented_without_spaces("osc") == [] and g.documented_without_spaces("") == []
+
+
+# --- ticket 85: a stub file of the wrong shape counts as missing --------------------
+_WRONG_SHAPES = ['["x"]', '"pages"', "7", '{"pages": "none"}', '{"pages": 7}']
+
+
+def _log_lines(capsys):
+    return [ln for ln in capsys.readouterr().err.splitlines() if str(gp.STUBS_PATH) in ln]
+
+
+@pytest.mark.parametrize("content", _WRONG_SHAPES)
+def test_a_stub_file_of_the_wrong_shape_counts_as_missing(content, capsys):
+    gp.STUBS_PATH.write_text(content, encoding="utf-8")
+    assert _ask(operator_name="Particle")["name"] == "Particle SOP"       # operators answer
+    d = _ask(operator_name="Extensions")                                  # pages: first words
+    assert d["stub"].startswith("intro0 intro1") and "no stub" in d["stub_note"]
+    assert len(_log_lines(capsys)) == 1                                   # said once, with the file
+
+
+def test_a_stub_entry_of_the_wrong_shape_counts_as_no_stub_for_its_page_alone(capsys):
+    doc = json.loads(json.dumps(STUBS))
+    doc["pages"]["Extensions.htm"] = "a text"
+    doc["pages"]["Books.htm"]["stub"] = 7
+    gp.STUBS_PATH.write_text(json.dumps(doc), encoding="utf-8")
+    assert "no stub" in _ask(operator_name="Extensions")["stub_note"]
+    assert "no stub" in _ask(operator_name="Books")["stub_note"]
+    assert _ask(operator_name="guide:Particle")["stub"].startswith("Particles in TouchDesigner")
+    assert len(_log_lines(capsys)) == 1
+
+
+@pytest.mark.parametrize("doc", [json.loads(c) for c in _WRONG_SHAPES]
+                         + [{"pages": {"Extensions.htm": "a text"}}])
+def test_no_shape_of_stub_file_breaks_a_search_hit(doc):
+    pages = gp.GuidePages(RECORDS, doc, None)
+    hit = {"content": "CONCEPT: Extensions — old. [hydrate: operators.json#concepts]",
+           "metadata": {"type": "concept", "term": "Extensions"}}
+    gp.rewrite_hit(hit, pages)
+    assert hit["read"] == "get_operator_info(operator_name='guide:Extensions')"
+    assert hit["content"].startswith("CONCEPT: Extensions — intro0 intro1")
+
+
+def test_a_good_stub_file_logs_nothing(capsys):
+    assert _ask(operator_name="Extensions")["stub"].startswith("Extensions: Python classes")
+    assert _log_lines(capsys) == []

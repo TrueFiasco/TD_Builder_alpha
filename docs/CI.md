@@ -26,8 +26,8 @@ self-hosted** (pre-CLA public-PR RCE risk).
 system or Python version added or removed; a check against a running TouchDesigner or its file
 tools added, removed or moved in or out of CI; a run recorded on a TouchDesigner build, operating
 system or client that page does not list. The full list is on that page, "When this page
-changes". The docs lint fails when a live acceptance probe or a live eval scenario is not named
-there.
+changes". The docs lint fails when a live acceptance probe, a live eval scenario or the webserver
+component's version on the branch (`MCP API` and its number) is not named there.
 
 **Runner rationale.** The repo is public (hosted minutes are free), so the
 trade is fidelity vs queue time. Local truth is **Windows py3.11**, and the

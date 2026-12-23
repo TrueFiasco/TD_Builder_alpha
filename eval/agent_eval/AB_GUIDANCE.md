@@ -115,7 +115,10 @@ arm.
   second run with the stand-in user config). Still loaded in every arm:
   Claude Code's own `@builtin` plugins (seven on 2.1.354), which come with the
   CLI; `cli_version` is in the identity. Baseline captures before this ran the
-  guided arm with the maintainer's settings loaded.
+  guided arm with the maintainer's settings loaded. The identity's
+  `setting_sources` field records this (`"project"` from ticket 67); a
+  model-lane compare against a run from before it refuses (README,
+  "Versioning & identity").
 - **The maintainer's own skills never reach today's arms.** Before ticket 67
   the CLI loaded them (`~/.claude/skills`, the enabled plugin, claude.ai-synced
   skills: 60 names in the init event), but without the Skill tool the request

@@ -3,40 +3,25 @@
 ## Unreleased
 
 ### Changed
-- **Each live tool is declared once, and what an older webserver component lacks is one
-  table** (ticket 60; the live client, and the schema file inside the webserver
-  component; MCP API stays 1.15.0).
-  A live tool was written in three places in `td_live_client.py`: its schema in the tool
-  list, its handler, and the argument names the handler passed to the webserver. It is
-  now one row of `LIVE_TOOLS` (name, description, arguments, risk class, route, answer
-  function), and one runner does the exchange with TouchDesigner for 23 of the 24 tools
-  (`capture_op_viewer` takes several requests and keeps its own). Adding an argument is
-  one line in the tool's row. Every "this component is older" check, with its version and
-  its sentence, is one row of `CAPABILITIES` in the new
-  `MCP/live_client/bridge_contract.py` (49 rows, MCP API 1.5.0 to 1.15.0); the checks
-  still read the reply, never the version number. **No tool name, description, schema or
-  answer changed.** Before the client was touched, 736 calls were recorded with the
-  requests they send (every tool, every older-component case, the refusals and the
-  failures); the recording is the same after every commit
-  (`tests/fixtures/live_answers/`, checked by
-  `tests/unit/test_live_answers_recorded.py`, re-made with
-  `py -3.11 tests/unit/record_live_answers.py`). New tests in
-  `tests/unit/test_bridge_contract.py`: a reply without a row's field gives exactly that
-  row's sentence and a reply with it gives none; every version paragraph of the webserver
-  README has a row; `MCP/live_tool_risk.json` agrees with the rows (the hard-coded 24 in
-  two tests is gone); every row's route is one the webserver registers; `openapi.yaml`
-  declares what a row sends and carries the component's version. That last check found
-  the schema file behind the code in five places, corrected here: `create_node` gains
-  `parameters`, `get_node_errors` gains `recurse`, the class-list and module-help routes
-  gain `mode`, and `info.version` says 1.15.0 (it said 1.6.0). The webserver passes every
-  parameter to its handler whatever the schema declares, so no route answers differently;
-  `mcp_webserver_base.tox` was rebuilt because it carries the schema. A project gets the
-  corrected file with its next component swap; there is no reason to swap for this alone.
-  Checked on TouchDesigner 2025.33550: all 24 tools through the client as it was and
-  through the new one, against the rebuilt component on its own port (29 calls each).
-  Both sent the same requests, and each, given the other's raw replies, gave the other's
-  answer byte for byte. Against the installed 1.14.0 component the new client's 21 calls
-  carried no "older component" sentence.
+- **KB build: a page's search entry holds its written stub and the call that reads it**
+  (ticket 56, after ticket 73; build code only, takes effect at the next KB rebuild, no KB
+  was built here). `kb_build/ingest_concepts.page_stub` takes the stub of the tracked
+  `KB/guide_stubs.json` first (source `guide_stub`; never shortened), looked up by the
+  record's `file` with the server's own rule, so an entry and the page's answer carry the
+  same stub. The entry ends in `[read: get_operator_info(operator_name='guide:<page>')]`
+  in place of `[hydrate: operators.json#concepts]`; a term that is no page, a redirect and
+  an empty page point nowhere. The lock (`sources.lock.json`) names `KB/guide_stubs.json`.
+  On the real inputs, read again as the second build reads them: 790 concept rows, same ids
+  in the same order; every text changes at its end, and 652 take a written stub (405 stub
+  terms that are a page, all 247 page entries). Every call resolves on the server.
+  - *One stub rule for every file.* A stub is used only for the page whose title it names
+    (a second copy's "(file)" suffix aside), at build and at answer time. A help copy can
+    put another page in a file: in the build's copy `Palette-webSvg.htm` holds the
+    Palette:SVG page, and now takes that page's stub, not the one written for webSvg. The
+    rule that a named file kept its stub whatever its title is gone; on today's KB no stub
+    moves.
+  - *A search hit of a rebuilt KB* keeps the text the build wrote; its call becomes the
+    `read` field, so a hit has one shape on today's KB and on a rebuilt one.
 - **KB build: guide and page text reaches search** (ticket 73; build code only, takes
   effect at the next KB rebuild, no KB was built here). Five faults ticket 56's count found:
   - *Authoring guides are split, not cut.* Every section of the ten `Write a …` guides was
@@ -84,6 +69,40 @@
   Not changed: how a page is returned to an agent (ticket 56), the stub entries, and every
   other section's chunks. The next rebuild moves `chunk_count`, the `guides` and `concepts`
   counts of `KB/manifest.json` and `collection_count` in `eval/baseline.json`.
+- **Each live tool is declared once, and what an older webserver component lacks is one
+  table** (ticket 60; the live client, and the schema file inside the webserver
+  component; MCP API stays 1.15.0).
+  A live tool was written in three places in `td_live_client.py`: its schema in the tool
+  list, its handler, and the argument names the handler passed to the webserver. It is
+  now one row of `LIVE_TOOLS` (name, description, arguments, risk class, route, answer
+  function), and one runner does the exchange with TouchDesigner for 23 of the 24 tools
+  (`capture_op_viewer` takes several requests and keeps its own). Adding an argument is
+  one line in the tool's row. Every "this component is older" check, with its version and
+  its sentence, is one row of `CAPABILITIES` in the new
+  `MCP/live_client/bridge_contract.py` (49 rows, MCP API 1.5.0 to 1.15.0); the checks
+  still read the reply, never the version number. **No tool name, description, schema or
+  answer changed.** Before the client was touched, 736 calls were recorded with the
+  requests they send (every tool, every older-component case, the refusals and the
+  failures); the recording is the same after every commit
+  (`tests/fixtures/live_answers/`, checked by
+  `tests/unit/test_live_answers_recorded.py`, re-made with
+  `py -3.11 tests/unit/record_live_answers.py`). New tests in
+  `tests/unit/test_bridge_contract.py`: a reply without a row's field gives exactly that
+  row's sentence and a reply with it gives none; every version paragraph of the webserver
+  README has a row; `MCP/live_tool_risk.json` agrees with the rows (the hard-coded 24 in
+  two tests is gone); every row's route is one the webserver registers; `openapi.yaml`
+  declares what a row sends and carries the component's version. That last check found
+  the schema file behind the code in five places, corrected here: `create_node` gains
+  `parameters`, `get_node_errors` gains `recurse`, the class-list and module-help routes
+  gain `mode`, and `info.version` says 1.15.0 (it said 1.6.0). The webserver passes every
+  parameter to its handler whatever the schema declares, so no route answers differently;
+  `mcp_webserver_base.tox` was rebuilt because it carries the schema. A project gets the
+  corrected file with its next component swap; there is no reason to swap for this alone.
+  Checked on TouchDesigner 2025.33550: all 24 tools through the client as it was and
+  through the new one, against the rebuilt component on its own port (29 calls each).
+  Both sent the same requests, and each, given the other's raw replies, gave the other's
+  answer byte for byte. Against the installed 1.14.0 component the new client's 21 calls
+  carried no "older component" sentence.
 - **One reader for what TouchDesigner reports as wrong** (ticket 61; webserver component
   MCP API 1.15.0, rebuilt `mcp_webserver_base.tox`; swap the component as for 1.6.0
   below). `get_td_node_errors`, `get_cook_errors`, `get_error_summary`,
@@ -103,6 +122,14 @@
   by the same rule as the error tools; on 2025.33550 a walk from the root left them out
   already (measured: 847 operators both ways), so its answers are the same there.
   `GLSL COMPILE FAILED` and `GLSL COMPILE OK` read as before.
+- **The guard on KB notes checks the names and menu words inside the texts** (review of 23
+  December, findings 11 and 12; build inputs and tests only). Until now a wrong menu word or
+  a misspelt parameter in a note passed. Now every operator a note or recipe is keyed to,
+  every parameter written as `name='word'`, quoted or bare, and every quoted menu word is
+  checked against what TouchDesigner 2025.33550 has; a word that only looks like a name is on
+  a short list with its reason. All notes and recipes so far pass unchanged. And a KB build
+  refuses to start from a registry that already holds the build's notes (a published
+  `KB/operators.json`): a removed note would stay in it, a reworded one appear twice.
 - **A failing search test on a pull request now shows red** (defect-remediation ticket
   27). The `retrieval-pr` job runs the search tests on pull requests that touch the
   search code or the KB. It was on trial: it showed green whatever the tests did. The
@@ -117,7 +144,7 @@
   TouchDesigner whose file tools the repo uses, and two expectations that had gone stale
   unseen are corrected against the shipped files. It also records a fault it found, as an
   expected failure: the parser reads an on/off switch as a number and drops its saved
-  value.
+  value (fixed since, ticket 75).
 - **A `.toe` build embeds its shader text by default** (ticket 72; behaviour change, owner
   ruling 2026-12-23: "Embed by default"). A `.toe` built with no `standalone` key is now
   one self-contained file, as a `.tox` already was: its docked shader, script and table
@@ -525,11 +552,6 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
-- **`get_mutation_status` named the wrong version to an older component** (ticket 60).
-  Asked for a kept script result, a webserver component that keeps none answered "that
-  needs MCP API 1.10.0 or newer". Script results arrived with 1.14.0, so a project on
-  1.10.0 to 1.13.0 was told a version it already had. The sentence now says 1.14.0. The
-  new table test found it: a row's sentence may name only its row's version.
 - **A script's `project.save` is checked against the file TouchDesigner really writes**
   (ticket 64; webserver component MCP API 1.15.0). `execute_python_script` refuses a
   `project.save()` that could open TouchDesigner's overwrite dialog, which stops every
@@ -543,6 +565,11 @@
   while TouchDesigner's Increment Filename preference is on (it is 1) a save writes the
   number after the one asked.` and names `save_td_project(mode="increment")`, as the
   other two do.
+- **`get_mutation_status` named the wrong version to an older component** (ticket 60).
+  Asked for a kept script result, a webserver component that keeps none answered "that
+  needs MCP API 1.10.0 or newer". Script results arrived with 1.14.0, so a project on
+  1.10.0 to 1.13.0 was told a version it already had. The sentence now says 1.14.0. The
+  new table test found it: a row's sentence may name only its row's version.
 - **Smaller faults of the live tools, each with its test** (ticket 68; MCP API 1.15.0).
   - `create_td_node`: the review expected TouchDesigner to clean a name such as
     `noise 1` to `noise_1`, so that a call sent again after a timeout would make a
@@ -671,6 +698,15 @@
   Still open: a `.toe` build does not read `"parent"` (it writes the operator at the top
   level and says nothing), and an expression listed at design level that sets a docked
   DAT's parameter is not yet seen by the planner; both belong to ticket 59.
+- **A registered component's on/off switches keep their saved values** (ticket 75).
+  `register_component` read a switch as a number from 0 to 1, so a saved `on` or `off` was
+  dropped with a warning, and a switch without a saved value came back as `0` or `1`. A
+  switch now has its own type (`"type_class": "toggle"`) and its default is `on` or `off`,
+  the words TouchDesigner saves; one set by an expression keeps the expression. In the
+  palettes of 2025.33070 and 2025.33550 the lost values go from 225 to 0, and no other
+  kind of parameter reads differently. A component you registered earlier keeps its old
+  record until you register it again. The shipped KB does not change: the palette harvest
+  does not use this parser.
 - **A nightly replay compare that compared too little is red** (ticket 67). It exited 0
   on `compared 0, skipped 21`. `--compare` now exits 4 when fewer scenarios were
   compared than `--min-compared` (default 1), and the nightly passes 5, the number a
@@ -696,6 +732,25 @@
   no KB, but ran only in the nightly KB job, so a pull request that removed a
   trial-isolation guard passed CI. The hermetic lane now runs `eval/agent_eval/tests`
   with a pass floor.
+- **Ticket 67's review follow-ups** (code review 2026-12-23, range 2):
+  - A scenario recorded below 5/5 that is not a gate scenario no longer counts as
+    compared: a FAIL there cannot turn the run red. Before, five such scenarios all
+    failing exited 0 with "compared 5". A gate scenario still counts at any pass rate,
+    and its FAIL is now red in the compare as well as in the sweep. Tonight's five
+    are at 5/5 and are gates, so the nightly's number stays five. If ticket 32's
+    re-capture records s18 at 4/5, it stays out.
+  - New hard identity field `setting_sources`. A model-lane compare against the
+    committed baseline, captured with the maintainer's user settings loaded, is now
+    refused instead of passing unremarked. No baseline was re-stamped.
+  - The pull-request step's floor is read from pytest's summary line, not from the
+    first "N passed" in the log. It is now `EVAL_TESTS_FLOOR`, 245, and
+    `tests/unit/test_ci_eval_steps.py` fails unless it equals the harness tests
+    collected without the new `requires_toecollapse` marker. That file runs in the
+    plain hermetic step, so removing the eval step no longer passes its own pull
+    request. It also runs both agent-eval steps' shell text with each outcome.
+  - `docs/CI.md` and `docs/WHAT_IS_TESTED.md` name the step and its floor, and the
+    Lane R exit list names 4. The floors table's last row, cut off by a blank line,
+    is back in the table.
 - **The skill installer stays inside the skill folders it manages** (ticket 69,
   `scripts/install_skills.py`). A damaged manifest could steer a delete out of them:
   a file entry `"../x"` deleted a file beside the skill folder, and an absolute entry

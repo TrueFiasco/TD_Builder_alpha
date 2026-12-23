@@ -30,7 +30,6 @@ from pathlib import Path
 import pytest
 
 AGENT_EVAL_DIR = Path(__file__).resolve().parents[1]
-REPO_ROOT = AGENT_EVAL_DIR.parents[1]
 sys.path.insert(0, str(AGENT_EVAL_DIR))
 
 import run_agent_eval as R  # noqa: E402
@@ -127,9 +126,6 @@ def test_every_arm_loads_project_settings_only(arm, live):
     assert "--settings" not in cmd and "--plugin-dir" not in cmd
 
 
-def test_these_tests_run_on_every_pull_request():
-    """They need no KB, yet ran only in the nightly KB job, so a pull request
-    that deleted the auto-memory isolation passed pull-request CI."""
-    ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    hermetic = ci.split("\n  hermetic:", 1)[1].split("\n  engine-kb:", 1)[0]
-    assert "python -m pytest eval/agent_eval/tests" in hermetic
+# That these tests run on every pull request is checked in
+# tests/unit/test_ci_eval_steps.py: here, it ran only inside the step it
+# guards (code review 2026-12-23, range 2, nit 16).

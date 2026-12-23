@@ -387,7 +387,7 @@ def test_the_monitor_says_which_read_failed(errors_service, net, monkeypatch):
 
 GLSL1_STATUS = {
     "node_path": "/project1/glsl1", "op_type": "glslTOP", "is_glsl": True,
-    "ok": False, "compiled": False, "compile_failed": True,
+    "ok": False, "compiled": False, "compile_failed": True, "cooking_off": None,
     "errors": [],
     "warnings": [f"{BANNER} (/project1/glsl1)"],
     "compiler_log": COMPILE_LOG,
@@ -422,7 +422,7 @@ def test_glsl_status_of_a_shader_file(glsl_service):
 def test_glsl_status_of_an_operator_that_is_no_shader(glsl_service, net):
     same(glsl_service.get_glsl_status("/project1/null1")["data"], {
         "node_path": "/project1/null1", "op_type": "nullTOP", "is_glsl": False,
-        "ok": False, "compiled": False, "compile_failed": False,
+        "ok": False, "compiled": False, "compile_failed": False, "cooking_off": None,
         "errors": ["Not enough sources specified. (/project1/null1)"], "warnings": [],
         "compiler_log": "", "compiler_errors": [], "shader_sources": [], "shader_pars": [],
         "unused_shader_pars": [],

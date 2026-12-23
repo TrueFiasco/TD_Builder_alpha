@@ -717,6 +717,14 @@ _ROWS = (
               "read, so one long compile goes over it, and names the GLSL COMPs it left out",
         readme="calls a GLSL COMP whose shader does not compile clean"),
     Capability(
+        key="glsl_cooking_off", since="1.19.0", kind="cannot_tell",
+        tools=("create_td_node", "get_glsl_status", "update_td_node_parameters"),
+        shows="nothing: with cooking off on a GLSL operator or on a component above it an "
+              "older component reads the Info DAT text of the last compile as the present "
+              'result, so a shader broken since is "ok" (a current one names where cooking '
+              'is off as "cooking_off" and gives no "ok")',
+        readme="calls a GLSL operator whose cooking is off ok"),
+    Capability(
         key="glsl_error_lines", since="1.19.0", kind="does_it_here",
         tools=("get_glsl_status",),
         shows='a "compiler_errors" entry ends in a colon: the lines that belong to it are '

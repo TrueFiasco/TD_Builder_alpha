@@ -190,6 +190,8 @@ It also calls a GLSL COMP whose shader does not compile clean in
 `get_td_node_errors`, `get_cook_errors` and `get_error_summary` (see "One reader for
 errors"). Nothing in those answers shows it, so nothing is said there:
 `get_glsl_status` on the GLSL COMP names the error with any component.
+And it calls a GLSL operator whose cooking is off ok when the last compile was, also
+after its shader was broken since. Nothing in the answer shows that either.
 
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
@@ -691,13 +693,15 @@ right. Nothing tells beforehand whether a read will cook. Measured on 2025.33550
 December 2026, the machine under full load): 0.005 ms and no cook when nothing had
 changed; 24 ms and 537 ms, once each, for the first read after a changed shader. A
 scan therefore begins no further read once its reads have taken 50 ms. The limit is
-looked at before each read, so one long compile goes over it. The GLSL COMPs that
-were not checked are named, each with the reason:
+looked at before each read, so one long compile goes over it. The GLSL COMPs a scan
+has read before come first: most of them have not changed, so a failure that was
+listed once stays listed while new shaders compile. The GLSL COMPs that were not
+checked are named, each with the reason:
 
 | Reason | What it means |
 |---|---|
 | `left for the next call` | the compiles before it took 50 ms; asking again goes further, since a shader that is compiled is read at once |
-| `cooking is switched off` | on the GLSL COMP or a component above it: its text may be of an older shader (not measured), so it is not read |
+| `cooking is switched off on <path>` | on the GLSL COMP or a component above it: the Info DAT keeps the text of the last compile, so it is not read |
 | `no compile result to read` | no Info DAT is docked to it, or the text of its Info DAT holds no compile result |
 
 They are in `glslNotChecked` of `get_td_node_errors` and `glsl_not_checked` in the
@@ -707,6 +711,13 @@ is no new problem there. Those that the read after the edit left for the next ca
 named in a line of their own, since the edit may have broken them. A failure that only
 the read after the edit reached is reported with `(not checked before the edit, so it
 may be older)`.
+
+With cooking off, on a GLSL COMP or on a component above it, its Info DAT still said
+"Compiled Successfully" after the shader was broken and still held the error after it
+was repaired; `cook(force=True)` changed neither. With cooking on again the next read
+was right (measured on 2025.33550, 23 December 2026). So since 1.19.0
+`get_glsl_status` and the receipt after an edit name the place in `cooking_off` and give
+no `ok` and no `compiled` there. The client says NOT COMPILED, COOKING IS OFF.
 
 What a scan costs, measured in the same run, three times each: 28 to 37 ms for the
 errors, warnings and script errors from `/`, and 0.9 to 1.0 ms without TouchDesigner's

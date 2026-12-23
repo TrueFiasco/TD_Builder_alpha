@@ -646,6 +646,10 @@ def _glsl_status_note(gs) -> str:
         if stage:
             lines.append(stage)
         return "\n".join(lines) + _missing_output_attrs_note(gs)
+    if gs.get("cooking_off") and not gaps:
+        return (f"\n\n⚠️ Cooking is switched off on `{gs['cooking_off']}`, so `{node}` was not "
+                "compiled after this edit. This is not a pass. Switch cooking on and read it "
+                "with get_glsl_status.") + _missing_output_attrs_note(gs)
     if gs.get("compile_failed"):
         lines = [f"\n\n❌ GLSL COMPILE FAILED on `{node}` after this edit:"]
         for ln in (gs.get("compiler_errors") or [])[:10]:
@@ -864,7 +868,8 @@ def _glsl_none_set(s: dict, capital: bool = True) -> str:
 
 def _glsl_verdict(s: dict, receipt: bool = False) -> str:
     """What one GLSL status comes to: ``missing`` (a shader DAT is not there or is
-    empty, or no parameter names one), ``failed``, ``unchecked`` (the op has no
+    empty, or no parameter names one), ``cooking_off`` (what the Info DAT says may be of
+    an older shader, MCP API 1.19.0), ``failed``, ``unchecked`` (the op has no
     shader DAT parameter and no compile result), ``no_result`` (the Info DAT says
     neither success nor failure), ``older`` (a receipt that cannot tell),
     ``op_errors`` or ``ok``.
@@ -874,6 +879,8 @@ def _glsl_verdict(s: dict, receipt: bool = False) -> str:
     a compile error at the next, and the missing shader is the cause of both."""
     if _glsl_shader_gaps(s):
         return "missing"
+    if s.get("cooking_off"):
+        return "cooking_off"
     if s.get("compile_failed") or s.get("compiler_errors"):
         return "failed"
     compiled = _glsl_compiled(s)
@@ -1580,6 +1587,14 @@ def _glsl_status_lines(s: dict) -> list:
     verdict = _glsl_verdict(s)
     if verdict == "failed":
         lines = [f"❌ GLSL COMPILE FAILED: {where}"]
+    elif verdict == "cooking_off":
+        old_errors = s.get("compile_failed") or s.get("compiler_errors")
+        lines = [f"⚠️ NOT COMPILED, COOKING IS OFF: {where}",
+                 f"  Cooking is switched off on `{s['cooking_off']}`, so TouchDesigner has not "
+                 "compiled what changed since. This is not a pass. Switch cooking on and ask "
+                 "again.",
+                 "  The last compile, perhaps of an older shader, reported "
+                 + ("the errors below." if old_errors else "no error.")]
     elif verdict == "missing":
         lines = [f"⚠️ MISSING SHADER: {where}"]
         lines.extend("  " + gap for gap in _glsl_shader_gaps(s) or [_glsl_none_set(s)])
@@ -1651,11 +1666,13 @@ def _answer_get_glsl_status(data: dict, arguments: dict, sent: dict):
         # A compile error that came with a missing shader is read as the missing shader.
         head = ("❌ GLSL COMPILE FAILED"
                 if "failed" in verdicts
-                or (d.get("compile_failed", not verdicts) and "missing" not in verdicts)
+                or (d.get("compile_failed", not verdicts)
+                    and not {"missing", "cooking_off"} & set(verdicts))
                 else "✅ ALL SHADERS COMPILE OK"
                 if all_ok and verdicts and all(v == "ok" for v in verdicts)
                 else "⚠️ NOT EVERY SHADER WAS COMPILED"
-                if any(v in ("missing", "unchecked", "no_result") for v in verdicts)
+                if any(v in ("missing", "cooking_off", "unchecked", "no_result")
+                       for v in verdicts)
                 else "⚠️ SHADERS COMPILE, BUT AN OP HAS ERRORS")
         lines = [f"{head} — shader file {d.get('file_path')}"]
         lines.append(f"Checked: {', '.join(d.get('checked_ops') or [])} "

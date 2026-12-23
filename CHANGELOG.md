@@ -1228,7 +1228,12 @@
     reads have taken 50 ms; one long compile can go over that. A GLSL COMP that was left for
     the next call, has its cooking switched off or has no compile result to read is named as
     not checked, with the reason and the advice to call `get_glsl_status`. An older component
-    says nothing of it.
+    says nothing of it. The GLSL COMPs a scan has read before come first, so a failure once
+    listed stays listed while new shaders compile.
+  - With cooking off, on a GLSL operator or on a component above it, the Info DAT keeps the text
+    of the last compile. `get_glsl_status` and the receipt after an edit said OK there for a
+    shader that had been broken since. They now say that cooking is off, and where, and give no
+    OK. An older component still says OK.
   - The error check after a live edit does not call a GLSL COMP that is not checked a new
     problem. Those the limit left out are named in a line of their own, since the edit may have
     broken them. A failure that only the read after the edit reached is reported with its place

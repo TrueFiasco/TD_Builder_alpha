@@ -39,10 +39,14 @@ with plain stand-ins.
   ``scriptErrors()`` stay empty, and only the Info DAT holds the compiler's lines
   (measured on 2025.33550, ticket 165). No Info DAT is made for it. Reading the text
   can compile the shader: TouchDesigner cooks the GLSL COMP for the read when something
-  changed since its last cook, and not otherwise, so the text is always right. Measured:
+  changed since its last cook, and not otherwise, so the text is right. Measured:
   0.005 ms when nothing changed, 24 and 537 ms after a changed shader. No member tells
   beforehand which it is, so ``collect`` begins no further read once they have taken
-  ``GLSL_READ_LIMIT_MS``. One long compile can go over that.
+  ``GLSL_READ_LIMIT_MS``. One long compile can go over that. Those read before come
+  first: most of them have not changed, so a failure once listed stays listed.
+* With cooking off, on the operator or on a component above it, the Info DAT keeps the
+  text of the last compile, and ``cook(force=True)`` does not renew it (measured on a
+  GLSL COMP). Such a text says nothing about the shader as it is now.
 """
 
 import time
@@ -217,7 +221,7 @@ GLSL_READ_LIMIT_MS = 50
 
 # Why the shader of one was not checked.
 GLSL_NO_RESULT = "no compile result to read"
-GLSL_COOKING_OFF = "cooking is switched off"      # the text may be of an older shader
+GLSL_COOKING_OFF = "cooking is switched off on {}"
 GLSL_LEFT = "left for the next call"
 
 _GLSL_BLIND_NOTE = (
@@ -230,9 +234,15 @@ _GLSL_LEFT_NOTE = (
 	"is read at once."
 )
 
+_GLSL_COOKING_NOTE = (
+	" Where cooking is switched off, switch it on first: until then the compile result is "
+	"that of an older shader."
+)
+
 _GLSL_LINES_SHOWN = 10
 
 _clock = time.perf_counter
+_glsl_read_before = set()      # paths; one that is gone or renamed does no harm
 
 
 def is_silent_glsl_op(op: Any) -> bool:
@@ -241,20 +251,22 @@ def is_silent_glsl_op(op: Any) -> bool:
 
 def glsl_unread_note(unread: List[Dict[str, str]]) -> str:
 	"""What the error tools say about the GLSL COMPs ``collect`` did not check."""
-	left = any(entry["why"] == GLSL_LEFT for entry in unread)
-	return _GLSL_BLIND_NOTE + (_GLSL_LEFT_NOTE if left else "")
+	reasons = {entry["why"] for entry in unread}
+	return (_GLSL_BLIND_NOTE + (_GLSL_LEFT_NOTE if GLSL_LEFT in reasons else "")
+			+ (_GLSL_COOKING_NOTE if reasons - {GLSL_LEFT, GLSL_NO_RESULT} else ""))
 
 
-def can_cook(op: Any) -> bool:
-	"""False when cooking is switched off on ``op`` or on a component above it."""
+def cooking_off_at(op: Any) -> Optional[str]:
+	"""The path where cooking is switched off for ``op``: its own or that of the nearest
+	component above it. None when it can cook."""
 	try:
 		while op is not None:
 			if getattr(op, "allowCooking", True) is False:
-				return False
+				return str(getattr(op, "path", ""))
 			op = op.parent()
 	except Exception:  # noqa: BLE001
 		pass
-	return True
+	return None
 
 
 def glsl_result(op: Any) -> Dict[str, Any]:
@@ -540,18 +552,21 @@ def collect(
 	if "glsl_info" in wanted:
 		# Named already, should another build report it as it does for a GLSL TOP.
 		named = {f["path"] for f in found if is_compile_failure_message(f["message"])}
+		silent = [(str(getattr(op, "path", "")), op) for op in comps if is_silent_glsl_op(op)]
+		silent.sort(key=lambda pair: pair[0] not in _glsl_read_before)
 		begun = _clock()
-		for op in comps:
-			path = str(getattr(op, "path", ""))
-			if not is_silent_glsl_op(op) or path in named:
+		for path, op in silent:
+			if path in named:
 				continue
-			if not can_cook(op):
-				glsl_unread.append({"path": path, "why": GLSL_COOKING_OFF})
+			off = cooking_off_at(op)
+			if off is not None:
+				glsl_unread.append({"path": path, "why": GLSL_COOKING_OFF.format(off)})
 				continue
 			if (_clock() - begun) * 1000 >= GLSL_READ_LIMIT_MS:
 				glsl_unread.append({"path": path, "why": GLSL_LEFT})
 				continue
 			result = glsl_result(op)
+			_glsl_read_before.add(path)
 			if result["errors"]:
 				found.append({
 					"kind": "glsl_info", "path": result["path"], "named": None, "found": True,

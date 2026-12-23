@@ -43,7 +43,9 @@ NOTE = ("TouchDesigner reports no error for a GLSL COMP whose shader does not co
         "of these may be broken: call get_glsl_status on it.")
 FURTHER = (" Those left for the next call were not read because the compiles before them took "
            "50 ms: asking again goes further, since a shader that is compiled is read at once.")
-NO_RESULT, COOKING_OFF, LIMIT = ("no compile result to read", "cooking is switched off",
+SWITCH_ON = (" Where cooking is switched off, switch it on first: until then the compile result "
+             "is that of an older shader.")
+NO_RESULT, COOKING_OFF, LIMIT = ("no compile result to read", "cooking is switched off on {}",
                                  "left for the next call")
 
 
@@ -245,6 +247,7 @@ def changed(monkeypatch, **costs) -> tuple:
     monkeypatch.setattr(api, "td", tree)
     collector = api.collect_findings.__globals__
     monkeypatch.setitem(collector, "_clock", clock)
+    monkeypatch.setitem(collector, "_glsl_read_before", set())
     return tree, clock
 
 
@@ -271,6 +274,18 @@ def test_the_limit_is_looked_at_before_each_read(monkeypatch):
     assert data["glslNotChecked"] == named(("b", LIMIT), ("c", LIMIT))
 
 
+def test_the_ones_read_before_come_first(monkeypatch):
+    """Found on port 9982: a failure one call had listed was "left for the next call" in
+    a later one, behind new expensive shaders. Reading it again costs nothing."""
+    _tree, clock = changed(monkeypatch, a=400.0, b=400.0, c=5.0)
+    read = api.TouchDesignerApiService().get_node_errors
+    assert [e["nodePath"] for e in read("/project1/c")["data"]["errors"]] == ["/project1/c"]
+    data = read("/project1")["data"]
+    assert clock.reads == ["c", "c", "a"]
+    assert [e["nodePath"] for e in data["errors"]] == ["/project1/c"]
+    assert data["glslNotChecked"] == named(("b", LIMIT))
+
+
 def test_unchanged_ones_are_all_read(monkeypatch):
     _tree, clock = changed(monkeypatch, a=0.005, b=0.005, c=0.005)
     data = api.TouchDesignerApiService().get_node_errors("/project1")["data"]
@@ -286,13 +301,54 @@ def test_the_python_exceptions_compile_nothing(net, monkeypatch):
 
 # ---- cooking off: the text may be old --------------------------------------------------------
 
+# Measured on 2025.33550 (port 9982): with cooking off on the GLSL COMP or on a component
+# above it the Info DAT keeps the text of the last compile, after a break and after a
+# repair, and cook(force=True) does not renew it. With cooking on again it is right.
+
 @pytest.mark.parametrize("where", ["/project1/broken", "/project1", "/"])
 def test_one_that_cannot_cook_is_not_read(net, where):
     net.op(where).allowCooking = False
     clock = Clock(net, {"broken": 5.0})
     data = api.TouchDesignerApiService().get_node_errors("/project1")["data"]
     assert clock.reads == [] and data["glslCompileFailureCount"] == 0
-    assert named(("broken", COOKING_OFF))[0] in data["glslNotChecked"]
+    assert named(("broken", COOKING_OFF.format(where)))[0] in data["glslNotChecked"]
+    assert data["glslNote"] == NOTE + SWITCH_ON
+
+
+@pytest.mark.parametrize("where", ["/project1/healthy", "/project1"])
+def test_get_glsl_status_gives_no_ok_with_cooking_off(net, where):
+    """It said "GLSL COMPILE OK" about a shader that had been broken since."""
+    service = glsl.GlslStatusService()
+    before = service.get_glsl_status("/project1/healthy")["data"]
+    assert before["ok"] is before["compiled"] is True and before["cooking_off"] is None
+    net.op(where).allowCooking = False
+    now = service.get_glsl_status("/project1/healthy")["data"]
+    assert now["ok"] is now["compiled"] is False and now["cooking_off"] == where
+    assert now["compile_failed"] is False           # what the text says, and no more
+    receipt = service.receipt_for_mutation(net.op("/project1/healthy"), {"pixeldat": "x"})
+    assert receipt["cooking_off"] == where and receipt["compiled"] is False
+
+
+@pytest.mark.parametrize("case_id, text", [
+    ("glsl.cooking_off", "⚠️ NOT COMPILED, COOKING IS OFF: `/project1/glsl1` (glslTOP)\n"
+     "  Cooking is switched off on `/project1`, so TouchDesigner has not compiled what changed "
+     "since. This is not a pass. Switch cooking on and ask again.\n"
+     "  The last compile, perhaps of an older shader, reported no error."),
+    ("glsl.cooking_off_failed", "⚠️ NOT COMPILED, COOKING IS OFF: `/project1/glsl1` (glslTOP)\n"
+     "  Cooking is switched off on `/project1/glsl1`, so TouchDesigner has not compiled what "
+     "changed since. This is not a pass. Switch cooking on and ask again.\n"
+     "  The last compile, perhaps of an older shader, reported the errors below.\n"
+     "**Compiler errors:**\n  - ERROR: 0:3: 'x' : undeclared identifier"),
+    ("update.glsl_cooking_off", "⚠️ Cooking is switched off on `/project1`, so `/project1/glsl1` "
+     "was not compiled after this edit. This is not a pass. Switch cooking on and read it with "
+     "get_glsl_status.")])
+def test_the_client_says_that_cooking_is_off(answers, case_id, text):
+    said = answers(case_id)
+    assert said.endswith(text) and "COMPILE OK" not in said and "compile OK" not in said
+
+
+def test_the_client_s_headline_for_a_file_is_no_pass_with_cooking_off(answers):
+    assert answers("glsl.file_cooking_off").startswith("⚠️ NOT EVERY SHADER WAS COMPILED")
 
 
 # ---- it reads, and nothing else -----------------------------------------------------------
@@ -358,8 +414,8 @@ def answers():
 @pytest.mark.parametrize("case_id, shown, note", [
     ("cook_errors.glsl_not_checked", f"/project1/glsl1 ({NO_RESULT})", NOTE),
     ("summary.glsl_not_checked",
-     f"/project1/glsl1 ({NO_RESULT}), /project1/glsl2 ({COOKING_OFF}), "
+     f"/project1/glsl1 ({NO_RESULT}), /project1/glsl2 ({COOKING_OFF.format('/project1')}), "
      f"/project1/glsl3 ({LIMIT}), /project1/glsl4 ({LIMIT}), /project1/glsl5 ({LIMIT}) "
-     "and 2 more", NOTE + FURTHER)])
+     "and 2 more", NOTE + FURTHER + SWITCH_ON)])
 def test_the_client_names_the_ones_not_checked(answers, case_id, shown, note):
     assert answers(case_id).splitlines()[-1] == f"GLSL COMP(s) not checked: {shown}. {note}"

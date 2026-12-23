@@ -458,10 +458,15 @@ def test_nodes_answer_size_before_and_after(live, capsys):
 
 def test_glsl_compiled_but_op_errors_is_not_a_compile_failure(live):
     d = {"node_path": "/g", "op_type": "glslTOP", "is_glsl": True, "ok": False,
-         "compile_failed": False, "errors": ["Not enough sources"], "warnings": [],
-         "compiler_errors": [], "shader_sources": []}
+         "compiled": True, "compile_failed": False, "errors": ["Not enough sources"],
+         "warnings": [], "compiler_errors": [], "shader_sources": []}
     _, text, _ = live("get_glsl_status", {"node_path": "/g"}, {"success": True, "data": d})
     assert "compiled, but the op has errors" in text and "COMPILE FAILED" not in text
+    # Ticket 79: "compiled" is said only on the Info DAT's word.
+    d = {k: v for k, v in d.items() if k != "compiled"}
+    _, text, _ = live("get_glsl_status", {"node_path": "/g"}, {"success": True, "data": d})
+    assert "NO COMPILE RESULT" in text and "compiled, but" not in text
+    assert "Not enough sources" in text
 
 
 def test_glsl_failure_names_what_to_edit_in_both_forms(live):

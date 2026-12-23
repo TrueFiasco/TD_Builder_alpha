@@ -737,8 +737,12 @@ def _glsl_verdict(s: dict, receipt: bool = False) -> str:
     if compiled is None and receipt:
         return "older"
     if not compiled:
-        if s.get("shader_sources") == []:
-            return "unchecked" if s.get("shader_pars") == [] else "missing"
+        # "No parameter names a DAT" can only be said of the parameters the component
+        # names (shader_pars, since MCP API 1.16.0): an older one read five names,
+        # and an operator may have others.
+        pars = s.get("shader_pars")
+        if s.get("shader_sources") == [] and isinstance(pars, list):
+            return "missing" if pars else "unchecked"
         return "no_result"
     if receipt:
         return "ok"     # the edit tools report the op's other errors in their own check

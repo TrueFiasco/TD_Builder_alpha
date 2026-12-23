@@ -527,6 +527,11 @@ case("glsl.older_no_compile_result_said_ok", "get_glsl_status",
      {"node_path": "/project1/glsl1"},
      D(plus(without(GLSL_NO_SHADER, "compiled", "shader_pars"), ok=True, warnings=[],
             shader_sources=[_PIXEL])))
+# No source and no "shader_pars": an older component read five parameter names, so the
+# client does not say that no parameter names a DAT.
+case("glsl.older_no_source_said_ok", "get_glsl_status", {"node_path": "/project1/glsl1"},
+     D(plus(without(GLSL_NO_SHADER, "compiled", "shader_pars"), ok=True, warnings=[],
+            shader_sources=[])))
 case("glsl.file_not_compiled", "get_glsl_status", {"file_path": _FILE},
      D({"file_path": _FILE, "ok": False, "compiled": False, "compile_failed": False,
         "checked_ops": ["/project1/glsl1", "/project1/glsl2"],

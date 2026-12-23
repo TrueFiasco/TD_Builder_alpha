@@ -117,6 +117,7 @@ def test_a_missing_dat_is_named_even_when_another_stage_compiled(answers):
     "glsl.no_shader_none_of_several_set", "glsl.no_shader_to_check",
     "glsl.no_compile_result", "glsl.compiled_but_a_dat_missing",
     "glsl.older_no_shader_said_ok", "glsl.older_no_compile_result_said_ok",
+    "glsl.older_no_source_said_ok",
     "glsl.file_not_compiled", "glsl.file_older_no_shader_said_ok",
 ])
 def test_none_of_them_says_ok_for_the_operator(answers, case_id):
@@ -143,6 +144,16 @@ def test_an_older_component_s_ok_for_a_missing_shader_is_not_repeated(answers):
     """What MCP API 1.15.0 sends for the measured case says ``ok``. The client's
     answer is the same as for a current component."""
     assert answers("glsl.older_no_shader_said_ok") == answers("glsl.no_shader_dat_missing")
+
+
+def test_an_older_component_without_a_source_is_not_told_that_no_parameter_names_one(answers):
+    """It read five parameter names; the operator may have others (a GLSL Copy POP)."""
+    assert answers("glsl.older_no_source_said_ok") == "\n".join([
+        "⚠️ NO COMPILE RESULT: `/project1/glsl1` (glslPOP)",
+        "  The Info DAT says neither \"Compiled Successfully\" nor an error, so nothing "
+        "shows that the shader was compiled. This is not a pass.",
+        "  Info DAT: (empty)",
+    ])
 
 
 # ---- get_glsl_status, the file form ----------------------------------------------------

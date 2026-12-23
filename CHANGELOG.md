@@ -615,7 +615,8 @@
       shader-source pars` line.
     - With a component older than 1.16.0 `get_glsl_status` gives the same answers: the
       client reads the Info DAT text the status carries and the missing DAT its sources
-      name (an empty DAT it cannot see: that reads NO COMPILE RESULT). The receipt of an
+      name (an empty DAT, or an operator none of whose parameters names a DAT, it cannot
+      see: both read NO COMPILE RESULT). The receipt of an
       older component carries no Info DAT text, so where it said `✅ GLSL compile OK on
       <node>.` the client now says `No GLSL compile error on <node>. This webserver
       component is older than MCP API 1.16.0 and does not say whether the shader was
@@ -698,13 +699,13 @@
     (`update.refused_cooking_off`, `script.result_not_read`, `method.result_not_read`,
     `status.kept_script_result_not_read`) and two changed ones
     (`create.parameters_set`, `create.older_no_position_only_parameters_asked`). For
-    the GLSL verdict: 23 new cases (`glsl.no_shader_dat_missing`,
+    the GLSL verdict: 24 new cases (`glsl.no_shader_dat_missing`,
     `glsl.no_shader_dat_empty`, `glsl.no_shader_none_set`,
     `glsl.no_shader_none_of_several_set`, `glsl.no_shader_to_check`,
     `glsl.no_compile_result`, `glsl.no_compile_result_long_log`,
     `glsl.compiled_but_a_dat_missing`, `glsl.older_ok_read_from_the_log`,
     `glsl.older_no_shader_said_ok`, `glsl.older_no_compile_result_said_ok`,
-    `glsl.file_not_compiled`, `glsl.file_older_no_shader_said_ok`,
+    `glsl.older_no_source_said_ok`, `glsl.file_not_compiled`, `glsl.file_older_no_shader_said_ok`,
     `create.glsl_no_shader`, `update.glsl_no_shader`, `update.glsl_no_shader_empty_dat`,
     `update.glsl_no_shader_none_set`, `update.glsl_no_shader_none_of_several_set`,
     `update.glsl_no_shader_to_check`, `update.glsl_no_compile_result`,

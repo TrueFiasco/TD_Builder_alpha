@@ -180,7 +180,7 @@ def test_in_review_with_merged_pr_is_stale_and_done():
     TB.verify([t], _prs(p120="merged", p106="merged"))
     assert t.verified == "done" and t.stale
     assert t.suggest.startswith("**Status:** done: pull request 120 merged 2026-12-19 (was:")
-    assert any("criteria unticked" in f for f in t.flags)
+    assert "done, but 1 with no check yet" in t.flags
 
 
 def test_done_with_open_pr_is_flagged():
@@ -280,6 +280,80 @@ def test_offline_leaves_pull_requests_unchecked():
     assert t.verified == "in review" and not t.stale and t.pr_states == []
 
 
+# ---------------------------------------------------------------- criteria
+
+def _done(num, *lines, status="done: merged"):
+    text = f"# {num} \u2014 t\n\n**Status:** {status}\n\n## Acceptance criteria\n\n" + "\n".join(lines) + "\n"
+    return TB.parse_ticket_text(text, f"{num}-t.md", "m", "x")
+
+
+@pytest.mark.parametrize("line,kind,text,reason", [
+    ("- [x] Works", "met", "Works", ""),
+    ("- [ ] Works", "no check yet", "Works", ""),
+    ("- [ ] Works \u2014 **partly:** no replay run", "partly", "Works", "no replay run"),
+    ("- [ ] Works \u2014 **not met:** `foo` is missing", "not met", "Works", "`foo` is missing"),
+    ("- [ ] Works \u2014 **moved:** ticket 119 (the `td_convert` half)", "moved", "Works", "ticket 119 (the `td_convert` half)"),
+    ("- [ ] Works \u2014 **dropped:** the owner ruled it out", "dropped", "Works", "the owner ruled it out"),
+    ("- [ ] Works \u2014 **not checked:** needs a live run", "not checked", "Works", "needs a live run"),
+    # near misses: a dash or bold text of the criterion itself is not a result
+    ("- [ ] Fast \u2014 **under 1 s** \u2014 **partly:** 1.2 s", "partly", "Fast \u2014 **under 1 s**", "1.2 s"),
+    ("- [ ] Fast \u2014 **always:** under 1 s", "no check yet", "Fast \u2014 **always:** under 1 s", ""),
+    ("- [ ] The board reads ` \u2014 **moved:** ticket 9`", "no check yet",
+     "The board reads ` \u2014 **moved:** ticket 9`", ""),
+])
+def test_a_criterion_line_says_how_it_ended(line, kind, text, reason):
+    c, = _done("01", line).criteria
+    assert (c["kind"], c["text"], c["reason"]) == (kind, text, reason)
+
+
+def test_criteria_are_counted_by_result_and_dropped_is_not_open():
+    t = _done("12", "- [x] a", "- [ ] b \u2014 **partly:** x", "- [ ] c \u2014 **not met:** x",
+              "- [ ] d \u2014 **not met:** x", "- [ ] e \u2014 **moved:** ticket 119 (x)", "- [ ] f \u2014 **dropped:** x",
+              "- [ ] g \u2014 **not checked:** x", "- [ ] h")
+    TB.verify([t, _ticket("119", "open"), _ticket("11", "done")], None)
+    assert (t.crit_done, t.crit_total) == (1, 8)
+    assert t.flags == ["done, but 2 not met, 1 partly, 1 not checked, 1 with no check yet, 1 moved to 119"]
+    assert t.moved_to == {"119": "open"}
+
+    only_dropped = _done("13", "- [x] a", "- [ ] b \u2014 **dropped:** x")
+    TB.verify([only_dropped], None)
+    assert only_dropped.flags == []
+
+
+def test_moved_criteria_name_their_ticket_and_its_state():
+    t = _done("12", "- [ ] a \u2014 **moved:** ticket 104 (menu values)", "- [ ] b \u2014 **moved:** tickets 9 and 104")
+    TB.verify([t, _ticket("104", "ready-for-agent after ticket 9"), _ticket("09", "in progress")], None)
+    assert t.moved_to == {"104": "open", "09": "in progress"}
+    assert t.flags == ["done, but 2 moved to 104 and 09"]
+
+    lost = _done("14", "- [ ] a \u2014 **moved:** ticket 999 (x)", "- [ ] b \u2014 **moved:** later")
+    TB.verify([lost], None)
+    assert lost.moved_to == {"999": "not found"}
+    assert "criterion 1 moved to ticket 999, which this map does not have" in lost.flags
+    assert "criterion 2 says moved but names no ticket" in lost.flags
+
+
+def test_two_results_on_one_line_take_the_last_and_are_flagged():
+    t = _done("12", "- [ ] a \u2014 **partly:** half \u2014 **moved:** ticket 03 (the rest)")
+    TB.verify([t, _ticket("03", "open")], None)
+    c, = t.criteria
+    assert (c["kind"], c["text"], c["reason"]) == ("moved", "a", "ticket 03 (the rest)")
+    assert "criterion 1 has 2 results, the last one counts: moved" in t.flags
+
+
+def test_a_ticked_line_with_a_result_is_flagged_and_stays_met():
+    t = _done("12", "- [x] a", "- [x] b \u2014 **partly:** half")
+    TB.verify([t], None)
+    assert [c["kind"] for c in t.criteria] == ["met", "met"]
+    assert t.flags == ["criterion 2 is ticked but says partly"]
+
+
+def test_an_open_ticket_keeps_its_plain_fraction():
+    t = _done("12", "- [x] a", "- [ ] b", "- [ ] c \u2014 **not met:** x", status="in progress")
+    TB.verify([t], None)
+    assert (t.crit_done, t.crit_total) == (1, 3) and t.flags == []
+
+
 # ------------------------------------------------------------- defect board
 
 def test_defect_board_array_is_read(tmp_path):
@@ -353,6 +427,58 @@ def test_page_shows_blocked_and_orders_by_number(tmp_path):
     start = rest.split("Stale ticket files")[0]
     assert owner.index("T12-f") < owner.index("T106-g")
     assert start.index("T11-c") < start.index("T104-d") and "T105-e" not in start
+
+
+def test_page_lists_the_open_criteria_of_done_tickets(tmp_path):
+    cfg = _config(tmp_path)
+    issues = tmp_path / "map" / "issues"
+
+    def write(num, status, *lines):
+        (issues / f"{num}-t.md").write_text(f"# {num} \u2014 T{num}\n\n**Status:** {status}\n\n## Acceptance criteria\n\n"
+                                            + "\n".join(lines) + "\n", encoding="utf-8")
+    write("20", "done", "- [ ] Moved one \u2014 **moved:** ticket 104 (later)", "- [ ] x \u2014 **dropped:** y")
+    write("21", "done", "- [ ] Unclear one \u2014 **not checked:** needs a live run")
+    write("22", "done", "- [ ] Half one \u2014 **partly:** <b>half</b> of `it`")
+    write("23", "done", "- [ ] Bad one \u2014 **not met:** gone", "- [ ] Bad two \u2014 **partly:** half", "- [x] fine")
+    write("24", "done", "- [ ] Nobody looked")
+    write("25", "done", "- [ ] z \u2014 **dropped:** y")
+    write("104", "open", "- [ ] Not begun", "- [ ] Known gap \u2014 **not met:** gone")
+    assert TB.main(["--config", str(cfg), "--offline", "--quiet"]) == 0
+    page = (tmp_path / "out" / "board.html").read_text(encoding="utf-8")
+    block = page.split("<h2>Done, with criteria still open")[1].split("<h2>Can start now")[0]
+    # most not met or partly first, then not checked, then those that only moved
+    order = [block.index(x) for x in ("Not met or partly (2)", "T23", "T22", "Not checked (1)", "T21",
+                                      "Only moved to another ticket (1)", "T20", "Nobody has checked", ">24<")]
+    assert order == sorted(order)
+    assert "T25" not in block and "T104" not in block
+    assert ("10 criteria on 7 done tickets: 2 met, 1 not met, 2 partly, 1 not checked, 1 with no check yet, "
+            "1 moved, 2 dropped") in block
+    assert "Bad one" in block and "gone" in block and "&lt;b&gt;half&lt;/b&gt; of <code>it</code>" in block
+    assert "104: open" in block
+
+    cards = {t["num"]: t for t in json.loads(
+        page.split("<script type='application/json' id='data'>")[1].split("</script>")[0])["tickets"]}
+    assert "Bad one" in cards["23"]["crit_html"] and "Bad two" in cards["23"]["crit_html"]
+    assert "fine" not in cards["23"]["crit_html"]
+    assert cards["24"]["crit_html"] == cards["104"]["crit_html"] == cards["25"]["crit_html"] == ""
+
+
+def test_check_notices_a_changed_result(tmp_path, monkeypatch):
+    t = _done("12", "- [ ] a \u2014 **partly:** half")
+    u = _done("12", "- [ ] a \u2014 **not met:** half")
+    from dataclasses import asdict
+    assert TB._hash(TB._file_fields(asdict(t))) != TB._hash(TB._file_fields(asdict(u)))
+
+
+def test_names_in_criteria_are_redacted(tmp_path, monkeypatch):
+    monkeypatch.setenv("USERNAME", "Zebediah")
+    cfg = _config(tmp_path)
+    (tmp_path / "map" / "issues" / "30-t.md").write_text(
+        "# 30 \u2014 T\n\n**Status:** done\n\n## Acceptance criteria\n\n"
+        "- [ ] Zebediah agrees \u2014 **not met:** Zebediah was away\n", encoding="utf-8")
+    assert TB.main(["--config", str(cfg), "--offline", "--quiet"]) == 0
+    page = (tmp_path / "out" / "board.html").read_text(encoding="utf-8")
+    assert "Zebediah" not in page and "agrees" in page and "was away" in page
 
 
 def test_check_fails_when_a_ticket_changes(tmp_path, capsys, monkeypatch):

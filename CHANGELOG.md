@@ -606,6 +606,14 @@
   - *A status that starts with `needs-owner`, or says "asked of the owner", is the
     owner's*; "the owner decided" is not a question. Tickets are in number order, 11
     before 104.
+  - *A done ticket shows which acceptance criteria it did not meet.* An unticked line can end
+    in one result: ` — **partly:** …`, `**not met:**`, `**moved:** ticket N`, `**dropped:**`
+    or `**not checked:**`, each with its reason. The card lists those lines (dropped ones
+    are only counted), a moved one with the ticket it went to and that ticket's state, and
+    the warning says how many of each kind. The block "Done, with criteria still open" near
+    the top puts the most unmet first. Two results on one line, a result on a ticked line
+    and a move to no known ticket are flagged. A ticket that is not done keeps its plain
+    fraction.
 - **Each live edit is one undo step in TouchDesigner.** The webserver component wraps
   every edit it serves (create, update and delete through the node tools,
   `exec_node_method`, one whole `execute_python_script` call) in an undo block, so the

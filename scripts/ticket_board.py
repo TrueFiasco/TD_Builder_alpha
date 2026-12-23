@@ -33,6 +33,7 @@ import os
 import re
 import subprocess
 import sys
+from collections import Counter
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
@@ -123,6 +124,8 @@ class Ticket:
     blocked_raw: str = ""
     crit_done: int = 0
     crit_total: int = 0
+    criteria: list[dict] = field(default_factory=list)   # {n, kind, text, reason, to, odd} per checkbox line
+    moved_to: dict[str, str] = field(default_factory=dict)   # ticket a criterion moved to -> its state
     prs: list[int] = field(default_factory=list)
     question: str = ""
     category: str = "open"          # from the file
@@ -318,6 +321,55 @@ def extract_question(text: str) -> str:
     return cand[:260] + ("…" if len(cand) > 260 else "")
 
 
+# How a criterion ended. "- [x]" is met; every other line of a checked ticket stays "- [ ]" and ends
+# in one result: " \u2014 **partly:** reason". No result means nobody has checked the line yet.
+UNCHECKED = "no check yet"
+CRIT_KINDS = ["met", "not met", "partly", "not checked", UNCHECKED, "moved", "dropped"]
+LISTED_KINDS = ["not met", "partly", "not checked", "moved"]     # shown with text and reason
+RESULT_RE = re.compile(r"\s+[\u2014\u2013-]{1,2}\s+\*\*(partly|not met|moved|dropped|not checked)(?::\*\*|\*\*:?)\s*",
+                       re.IGNORECASE)
+CODE_RE = re.compile(r"`[^`]*`")
+
+
+def parse_criterion(line: str, n: int) -> dict:
+    """One checkbox line. ``odd`` says what is wrong with the way it is written."""
+    m = CHECK_RE.match(line)
+    ticked, body = m.group(1) != " ", line[m.end():].strip()
+    found = list(RESULT_RE.finditer(CODE_RE.sub(lambda c: "x" * len(c.group()), body)))
+    if not found:
+        return {"n": n, "kind": "met" if ticked else UNCHECKED, "text": body, "reason": "", "to": [], "odd": ""}
+    kind, text, reason = found[-1].group(1).lower(), body[:found[0].start()], body[found[-1].end():]
+    to, odd = [], ""
+    if ticked:
+        odd, kind = f"is ticked but says {kind}", "met"
+    elif len(found) > 1:
+        odd = f"has {len(found)} results, the last one counts: {kind}"
+    if kind == "moved":
+        first = re.match(_TICKETS, reason, re.IGNORECASE)
+        to = [x.zfill(2) for x in re.findall(r"\d+", first.group(1))] if first else []
+        if not to:
+            odd = "says moved but names no ticket"
+    return {"n": n, "kind": kind, "text": text, "reason": reason, "to": to, "odd": odd}
+
+
+def crit_counts(criteria: list[dict]) -> Counter:
+    return Counter(c["kind"] for c in criteria)
+
+
+def crit_words(counts: Counter, kinds: list[str]) -> str:
+    """"2 not met, 1 with no check yet", kinds that do not occur left out."""
+    return ", ".join(f"{counts[k]} {'with ' if k == UNCHECKED else ''}{k}" for k in kinds if counts[k])
+
+
+def open_criteria(t: Ticket) -> str:
+    """What a done ticket's flag says about its criteria; "" when none is open. Dropped is not open."""
+    words = crit_words(crit_counts(t.criteria), [k for k in CRIT_KINDS if k not in ("met", "dropped")])
+    to = list(dict.fromkeys(x for c in t.criteria for x in c["to"]))
+    if to:
+        words += " to " + ", ".join(to[:-1]) + (" and " if len(to) > 1 else "") + to[-1]
+    return words
+
+
 def parse_ticket_text(text: str, fname: str, map_key: str, path: str, mtime: float = 0.0) -> Ticket | None:
     """Parse one ticket file. Returns None for a file with no Status line."""
     lines = text.splitlines()
@@ -360,11 +412,12 @@ def parse_ticket_text(text: str, fname: str, map_key: str, path: str, mtime: flo
     secs = _section(text, r"acceptance criteria")
     if secs:
         crit_lines = "\n".join(secs).splitlines()
-    marks = [CHECK_RE.match(ln).group(1) for ln in crit_lines if CHECK_RE.match(ln)]
+    boxes = [ln for ln in crit_lines if CHECK_RE.match(ln)]
+    criteria = [parse_criterion(ln, n) for n, ln in enumerate(boxes, 1)]
     prs = find_prs(status)
     t = Ticket(map_key=map_key, num=num, title=title, file=path, rel=fname,
                status_raw=status, status_prefix=pre.lstrip(), kind=kind, blocked_raw=blocked,
-               crit_done=sum(1 for x in marks if x.lower() == "x"), crit_total=len(marks),
+               crit_done=crit_counts(criteria)["met"], crit_total=len(criteria), criteria=criteria,
                prs=prs, mtime=mtime)
     t.category = classify(status, bool(prs))
     if t.category == "needs owner" or re.search(r"question for the owner", text, re.IGNORECASE):
@@ -749,7 +802,7 @@ def verify(tickets: list[Ticket], prs: dict[int, dict] | None) -> None:
                     t.suggest = f"{t.status_prefix}in review: pull request {', '.join(str(i['n']) for i in known if i['state'] == 'open')} open (was: {t.status_raw})"
                 if lost and t.category != "parked":
                     t.flags.append("names pull request(s) closed without merging: " + ", ".join(map(str, lost)))
-    # pass 2: blockers and criteria
+    # pass 2: blockers
     for t in tickets:
         siblings = by_map.get(t.map_key, {})
         for b in t.blockers:
@@ -763,11 +816,8 @@ def verify(tickets: list[Ticket], prs: dict[int, dict] | None) -> None:
                 b["exists"] = prs is None or info is not None
                 b["cleared"] = pr_done(info) if prs is not None else None
                 b["label"] = f"PR {b['ref']}"
-        if t.crit_total:
-            if t.verified == "done" and t.crit_done < t.crit_total:
-                t.flags.append(f"done, but {t.crit_total - t.crit_done} of {t.crit_total} criteria unticked")
-            if t.verified in OPENISH and t.crit_done == t.crit_total:
-                t.flags.append(f"not done, but all {t.crit_total} criteria ticked")
+        if t.crit_total and t.verified in OPENISH and t.crit_done == t.crit_total:
+            t.flags.append(f"not done, but all {t.crit_total} criteria ticked")
     # pass 3: an open ticket that still waits is not ready, whatever its file says
     for t in tickets:
         if t.verified not in OPENISH:
@@ -778,6 +828,19 @@ def verify(tickets: list[Ticket], prs: dict[int, dict] | None) -> None:
             t.verified = "open"
         elif says_blocked and not t.blocker_text:
             t.flags.append("says blocked, but everything it waits for is done")
+    # pass 4: how the criteria ended, once every ticket's state is known
+    for t in tickets:
+        siblings = by_map.get(t.map_key, {})
+        t.moved_to = {}
+        if t.verified == "done" and open_criteria(t):
+            t.flags.append("done, but " + open_criteria(t))
+        for c in t.criteria:
+            if c["odd"]:
+                t.flags.append(f"criterion {c['n']} {c['odd']}")
+            for num in c["to"]:
+                t.moved_to[num] = siblings[num].verified if num in siblings else "not found"
+                if num not in siblings:
+                    t.flags.append(f"criterion {c['n']} moved to ticket {num}, which this map does not have")
 
 
 def _open(blockers: list) -> list[dict]:
@@ -835,6 +898,8 @@ def build(cfg: dict, offline: bool, export: bool) -> dict:
     for t in tickets:
         for attr in ("title", "status_raw", "blocked_raw", "question", "kind", "blocker_text"):
             setattr(t, attr, redact(getattr(t, attr)))
+        for c in t.criteria:
+            c.update(text=redact(c["text"]), reason=redact(c["reason"]))
         if hasattr(t, "_text"):
             delattr(t, "_text")
     repo = Path(cfg["repo"])
@@ -872,11 +937,11 @@ def _src_key(s: dict) -> dict:
 
 def _file_fields(t: dict) -> dict:
     return {k: t[k] for k in ("map_key", "num", "title", "status_raw", "kind", "blocked_raw",
-                              "crit_done", "crit_total", "prs", "category")}
+                              "crit_done", "crit_total", "criteria", "prs", "category")}
 
 
 def _verify_fields(t: dict) -> dict:
-    return {k: t[k] for k in ("verified", "waiting", "stale", "flags", "suggest")}
+    return {k: t[k] for k in ("verified", "waiting", "stale", "flags", "suggest", "moved_to")}
 
 
 def _hash(obj) -> str:
@@ -890,7 +955,12 @@ def summarize(model: dict) -> dict:
     for s in model["sources"]:
         by_map[s["key"]] = {c: sum(1 for t in ts if t["map_key"] == s["key"] and t["verified"] == c)
                             for c in CATEGORIES}
+    judged = [t for t in ts if t["verified"] == "done" and t["criteria"]]
+    counts = sum((crit_counts(t["criteria"]) for t in judged), Counter())
+    criteria = (f"{sum(counts.values())} criteria on {len(judged)} done tickets: "
+                + (crit_words(counts, CRIT_KINDS) or "none"))
     return {"maps": len(model["sources"]), "tickets": len(ts), "by_status": by_status, "by_map": by_map,
+            "criteria": criteria,
             "stale": [t for t in ts if t["stale"]], "flagged": [t for t in ts if t["flags"]],
             "at_risk": [s for s in model["sources"] if s["safety"] != "safe"]}
 
@@ -939,6 +1009,10 @@ tbody td{padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 .pr.merged{color:#8250df}.pr.open{color:var(--c-done)}.pr.closed{color:var(--warn)}
 .muted{color:var(--muted)} code{background:#eef1f4;padding:1px 4px;border-radius:4px;font:11.5px ui-monospace,Consolas,monospace}
 .matrix td,.matrix th{text-align:right} .matrix td:first-child,.matrix th:first-child{text-align:left}
+.crit{margin:4px 0 0;padding:0;list-style:none;max-width:760px} .crit li{margin:2px 0;font-size:11.5px}
+.ck{display:inline-block;font-size:10.5px;font-weight:600;border-radius:9px;padding:0 6px;margin-right:4px;background:var(--chip);color:var(--muted)}
+.ck.not-met{background:#fdecea;color:var(--warn)} .ck.partly{background:#fcf7e3;color:#9a7d0a}
+summary{cursor:pointer}
 .hide{display:none} a{color:#2f6feb}
 """
 
@@ -980,7 +1054,7 @@ function row(t, withMap){
   const wait = t.waiting ? ' <span class="bk no" title="something it waits for is not done">blocked</span>' : '';
   const changed = t.verified!==t.category ? ` <span class="muted" title="the file says ${esc(t.category)}">(file: ${esc(t.category)})</span>` : '';
   return `<tr>${withMap?`<td class="muted">${esc(s.name)}</td>`:''}<td class="id">${esc(t.num)}</td>`+
-    `<td>${ttl}<span class="raw" title="${esc(t.status_raw)}">${md(t.status_raw.slice(0,220))}${t.status_raw.length>220?'…':''}</span></td>`+
+    `<td>${ttl}<span class="raw" title="${esc(t.status_raw)}">${md(t.status_raw.slice(0,220))}${t.status_raw.length>220?'…':''}</span>${t.crit_html}</td>`+
     `<td>${esc(t.kind)}</td><td>${badge(t.verified)}${wait}${changed}</td><td>${blockers(t)}</td><td>${crit}</td><td>${prs}</td><td>${fl}</td></tr>`;
 }
 const HEAD = m => `<thead><tr>${m?'<th>Map</th>':''}<th>#</th><th>Title · status line in the file</th><th>Kind</th><th>Verified</th><th>Blocked by</th><th>Criteria</th><th>Pull requests</th><th>Warnings</th></tr></thead>`;
@@ -1041,12 +1115,63 @@ def _md(t: str) -> str:
     return re.sub(r"`([^`]+)`", r"<code>\1</code>", _e(t))
 
 
+def crit_html(t: dict) -> str:
+    """A done ticket's criteria that did not end as written: which, how, and why."""
+    if t["verified"] != "done":
+        return ""
+    li = []
+    for c in sorted((c for c in t["criteria"] if c["kind"] in LISTED_KINDS),
+                    key=lambda c: (LISTED_KINDS.index(c["kind"]), c["n"])):
+        to = "".join(f" <span class='bk'>{_e(n)}: {_e(t['moved_to'][n])}</span>" for n in c["to"])
+        li.append(f"<li><span class='ck {c['kind'].replace(' ', '-')}'>{c['kind']}</span>{c['n']}. {_md(c['text'])}"
+                  + (f" <span class='muted'>\u2014 {_md(c['reason'])}</span>" if c["reason"] else "") + to + "</li>")
+    return f"<ul class='crit'>{''.join(li)}</ul>" if li else ""
+
+
+def done_with_open_criteria(ts: list[dict], srcs: dict, count_line: str) -> str:
+    """The block that answers: which criteria did the finished tickets not meet?"""
+    groups: dict[str, list] = {"Not met or partly": [], "Not checked": [], "Only moved to another ticket": []}
+    nobody = []
+    for t in ts:
+        n = crit_counts(t["criteria"])
+        if t["verified"] != "done":
+            continue
+        unmet = n["not met"] + n["partly"]
+        if unmet or n["not checked"] or (n["moved"] and not n[UNCHECKED]):
+            name = ("Not met or partly" if unmet else "Not checked" if n["not checked"]
+                    else "Only moved to another ticket")
+            groups[name].append(((-unmet, -n["not checked"], -n["moved"], t["map_key"], num_key(t["num"])), t, n))
+        elif n[UNCHECKED]:
+            nobody.append((t["map_key"], num_key(t["num"]), t))
+    rows = []
+    for name, group in groups.items():
+        if group:
+            rows.append(f"<tr class='grouphdr'><td colspan='4'>{name} ({len(group)})</td></tr>")
+        for _, t, n in sorted(group, key=lambda g: g[0]):
+            rows.append(f"<tr><td class='muted'>{_e(srcs[t['map_key']]['name'])}</td><td class='id'>{_e(t['num'])}</td>"
+                        f"<td><a href='{_e(t['file_url'])}'>{_md(t['title'])}</a></td>"
+                        f"<td><details><summary>{_e(crit_words(n, LISTED_KINDS + [UNCHECKED]))}</summary>"
+                        f"{t['crit_html']}</details></td></tr>")
+    total = sum(map(len, groups.values()))
+    out = (f"<h2>Done, with criteria still open ({total})</h2><p class='sub'>{_e(count_line)}. "
+           "A dropped criterion is not open. Open a row to read the criteria and why.</p>"
+           "<table><thead><tr><th>Map</th><th>#</th><th>Ticket</th><th>Criteria</th></tr></thead><tbody>"
+           + ("".join(rows) or "<tr><td colspan=4 class='muted'>None.</td></tr>") + "</tbody></table>")
+    if nobody:
+        links = " ".join(f"<a href='{_e(t['file_url'])}' title='{_e(srcs[k]['name'])}: {_e(t['title'])}'>{_e(t['num'])}</a>"
+                         for k, _, t in sorted(nobody, key=lambda x: x[:2]))
+        out += (f"<details class='sub'><summary>Nobody has checked the criteria of {len(nobody)} more done "
+                f"ticket{'s' if len(nobody) > 1 else ''}</summary>{links}</details>")
+    return out
+
+
 def render_html(model: dict, now: _dt.datetime) -> str:
     summ = summarize(model)
     ts = model["tickets"]
     srcs = {s["key"]: s for s in model["sources"]}
     for t in ts:
         t["file_url"] = file_url(t["file"]) if not t["defect"] else srcs[t["map_key"]]["link"]
+        t["crit_html"] = crit_html(t)
     data = dict(model)
     data["cats"] = CATEGORIES
     data["colors"] = COLORS
@@ -1115,6 +1240,8 @@ def render_html(model: dict, now: _dt.datetime) -> str:
     parts.append(f"<h2>Decisions waiting for the owner ({len(owner)})</h2>"
                  "<table><thead><tr><th>Map</th><th>#</th><th>Ticket</th><th>The question</th></tr></thead><tbody>"
                  + ("".join(li) or "<tr><td colspan=4 class='muted'>None.</td></tr>") + "</tbody></table>")
+
+    parts.append(done_with_open_criteria(ts, srcs, summ["criteria"]))
 
     # can start now
     starts = [t for t in ts if t["verified"] in OPENISH and not t["waiting"] and not t["blocker_text"]]
@@ -1189,6 +1316,7 @@ def print_summary(model: dict, out=None) -> None:
     s = summarize(model)
     print(f"{s['maps']} maps, {s['tickets']} tickets. GitHub checked: {'yes' if model['github_checked'] else 'no'}.", file=out)
     print("By verified status: " + ", ".join(f"{c} {n}" for c, n in s["by_status"].items()), file=out)
+    print(f"{s['criteria']}.", file=out)
     print(f"Stale ticket files: {len(s['stale'])}. Tickets with other warnings: {len(s['flagged'])}.", file=out)
     for src in s["at_risk"]:
         print(f"  {src['safety']}: {src['name']} — {src['safety_why']}", file=out)

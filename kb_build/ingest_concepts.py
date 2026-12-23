@@ -210,7 +210,7 @@ def build(idn: C.Identity, count: Optional[Callable[[str], int]] = None) -> list
         related = inv.get(C._norm(term), [])[:5]
         rel = f" Related operators: {', '.join(related)}." if related else ""
         note = f" {CONCEPT_NOTES[term]}" if term in CONCEPT_NOTES else ""
-        text = f"CONCEPT: {term} — {d}{rel}{note} [hydrate: operators.json#concepts]"
+        text = f"CONCEPT: {term} — {d}{rel}{note}{HYDRATE}"
         rows.append(C.make_row(
             f"concept:{C.slug(term)}", text, "concept", C.STORE_CONCEPT,
             {"term": term, "license_tier": "public"}))

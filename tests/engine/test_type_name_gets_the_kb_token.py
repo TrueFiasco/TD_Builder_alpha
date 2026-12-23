@@ -14,7 +14,12 @@ SUCCESS.
 ``core/op_types.grounded_token`` now reads the family from the suffix when a type names
 no family, and looks the rest up as it does for the other two spellings.
 
-KB-free unless marked: the first part gives the resolver a KB of seven entries.
+The same loss by another road: a bare name the hand-written alias table places
+(``"camera"`` -> ``COMP:camera``, ``"threshold"`` -> ``TOP:threshold``; the KB says
+``COMP:cam``, ``TOP:thresh``). ``core/op_types.resolve`` now asks the KB once more with
+the family the table, the container's name or the TOP default chose.
+
+KB-free unless marked: the first part gives the resolver a KB of nine operators.
 """
 import copy
 import json
@@ -37,10 +42,12 @@ from core import op_types  # noqa: E402
 _SMALL_KB = {
     ("COMP", "geometry"): "COMP:geo", ("COMP", "geo"): "COMP:geo",
     ("COMP", "base"): "COMP:base",
+    ("COMP", "camera"): "COMP:cam", ("COMP", "cam"): "COMP:cam",
     ("CHOP", "audiospectrum"): "CHOP:audiospect", ("CHOP", "audiospect"): "CHOP:audiospect",
     ("TOP", "threshold"): "TOP:thresh", ("TOP", "thresh"): "TOP:thresh",
     ("TOP", "noise"): "TOP:noise", ("CHOP", "noise"): "CHOP:noise",
     ("DAT", "evaluate"): "DAT:eval", ("DAT", "eval"): "DAT:eval",
+    ("CHOP", "audiostreamin"): "CHOP:audiostrin", ("CHOP", "audiostrin"): "CHOP:audiostrin",
 }
 # TouchDesigner's own type name -> the KB's token; the three that were tried in TouchDesigner
 MEASURED = [("geometryCOMP", "COMP:geo"), ("audiospectrumCHOP", "CHOP:audiospect"),
@@ -119,6 +126,47 @@ def test_without_the_kb_the_rest_of_the_name_is_the_token(no_kb):
     assert op_types.grounded_token("geometryCOMP") is None
     assert op_types.resolve("geometryCOMP") == "COMP:geometry"
     assert op_types.resolve("audiospectrumCHOP") == "CHOP:audiospectrum"
+    assert op_types.resolve("camera") == "COMP:camera"
+
+
+# ---------------------------------------------------------------------------
+# A type the design gives no family: the alias table, the container, TOP by default
+# ---------------------------------------------------------------------------
+def test_the_alias_table_names_what_it_says_the_two_entries_are():
+    """The two entries the next tests lean on. When the table is corrected by hand they
+    go, and those tests with them."""
+    assert op_types.OP_TYPE_MAP["camera"] == "COMP:camera"
+    assert op_types.OP_TYPE_MAP["threshold"] == "TOP:threshold"
+
+
+def test_a_name_the_alias_table_places_gets_the_kb_token(small_kb):
+    assert op_types.resolve("camera") == "COMP:cam"
+    assert op_types.resolve("threshold") == "TOP:thresh"
+    assert op_types.resolve("Camera") == "COMP:cam"
+
+
+def test_a_name_the_container_places_gets_the_kb_token(small_kb):
+    """A type nothing else places is a CHOP in a container named for audio, and a TOP
+    anywhere else: there the KB has no such TOP and the name stays as given."""
+    assert "audiostreamin" not in op_types.OP_TYPE_MAP
+    assert op_types.resolve("audiostreamin", "project1/audio_in") == "CHOP:audiostrin"
+    assert op_types.resolve("audiostreamin", "project1/other") == "TOP:audiostreamin"
+
+
+def test_a_name_placed_by_default_gets_the_kb_token(small_kb):
+    """Nothing names a family: TOP is assumed, the caller is told, and the KB's word for
+    that TOP is the token."""
+    told = []
+    got = op_types.resolve("thresh ", "", None, None, lambda kind, name: told.append(kind))
+    assert got == "TOP:thresh" and told == ["thresh "]
+
+
+@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
+def test_the_build_writes_the_kb_token_for_a_bare_name_in_a_component(small_kb, tmp_path, tox):
+    design = {"operators": [{"name": "c", "type": "base", "family": "COMP", "operators": [
+        {"name": "n0", "type": "camera"}, {"name": "n1", "type": "threshold"}]}]}
+    tokens = _tokens(tmp_path, design, tox)
+    assert (tokens["n0"], tokens["n1"]) == ("COMP:cam", "TOP:thresh")
 
 
 # ---------------------------------------------------------------------------
@@ -255,6 +303,28 @@ def test_how_many_type_names_the_rest_of_the_name_would_get_wrong():
     assert ("geometryCOMP", "COMP:geo") in differ
     assert ("audiospectrumCHOP", "CHOP:audiospect") in differ
     assert ("thresholdTOP", "TOP:thresh") in differ
+
+
+@pytest.mark.requires_kb
+def test_no_alias_table_entry_gives_another_word_for_an_operator_the_kb_has():
+    """Every entry of the hand-written table, asked with no family: the answer is a KB
+    token, or the KB has no such operator in that family at all (the type check refuses
+    those). Seven entries gave a word of their own for an operator the KB has."""
+    index = op_types.load_build_token_index()
+    tokens = set(index.values())
+    assert len(op_types.OP_TYPE_MAP) >= 200
+    wrong = []
+    for key in op_types.OP_TYPE_MAP:
+        got = op_types.resolve(key)
+        family, _, word = got.partition(":")
+        if got not in tokens and (family, op_types.alnum(word)) in index:
+            wrong.append((key, got, index[(family, op_types.alnum(word))]))
+    assert not wrong
+    for key, token in (("camera", "COMP:cam"), ("threshold", "TOP:thresh"),
+                       ("resolution", "TOP:res"), ("audiobandeq", "CHOP:audioband"),
+                       ("audiodynamics", "CHOP:audiodyna"), ("audioparaeq", "CHOP:audiopara"),
+                       ("render_pass", "TOP:renderpass")):
+        assert op_types.resolve(key) == token, key
 
 
 @pytest.mark.requires_kb

@@ -14,6 +14,7 @@ WHY.
 from __future__ import annotations
 
 import copy
+import json
 import sys
 import types
 from pathlib import Path
@@ -473,9 +474,13 @@ def _read(page: str) -> str:
 
 
 def _no_written_stubs(tmp_path, monkeypatch):
-    """An empty KB/guide_stubs.json: the written stubs are tests/unit/test_kb_build_guide_stubs.py's."""
+    """A KB/guide_stubs.json with no stub for any page here: the written stubs are
+    tests/unit/test_kb_build_guide_stubs.py's. It holds one, for a page none of these
+    records is: a stub file with no stub stops the build (ticket 125)."""
     stubs = tmp_path / "guide_stubs.json"
-    stubs.write_text('{"pages": {}}', encoding="utf-8")
+    stubs.write_text(json.dumps({"pages": {"Elsewhere.htm": {
+        "page": "Elsewhere", "use": "useful", "when": "w",
+        "stub": "A page no record of these tests has."}}}), encoding="utf-8")
     monkeypatch.setattr(ingest_concepts, "GUIDE_STUBS", stubs)
 
 

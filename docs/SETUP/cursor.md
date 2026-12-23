@@ -31,6 +31,8 @@ at `TD_API_URL` (default `http://127.0.0.1:9981`) and reads the token from
   `td_designer`, `network_builder`, `td_glsl_expert`, `td_python_expert`, `ui_expert`, `critic`).
 - Paste a primer from [`LLM/Pre-Prompts/README.md`](../../LLM/Pre-Prompts/README.md) into your chat
   (or add it to your Cursor rules) — builder / GLSL / live-session variants.
-- The agent skills in [`Agents/td-builder-howto/SKILL.md`](../../Agents/td-builder-howto/SKILL.md)
-  (live-TD gotchas) and [`Agents/td-network-analysis/SKILL.md`](../../Agents/td-network-analysis/SKILL.md)
-  (`.toe` analysis) also work well as rules/context files.
+- The agent skills in [`Agents/td-builder-howto/`](../../Agents/td-builder-howto/) (live-TD gotchas)
+  and [`Agents/td-network-analysis/`](../../Agents/td-network-analysis/) (`.toe` analysis) also work
+  well as rules/context files. The how-to skill is a folder of files: `SKILL.md` is its core, and its
+  table "Which file to read" names the file beside it that each task needs. Add the whole folder, or
+  `SKILL.md` and the files its table names for the work at hand. Given `SKILL.md` alone, the model has the core rules and a table that points at files it cannot read, so the detail for each subject (live editing, GLSL, Python callbacks and the rest) is missing; the servers' always-on rules still arrive.

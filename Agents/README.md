@@ -7,7 +7,7 @@ reads `experts/` and `expertise/` directly from here (via `TD_BUILDER_ROOT`/this
 |---|---|---|
 | `experts/` | 6 expert prompt sets (`td_designer`, `network_builder`, `td_glsl_expert`, `td_python_expert`, `ui_expert`, `critic`). Each has `build.md` / `plan.md` / `self_improve.md`. | the `get_expert_prompt` tool — an LLM loads an expert's prompt to apply its TD knowledge |
 | `expertise/` | Hand-curated YAML "working memory" (known problems, network patterns, GLSL/Python templates, build rules). | `get_expert_prompt` adds the files an expert's `config.yaml` lists under `expertise_inputs` to its prompt: 10 of the 11. `td_build_project` also reads `td_network_building.yaml`, and the KB build reads `td_network_patterns.yaml` and `palette_semantic_catalog.yaml` (`kb_build/common.py`, `EXPERTISE_INPUTS`). Eight files nothing used were quarantined on 2026-12-18 (`quarantine/README.md`); `tests/unit/test_expert_guidance_reachable.py` fails on a new one. |
-| `td-builder-howto/` | The `SKILL.md` how-to skill, and `reference.md` beside it: worked scripts the skill links to (installed with it). | Claude Code / skill-aware clients |
+| `td-builder-howto/` | The how-to skill, a folder of files. `SKILL.md` is its core: how to choose a build method, which tool for which job, and a table, "Which file to read", that names the file beside it each task needs. The other `.md` files in the folder are those files; every one installs with the core. | Claude Code / skill-aware clients |
 | `td-network-analysis/` | A short `SKILL.md` for one job: reading a `.toe`/`.tox` the agent did not build and explaining it, with the offline tools (`expand_toe_file` and the KB lookups). | Claude Code / skill-aware clients |
 | `Strategies/` | Notes on rules/enforcement for using the experts well (with and without orchestration). | humans + prompt authors |
 
@@ -51,10 +51,17 @@ py -3.11 scripts\install_skills.py check
 - **Only its own skills.** It never touches a folder it did not install: such folders are listed
   and left alone. `--adopt NAME` takes one over on purpose, for example a copy made by hand
   before this script existed. A copy edited after the install is left alone too, unless you add
-  `--force`. Both keep the old files first, as a zip file in `.td-builder-skills-backups/`.
+  `--force`. Both keep the old files first, as a zip file in `.td-builder-skills-backups/`. On
+  `--adopt`, the folder's files that the repo does not have are then removed (they stay in the
+  zip), and the output names them.
+- **A skill of several files.** `SKILL.md` is written last, and files the repo no longer has are
+  removed after it, so a copy whose install stops part-way still has its old `SKILL.md`; run
+  `install` again once the cause is fixed.
 - **`check`** writes nothing. It reports a copy edited after the install, files gone from the
-  copy, the repo changed since the install, skills no longer in the repo, and a skill's folder it
-  did not install (`NOT OURS`). It exits 1 when it finds any of these.
+  copy, the repo changed since the install, skills no longer in the repo, an installed
+  `SKILL.md` that links a file the folder does not have (a `SKILL.md` copied alone), and a
+  skill's folder it did not install (`NOT OURS`, with the repo's files it lacks and the files it
+  has that the repo does not). It exits 1 when it finds any of these.
 - **Other commands.** `--dry-run` says what `install` or `uninstall` would do and writes
   nothing. `--target FOLDER` uses another skills folder. `install --prune` removes skills it
   installed that the repo no longer has; `uninstall` removes the skills it installed and only

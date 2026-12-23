@@ -16,7 +16,9 @@ How this file is laid out (ticket 60):
     the rows.
   * What an older webserver component lacks, and the sentence said then, is one row
     each in ``bridge_contract.py`` beside this file (``bridge_contract.CAPABILITIES``).
-    The row types ``LiveTool`` and ``Arg`` are there too; read its docstring first.
+    Where an answer depends on a part of the reply that an older component does not
+    send, ask the row (``bridge_contract.has``); do not test the field here a second
+    time. The row types ``LiveTool`` and ``Arg`` are there too; read its docstring first.
   * Every answer text is pinned by ``tests/unit/test_live_answers_recorded.py``.
 
 Author: FELIX (Feature Engineer) - Consolidated from TypeScript MCP
@@ -485,9 +487,9 @@ def _top_capture_size_note(img_data: dict) -> str:
 
     Older webservers send no original size (and never scaled), so nothing is added.
     """
-    ow, oh = img_data.get("original_width"), img_data.get("original_height")
-    if ow is None or oh is None:
+    if not bridge_contract.has("capture_original_size", img_data):
         return ""
+    ow, oh = img_data["original_width"], img_data["original_height"]
     if img_data.get("scaled"):
         return f" (scaled from the original {ow}x{oh})"
     asked = img_data.get("requested_resolution")
@@ -503,9 +505,9 @@ def _restore_point_note(data: dict) -> str:
     condition under which the user should act. Mirrors the get_td_info rendering.
     Returns "" when the restore point is fine (ok / not_run) or absent.
     """
-    rp = data.get("restorePoint")
-    if not isinstance(rp, dict):
+    if not bridge_contract.has("restore_point", data):
         return ""
+    rp = data["restorePoint"]
     status = rp.get("status")
     if status not in ("skipped", "unavailable"):
         return ""
@@ -574,7 +576,7 @@ def _follow_row(info: dict) -> str:
 def _follow_note(data) -> str:
     """Ticket 50: where the network editor moved after an edit (Follow Agent on).
     Nothing when the switch is off: the answer then has no ``follow``."""
-    if not isinstance(data, dict) or not isinstance(data.get("follow"), dict):
+    if not isinstance(data, dict) or not bridge_contract.has("follow_note", data):
         return ""
     f = data["follow"]
     if f.get("moved"):
@@ -628,6 +630,15 @@ def _glsl_status_note(gs) -> str:
     if not isinstance(gs, dict):
         return ""
     node = gs.get("checked_node", "?")
+    gaps = _glsl_shader_gaps(gs)
+    if gs.get("compile_failed") and gaps:
+        # The missing shader is the cause, so it is named first (see _glsl_verdict).
+        shown = (gs.get("compiler_errors") or gs.get("warnings") or [])[:10]
+        lines = [f"\n\n⚠️ MISSING SHADER on `{node}` after this edit: " + " ".join(gaps)
+                 + " TouchDesigner also reports a compile error, so this is not a pass"
+                 + (":" if shown else ".")]
+        lines.extend(_bullet(ln) for ln in shown)
+        return "\n".join(lines) + _missing_output_attrs_note(gs)
     if gs.get("compile_failed"):
         lines = [f"\n\n❌ GLSL COMPILE FAILED on `{node}` after this edit:"]
         for ln in (gs.get("compiler_errors") or [])[:10]:
@@ -639,16 +650,145 @@ def _glsl_status_note(gs) -> str:
         lines.extend(_shader_source_lines(gs.get("shader_sources")))
         lines.append("Fix the shader before continuing — the op is running as a no-op.")
         return "\n".join(lines) + _missing_output_attrs_note(gs)
-    if gs.get("is_glsl"):
-        return f"\n\n✅ GLSL compile OK on `{node}`." + _missing_output_attrs_note(gs)
-    return ""
+    if not gs.get("is_glsl"):
+        return ""
+    # Ticket 79: "no failure" is not "compiled". OK only on the Info DAT's own word.
+    verdict = _glsl_verdict(gs, receipt=True)
+    if verdict == "missing":
+        gaps = gaps or [_glsl_none_set(gs, capital=False)]
+        note = f"⚠️ MISSING SHADER on `{node}` after this edit: " + " ".join(gaps)
+        compiled = _glsl_compiled(gs)
+        if compiled is False:
+            note += " Nothing shows that a shader was compiled: this is not a pass."
+        elif compiled:
+            note += " " + _GLSL_SOME_COMPILED
+    elif verdict == "no_result":
+        note = (f"⚠️ No compile result on `{node}` after this edit: {_GLSL_NO_RESULT} "
+                "This is not a pass; read it with get_glsl_status.")
+    elif verdict == "older":
+        note = bridge_contract.sentence("glsl_receipt_compiled", node=node)
+    elif verdict == "unchecked":
+        # No shader DAT parameter on it and no compile result: nothing to say.
+        return _missing_output_attrs_note(gs)
+    else:
+        note = f"✅ GLSL compile OK on `{node}`."
+    return "\n\n" + note + _missing_output_attrs_note(gs)
+
+
+# ---- What a GLSL status says about its shader (ticket 79) -----------------------------
+# Measured on 2025.33550 (ticket 80): a GLSL POP whose Compute Shader DAT is not there
+# has no error and no compile error, only a warning, and its Info DAT holds no compile
+# result. "No failure" was read as OK. Only the Info DAT's "Compiled Successfully"
+# shows that a shader was compiled.
+#
+# Measured on 2025.33550 for each family (ticket 79, 23 December 2026; the replies are
+# tests/fixtures/glsl_status_measured/replies_2025_33550.json):
+# - Compiled: the Info DAT says "Compiled Successfully" once per stage (a GLSL TOP and
+#   Multi TOP for vertex and pixel, or for compute; a GLSL POP, Advanced POP and Copy
+#   POP for compute; a GLSL MAT for vertex and pixel, then "Linked Successfully").
+# - A GLSL TOP or Multi TOP whose pixel DAT is gone, is empty, or whose parameter is
+#   cleared: the error "A pixel shader must be specified." and "Shader Compiling..." in
+#   the Info DAT. With the DAT gone or empty the Info DAT held, after a later cook,
+#   "ERROR: At least both a Vertex and a Pixel shader must be provided."
+# - A GLSL POP: compute DAT gone or parameter cleared, no error and no compile result;
+#   compute DAT empty, a compile error at once ("Missing entry point"); no input, the
+#   error "No input POP" and no compile result.
+# - A GLSL MAT whose pixel DAT is gone, is empty, or whose parameter is cleared: the
+#   error "Both a vertex and a pixel shader must be specified." and an empty Info DAT.
+# So a missing shader comes with or without a compile error, by family and by moment.
+
+_GLSL_NO_RESULT = ('the Info DAT says neither "Compiled Successfully" nor an error, so '
+                   "nothing shows that the shader was compiled.")
+_GLSL_NOT_A_PASS = ("Nothing shows that a shader was compiled: the Info DAT holds no "
+                    '"Compiled Successfully". This is not a pass.')
+_GLSL_SOME_COMPILED = 'The Info DAT does say "Compiled Successfully" for what it compiled.'
+_GLSL_ALSO_FAILED = "TouchDesigner also reports a compile error (below). This is not a pass."
+
+
+def _glsl_compiled(s: dict):
+    """Whether the Info DAT says the shader compiled: True or False, or None when the
+    reply cannot tell. A component since MCP API 1.16.0 says it ("compiled"). For an
+    older one the client reads the Info DAT text a status carries; a receipt after an
+    edit carries none."""
+    if bridge_contract.has("glsl_compiled", s):
+        return bool(s.get("compiled"))
+    log = s.get("compiler_log")
+    if not isinstance(log, str):
+        return None
+    return ("compiled successfully" in " ".join(log.lower().split())
+            and not (s.get("compile_failed") or s.get("compiler_errors")))
+
+
+def _glsl_source_gap(src) -> Optional[str]:
+    """The sentence for a shader DAT that a parameter names and that is not there, or
+    that is there and holds no text; None for any other source."""
+    if not isinstance(src, dict):
+        return None
+    par = src.get("par")
+    if "dat" in src and src["dat"] is None and src.get("dat_name"):
+        named = f"`{par}` names" if par else "A shader DAT parameter names"
+        return f"{named} `{src['dat_name']}`, and no such DAT exists."
+    if src.get("empty") and src.get("dat"):
+        by = f" (named by `{par}`)" if par else ""
+        synced = f"; it is synced to {src['file']}" if src.get("file") else ""
+        return f"`{src['dat']}`{by} is empty{synced}."
+    return None
+
+
+def _glsl_shader_gaps(s: dict) -> list:
+    return [gap for gap in map(_glsl_source_gap, s.get("shader_sources") or []) if gap]
+
+
+def _glsl_none_set(s: dict, capital: bool = True) -> str:
+    """The sentence for a GLSL op none of whose shader DAT parameters names a DAT,
+    with the parameters that were read when the component names them."""
+    pars = [str(p) for p in s.get("shader_pars") or []]
+    if len(pars) == 1:
+        said = f"its shader DAT parameter `{pars[0]}` names no DAT."
+    else:
+        named = " (" + ", ".join(f"`{p}`" for p in pars) + ")" if pars else ""
+        said = f"none of its shader DAT parameters{named} names a DAT."
+    return said[0].upper() + said[1:] if capital else said
+
+
+def _glsl_verdict(s: dict, receipt: bool = False) -> str:
+    """What one GLSL status comes to: ``missing`` (a shader DAT is not there or is
+    empty, or no parameter names one), ``failed``, ``unchecked`` (the op has no
+    shader DAT parameter and no compile result), ``no_result`` (the Info DAT says
+    neither success nor failure), ``older`` (a receipt that cannot tell),
+    ``op_errors`` or ``ok``.
+
+    A DAT that is not there or is empty comes first, also when TouchDesigner reports
+    a compile error: the same GLSL TOP reads "Shader Compiling..." at one moment and
+    a compile error at the next, and the missing shader is the cause of both."""
+    if _glsl_shader_gaps(s):
+        return "missing"
+    if s.get("compile_failed") or s.get("compiler_errors"):
+        return "failed"
+    compiled = _glsl_compiled(s)
+    if compiled is None and receipt:
+        return "older"
+    if not compiled:
+        # "No parameter names a DAT" can only be said of the parameters the component
+        # names (shader_pars, since MCP API 1.16.0): an older one read five names,
+        # and an operator may have others.
+        pars = s.get("shader_pars")
+        if (s.get("shader_sources") == [] and isinstance(pars, list)
+                and bridge_contract.has("glsl_empty_dat", s)):
+            return "missing" if pars else "unchecked"
+        return "no_result"
+    if receipt:
+        return "ok"     # the edit tools report the op's other errors in their own check
+    return "ok" if s.get("ok") else "op_errors"
 
 
 def _missing_output_attrs_note(gs: dict) -> str:
     """Ticket 16 (MCP API 1.10.0): names in a GLSL POP's outputattrs that its output
     does not have. TouchDesigner ignores them with no error and no warning."""
-    m = gs.get("missing_output_attributes")
-    if not isinstance(m, dict) or not m.get("names"):
+    if not bridge_contract.has("missing_output_attributes", gs):
+        return ""
+    m = gs["missing_output_attributes"]
+    if not m.get("names"):
         return ""
     names = ", ".join(f"`{n}`" for n in m["names"])
     cls = m.get("attrclass")
@@ -932,7 +1072,7 @@ def _cook_error_lines(errors: list, matched=None) -> list:
     if not errors:
         return ["No cook errors found in the project."]
     head = f"## Cook Errors ({len(errors)} shown"
-    if isinstance(matched, int) and matched > len(errors):
+    if matched is not None and matched > len(errors):
         head += f" of {matched}; raise limit to see the rest"
     lines = [head + ")\n"]
     for err in errors:
@@ -942,6 +1082,13 @@ def _cook_error_lines(errors: list, matched=None) -> list:
         message = str(err.get("message") or "").replace("\n", "\n   ")
         lines.append(f"   {message}\n")
     return lines
+
+
+def _engine_notes(payload: dict) -> dict:
+    """The notes of an error answer; none from a component that sends none."""
+    if not bridge_contract.has("engine_notes", payload):
+        return {}
+    return payload["notes"] or {}
 
 
 def _engine_note_lines(notes: dict) -> list:
@@ -965,10 +1112,10 @@ def _answer_get_cook_errors(data: dict, arguments: dict, sent: dict):
         kept = [e for e in errors if not _is_interface_path(e.get("source"))]
         left_out = len(errors) - len(kept)
         errors = kept
-    matched = payload.get("matched_count")
+    matched = payload["matched_count"] if bridge_contract.has("matched_count", payload) else None
     lines = _cook_error_lines(errors, matched)
     lines.extend(_interface_left_out_line(left_out))
-    lines.extend(_engine_note_lines((payload.get("notes") or {})))
+    lines.extend(_engine_note_lines(_engine_notes(payload)))
     return [TextContent(type="text", text=_cut_answer(
         "\n".join(lines), advice=_COOK_CUT_ADVICE))]
 
@@ -976,6 +1123,14 @@ def _answer_get_cook_errors(data: dict, arguments: dict, sent: dict):
 def _interface_flag(value, arguments: dict) -> str:
     """include_interface as the error routes read it (an older component ignores it)."""
     return "true" if value else "false"
+
+
+def _summary_left_out(payload: dict):
+    """How much of TouchDesigner's own interface a summary left out; None from a
+    component that counts the interface in and says nothing."""
+    if not bridge_contract.has("summary_interface_count", payload):
+        return None
+    return payload["interface_left_out"]
 
 
 def _interface_left_out_line(left_out) -> list:
@@ -996,8 +1151,8 @@ def _answer_get_error_summary(data: dict, arguments: dict, sent: dict):
             count = summary[severity]["count"]
             icon = _SEVERITY_ICON[severity]
             lines.append(f"{icon} **{severity.upper()}**: {count}")
-    lines.extend(_interface_left_out_line(data["data"].get("interface_left_out")))
-    lines.extend(_engine_note_lines(data["data"].get("notes") or {}))
+    lines.extend(_interface_left_out_line(_summary_left_out(data["data"])))
+    lines.extend(_engine_note_lines(_engine_notes(data["data"])))
 
     return [TextContent(type="text", text="\n".join(lines))]
 
@@ -1137,7 +1292,7 @@ def _answer_get_python_exceptions(data: dict, arguments: dict, sent: dict):
     """Get Python-specific exceptions from TouchDesigner."""
     exceptions = data["data"]["exceptions"]
     total = data["data"]["total_count"]
-    left_out = _interface_left_out_line(data["data"].get("interface_left_out"))
+    left_out = _interface_left_out_line(_summary_left_out(data["data"]))
 
     if not exceptions:
         return [TextContent(type="text", text="\n".join(
@@ -1198,8 +1353,13 @@ def _render_op_capture(result: dict) -> Sequence[Union[TextContent, ImageContent
         return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
 
-async def capture_op_viewer(arguments: dict) -> Sequence[Union[TextContent, ImageContent]]:
+async def _exchange_capture_op_viewer(row: LiveTool, arguments: dict
+                                      ) -> Sequence[Union[TextContent, ImageContent]]:
     """Universal operator viewer - captures any operator type.
+
+    The one tool whose exchange is written out by hand (it takes two requests or
+    more). The route, the wait and the failure words are its row's; the two request
+    bodies below are held to the row by tests/unit/test_bridge_contract.py.
 
     W-B two-phase: the op-viewer families (POP/SOP/MAT/COMP) render progressively
     and only fully populate one real UI frame after the prime pull (proven live).
@@ -1210,8 +1370,10 @@ async def capture_op_viewer(arguments: dict) -> Sequence[Union[TextContent, Imag
     bounded; the final attempt omits primed_bytes so the server accepts
     best-effort stability. TOP/DAT/CHOP return their full result in phase 1.
     """
+    wait = bridge_contract.read_timeout(row, {})
     try:
-        async with TDClient(read_timeout=60.0) as client:
+        async with TDClient(read_timeout=wait) as client:
+            send = getattr(client, row.method.lower())
             # Phase 1 — prime (or a full direct result for TOP/DAT/CHOP/SOP).
             prime = {
                 "operator_path": arguments["operator_path"],
@@ -1223,14 +1385,14 @@ async def capture_op_viewer(arguments: dict) -> Sequence[Union[TextContent, Imag
             # size and the op-viewer families at 512 (the server's defaults).
             if arguments.get("resolution") is not None:
                 prime["resolution"] = arguments["resolution"]
-            resp1 = await client.post("/api/feedback/capture/op", json=prime)
+            resp1 = await send(row.route, json=prime)
 
             if resp1.status_code != 200:
                 return _fail(_status_message(resp1))
 
             data1 = resp1.json()
             if not (data1.get("success") and data1.get("data")):
-                return _fail(f"Capture failed: {_why(data1)}")
+                return _fail(f"{row.failed}: {_why(data1)}")
 
             r1 = data1["data"]
             if not bridge_contract.has("two_phase_capture", r1):
@@ -1256,27 +1418,27 @@ async def capture_op_viewer(arguments: dict) -> Sequence[Union[TextContent, Imag
                 # stability and destroys the viewer (never leaks on our account).
                 if primed_bytes is not None and attempt < attempts - 1:
                     payload["primed_bytes"] = primed_bytes
-                resp2 = await client.post("/api/feedback/capture/op", json=payload)
+                resp2 = await send(row.route, json=payload)
 
                 if resp2.status_code != 200:
                     return _fail(_status_message(resp2))
 
                 data2 = resp2.json()
                 if not (data2.get("success") and data2.get("data")):
-                    return _fail(f"Capture failed: {_why(data2)}")
+                    return _fail(f"{row.failed}: {_why(data2)}")
                 if data2["data"].get("type") == "op_viewer_warming":
                     continue
                 return _render_op_capture(data2["data"])
-            return _fail(f"Capture failed: viewer never converged for {arguments['operator_path']}")
+            return _fail(f"{row.failed}: viewer never converged for {arguments['operator_path']}")
 
     except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=60.0))
+        return _fail(await _failure_message(e, read_timeout=wait))
 
 
 def _shader_source_lines(sources) -> list:
     """Which DAT holds each shader stage, and the file it syncs to: what to edit."""
     lines = []
-    for src in (sources or [])[:5]:
+    for src in [s for s in sources or [] if _glsl_source_gap(s) is None][:5]:
         dat = src.get("dat") or src.get("dat_name") or "?"
         file_ref = src.get("file") or ""
         lines.append(f"  source: {dat}" + (f" ← {file_ref}" if file_ref else ""))
@@ -1293,13 +1455,30 @@ def _bullet(entry) -> str:
 def _glsl_status_lines(s: dict) -> list:
     """One GLSL op's status, the same for node_path and file_path: the compile
     verdict apart from the op's other errors, then the lines behind it."""
-    node, op_type = s.get("node_path", "?"), s.get("op_type", "?")
-    if s.get("compile_failed") or s.get("compiler_errors"):
-        lines = [f"❌ GLSL COMPILE FAILED: `{node}` ({op_type})"]
-    elif s.get("ok"):
-        lines = [f"✅ GLSL COMPILE OK: `{node}` ({op_type})"]
+    where = f"`{s.get('node_path', '?')}` ({s.get('op_type', '?')})"
+    verdict = _glsl_verdict(s)
+    if verdict == "failed":
+        lines = [f"❌ GLSL COMPILE FAILED: {where}"]
+    elif verdict == "missing":
+        lines = [f"⚠️ MISSING SHADER: {where}"]
+        lines.extend("  " + gap for gap in _glsl_shader_gaps(s) or [_glsl_none_set(s)])
+        lines.append("  " + (_GLSL_ALSO_FAILED
+                             if s.get("compile_failed") or s.get("compiler_errors")
+                             else _GLSL_SOME_COMPILED if _glsl_compiled(s)
+                             else _GLSL_NOT_A_PASS))
+    elif verdict == "unchecked":
+        lines = [f"ℹ️ NO SHADER TO CHECK: {where}",
+                 "  It has none of the shader DAT parameters this check reads, and its "
+                 'Info DAT holds no "Compiled Successfully". Nothing was compiled here '
+                 "that this check can see."]
+    elif verdict == "no_result":
+        lines = [f"⚠️ NO COMPILE RESULT: {where}",
+                 f"  T{_GLSL_NO_RESULT[1:]} This is not a pass."]
+        lines.extend(_info_dat_lines(s))
+    elif verdict == "ok":
+        lines = [f"✅ GLSL COMPILE OK: {where}"]
     else:
-        lines = [f"⚠️ GLSL compiled, but the op has errors: `{node}` ({op_type})"]
+        lines = [f"⚠️ GLSL compiled, but the op has errors: {where}"]
     for title, key in (("Compiler errors", "compiler_errors"), ("Op errors", "errors"),
                        ("Warnings", "warnings")):
         items = s.get(key) or []
@@ -1308,8 +1487,22 @@ def _glsl_status_lines(s: dict) -> list:
             lines.extend(_bullet(ln) for ln in items[:20])
             if len(items) > 20:
                 lines.append(f"  … and {len(items) - 20} more")
-    if not s.get("ok"):
+    if verdict != "ok":
         lines.extend(_shader_source_lines(s.get("shader_sources")))
+    return lines
+
+
+def _info_dat_lines(s: dict, limit: int = 8) -> list:
+    """What the Info DAT holds, for a status that has no compile result in it."""
+    log = s.get("compiler_log")
+    if not isinstance(log, str):
+        return []
+    held = [ln.rstrip() for ln in log.splitlines() if ln.strip()]
+    if not held:
+        return ["  Info DAT: (empty)"]
+    lines = ["  Info DAT:"] + ["    " + ln for ln in held[:limit]]
+    if len(held) > limit:
+        lines.append(f"  … and {len(held) - limit} more lines")
     return lines
 
 
@@ -1328,8 +1521,17 @@ def _answer_get_glsl_status(data: dict, arguments: dict, sent: dict):
     so the recompile actually happens before status is read)."""
     d = data["data"]
     if "statuses" in d:
-        head = ("✅ ALL SHADERS COMPILE OK" if d.get("ok")
-                else "❌ GLSL COMPILE FAILED" if d.get("compile_failed", True)
+        # Each status is read here, so that a component older than MCP API 1.16.0,
+        # whose "ok" only means "nothing failed", gets the same headline.
+        verdicts = [_glsl_verdict(st) for st in d.get("statuses") or []]
+        # A compile error that came with a missing shader is read as the missing shader.
+        head = ("❌ GLSL COMPILE FAILED"
+                if "failed" in verdicts
+                or (d.get("compile_failed", not verdicts) and "missing" not in verdicts)
+                else "✅ ALL SHADERS COMPILE OK"
+                if d.get("ok") and verdicts and all(v == "ok" for v in verdicts)
+                else "⚠️ NOT EVERY SHADER WAS COMPILED"
+                if any(v in ("missing", "unchecked", "no_result") for v in verdicts)
                 else "⚠️ SHADERS COMPILE, BUT AN OP HAS ERRORS")
         lines = [f"{head} — shader file {d.get('file_path')}"]
         lines.append(f"Checked: {', '.join(d.get('checked_ops') or [])} "
@@ -1419,14 +1621,15 @@ def _answer_get_td_info(data: dict, arguments: dict, sent: dict):
 | MCP API | {info.get('mcpApiVersion', 'N/A')} |
 """
     text += _project_rows(info.get("project"))
-    text += _timeline_rows(info.get("timeline"))
+    if bridge_contract.has("timeline", info):
+        text += _timeline_rows(info["timeline"])
     text += _follow_row(info)
     # Session restore point (pre-mutation safety copy). Surface it so the
     # AI can tell the user where rollback lives AND — critically — notice
     # when the best-effort copy did NOT happen (skipped/unavailable), i.e.
     # mutations proceeded without a rollback point.
-    rp = info.get("restorePoint")
-    if isinstance(rp, dict):
+    if bridge_contract.has("restore_point", info):
+        rp = info["restorePoint"]
         status = rp.get("status", "unknown")
         detail = rp.get("detail")
         text += f"| Restore point | {status if not detail else f'{status} ({detail})'} |\n"
@@ -1448,9 +1651,9 @@ def _inputs_text(node: dict) -> str:
     A source beside the node goes by its name, any other by its path; ``(top)``
     marks a COMP's top connector. Empty for a node without wires or from a
     component that does not send them."""
-    inputs = node.get("inputs")
-    if not isinstance(inputs, list):
+    if not bridge_contract.has("node_inputs", node):
         return ""
+    inputs = node["inputs"]
     here = str(node.get("path") or "").rsplit("/", 1)[0]
     parts = []
     for w in inputs:
@@ -1477,8 +1680,13 @@ def _answer_get_td_nodes(data: dict, arguments: dict, sent: dict):
         # showing that list as the filtered one would mislead.
         return _fail(older)
     nodes = payload.get("nodes", [])
-    shown = payload.get("returnedCount", len(nodes))
-    total = payload.get("totalCount", len(nodes))
+    counted = len(nodes)
+    if bridge_contract.has("node_counts", payload):
+        shown = payload.get("returnedCount", counted)
+        total = payload.get("totalCount", counted)
+    else:
+        # An older component sends the list and no counts: count the list here.
+        shown = total = counted
     truncated = payload.get("truncated", False)
     lines = []
     if truncated:
@@ -1762,9 +1970,10 @@ def _create_name_note(asked, node: dict) -> str:
 def _answer_create_td_node(data: dict, arguments: dict, sent: dict):
     """Create a new operator under a parent path."""
     parameters = arguments.get("parameters")
-    # What the call asked about the node beyond its type and name: nodeX, nodeY and
-    # parameters as sent. The position note reads "asked" from it, as it always did.
-    position = {key: sent[key] for key in ("nodeX", "nodeY", "parameters") if key in sent}
+    # The position the call asked for, as sent. Parameters are not a position
+    # (ticket 79): counted in, a create with parameters only was told that its
+    # position was not applied.
+    position = {key: sent[key] for key in ("nodeX", "nodeY") if key in sent}
     node = data["data"]
     name = node.get("name", "unknown")
     op_type = node.get("type", "unknown")
@@ -1773,8 +1982,10 @@ def _answer_create_td_node(data: dict, arguments: dict, sent: dict):
     text += _create_name_note(arguments.get("node_name"), node)
     text += _create_parameters_note(node.get("parameters"), parameters, path)
     text += _create_position_note(node, position)
-    text += _glsl_sidecar_note(node.get("glsl_sidecars"))
-    text += _glsl_status_note(node.get("glslStatus"))
+    if bridge_contract.has("glsl_sidecars", node):
+        text += _glsl_sidecar_note(node["glsl_sidecars"])
+    if bridge_contract.has("glsl_receipt_on_create", node):
+        text += _glsl_status_note(node["glslStatus"])
     text += _edit_notes(node)
     report = node.get("parameters")
     if isinstance(report, dict) and report.get("failed"):
@@ -1787,9 +1998,9 @@ def _read_back_note(result: dict, asked, partial: bool = False) -> str:
     """What TouchDesigner holds after the write, where it is not what was asked
     (a menu label kept as its token, a clamped number). Short when all match.
     Older webserver components do not read back: say so."""
-    if not bridge_contract.has("read_back", result):
-        return ("\n" + bridge_contract.sentence("read_back_partial") if partial
-                else " " + bridge_contract.sentence("read_back"))
+    older = bridge_contract.note_for("read_back_partial" if partial else "read_back", result)
+    if older:
+        return ("\n" if partial else " ") + older
     differs = result.get("readBackDiffers") or {}
     if not differs:
         if not result.get("readBackChecked"):
@@ -1876,7 +2087,8 @@ def _answer_update_td_node_parameters(data: dict, arguments: dict, sent: dict):
     if failed:
         text = _partial_update_text(arguments["node_path"], updated, failed)
     text += _read_back_note(result, arguments["properties"], partial=bool(failed))
-    text += _glsl_status_note(result.get("glslStatus"))
+    if bridge_contract.has("glsl_receipt", result):
+        text += _glsl_status_note(result["glslStatus"])
     text += _edit_notes(result)
     # Partly done is a failed call: what was asked did not all happen.
     return _fail(text) if failed else [TextContent(type="text", text=text)]
@@ -1896,6 +2108,8 @@ def _wire_refusal_notes(data: dict, node_path: str) -> str:
     stack: say both, so nobody presses Ctrl+Z expecting it to undo a wire. A
     refusal whose text already says so, and an older component that sends no
     details, add nothing."""
+    if not bridge_contract.has("wire_refusal_details", data):
+        return ""
     error = str(data.get("error") or "")
     out = ""
     inputs = data.get("inputs")
@@ -1973,7 +2187,14 @@ def _answer_execute_python_script(data: dict, arguments: dict, sent: dict):
     """
     result = data["data"]
     text = f"## Script Execution Result\n\n"
-    if result.get("result") is not None:
+    if result.get("resultError"):
+        # The script ran, and reading its `result` raised (a generator with a fault
+        # in it). Not a failed call: its edits are in the project.
+        text += (f"**Result**: could not be read ({result['resultError']}). The script "
+                 "ran to its end, so what it changed is in the project: do not run it "
+                 "again for the result. Give `result` a plain value (a number, a text, "
+                 "a list or a dict of those).\n")
+    elif result.get("result") is not None:
         text += f"**Result**: {result['result']}\n"
     if result.get("stdout"):
         text += f"\n**Stdout**:\n```\n{result['stdout']}\n```\n"
@@ -2000,6 +2221,11 @@ def _answer_exec_node_method(data: dict, arguments: dict, sent: dict):
     # `undo` is said in words only when the edit is not an undo step.
     payload = {k: v for k, v in payload.items() if k != "undo"}
     text = json.dumps(payload, indent=2)
+    if payload.get("resultError"):
+        text += ("\nThe method ran, so what it changed is in the project: do not call it "
+                 "again for the result. Its return value could not be read "
+                 f"({payload['resultError']}); call it in execute_python_script and "
+                 "return a plain value.")
     text += _edit_notes(data["data"])
     return [TextContent(type="text", text=_cut_answer(
         text, advice=_METHOD_CUT_ADVICE))]
@@ -2486,7 +2712,7 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             Arg("operator_path", {
                 "type": "string",
                 "description": "Path to ANY operator"
-            }, required=True),
+            }, required=True, send="always"),
             Arg("resolution", {
                 "type": "integer",
                 "minimum": 1,
@@ -2502,15 +2728,20 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
                 "type": "string",
                 "enum": ["jpeg", "png"],
                 "default": "jpeg"
-            }),
+            }, send="always", default="jpeg"),
             Arg("quality", {
                 "type": "number",
                 "minimum": 0.1,
                 "maximum": 1.0,
                 "default": 0.85
-            }),
+            }, send="always", default=0.85),
         ),
-        exchange=capture_op_viewer,
+        exchange=_exchange_capture_op_viewer,
+        # What the exchange puts into its requests beside the arguments: the phase of
+        # each, and in the second the handle and the size the first reply gave.
+        also_sends=("phase", "handle", "primed_bytes"),
+        read_timeout=60.0,
+        failed="Capture failed",
     ),
     LiveTool(
         name="get_glsl_status",
@@ -3072,15 +3303,15 @@ async def _run_tool(row: LiveTool, arguments: dict):
 
 
 def _handler(row: LiveTool):
-    """The function that runs a tool: its hand-written exchange, or the runner."""
-    if row.exchange is not None:
-        return row.exchange
+    """The function that runs a tool: its hand-written exchange, or the runner. Either
+    one is handed the tool's row."""
+    run = row.exchange if row.exchange is not None else _run_tool
 
     async def handler(arguments: dict):
-        return await _run_tool(row, arguments)
+        return await run(row, arguments)
 
     handler.__name__ = handler.__qualname__ = row.name
-    handler.__doc__ = row.answer.__doc__
+    handler.__doc__ = (row.exchange or row.answer).__doc__
     return handler
 
 

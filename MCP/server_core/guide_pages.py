@@ -53,6 +53,7 @@ MD_GUIDES = (("Write_a_GLSL_TOP", "Write a GLSL TOP"),
              ("Write_GLSL_POPs", "Write GLSL POPs"),
              ("Write_a_GLSL_Material", "Write a GLSL Material"))
 NO_TEXT = ("empty", "redirect")          # kinds that hold no text: never pointed to
+MIN_TEXT = 20                            # fewer characters than this is no text to read ("Coming soon")
 _EDIT = re.compile(r"\s*\[ edit \]\s*$")
 _FALLBACK_STUB_CHARS = 300
 
@@ -71,6 +72,16 @@ class Page:
     @property
     def chars(self) -> int:
         return sum(len(t) for _, t in self.sections)
+
+
+def has_text(page: Page) -> bool:
+    """Whether ``page`` has text to read: not empty, not a redirect, and MIN_TEXT
+    characters or more. The one rule for it (review finding 36): the KB build ends a
+    search entry in the call that reads a page only when it holds, and the server
+    points a search hit at a page only when it holds."""
+    if page.kind in NO_TEXT:
+        return False
+    return len(" ".join(" ".join(t for _, t in page.sections).split())) >= MIN_TEXT
 
 
 def _norm(name: str) -> str:
@@ -301,6 +312,15 @@ class GuidePages:
     def resolve(self, name: str) -> Optional[Page]:
         return self._by.get(_norm(name)) if _norm(name) else None
 
+    def entry_page(self, term: str) -> Optional[Page]:
+        """The page a search entry of ``term`` reads, or None: the page the term names,
+        if it has text to read (has_text). The server reads a hit that carries no call
+        by it, and the KB build gives an entry its call by it (kb_build/ingest_concepts.py,
+        GuideIndex.page), so an entry the build leaves without a call is one the server
+        leaves as it is (review finding 36)."""
+        p = self.resolve(term)
+        return p if p is not None and has_text(p) else None
+
     def clash(self, name: str) -> Optional[Page]:
         """The page an operator lookup of ``name`` hides, if it holds text."""
         p = self.resolve(name)
@@ -376,7 +396,10 @@ def rewrite_hit(hit: dict, pages: GuidePages) -> None:
 
     A hit of a rebuilt KB already holds its stub and ends in the call: its text is
     left as the build wrote it and the call becomes the ``read`` field, so a hit has
-    one shape on both KBs. A hit that has its ``read`` field is left alone."""
+    one shape on both KBs. A hit that has its ``read`` field is left alone. A concept
+    hit without a call is read by its term with entry_page, the rule the build gives
+    an entry its call by: on today's KB that is every concept hit, on a rebuilt one
+    only those the build left without a call, which it then leaves as they are."""
     if "read" in hit:
         return
     meta = hit.get("metadata") if isinstance(hit.get("metadata"), dict) else {}
@@ -388,18 +411,18 @@ def rewrite_hit(hit: dict, pages: GuidePages) -> None:
         hit["read"] = m.group(1)
     elif kind == "concept":
         term = str(meta.get("term") or "")
-        page = pages.resolve(term)
+        page = pages.entry_page(term)
         if content is not None:
             body = content.replace(_HYDRATE, "").rstrip()
             prefix = f"CONCEPT: {term} — "
-            if page is not None and page.kind not in NO_TEXT and body.startswith(prefix):
+            if page is not None and body.startswith(prefix):
                 rest = body[len(prefix):]
                 cuts = [i for i in (rest.find(" Related operators: "), rest.find(" NOTE: ")) if i >= 0]
                 tail = rest[min(cuts):] if cuts else ""
                 stub, _ = pages.stub(page)
                 body = prefix + stub + tail
             hit["content"] = body
-        if page is not None and page.kind not in NO_TEXT:
+        if page is not None:
             hit["read"] = call(page)
     elif kind == "guide":
         page = pages.resolve(str(meta.get("guide_name") or meta.get("name") or ""))
@@ -407,6 +430,6 @@ def rewrite_hit(hit: dict, pages: GuidePages) -> None:
             n = pages.section_number(page, str(meta.get("section") or ""))
             hit["read"] = call(page, section=n) if n else call(page)
     elif meta.get("hydrate"):
-        page = pages.resolve(str(meta.get("hydrate")))
-        if page is not None and page.kind not in NO_TEXT:
+        page = pages.entry_page(str(meta.get("hydrate")))
+        if page is not None:
             hit["read"] = call(page)

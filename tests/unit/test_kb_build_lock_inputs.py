@@ -62,6 +62,7 @@ class _FakeIdentity:
         self.tuplets_injected = self.param_rules_applied = self.docked_attached = 0
         self.census = {"TOP": ["noiseTOP", "choptoTOP"]}
         self.n_token_missing = []
+        self.menu_record = {"menus_digest": build_kb.corrections.menus_digest(self.operators)}
 
     def n_token(self, rec):
         return rec["python_class"][:-6]

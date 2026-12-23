@@ -354,7 +354,10 @@ def test_sources_lock_names_its_inputs_without_local_folders(tmp_path, monkeypat
 def test_registry_header_counts_this_build():
     old = {"total_operators": 673, "parsed_at": "2025-12-05",
            "regrounded": {"build_tokens_added": 637, "operators_out": 663}}
-    new = build_kb.registry_header(old, 669, "099.2025.33070")
+    old["menus_digest"] = "an earlier build's"
+    new = build_kb.registry_header(old, 669, "099.2025.33070", {"menus_digest": "this build's"})
     assert new == {"total_operators": 669, "td_build": "099.2025.33070",
-                   "parsed_at": "2025-12-05", "regrounded": {"build_tokens_added": 637}}
-    assert old["total_operators"] == 673 and build_kb.registry_header(None, 1, "b")["td_build"] == "b"
+                   "parsed_at": "2025-12-05", "regrounded": {"build_tokens_added": 637},
+                   "menus_digest": "this build's"}
+    assert old["total_operators"] == 673
+    assert build_kb.registry_header(None, 1, "b", {})["td_build"] == "b"

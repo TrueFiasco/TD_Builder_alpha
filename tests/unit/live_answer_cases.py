@@ -11,14 +11,21 @@ Replies are written the short way and turned into HTTP by the harness:
 
 A case for an older webserver component names the capability row it lacks
 (``lacks``) and the case whose reply has it (``twin``); ``test_bridge_contract.py``
-reads those to check each row's sentence end to end.
+reads those to check each row end to end: its sentence, and that the answer of one
+of the two changes when the row's check is turned round. Every row with a check has
+such a pair. Most leave out the row's own part of the reply and nothing else, so the
+pair differs by that row alone.
 
 The replies hold the fields the client reads. They are made up: no path, name
-or value here comes from a real project.
+or value here comes from a real project. The one exception is marked "Measured":
+replies a real TouchDesigner sent about operators in a scratch container made for
+the test, kept as they came in ``tests/fixtures/glsl_status_measured/``.
 """
 from __future__ import annotations
 
 import copy
+import json
+from pathlib import Path
 
 CASES: list = []
 _IDS: set = set()
@@ -269,6 +276,12 @@ case("cook_errors.older_filters_here", "get_cook_errors", {}, D(_OLD_COOK_ERRORS
      lacks="interface_filter", twin="cook_errors.listed")
 case("cook_errors.older_interface_asked", "get_cook_errors", {"include_interface": True},
      D(_OLD_COOK_ERRORS))
+case("cook_errors.older_no_matched_count", "get_cook_errors", {},
+     D(without(COOK_ERRORS, "matched_count")),
+     lacks="matched_count", twin="cook_errors.listed")
+case("cook_errors.older_no_engine_notes", "get_cook_errors", {},
+     D(without(COOK_ERRORS, "notes")),
+     lacks="engine_notes", twin="cook_errors.listed")
 case("cook_errors.cut", "get_cook_errors", {},
      D(plus(COOK_ERRORS, errors=[{"source": f"/project1/op{i}", "severity": "error",
                                   "message": "m" * 200} for i in range(20)])),
@@ -422,13 +435,18 @@ case("viewer.older_top_no_original_size", "capture_op_viewer",
      {"operator_path": "/project1/noise1"},
      D(without(VIEW_TOP, "original_width", "original_height", "scaled",
                "requested_resolution")))
+# An older component answers the viewer of a POP in its first reply: no second request.
+case("viewer.older_one_reply", "capture_op_viewer", {"operator_path": "/project1/geo1"},
+     D(without(VIEW_POP, "two_phase", "pulls", "pull_sizes")),
+     lacks="two_phase_capture", twin="viewer.two_phase")
 
 
 # =============================================================================
 # get_glsl_status
 # =============================================================================
 GLSL_OK = {"node_path": "/project1/glsl1", "op_type": "glslTOP", "is_glsl": True, "ok": True,
-           "compile_failed": False, "compiler_errors": [], "errors": [], "warnings": []}
+           "compiled": True, "compile_failed": False, "compiler_errors": [], "errors": [],
+           "warnings": []}
 GLSL_FAILED = {
     "node_path": "/project1/glsl1", "op_type": "glslTOP", "is_glsl": True, "ok": False,
     "compile_failed": True,
@@ -466,6 +484,100 @@ case("glsl.file_op_errors", "get_glsl_status", {"file_path": _FILE},
         "statuses": [plus(GLSL_OK, ok=False, errors=["Not enough inputs"])]}))
 case("glsl.file_older_no_verdict", "get_glsl_status", {"file_path": _FILE},
      D({"file_path": _FILE, "ok": False, "statuses": []}))
+# Ticket 79: OK only when the Info DAT says the shader compiled. The measured reply
+# (2025.33550, ticket 80): a GLSL POP whose Compute Shader DAT is not there has no
+# error and no compile error, one warning, and an Info DAT with no compile result.
+_NO_SHADER_WARNING = "Warning: Invalid path for node glsl1_compute (/project1/glsl1)"
+GLSL_NO_SHADER = {
+    "node_path": "/project1/glsl1", "op_type": "glslPOP", "is_glsl": True, "ok": False,
+    "compiled": False, "compile_failed": False, "compiler_errors": [], "errors": [],
+    "warnings": [_NO_SHADER_WARNING], "compiler_log": "",
+    "shader_sources": [{"par": "computedat", "dat": None, "dat_name": "glsl1_compute",
+                        "file": ""}],
+    "shader_pars": ["computedat"],
+}
+_TOP_PARS = ["pixeldat", "vertexdat", "computedat"]
+_PIXEL = {"par": "pixeldat", "dat": "/project1/glsl1_pixel", "dat_name": "glsl1_pixel",
+          "file": "shaders/pixel.glsl"}
+_COMPILED_LOG = ("Vertex Shader Compile Results:\nCompiled Successfully\n\n"
+                 "Pixel Shader Compile Results:\nCompiled Successfully\n")
+case("glsl.no_shader_dat_missing", "get_glsl_status", {"node_path": "/project1/glsl1"},
+     D(GLSL_NO_SHADER))
+case("glsl.no_shader_dat_empty", "get_glsl_status", {"node_path": "/project1/glsl1"},
+     D(plus(GLSL_NO_SHADER, op_type="glslTOP", warnings=[], shader_pars=_TOP_PARS,
+            shader_sources=[plus(_PIXEL, empty=True),
+                            {"par": "computedat", "dat": "/project1/glsl1_compute",
+                             "dat_name": "glsl1_compute", "file": "", "empty": True}])))
+case("glsl.no_shader_none_set", "get_glsl_status", {"node_path": "/project1/glsl1"},
+     D(plus(GLSL_NO_SHADER, warnings=[], shader_sources=[])))
+case("glsl.no_shader_none_of_several_set", "get_glsl_status", {"node_path": "/project1/glsl1"},
+     D(plus(GLSL_NO_SHADER, op_type="glslTOP", warnings=[], shader_sources=[],
+            shader_pars=_TOP_PARS)))
+# A GLSL Select POP: it has no shader DAT parameter at all.
+case("glsl.no_shader_to_check", "get_glsl_status", {"node_path": "/project1/glslselect1"},
+     D(plus(GLSL_NO_SHADER, node_path="/project1/glslselect1", op_type="glslselectPOP",
+            warnings=[], shader_sources=[], shader_pars=[])))
+case("glsl.no_compile_result", "get_glsl_status", {"node_path": "/project1/glsl1"},
+     D(plus(GLSL_NO_SHADER, op_type="glslTOP", warnings=[], shader_sources=[_PIXEL],
+            shader_pars=_TOP_PARS,
+            compiler_log="Vertex Shader Compile Results:\n\nPixel Shader Compile Results:\n")))
+case("glsl.no_compile_result_long_log", "get_glsl_status", {"node_path": "/project1/glsl1"},
+     D(plus(GLSL_NO_SHADER, op_type="glslTOP", warnings=[], shader_sources=[_PIXEL],
+            shader_pars=_TOP_PARS,
+            compiler_log="\n".join(f"line {i}" for i in range(12)))))
+case("glsl.compiled_but_a_dat_missing", "get_glsl_status", {"node_path": "/project1/glsl1"},
+     D(plus(GLSL_NO_SHADER, op_type="glslMAT", compiled=True, compiler_log=_COMPILED_LOG,
+            warnings=[], errors=["Invalid path for node glsl1_pixel"],
+            shader_pars=["pdat", "vdat", "gdat"],
+            shader_sources=[{"par": "vdat", "dat": "/project1/glsl1_vertex",
+                             "dat_name": "glsl1_vertex", "file": ""},
+                            {"par": "pdat", "dat": None, "dat_name": "glsl1_pixel",
+                             "file": ""}])))
+# A component older than 1.16.0 sends no "compiled": the client reads the Info DAT
+# text the reply carries. The second reply is what 1.15.0 gives for the measured
+# case: "ok" true.
+case("glsl.older_ok_read_from_the_log", "get_glsl_status", {"node_path": "/project1/glsl1"},
+     D(plus(without(GLSL_OK, "compiled"), compiler_log=_COMPILED_LOG, shader_sources=[_PIXEL])),
+     lacks="glsl_compiled", twin="glsl.ok")
+case("glsl.older_no_shader_said_ok", "get_glsl_status", {"node_path": "/project1/glsl1"},
+     D(plus(without(GLSL_NO_SHADER, "compiled", "shader_pars"), ok=True)))
+case("glsl.older_no_compile_result_said_ok", "get_glsl_status",
+     {"node_path": "/project1/glsl1"},
+     D(plus(without(GLSL_NO_SHADER, "compiled", "shader_pars"), ok=True, warnings=[],
+            shader_sources=[_PIXEL])))
+# No source and no "shader_pars": an older component read five parameter names, so the
+# client does not say that no parameter names a DAT.
+case("glsl.older_no_source_said_ok", "get_glsl_status", {"node_path": "/project1/glsl1"},
+     D(plus(without(GLSL_NO_SHADER, "compiled", "shader_pars"), ok=True, warnings=[],
+            shader_sources=[])),
+     lacks="glsl_empty_dat", twin="glsl.no_shader_none_set")
+case("glsl.file_not_compiled", "get_glsl_status", {"file_path": _FILE},
+     D({"file_path": _FILE, "ok": False, "compiled": False, "compile_failed": False,
+        "checked_ops": ["/project1/glsl1", "/project1/glsl2"],
+        "matched_dats": ["/project1/glsl1_pixel"],
+        "statuses": [plus(GLSL_OK, compiler_log=_COMPILED_LOG),
+                     plus(GLSL_NO_SHADER, node_path="/project1/glsl2", op_type="glslTOP",
+                          warnings=[], shader_sources=[plus(_PIXEL, empty=True)])]}))
+case("glsl.file_older_no_shader_said_ok", "get_glsl_status", {"file_path": _FILE},
+     D({"file_path": _FILE, "ok": True, "compile_failed": False,
+        "checked_ops": ["/project1/glsl1"], "matched_dats": ["/project1/glsl1_pixel"],
+        "statuses": [plus(without(GLSL_NO_SHADER, "compiled", "shader_pars"), ok=True)]}))
+# ---- Measured on TouchDesigner 2025.33550, 23 December 2026 (ticket 79) --------------
+# Not made up: what the component sent about GLSL operators of each family, compiled,
+# with a shader DAT destroyed, with its text emptied, with the parameter cleared.
+_MEASURED = json.loads(
+    (Path(__file__).resolve().parents[1] / "fixtures" / "glsl_status_measured"
+     / "replies_2025_33550.json").read_text(encoding="utf-8"))
+for _name, _reply in _MEASURED["mcp_api_1_16_0"].items():
+    case(f"glsl.measured_{_name}", "get_glsl_status",
+         {"node_path": _reply["node_path"]}, D(_reply))
+for _name, _reply in _MEASURED["mcp_api_1_16_0_file_path"].items():
+    case(f"glsl.measured_file_{_name}", "get_glsl_status",
+         {"file_path": _reply["file_path"]}, D(_reply))
+# The same operators as the installed MCP API 1.15.0 component answered about them.
+for _name, _reply in _MEASURED["mcp_api_1_15_0"].items():
+    case(f"glsl.measured_older_{_name}", "get_glsl_status",
+         {"node_path": _reply["node_path"]}, D(_reply))
 case("glsl.both_arguments", "get_glsl_status",
      {"node_path": "/project1/glsl1", "file_path": _FILE}, D(GLSL_OK))
 case("glsl.neither_argument", "get_glsl_status", {})
@@ -557,6 +669,13 @@ case("nodes.older_ignores_filter", "get_td_nodes", {"parent_path": "/project1", 
 case("nodes.older_no_counts_no_inputs", "get_td_nodes", {"parent_path": "/project1"},
      D({"nodes": [without(n, "inputs") for n in NODES["nodes"]]}),
      lacks="node_counts", twin="nodes.listed")
+# The twin says 250 children where the list holds 3: the counts are the reply's.
+case("nodes.older_no_counts_long_list", "get_td_nodes", {"parent_path": "/project1", "limit": 3},
+     D({"nodes": [without(n, "inputs") for n in NODES["nodes"]]}),
+     lacks="node_counts", twin="nodes.truncated")
+case("nodes.older_no_inputs", "get_td_nodes", {"parent_path": "/project1"},
+     D(plus(NODES, nodes=[without(n, "inputs") for n in NODES["nodes"]])),
+     lacks="node_inputs", twin="nodes.listed")
 
 
 # =============================================================================
@@ -669,17 +788,36 @@ case("create.one_parameter_failed_none_set", "create_td_node",
      {**_CREATE, "parameters": {"nope": 1}},
      D(plus(CREATED, parameters={"set": [], "readBackChecked": False,
                                  "failed": [{"name": "nope", "reason": "no such parameter"}]})))
-case("create.glsl_sidecars_ok", "create_td_node",
-     {"parent_path": "/project1", "node_type": "glslTOP", "node_name": "glsl1", "nodeX": 0,
-      "nodeY": 0, "parameters": {"outputresolution": "custom"}},
-     D(plus(CREATED, name="glsl1", type="glslTOP", path="/project1/glsl1", nodeX=0, nodeY=0,
-            parameters={"set": ["outputresolution"], "failed": [], "readBackChecked": True,
+_CREATE_GLSL = {"parent_path": "/project1", "node_type": "glslTOP", "node_name": "glsl1",
+                "nodeX": 0, "nodeY": 0, "parameters": {"outputresolution": "custom"}}
+_CREATED_GLSL = plus(
+    CREATED, name="glsl1", type="glslTOP", path="/project1/glsl1", nodeX=0, nodeY=0,
+    parameters={"set": ["outputresolution"], "failed": [], "readBackChecked": True,
+                "readBackDiffers": {}},
+    glsl_sidecars={"docked": [{"name": "glsl1_pixel", "type": "textDAT"},
+                              {"name": "glsl1_info", "type": "infoDAT"}, {}],
+                   "shader_source_pars": {"pixeldat": "glsl1_pixel"}},
+    glslStatus={"checked_node": "/project1/glsl1", "is_glsl": True,
+                "compiled": True, "compile_failed": False})
+case("create.glsl_sidecars_ok", "create_td_node", _CREATE_GLSL, D(_CREATED_GLSL))
+case("create.older_no_glsl_sidecars", "create_td_node", _CREATE_GLSL,
+     D(without(_CREATED_GLSL, "glsl_sidecars")),
+     lacks="glsl_sidecars", twin="create.glsl_sidecars_ok")
+case("create.older_no_glsl_receipt", "create_td_node", _CREATE_GLSL,
+     D(without(_CREATED_GLSL, "glslStatus")),
+     lacks="glsl_receipt_on_create", twin="create.glsl_sidecars_ok")
+case("create.glsl_no_shader", "create_td_node",
+     {"parent_path": "/project1", "node_type": "glslPOP", "node_name": "glsl1", "nodeX": 0,
+      "nodeY": 0, "parameters": {"computedat": "glsl1_compute"}},
+     D(plus(CREATED, name="glsl1", type="glslPOP", path="/project1/glsl1", nodeX=0, nodeY=0,
+            parameters={"set": ["computedat"], "failed": [], "readBackChecked": True,
                         "readBackDiffers": {}},
-            glsl_sidecars={"docked": [{"name": "glsl1_pixel", "type": "textDAT"},
-                                      {"name": "glsl1_info", "type": "infoDAT"}, {}],
-                           "shader_source_pars": {"pixeldat": "glsl1_pixel"}},
-            glslStatus={"checked_node": "/project1/glsl1", "is_glsl": True,
-                        "compile_failed": False})))
+            glsl_sidecars={"docked": [], "shader_source_pars": {"computedat": "glsl1_compute"}},
+            glslStatus={"checked_node": "/project1/glsl1", "is_glsl": True, "ok": False,
+                        "compiled": False, "compile_failed": False, "compiler_errors": [],
+                        "warnings": [_NO_SHADER_WARNING],
+                        "shader_sources": GLSL_NO_SHADER["shader_sources"],
+                        "shader_pars": ["computedat"]})))
 case("create.glsl_compile_failed", "create_td_node",
      {"parent_path": "/project1", "node_type": "glslPOP", "node_name": "glsl1",
       "parameters": {"outputattrs": "Pos Colour"}},
@@ -701,6 +839,13 @@ case("create.restore_point_skipped", "create_td_node", {**_CREATE, "node_name": 
      D(plus(CREATED, restorePoint={"status": "skipped"})))
 case("create.restore_point_unavailable", "create_td_node", {**_CREATE, "node_name": "noise1"},
      D(plus(CREATED, restorePoint={"status": "unavailable", "detail": "disk full"})))
+# An older component sends no "follow" and no "restorePoint". Without "follow" its
+# reply is the one a current component sends while Follow Agent is off.
+case("create.older_no_follow_note", "create_td_node", {**_CREATE, "node_name": "noise1"},
+     D(CREATED), lacks="follow_note", twin="create.follow_moved")
+case("create.older_no_restore_point", "create_td_node", {**_CREATE, "node_name": "noise1"},
+     D(without(CREATED, "restorePoint")),
+     lacks="restore_point", twin="create.restore_point_skipped")
 case("create.name_cleaned", "create_td_node", {**_CREATE, "node_name": "noise 1"},
      D(plus(CREATED, name="noise_1", path="/project1/noise_1")))
 case("create.alias_name_and_properties", "create_td_node",
@@ -736,7 +881,9 @@ case("create.older_no_position_only_parameters_asked", "create_td_node",
      {**_CREATE, "node_name": "noise1", "parameters": {"seed": 3}},
      D(plus(without(CREATED, "nodeX", "nodeY", "placed"),
             parameters={"set": ["seed"], "failed": [], "readBackChecked": True,
-                        "readBackDiffers": {}})))
+                        "readBackDiffers": {}})),
+     lacks="create_position", twin="create.one_parameter_set",
+     context={"how": "place(op('/project1/noise1'), x, y) in execute_python_script"})
 case("create.older_numbered_name", "create_td_node", {**_CREATE, "node_name": "noise1"},
      D(plus(without(CREATED, "nameChecked"), name="noise2", path="/project1/noise2")),
      lacks="taken_name_refused", twin="create.placed",
@@ -784,12 +931,81 @@ case("update.partly_done_differs", "update_td_node_parameters",
      {"node_path": "/project1/noise1", "properties": {"type": "Sparse", "nope": 1}},
      D(plus(UPDATED, updated=["type"], failed=[{"name": "nope", "reason": "no such parameter"}],
             readBackDiffers={"type": "sparse"})))
-case("update.glsl_ok", "update_td_node_parameters",
+_EDIT_SHADER_TEXT = {"node_path": "/project1/glsl1_pixel",
+                     "properties": {"text": "void main(){}"}}
+_RECEIPT_OK = {"checked_node": "/project1/glsl1", "is_glsl": True,
+               "compiled": True, "compile_failed": False,
+               "missing_output_attributes": {"names": ["Colour"], "present": []}}
+case("update.glsl_ok", "update_td_node_parameters", _EDIT_SHADER_TEXT,
+     D(plus(UPDATED, updated=["text"], glslStatus=_RECEIPT_OK)))
+case("update.older_no_glsl_receipt", "update_td_node_parameters", _EDIT_SHADER_TEXT,
+     D(plus(UPDATED, updated=["text"])),
+     lacks="glsl_receipt", twin="update.glsl_ok")
+case("update.older_no_missing_output_attributes", "update_td_node_parameters",
+     _EDIT_SHADER_TEXT,
+     D(plus(UPDATED, updated=["text"],
+            glslStatus=without(_RECEIPT_OK, "missing_output_attributes"))),
+     lacks="missing_output_attributes", twin="update.glsl_ok")
+_RECEIPT = {"checked_node": "/project1/glsl1", "op_type": "glslPOP", "is_glsl": True,
+            "ok": False, "compiled": False, "compile_failed": False, "compiler_errors": [],
+            "warnings": [], "shader_sources": [], "shader_pars": ["computedat"]}
+_EDIT_SHADER = {"node_path": "/project1/glsl1", "properties": {"computedat": "glsl1_compute"}}
+case("update.glsl_no_shader", "update_td_node_parameters", _EDIT_SHADER,
+     D(plus(UPDATED, updated=["computedat"],
+            glslStatus=plus(_RECEIPT, warnings=[_NO_SHADER_WARNING],
+                            shader_sources=GLSL_NO_SHADER["shader_sources"]))))
+case("update.glsl_no_shader_empty_dat", "update_td_node_parameters", _EDIT_SHADER,
+     D(plus(UPDATED, updated=["computedat"],
+            glslStatus=plus(_RECEIPT, shader_sources=[plus(_PIXEL, empty=True)],
+                            missing_output_attributes={"names": ["Colour"], "present": []}))))
+case("update.glsl_no_shader_none_set", "update_td_node_parameters", _EDIT_SHADER,
+     D(plus(UPDATED, updated=["computedat"], glslStatus=_RECEIPT)))
+case("update.glsl_no_shader_none_of_several_set", "update_td_node_parameters", _EDIT_SHADER,
+     D(plus(UPDATED, updated=["computedat"], glslStatus=plus(_RECEIPT, shader_pars=_TOP_PARS))))
+case("update.glsl_no_shader_to_check", "update_td_node_parameters",
+     {"node_path": "/project1/glslselect1", "properties": {"pop": "glsladv1"}},
+     D(plus(UPDATED, updated=["pop"],
+            glslStatus=plus(_RECEIPT, checked_node="/project1/glslselect1",
+                            op_type="glslselectPOP", shader_pars=[]))))
+case("update.glsl_no_compile_result", "update_td_node_parameters", _EDIT_SHADER,
+     D(plus(UPDATED, updated=["computedat"],
+            glslStatus=plus(_RECEIPT, shader_sources=[_PIXEL]))))
+case("update.glsl_compiled_op_has_errors", "update_td_node_parameters", _EDIT_SHADER,
+     D(plus(UPDATED, updated=["computedat"],
+            glslStatus=plus(_RECEIPT, compiled=True, shader_sources=[_PIXEL]))))
+
+
+def _receipt_of(status: dict) -> dict:
+    """The receipt the component makes of a status (``receipt_for_mutation``)."""
+    return {"checked_node": status["node_path"], "op_type": status["op_type"],
+            "is_glsl": status["is_glsl"], "ok": status["ok"],
+            "compiled": status["compiled"], "compile_failed": status["compile_failed"],
+            "compiler_errors": status["compiler_errors"][:20],
+            "warnings": status["warnings"][:20],
+            "shader_sources": status["shader_sources"],
+            "shader_pars": status["shader_pars"]}
+
+
+# Receipts made of the measured statuses: the edit is a made-up one on that operator.
+for _name in ("top_dat_missing", "top_dat_emptied", "pop_dat_emptied", "mat_dat_emptied",
+              "multi_syntax_error", "top_compiled"):
+    _status = _MEASURED["mcp_api_1_16_0"][_name]
+    case(f"update.measured_{_name}", "update_td_node_parameters",
+         {"node_path": _status["node_path"], "properties": {"seed": 2}},
+         D(plus(UPDATED, updated=["seed"], glslStatus=_receipt_of(_status))))
+# A component older than 1.16.0: the receipt has no "compiled" and no Info DAT text.
+case("update.older_glsl_compile_not_said", "update_td_node_parameters",
      {"node_path": "/project1/glsl1_pixel", "properties": {"text": "void main(){}"}},
      D(plus(UPDATED, updated=["text"],
-            glslStatus={"checked_node": "/project1/glsl1", "is_glsl": True,
-                        "compile_failed": False,
-                        "missing_output_attributes": {"names": ["Colour"], "present": []}})))
+            glslStatus={"checked_node": "/project1/glsl1", "is_glsl": True, "ok": True,
+                        "compile_failed": False, "shader_sources": [_PIXEL]})),
+     lacks="glsl_receipt_compiled", twin="update.glsl_ok",
+     context={"node": "/project1/glsl1"})
+case("update.older_glsl_no_shader_said_ok", "update_td_node_parameters", _EDIT_SHADER,
+     D(plus(UPDATED, updated=["computedat"],
+            glslStatus=plus(without(_RECEIPT, "compiled", "shader_pars"), ok=True,
+                            warnings=[_NO_SHADER_WARNING],
+                            shader_sources=GLSL_NO_SHADER["shader_sources"]))))
 case("update.glsl_failed", "update_td_node_parameters",
      {"node_path": "/project1/glsl1_pixel", "properties": {"text": "void main(){ x }"}},
      D(plus(UPDATED, updated=["text"], follow={"moved": False, "why": "no_network_editor"},
@@ -812,6 +1028,12 @@ case("update.as_1_4_1", "update_td_node_parameters", _UPDATE,
 case("update.refused_protected", "update_td_node_parameters",
      {"node_path": "/project1/mcp_webserver_base", "properties": {"port": 1}},
      E("Refused: /project1/mcp_webserver_base is the webserver component.", protected=True))
+case("update.refused_cooking_off", "update_td_node_parameters",
+     {"node_path": "/project1", "properties": {"allowCooking": False}},
+     E("Refused: /project1 contains the TD Builder webserver component "
+       "/project1/mcp_webserver_base, which this tool talks through. Switching "
+       "allowCooking off there stops the webserver. Nothing was changed.",
+       protected="/project1/mcp_webserver_base"))
 case("update.nothing_set", "update_td_node_parameters",
      {"node_path": "/project1/noise1", "properties": {"nope": 1, "also": 2}},
      E("No parameters were set"))
@@ -898,6 +1120,10 @@ _RUN = {"script": "result = 1 + 1"}
 case("script.result", "execute_python_script", _RUN, D(SCRIPT))
 case("script.everything", "execute_python_script", {"script": "print('a')", "check_path": "/project1"},
      D(plus(SCRIPT, result="done", stdout="a\n", stderr="warned\n", follow=FOLLOW_MOVED)))
+case("script.result_not_read", "execute_python_script",
+     {"script": "print('edit done')\nresult = (1 // 0 for _ in range(2))"},
+     D(plus(SCRIPT, result=None, stdout="edit done\n",
+            resultError="ZeroDivisionError: integer division or modulo by zero")))
 case("script.nothing_returned", "execute_python_script", _RUN,
      D(plus(SCRIPT, result=None)))
 case("script.falsy_result_shown", "execute_python_script", _RUN, D(plus(SCRIPT, result=0)))
@@ -950,6 +1176,9 @@ METHOD = plus(EDIT, result=[1, 2, 3], nodePath="/project1/noise1", method="cook"
 _METHOD = {"node_path": "/project1/noise1", "method": "cook"}
 
 case("method.result", "exec_node_method", _METHOD, D(METHOD))
+case("method.result_not_read", "exec_node_method", _METHOD,
+     D(plus(METHOD, result=None,
+            resultError="ZeroDivisionError: integer division or modulo by zero")))
 case("method.args_sent", "exec_node_method",
      {**_METHOD, "method": "par", "args": ["seed"], "kwargs": {"force": True}}, D(METHOD))
 case("method.args_none_sent", "exec_node_method", {**_METHOD, "args": None, "kwargs": None},
@@ -1110,6 +1339,11 @@ case("status.kept_script_failed", "get_mutation_status", {"script_id": "last"},
                             "seconds": 1.5, "outcome": "error",
                             "error": "Script execution failed: boom", "result": None,
                             "stdout": "", "stderr": ""})))
+case("status.kept_script_result_not_read", "get_mutation_status", {"script_id": "last"},
+     D(plus(STATUS, script=plus(KEPT, result=None, stdout="edit done\n", stderr="", cut={},
+                                error="The script ran to its end, but its result could not "
+                                      "be read: ZeroDivisionError: integer division or "
+                                      "modulo by zero"))))
 case("status.no_script_kept_with_reason", "get_mutation_status", {"script_id": "ffffffff"},
      D(plus(STATUS, script=None, script_note="No script with the id ffffffff is kept.")))
 case("status.no_script_kept", "get_mutation_status", {"script_id": 5},

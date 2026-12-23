@@ -40,7 +40,12 @@ GLSL_OPTYPE_MARKER = "glsl"
 # a mutation writes one of these (or ``.text`` on a DAT one of them references) the
 # receipt must re-check compile status (W-A3). ``.text`` is handled separately as a
 # node-level write, not a par.
-SHADER_SOURCE_PARS = ("pixeldat", "vertexdat", "computedat", "pdat", "vdat")
+#   * glslMAT geometry shader          -> gdat
+#   * glslcopyPOP                      -> ptcomputedat / vertcomputedat / primcomputedat
+# The last four joined the list with ticket 79, so that a DAT one of them names and
+# that is not there is named like any other (names from KB/operators.json).
+SHADER_SOURCE_PARS = ("pixeldat", "vertexdat", "computedat", "pdat", "vdat",
+                      "gdat", "ptcomputedat", "vertcomputedat", "primcomputedat")
 
 # op.warnings() compile-failure banner. TD phrases it "The GLSL Shader has compile
 # errors (...)"; match the stable "compile error(s)"/"compile failed" core so
@@ -55,6 +60,9 @@ _GLSL_MENTION_RE = re.compile(r"\b(?:glsl|shader)\b", re.IGNORECASE)
 # Fatal lines in a shader compiler log (Info DAT text). Per the howto skill:
 # GLSL emits "ERROR: 0:12: ..." and a trailing "Compile Failed".
 _LOG_ERROR_RE = re.compile(r"(?:ERROR:|Compile Failed)")
+
+# What the Info DAT says, once per stage, for a shader that compiled.
+_LOG_COMPILED_RE = re.compile(r"compiled\s+successfully", re.IGNORECASE)
 
 
 def op_type_of(op) -> str:
@@ -95,6 +103,20 @@ def scan_compiler_log(text) -> list:
     if not text:
         return []
     return [ln.strip() for ln in str(text).splitlines() if _LOG_ERROR_RE.search(ln)]
+
+
+def says_compiled(text) -> bool:
+    """True when an Info DAT's text says a shader compiled and names no failure.
+
+    Ticket 79: "no error" is not "compiled". Measured on 2025.33550 (ticket 80): a
+    GLSL POP whose Compute Shader DAT is not there has no error and no compile error,
+    and its Info DAT holds no compile result at all. Only the Info DAT's own
+    "Compiled Successfully" shows that a shader was compiled.
+    """
+    if not text:
+        return False
+    text = str(text)
+    return bool(_LOG_COMPILED_RE.search(text)) and not scan_compiler_log(text)
 
 
 def mutation_touches_glsl(op, properties) -> bool:

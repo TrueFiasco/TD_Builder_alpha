@@ -42,7 +42,9 @@ import common as C
 
 # Checked facts added to a concept's chunk (ticket 05; "C4 n" is the row of the check).
 # Kept here because the definitions come from an untracked corpus file. A term that
-# file does not hold stops the build: the note would reach nobody.
+# file does not hold stops the build: the note would reach nobody. An entry (stub, note and
+# call) must fit what the embedding model reads (chunking.EMBED_TEXT_TOKENS); a fact there is
+# no room for goes into a recipe. tests/retrieval_user/test_concept_notes_fit.py checks it.
 CONCEPT_NOTES: dict[str, str] = {
     "Cook":  # C4 19, 36
         "NOTE: a CHOP that nothing pulls does not cook, and a viewer flag on an operator "
@@ -64,28 +66,23 @@ CONCEPT_NOTES: dict[str, str] = {
     "Extensions":  # T46 F2, F6, F11
         "NOTE: a component can hold more than four extensions. One is made when it is first "
         "used, and again whenever its DAT's text or an extension parameter changes.",
-    "lister COMP":  # T47 F2, F4, F5, F26, F27; Lister 1.22.4
+    "lister COMP":  # T47 F2, F4, F5, F26, F27; Lister 1.22.4. More names: the lister_* recipes
         "NOTE: the palette's lister.tox unpacks to a Base COMP holding lister (the List COMP "
         "with the parameters), listerConfig (tables and looks) and help. Leave its callbacks "
         "parameter at ./internalCallbacks: your functions go in the DAT that Callbackdat "
         "names. Exact names: Refresh, Inputtabledat, Inputtablehasheaders, "
         "Refreshoninputchange, Autosyncinputtable, Autodefinecols (on by default), Rawdata, "
-        "Header, Sizablecols, Clickableheader (a menu: Off, Set Sort and Filter Column, Set "
-        "Sort Column, Set Filter Column), Selectablerows, Multiplerowselect, "
-        "Dragtoreorderrows, Rowstriping, Selectedrows, Sortcols, Sortreverse, Filterstring, "
-        "Filtercols, Advancedcallbacks, Lockconfigs, Configcomp. The looks (master, header, "
-        "rowSelect, button and others) are Text COMPs, except btnImage*, which are TOPs; the row "
-        "height is the h of master. The "
-        "define table holds colours as r g b a.",
-    "Palette:treeLister":  # T47 F2, F6, F32
-        "NOTE: treeLister.tox unpacks to a Base COMP holding treeLister (a Container COMP with "
-        "the parameters, a lister inside it) and treeListerConfig. Its Tree page: "
-        "Collapseall, Expandall, Reloadinput, Treeinputtabledat, Inputmode (Callbacks_Only, "
-        "JSON, a table with a path column, the default, or one with path, wirePath and "
-        "parentPath columns), Pathseparator, Numericpath, Usedefaultroots, Roots, Showroots, "
-        "Clickcornertorefresh, Hscrollbar, Vscrollbar, Alphabetizetree. JSON "
-        "input is a Text DAT named in Treeinputtabledat; row ids are then tuples of keys, and "
-        "ExpandAll() raised KeyError there on 2025.33550, while ToggleExpand(id) and Refresh() worked.",
+        "Header, Sizablecols, Clickableheader (Off, Set Sort and Filter Column, Set Sort "
+        "Column, Set Filter Column), Selectablerows, Multiplerowselect, Dragtoreorderrows, "
+        "Rowstriping, Lockconfigs, Configcomp. Looks (master, header, rowSelect, button and "
+        "others) are Text COMPs, only btnImage* are TOPs; the row height is the h of master. "
+        "The define table holds colours as r g b a.",
+    "Palette:treeLister":  # T47 F2, F6; F32 is the recipe tree_lister_json
+        "NOTE: treeLister.tox unpacks to a Base COMP holding treeListerConfig and treeLister, a "
+        "Container COMP with the parameters and a lister inside. Tree page: Collapseall, "
+        "Expandall, Reloadinput, Treeinputtabledat, Inputmode, Pathseparator, Numericpath, "
+        "Usedefaultroots, Roots, Showroots, Clickcornertorefresh, Hscrollbar, Vscrollbar, "
+        "Alphabetizetree.",
 }
 
 

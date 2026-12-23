@@ -316,6 +316,16 @@ def test_an_input_number_goes_to_the_palette_component_of_its_own_level(tmp_path
         "a/f": [("oneIn0", "n")], "x/a/f": [("twoIn1", "n")]}
 
 
+@BOTH
+@pytest.mark.parametrize("deep", [False, True], ids=["top level", "in a component"])
+def test_an_unknown_palette_name_is_refused_with_the_operators_name(tmp_path, monkeypatch, mode,
+                                                                    deep):
+    monkeypatch.setattr(bridge, "_load_palette_components", lambda: {"components": {}})
+    ops = [{"name": "f", "palette": "nosuch"}]
+    with pytest.raises(ValueError, match="Unknown palette component 'nosuch' on 'f'"):
+        _write(tmp_path, _top([_comp("a", ops)] if deep else ops), mode)
+
+
 # ---------------------------------------------------------------------------
 # The "parent" form, which only a .tox build reads
 # ---------------------------------------------------------------------------
@@ -326,6 +336,21 @@ def test_the_parent_form_is_wired_in_the_top_level_list(tmp_path, name):
            _op("t", parent="a"), _op("u", parent="a"), _comp("c", [_op("t")])]
     got = _wires(_write(tmp_path, _top(ops, [("n", "t"), ("a/n", "a/u")]), "tox", name))
     assert got == {"a/t": [(0, "n")], "a/u": [(0, "n")]}
+
+
+def test_a_component_with_an_inside_in_the_parent_form(tmp_path, loaded):
+    """``c`` is written in ``a`` and listed at the top level: the wires inside it, at any
+    depth, find their operators, and those of the ``c`` in ``b`` stay there."""
+    inner = _comp("d", [_op("n", "noise"), loaded("f", "one"), _op("t"), _op("u")],
+                  [("n", "f/oneIn0"), ("f", "t")])
+    design = _top([_op("a", "base", "COMP"), _op("n", "noise", parent="a"),
+                   dict(_comp("c", [_op("in1", "in"), _op("t"), inner], [("in1", "t")]), parent="a"),
+                   _comp("b", [_comp("c", [_op("n", "noise"), _op("t")], [("n", "t")])])],
+                  [("n", "c")])
+    assert _rules(design) == []
+    assert _wires(_write(tmp_path / "out", design, "tox")) == {
+        "a/c": [("in1", "n")], "a/c/t": [(0, "in1")], "b/c/t": [(0, "n")],
+        "a/c/d/f": [("oneIn0", "n")], "a/c/d/t": [(0, "f/oneOut")]}
 
 
 def test_a_loaded_component_in_the_parent_form(tmp_path, loaded):

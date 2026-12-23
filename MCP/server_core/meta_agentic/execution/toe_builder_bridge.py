@@ -1177,7 +1177,7 @@ end
             container_connections_to_add = []
         else:
             container_connections_to_add = container_connections
-        scope = self._below_project(container_path)
+        scope = self._scope_of(container_path)
         for conn in container_connections_to_add:
             src = conn.get("from", "")
             dst = conn.get("to", "")
@@ -1530,7 +1530,7 @@ end
 
             if req_param not in params and req_param.lower() not in param_keys_lower:
                 source_name = _WIRES.seen_from(rows[0][1],
-                                                self._below_project(container_path))
+                                                self._scope_of(container_path))
                 # REGRESSION FIX: Wrap in op('...') for expression mode (mode 49)
                 # Conversion operator params (dat, sop, chop, top) need expression syntax
                 params[req_param] = own_params[req_param] = f"op('{source_name}')"
@@ -1560,7 +1560,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
 """
 
         if rows:
-            scope = self._below_project(container_path)
+            scope = self._scope_of(container_path)
             n_content += "inputs\n{\n"
             for i, src in rows:
                 n_content += f"{i}\t{_WIRES.seen_from(src, scope)}\n"
@@ -2164,7 +2164,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             palette_component = op.get("palette")
             external_tox = op.get("external_tox") or op.get("externaltox")
             if palette_component:
-                entry = self._palette_io_entry(palette_component)
+                entry = self._palette_io_entry(palette_component, name)
             elif external_tox:
                 entry = self._external_io_entry(name, op, external_tox)
             else:
@@ -2262,17 +2262,22 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             return [d["name"] for d in e["inputs"]], False, e["tox"]
         return None
 
-    def _below_project(self, container_path: str) -> str:
-        """A written container's path below the project, "" for the project itself (whose
-        own name may hold a slash)."""
+    def _scope_of(self, container_path: str) -> str:
+        """The path below the project a written container has in the design, "" for the
+        project itself (whose own name may hold a slash). Only a component a ``.tox`` design
+        places with ``"parent"`` has another one there than in the files: it stands in the
+        top level's list."""
+        entry = self._design_comp_at.get(container_path)
+        if entry is not None:
+            return entry["rel_path"]
         root = self._auto_root or container_path.split("/", 1)[0]
         return container_path[len(root) + 1:]
 
     def _wire_keys(self, container_path: str, name: str) -> tuple:
         """What the connection map calls an operator written in ``container_path``: its path
-        below the project. One a ``.tox`` design places with ``"parent"`` stands in the top
-        level's list, where a wire calls it by its name alone too."""
-        key = self._scoped(self._below_project(container_path), [name])
+        below the project. One a ``.tox`` design places with ``"parent"`` is called by its
+        name alone too."""
+        key = self._scoped(self._scope_of(container_path), [name])
         return (key, name) if f"{container_path}/{name}" in self._parented else (key,)
 
     def _loaded_entry(self, container_path: str, name: str) -> Optional[dict]:
@@ -2479,7 +2484,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
     @staticmethod
     def _scoped(scope, parts) -> str:
         """The connection-map spelling of a scope-relative path: the path below the project."""
-        path = "/".join(parts)
+        path = "/".join(str(p) for p in parts)
         return f"{scope}/{path}" if scope else path
 
     def _design_row_source(self, wire: dict, comp_name: str) -> str:
@@ -2608,7 +2613,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             f"declared beside the component) and leaves through an Out op "
             f"(\"from\": \"<comp>/<Out op>\").")
 
-    def _palette_io_entry(self, component_name: str) -> dict:
+    def _palette_io_entry(self, component_name: str, op_name: str = None) -> dict:
         """Registry-backed io_map entry for a `palette` reference (raises the unknown-name
         ValueError). index_authority: shipped registry entries are live-harvested, so their
         index order is connector truth and a bare wire may bind index 0; entries stamped
@@ -2618,7 +2623,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         registry = _load_palette_components().get("components", {})
         spec = registry.get(component_name)
         if spec is None:
-            raise _unknown_palette_error(component_name)
+            raise _unknown_palette_error(component_name, op_name)
         io = _component_registry().connectors(spec)  # shared with td_validate
         offline_only = not io["index_authority"]
         return {
@@ -2932,7 +2937,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 # compinputs sources are relative to the comp's parent, like .n inputs
                 resolved = _WIRES.seen_from(
                     self._resolve_palette_source(src, consumer=comp_name),
-                    self._below_project(container_path))
+                    self._scope_of(container_path))
                 rows.append((len(rows), resolved, d["name"], d["family"]))
                 if (d["name"], src) in origin:
                     self._written_wires.add((origin[(d["name"], src)], src))

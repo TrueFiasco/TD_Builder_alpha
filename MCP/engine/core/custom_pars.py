@@ -41,6 +41,7 @@ import json
 import re
 
 from . import design as _design
+from . import param_values as _values
 
 # style name -> (style byte, components layout byte, component suffixes, kind, evidence)
 # evidence = number of palette components (of 281) whose .cparm has that exact form.
@@ -512,6 +513,9 @@ def value_entries(pars, params, op_name):
 def _value_entry(p, code, value):
     where = f"custom parameter '{code}': value {_show(value)}"
     expr = None
+    if _values.is_raw(value) and p["kind"] in ("number", "toggle", "menu", "text", "strmenu"):
+        # {"raw": X}: X as it is, also a word the design's own menu lacks (ticket 105)
+        return (code, CPARM_CONSTANT_MODE, _values.plain(value), None)
     if isinstance(value, dict):
         if not set(value) <= {"expr", "expression", "value"}:
             raise _Bad(f"{where} is not understood; an expression is {{\"expr\": \"...\"}}.")

@@ -685,8 +685,12 @@ def design_wire_problems(design: dict,
                     continue
                 elif enters and len(d) == 1:
                     bare.setdefault(d[0], []).append(w)
-                if named:  # an In op takes one wire, also when both have one source
-                    claims.setdefault((d[0], named), []).append(w)
+                if named:  # an In op takes one wire
+                    ws = claims.setdefault((d[0], named), [])
+                    # Written twice, one wire is two to the build, except into a palette
+                    # or external_tox component: there it writes it once.
+                    if enters or all(w["from"] != other["from"] for other in ws):
+                        ws.append(w)
                 continue
             if len(d) > 2:
                 names_nothing(w, "to", d)

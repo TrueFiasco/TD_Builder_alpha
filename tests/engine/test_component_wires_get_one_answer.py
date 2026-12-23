@@ -39,6 +39,7 @@ bootstrap.setup()
 
 import mcp_server as srv  # noqa: E402
 from core.format_converter import FormatConverter  # noqa: E402
+from meta_agentic.execution import toe_builder_bridge  # noqa: E402
 from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 from validation.pipeline import ValidationPipeline  # noqa: E402
@@ -65,15 +66,23 @@ class _Registry:
         return []
 
 
+# One palette component, as the tools read the registry of them: one In op, one Out op.
+PALETTE = {"components": {"one": {
+    "source": "project", "tox_path": "tox/one.tox", "wrapper": False, "inner_type": "COMP:base",
+    "inputs": [{"index": 0, "in_op": "in1", "family": "TOP"}],
+    "outputs": [{"index": 0, "out_op": "out1", "family": "TOP"}],
+    "harvest": {"method": "offline_manifest"}}}, "skipped": []}
+
+
 class _Tools:
-    """Both tools as the server runs them, on the small registry."""
+    """Both tools as the server runs them, on the small registries."""
 
     def __init__(self, monkeypatch, out_dir):
         registry = _Registry()
-        nothing = {"components": {}, "skipped": []}
+        monkeypatch.setattr(toe_builder_bridge, "_load_palette_components", lambda: PALETTE)
         monkeypatch.setattr(srv, "UNIFIED_SYSTEM_ENABLED", True)
         monkeypatch.setattr(srv, "_converter", FormatConverter(
-            registry=registry, component_registry=lambda: nothing))
+            registry=registry, component_registry=lambda: PALETTE))
         monkeypatch.setattr(srv, "_validator", ValidationPipeline(registry=registry))
 
         def placeholder(ext):
@@ -219,9 +228,13 @@ def test_a_name_the_component_does_not_have(tools, level, wire, end, lost):
     ([_op("n", "noise"), _fx(), _op("m", "composite")], [_wire("n", "m"), _wire("n", "m")]),
     ([_op("n", "noise"), _fx()], [_wire("fx/in1", "fx/sub/in1", to_input=0)]),
     ([_op("n", "noise"), _fx()], [_wire("fx/sub/out1", "fx/out1")]),
+    ([_op("n", "noise"), _op("pal", "base", "COMP", palette="one")], [_wire("n", "pal/in1")] * 2),
 ], ids=["the only In op", "named and numbered in one wire", "one source on two inputs",
-        "inside the component, numbered", "out of the inner component"])
+        "inside the component, numbered", "out of the inner component",
+        "twice into a palette component"])
 def test_a_wire_that_builds_is_valid(tools, level, ops, wires):
+    """The last one: the build writes a wire into a palette component's In op once, however
+    often the design gives it."""
     design = _at(level, ops, wires)
     assert tools.errors(design) == []
     for mode in ("toe", "tox"):
@@ -251,6 +264,35 @@ def test_an_input_that_names_an_out_op_or_a_helper_dat(tools, level, ops):
 @LEVELS
 def test_a_helper_dat_in_the_list_of_connections(tools, level):
     design = _at(level, [_GLSL, _op("s", "select", "DAT")], [_wire("g_pixel", "s")])
+    assert tools.errors(design) == []
+    assert tools.build(design)["status"] == "SUCCESS"
+
+
+@LEVELS
+def test_no_wire_goes_into_a_helper_dat(tools, level):
+    """It is a source and no target: the build cannot write a wire into it."""
+    design = _at(level, [_GLSL, _op("txt", "text", "DAT")], [_wire("txt", "g_pixel")])
+    path = ["/project1", "/project1/box", "/project1/outer/box"][level]
+    place = f"{path}.connections[0].to" if level else "connections[0].to"
+    assert tools.errors(design) == [(f"Connection target '{path}/g_pixel' does not exist", place)]
+    for mode in ("toe", "tox"):
+        assert tools.build(design, mode)["status"] == "ERROR"
+
+
+@LEVELS
+def test_a_shader_dat_under_a_name_the_design_gives(tools, level):
+    """The build makes ``mine`` for the shader text, and knows a helper by its host's name
+    only: it stops on a wire from ``mine``, so td_validate refuses the wire too."""
+    design = _at(level, [_op("g", "glsl", pixel_shader="void main() {}",
+                             parameters={"pixeldat": "mine"}),
+                         _op("s", "select", "DAT", inputs=["mine"])])
+    ((message, _location),) = tools.errors(design)
+    assert message.startswith("Connection source '") and message.endswith("/mine' does not exist")
+    assert tools.build(design)["status"] == "ERROR"
+
+
+def test_a_helper_dat_inside_a_component_wired_from_the_list_above(tools):
+    design = _at(0, [_comp("c", _GLSL, _op("s", "select", "DAT"))], [_wire("c/g_pixel", "c/s")])
     assert tools.errors(design) == []
     assert tools.build(design)["status"] == "SUCCESS"
 

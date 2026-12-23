@@ -97,8 +97,7 @@ def extract_component_io(node: Dict[str, Any], family: "OperatorFamily",
 def declared_paths(builder_json: Dict[str, Any], root_comp: str = "project1",
                    as_tox: bool = False) -> set:
     """Every absolute path the builder will create for a builder-shape design: top-level
-    operators, every container, every operator inside a container at any depth, and the
-    helper DATs it docks to them (``g_pixel`` beside a GLSL TOP ``g``).
+    operators, every container, and every operator inside a container at any depth.
 
     `from_builder` keeps a design's top-level `operators` as its operators, so a wire such
     as ``A/out1`` -> ``B/in1`` resolves to ``/project1/A/out1`` yet nothing in the converted
@@ -117,8 +116,6 @@ def declared_paths(builder_json: Dict[str, Any], root_comp: str = "project1",
             paths.add(named)
         else:
             paths.add("/".join((root,) + node.scope + (str(named or node.name),)))
-    paths.update(f"{root}/{path}"
-                 for path in _node_layout.docked_paths(builder_json, as_tox=as_tox))
     return paths
 
 
@@ -278,6 +275,13 @@ class FormatConverter:
         # depth) is kept for the reference stage (its path) and the semantic stage (its
         # operator type; not its parameters, see _nested_operators).
         network.declared_paths = declared_paths(builder_json, metadata.root_comp, as_tox)
+        # The helper DATs the build docks to them (``g_pixel`` beside a GLSL TOP ``g``) and
+        # knows by name (core/wires.py): a wire may come from one, and none goes into one.
+        network.docked_paths = {
+            f"/{metadata.root_comp}/{path}"
+            for path, host in _node_layout.docked_paths(builder_json, as_tox=as_tox).items()
+            if _wires.names_an_operator(path.split("/")[-1], (host,),
+                                        _node_layout.load_docked_specs())}
         # The custom parameters each top-level operator declares, by its path: its own
         # parameters, which the semantic stage must not take for unknown ones.
         network.custom_par_names = {

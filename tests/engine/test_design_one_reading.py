@@ -185,6 +185,7 @@ DOCKS = {
 }
 
 
+@pytest.mark.requires_kb          # the builds write a parameter: they read its name in the KB
 @pytest.mark.parametrize("case", list(DOCKS))
 def test_the_planner_leaves_room_for_the_helpers_the_builder_docks(tmp_path, case):
     """The planner asked its own three keys whether a design sets the parameter a docked
@@ -272,6 +273,7 @@ def test_an_item_list_inside_a_component_is_checked_in_every_spelling(tmp_path, 
     assert _warned(found) == _build_warnings(tmp_path, design)
 
 
+@pytest.mark.requires_kb          # the build writes the merged expression as a parameter
 def test_an_item_list_reads_the_parameters_the_builder_merges(tmp_path):
     # The setting is switched on by an expression listed apart from the operator: the
     # builder merges it in and writes the field; the check did not see it and warned.

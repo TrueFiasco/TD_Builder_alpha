@@ -17,7 +17,7 @@ once; these tests hold its reading against the builder's, spelling by spelling:
   * the design is not changed by reading it;
   * the module loads as ``core.design`` and through the builder's by-file fallback.
 
-KB-free.
+KB-free unless marked (a build that writes a parameter reads its name in the KB).
 """
 import copy
 import sys
@@ -426,6 +426,7 @@ BIG = {
 }
 
 
+@pytest.mark.requires_kb          # the build writes parameters: it reads their names in the KB
 @pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
 def test_the_nodes_come_in_the_order_the_builder_writes_them(tmp_path, tox):
     got = _same_nodes(tmp_path, BIG, tox)
@@ -469,6 +470,7 @@ def test_the_connectors_of_a_component_in_connector_order():
     assert [e["name"] for e in outs] == ["out1"]
 
 
+@pytest.mark.requires_kb          # the build writes connectorder
 def test_the_builder_orders_a_component_s_connectors_the_same(tmp_path):
     design = copy.deepcopy(CONNECTORS)
     del design["operators"][-1]                      # no palette placeholder in a build
@@ -505,6 +507,7 @@ def test_reading_a_design_does_not_change_it(tox):
     assert design == BIG
 
 
+@pytest.mark.requires_kb          # the build writes parameters
 @pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
 def test_building_a_design_does_not_change_it(tmp_path, tox):
     from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge

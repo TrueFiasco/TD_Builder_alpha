@@ -8,6 +8,7 @@ A lot of useful work does not need TD running. Use these whenever you can — th
 
 | Job | Offline tool | Why |
 |---|---|---|
+| Read a saved `.toe` / `.tox`: operators, parameters, wires | The `expand_toe_file` tool | Does the next two rows in one call; use them when the server is not there |
 | Inspect a `.toe` / `.tox` structure | `toeexpand` CLI (TD's own) → produces `.toe.dir/` with `.n`/`.parm`/`.toc` files | Read the network as plain files instead of guessing from a screenshot |
 | Parse + summarise an existing network | `MCP/engine` lossless parser (`parsers/lossless_parser.py`) (Python) — backs the `td_validate.py` / `td_convert.py` launchers | Gives you a `TDNetwork` object you can introspect — node list, params, connections, no TD needed |
 | Validate a `.toe.dir` before importing | `python "Tools/offline Builder tools/td_validate.py" <path>` | 7-stage validator; catches mode-0/17 parm issues and orphan refs |

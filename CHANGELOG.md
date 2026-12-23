@@ -800,6 +800,18 @@
   through `td_build_project`" now says it is about `.toe`/`.tox` files: on the
   live server it read as forbidding scripts. Session primers and the two builder
   expert prompts match.
+- **Two sentences of the how-to skill agree with the rule and the tool they speak of** (ticket
+  146, from the code review of 2026-12-23; guidance text and tests only). `layout.md` says how
+  "start at `(0, 0)`" goes with the always-on "never (0,0)": the rule means an operator left
+  where TouchDesigner drops it, not the first one of an empty container set there on purpose.
+  `pops-and-rendering.md` names `hybrid_search` for a search with keywords;
+  `find_similar_networks`, named before, takes an example's id and no words. Three tools the
+  skill never named have one line each: `capture_op_viewer` in `live.md`, `expand_toe_file` in
+  `offline.md`, `get_td_class_details` in `python.md`. New tests hold both sentences, and
+  compare every argument the skill passes to a tool with the tool's own list. One new row in
+  `errors-and-symptoms.md`: an operator that loads as a Base COMP at (0, 0) has a type
+  TouchDesigner does not know, and only the component it was loaded into says so (measured
+  live for ticket 87, pull request 168).
 - **Two sentences on what a saved file holds** (ticket 138; guidance text only). The analysis
   skill said that every parameter in a file is a choice someone made, and
   `docs/TOE_FORMAT_LEARNINGS.md` that TouchDesigner writes no parameter at its default. Both

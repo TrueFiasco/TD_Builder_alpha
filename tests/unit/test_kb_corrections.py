@@ -368,6 +368,8 @@ def test_tracked_data_sizes_are_the_approved_ones():
     assert total("menus") == 4885 - 2
     assert total("text_menus") == 3
     assert sum(len(w) for o in ops for w in o.get("former_words", {}).values()) == 11  # edit 19
+    # edit 20 (ticket 158): 25 defaults the KB had otherwise, 18 off TouchDesigner's own list
+    assert total("defaults") == 25 + 18
 
 
 def test_tracked_data_carries_no_derivative_prose():
@@ -492,6 +494,7 @@ def _menu_data():
     d = _data()
     cp = d["operators"]["Corner Pin TOP"]
     cp["menus"] = {"level": [["a", "b"], ["A", "B"]]}
+    cp["defaults"] = {"level": "a"}         # a number until now, with the default 1.0
     return d
 
 
@@ -563,6 +566,89 @@ def test_a_measured_operator_may_not_list_words_touchdesigner_did_not_offer():
     font = next(p for p in _by(_registry())["Font SOP"]["parameters"])
     assert K.check_menus([{"name": "Font SOP", "parameters": [dict(font, menuNames=["x"])]}],
                          _data(), MEASURED) == []
+
+
+@pytest.mark.parametrize("default, defaults, finding", [
+    ("b", {}, None),
+    ("gone", {}, "Corner Pin TOP.level has the default 'gone'"),
+    ("gone", {"level": "b"}, None),                 # edit 20 puts the measured one in
+    ("auto", {"level": "auto"}, None),              # TouchDesigner's own, not on its list
+    (0, {}, "Corner Pin TOP.level has the default 0"),
+    (None, {}, None),                               # none known: nothing wrong is said
+])
+def test_a_menus_default_is_one_of_its_words(default, defaults, finding):
+    """Ticket 158: a menu took the measured words and kept a default that was not among them."""
+    d = _menu_data()
+    d["operators"]["Corner Pin TOP"]["defaults"] = defaults
+    ops = _menu_registry(default=default)
+    if finding:
+        with pytest.raises(K.CorrectionError, match=finding):
+            _apply(ops, d)
+        return
+    _apply(ops, d)
+    lvl = next(p for p in _by(ops)["Corner Pin TOP"]["parameters"] if p["code"] == "level")
+    assert lvl["default"] == defaults.get("level", default)
+
+
+def test_the_default_check_covers_every_operator_and_no_other_type():
+    """A kept old operator and a new one too. A text menu holds any text, a menu TouchDesigner
+    fills from the machine keeps no default, and a new operator's own record is measured."""
+    menu = {"code": "m", "type": "menu", "menuNames": ["a"], "menuLabels": ["A"], "default": "x"}
+    d = _data()
+    d["new_operators"]["FreeD In CHOP"]["parameters"].append(dict(menu, code="own"))
+
+    def found(name, **kw):
+        return K.check_defaults([{"name": name, "parameters": [dict(menu, **kw)]}], d)
+    assert len(found("Font SOP")) == 1 and len(found("FreeD In CHOP")) == 1
+    assert found("FreeD In CHOP", code="own") == []
+    assert len(found("FreeD In CHOP", code="own", default="y")) == 1    # not the measured one
+    assert found("Font SOP", type="string") == []
+    assert found("Font SOP", machine_menu=True) == []
+
+
+def test_measured_defaults_land_and_must_fit():
+    d = _data()
+    d["operators"]["Corner Pin TOP"]["defaults"] = {"level": 0.5, "text": ""}
+    ops = _registry()
+    counts, _ = _apply(ops, d)
+    b = {p["code"]: p for p in _by(ops)["Corner Pin TOP"]["parameters"]}
+    assert (b["level"]["default"], b["text"]["default"], counts["defaults"]) == (0.5, "", 2)
+    assert _apply(ops, d)[0]["defaults"] == 0
+    d["operators"]["Corner Pin TOP"]["defaults"] = {"nosuch": 1}
+    with pytest.raises(K.CorrectionError, match="default for nosuch: not in the registry"):
+        _apply(_registry(), d)
+
+
+# Edit 20: (operator, parameter): the default the KB had from the capture of December 2025
+# (TouchDesigner 2025.31760), and what 2025.33070 and 2025.33550 both declare.
+WAS_DECLARED = {
+    ("SOP to POP", "polygons"): ("ignore", "fiveandmoretoclosedlinestrip"),
+    ("Circle POP", "normal"): ("pointNormals", "point"),
+    ("Circle POP", "texture"): ("pointNormals", "point"),
+    ("Ouster TOP", "pulseinpolarity"): ("activelow", "activehigh"),
+    ("Ouster TOP", "pulseoutpolarity"): ("activelow", "activehigh"),
+    ("Screen Grab TOP", "format"): ("rgba8fixed", "useinput"),
+    ("Topology POP", "primattrclass"): ("vertex", "primitive"),
+    **{(f"{op} POP", "matattr0qualifier"): ("none", "transformMatrix")
+       for op in ("Attribute", "GLSL", "GLSL Advanced", "GLSL Copy")}}
+
+
+@pytest.mark.parametrize("name, code", WAS_DECLARED)
+def test_the_defaults_of_the_older_capture_are_corrected(name, code):
+    was, declared = WAS_DECLARED[name, code]
+    o = DATA["operators"][name]
+    assert o["defaults"][code] == declared != was
+    assert declared in o["menus"][code][0]
+
+
+def test_tracked_defaults_are_of_real_parameters_and_no_machine_values():
+    import machine_menus as M
+    for name, o in DATA["operators"].items():
+        for code, value in o.get("defaults", {}).items():
+            assert code in MEAS[name], (name, code)
+            assert not M.machine_shape(value), (name, code)
+            words = o.get("menus", {}).get(code, [[]])[0]
+            assert not M.is_machine_menu({"code": code, "menuNames": words}), (name, code)
 
 
 def test_missing_corrections_say_so():

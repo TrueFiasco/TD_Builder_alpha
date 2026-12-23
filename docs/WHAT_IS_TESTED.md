@@ -191,8 +191,9 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     was deleted and nothing was saved.
   - A parameter named in another letter case in a built file (ticket 156, the same calls), on a SOP
     to POP: with the line `Polygons` alone it reads `ignore`, as if the line were not there; with
-    `polygons` it reads the value written; with both it reads the one under `polygons`.
-    TouchDesigner does not read a built-in parameter under another letter case.
+    `polygons` it reads the value written; with both it reads the one under `polygons`. So
+    TouchDesigner did not read this built-in parameter under another letter case; no other
+    operator was tried.
   - The build number a built file names (ticket 100, pull request 198): `.tox` files that differ
     only in the build their `.build` file names (2025.31760, the number every built file names,
     2025.33070 and 2025.33550) were loaded one at a time into a scratch container with cooking off,

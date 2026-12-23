@@ -1062,7 +1062,8 @@
     (`op.TDTox...`, `/sys/...`); an expression that reads an extension (`me.EncloseOPs` on
     an Annotate COMP); the link to a helper DAT (`callbacks`: the docking table writes it
     with the DAT); a field of a sequence block (the points of a Line POP: TouchDesigner
-    makes the block itself once the operator may cook, ticket 102); a parameter marked `machine_menu`; a value equal to the declared default. A palette
+    makes the block itself once the operator may cook, ticket 102); a parameter marked
+    `machine_menu`; a value equal to the declared default. A palette
     component and an `external_tox` placeholder get none, and neither does a node the build
     makes itself (the root, a helper DAT).
   - *On the values of the KB half* (199 on 135 operators, measured on TouchDesigner
@@ -2529,10 +2530,11 @@
     name that is one of its parameters but for the letter case is written under the
     parameter's own name, once, with the design's value, and the build's `adjusted` lines
     say so (`web1: MinProtocol written as minprotocol`). So are the five parameters new in
-    2025.33550 that the builder has measured itself and KB 0.2.2 does not list. A name spelled exactly is never
-    changed (Annotate COMP has `opviewer` and `Opviewer`; one was written over the other), a
-    name that fits two is written as given, and a component's own custom parameter keeps
-    its capital letter beside a built-in one of the same name.
+    2025.33550 that the builder has measured itself and KB 0.2.2 does not list. A name
+    spelled exactly is never changed (Annotate COMP has `opviewer` and `Opviewer`; the
+    second was written as another `opviewer` line), a name that fits two is written as
+    given, and a component's own custom parameter keeps its capital letter beside a
+    built-in one of the same name.
   - *The builder's own values* no longer replace a design's: a name it looks for itself is
     found in any letter case (`attribscope` on a SOP to CHOP, `outputattrs` on a GLSL POP,
     the links `pixeldat`, `computedat` and `callbacks`, and `connectorder`, which decides

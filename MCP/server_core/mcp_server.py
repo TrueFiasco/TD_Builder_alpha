@@ -133,8 +133,10 @@ except Exception as e:
 # and is not coupled to any other module's importability.
 from design_build import (
     EXPERT_WORKFLOW_ENABLED,
+    no_design_given as _no_design_given,
     run_build as _run_build,
     td_build_project,  # noqa: F401  (the simple .tox road, called by name in the tests)
+    the_design_itself as _the_design_itself,
     type_refusal,
     what_failed as _what_failed,
     with_table_data as _with_table_data,
@@ -3923,6 +3925,13 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             output_dir = arguments.get("output_dir")
             mode = arguments.get("mode", "tox")
 
+            # Ticket 151: no design, or one no build would read whole, is refused here,
+            # before its types are judged and before a background build starts.
+            refusal = (_no_design_given(arguments)
+                       or _the_design_itself(network_design or design)[1])
+            if refusal:
+                return [TextContent(type="text", text=json.dumps(refusal))]
+
             # B08 — pre-validate operator types against OperatorRegistry. Catches
             # invented type strings (e.g. "POP:sourcePOP") before producing a broken .tox.
             # At any depth, and judged as td_validate judges them (ticket 84).
@@ -3989,12 +3998,15 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
 
                 # Ticket 88: the rows of the `table_data` argument, read as the build
                 # reads them (the same merge, the same refusal).
-                if format_layer == "builder":
-                    inner = network_json.get("network_design") \
-                        if isinstance(network_json, dict) else None
+                # Ticket 151: the design itself first, out of its "network_design"
+                # wrapper, as the build takes it. A wrapper no build would read whole
+                # is left as it is: from_builder refuses it below, as the build does
+                # before it looks at any rows.
+                from core import design as design_reader
+                if format_layer == "builder" and not design_reader.wrapper_problems(network_json):
+                    network_json = design_reader.network_of(network_json)
                     merged, refused = _with_table_data(
-                        inner if isinstance(inner, dict) else network_json,
-                        arguments.get("table_data"))
+                        network_json, arguments.get("table_data"))
                     if refused:
                         return [TextContent(type="text", text=json.dumps({
                             "valid": False, "total_errors": 1, "total_warnings": 0,
@@ -4002,8 +4014,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                                         "severity": "error"}],
                             "warnings": [],
                         }))]
-                    network_json = ({**network_json, "network_design": merged}
-                                    if isinstance(inner, dict) else merged)
+                    network_json = merged
 
                 # Convert to TDNetwork if needed. 'extended' exists only as the
                 # in-memory TDNetwork hub — there is no Extended JSON (de)serializer,

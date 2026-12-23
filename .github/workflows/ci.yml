@@ -34,6 +34,7 @@ concurrency:
 
 jobs:
   docs-lint:
+    if: ${{ false }}   # ticket 178: measuring branch, never merged
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -51,6 +52,7 @@ jobs:
         run: python scripts/skill_lint.py
 
   hermetic:
+    if: ${{ false }}   # ticket 178: measuring branch, never merged
     name: hermetic (KB-free, ${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -115,6 +117,7 @@ jobs:
           test "${passed:-0}" -ge "$EVAL_TESTS_FLOOR"
 
   engine-kb:
+    if: ${{ false }}   # ticket 178: measuring branch, never merged
     name: engine-kb (windows, cached KB)
     runs-on: windows-latest
     timeout-minutes: 40
@@ -163,3 +166,54 @@ jobs:
           test "$n" -ge 1179
       - name: Engine + unit tests (KB present; TD-binary tests self-skip)
         run: python -m pytest tests/engine tests/unit -q
+
+  # Ticket 178, MEASURING ONLY (this branch is never merged): the engine-kb lane three times
+  # side by side and the KB-free Windows lane once, each with t178_measure.py, which writes
+  # where the time goes. Same number of runners as one ordinary CI run.
+  measure:
+    name: measure (${{ matrix.lane }})
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [engine-kb-1, engine-kb-2, engine-kb-3, hermetic-1]
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install light deps
+        run: pip install -r .github/requirements-light.txt
+      - name: Restore KB (release asset, keyed by the pinned sha256)
+        if: ${{ startsWith(matrix.lane, 'engine') }}
+        uses: actions/cache@v4
+        with:
+          key: kb-v1-${{ hashFiles('scripts/vector_db_release.json') }}
+          path: |
+            KB/operators.json
+            KB/knowledge_graph_enhanced.gpickle
+            KB/vector_db
+            KB/lexical_index
+            KB/models
+            KB/sources.lock.json
+            KB/docked_contents.json
+      - name: Fetch KB on cache miss (sha256-verified before extract)
+        if: ${{ startsWith(matrix.lane, 'engine') }}
+        run: python scripts/fetch_vector_db.py
+      - name: Tests, measured
+        shell: bash
+        env:
+          T178_OUT: t178-${{ matrix.lane }}.json
+          LANE: ${{ matrix.lane }}
+        run: |
+          case "$LANE" in
+            engine*) python -m pytest tests/engine tests/unit -q -p t178_measure --durations=60 ;;
+            *) python -m pytest tests/engine tests/unit -m "not requires_kb" -q -p t178_measure --durations=60 ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: t178-${{ matrix.lane }}
+          path: t178-*.json

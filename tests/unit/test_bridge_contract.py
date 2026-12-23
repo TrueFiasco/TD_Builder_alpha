@@ -233,11 +233,9 @@ _HTTP = ("GET", "POST", "PUT", "PATCH", "DELETE")
 # made from the row's arguments. Ticket 60 moves them one group at a time; a tool
 # that takes more than one request to answer (capture_op_viewer) stays here.
 HAND_WRITTEN = {
-    "capture_top_output", "get_top_info", "get_cook_performance", "get_cook_errors",
-    "capture_network_layout", "capture_op_viewer", "get_glsl_status", "get_td_info",
-    "get_td_nodes", "get_td_node_parameters", "create_td_node", "update_td_node_parameters",
+    "capture_top_output", "capture_op_viewer", "create_td_node", "update_td_node_parameters",
     "delete_td_node", "wire_td_node", "execute_python_script", "exec_node_method",
-    "get_td_class_details", "save_td_project", "get_mutation_status",
+    "save_td_project",
 }
 
 

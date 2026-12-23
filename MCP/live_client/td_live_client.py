@@ -798,27 +798,20 @@ def _render_pop_info(info: dict) -> str:
     return "\n".join(lines)
 
 
-async def get_top_info(arguments: dict) -> Sequence[TextContent]:
+def _top_info_refused(data: dict, arguments: dict):
+    """A component that reads TOPs only refuses a POP: say how to read it."""
+    older = bridge_contract.note_for("pop_in_top_info", data)
+    return f"Failed to get TOP info: {_why(data)} {older}" if older else None
+
+
+def _answer_get_top_info(data: dict, arguments: dict, sent: dict):
     """Get metadata about a TOP operator without capturing; on a POP (MCP API 1.13.0)
     its counts, bounds, attributes and sample values (ticket 41)."""
-    params = {"operator_path": arguments["operator_path"]}
-    for key in ("sample_count", "sample_start"):
-        if arguments.get(key) is not None:
-            params[key] = arguments[key]
-    try:
-        async with TDClient() as client:
-            response = await client.get("/api/feedback/top/info", params=params)
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data") and data["data"].get("family") == "POP":
-                return [TextContent(type="text", text=_render_pop_info(data["data"]))]
-            if data.get("success") and data.get("data"):
-                info = data["data"]
-                cook_row, cook_note = _cook_time_lines(info)
-                text = f"""## TOP Info: {info['operator_path']}
+    if data["data"].get("family") == "POP":
+        return [TextContent(type="text", text=_render_pop_info(data["data"]))]
+    info = data["data"]
+    cook_row, cook_note = _cook_time_lines(info)
+    text = f"""## TOP Info: {info['operator_path']}
 
 | Property | Value |
 |----------|-------|
@@ -827,15 +820,7 @@ async def get_top_info(arguments: dict) -> Sequence[TextContent]:
 | Pixel Format | {info['pixel_format']} |
 | GPU Memory | {info['gpu_memory'] / 1024:.1f} KB |
 {cook_row}{cook_note}"""
-                return [TextContent(type="text", text=text)]
-            why = _why(data)
-            older = bridge_contract.note_for("pop_in_top_info", data)
-            if older:
-                why += " " + older
-            return _fail(f"Failed to get TOP info: {why}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    return [TextContent(type="text", text=text)]
 
 
 def _ago_text(row: dict, rate) -> str:
@@ -919,26 +904,14 @@ def _render_cook_performance(d: dict) -> str:
     return "\n".join(lines)
 
 
-async def get_cook_performance(arguments: dict) -> Sequence[TextContent]:
+def _cook_performance_refused(data: dict, arguments: dict):
+    """A component without the route says "No route matched": say what to do."""
+    return bridge_contract.note_for("cook_performance_route", data)
+
+
+def _answer_get_cook_performance(data: dict, arguments: dict, sent: dict):
     """Ticket 40: operators ranked by cook time, CPU and GPU, share of the frame, age."""
-    params = {"path": arguments.get("path") or "/"}
-    for key in ("limit", "offset", "sort", "family"):
-        if arguments.get(key) is not None:
-            params[key] = arguments[key]
-    try:
-        async with TDClient() as client:
-            response = await client.get("/api/feedback/cook/performance", params=params)
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-            data = response.json()
-            if not data.get("success"):
-                older = bridge_contract.note_for("cook_performance_route", data)
-                if older:
-                    return _fail(older)
-                return _fail(f"Cook performance not read: {_why(data)}")
-            return [TextContent(type="text", text=_render_cook_performance(data.get("data") or {}))]
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    return [TextContent(type="text", text=_render_cook_performance(data.get("data") or {}))]
 
 
 _INTERFACE_ROOTS = ("/ui", "/sys")
@@ -980,51 +953,24 @@ def _engine_note_lines(notes: dict) -> list:
     return [f"\nEngine COMP(s) here: {shown}. {notes.get('engine_note', '')}".rstrip()]
 
 
-async def get_cook_errors(arguments: dict) -> Sequence[TextContent]:
+def _answer_get_cook_errors(data: dict, arguments: dict, sent: dict):
     """Get all current cook errors from TouchDesigner."""
-    try:
-        async with TDClient() as client:
-            params = {}
-            if arguments.get("source_filter"):
-                params["source_filter"] = arguments["source_filter"]
-            if arguments.get("severity_filter"):
-                params["severity_filter"] = arguments["severity_filter"]
-            if arguments.get("limit"):
-                params["limit"] = arguments["limit"]
-            include_interface = bool(arguments.get("include_interface"))
-            params.update(_interface_params(arguments))
-
-            response = await client.get("/api/feedback/errors/cook", params=params)
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                payload = data["data"]
-                errors = payload["errors"]
-                left_out = payload.get("interface_left_out")
-                if not include_interface and not bridge_contract.has("interface_filter", payload):
-                    # An older webserver component ignores include_interface: leave
-                    # TouchDesigner's own interface out here and count it.
-                    kept = [e for e in errors if not _is_interface_path(e.get("source"))]
-                    left_out = len(errors) - len(kept)
-                    errors = kept
-                matched = payload.get("matched_count")
-                lines = _cook_error_lines(errors, matched)
-                lines.extend(_interface_left_out_line(left_out))
-                lines.extend(_engine_note_lines((payload.get("notes") or {})))
-                return [TextContent(type="text", text=_cut_answer(
-                    "\n".join(lines), advice=_COOK_CUT_ADVICE))]
-            return _fail(f"Failed to get errors: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
-
-
-def _interface_params(arguments: dict) -> dict:
-    """include_interface as the error routes read it (an older component ignores it)."""
-    return {"include_interface": "true" if arguments.get("include_interface") else "false"}
+    include_interface = bool(arguments.get("include_interface"))
+    payload = data["data"]
+    errors = payload["errors"]
+    left_out = payload.get("interface_left_out")
+    if not include_interface and not bridge_contract.has("interface_filter", payload):
+        # An older webserver component ignores include_interface: leave
+        # TouchDesigner's own interface out here and count it.
+        kept = [e for e in errors if not _is_interface_path(e.get("source"))]
+        left_out = len(errors) - len(kept)
+        errors = kept
+    matched = payload.get("matched_count")
+    lines = _cook_error_lines(errors, matched)
+    lines.extend(_interface_left_out_line(left_out))
+    lines.extend(_engine_note_lines((payload.get("notes") or {})))
+    return [TextContent(type="text", text=_cut_answer(
+        "\n".join(lines), advice=_COOK_CUT_ADVICE))]
 
 
 def _interface_flag(value, arguments: dict) -> str:
@@ -1162,45 +1108,29 @@ def _overlap_lines(nodes: list) -> list:
     return lines
 
 
-async def capture_network_layout(arguments: dict) -> Sequence[TextContent]:
+def _answer_capture_network_layout(data: dict, arguments: dict, sent: dict):
     """Get network layout showing operators and connections within a COMP."""
-    try:
-        async with TDClient() as client:
-            response = await client.get("/api/feedback/capture/network", params={
-                "comp_path": arguments["comp_path"],
-                "depth": arguments.get("depth", 1)
-            })
+    layout = data["data"]
+    nodes = layout["nodes"]
+    connections = layout["connections"]
 
-            if response.status_code != 200:
-                return _fail(_status_message(response))
+    lines = [f"## Network Layout: {layout['comp_path']}"]
+    lines.append(f"**Operators**: {layout['node_count']} | **Connections**: {layout['connection_count']}\n")
 
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                layout = data["data"]
-                nodes = layout["nodes"]
-                connections = layout["connections"]
+    lines.append("### Operators")
+    for node in nodes:
+        lines.append(f"- `{node['name']}` ({node['family']}/{node['type']}) at ({node['x']}, {node['y']})")
 
-                lines = [f"## Network Layout: {layout['comp_path']}"]
-                lines.append(f"**Operators**: {layout['node_count']} | **Connections**: {layout['connection_count']}\n")
+    if connections:
+        lines.append("\n### Connections")
+        for conn in connections:
+            lines.append(_connection_line(conn))
+        older = bridge_contract.note_for("layout_output_indexes", connections)
+        if older:
+            lines.append("\n" + older)
+    lines.extend(_overlap_lines(nodes))
 
-                lines.append("### Operators")
-                for node in nodes:
-                    lines.append(f"- `{node['name']}` ({node['family']}/{node['type']}) at ({node['x']}, {node['y']})")
-
-                if connections:
-                    lines.append("\n### Connections")
-                    for conn in connections:
-                        lines.append(_connection_line(conn))
-                    older = bridge_contract.note_for("layout_output_indexes", connections)
-                    if older:
-                        lines.append("\n" + older)
-                lines.extend(_overlap_lines(nodes))
-
-                return [TextContent(type="text", text="\n".join(lines))]
-            return _fail(f"Failed to get layout: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    return [TextContent(type="text", text="\n".join(lines))]
 
 
 def _answer_get_python_exceptions(data: dict, arguments: dict, sent: dict):
@@ -1383,54 +1313,40 @@ def _glsl_status_lines(s: dict) -> list:
     return lines
 
 
-async def get_glsl_status(arguments: dict) -> Sequence[TextContent]:
+def _glsl_status_refuse(arguments: dict):
+    if not arguments.get("node_path") and not arguments.get("file_path"):
+        return "Provide node_path or file_path."
+    return None
+
+
+def _answer_get_glsl_status(data: dict, arguments: dict, sent: dict):
     """Report whether a GLSL op compiled (the webserver's glsl_status service does
     the reading; this only renders it).
 
     Accepts node_path (one op) or file_path (every GLSL op fed by a DAT synced to
     that disk file — the after-editing-a-.glsl-file check; the server force-cooks
     so the recompile actually happens before status is read)."""
-    try:
-        params = {}
-        if arguments.get("node_path"):
-            params["node_path"] = arguments["node_path"]
-        if arguments.get("file_path"):
-            params["file_path"] = arguments["file_path"]
-        if not params:
-            return _fail("Provide node_path or file_path.")
-        async with TDClient() as client:
-            response = await client.get("/api/feedback/glsl/status", params=params)
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                d = data["data"]
-                if "statuses" in d:
-                    head = ("✅ ALL SHADERS COMPILE OK" if d.get("ok")
-                            else "❌ GLSL COMPILE FAILED" if d.get("compile_failed", True)
-                            else "⚠️ SHADERS COMPILE, BUT AN OP HAS ERRORS")
-                    lines = [f"{head} — shader file {d.get('file_path')}"]
-                    lines.append(f"Checked: {', '.join(d.get('checked_ops') or [])} "
-                                 f"(via {', '.join(d.get('matched_dats') or [])})")
-                    for st in d.get("statuses") or []:
-                        lines.append("")
-                        lines.extend(_glsl_status_lines(st))
-                    return [TextContent(type="text", text="\n".join(lines))]
-                node = d.get("node_path", arguments.get("node_path", "?"))
-                if not d.get("is_glsl"):
-                    return [TextContent(
-                        type="text",
-                        text=f"`{node}` ({d.get('op_type', '?')}) is not a GLSL op — "
-                             f"no shader to compile. errors={len(d.get('errors') or [])}, "
-                             f"warnings={len(d.get('warnings') or [])}."
-                    )]
-                return [TextContent(type="text", text="\n".join(_glsl_status_lines(d)))]
-            return _fail(f"Failed to get GLSL status: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    d = data["data"]
+    if "statuses" in d:
+        head = ("✅ ALL SHADERS COMPILE OK" if d.get("ok")
+                else "❌ GLSL COMPILE FAILED" if d.get("compile_failed", True)
+                else "⚠️ SHADERS COMPILE, BUT AN OP HAS ERRORS")
+        lines = [f"{head} — shader file {d.get('file_path')}"]
+        lines.append(f"Checked: {', '.join(d.get('checked_ops') or [])} "
+                     f"(via {', '.join(d.get('matched_dats') or [])})")
+        for st in d.get("statuses") or []:
+            lines.append("")
+            lines.extend(_glsl_status_lines(st))
+        return [TextContent(type="text", text="\n".join(lines))]
+    node = d.get("node_path", arguments.get("node_path", "?"))
+    if not d.get("is_glsl"):
+        return [TextContent(
+            type="text",
+            text=f"`{node}` ({d.get('op_type', '?')}) is not a GLSL op — "
+                 f"no shader to compile. errors={len(d.get('errors') or [])}, "
+                 f"warnings={len(d.get('warnings') or [])}."
+        )]
+    return [TextContent(type="text", text="\n".join(_glsl_status_lines(d)))]
 
 
 # =============================================================================
@@ -1487,22 +1403,13 @@ def _timeline_rows(timeline) -> str:
     return rows
 
 
-async def get_td_info(arguments: dict) -> Sequence[TextContent]:
+def _answer_get_td_info(data: dict, arguments: dict, sent: dict):
     """Get TouchDesigner server information.
 
     Waits only 5 s: it is the call a session makes to see whether TouchDesigner
     answers, so a stall is named (by the stall check) within a few seconds."""
-    try:
-        async with TDClient(read_timeout=5.0) as client:
-            response = await client.get("/api/td/server/td")
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                info = data["data"]
-                text = f"""## TouchDesigner Info
+    info = data["data"]
+    text = f"""## TouchDesigner Info
 
 | Property | Value |
 |----------|-------|
@@ -1511,33 +1418,29 @@ async def get_td_info(arguments: dict) -> Sequence[TextContent]:
 | OS | {info.get('osName', 'N/A')} {info.get('osVersion', '')} |
 | MCP API | {info.get('mcpApiVersion', 'N/A')} |
 """
-                text += _project_rows(info.get("project"))
-                text += _timeline_rows(info.get("timeline"))
-                text += _follow_row(info)
-                # Session restore point (pre-mutation safety copy). Surface it so the
-                # AI can tell the user where rollback lives AND — critically — notice
-                # when the best-effort copy did NOT happen (skipped/unavailable), i.e.
-                # mutations proceeded without a rollback point.
-                rp = info.get("restorePoint")
-                if isinstance(rp, dict):
-                    status = rp.get("status", "unknown")
-                    detail = rp.get("detail")
-                    text += f"| Restore point | {status if not detail else f'{status} ({detail})'} |\n"
-                    if status not in ("ok", "not_run"):
-                        # R3: same wording fix as _restore_point_note — the implicit
-                        # copy never re-arms, so the working remedy is save once
-                        # (Ctrl+S) + an explicit save_td_project checkpoint.
-                        text += (
-                            f"\n⚠️ Session restore point **{status}** — the pre-mutation "
-                            "safety copy was not created; edits proceed without a rollback "
-                            "point (ask the artist to save once (Ctrl+S), then call "
-                            "save_td_project to create a checkpoint).\n"
-                        )
-                return [TextContent(type="text", text=text)]
-            return _fail(f"Failed: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=5.0))
+    text += _project_rows(info.get("project"))
+    text += _timeline_rows(info.get("timeline"))
+    text += _follow_row(info)
+    # Session restore point (pre-mutation safety copy). Surface it so the
+    # AI can tell the user where rollback lives AND — critically — notice
+    # when the best-effort copy did NOT happen (skipped/unavailable), i.e.
+    # mutations proceeded without a rollback point.
+    rp = info.get("restorePoint")
+    if isinstance(rp, dict):
+        status = rp.get("status", "unknown")
+        detail = rp.get("detail")
+        text += f"| Restore point | {status if not detail else f'{status} ({detail})'} |\n"
+        if status not in ("ok", "not_run"):
+            # R3: same wording fix as _restore_point_note — the implicit
+            # copy never re-arms, so the working remedy is save once
+            # (Ctrl+S) + an explicit save_td_project checkpoint.
+            text += (
+                f"\n⚠️ Session restore point **{status}** — the pre-mutation "
+                "safety copy was not created; edits proceed without a rollback "
+                "point (ask the artist to save once (Ctrl+S), then call "
+                "save_td_project to create a checkpoint).\n"
+            )
+    return [TextContent(type="text", text=text)]
 
 
 def _inputs_text(node: dict) -> str:
@@ -1564,71 +1467,44 @@ def _inputs_text(node: dict) -> str:
     return ", ".join(parts)
 
 
-async def get_td_nodes(arguments: dict) -> Sequence[TextContent]:
+def _answer_get_td_nodes(data: dict, arguments: dict, sent: dict):
     """List nodes under a parent path."""
-    try:
-        async with TDClient() as client:
-            params = {"parentPath": arguments["parent_path"]}
-            if arguments.get("pattern"):
-                params["pattern"] = arguments["pattern"]
-            if arguments.get("include_properties"):
-                params["includeProperties"] = arguments["include_properties"]
-            if arguments.get("limit"):
-                params["limit"] = arguments["limit"]
-            # Ticket 48 (MCP API 1.12.0): sent only when asked, so an older
-            # component gets the request it knows.
-            if arguments.get("op_type"):
-                params["opType"] = arguments["op_type"]
-            if arguments.get("family"):
-                params["family"] = arguments["family"]
-            filtered = "opType" in params or "family" in params
-
-            response = await client.get("/api/nodes", params=params)
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                payload = data["data"]
-                older = filtered and bridge_contract.note_for("node_filter", payload)
-                if older:
-                    # An older component ignores the filter and lists everything:
-                    # showing that list as the filtered one would mislead.
-                    return _fail(older)
-                nodes = payload.get("nodes", [])
-                shown = payload.get("returnedCount", len(nodes))
-                total = payload.get("totalCount", len(nodes))
-                truncated = payload.get("truncated", False)
-                lines = []
-                if truncated:
-                    lines.append(
-                        f"**TRUNCATED — SHOWING {shown} OF {total} CHILDREN. "
-                        f"Pass limit={total} (or a pattern filter) to see the rest.**\n"
-                    )
-                lines.append(f"## Nodes under {arguments['parent_path']}\n")
-                for node in nodes:
-                    lines.append(f"- `{node['name']}` ({node.get('opType', 'unknown')}) - {node['path']}")
-                    # On its own line: the node line keeps ending with the path
-                    # (eval/agent_eval/score.py reads it that way).
-                    wired = _inputs_text(node)
-                    if wired:
-                        lines.append(f"  in: {wired}")
-                flt = payload.get("filter")
-                if isinstance(flt, dict):
-                    said = " and ".join(
-                        f"{k} {flt[k]}" for k in ("type", "family") if flt.get(k))
-                    left = payload.get("leftOut", total - shown)
-                    lines.append(
-                        f"\n_{total} matched {said}; {shown} shown"
-                        + (f", {left} left out by the limit" if left else "") + "._")
-                else:
-                    lines.append(f"\n_{shown} of {total} node(s) shown._")
-                return [TextContent(type="text", text="\n".join(lines))]
-            return _fail(f"Failed: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    filtered = "opType" in sent or "family" in sent
+    payload = data["data"]
+    older = filtered and bridge_contract.note_for("node_filter", payload)
+    if older:
+        # An older component ignores the filter and lists everything:
+        # showing that list as the filtered one would mislead.
+        return _fail(older)
+    nodes = payload.get("nodes", [])
+    shown = payload.get("returnedCount", len(nodes))
+    total = payload.get("totalCount", len(nodes))
+    truncated = payload.get("truncated", False)
+    lines = []
+    if truncated:
+        lines.append(
+            f"**TRUNCATED — SHOWING {shown} OF {total} CHILDREN. "
+            f"Pass limit={total} (or a pattern filter) to see the rest.**\n"
+        )
+    lines.append(f"## Nodes under {arguments['parent_path']}\n")
+    for node in nodes:
+        lines.append(f"- `{node['name']}` ({node.get('opType', 'unknown')}) - {node['path']}")
+        # On its own line: the node line keeps ending with the path
+        # (eval/agent_eval/score.py reads it that way).
+        wired = _inputs_text(node)
+        if wired:
+            lines.append(f"  in: {wired}")
+    flt = payload.get("filter")
+    if isinstance(flt, dict):
+        said = " and ".join(
+            f"{k} {flt[k]}" for k in ("type", "family") if flt.get(k))
+        left = payload.get("leftOut", total - shown)
+        lines.append(
+            f"\n_{total} matched {said}; {shown} shown"
+            + (f", {left} left out by the limit" if left else "") + "._")
+    else:
+        lines.append(f"\n_{shown} of {total} node(s) shown._")
+    return [TextContent(type="text", text="\n".join(lines))]
 
 
 # A parameter value longer than this is shortened in the answer (ticket 12).
@@ -1783,49 +1659,40 @@ def _parameters_note(node: dict, cut_by_size: bool, older: bool) -> str:
     return "\n".join(lines)
 
 
-async def get_td_node_parameters(arguments: dict) -> Sequence[TextContent]:
+def _parameters_limit(value, arguments: dict):
+    limit, error = _whole_argument(arguments, "limit", 1)
+    if error:
+        return bridge_contract.Refusal(error + " Nothing was read.")
+    return bridge_contract.SKIP if limit is None else limit
+
+
+def _parameters_offset(value, arguments: dict):
+    offset, error = _whole_argument(arguments, "offset", 0)
+    if error:
+        return bridge_contract.Refusal(error + " Nothing was read.")
+    return offset or bridge_contract.SKIP
+
+
+def _answer_get_td_node_parameters(data: dict, arguments: dict, sent: dict):
     """A node's parameters (ticket 12: bind and export sources, a name pattern,
     paging, and an answer cut between whole entries when it is too large)."""
-    limit, error = _whole_argument(arguments, "limit", 1)
-    if not error:
-        offset, error = _whole_argument(arguments, "offset", 0)
-    if error:
-        return _fail(error + " Nothing was read.")
     pattern = arguments.get("pattern")
-    params = {"nodePath": arguments["node_path"]}
-    if pattern:
-        params["pattern"] = pattern
-    if limit is not None:
-        params["limit"] = limit
-    if offset:
-        params["offset"] = offset
-    try:
-        async with TDClient() as client:
-            response = await client.get("/api/nodes/detail", params=params)
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                node = data["data"]
-                older = isinstance(node, dict) and not bridge_contract.has(
-                    "parameter_paging", node)
-                cut = False
-                if isinstance(node, dict) and isinstance(node.get("properties"), dict):
-                    if older:
-                        _page_here(node, pattern, limit, offset)
-                    _shorten_values(node)
-                    cut = _cap_parameters(node, ANSWER_MAX_BYTES - _PAR_NOTE_RESERVE)
-                out = [TextContent(type="text", text=json.dumps(node, indent=2))]
-                note = _parameters_note(node, cut, older) if isinstance(node, dict) else ""
-                if note:
-                    out.append(TextContent(type="text", text=note))
-                return out
-            return _fail(f"Failed: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    limit, _ = _whole_argument(arguments, "limit", 1)
+    offset, _ = _whole_argument(arguments, "offset", 0)
+    node = data["data"]
+    older = isinstance(node, dict) and not bridge_contract.has(
+        "parameter_paging", node)
+    cut = False
+    if isinstance(node, dict) and isinstance(node.get("properties"), dict):
+        if older:
+            _page_here(node, pattern, limit, offset)
+        _shorten_values(node)
+        cut = _cap_parameters(node, ANSWER_MAX_BYTES - _PAR_NOTE_RESERVE)
+    out = [TextContent(type="text", text=json.dumps(node, indent=2))]
+    note = _parameters_note(node, cut, older) if isinstance(node, dict) else ""
+    if note:
+        out.append(TextContent(type="text", text=note))
+    return out
 
 
 def _node_position(arguments: dict):
@@ -2270,33 +2137,24 @@ def _render_class_details(details: dict, asked: str, class_name: str) -> str:
     return _cut_answer(json.dumps(details, indent=2), advice=_class_cut_advice(class_name))
 
 
-async def get_td_class_details(arguments: dict) -> Sequence[TextContent]:
+def _class_details_mode(value, arguments: dict):
+    mode = (value or "own").strip().lower()
+    if mode not in _CLASS_DETAIL_MODES:
+        return bridge_contract.Refusal(
+            f"Invalid mode {mode!r}: use 'own' (default), 'chain' or 'full'."
+        )
+    return mode
+
+
+def _answer_get_td_class_details(data: dict, arguments: dict, sent: dict):
     """Get details of a specific TouchDesigner class.
 
     ``mode``: "own" (default) = the class's own members, its MRO chain and how to
     get the rest; "chain" = every member by defining class, names only; "full" =
     every member with its description, cut at the answer limit.
     """
-    try:
-        class_name = arguments["class_name"]
-        mode = (arguments.get("mode") or "own").strip().lower()
-        if mode not in _CLASS_DETAIL_MODES:
-            return _fail(
-                f"Invalid mode {mode!r}: use 'own' (default), 'chain' or 'full'."
-            )
-        async with TDClient() as client:
-            response = await client.get(f"/api/td/classes/{class_name}", params={"mode": mode})
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                return [TextContent(type="text", text=_render_class_details(data["data"], mode, class_name))]
-            return _fail(f"Failed: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=20.0))
+    class_name, mode = arguments["class_name"], sent["mode"]
+    return [TextContent(type="text", text=_render_class_details(data["data"], mode, class_name))]
 
 
 def _help_mode(value, arguments: dict) -> str:
@@ -2446,29 +2304,17 @@ def _mutation_status_text(status: dict, script_id: Optional[str]) -> str:
     return _cut_answer(f"{head}\n\n{json.dumps(status, indent=2)}", advice=_KEPT_RESULT_CUT_ADVICE)
 
 
-async def get_mutation_status(arguments: dict) -> Sequence[TextContent]:
+def _status_script_id(value, arguments: dict):
+    """The id as text; nothing is sent for none or a blank one."""
+    script_id = str(value).strip() if value not in (None, "") else None
+    return script_id or bridge_contract.SKIP
+
+
+def _answer_get_mutation_status(data: dict, arguments: dict, sent: dict):
     """Report what committed since server start — the post-timeout recovery surface (D3).
     With ``script_id`` it also collects that script's kept result."""
-    script_id = arguments.get("script_id")
-    script_id = str(script_id).strip() if script_id not in (None, "") else None
-    # Collecting a result means the script may still be running: this request waits
-    # in line behind it, so give it the script tool's own wait, not 20 s.
-    read_timeout = 120.0 if script_id else 20.0
-    try:
-        async with TDClient(read_timeout=read_timeout) as client:
-            response = await client.get("/api/td/server/mutation_status",
-                                        params={"script_id": script_id} if script_id else None)
-
-            if response.status_code != 200:
-                return _fail(_status_message(response))
-
-            data = response.json()
-            if data.get("success") and data.get("data"):
-                return [TextContent(type="text", text=_mutation_status_text(data["data"], script_id))]
-            return _fail(f"Failed: {_why(data)}")
-
-    except Exception as e:
-        return _fail(await _failure_message(e, read_timeout=read_timeout))
+    script_id = sent.get("script_id")
+    return [TextContent(type="text", text=_mutation_status_text(data["data"], script_id))]
 
 
 # =============================================================================
@@ -2594,7 +2440,7 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             Arg("operator_path", {
                 "type": "string",
                 "description": "Path to a TOP or POP operator"
-            }, required=True),
+            }, required=True, send="always"),
             Arg("sample_count", {
                 "type": "integer", "minimum": 0, "maximum": 20, "default": 5,
                 "description": "POP only: values per attribute (at most 20)"
@@ -2604,7 +2450,9 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
                 "description": "POP only: first point (vertex, primitive) sampled"
             }),
         ),
-        exchange=get_top_info,
+        answer=_answer_get_top_info,
+        failed="Failed to get TOP info",
+        refused=_top_info_refused,
     ),
     LiveTool(
         name="get_cook_performance",
@@ -2620,14 +2468,18 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
         args=(
             Arg("path", {"type": "string", "default": "/",
                      "description": "Branch to read (a component); \"/\" = the whole "
-                                    "project without TouchDesigner's /ui and /sys"}),
+                                    "project without TouchDesigner's /ui and /sys"},
+                send="or", default="/"),
             Arg("limit", {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}),
             Arg("offset", {"type": "integer", "minimum": 0, "default": 0}),
             Arg("sort", {"type": "string", "enum": ["total", "cpu", "gpu"], "default": "total"}),
             Arg("family", {"type": "string",
                        "enum": ["TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP"]}),
         ),
-        exchange=get_cook_performance,
+        answer=_answer_get_cook_performance,
+        failed="Cook performance not read",
+        refused=_cook_performance_refused,
+        data_optional=True,
     ),
     LiveTool(
         name="get_cook_errors",
@@ -2638,24 +2490,25 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             Arg("source_filter", {
                 "type": "string",
                 "description": "Filter errors by source operator path"
-            }),
+            }, send="truthy"),
             Arg("severity_filter", {
                 "type": "string",
                 "enum": ["info", "warning", "error", "fatal"],
                 "description": "Filter by severity level"
-            }),
+            }, send="truthy"),
             Arg("limit", {
                 "type": "integer",
                 "default": 100,
                 "description": "Maximum number of errors to return"
-            }),
+            }, send="truthy"),
             Arg("include_interface", {
                 "type": "boolean",
                 "default": False,
                 "description": "Also list errors in TouchDesigner's own interface (/ui, /sys); by default they are left out and counted"
-            }),
+            }, send="always", default=None, to_wire=_interface_flag),
         ),
-        exchange=get_cook_errors,
+        answer=_answer_get_cook_errors,
+        failed="Failed to get errors",
     ),
     LiveTool(
         name="get_error_summary",
@@ -2681,14 +2534,15 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             Arg("comp_path", {
                 "type": "string",
                 "description": "Path to COMP (e.g., /project1)"
-            }, required=True),
+            }, required=True, send="always"),
             Arg("depth", {
                 "type": "integer",
                 "default": 1,
                 "description": "How deep to search for children"
-            }),
+            }, send="always", default=1),
         ),
-        exchange=capture_network_layout,
+        answer=_answer_capture_network_layout,
+        failed="Failed to get layout",
     ),
     LiveTool(
         name="get_python_exceptions",
@@ -2764,13 +2618,15 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             Arg("node_path", {
                 "type": "string",
                 "description": "Path to the GLSL operator to check (e.g. /project1/glsl1)"
-            }),
+            }, send="truthy"),
             Arg("file_path", {
                 "type": "string",
                 "description": "Alternative: a shader file on disk — checks every GLSL op fed by a DAT synced to it"
-            }),
+            }, send="truthy"),
         ),
-        exchange=get_glsl_status,
+        answer=_answer_get_glsl_status,
+        failed="Failed to get GLSL status",
+        refuse=_glsl_status_refuse,
     ),
     # Nodes, scripts, classes and the session (15)
     LiveTool(
@@ -2778,7 +2634,8 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
         risk="READ_ONLY",
         operation="get_td_info", method="GET", route="/api/td/server/td",
         description="The live server's identity and health call (there is no get_server_info here; that one is on the offline td-builder server): TouchDesigner version, MCP API version, which project file is open, its save number, whether it has unsaved changes, and the timeline (frame, rate, playing or paused) with the cook rate. After a timeout, call it once: it says why TouchDesigner does not answer.",
-        exchange=get_td_info,
+        answer=_answer_get_td_info,
+        read_timeout=5.0,
     ),
     LiveTool(
         name="get_td_nodes",
@@ -2789,31 +2646,34 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             Arg("parent_path", {
                 "type": "string",
                 "description": "Parent path to list nodes from (e.g., /project1)"
-            }, required=True),
+            }, required=True, wire="parentPath", send="always"),
             Arg("pattern", {
                 "type": "string",
                 "description": "Optional filter pattern"
-            }),
+            }, send="truthy"),
+            # Ticket 48 (MCP API 1.12.0): op_type and family are sent only when asked,
+            # so an older component gets the request it knows.
             Arg("op_type", {
                 "type": "string",
                 "description": "Keep one operator type, TouchDesigner's name (glslTOP, noiseCHOP)"
-            }),
+            }, wire="opType", send="truthy"),
             Arg("family", {
                 "type": "string",
                 "enum": ["TOP", "CHOP", "SOP", "DAT", "MAT", "COMP", "POP"],
                 "description": "Keep one family"
-            }),
+            }, send="truthy"),
             Arg("include_properties", {
                 "type": "boolean",
                 "default": False
-            }),
+            }, wire="includeProperties", send="truthy"),
             Arg("limit", {
                 "type": "integer",
                 "minimum": 1,
                 "description": "Maximum number of nodes to return (default 200 server-side; response is count-flagged when truncated)"
-            }),
+            }, send="truthy"),
         ),
-        exchange=get_td_nodes,
+        answer=_answer_get_td_nodes,
+        wire_order=("parentPath", "pattern", "includeProperties", "limit"),
     ),
     LiveTool(
         name="get_td_node_parameters",
@@ -2829,23 +2689,23 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             Arg("node_path", {
                 "type": "string",
                 "description": "Full path to node"
-            }, required=True),
+            }, required=True, wire="nodePath", send="always"),
             Arg("pattern", {
                 "type": "string",
                 "description": "Optional: parameter names to keep, e.g. \"t* rot*\" or \"amp,period\""
-            }),
+            }, send="truthy"),
             Arg("limit", {
                 "type": "integer",
                 "minimum": 1,
                 "description": "Optional: most parameters to return"
-            }),
+            }, send="always", default=None, to_wire=_parameters_limit),
             Arg("offset", {
                 "type": "integer",
                 "minimum": 0,
                 "description": "Optional: first parameter to return, counted from 0 (the nextOffset of a cut answer)"
-            }),
+            }, send="always", default=None, to_wire=_parameters_offset),
         ),
-        exchange=get_td_node_parameters,
+        answer=_answer_get_td_node_parameters,
     ),
     LiveTool(
         name="create_td_node",
@@ -3098,15 +2958,15 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             Arg("class_name", {
                 "type": "string",
                 "description": "Name of the class (e.g., 'OP', 'CHOP', 'TOP')"
-            }, required=True),
+            }, required=True, wire="className", send="always", in_path=True),
             Arg("mode", {
                 "type": "string",
                 "enum": ["own", "chain", "full"],
                 "default": "own",
                 "description": "own: the class's own members and its inheritance chain. chain: every member, names only, grouped by defining class. full: every member with its description."
-            }),
+            }, send="always", default=None, to_wire=_class_details_mode),
         ),
-        exchange=get_td_class_details,
+        answer=_answer_get_td_class_details,
     ),
     LiveTool(
         name="get_td_module_help",
@@ -3204,9 +3064,12 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             Arg("script_id", {
                 "type": "string",
                 "description": "Collect a kept script result: the id from a script timeout message, an id from kept_script_ids, or \"last\" for the newest script."
-            }),
+            }, send="always", default=None, to_wire=_status_script_id),
         ),
-        exchange=get_mutation_status,
+        answer=_answer_get_mutation_status,
+        # Collecting a result means the script may still be running: this request
+        # waits in line behind it, so it gets the script tool's own wait, not 20 s.
+        read_timeout=lambda sent: 120.0 if sent.get("script_id") else 20.0,
     ),
 )
 
@@ -3262,7 +3125,7 @@ async def _run_tool(row: LiveTool, arguments: dict):
             if bridge_contract.sends_body(row):
                 response = await send(route, json=sent)
             else:
-                response = await send(route, params=sent)
+                response = await send(route, params=sent or None)
             if response.status_code != 200:
                 return _fail(_status_message(response))
             data = response.json()

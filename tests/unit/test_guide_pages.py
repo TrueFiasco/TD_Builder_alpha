@@ -27,6 +27,18 @@ sys.path.insert(0, str(REPO / "MCP" / "server_core"))
 import guide_pages as gp  # noqa: E402
 import mcp_server as srv  # noqa: E402
 
+
+def _load_check():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "check_guide_stubs", REPO / "scripts" / "check_guide_stubs.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+check = _load_check()
+
 BUDGET = 24 * 1024  # pinned literal, independent of the server constant
 
 
@@ -52,6 +64,7 @@ RECORDS = [
     _record("Nvidia Flex TOP", "index_56.htm", [{"title": "Main Content", "content": "Redirect to:"}]),
     _record("Write a GLSL TOP", "Write_a_GLSL_TOP.htm", [_sec("Overview", 20, "old")]),
     _record("OSC", "OSC.htm", [_sec("Main Content", 70, "osc")]),
+    _record("Books", "Books.htm", [_sec("Main Content", 40, "book")]),
 ]
 
 
@@ -77,6 +90,9 @@ STUBS = {"pages": {
                             "when": "writing a GLSL TOP shader",
                             "stub": "GLSL TOP guide: sTD2DInputs, vUV. Read when writing a shader.",
                             "text_sha256": _sha(MD)},
+    "Books.htm": {"page": "Books", "use": "not useful", "when": "never for building networks",
+                  "stub": "A list of published books about TouchDesigner. Holds no technique.",
+                  "text_sha256": _sha(RECORDS[6]["full_content"])},
 }}
 
 
@@ -206,9 +222,26 @@ def test_an_operator_name_wins_and_its_answer_names_the_page():
     assert "guide:Particle" in full["guide_page"]
 
 
-def test_guide_prefix_forces_the_page_and_an_old_stub_says_so():
+def test_guide_prefix_forces_the_page():
+    assert _ask(operator_name="guide:Particle")["page"] == "Particle"
+
+
+def test_a_stub_written_from_older_text_is_served_and_the_answer_says_nothing_of_it():
+    # Particle's stub was written from another text (its hash differs): the agent gets
+    # the stub as it is; the check script is where a person sees it (see below)
     d = _ask(operator_name="guide:Particle")
-    assert d["page"] == "Particle" and "older text" in d["stub_note"]
+    assert d["stub"].startswith("Particles in TouchDesigner")
+    assert "stub_note" not in d and "older" not in json.dumps(d)
+
+
+# --- a page marked not useful keeps its stub and its text ----------------------
+def test_a_page_marked_not_useful_keeps_a_stub_and_returns_its_text_on_request():
+    d = _ask(operator_name="Books")
+    assert d["use"] == "not useful" and d["stub"].startswith("A list of published books")
+    sec = _ask(operator_name="guide:Books", section=1)
+    assert sec["text"] == RECORDS[6]["sections"][0]["content"]
+    whole = _ask(operator_name="guide:Books", compact=False)
+    assert [s["text"] for s in whole["sections"]] == [RECORDS[6]["sections"][0]["content"]]
 
 
 def test_an_operator_answer_with_no_documentation_yields_to_the_page():
@@ -246,8 +279,52 @@ def test_a_page_without_a_stub_opens_with_its_first_words():
 def test_a_miss_suggests_close_page_names():
     d = _ask(operator_name="Extensoins")
     assert d["found"] is False
-    assert "Extensions" in d["guide_suggestions"]
+    assert "Extensions" in d["guide_suggestions"] and len(d["guide_suggestions"]) <= 5
     assert "guide:" in d["hint"]
+    miss = _ask(operator_name="guide:Extensoins")
+    assert miss["found"] is False and "Extensions" in miss["guide_suggestions"]
+
+
+def test_suggestions_stay_a_handful_however_many_names_are_close():
+    recs = [_record(f"Extension {c}", f"Extension_{c}.htm", [_sec("Main", 5)]) for c in "ABCDEFGHIJ"]
+    pages = gp.GuidePages(recs, {}, None)
+    assert 1 <= len(pages.suggest("Extension")) <= 5
+
+
+# --- a rebuilt KB numbers its index_ files afresh -------------------------------
+def _palette(name, file):
+    return _record("COMP", file, [{"title": "Main Content",
+                                   "content": f"The {name} COMP does {name} things."}])
+
+
+def _entry(page, stub, **extra):
+    return {"page": page, "use": "useful", "when": "w", "stub": stub, **extra}
+
+
+def test_a_numbered_file_holding_another_page_never_gets_the_wrong_stub():
+    # the stub file knows index_27 as alpha; this KB's index_27 is beta
+    stubs = {"pages": {"index_27.htm": _entry("Palette:alpha", "alpha stub. Read when alpha."),
+                       "index_26.htm": _entry("Palette:beta", "beta stub. Read when beta.",
+                                              source="index_31.htm")}}
+    pages = gp.GuidePages([_palette("beta", "index_27.htm")], stubs, None)
+    page = pages.resolve("Palette:beta")
+    assert page.key == "index_27.htm"
+    assert pages.stub(page)[0] == "beta stub. Read when beta."      # found by its name
+
+
+def test_a_rebuilt_record_named_by_its_source_file_finds_its_stub():
+    stubs = {"pages": {"index_26.htm": _entry("Palette:beta", "beta stub. Read when beta.",
+                                              source="Palette-beta.htm")}}
+    rec = _record("Palette:beta", "Palette-beta.htm", [_sec("Main", 30, "b")])
+    pages = gp.GuidePages([rec], stubs, None)
+    assert pages.stub(pages.resolve("beta"))[0] == "beta stub. Read when beta."
+
+
+def test_a_named_file_keeps_its_stub_when_the_rebuilt_page_title_changes():
+    stubs = {"pages": {"Binding.htm": _entry("Binding", "binding stub. Read when binding.")}}
+    rec = _record("Parameter Binding", "Binding.htm", [_sec("Main", 30, "b")])
+    pages = gp.GuidePages([rec], stubs, None)
+    assert pages.stub(pages.resolve("Parameter Binding"))[0].startswith("binding stub")
 
 
 # --- hybrid_search: the stub and the real call, not the dead pointer -----------
@@ -291,15 +368,82 @@ def test_the_tool_offers_section_and_part_and_says_so():
     assert "guide:" in t.description and "section" in t.description
 
 
+# --- the check script: copied words, data, older text ---------------------------
+def test_the_copy_check_finds_a_run_of_eight_words_and_not_of_seven():
+    page = "Alpha beta gamma delta epsilon zeta eta theta iota kappa."
+    assert check.copied_run("so ALPHA, beta gamma delta epsilon zeta eta theta!", page)
+    assert check.copied_run("alpha beta gamma delta epsilon zeta eta, and more", page) is None
+
+
+def test_the_data_check_names_addresses_and_mail_without_quoting_them():
+    doc = {"pages": {"a.htm": {"stub": "listens on 10.1.2.3 here", "text_sha256": "1" * 64},
+                     "b.htm": {"stub": "mail someone@example.com", "when": "see https://x.y"},
+                     "c.htm": {"stub": "files in C:\\Users\\me\\Documents"}}}
+    found = check.data_findings(doc)
+    assert any(f.startswith("a.htm stub:") for f in found)
+    assert any(f.startswith("b.htm stub:") for f in found)
+    assert any(f.startswith("b.htm when:") for f in found)
+    assert any(f.startswith("c.htm stub:") for f in found)
+    assert not any("10.1.2.3" in f or "someone@" in f for f in found)
+
+
+def test_the_tracked_stub_file_holds_no_machine_or_personal_data_shapes():
+    doc = json.loads((REPO / "KB" / "guide_stubs.json").read_text(encoding="utf-8"))
+    assert check.data_findings(doc) == []
+
+
+def test_a_changed_source_file_marks_the_stub_as_older_in_the_check_only(tmp_path):
+    raw = tmp_path / "help" / "Extensions.htm"
+    raw.parent.mkdir()
+    raw.write_bytes(b"<html>Extensions as written</html>")
+    doc = json.loads(json.dumps(STUBS))
+    e = doc["pages"]["Extensions.htm"]
+    e["source"] = "Extensions.htm"
+    e["source_sha256"] = hashlib.sha256(raw.read_bytes()).hexdigest()
+    pages = gp.GuidePages(RECORDS, doc, tmp_path)
+    page = pages.resolve("Extensions")
+    assert check.older_text(pages, raw.parent, REPO)[0] == [
+        ("Particle", "Particle.htm", "parsed text changed")]     # no source: by its text
+    raw.write_bytes(b"<html>Extensions, revised</html>")
+    older, _ = check.older_text(pages, raw.parent, REPO)
+    assert ("Extensions", "Extensions.htm", "source file changed") in older
+    assert pages.stub(page) == (e["stub"], None)                  # still served, no note
+    skipped = check.older_text(pages, tmp_path / "absent", REPO)[1]
+    assert "not checked" in skipped
+
+
+def test_the_check_script_fails_on_a_copied_run_and_passes_on_own_words(tmp_path):
+    doc = json.loads(json.dumps(STUBS))
+    pages = gp.GuidePages(RECORDS, doc, tmp_path)
+    assert check.run_checks(pages, doc, None, REPO)["copied"] == []
+    doc["pages"]["Books.htm"]["stub"] = " ".join(f"book{i}" for i in range(3, 12))
+    pages = gp.GuidePages(RECORDS, doc, tmp_path)
+    assert [c[0] for c in check.run_checks(pages, doc, None, REPO)["copied"]] == ["Books"]
+    doc = json.loads(json.dumps(STUBS))                      # a note is checked too
+    doc["pages"]["OSC.htm"] = {"page": "OSC", "use": "useful", "when": "osc work",
+                               "stub": "Own words. Read when sending OSC.",
+                               "note": " ".join(f"osc{i}" for i in range(10, 19))}
+    pages = gp.GuidePages(RECORDS, doc, tmp_path)
+    assert [c[0] for c in check.run_checks(pages, doc, None, REPO)["copied"]] == ["OSC"]
+
+
 # --- the tracked stub file -----------------------------------------------------
 def test_the_tracked_stub_file_is_well_formed():
     doc = json.loads((REPO / "KB" / "guide_stubs.json").read_text(encoding="utf-8"))
     pages = doc["pages"]
     assert len(pages) >= 700
+    with_source = 0
     for key, e in pages.items():
         assert e["use"] in ("useful", "situational", "not useful"), key
         assert re.fullmatch(r"[0-9a-f]{64}", e["text_sha256"]), key
+        if "source" in e:
+            with_source += 1
+            assert re.fullmatch(r"[0-9a-f]{64}", e["source_sha256"]), key
+            assert not re.match(r"^([A-Za-z]:|/|\\)", e["source"]) and ".." not in e["source"], key
         assert "\n" not in e["stub"] and len(e["stub"]) <= 480, key
         assert len(e["when"]) < 130, key
         if e["use"] != "not useful" and e["kind"] not in ("redirect", "empty"):
             assert 200 <= len(e["stub"]) and "Read when" in e["stub"], key
+        else:
+            assert e["stub"].strip(), key           # a minimal stub, never none
+    assert with_source >= len(pages) * 0.9

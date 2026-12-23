@@ -116,3 +116,31 @@ def test_particle_is_the_sop_and_points_to_the_page():
     d = _ask(operator_name="Particle")
     assert d["family"] == "SOP" and "guide:Particle" in d["guide_page"]
     assert _ask(operator_name="guide:Particle")["page"] == "Particle"
+
+
+def _load_check():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "check_guide_stubs", REPO / "scripts" / "check_guide_stubs.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_no_stub_shares_a_run_of_eight_words_with_its_page(pages):
+    # the stubs are a tracked, public file: own words about someone else's pages
+    check = _load_check()
+    doc = json.loads((KB / "guide_stubs.json").read_text(encoding="utf-8"))
+    found = check.run_checks(pages, doc, None, REPO)
+    assert found["copied"] == [], found["copied"][:10]
+    assert found["data"] == [], found["data"][:10]
+
+
+def test_every_page_marked_not_useful_keeps_a_stub_and_returns_its_text(pages):
+    marked = [p for p in pages.pages if pages.entry(p).get("use") == "not useful"
+              and p.kind not in ("empty", "redirect")]
+    assert len(marked) >= 100
+    for p in marked:
+        assert pages.entry(p)["stub"].strip(), p.page
+        d = _ask(operator_name="guide:" + p.page, section=1)
+        assert d["text"] or len(p.sections[0][1]) == 0, p.page

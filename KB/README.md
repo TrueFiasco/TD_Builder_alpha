@@ -32,7 +32,7 @@ afterwards; the server reads the knowledge base only when it starts.
 | `kb_receipt.json` | Load-time trust receipt — sha256 of the pickled artifacts, written by the fetch/build that produced them (machine-local, never committed) | written on fetch |
 | `wiki_supplemental/` | Hand-authored GLSL how-to guides (`Write_a_GLSL_TOP.md`, `Write_GLSL_POPs.md`, `Write_a_GLSL_Material.md`) | committed |
 | `docked_dats.json` | Per-op docked-DAT specs used by the builder | committed |
-| `guide_stubs.json` | Own-words stub, use and "read when" for each guide page (the `concepts` of `operators.json` and the `wiki_supplemental/` guides), keyed by page file; `get_operator_info` serves pages with them (ticket 56) | committed |
+| `guide_stubs.json` | Own-words stub, use and "read when" for each guide page (the `concepts` of `operators.json` and the `wiki_supplemental/` guides), keyed by page file, each with its raw source file and hash; `get_operator_info` serves pages with them (ticket 56); `scripts/check_guide_stubs.py` checks them (own words, no machine or personal data) and lists stubs whose source changed | committed |
 | `manifest.json` | KB bundle metadata (sections, chunk histogram, retrieval stack) | committed |
 
 ## Retrieval stack (v0.2)

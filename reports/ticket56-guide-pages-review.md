@@ -18,11 +18,28 @@ replaced by its markdown guide, plus the 3 GLSL guides in `KB/wiki_supplemental/
 - **Search hits.** A `hybrid_search` hit on a page shows the same stub. In place of the dead
   `[hydrate: …]` pointer, it carries a `read` field with the real call.
 - **Where the stubs live.** The stubs are a tracked build input, `KB/guide_stubs.json`, keyed by
-  page file. Each entry holds the stub, `use`, `when` and the sha256 of the page text the stub
-  was written from.
-- **Today's KB.** All 714 entries match their pages, so no stub is stale.
+  page file. Each entry holds:
+  - the stub, `use` and `when`;
+  - `source`, the raw file the stub was written about, with its sha256. 683 of the 714 entries
+    have one; the other 31 keep only the hash of the parsed text (section 2);
+  - the sha256 of the parsed page text the stub was written from.
+- **Hashes never reach the agent.** A stub is served whatever the hashes say, and the answer
+  never mentions them. `scripts/check_guide_stubs.py` is where a person sees a stub written
+  from older text.
+- **Today's KB.** Every page with text has a stub that fits it, and no stub is from older text.
 
 ## 1. What the model sees
+
+| Default answer | Bytes |
+|---|---:|
+| `Extensions` | 1,622 |
+| The largest page by text, `Write a GLSL Material` (63,624 characters, 42 sections) | 2,900 |
+| The largest default answer, `Tscript Commands` | 3,052 |
+| A clash name, `Particle`: the operator answer with `guide_page` | 3,162 |
+| `guide:Particle`, the page | 795 |
+| A miss, `Extensoins`: the not-found answer, with `guide_suggestions` | 447 |
+
+`guide_suggestions` lists at most 3 names (`Extensions` for that miss).
 
 ### `get_operator_info(operator_name="Extensions")`: 1,622 bytes
 
@@ -112,6 +129,27 @@ texts and the guides by rule and by hand (sections 4 to 6).
 
 ### Checks
 
+- **`scripts/check_guide_stubs.py`, run over all 714 stubs before each commit.** It fails when:
+  - a stub, `when` line or note shares a run of 8 words with its page (case and punctuation
+    ignored);
+  - any string in the file looks like a network address, an e-mail or web address, a user
+    folder, or a value TouchDesigner fills from the machine (`kb_build/machine_menus.py`,
+    pull request 103's rule).
+
+  It also lists pages with no stub, and stubs whose source has changed. The KB tests run the same
+  copy check (`test_no_stub_shares_a_run_of_eight_words_with_its_page`). The hermetic tests run the
+  data check on the tracked file.
+
+  On 23 December it found 0 copied runs, 0 data shapes, 0 pages without a stub and 0 stubs from
+  older text. PR 103's own guard (`test_no_tracked_data_file_lists_machine_values`) covers every
+  tracked JSON file, this one included, and passes.
+- **Ten stubs reworded by hand on 23 December.**
+  - Two named a multicast range and an any-address listener.
+  - Three named an `rtmp://` or `srt://` address form or a default install path under `C:\`.
+  - Five named people (book authors, component contributors).
+
+  None was this machine's data, but an agent needs none of it. The capitalised word pairs of
+  every stub were also read by hand for other person names; there are none.
 - **Automated checks on all 664.**
   - Every page is covered, with no extra or duplicate entry.
   - Page names match.
@@ -237,12 +275,19 @@ server rewrites the hits at answer time, and it will keep doing so on a rebuilt 
 
 **For the second KB build.**
 
-- **Changed pages.** Pages whose parse improves get new text and so a new hash. Their stubs are
-  still served, with the note "stub written from an older text of this page". Those stubs should
-  be refreshed by the same method; the hash finds them.
+- **Changed pages.** Ticket 73 changes the parse, so nearly every page's parsed text changes. The
+  stubs' `source_sha256` is the hash of the raw file in the offline help folder the KB build reads
+  (`kb_build/common.py` `WIKI_DOCS`), and a new parse leaves that file as it is. Only a changed raw
+  file marks a stub as from older text. `scripts/check_guide_stubs.py` lists those stubs. They are
+  still served, and the answer says nothing of it. The 31 entries with no source on this machine
+  are judged by their parsed text instead, so the check will list them after ticket 73.
 - **New pages.** A page new to the KB opens with its first words until it has a stub.
-- **Renamed records.** The file is the key, so ticket 73's renaming of palette records changes
-  nothing here.
+- **Renamed and renumbered records.** Today's records were parsed from an earlier copy of the
+  offline help than the one the build now reads. That copy numbered its `index_NN.htm` files
+  differently: today's `index_26.htm` is `index_27.htm` there. A numbered file gets only a stub
+  that names the page it holds. Otherwise the lookup tries a stub whose `source` is the record's
+  file, then the one stub that names the page. A stub never lands on another page. A named file
+  (`Binding.htm`) keeps its stub even if the rebuilt record's title changes.
 - **The five missing authoring guides.** The C++ and Shared Memory guides are not in the
   `concepts` list today. They reach the agent only once the build stores them.
 

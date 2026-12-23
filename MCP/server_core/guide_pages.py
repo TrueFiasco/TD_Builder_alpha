@@ -13,7 +13,14 @@ Names: a page answers to its own name, its file name and, for a palette page, th
 bare component name. Palette pages stored under the generic name "COMP" take the
 name of their file (Palette-lister.htm -> Palette:lister). A markdown guide
 replaces a stored record of the same name. Works on today's KB and on a rebuilt
-one whose records carry better names: the file is the key.
+one whose records carry better names.
+
+Stubs: keyed by the record's file, and each names the raw file it was written
+about (``source``). A numbered file (``index_27.htm``) is numbered afresh by every
+copy of the offline help, so its stub is used only for the page it names; a
+rebuilt record found under its source file's name finds its stub that way. A
+stub whose page text has changed since is still served as it is: the answer
+never says so. scripts/check_guide_stubs.py lists those for a person to rewrite.
 """
 from __future__ import annotations
 
@@ -39,6 +46,7 @@ MD_GUIDES = (("Write_a_GLSL_TOP", "Write a GLSL TOP"),
              ("Write_a_GLSL_Material", "Write a GLSL Material"))
 NO_TEXT = ("empty", "redirect")          # kinds that hold no text: never pointed to
 _EDIT = re.compile(r"\s*\[ edit \]\s*$")
+_NUMBERED = re.compile(r"index(_\d+)?\.htm$", re.I)    # numbered afresh by every help copy
 _FALLBACK_STUB_CHARS = 300
 
 
@@ -61,6 +69,15 @@ def _norm(name: str) -> str:
     """Lookup key: case, spacing and punctuation ignored; C++ = CPlusPlus."""
     s = (name or "").casefold().replace("c++", "cplusplus")
     return re.sub(r"[^0-9a-z]", "", s)
+
+
+def _bare(name: str) -> str:
+    """A page name for matching a stub to its page: _norm, without 'Palette:'."""
+    s = (name or "").strip()
+    for prefix in ("palette:", "pallette:"):
+        if s.casefold().startswith(prefix):
+            s = s[len(prefix):]
+    return _norm(s)
 
 
 def _stem_title(file: str) -> str:
@@ -137,6 +154,14 @@ class GuidePages:
 
     def __init__(self, records, stubs: Optional[dict] = None, suppl_dir: Optional[Path] = None):
         self.stubs: Dict[str, dict] = dict((stubs or {}).get("pages") or {})
+        self._by_source: Dict[str, List[str]] = {}       # raw file name -> stub keys
+        self._by_page: Dict[str, List[str]] = {}         # page name -> stub keys
+        for key, e in self.stubs.items():
+            if not isinstance(e, dict):
+                continue
+            if e.get("source"):
+                self._by_source.setdefault(Path(str(e["source"])).name.casefold(), []).append(key)
+            self._by_page.setdefault(_bare(str(e.get("page") or "")), []).append(key)
         self.pages: List[Page] = []
         self._by: Dict[str, Page] = {}
         md_names = set()
@@ -226,18 +251,34 @@ class GuidePages:
         return [names[m] for m in difflib.get_close_matches(
             (name or "").casefold(), list(names), n=n, cutoff=0.75)]
 
+    def match(self, page: Page) -> Tuple[Optional[str], dict]:
+        """(stub key, entry) for ``page``, or (None, {}).
+
+        The stub under the page's own file, if it is about this page: a numbered file
+        must hold the page the stub names, a named file is its page whatever its title.
+        Else a stub whose source file the page's record is named after, then the one
+        stub that names this page. Never a stub written about another page."""
+        numbered = bool(_NUMBERED.match(Path(page.key).name))
+        same = lambda k: _bare(str(self.stubs[k].get("page") or "")) == _bare(page.page)
+        if page.key in self.stubs and (not numbered or same(page.key)):
+            return page.key, self.stubs[page.key]
+        for k in self._by_source.get(Path(page.key).name.casefold(), []):
+            if not numbered or same(k):
+                return k, self.stubs[k]
+        named = self._by_page.get(_bare(page.page), [])
+        if len(named) == 1:
+            return named[0], self.stubs[named[0]]
+        return None, {}
+
     def entry(self, page: Page) -> dict:
-        return self.stubs.get(page.key) or {}
+        return self.match(page)[1]
 
     def stub(self, page: Page) -> Tuple[str, Optional[str]]:
-        """The page's stub and, when it may not fit the page, a note saying why."""
+        """The page's stub, or its first words with a note when it has none. A stub
+        written from older text is served as it is (the check script lists those)."""
         e = self.entry(page)
         if e.get("stub"):
-            note = None
-            if e.get("text_sha256") and e["text_sha256"] != page.text_sha256:
-                note = ("stub written from an older text of this page; "
-                        "the page itself may now say more")
-            return e["stub"], note
+            return e["stub"], None
         first = " ".join(" ".join(t for _, t in page.sections).split())
         cut = first[:_FALLBACK_STUB_CHARS]
         if len(first) > _FALLBACK_STUB_CHARS:

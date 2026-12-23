@@ -302,10 +302,15 @@
   with the call (a guide section's hit names its section); ticket 05's checked notes stay.
   The three GLSL guides come whole from `KB/wiki_supplemental/`. The stubs are a new
   tracked file, `KB/guide_stubs.json`: 714 pages, written in own words for this ticket
-  from the stored text and checked against it, each with `use`, `when` and the sha256 of
-  the text it was written from; a page whose text has changed since is served with a
-  note. Default answers are 0.4 to 3 KB; the longest page comes in 6 parts, each under
-  24 KB. Guide code: `MCP/server_core/guide_pages.py`.
+  from the stored text and checked against it, each with `use`, `when`, the raw file it
+  was written about (`source`, in the offline help the KB build reads) and that file's
+  sha256. A stub is served whatever the hashes say; `scripts/check_guide_stubs.py` fails
+  when a stub shares 8 words in a row with its page or any string looks like machine or
+  personal data, and lists the stubs whose source has changed, for a person to rewrite.
+  A numbered help file (`index_27.htm`) gets only the stub of the page it holds, since
+  every copy of the help numbers them afresh. Default answers are 0.4 to 3 KB; the
+  longest page comes in 6 parts, each under 24 KB. Guide code:
+  `MCP/server_core/guide_pages.py`.
 - **The live edit tools check for new errors themselves.** After `create_td_node`,
   `update_td_node_parameters`, `delete_td_node`, `wire_td_node`, `exec_node_method` and
   `execute_python_script`, the client reads the errors and warnings of the edited

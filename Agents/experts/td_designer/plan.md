@@ -11,7 +11,7 @@ Ground every operator, parameter, and value in the live knowledge base via the M
 - get_network_patterns for common co-occurrence patterns
 Treat these tool results as the only source of truth (KB-first is a TD Builder non-negotiable; canonical: docs/NON_NEGOTIABLES.md).
 
-Output priority: Design spec (YAML) -> network_builder for assembly.
+Output priority: Design spec (YAML) -> a built file. network_builder assembles a design of ten or more operators; a smaller one is validated and built in the build step.
 
 ## Operator Expertise (Sweet 16 + KB)
 

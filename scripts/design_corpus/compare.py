@@ -4,12 +4,13 @@
                                               [--show N] [--only <text in the source>]
 
 Prints how many designs are identical in every part, then each design that differs with
-the part (validate / toe / tox) and every value that changed. With the corpus file each
-design is named by where it came from and shown. Exit code 1 when anything differs.
+the part (validate / toe / tox / types) and every value that changed. With the corpus file
+each design is named by where it came from and shown. Exit code 1 when anything differs.
 
 The verdict lines at the end count the designs td_validate answers differently:
 ``valid`` (every stage passed), ``invalid`` (a stage found an error) or ``refused`` (the
-design could not be read); and the designs a build now refuses or now builds.
+design could not be read); the designs a build now refuses or now builds; and the designs
+whose operator types td_build_project now refuses or now accepts before it builds.
 """
 import argparse
 import json
@@ -49,6 +50,18 @@ def build_verdict(part) -> str:
     return "refused" if ("exception" in part or "crash" in part) else "built"
 
 
+def types_verdict(part) -> str:
+    if not isinstance(part, dict) or "missing" in part:
+        return "missing"
+    if "exception" in part or "crash" in part:
+        return "raised"
+    return "refused" if part.get("refused") else "accepted"
+
+
+PARTS = {"validate": validate_verdict, "toe": build_verdict, "tox": build_verdict,
+         "types": types_verdict}
+
+
 def compare(before: dict, after: dict) -> dict:
     """{design id: {part: [difference lines]}} for the designs that differ."""
     out = {}
@@ -68,8 +81,7 @@ def verdict_changes(before: dict, after: dict) -> dict:
     """{(part, verdict before, verdict after): [design ids]} where the verdict moved."""
     moves = {}
     for key in sorted(set(before) & set(after)):
-        for part in ("validate", "toe", "tox"):
-            fn = validate_verdict if part == "validate" else build_verdict
+        for part, fn in PARTS.items():
             if part not in before[key] and part not in after[key]:
                 continue
             was, now = fn(before[key].get(part)), fn(after[key].get(part))
@@ -96,10 +108,10 @@ def main(argv=None):
                 rows[r["id"]] = r
     differing = compare(before, after)
     keys = sorted(set(before) | set(after))
-    parts = {p: sum(1 for d in differing.values() if p in d) for p in ("validate", "toe", "tox")}
+    parts = {p: sum(1 for d in differing.values() if p in d) for p in PARTS}
     print(f"designs: {len(keys)}  identical: {len(keys) - len(differing)}  "
-          f"differ: {len(differing)}  (validate {parts['validate']}, toe {parts['toe']}, "
-          f"tox {parts['tox']})")
+          f"differ: {len(differing)}  ("
+          + ", ".join(f"{p} {n}" for p, n in parts.items()) + ")")
     shown = 0
     for key, by_part in differing.items():
         source = rows.get(key, {}).get("source", "")
@@ -123,7 +135,8 @@ def main(argv=None):
         for (part, was, now), ids in sorted(moves.items()):
             print(f"  {part}: {was} -> {now}: {len(ids)} design(s)")
     else:
-        print("\nno verdict moved: td_validate and both builds accept and refuse the same designs")
+        print("\nno verdict moved: td_validate, the type check and both builds accept and "
+              "refuse the same designs")
     return 1 if differing else 0
 
 

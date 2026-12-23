@@ -5,7 +5,7 @@ description: Load when working in or with the TD Builder Alpha project — build
 
 # Working in TD Builder Alpha
 
-You are working against a live TouchDesigner instance via the `td-builder-live` MCP (and the offline `td-builder` MCP for build/validate/convert). Read this whole file before your first tool call — most of the failures here are silent or misleading, and the cost of one wrong call is large (TD crashes, lost work, hours debugging the wrong layer).
+You are working against a live TouchDesigner instance via the `td-builder-live` MCP (and the offline `td-builder` MCP for build/validate/convert). Read this file, and the files the table below names for your task, before your first tool call — most of the failures here are silent or misleading, and the cost of one wrong call is large (TD crashes, lost work, hours debugging the wrong layer).
 
 ## Which file to read
 
@@ -13,14 +13,14 @@ This file is the core. The detail for each subject is in a file beside it, in th
 
 | The task involves | Read | It holds |
 |---|---|---|
-| A project open in TouchDesigner: any `td-builder-live` tool, a script, saving | [live.md](live.md) | Rule 1 (exec scope), rule 3 (saving), the KB before live introspection, debugging style |
+| A project open in TouchDesigner: any `td-builder-live` tool, a script, saving | [live.md](live.md) | Rule 1 (exec scope), rule 3 (saving), the KB before live introspection, debugging style, the old-name search, wiring one input, cook cost, the error check after an edit |
 | Creating or moving nodes in an open project | [layout.md](layout.md) | Rule 4 (place every node) |
-| A GLSL TOP, GLSL POP or GLSL MAT, or any shader text | [glsl.md](glsl.md) | Rule 2 (compile errors do not show in `.errors()`) |
-| A callback or an Execute DAT of any kind | [python.md](python.md) | Rule 6 (when Execute DATs fire) |
-| POPs, particles, a feedback loop of points, reading point data | [pops-and-rendering.md](pops-and-rendering.md) | POP to CHOP lag, feedback POPs |
+| A GLSL TOP, GLSL POP or GLSL MAT, or any shader text | [glsl.md](glsl.md) | Rule 2 (compile errors do not show in `.errors()`), the check by hand |
+| A callback or an Execute DAT of any kind, an extension, a Script operator, time in a script | [python.md](python.md) | Rule 6 (when Execute DATs fire) |
+| POPs, particles, a feedback loop of points, reading point data, instancing, materials | [pops-and-rendering.md](pops-and-rendering.md) | POP to CHOP lag, feedback POPs |
+| A control panel, a widget or a palette component | [ui.md](ui.md) | Loading a palette component, a Lister's column numbers |
 | Building a `.toe` or `.tox` file, or reading one from disk | [offline.md](offline.md) | The offline tools |
 | A call failed, or a result is wrong and you do not see why | [errors-and-symptoms.md](errors-and-symptoms.md) | Symptom to cause, one row each |
-| A rule sends you to a worked script | [reference.md](reference.md) | The manual GLSL check, the old-name search, the error check after an edit |
 
 Rule 5 (relative paths) is in this file. Where a file says "rule 2", this table says which file holds it.
 
@@ -32,13 +32,13 @@ After a context compaction the files you read are gone from context: load this s
 
 The always-on ≤2KB summary of these rules is the canonical single source at
 `docs/NON_NEGOTIABLES.md` in the TD Builder repo (also delivered as the
-MCP server `instructions=` and by `get_server_info`). This section is the **deep
-layer** for most of them — worked detail for the exec-scope, GLSL, save, place,
-and relative-path rules (the menu-token and build-pipeline rules live in the
-expert prompts). When a rule changes, edit the canonical file; these layers
-elaborate, they do not compete as the source.
+MCP server `instructions=` and by `get_server_info`). This skill holds the **worked
+detail** for most of them, as numbered rules: the exec-scope, GLSL, save and place
+rules in the files the table above names, and the relative-path rule below (the
+menu-token and build-pipeline rules live in the expert prompts). When a rule changes,
+edit the canonical file; this skill elaborates, it does not compete as the source.
 
-These are the failure modes that burned hours in prior sessions. Internalize them.
+The numbered rules are the failure modes that burned hours in prior sessions. Internalize them.
 
 ### 5. Always use RELATIVE paths and keep assets local
 
@@ -76,7 +76,7 @@ When a job fits more than one row:
 - **It depends on nodes already in the project:** build it live.
 - **The project is running a show:** build and test offline or in a copy. Do not touch the live project unless the user says so.
 
-**Edit tools check for new errors themselves**: the answer adds only problems new since the edit, or nothing. Give a script `check_path="/project1/piece"`. Unused nodes and stale old names stay unseen ([details](reference.md#the-error-check-after-each-live-edit)), hence the check below.
+**Edit tools check for new errors themselves**: the answer adds only problems new since the edit, or nothing. Give a script `check_path="/project1/piece"`. Unused nodes and stale old names stay unseen ([details](live.md#the-error-check-after-each-live-edit)), hence the check below.
 
 **Check for errors before you say a piece is done**, however it was built: once per finished piece, when it is in TouchDesigner, not after every small edit. How widely depends on what you changed:
 
@@ -87,7 +87,7 @@ When a job fits more than one row:
 
 Both report warnings, GLSL compile failures and failed Python callbacks that `errors()` misses. The whole-project list leaves out TouchDesigner's own interface (`/ui`, `/sys`) and says how many it left out, but it still holds problems that were there before: read it before and after a rename or delete, and compare. (`get_error_summary` gives the same totals as counts only.) If the piece is not in TouchDesigner yet, say that this check is still to do.
 
-**A rename or delete needs the search too.** "No references found" is true only if you looked at every `.expr` and `.bindExpr` (whatever the mode), exports, and the text of DATs (a Parameter Execute DAT callback reads a parameter by name). Renaming an op or channel from a script does not update what refers to it, and a broken reference is reported only once the node holding it cooks, or the script holding it runs. A node nobody is viewing can stay silent. Look for the old name before the change, with the search script in [reference.md](reference.md#searching-for-an-old-name), and fix what you find. It cannot find a name that a script or a wildcard pattern builds.
+**A rename or delete needs the search too.** "No references found" is true only if you looked at every `.expr` and `.bindExpr` (whatever the mode), exports, and the text of DATs (a Parameter Execute DAT callback reads a parameter by name). Renaming an op or channel from a script does not update what refers to it, and a broken reference is reported only once the node holding it cooks, or the script holding it runs. A node nobody is viewing can stay silent. Look for the old name before the change, with the search script in [live.md](live.md#searching-for-an-old-name), and fix what you find. It cannot find a name that a script or a wildcard pattern builds.
 
 **Leave no build scripts in the user's project.** Send a script straight to TouchDesigner; the session transcript keeps it. A long script you rerun again and again may sit in the session's temporary folder: write it so a second run changes nothing it already made, and run it with `exec(open(path, encoding='utf-8').read())` (without the encoding Windows garbles non-ASCII text). Save one in the project only when the user asks.
 
@@ -109,11 +109,11 @@ Always prefer `td-builder` / `td-builder-live` namespace tools over generic ones
 | Read one param | `get_td_node_parameters` (`pattern` narrows it; it shows what drives a bound or exported one) | A script |
 | Change the webserver component (`mcp_webserver_base`) or its contents | Ask the user (it cuts the connection; node tools refuse) | A script |
 | Loops or data on the open project | `execute_python_script` | — |
-| Work only on files (video, images, large arrays) | A shell script (rule 1) | `execute_python_script` |
+| Work only on files (video, images, large arrays) | A shell script (rule 1, `live.md`) | `execute_python_script` |
 | Change a value for a test | Read it first, then put back the value you read | Restoring the default |
 | Render capture | `capture_top_output` (param is `operator_path`, NOT `node_path`) | — |
 | Node errors (non-GLSL) | `get_td_node_errors` | — |
-| GLSL compile status | `get_glsl_status(node_path)`: the Info DAT and `op.warnings()` in one call (rule 2) | Reading the Info DAT by hand (the fallback) |
+| GLSL compile status | `get_glsl_status(node_path)`: the Info DAT and `op.warnings()` in one call (rule 2, `glsl.md`) | Reading the Info DAT by hand (the fallback) |
 | Find operator info | `get_operator_info`, `hybrid_search`, `find_operator_examples` | Guessing |
 
 `create_td_node` refuses a taken name: nothing is created and the answer names the node there (a timed-out earlier call may have made it). Use it or pick another name. An older webserver component adds a number and says so.
@@ -163,7 +163,7 @@ agent-spawning tools.
 
 ## At session start
 
-Before your first substantive tool call:
+Before your first substantive tool call on a project open in TouchDesigner (an offline build needs none of these steps):
 1. `get_td_info` to confirm TD is reachable (the live server has no `get_server_info`).
 2. Note the current project file and frame (so a crash + reload is recoverable).
 3. If the user hasn't said which project / network they're working on, ask.

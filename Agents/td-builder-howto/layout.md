@@ -1,6 +1,6 @@
 # Placing nodes
 
-This file is part of the `td-builder-howto` skill. [SKILL.md](SKILL.md) says when to read it.
+Part of `td-builder-howto`. [SKILL.md](SKILL.md) says when to read this file.
 
 ### 4. Place every node you create — never leave ops at (0,0)
 

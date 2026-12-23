@@ -81,9 +81,11 @@ def test_every_build_input_is_a_tracked_file_of_this_checkout():
         assert r.returncode == 0, f"{rel} is not tracked"
 
 
-def test_an_unlisted_name_is_refused():
-    with pytest.raises(KeyError, match="td_glsl.yaml"):
-        C.expertise_path("td_glsl.yaml")
+@pytest.mark.parametrize("name", ["td_glsl.yaml", "td_glsl_templates.yaml"])
+def test_an_unlisted_name_is_refused(name):
+    """The GLSL expertise (two files since ticket 118) is no KB-build input."""
+    with pytest.raises(KeyError, match=name):
+        C.expertise_path(name)
 
 
 def test_no_quarantined_file_is_a_build_input():

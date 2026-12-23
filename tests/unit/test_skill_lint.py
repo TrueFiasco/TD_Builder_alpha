@@ -1,10 +1,12 @@
-"""Skill lint (scripts/skill_lint.py, ticket 21).
+"""Skill lint (scripts/skill_lint.py, tickets 21 and 114).
 
 Each test builds a small repo in a temporary folder, writes one skill into it
 and runs the lint with the real rules file, so the limits under test are the
 limits CI applies. One good skill passes; one bad skill per rule fails with
-that rule's id. The last tests run the lint on this repo: it passes today,
-and only because of the one fault listed as known.
+that rule's id. The rules for a skill that is a folder (ticket 114: budgets per
+file, linked from SKILL.md itself, anchors, the map, tables of contents,
+repeated lines) have a section each. The last tests run the lint on this repo:
+it passes with nothing excused.
 """
 from __future__ import annotations
 
@@ -48,9 +50,14 @@ def rules():
 GOOD_BODY = """
 # Good skill
 
-Read [the reference](references/detail.md) and [its section](references/detail.md#part)
-before you start. See also [the docs](https://example.com/docs), [this part](#use)
-and ![a picture](images/diagram.png).
+## Which file to read
+
+| The task involves | Read | It holds |
+|---|---|---|
+| Testing the lint | [the reference](references/detail.md) | The detail |
+
+Read [its section](references/detail.md#part) before you start. See also
+[the docs](https://example.com/docs), [this part](#use) and ![a picture](images/diagram.png).
 
 [ref]: references/detail.md
 
@@ -68,6 +75,17 @@ rows = table[0](../not/a/link.md)
 """
 
 
+# The good skill's one file beside SKILL.md; GOOD_BODY links its "## Part".
+DETAIL = "# Detail\n\n## Part\n\nThe detail.\n"
+
+
+def map_body(*files: str, extra: str = "") -> str:
+    """A SKILL.md body whose map gives each file one row."""
+    rows = "".join(f"| Task {i} | [{f}]({f}) | Its subject |\n" for i, f in enumerate(files, 1))
+    return ("\n# Skill\n\n## Which file to read\n\n| The task involves | Read | It holds |\n"
+            "|---|---|---|\n" + rows + "\n## Rules\n\n" + extra)
+
+
 def make_skill(root: Path, folder: str = "good-skill", *, name: str | None = None,
                description: str = "Use when testing the skill lint.",
                body: str = GOOD_BODY, extra_front: str = "",
@@ -83,7 +101,7 @@ def make_skill(root: Path, folder: str = "good-skill", *, name: str | None = Non
     text = "\n".join(front) + "\n" + body
     (skill_dir / "SKILL.md").write_bytes(text.replace("\n", newline).encode("utf-8"))
     # The good body links both default files; another body gets none unless asked.
-    default_files = ({"references/detail.md": "# Detail\n", "images/diagram.png": "png"}
+    default_files = ({"references/detail.md": DETAIL, "images/diagram.png": "png"}
                      if body is GOOD_BODY else {})
     for rel, content in (default_files if files is None else files).items():
         p = skill_dir / rel
@@ -240,7 +258,7 @@ def test_link_outside_the_skill_folder(tmp_path, rules, link):
 
 
 def test_link_outside_from_a_file_in_a_subfolder(tmp_path, rules):
-    make_skill(tmp_path, files={"references/detail.md": "[up](../../escape.md)\n",
+    make_skill(tmp_path, files={"references/detail.md": DETAIL + "[up](../../escape.md)\n",
                                 "images/diagram.png": "png"})
     faults, _, _ = run(tmp_path, rules)
     assert rule_ids(faults) == ["link-inside-skill"]
@@ -254,43 +272,47 @@ def test_link_inside_the_folder_to_a_missing_file(tmp_path, rules):
     assert faults[0].line == 8
 
 
-def test_a_markdown_file_no_link_reaches(tmp_path, rules):
-    # Detail moved out of SKILL.md must stay reachable from it, or no agent reads it.
-    make_skill(tmp_path, files={"references/detail.md": "# Detail\n",
-                                "images/diagram.png": "png",
+def test_a_file_not_linked_from_skill_md(tmp_path, rules):
+    # Detail moved out of SKILL.md must be linked from it, or no agent reads it.
+    make_skill(tmp_path, files={"references/detail.md": DETAIL, "images/diagram.png": "png",
                                 "orphan.md": "# Nobody links me\n"})
     faults, _, _ = run(tmp_path, rules)
-    assert rule_ids(faults) == ["file-reached"]
-    assert faults[0].detail == "orphan.md"
-    assert faults[0].path == "Agents/good-skill/orphan.md"
+    assert rule_ids(faults) == ["linked-from-skill", "map"]
+    linked = next(f for f in faults if f.rule == "linked-from-skill")
+    assert linked.detail == "orphan.md"
+    assert linked.path == "Agents/good-skill/orphan.md"
+    assert next(f for f in faults if f.rule == "map").detail == "no row: orphan.md"
 
 
-def test_a_file_reached_through_another_file_counts(tmp_path, rules):
-    make_skill(tmp_path, files={"references/detail.md": "See [more](more.md).\n",
+def test_a_file_linked_only_through_another_file_fails(tmp_path, rules):
+    # Until ticket 114 a file reached through another file counted; now the
+    # link must be in SKILL.md itself (one level deep).
+    make_skill(tmp_path, files={"references/detail.md": DETAIL + "See [more](more.md).\n",
                                 "references/more.md": "# More\n",
                                 "images/diagram.png": "png"})
     faults, _, _ = run(tmp_path, rules)
-    assert faults == []
+    linked = [f.detail for f in faults if f.rule == "linked-from-skill"]
+    assert linked == ["references/more.md"]
 
 
-def test_a_link_only_from_an_unreached_file_does_not_count(tmp_path, rules):
-    make_skill(tmp_path, files={"references/detail.md": "# Detail\n",
-                                "images/diagram.png": "png",
+def test_files_that_link_only_each_other_fail(tmp_path, rules):
+    make_skill(tmp_path, files={"references/detail.md": DETAIL, "images/diagram.png": "png",
                                 "a.md": "[b](b.md)\n", "b.md": "[a](a.md)\n"})
     faults, _, _ = run(tmp_path, rules)
-    assert sorted(f.detail for f in faults if f.rule == "file-reached") == ["a.md", "b.md"]
+    assert sorted(f.detail for f in faults if f.rule == "linked-from-skill") == ["a.md", "b.md"]
 
 
-def test_a_link_in_code_does_not_reach(tmp_path, rules):
-    body = "\n# Skill\n\n`[detail](detail.md)`\n"
+def test_a_link_in_code_does_not_count(tmp_path, rules):
+    body = map_body(extra="`[detail](detail.md)`\n")
     make_skill(tmp_path, body=body, files={"detail.md": "# Detail\n"})
     faults, _, _ = run(tmp_path, rules)
-    assert rule_ids(faults) == ["file-reached"]
+    assert rule_ids(faults) == ["linked-from-skill", "map"]
 
 
-def test_reach_can_be_switched_off(tmp_path, rules):
-    rules["links"]["every_markdown_file_reached"] = False
-    make_skill(tmp_path, files={"references/detail.md": "# Detail\n",
+def test_linked_from_skill_md_can_be_switched_off(tmp_path, rules):
+    rules["folder"]["linked_from_skill_file"]["enabled"] = False
+    rules["folder"]["map"]["enabled"] = False
+    make_skill(tmp_path, files={"references/detail.md": DETAIL,
                                 "images/diagram.png": "png", "orphan.md": "x\n"})
     faults, _, _ = run(tmp_path, rules)
     assert faults == []
@@ -415,6 +437,269 @@ def test_exit_codes(tmp_path, rules, capsys):
 
 
 # ---------------------------------------------------------------------------
+# Ticket 114: budgets for the default and for every file beside SKILL.md
+# ---------------------------------------------------------------------------
+def test_default_budget_is_16000_characters(tmp_path, rules):
+    # 20,000 until ticket 114; the measured 3.5 characters a token makes it 16,000.
+    assert rules["size_budget"]["default"]["max_chars"] == 16000
+    make_skill(tmp_path, body="\n" + "y" * 16100 + "\n")
+    faults, _, _ = run(tmp_path, rules)
+    assert rule_ids(faults) == ["size-budget"]
+    assert faults[0].detail == "chars"
+
+
+def _detail_of(n_chars: int) -> str:
+    head = "# Detail\n\n## Part\n\n"
+    return head + "z" * (n_chars - len(head) - 1) + "\n"
+
+
+def test_a_file_beside_skill_md_at_its_budget_passes(tmp_path, rules):
+    budget = rules["size_budget"]["other_markdown_files"]["max_chars"]
+    make_skill(tmp_path, files={"references/detail.md": _detail_of(budget),
+                                "images/diagram.png": "png"})
+    assert run(tmp_path, rules)[0] == []
+
+
+def test_a_file_beside_skill_md_over_its_budget(tmp_path, rules):
+    budget = rules["size_budget"]["other_markdown_files"]["max_chars"]
+    assert budget == 16000
+    make_skill(tmp_path, files={"references/detail.md": _detail_of(budget + 1),
+                                "images/diagram.png": "png"})
+    faults, _, _ = run(tmp_path, rules)
+    assert rule_ids(faults) == ["file-budget"]
+    assert faults[0].detail == "references/detail.md"
+    assert "16001" in faults[0].message
+
+
+def test_the_file_budget_can_be_switched_off(tmp_path, rules):
+    rules["size_budget"]["other_markdown_files"]["enabled"] = False
+    make_skill(tmp_path, files={"references/detail.md": _detail_of(20000),
+                                "images/diagram.png": "png"})
+    assert run(tmp_path, rules)[0] == []
+
+
+# ---------------------------------------------------------------------------
+# Ticket 114: a link's #section names a heading
+# ---------------------------------------------------------------------------
+LIVE = "# Working live\n\n## Saving often\n\nText.\n\n## Saving often\n\nAgain.\n"
+
+
+def test_a_link_to_a_heading_that_is_not_there(tmp_path, rules):
+    body = map_body("live.md", extra="See [saving](live.md#no-such-heading).\n")
+    make_skill(tmp_path, body=body, files={"live.md": LIVE})
+    faults, _, _ = run(tmp_path, rules)
+    assert rule_ids(faults) == ["link-anchor"]
+    assert faults[0].detail == "live.md#no-such-heading"
+    assert "saving-often" in faults[0].message
+
+
+@pytest.mark.parametrize("link", [
+    "[saving](live.md#saving-often)",
+    "[the second](live.md#saving-often-1)",     # a repeated heading gets -1
+    "[rules](#rules)",                          # within the same file
+    "[top](live.md#working-live)",
+])
+def test_links_to_headings_that_are_there(tmp_path, rules, link):
+    make_skill(tmp_path, body=map_body("live.md", extra=link + "\n"), files={"live.md": LIVE})
+    assert run(tmp_path, rules)[0] == []
+
+
+def test_an_anchor_within_the_same_file_that_is_not_there(tmp_path, rules):
+    make_skill(tmp_path, body=map_body("live.md", extra="[gone](#gone)\n"),
+               files={"live.md": LIVE})
+    faults, _, _ = run(tmp_path, rules)
+    assert rule_ids(faults) == ["link-anchor"]
+
+
+def test_an_anchor_in_a_file_beside_skill_md_is_checked(tmp_path, rules):
+    files = {"live.md": LIVE + "\nSee [the GLSL check](glsl.md#the-check).\n",
+             "glsl.md": "# GLSL\n\n## Compile check\n"}
+    make_skill(tmp_path, body=map_body("live.md", "glsl.md"), files=files)
+    faults, _, _ = run(tmp_path, rules)
+    assert rule_ids(faults) == ["link-anchor"]
+    assert faults[0].path == "Agents/good-skill/live.md"
+
+
+def test_headings_with_code_and_punctuation_slug_as_on_github():
+    assert skill_lint.github_slug("Rule 1 \u2014 exec scope") == "rule-1--exec-scope"
+    assert skill_lint.github_slug("`get_glsl_status` (MCP API 1.12.0)") == \
+        "get_glsl_status-mcp-api-1120"
+    assert skill_lint.github_slug("[Live](live.md) **work**") == "live-work"
+
+
+def test_anchors_can_be_switched_off(tmp_path, rules):
+    rules["links"]["anchors_match_a_heading"] = False
+    body = map_body("live.md", extra="[x](live.md#no-such-heading)\n")
+    make_skill(tmp_path, body=body, files={"live.md": LIVE})
+    assert run(tmp_path, rules)[0] == []
+
+
+# ---------------------------------------------------------------------------
+# Ticket 114: the map
+# ---------------------------------------------------------------------------
+def test_a_folder_with_a_map_passes(tmp_path, rules):
+    make_skill(tmp_path, body=map_body("live.md", "glsl.md"),
+               files={"live.md": "# Live\n", "glsl.md": "# GLSL\n"})
+    assert run(tmp_path, rules)[0] == []
+
+
+def test_a_file_with_no_row_in_the_map(tmp_path, rules):
+    body = map_body("live.md", extra="Also see [glsl](glsl.md).\n")
+    make_skill(tmp_path, body=body, files={"live.md": "# Live\n", "glsl.md": "# GLSL\n"})
+    faults, _, _ = run(tmp_path, rules)
+    assert rule_ids(faults) == ["map"]
+    assert faults[0].detail == "no row: glsl.md"
+    assert "add one" in faults[0].message
+
+
+def test_a_file_in_two_rows_of_the_map(tmp_path, rules):
+    make_skill(tmp_path, body=map_body("live.md", "live.md"), files={"live.md": "# Live\n"})
+    faults, _, _ = run(tmp_path, rules)
+    assert rule_ids(faults) == ["map"]
+    assert faults[0].detail == "rows: live.md"
+
+
+def test_a_map_row_with_an_empty_first_cell(tmp_path, rules):
+    body = map_body("live.md").replace("| Task 1 |", "|  |")
+    make_skill(tmp_path, body=body, files={"live.md": "# Live\n"})
+    faults, _, _ = run(tmp_path, rules)
+    assert rule_ids(faults) == ["map"]
+    assert faults[0].detail == "empty first cell: live.md"
+
+
+def test_a_folder_with_no_map(tmp_path, rules):
+    make_skill(tmp_path, body="\n# Skill\n\nRead [live](live.md).\n", files={"live.md": "# Live\n"})
+    faults, _, _ = run(tmp_path, rules)
+    assert rule_ids(faults) == ["map"]
+    assert faults[0].detail == "heading: Which file to read"
+
+
+def test_a_map_row_whose_file_is_missing_fails_as_link_resolves(tmp_path, rules):
+    make_skill(tmp_path, body=map_body("live.md", "gone.md"), files={"live.md": "# Live\n"})
+    assert rule_ids(run(tmp_path, rules)[0]) == ["link-resolves"]
+
+
+def test_a_table_under_another_heading_is_not_the_map(tmp_path, rules):
+    body = map_body("live.md").replace("## Which file to read", "## Files")
+    make_skill(tmp_path, body=body, files={"live.md": "# Live\n"})
+    faults, _, _ = run(tmp_path, rules)
+    assert [f.detail for f in faults] == ["heading: Which file to read"]
+
+
+def test_a_one_file_skill_needs_no_map(tmp_path, rules):
+    make_skill(tmp_path, body="\n# Skill\n\nOne file is the whole skill.\n")
+    assert run(tmp_path, rules)[0] == []
+
+
+def test_the_map_can_be_switched_off(tmp_path, rules):
+    rules["folder"]["map"]["enabled"] = False
+    make_skill(tmp_path, body="\n# Skill\n\nRead [live](live.md).\n", files={"live.md": "# Live\n"})
+    assert run(tmp_path, rules)[0] == []
+
+
+# ---------------------------------------------------------------------------
+# Ticket 114: a table of contents in a long file
+# ---------------------------------------------------------------------------
+def _long_file(toc: str, sections=("Saving often", "Checking errors"), lines: int = 101) -> str:
+    text = "# Live\n\n" + toc
+    for s in sections:
+        text += f"\n## {s}\n\n"
+    filler = lines - len(text.splitlines())
+    return text + "".join(f"Line {i}.\n" for i in range(filler))
+
+
+def test_a_long_file_with_no_table_of_contents(tmp_path, rules):
+    make_skill(tmp_path, body=map_body("live.md"), files={"live.md": _long_file("")})
+    faults, _, _ = run(tmp_path, rules)
+    assert rule_ids(faults) == ["table-of-contents"]
+    assert faults[0].detail == "live.md"
+    assert "Saving often; Checking errors" in faults[0].message
+
+
+@pytest.mark.parametrize("toc", [
+    "- [Saving often](#saving-often)\n- [Checking errors](#checking-errors)\n",
+    "Sections: \n\n1. Saving often\n2. Checking errors, after each edit\n",
+], ids=["links", "words"])
+def test_a_long_file_with_a_table_of_contents(tmp_path, rules, toc):
+    make_skill(tmp_path, body=map_body("live.md"), files={"live.md": _long_file(toc)})
+    assert run(tmp_path, rules)[0] == []
+
+
+def test_a_table_of_contents_that_misses_a_section(tmp_path, rules):
+    toc = "- [Saving often](#saving-often)\n"
+    make_skill(tmp_path, body=map_body("live.md"), files={"live.md": _long_file(toc)})
+    faults, _, _ = run(tmp_path, rules)
+    assert rule_ids(faults) == ["table-of-contents"]
+    assert "missing: Checking errors" in faults[0].message
+
+
+def test_a_table_of_contents_below_line_20_does_not_count(tmp_path, rules):
+    toc = "".join(f"Intro {i}.\n" for i in range(25)) + "- Saving often\n- Checking errors\n"
+    make_skill(tmp_path, body=map_body("live.md"), files={"live.md": _long_file(toc)})
+    assert rule_ids(run(tmp_path, rules)[0]) == ["table-of-contents"]
+
+
+def test_a_file_of_100_lines_needs_no_table_of_contents(tmp_path, rules):
+    make_skill(tmp_path, body=map_body("live.md"), files={"live.md": _long_file("", lines=100)})
+    assert run(tmp_path, rules)[0] == []
+
+
+def test_skill_md_itself_needs_no_table_of_contents(tmp_path, rules):
+    body = map_body("live.md", extra="".join(f"Line {i}.\n" for i in range(120)) + "\n## Late\n")
+    make_skill(tmp_path, body=body, files={"live.md": "# Live\n"})
+    assert run(tmp_path, rules)[0] == []
+
+
+def test_the_table_of_contents_can_be_switched_off(tmp_path, rules):
+    rules["folder"]["table_of_contents"]["enabled"] = False
+    make_skill(tmp_path, body=map_body("live.md"), files={"live.md": _long_file("")})
+    assert run(tmp_path, rules)[0] == []
+
+
+# ---------------------------------------------------------------------------
+# Ticket 114: one home per fact
+# ---------------------------------------------------------------------------
+FACT = "A script's parameter writes land on the next frame, so read them back in a separate call."
+
+
+def test_the_same_long_line_in_two_files(tmp_path, rules):
+    assert len(FACT) >= 80
+    make_skill(tmp_path, body=map_body("live.md", extra=FACT + "\n"),
+               files={"live.md": "# Live\n\n" + FACT + "\n"})
+    faults, _, _ = run(tmp_path, rules)
+    assert rule_ids(faults) == ["repeated-line"]
+    assert faults[0].detail == FACT
+    assert "SKILL.md:" in faults[0].message and "live.md:3" in faults[0].message
+
+
+def test_a_line_of_79_characters_may_repeat(tmp_path, rules):
+    short = FACT[:79]
+    make_skill(tmp_path, body=map_body("live.md", extra=short + "\n"),
+               files={"live.md": "# Live\n\n" + short + "\n"})
+    assert run(tmp_path, rules)[0] == []
+
+
+def test_a_repeat_in_fenced_code_does_not_count(tmp_path, rules):
+    code = "```python\n" + "x = 1  # " + "y" * 80 + "\n```\n"
+    make_skill(tmp_path, body=map_body("live.md", extra=code),
+               files={"live.md": "# Live\n\n" + code})
+    assert run(tmp_path, rules)[0] == []
+
+
+def test_a_repeat_within_one_file_does_not_count(tmp_path, rules):
+    make_skill(tmp_path, body=map_body("live.md"),
+               files={"live.md": "# Live\n\n" + FACT + "\n\n" + FACT + "\n"})
+    assert run(tmp_path, rules)[0] == []
+
+
+def test_repeated_lines_can_be_switched_off(tmp_path, rules):
+    rules["folder"]["repeated_lines"]["enabled"] = False
+    make_skill(tmp_path, body=map_body("live.md", extra=FACT + "\n"),
+               files={"live.md": "# Live\n\n" + FACT + "\n"})
+    assert run(tmp_path, rules)[0] == []
+
+
+# ---------------------------------------------------------------------------
 # This repo
 # ---------------------------------------------------------------------------
 def test_repo_skills_pass_with_no_known_faults():
@@ -428,17 +713,8 @@ def test_repo_skills_pass_with_no_known_faults():
     assert len(list(howto.rglob("*.md"))) >= 2, "the worked detail moved out of SKILL.md is gone"
 
 
-def test_the_howto_skill_links_land_on_a_heading():
-    """The lint checks a link's file; this checks its #section too, for the
-    links in every Markdown file of the skill (GitHub's heading slugs)."""
-    import re
-    skill = REPO / "Agents" / "td-builder-howto"
-    links = [(path.name, rel or path.name, frag)
-             for path in sorted(skill.glob("*.md"))
-             for rel, frag in re.findall(r"\]\(((?:[A-Za-z0-9_-]+\.md)?)#([^)]+)\)",
-                                         path.read_text(encoding="utf-8"))]
-    assert links, "no file of the skill links a section of one"
-    for source, rel, frag in links:
-        heads = re.findall(r"^#{1,6} (.+?)\s*$", (skill / rel).read_text(encoding="utf-8"), re.M)
-        slugs = {re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-") for h in heads}
-        assert frag in slugs, f"{source}: {rel}#{frag}: no such heading (have {sorted(slugs)})"
+def test_the_network_analysis_skill_needs_no_exception():
+    rules = copy.deepcopy(REAL_RULES)
+    rules["known_faults"] = []
+    faults, _, _ = skill_lint.lint(REPO, rules)
+    assert [f for f in faults if f.skill == "Agents/td-network-analysis"] == []

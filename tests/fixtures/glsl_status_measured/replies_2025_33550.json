@@ -1,5 +1,5 @@
 {
- "_about": "Replies of get_glsl_status as the webserver component sent them on TouchDesigner 2025.33550, 23 December 2026 (ticket 79's live run): GLSL operators made with create() in a scratch container, one docked shader DAT then destroyed ('dat_missing') or its text set to '' ('dat_emptied'), or the parameter set to '' ('parameter_cleared'). Unchanged but for the path of the two shader files, written here as C:/shaders/<name>. A GLSL TOP or Multi TOP whose pixel DAT is missing or emptied first holds 'Shader Compiling...' in its Info DAT; these replies were read after a later cook, when it held the error.",
+ "_about": "Replies of get_glsl_status as the webserver component sent them on TouchDesigner 2025.33550, 23 December 2026 (ticket 79's live run): GLSL operators made with create() in a scratch container, one docked shader DAT then destroyed ('dat_missing') or its text set to '' ('dat_emptied'), or the parameter set to '' ('parameter_cleared'). Unchanged but for the path of the two shader files, written here as C:/shaders/<name>. A GLSL TOP or Multi TOP whose pixel DAT is missing or emptied first holds 'Shader Compiling...' in its Info DAT; these replies were read after a later cook, when it held the error. The replies under /tdb135 are from ticket 135's live run on the same day and build: the shader DAT of the stage a GLSL TOP's Mode does not run destroyed or emptied, a GLSL COMP, and a GLSL MAT whose stages compile and whose link fails. Unchanged.",
  "mcp_api_1_16_0": {
   "top_compiled": {
    "node_path": "/tdb79/glsl/top_ok",
@@ -1063,6 +1063,395 @@
      "file": ""
     }
    ]
+  },
+  "top_compute_dat_missing": {
+   "node_path": "/tdb135/glsl/top_gone",
+   "op_type": "glslTOP",
+   "is_glsl": true,
+   "ok": true,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "pixeldat",
+     "dat": "/tdb135/glsl/top_gone_pixel",
+     "dat_name": "top_gone_pixel",
+     "file": ""
+    },
+    {
+     "par": "computedat",
+     "dat": null,
+     "dat_name": "top_gone_compute",
+     "file": ""
+    }
+   ]
+  },
+  "top_syntax_error_compute_dat_missing": {
+   "node_path": "/tdb135/glsl/top_error",
+   "op_type": "glslTOP",
+   "is_glsl": true,
+   "ok": false,
+   "compile_failed": true,
+   "errors": [],
+   "warnings": [
+    "Warning: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb135/glsl/top_error)"
+   ],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\nERROR: /tdb135/glsl/top_error_pixel:9: 'tdbNotDeclared' : undeclared identifier \nERROR: 1 compilation errors.  No code generated.\n",
+   "compiler_errors": [
+    "ERROR: /tdb135/glsl/top_error_pixel:9: 'tdbNotDeclared' : undeclared identifier",
+    "ERROR: 1 compilation errors.  No code generated."
+   ],
+   "shader_sources": [
+    {
+     "par": "pixeldat",
+     "dat": "/tdb135/glsl/top_error_pixel",
+     "dat_name": "top_error_pixel",
+     "file": ""
+    },
+    {
+     "par": "computedat",
+     "dat": null,
+     "dat_name": "top_error_compute",
+     "file": ""
+    }
+   ]
+  },
+  "top_compute_mode_pixel_dat_missing": {
+   "node_path": "/tdb135/glsl/top_compute",
+   "op_type": "glslTOP",
+   "is_glsl": true,
+   "ok": true,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "\n=============\nCompute Shader Compile Results:\n\nCompiled Successfully\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "pixeldat",
+     "dat": null,
+     "dat_name": "top_compute_pixel",
+     "file": ""
+    },
+    {
+     "par": "computedat",
+     "dat": "/tdb135/glsl/top_compute_compute",
+     "dat_name": "top_compute_compute",
+     "file": ""
+    }
+   ]
+  }
+ },
+ "mcp_api_1_18_0": {
+  "top_compute_dat_missing": {
+   "node_path": "/tdb135/glsl/top_gone",
+   "op_type": "glslTOP",
+   "is_glsl": true,
+   "ok": true,
+   "compiled": true,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "pixeldat",
+     "dat": "/tdb135/glsl/top_gone_pixel",
+     "dat_name": "top_gone_pixel",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pixeldat",
+    "vertexdat",
+    "pdat",
+    "vdat"
+   ],
+   "unused_shader_pars": [
+    "computedat"
+   ]
+  },
+  "top_compute_dat_emptied": {
+   "node_path": "/tdb135/glsl/top_empty",
+   "op_type": "glslTOP",
+   "is_glsl": true,
+   "ok": true,
+   "compiled": true,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "pixeldat",
+     "dat": "/tdb135/glsl/top_empty_pixel",
+     "dat_name": "top_empty_pixel",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pixeldat",
+    "vertexdat",
+    "pdat",
+    "vdat"
+   ],
+   "unused_shader_pars": [
+    "computedat"
+   ]
+  },
+  "top_syntax_error_compute_dat_missing": {
+   "node_path": "/tdb135/glsl/top_error",
+   "op_type": "glslTOP",
+   "is_glsl": true,
+   "ok": false,
+   "compiled": false,
+   "compile_failed": true,
+   "errors": [],
+   "warnings": [
+    "Warning: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb135/glsl/top_error)"
+   ],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\nERROR: /tdb135/glsl/top_error_pixel:9: 'tdbNotDeclared' : undeclared identifier \nERROR: 1 compilation errors.  No code generated.\n",
+   "compiler_errors": [
+    "ERROR: /tdb135/glsl/top_error_pixel:9: 'tdbNotDeclared' : undeclared identifier",
+    "ERROR: 1 compilation errors.  No code generated."
+   ],
+   "shader_sources": [
+    {
+     "par": "pixeldat",
+     "dat": "/tdb135/glsl/top_error_pixel",
+     "dat_name": "top_error_pixel",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pixeldat",
+    "vertexdat",
+    "pdat",
+    "vdat"
+   ],
+   "unused_shader_pars": [
+    "computedat"
+   ]
+  },
+  "top_compute_mode_pixel_dat_missing": {
+   "node_path": "/tdb135/glsl/top_compute",
+   "op_type": "glslTOP",
+   "is_glsl": true,
+   "ok": true,
+   "compiled": true,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "\n=============\nCompute Shader Compile Results:\n\nCompiled Successfully\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "computedat",
+     "dat": "/tdb135/glsl/top_compute_compute",
+     "dat_name": "top_compute_compute",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "computedat"
+   ],
+   "unused_shader_pars": [
+    "pixeldat",
+    "vertexdat",
+    "pdat",
+    "vdat"
+   ]
+  },
+  "multi_compute_dat_missing": {
+   "node_path": "/tdb135/glsl/multi_gone",
+   "op_type": "glslmultiTOP",
+   "is_glsl": true,
+   "ok": true,
+   "compiled": true,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "pixeldat",
+     "dat": "/tdb135/glsl/multi_gone_pixel",
+     "dat_name": "multi_gone_pixel",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pixeldat",
+    "vertexdat",
+    "pdat",
+    "vdat"
+   ],
+   "unused_shader_pars": [
+    "computedat"
+   ]
+  },
+  "comp_compiled": {
+   "node_path": "/tdb135/glsl/comp_ok",
+   "op_type": "glslCOMP",
+   "is_glsl": true,
+   "ok": true,
+   "compiled": true,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "pixeldat",
+     "dat": "/tdb135/glsl/comp_ok_pixel",
+     "dat_name": "comp_ok_pixel",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pixeldat",
+    "vertexdat"
+   ],
+   "unused_shader_pars": []
+  },
+  "comp_syntax_error": {
+   "node_path": "/tdb135/glsl/comp_ok",
+   "op_type": "glslCOMP",
+   "is_glsl": true,
+   "ok": false,
+   "compiled": false,
+   "compile_failed": true,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\nERROR: /tdb135/glsl/comp_ok_pixel:25: 'tdbNotDeclared' : undeclared identifier \nERROR: 1 compilation errors.  No code generated.\n",
+   "compiler_errors": [
+    "ERROR: /tdb135/glsl/comp_ok_pixel:25: 'tdbNotDeclared' : undeclared identifier",
+    "ERROR: 1 compilation errors.  No code generated."
+   ],
+   "shader_sources": [
+    {
+     "par": "pixeldat",
+     "dat": "/tdb135/glsl/comp_ok_pixel",
+     "dat_name": "comp_ok_pixel",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pixeldat",
+    "vertexdat"
+   ],
+   "unused_shader_pars": []
+  },
+  "mat_compiled": {
+   "node_path": "/tdb135/glsl/mat_ok",
+   "op_type": "glslMAT",
+   "is_glsl": true,
+   "ok": true,
+   "compiled": true,
+   "compile_failed": false,
+   "errors": [],
+   "warnings": [],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\n\n=============\n\nLinked Successfully\n",
+   "compiler_errors": [],
+   "shader_sources": [
+    {
+     "par": "pdat",
+     "dat": "/tdb135/glsl/mat_ok_pixel",
+     "dat_name": "mat_ok_pixel",
+     "file": ""
+    },
+    {
+     "par": "vdat",
+     "dat": "/tdb135/glsl/mat_ok_vertex",
+     "dat_name": "mat_ok_vertex",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pdat",
+    "vdat",
+    "gdat"
+   ],
+   "unused_shader_pars": []
+  },
+  "mat_link_types_differ": {
+   "node_path": "/tdb135/glsl/mat_types",
+   "op_type": "glslMAT",
+   "is_glsl": true,
+   "ok": false,
+   "compiled": false,
+   "compile_failed": true,
+   "errors": [
+    "Error: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb135/glsl/mat_types)"
+   ],
+   "warnings": [],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\n\n=============\nShader Link Results:\nERROR: Linking vertex and fragment stages: Types must match:\n    vertex stage: \" vec2 vTdb\"\n    fragment stage: \" vec4 vTdb\"\n",
+   "compiler_errors": [
+    "ERROR: Linking vertex and fragment stages: Types must match:"
+   ],
+   "shader_sources": [
+    {
+     "par": "pdat",
+     "dat": "/tdb135/glsl/mat_types_pixel",
+     "dat_name": "mat_types_pixel",
+     "file": ""
+    },
+    {
+     "par": "vdat",
+     "dat": "/tdb135/glsl/mat_types_vertex",
+     "dat_name": "mat_types_vertex",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pdat",
+    "vdat",
+    "gdat"
+   ],
+   "unused_shader_pars": []
+  },
+  "mat_link_input_nobody_writes": {
+   "node_path": "/tdb135/glsl/mat_nowriter",
+   "op_type": "glslMAT",
+   "is_glsl": true,
+   "ok": false,
+   "compiled": false,
+   "compile_failed": true,
+   "errors": [
+    "Error: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb135/glsl/mat_nowriter)"
+   ],
+   "warnings": [],
+   "compiler_log": "Vertex Shader Compile Results:\n\nCompiled Successfully\n\n=============\nPixel Shader Compile Results:\n\nCompiled Successfully\n\n=============\nShader Link Results:\nERROR: Linking vertex and fragment stages: Input 'vTdbNobody' in fragment shader has no corresponding output in vertex shader.\n",
+   "compiler_errors": [
+    "ERROR: Linking vertex and fragment stages: Input 'vTdbNobody' in fragment shader has no corresponding output in vertex shader."
+   ],
+   "shader_sources": [
+    {
+     "par": "pdat",
+     "dat": "/tdb135/glsl/mat_nowriter_pixel",
+     "dat_name": "mat_nowriter_pixel",
+     "file": ""
+    },
+    {
+     "par": "vdat",
+     "dat": "/tdb135/glsl/mat_nowriter_vertex",
+     "dat_name": "mat_nowriter_vertex",
+     "file": ""
+    }
+   ],
+   "shader_pars": [
+    "pdat",
+    "vdat",
+    "gdat"
+   ],
+   "unused_shader_pars": []
   }
  }
 }

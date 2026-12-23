@@ -175,7 +175,7 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     `outsidenearfaru/v/w` are set to 0 after loading under the older number, whatever the file
     says. The runs in 2025.33070 are in its row above.
   - The expertise files' sentences that said "checked live" or "verified live" without a
-    record (ticket 132), in a scratch container deleted afterwards (16 calls, installed MCP API
+    record (ticket 132, pull request 218), in a scratch container deleted afterwards (16 calls, installed MCP API
     1.15.0): the whole GLSL-003 and GLSL-005 good examples of `td_glsl.yaml` and the GLSL
     expert's GLSL TOP examples compiled; `active` and `input` as names fail as reserved words;
     `uTDOutputInfo.res` read back from a pixel as (1/w, 1/h, w, h); a GLSL POP reads a TOP through
@@ -193,8 +193,8 @@ tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-
 `KB/manifest.json` (`td_build`); `eval/ground_truth/td_census.json`;
 [reports/ticket80-eval-follow-ups.md](../reports/ticket80-eval-follow-ups.md) (section 5, the
 compile test); the descriptions of pull requests 104, 106, 107, 113, 114, 117, 119, 122, 125,
-126, 127, 129, 131, 132, 134, 137, 140, 141, 144, 151, 159, 165, 166, 170, 175, 182 and 198
-(its "Measurements" section), and the comment on pull request 192 that records ticket 101's live
+126, 127, 129, 131, 132, 134, 137, 140, 141, 144, 151, 159, 165, 166, 170, 175, 182, 198
+(its "Measurements" section) and 218 (ticket 132's table), and the comment on pull request 192 that records ticket 101's live
 proof; [KNOWN_ISSUES.md](KNOWN_ISSUES.md) ("A built file names an older build", "Texture Map POP
 `outsidenearfaru/v/w` from a built file"). Kept
 outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written comparison with

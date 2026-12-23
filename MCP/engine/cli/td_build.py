@@ -1,101 +1,157 @@
 #!/usr/bin/env python3
 """
-td_build: Build TouchDesigner .toe/.tox files from network JSON
+td_build: Build TouchDesigner .toe/.tox files from a network design (JSON)
 
-Command-line tool for building TouchDesigner project files (.toe) or
-component files (.tox) from network JSON.
+The command-line road to the build the td_build_project MCP tool runs, for when that tool
+is not there. It reads the same design, refuses and repairs the same things, writes the same
+files and prints the same answer; the build itself is server_core/design_build.py.
 
-Usage (run directly — no console command is installed):
+Usage (run directly -- no console command is installed):
     python "Tools/offline Builder tools/td_build.py" network.json --output project.toe
-    python "Tools/offline Builder tools/td_build.py" network.json -o component.tox --mode tox
-    python "Tools/offline Builder tools/td_build.py" network.json -o project.toe --format builder --verbose
+    python "Tools/offline Builder tools/td_build.py" network.json -o component.tox
+    python "Tools/offline Builder tools/td_build.py" network.json -o project.toe --verbose
 """
 
-import sys
 import argparse
+import asyncio
+import contextlib
+import io
 import json
+import sys
 from pathlib import Path
 
-# Add unified_system to path
-UNIFIED_SYSTEM_ROOT = Path(__file__).parent.parent
-sys.path.insert(0, str(UNIFIED_SYSTEM_ROOT))
+# engine/ (api, builders, core), server_core/ (design_build, the two builders) and the
+# repository root (paths): the launcher's bootstrap gives them; a direct start gets them here.
+_ENGINE_ROOT = Path(__file__).resolve().parents[1]
+for _root in (_ENGINE_ROOT, _ENGINE_ROOT.parent / "server_core", _ENGINE_ROOT.parents[1]):
+    if str(_root) not in sys.path:
+        sys.path.insert(0, str(_root))
 
-from api.network_builder import NetworkBuilder
-from api.validate import build_converter
+import design_build
+from api.validate import build_validation_stack
 from builders.toe_builder import TOEBuilder
 from core.lossless_json import from_lossless_json_dict
 
+EXAMPLE = ('{"operators": [{"name": "noise1", "type": "noise", "family": "TOP", '
+           '"parameters": {"period": 2}}, {"name": "null1", "type": "null", "family": "TOP"}], '
+           '"connections": [{"from": "noise1", "to": "null1"}]}')
 
-def main():
-    """Main CLI entry point."""
+
+def _old_shape(design):
+    """The refusal of a design that lists its operators under "nodes", or None.
+
+    This program alone read that shape. The tool leaves the key unread, and so would build an
+    empty project from it; beside "operators" one of the two lists would be lost."""
+    if not isinstance(design, dict) or "nodes" not in design:
+        return None
+    return {
+        "status": "ERROR",
+        "message": ("\"nodes\" is not read any more. This command takes the design the "
+                    "td_build_project tool and td_validate.py take: rename \"nodes\" to "
+                    "\"operators\" and give each operator its \"name\" in place of \"path\" "
+                    "(one inside a component goes into that component's own \"operators\"). "
+                    f"For example: {EXAMPLE}"),
+    }
+
+
+def _build_design(design, output: Path, mode: str, verbose: bool) -> int:
+    """Build a design as td_build_project does and print the tool's answer."""
+    answer = _old_shape(design)
+    log = sys.stderr if verbose else io.StringIO()
+    # Only the ending names the kind of file, so "set.v2" keeps its whole name.
+    name = output.stem if output.suffix.lower() in (".toe", ".tox") else output.name
+    folder = output.parent.resolve()
+    if answer is None:
+        try:
+            _registry, converter, validator = build_validation_stack()
+        except Exception as e:
+            print(f"Error: Failed to initialize builder: {e}", file=sys.stderr)
+            return 2
+        # The builders print their progress. stdout holds the answer alone.
+        with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+            answer = design_build.type_refusal(design, converter, validator) or asyncio.run(
+                design_build.run_build(None, design, None, name, str(folder), mode))
+    print(json.dumps(answer, indent=2))
+    if answer["status"] == "SUCCESS":
+        return 0
+    if not verbose:
+        # The answer names a design's fault; the reason a written project was not packed is
+        # in the log only.
+        for line in log.getvalue().splitlines():
+            if line.startswith("[ERROR]"):
+                print(line, file=sys.stderr)
+    toc = folder / f"{name}.{mode}.toc"
+    if toc.is_file() and not (folder / f"{name}.{mode}").is_file():
+        print(f"The project is written but not packed: {toc.with_suffix('.dir')}\n"
+              f"To pack it by hand: toecollapse \"{toc}\"", file=sys.stderr)
+    return 1
+
+
+def _build_lossless(network_json, output: Path, mode: str, verbose: bool) -> int:
+    """Write a parsed file (td_fixture_pipeline.py's .lossless.json) back, byte for byte."""
+    try:
+        network = from_lossless_json_dict(network_json)
+        toc_file = TOEBuilder(network, verbose=verbose).build(output, mode=mode)
+    except Exception as e:
+        print(f"Error: Lossless build failed: {e}", file=sys.stderr)
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        return 2
+    print("Success! Created:")
+    print(f"  {toc_file}")
+    print(f"  {toc_file.with_suffix('.dir')}")
+    print()
+    print("To pack it, run:")
+    print(f"  toecollapse \"{toc_file}\"")
+    return 0
+
+
+def main(argv=None):
+    """Main CLI entry point. Returns the exit code."""
     parser = argparse.ArgumentParser(
-        description="Build TouchDesigner .toe/.tox files from network JSON",
+        description="Build a TouchDesigner .toe/.tox file from a network design (JSON), "
+                    "with the build the td_build_project tool runs",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""
+        epilog=f"""
 Examples:
   td_build.py network.json --output project.toe
-  td_build.py network.json -o component.tox --mode tox
-  td_build.py network.json -o project.toe --format builder --verbose
-  td_build.py network.json -o project.toe -v
+  td_build.py network.json -o component.tox
+  td_build.py network.json -o project.toe --verbose
+
+Design (the one td_build_project and td_validate.py take):
+  {EXAMPLE}
 
 Output:
-  Creates .toe.dir/ directory with all operator files
-  Creates .toe.toc table of contents file
-  Run 'toecollapse <file>.toc' to create final .toe file
+  The packed .toe or .tox, with its unpacked folder (.toe.dir) and table of contents
+  (.toe.toc) beside it. Packing needs TouchDesigner's toecollapse program.
+  stdout holds the answer of td_build_project as JSON: status, output_file, operators,
+  connections, files_needed, and warnings and adjusted when there are any.
+  With --format lossless (the .lossless.json td_fixture_pipeline.py writes) the folder and
+  the .toc are written, not packed.
 
 Exit codes:
-  0 - Build successful
-  1 - Network validation failed
-  2 - Command error (file not found, invalid JSON, build failed, etc.)
+  0 - Built
+  1 - Not built: the design is refused, or the project could not be packed (the answer says)
+  2 - Command error (arguments, file not found, invalid JSON, knowledge base missing)
         """
     )
 
-    parser.add_argument(
-        "input",
-        type=Path,
-        help="Input JSON file to build from"
-    )
-
-    parser.add_argument(
-        "--output", "-o",
-        type=Path,
-        required=True,
-        help="Output .toe or .tox file path"
-    )
-
-    parser.add_argument(
-        "--format", "-f",
-        choices=["builder", "canonical", "lossless"],
-        default="builder",
-        help="Input format layer (default: builder; 'extended' is internal-only, not implemented as a JSON layer)"
-    )
-
-    parser.add_argument(
-        "--mode", "-m",
-        choices=["toe", "tox"],
-        help="Build mode: toe (project) or tox (component). If not specified, inferred from output extension"
-    )
-
-    parser.add_argument(
-        "--verbose", "-v",
-        action="store_true",
-        help="Show detailed build progress"
-    )
-
-    parser.add_argument(
-        "--no-validate",
-        action="store_true",
-        help="Skip validation before building (not recommended)"
-    )
-
-    args = parser.parse_args()
+    parser.add_argument("input", type=Path, help="Design (JSON file) to build from")
+    parser.add_argument("--output", "-o", type=Path, required=True,
+                        help="Output .toe or .tox file path")
+    parser.add_argument("--format", "-f", choices=["builder", "lossless"], default="builder",
+                        help="builder: a network design (default). lossless: a parsed .toe/.tox "
+                             "(td_fixture_pipeline.py writes one), written back byte for "
+                             "byte")
+    parser.add_argument("--mode", "-m", choices=["toe", "tox"],
+                        help="Build mode: toe (project) or tox (component). If not specified, "
+                             "inferred from output extension")
+    parser.add_argument("--verbose", "-v", action="store_true",
+                        help="Show the builder's log (on stderr)")
+    args = parser.parse_args(argv)
 
     # Infer mode from output extension if not specified
-    if args.mode is None:
-        if args.output.suffix == ".tox":
-            args.mode = "tox"
-        else:
-            args.mode = "toe"
+    mode = args.mode or ("tox" if args.output.suffix.lower() == ".tox" else "toe")
 
     # Check input file exists
     if not args.input.exists():
@@ -113,145 +169,9 @@ Exit codes:
         print(f"Error: Failed to read file: {e}", file=sys.stderr)
         return 2
 
-    # Initialize components
-    registry = None
-    converter = None
-    if args.format != "lossless":
-        try:
-            registry, converter = build_converter()
-        except Exception as e:
-            print(f"Error: Failed to initialize builder: {e}", file=sys.stderr)
-            return 2
-
-    # Lossless build: JSON already contains the expanded-file representation
     if args.format == "lossless":
-        try:
-            network = from_lossless_json_dict(network_json)
-            builder = TOEBuilder(network, verbose=args.verbose)
-            toc_file = builder.build(args.output, mode=args.mode)
-            print(f"Success! Created:")
-            print(f"  {toc_file}")
-            print(f"  {toc_file.name.replace('.toc', '.dir')}/")
-            return 0
-        except Exception as e:
-            print(f"Error: Lossless build failed: {e}", file=sys.stderr)
-            import traceback
-            traceback.print_exc(file=sys.stderr)
-            return 2
-
-    # Build network using NetworkBuilder
-    try:
-        meta = network_json.get("meta", {})
-        project_name = meta.get("project_name", "network")
-
-        if args.verbose:
-            print(f"Building network: {project_name}")
-            print(f"Mode: {args.mode}")
-            print()
-
-        builder = NetworkBuilder(project_name, mode=args.mode)
-
-        # Add operators
-        nodes = network_json.get("nodes", [])
-        for node in nodes:
-            path = node.get("path", "")
-            name = path.split("/")[-1] if path else node.get("name", "")
-            family = node.get("family", "")
-            op_type = node.get("type", "")
-
-            if not name or not family or not op_type:
-                continue
-
-            # Determine parent
-            parent = node.get("parent", None)  # Check explicit parent field first
-            if "/" in path:
-                parent = "/".join(path.split("/")[:-1])
-
-            builder.add_operator(name, family, op_type, parent=parent)
-
-            # Set parameters
-            params = node.get("parameters", node.get("params", {}))
-            for param_name, param_value in params.items():
-                try:
-                    builder.set_parameter(name, param_name, param_value)
-                except Exception as e:
-                    if args.verbose:
-                        print(f"Warning: Failed to set parameter {name}.{param_name}: {e}", file=sys.stderr)
-
-        # Add connections
-        connections = network_json.get("connections", [])
-        for conn in connections:
-            from_name = conn.get("from", "")
-            to_name = conn.get("to", "")
-            to_input = conn.get("to_input", 0)
-
-            if from_name and to_name:
-                try:
-                    builder.connect(from_name, to_name, target_input=to_input)
-                except Exception as e:
-                    if args.verbose:
-                        print(f"Warning: Failed to connect {from_name} -> {to_name}: {e}", file=sys.stderr)
-
-        if args.verbose:
-            print(f"Added {len(builder)} operators")
-            print(f"Added {len(builder.connections)} connections")
-            print()
-
-    except Exception as e:
-        print(f"Error: Failed to build network: {e}", file=sys.stderr)
-        import traceback
-        traceback.print_exc(file=sys.stderr)
-        return 2
-
-    # Validate
-    if not args.no_validate:
-        if args.verbose:
-            print("Validating network...")
-
-        if not builder.is_valid():
-            report = builder.validate()
-            print("Error: Network validation failed", file=sys.stderr)
-            print(f"Errors: {report.total_errors}", file=sys.stderr)
-            print(f"Warnings: {report.total_warnings}", file=sys.stderr)
-            print()
-
-            # Show first 10 errors
-            for error in report.get_errors()[:10]:
-                print(f"  - [{error.stage}] {error.message}", file=sys.stderr)
-
-            if report.total_errors > 10:
-                print(f"  ... and {report.total_errors - 10} more errors", file=sys.stderr)
-
-            return 1
-
-        if args.verbose:
-            print("Validation passed")
-            print()
-
-    # Build
-    try:
-        if args.verbose:
-            print(f"Building {args.mode} file...")
-
-        if args.mode == "toe":
-            toc_file = builder.build_toe(args.output, verbose=args.verbose)
-        else:
-            toc_file = builder.build_tox(args.output, verbose=args.verbose)
-
-        print(f"Success! Created:")
-        print(f"  {toc_file}")
-        print(f"  {toc_file.name.replace('.toc', '.dir')}/")
-        print()
-        print("To collapse into final .toe file, run:")
-        print(f"  toecollapse {toc_file}")
-
-    except Exception as e:
-        print(f"Error: Build failed: {e}", file=sys.stderr)
-        import traceback
-        traceback.print_exc(file=sys.stderr)
-        return 2
-
-    return 0
+        return _build_lossless(network_json, args.output, mode, args.verbose)
+    return _build_design(network_json, args.output, mode, args.verbose)
 
 
 if __name__ == "__main__":

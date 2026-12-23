@@ -3,11 +3,11 @@
 THE one place the OperatorRegistry -> FormatConverter -> ValidationPipeline
 trio is wired. Consumers: MCP/server_core/mcp_server.py (td_validate /
 td_convert handler singletons), eval/agent_eval/score.py (out-of-band scorer),
-eval/build_gate/track_a_offline.py (in-process gate), api/network_builder.py,
-cli/td_validate.py. Before this seam the trio construction was copy-pasted at
+eval/build_gate/track_a_offline.py (in-process gate), cli/td_validate.py,
+cli/td_build.py. Before this seam the trio construction was copy-pasted at
 all five sites, each promising in a comment to stay in sync with the others.
-build_converter() is the registry + converter pair alone (cli/td_build.py,
-cli/td_convert.py, builders/toe_builder.py); the trio is built on it.
+build_converter() is the registry + converter pair alone (cli/td_convert.py); the
+trio is built on it.
 
 LIGHT-DEPS CONTRACT: importing THIS MODULE is dependency-free (sys/pathlib
 only -- the trio imports live inside the factory), so light-deps consumers
@@ -27,7 +27,7 @@ same about one finding (tests/engine/test_validate_answer_says_where.py).
 import sys
 from pathlib import Path
 
-# Self-anchor (same convention as api/network_builder.py): make `core.*` /
+# Self-anchor: make `core.*` /
 # `validation.*` resolvable even when this file is loaded by path.
 _ENGINE_ROOT = Path(__file__).resolve().parents[1]
 if str(_ENGINE_ROOT) not in sys.path:
@@ -37,8 +37,7 @@ if str(_ENGINE_ROOT) not in sys.path:
 def build_converter():
     """Construct (OperatorRegistry, FormatConverter) sharing one registry.
 
-    The pair the builders and the convert/build CLIs need (no validation
-    pipeline). Same KB contract as build_validation_stack: raises
+    The pair the convert CLI needs (no validation pipeline). Same KB contract as build_validation_stack: raises
     FileNotFoundError when the KB (operators.json) is absent.
     """
     from core.format_converter import FormatConverter

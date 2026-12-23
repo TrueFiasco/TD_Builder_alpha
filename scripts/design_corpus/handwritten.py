@@ -745,6 +745,134 @@ def designs() -> dict:
         "operators": [base("b2", customPars=speed, params={"Speed": "fast"})]}
     out["param name/custom parameters on an operator that is no component"] = {
         "operators": [noise(customPars=speed, params={"Speed": 2})]}
+    # --- ticket 104: what reaches the parameter writer, and what it does with each -------
+    # Everything the build takes out of a node's parameters before it writes them, the
+    # values it sets itself, and each way a parameter goes on its way into the file.
+    align = [{"name": "Align", "type": "menu", "menuNames": ["left", "right"],
+              "menuLabels": ["Left", "Right"], "default": "left"},
+             {"name": "Tint", "type": "rgb"}]
+
+    def op(name, kind, family, **kw):
+        return {"name": name, "type": kind, "family": family, **kw}
+
+    out["writer/a container's own menu named like a built-in parameter"] = {"containers": [
+        {"name": "c1", "customPars": align, "parameters": {"Align": "left", "w": 300}}]}
+    out["writer/a component's own menu and one of its rgb values"] = {"operators": [
+        op("c1", "container", "COMP", customPars=align,
+           parameters={"Align": "right", "Tintr": 0.5, "w": 300, "h": {"expr": "me.digits"}})]}
+    out["writer/the built-in parameter by its label, nothing declared"] = {"operators": [
+        op("c1", "container", "COMP", parameters={"Align": "horizlr", "w": 300})]}
+    out["writer/a component with children and its own menu"] = {"operators": [
+        op("c1", "container", "COMP", customPars=align, parameters={"Align": "left", "w": 300},
+           operators=[_null("in1")])]}
+    out["writer/parent form, the parent's own menu"] = {"operators": [
+        {"name": "c1", "type": "container", "customPars": align,
+         "parameters": {"Align": "right", "w": 300}},
+        op("n1", "noise", "TOP", parent="c1", parameters={"period": 2})]}
+    out["writer/a palette component with parameters"] = {"operators": [
+        {"name": "a1", "palette": "audioAnalysis", "parameters": {"Gain": 2, "w": 300}}]}
+    out["writer/subcompname given twice on an external component"] = {"operators": [
+        {"name": "c1", "external_tox": "comps/x.tox",
+         "parameters": {"opviewer": "a", "SubCompName": "inner", "subcompname": "second"}}]}
+    out["writer/subcompname on a component that loads no file"] = {"operators": [
+        op("c1", "base", "COMP", parameters={"subcompname": "inner"})]}
+    for label, more in (("a file link in the parameters", {}),
+                        ("a file link in the parameters, linked build", {"standalone": False})):
+        out[f"writer/{label}"] = {"operators": [
+            op("d1", "text", "DAT", parameters={"File": "scripts/a.txt", "syncfile": True,
+                                                 "language": "glsl", "wordwrap": True})], **more}
+    out["writer/a file field and loadonstart in the parameters"] = {"operators": [
+        op("d1", "text", "DAT", file="scripts/b.txt",
+           parameters={"LoadOnStart": 1, "language": "glsl"})]}
+    out["writer/a DAT's file as an expression"] = {"operators": [
+        op("d1", "text", "DAT", parameters={"File": {"expr": "me.digits"}, "language": "glsl"})]}
+    out["writer/syncfile on a DAT that names no file"] = {"operators": [
+        op("d1", "text", "DAT", parameters={"SyncFile": True, "language": "glsl"})]}
+    out["writer/the file parameter of an operator that is no DAT"] = {"operators": [
+        op("m1", "moviefilein", "TOP", parameters={"file": "a.mov", "play": False})]}
+    out["writer/list items beside another parameter"] = {"operators": [
+        op("l1", "line", "POP", parameters={"pt0pos": [1, 2, 3], "pt1posx": 4, "numpts": 2})]}
+    out["writer/a list field by its label"] = {"operators": [
+        op("l1", "line", "POP", parameters={"Position": [1, 2, 3], "numpts": 2})]}
+    out["writer/a layer of a Layer Mix TOP beside another parameter"] = {"operators": [
+        op("m1", "layermix", "TOP", parameters={"lay0opacity": 0.5, "resmult": True})]}
+    out["writer/list item names on an operator with no list"] = {"operators": [
+        op("n1", "noise", "TOP", parameters={"pt0posx": 4, "period": 2})]}
+
+    def shader(**kw):
+        return _glsl("g1", uniforms={"uScale": 1.5}, **kw)
+
+    out["writer/a GLSL TOP with uniforms, links left out"] = {"operators": [
+        shader(parameters={"outputresolution": "custom", "resolution": [64, 64]})]}
+    out["writer/a GLSL TOP with uniforms and an empty link"] = {"operators": [
+        shader(parameters={"computedat": "", "outputresolution": "custom"})]}
+    out["writer/a GLSL TOP with uniforms and its pixel DAT named"] = {"operators": [
+        {"name": "g1", "type": "glsl", "family": "TOP", "uniforms": {"uScale": 1.5},
+         "parameters": {"pixeldat": "my_pixel", "outputresolution": "custom"}},
+        op("my_pixel", "text", "DAT", text=FRAG)]}
+    out["writer/a GLSL TOP with uniforms and a compute DAT of its own"] = {"operators": [
+        shader(parameters={"computedat": "my_compute", "seed": 1}),
+        op("my_compute", "text", "DAT", text="void main(){}\n")]}
+    out["writer/a GLSL TOP with uniforms and shader_dat"] = {"operators": [
+        {"name": "g1", "type": "glsl", "family": "TOP", "uniforms": {"uScale": 1.5},
+         "parameters": {"shader_dat": "my_pixel", "inputfiltertype": "nearest"}},
+        op("my_pixel", "text", "DAT", text=FRAG)]}
+    out["writer/a GLSL TOP without uniforms and an empty link"] = {"operators": [
+        _glsl("g1", parameters={"computedat": "", "outputresolution": "custom"})]}
+    out["writer/a design DAT of the helper's name before the GLSL TOP"] = {"operators": [
+        op("g1_compute", "text", "DAT", text="void main(){}\n"),
+        shader(parameters={"computedat": "", "outputresolution": "custom"})]}
+    box = op("box1", "box", "SOP")
+    out["writer/SOP to CHOP, source from its wire"] = {
+        "operators": [box, op("s1", "sopto", "CHOP")],
+        "connections": [{"from": "box1", "to": "s1"}]}
+    out["writer/SOP to CHOP, source and scope given"] = {
+        "operators": [box, op("s1", "sopto", "CHOP", parameters={"sop": "box1",
+                                                                  "attribscope": "P N"})],
+        "connections": [{"from": "box1", "to": "s1"}]}
+    out["writer/SOP to CHOP, the source in another case"] = {
+        "operators": [box, op("s1", "sopto", "CHOP", parameters={"SOP": "box1"})],
+        "connections": [{"from": "box1", "to": "s1"}]}
+    out["writer/SOP to CHOP, the scope under its old name"] = {"operators": [
+        box, op("s1", "sopto", "CHOP", parameters={"sop": "box1", "attscope": "N"})]}
+    out["writer/SOP to CHOP in a component, source from its wire"] = {"containers": [
+        {"name": "c1", "operators": [box, op("s1", "sopto", "CHOP")],
+         "connections": [{"from": "box1", "to": "s1"}]}]}
+    out["writer/a GLSL POP with and without outputattrs"] = {"operators": [
+        op("p1", "glsl", "POP", parameters={"seed": 1}),
+        op("p2", "glsl", "POP", parameters={"outputattrs": "P Color"})]}
+    out["writer/an alias beside the name it lands on"] = {"operators": [
+        op("l1", "lfo", "CHOP", parameters={"type": "Sine", "wavetype": "ramp"}),
+        op("n1", "noise", "TOP", parameters={"Monochrome": True, "mono": False}),
+        op("g1", "group", "POP", parameters={"group": "a", "grname": "b"})]}
+    out["writer/an alias, a label and a menu word of the two maps"] = {"operators": [
+        op("l1", "lfo", "CHOP", parameters={"freq": 2, "type": "Sine"}),
+        op("c1", "composite", "TOP", parameters={"Operation": "multiply"}),
+        op("n1", "noise", "TOP", parameters={"Monochrome": True, "type": "Sparse"}),
+        op("b1", "blur", "TOP", parameters={"FilterSize": 4})]}
+    out["writer/every way to write a value"] = {"operators": [
+        op("n1", "noise", "TOP", parameters={
+            "type": {"value": "Sparse"}, "period": {"value": 7, "mode": "constant"},
+            "amp": {"expr": "absTime.seconds"}, "harmon": "me.digits",
+            "seed": {"value": "me.digits", "mode": "constant"},
+            "rough": {"value": "me.digits", "mode": "expression"},
+            "offset": {"expression": "op('l1')[0]", "value": 0.5}, "mono": True})]}
+    out["writer/the list forms"] = {"operators": [
+        op("n1", "noise", "TOP", parameters={
+            "resolution": [1280, 720], "t": [1, {"expr": "me.digits"}, "op('a')[0]"],
+            "Translate": {"value": [4, 5]}, "period": [1, 2], "size": [9]}),
+        op("m1", "math", "CHOP", parameters={"fromrange": [0, 1],
+                                             "torange": [{"value": 2}, "me.digits"]})]}
+    out["writer/names that are no parameter names"] = {"operators": [
+        op("n1", "noise", "TOP", parameters={"No Such Label": 3, "t ": [1, 2], "mono": True}),
+        op("g1", "group", "POP", parameters={"Group Name": "a"})]}
+    out["writer/a file path that looks like an expression"] = {"operators": [
+        op("b1", "base", "COMP", parameters={"externaltox": "me.tox",
+                                             "file": "ext.assets/x.tox"})]}
+    out["writer/a value that is no value"] = {"operators": [
+        op("n1", "noise", "TOP", parameters={"type": "sparse", "period": {"x": 1}})]}
+    out["writer/a value that is null"] = {"operators": [
+        op("n1", "noise", "TOP", parameters={"period": None, "type": "sparse"})]}
     out.update(_component_wire_shapes())
     return out
 

@@ -368,6 +368,68 @@ def designs() -> dict:
                  "cross_sop", "grid_top", "pattern_top", "slope_sop", "blend_mat",
                  "particlesgpu", "forcegpu", "pointrender"):
         out[f"alias/{word} in a component"] = {"operators": [base({"name": "x", "type": word})]}
+    # --- wires to nowhere, no name, table_data (ticket 153) ------------------------------
+    def null(name, **kw):
+        return {"name": name, "type": "TOP:null", **kw}
+
+    def box(name, *ops, **kw):
+        return {"name": name, "type": "base", "family": "COMP", "operators": list(ops), **kw}
+
+    def top_in(*names):
+        return [{"name": n, "type": "TOP:in"} for n in names]
+
+    wires_153 = {
+        "target": ("a", "zzz"), "source": ("zzz", "b"), "both ends": ("yyy", "zzz"),
+        "a target with an In op": ("a", "zzz/in1"), "inside an operator": ("a", "b/x"),
+        "from inside an operator": ("a/x", "b"), "deep inside an operator": ("a", "b/x/y"),
+        "right, with the root": ("/project1/a", "project1/b"), "right": ("a", "b"),
+        "right, connectors": ("a/out1", "b/in1"),
+    }
+    for label, (src, dst) in wires_153.items():
+        wire = [{"from": src, "to": dst}]
+        out[f"nowhere/top/{label}"] = {"operators": [null("a"), null("b")], "connections": wire}
+        out[f"nowhere/nested/{label}"] = {
+            "operators": [box("c", null("a"), null("b"), connections=wire)]}
+        out[f"nowhere/two levels down/{label}"] = {
+            "operators": [box("c", box("d", null("a"), null("b"), connections=wire))]}
+        out[f"nowhere/parent form/{label}"] = {
+            "operators": [box("p"), null("a", parent="p"), null("b", parent="p")],
+            "connections": wire}
+    for label, src, dst in (("inside the parent", "p/a", "p/b"), ("a missing one", "p/a", "p/z"),
+                            ("from the parent", "p", "b"), ("into the parent", "a", "p")):
+        for described in (True, False):
+            out[f"nowhere/parent/{label}/{'described' if described else 'only named'}"] = {
+                "operators": [*([box("p")] if described else []), null("a", parent="p"),
+                              null("b", parent="p")],
+                "connections": [{"from": src, "to": dst}]}
+    out["nowhere/inputs"] = {"operators": [null("a", inputs=["zzz"])]}
+    out["nowhere/inputs, nested"] = {"operators": [box("c", null("a", inputs=["zzz"]))]}
+    out["nowhere/from a helper DAT"] = {
+        "operators": [{"name": "g", "type": "TOP:glsl"}, {"name": "m", "type": "DAT:null"}],
+        "connections": [{"from": "g_info", "to": "m"}]}
+    for label, name in (("no key", {}), ("empty", {"name": ""}), ("null", {"name": None}),
+                        ("a number", {"name": 5}), ("spaces", {"name": " "})):
+        for kind, node in (("operator", {"type": "TOP:noise"}),
+                           ("component", {"type": "base", "family": "COMP",
+                                          "operators": [null("a")]}),
+                           ("palette", {"palette": "bloom"})):
+            out[f"no name/top/{kind}/{label}"] = {"operators": [{**node, **name}]}
+            out[f"no name/nested/{kind}/{label}"] = {"operators": [box("c", {**node, **name})]}
+        out[f"no name/containers entry/{label}"] = {
+            "containers": [{"operators": [null("a")], **name}]}
+    for label, comp, wire in (
+            ("no In ops", box("d", null("x")), {"to": "d"}),
+            ("no In ops, a number", box("d", null("x")), {"to": "d", "to_input": 0}),
+            ("a number too high", box("d", *top_in("in1")), {"to": "d", "to_input": 4}),
+            ("a name and a number", box("d", *top_in("in1", "in2")), {"to": "d/in1", "to_input": 1})):
+        out[f"path/{label}/nested"] = {
+            "operators": [box("c", comp, null("n"), connections=[{"from": "n", **wire}])]}
+        out[f"path/{label}/top"] = {"operators": [comp, null("n")],
+                                    "connections": [{"from": "n", **wire}]}
+    for label, rows in (("a list", [["a", 1]]), ("text", "a b"), ("an empty list", []),
+                        ("null", None), ("right", {"t": [["a", 1]]})):
+        out[f"table_data/{label}"] = {"operators": [{"name": "t", "type": "DAT:table"}],
+                                      "table_data": rows}
     # --- docked DATs -----------------------------------------------------------------
     out["docked/glsl top with uniforms"] = {"operators": [
         _glsl("g1", uniforms={"uTime": {"expr": "absTime.seconds"}, "uCol": [1, 0.5, 0, 1]},

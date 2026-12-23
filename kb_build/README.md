@@ -92,7 +92,9 @@ built yet. Today only `machine_menu` is read, by the server's answers. In the `m
 - `menus_digest`: the sha256 of all lists as they were compared (`corrections.menus_digest`):
   `[[operator, parameter, menuNames, menuLabels], ...]` in file order, for each parameter that has
   one of the two, as ASCII JSON without spaces. In a file whose lists give another digest, somebody
-  changed a list since, and the first two fields say nothing about it.
+  changed a list since, and the first two fields say nothing about it. **This definition is
+  frozen.** The check cannot import the KB build and computes the digest with a second copy of
+  the function: changed here alone, it makes the check treat every list as not compared.
 
 On a parameter: `machine_menu` (TouchDesigner fills the menu from the machine; no list, no
 default) and `keeps_any_word` (TouchDesigner keeps a word that is not on the list, so none is

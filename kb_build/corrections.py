@@ -600,7 +600,8 @@ def check_menus(operators: list[dict], data: dict, measured: dict[str, set[str]]
 
 def menus_digest(operators: list[dict]) -> str:
     """sha256 over every menu list, in file order: the ASCII JSON, without spaces, of
-    [[operator, parameter, menuNames, menuLabels], ...] for each parameter that has either."""
+    [[operator, parameter, menuNames, menuLabels], ...] for each parameter that has either.
+    Frozen (README.md): the check of menu values has a second copy of this function."""
     lists = [[o.get("name"), p.get("code"), p.get("menuNames") or [], p.get("menuLabels") or []]
              for o in operators for p in o.get("parameters") or []
              if p.get("menuNames") or p.get("menuLabels")]

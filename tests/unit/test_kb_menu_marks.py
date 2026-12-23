@@ -142,6 +142,22 @@ def test_the_build_writes_what_its_menu_lists_were_compared_with(tmp_path):
     assert kb["metadata"]["menus_digest"] == K.menus_digest(kb["operators"])
 
 
+def test_the_digest_definition_is_frozen():
+    """A check of menu values computes it with its own copy. The text below is the definition
+    written out; its hash was taken with sha256sum. Do not adapt this test to a changed
+    function: a KB published before the change would lose its mark."""
+    ops = [{"name": "Lamp TOP", "parameters": [
+                {"code": "mode", "menuNames": ["soft", "\u00e9"], "menuLabels": ["Soft", "\u00c9"]},
+                {"code": "text"}, {"code": "bare", "menuNames": ["a"]},
+                {"code": "empty", "menuNames": [], "menuLabels": []}]},
+           {"name": "Plain DAT"},
+           {"name": "Old DAT", "parameters": [{"code": "mode", "menuLabels": ["Up"]}]}]
+    # sha256 of [["Lamp TOP","mode",["soft","\\u00e9"],["Soft","\\u00c9"]],
+    #   ["Lamp TOP","bare",["a"],[]],["Old DAT","mode",[],["Up"]]]   (one line, no spaces)
+    assert K.menus_digest(ops) == ("ee0edd5b1313cb75edd8ea1c236ea30c"
+                                   "61ac295065fa6fec710c162a3a0c7b1a")
+
+
 @pytest.mark.parametrize("change", [
     lambda p: p["menuNames"].reverse(), lambda p: p["menuNames"].append("new"),
     lambda p: p["menuLabels"].__setitem__(0, "Other"), lambda p: p.pop("menuNames"),

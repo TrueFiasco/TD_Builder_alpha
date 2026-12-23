@@ -135,6 +135,7 @@ class Ticket:
     pr_states: list[dict] = field(default_factory=list)
     mtime: float = 0.0
     defect: bool = False
+    waiting: bool = False           # open, and something it waits for is not done
 
 
 FIELD_RE = re.compile(
@@ -150,7 +151,9 @@ PR_PATTERNS = [
     re.compile(r"/pull/(\d{1,4})\b"),
     re.compile(r"(?<![\w/])#(\d{2,4})\b"),
 ]
-PR_LIST_RE = re.compile(r"\b(?:PRs?|pull requests?)\s+#?(\d{1,4})((?:\s*(?:,|and|&)\s*#?\d{1,4})+)", re.IGNORECASE)
+# "pull requests 157, 999a1c74, and 159": a commit may stand in the list and is stepped over
+PR_LIST_RE = re.compile(r"\b(?:PRs?|pull requests?)\s+#?(\d{1,4})"
+                        r"((?:(?:\s*(?:,|and\b|&))+\s*(?:#?\d{1,4}(?!\w)|[0-9a-f]{7,40}\b))+)", re.IGNORECASE)
 
 
 def find_prs(text: str) -> list[int]:
@@ -158,7 +161,7 @@ def find_prs(text: str) -> list[int]:
     for pat in PR_PATTERNS:
         found += [int(m) for m in pat.findall(text)]
     for m in PR_LIST_RE.finditer(text):
-        found += [int(x) for x in re.findall(r"\d{1,4}", m.group(2))]
+        found += [int(x) for x in re.findall(r"(?<!\w)\d{1,4}(?!\w)", m.group(2))]
     out: list[int] = []
     for n in found:
         if n not in out and n > 0:
@@ -171,6 +174,13 @@ def _norm_status(s: str) -> str:
 
 
 PARTIAL_RE = re.compile(r"\b(half|part|partly|rest|remaining|remainder|first round)\b", re.IGNORECASE)
+# What makes a ticket the owner's. "The owner decided" is an answer, not a question.
+OWNER_RE = re.compile(r"^needs[- ]owner\b|needs-triage|ready-for-human|owner action|question for the owner"
+                      r"|choice is the owner|\bowner[- ]decide\b|awaiting owner")
+ASKED_RE = re.compile(r"(?<!not )(?<!yet )\basked of the owner\b")
+DONE_WORDS = ("done", "resolved", "merged", "decided", "answered", "complete", "closed",
+              "build complete", "shipped", "fixed-on-main")
+BLOCKED_RE = re.compile(r"^(?:open\b[\s:,;\u2014\u2013-]*)?blocked\b")
 
 
 def classify(status: str, has_pr: bool) -> str:
@@ -178,16 +188,15 @@ def classify(status: str, has_pr: bool) -> str:
     s = _norm_status(status)
     if not s:
         return "open"
-    owner_words = ("needs-triage", "ready-for-human", "owner action", "question for the owner",
-                   "choice is the owner", "owner-decide", "owner decide", "awaiting owner")
-    if any(w in s for w in owner_words):
+    if OWNER_RE.search(s) or (ASKED_RE.search(s) and not s.startswith(DONE_WORDS)):
         return "needs owner"
     if s.startswith(("set aside", "parked", "deferred", "won't", "wont", "dropped")) or "deferred by owner" in s:
         return "parked"
+    if BLOCKED_RE.match(s):
+        return "open"
     if s.startswith(("ready-for-agent", "ready for agent", "ready")):
         return "ready"
-    if s.startswith(("done", "resolved", "merged", "decided", "answered", "complete", "closed",
-                     "build complete", "shipped", "fixed-on-main")):
+    if s.startswith(DONE_WORDS):
         if PARTIAL_RE.search(s.split("(was:")[0]) and not s.startswith(("done", "resolved")):
             return "in progress"
         return "done"
@@ -201,8 +210,27 @@ def classify(status: str, has_pr: bool) -> str:
 
 
 NONE_RE = re.compile(r"^\s*[\(\[]?\s*(?:(?:none|nothing|n/a)\b|[—–-](?:\s|$))", re.IGNORECASE)
-DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?Z?)?\b|\b\d{1,2}:\d{2}Z?\b")
+DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?Z?)?\b|\b\d{1,2}:\d{2}Z?\b"
+                     r"|\b\d{1,2} (?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?"
+                     r"|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b(?: \d{4}\b)?")
 PAREN_RE = re.compile(r"\([^()]*\)")
+# A ticket number has up to three digits and is never a piece of a longer number.
+_NUM = r"\d{1,3}(?!\d)"
+_TICKETS = rf"\btickets?\s+({_NUM}(?:(?:\s*(?:,|and\b|&))+\s*(?:tickets?\s+)?{_NUM})*)"
+TICKETS_RE = re.compile(r"(?<!see )" + _TICKETS, re.IGNORECASE)
+STATUS_WAITS_RE = re.compile(r"\b(?:after|waits? for)\s+(?:its\s+|the\s+)?" + _TICKETS, re.IGNORECASE)
+
+
+def ticket_numbers(pattern: re.Pattern, text: str) -> list[str]:
+    """Every number of every "tickets 87, 84 and 104" the pattern finds, dates left out."""
+    return [n for m in pattern.finditer(DATE_RE.sub(" ", text)) for n in re.findall(r"\d+", m.group(1))]
+
+
+def add_ticket_blockers(blockers: list[dict], nums: list[str]) -> None:
+    for n in nums:
+        ref = n.zfill(2)
+        if not any(b["kind"] == "ticket" and b["ref"] == ref for b in blockers):
+            blockers.append({"kind": "ticket", "ref": ref})
 
 
 def parse_blockers(raw: str) -> tuple[list[dict], str]:
@@ -214,9 +242,9 @@ def parse_blockers(raw: str) -> tuple[list[dict], str]:
     if not raw or NONE_RE.match(raw):
         return [], ""
     # ticket references that may sit inside brackets: markdown links, "ticket 31", "t23"
-    nums = re.findall(r"\[(\d{1,2})[^\]]*\]\(", raw)
-    nums += re.findall(r"(?<!see )\btickets?\s+(\d{1,2})\b", raw, flags=re.IGNORECASE)
-    nums += re.findall(r"\bt(\d{1,2})\b", raw)
+    nums = re.findall(rf"\[({_NUM})[^\]]*\]\(", raw)
+    nums += ticket_numbers(TICKETS_RE, raw)
+    nums += re.findall(rf"\bt({_NUM})\b", raw)
     text = re.sub(r"\[[^\]]*\]\([^)]*\)", " ", raw)
     for _ in range(3):
         text = PAREN_RE.sub(" ", text)
@@ -227,13 +255,10 @@ def parse_blockers(raw: str) -> tuple[list[dict], str]:
     t2 = re.sub(r"\b(?:PRs?|pull requests?)\s*#?\s*\d{1,4}", " ", text, flags=re.IGNORECASE)
     t2 = DATE_RE.sub(" ", t2)
     # ticket numbers: markdown links [07-x](07-x.md), "ticket 31", or a bare leading list "01, 02, 04"
-    lead = re.match(r"^\s*((?:\d{1,2}\s*(?:,|and|&|\s)\s*)*\d{1,2})\b", t2)
+    lead = re.match(r"^\s*((?:\d{1,3}\s*(?:,|and|&|\s)\s*)*\d{1,3})\b", t2)
     if lead:
-        nums += re.findall(r"\d{1,2}", lead.group(1))
-    for n in nums:
-        ref = n.zfill(2)
-        if not any(b["kind"] == "ticket" and b["ref"] == ref for b in blockers):
-            blockers.append({"kind": "ticket", "ref": ref})
+        nums += re.findall(r"\d+", lead.group(1))
+    add_ticket_blockers(blockers, nums)
     leftover = ""
     if not blockers:
         leftover = raw
@@ -345,6 +370,8 @@ def parse_ticket_text(text: str, fname: str, map_key: str, path: str, mtime: flo
     if t.category == "needs owner" or re.search(r"question for the owner", text, re.IGNORECASE):
         t.question = extract_question(text)
     t.blockers, t.blocker_text = parse_blockers(blocked)
+    if t.category in OPENISH:       # "ready-for-agent after tickets 84 and 88"
+        add_ticket_blockers(t.blockers, ticket_numbers(STATUS_WAITS_RE, status.split("(was:")[0]))
     return t
 
 
@@ -741,6 +768,16 @@ def verify(tickets: list[Ticket], prs: dict[int, dict] | None) -> None:
                 t.flags.append(f"done, but {t.crit_total - t.crit_done} of {t.crit_total} criteria unticked")
             if t.verified in OPENISH and t.crit_done == t.crit_total:
                 t.flags.append(f"not done, but all {t.crit_total} criteria ticked")
+    # pass 3: an open ticket that still waits is not ready, whatever its file says
+    for t in tickets:
+        if t.verified not in OPENISH:
+            continue
+        says_blocked = bool(BLOCKED_RE.match(_norm_status(t.status_raw)))
+        t.waiting = bool(_open(t.blockers)) or (says_blocked and not t.blockers)
+        if t.waiting:
+            t.verified = "open"
+        elif says_blocked and not t.blocker_text:
+            t.flags.append("says blocked, but everything it waits for is done")
 
 
 def _open(blockers: list) -> list[dict]:
@@ -749,7 +786,12 @@ def _open(blockers: list) -> list[dict]:
 
 
 def can_start(t: Ticket) -> bool:
-    return t.verified in OPENISH and not _open(t.blockers) and not t.blocker_text
+    return t.verified in OPENISH and not t.waiting and not t.blocker_text
+
+
+def num_key(num: str) -> list:
+    """Sort key that puts 11 before 104 (and A2 before A10)."""
+    return [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", num)]
 
 
 # ----------------------------------------------------------------------------
@@ -834,7 +876,7 @@ def _file_fields(t: dict) -> dict:
 
 
 def _verify_fields(t: dict) -> dict:
-    return {k: t[k] for k in ("verified", "stale", "flags", "suggest")}
+    return {k: t[k] for k in ("verified", "waiting", "stale", "flags", "suggest")}
 
 
 def _hash(obj) -> str:
@@ -935,10 +977,11 @@ function row(t, withMap){
   let fl = t.flags.map(f=>`<span class="flag">${esc(f)}</span>`).join('');
   if(t.stale) fl = `<span class="flag" title="should read: ${esc(t.suggest)}">file is stale</span>` + fl;
   if(s.safety==='can be lost') fl += `<span class="flag" title="${esc(s.safety_why)}">can be lost</span>`;
+  const wait = t.waiting ? ' <span class="bk no" title="something it waits for is not done">blocked</span>' : '';
   const changed = t.verified!==t.category ? ` <span class="muted" title="the file says ${esc(t.category)}">(file: ${esc(t.category)})</span>` : '';
   return `<tr>${withMap?`<td class="muted">${esc(s.name)}</td>`:''}<td class="id">${esc(t.num)}</td>`+
     `<td>${ttl}<span class="raw" title="${esc(t.status_raw)}">${md(t.status_raw.slice(0,220))}${t.status_raw.length>220?'…':''}</span></td>`+
-    `<td>${esc(t.kind)}</td><td>${badge(t.verified)}${changed}</td><td>${blockers(t)}</td><td>${crit}</td><td>${prs}</td><td>${fl}</td></tr>`;
+    `<td>${esc(t.kind)}</td><td>${badge(t.verified)}${wait}${changed}</td><td>${blockers(t)}</td><td>${crit}</td><td>${prs}</td><td>${fl}</td></tr>`;
 }
 const HEAD = m => `<thead><tr>${m?'<th>Map</th>':''}<th>#</th><th>Title · status line in the file</th><th>Kind</th><th>Verified</th><th>Blocked by</th><th>Criteria</th><th>Pull requests</th><th>Warnings</th></tr></thead>`;
 function visible(t){
@@ -948,7 +991,8 @@ function visible(t){
   if(state.q){const q=state.q.toLowerCase(); if(!(t.title+' '+t.status_raw+' '+t.num+' '+t.kind+' '+srcBy[t.map_key].name).toLowerCase().includes(q)) return false;}
   return true;
 }
-function order(a,b){return CATS.indexOf(a.verified)-CATS.indexOf(b.verified) || (a.num<b.num?-1:a.num>b.num?1:0);}
+const byNum = (a,b) => a.num.localeCompare(b.num, 'en', {numeric:true});
+function order(a,b){return CATS.indexOf(a.verified)-CATS.indexOf(b.verified) || byNum(a,b);}
 function render(){
   const rows = M.tickets.filter(visible);
   document.getElementById('count').textContent = rows.length + ' of ' + M.tickets.length + ' tickets';
@@ -957,7 +1001,7 @@ function render(){
     h = `<table>${HEAD(true)}<tbody>${rows.slice().sort((a,b)=>order(a,b)||a.map_key.localeCompare(b.map_key)).map(t=>row(t,true)).join('')}</tbody></table>`;
   } else {
     for(const s of M.sources){
-      const r = rows.filter(t=>t.map_key===s.key).sort((a,b)=>a.num<b.num?-1:a.num>b.num?1:0);
+      const r = rows.filter(t=>t.map_key===s.key).sort(byNum);
       if(!r.length) continue;
       const risk = s.safety!=='safe'?` <span class="risk ${s.safety==='can be lost'?'lost':'local'}">${esc(s.safety)}</span>`:'';
       h += `<h2 id="map-${esc(s.key)}">${esc(s.name)} <span class="muted">(${r.length})</span>${risk}</h2>`+
@@ -1063,7 +1107,7 @@ def render_html(model: dict, now: _dt.datetime) -> str:
     owner = [t for t in ts if t["verified"] == "needs owner"
              or (t["verified"] in OPENISH and re.search(r"owner action", t["blocked_raw"], re.I))]
     li = []
-    for t in sorted(owner, key=lambda t: (t["map_key"], t["num"])):
+    for t in sorted(owner, key=lambda t: (t["map_key"], num_key(t["num"]))):
         waiting = t["blocker_text"] or _open(t["blockers"])
         q = t["question"] or (("Waits for: " + t["blocked_raw"]) if waiting else t["status_raw"])
         li.append(f"<tr><td class='muted'>{_e(srcs[t['map_key']]['name'])}</td><td class='id'>{_e(t['num'])}</td>"
@@ -1073,15 +1117,15 @@ def render_html(model: dict, now: _dt.datetime) -> str:
                  + ("".join(li) or "<tr><td colspan=4 class='muted'>None.</td></tr>") + "</tbody></table>")
 
     # can start now
-    starts = [t for t in ts if t["verified"] in OPENISH and not _open(t["blockers"])
-              and not t["blocker_text"]]
+    starts = [t for t in ts if t["verified"] in OPENISH and not t["waiting"] and not t["blocker_text"]]
     li = []
-    for t in sorted(starts, key=lambda t: (t["map_key"], t["num"])):
+    for t in sorted(starts, key=lambda t: (t["map_key"], num_key(t["num"]))):
         cleared = ", ".join(b["label"] for b in t["blockers"])
         li.append(f"<tr><td class='muted'>{_e(srcs[t['map_key']]['name'])}</td><td class='id'>{_e(t['num'])}</td>"
                   f"<td><a href='{_e(t['file_url'])}'>{_md(t['title'])}</a></td><td>{_e(t['kind'])}</td>"
                   f"<td class='muted'>{('cleared: ' + _e(cleared)) if cleared else 'no blocker'}</td></tr>")
     parts.append(f"<h2>Can start now ({len(starts)})</h2><p class='sub'>Ready or open, with every blocker done. "
+                 "\u201cAfter ticket 12\u201d in a status line counts as a blocker. "
                  "A blocker written only in words is not counted as clear: those tickets are left out.</p>"
                  "<table><thead><tr><th>Map</th><th>#</th><th>Ticket</th><th>Kind</th><th>Blockers</th></tr></thead><tbody>"
                  + ("".join(li) or "<tr><td colspan=5 class='muted'>None.</td></tr>") + "</tbody></table>")

@@ -600,7 +600,7 @@
   ticket 128's `files_needed` names a file it reads, a path that is not relative flagged
   (File Out DAT writes its file, which is not listed). Of the 2,067 designs of the design
   corpus, 10 build differently, each one of these DATs with `file` set (5 from Track A, 5
-  from the new tests); the 58 Text, Table and Execute DATs that set `file` build as before,
+  from the new tests); the 57 Text, Table and Execute DATs that set `file` build as before,
   and no `td_validate` answer changed.
 - **The offline command line builds with the build `td_build_project` runs** (ticket 111;
   behaviour change for `Tools/offline Builder tools/td_build.py`; the tool's answers and files

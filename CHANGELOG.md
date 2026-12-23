@@ -34,6 +34,21 @@
     under the same name and in the same order. The 38 values a check of the design alone
     does not see are the sources a build gives a conversion operator from its first wire,
     each an expression.
+- **The engine reads the KB's operator list once** (ticket 178; no table and no answer
+  changes). Four modules take a table of their own out of `KB/operators.json` (36 MB): the
+  operator registry, the grounding check of `td_validate`, the index of build tokens and
+  the index of input limits. Each parsed the whole file for it, and every further registry
+  and grounding check parsed it again: twice when the server starts, twice more at the
+  first design, and some 400 times in one run of the tests.
+  - `MCP/engine/core/kb_operators.py` reads the list once for a process and keeps the texts
+    the four need, a tenth of the file, as tuples that no reader can change. The parsed
+    file is let go as before. A file that changed on disk is read again.
+  - A process needs 1.7 s of processor time for the four tables instead of 6.9 s, and
+    0.2 s for a further checker instead of 3.2 s (measured on a busy computer).
+  - The whole parsed file, which the parameter names come from (`param_names.load_kb`),
+    is still a reading of its own.
+  - Proof: the four tables of the KB in use (669 operators, 21,400 parameters) before and
+    after, with every text and in the same order, are the same byte for byte.
 - **A design may give a parameter value as `{"raw": X}`: X is written as it is** (ticket 105,
   menu check slice 3). No map, no repair and no judgement touches X, and it is never taken
   for an expression; the parameter's name is resolved like any other. The build names every

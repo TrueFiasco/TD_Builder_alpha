@@ -6,9 +6,9 @@ td_universal_parsed.json) and provides query methods for validation
 and parameter schema lookup.
 """
 
-import json
 from pathlib import Path
 from typing import Dict, List, Optional, Any
+from . import kb_operators as _kb_operators
 from .models import OperatorSpec, ParamSpec, OperatorFamily
 
 
@@ -67,18 +67,14 @@ class OperatorRegistry:
                 "Run `python scripts/fetch_vector_db.py` from the repo root to fetch the KB bundle."
             )
 
-        with open(self.registry_path, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-
-        operators_data = data.get("operators", [])
-
-        for op_data in operators_data:
-            if op_data.get("type") != "operator":
+        # Read once for all registries; the objects made from it here are this one's own.
+        for op_data in _kb_operators.entries(self.registry_path):
+            if op_data.type != "operator":
                 continue
 
-            name = op_data.get("name", "")
-            family_str = op_data.get("family", "")
-            summary = op_data.get("summary", "")
+            name = op_data.name
+            family_str = op_data.family
+            summary = op_data.summary
 
             # Parse family
             try:
@@ -98,13 +94,13 @@ class OperatorRegistry:
 
             # Parse parameters
             parameters = []
-            for param_data in op_data.get("parameters", []):
+            for param_data in op_data.parameters:
                 param_spec = ParamSpec(
-                    code=param_data.get("code", ""),
-                    display_name=param_data.get("display_name", ""),
-                    description=param_data.get("description", ""),
-                    section=param_data.get("section", ""),
-                    former_names=list(param_data.get("former_names") or [])
+                    code=param_data.code,
+                    display_name=param_data.display_name,
+                    description=param_data.description,
+                    section=param_data.section,
+                    former_names=list(param_data.former_names)
                 )
                 parameters.append(param_spec)
 
@@ -133,7 +129,7 @@ class OperatorRegistry:
             # ~64 ops; without this, a CORRECTLY-built op (real token) fails validation
             # because the registry only knew the display token. setdefault so a genuine
             # op already at that key is never clobbered.
-            build_token = op_data.get("build_token")
+            build_token = op_data.build_token
             if build_token and ":" in build_token and build_token != op_type:
                 if build_token not in self.operators:
                     self.operators[build_token] = operator_spec

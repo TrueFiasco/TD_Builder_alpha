@@ -3,6 +3,21 @@
 ## Unreleased
 
 ### Changed
+- **The Python expert's extension patterns** (ticket 120, the expertise half of ticket 46;
+  expertise data only, no skill text, no KB build input). `Agents/expertise/td_python.yaml`
+  gains what a live check on TouchDesigner 2025.33550 found about extensions and the KB
+  does not already hold. *Promotion*: every capitalised member is promoted, attributes as
+  well as methods; with the same name in two extensions the lower block wins; `ext.Name`
+  searches upward. *State*: what `StorageManager` keeps across a re-init and a copy, that a
+  `createProperty` value goes back to its start, that an expression follows a
+  `tdu.Dependency`, and that a plain attribute read by an expression never updates.
+  *Init*: the error on using an extension inside its own `__init__`, what `onInitTD` and
+  `onDestroyTD` can do, where a method's exception goes, and how one class DAT imports
+  another. The setup step no longer asks for a Re-Init pulse, which is not needed, and
+  names the `mod` form that fails. The code pattern "State management" is removed: it kept
+  state on `self`, which every re-init empties. The file goes from 13,491 to 15,230
+  characters, under the 16,000 at which the expert loader cuts a file, so it still arrives
+  whole; the Python expert's build prompt stays two parts.
 - **How-to skill: the Python lines that waited for the split** (ticket 120, the skill half
   of ticket 46 and part of ticket 05; guidance text only). `Agents/td-builder-howto/python.md`
   gains two sections and a title that names them. *Extensions*: an extension that failed to
@@ -370,6 +385,12 @@
 - **Network-pattern shaders sample `vUV.st`** (ticket 54): five lines in
   `td_network_patterns.yaml` that did not compile now do (checked on 2025.33550);
   `tests/unit/test_expertise_network_patterns.py` is new.
+- **The how-to skill has a file for panels and palette components** (ticket 121, the waiting
+  half of ticket 47). The new `ui.md` says to load a palette component from its `.tox` and
+  never to rebuild one by cloning (a Lister rebuilt that way is dead, with no error), and that
+  a Lister's `Sortcols` and `Filtercols` take column numbers. `SKILL.md` names the file in its
+  table. Both facts were seen on 2025.33550 and have a KB recipe that takes effect at the next
+  KB rebuild. The correction ticket 47 asks for in `ui_design_patterns.yaml` was made before.
 - **The how-to skill is a short core with seven files beside it** (ticket 112). Claude Code
   puts back only the first 5,000 tokens of a skill after a context compaction, and more than
   half of `td-builder-howto` lay after that point. Its `SKILL.md` goes from 41,893 to 15,023
@@ -405,6 +426,17 @@
   operators are written as TouchDesigner names them (`toptoCHOP`); placement examples
   step 150. The skill lint gained `file-reached`: every Markdown file in a skill folder
   must be reached by links from its `SKILL.md`.
+- **The how-to skill: the last lines of ticket 05, and `glsl.md` says things once** (ticket
+  122). Rule 5 says what `./name` means in a parameter, that a path that finds nothing gives a
+  warning at most, and where a relative file path starts. `layout.md` says which edges `nodeX`
+  and `nodeY` are and that a component is wider than the usual step. `glsl.md` says that a new
+  GLSL operator brings its own DATs and that its parameter, not a name, tells which one holds
+  the shader; the check by hand no longer repeats what rule 2 above it says. The core's tool
+  table names `get_top_info` for a look at a POP, and its table of files says what `live.md`,
+  `glsl.md`, `python.md` and `pops-and-rendering.md` hold now. `ui.md` gains the two lines
+  kept from the files quarantined on 2026-12-18 (ticket 25): a speed control goes through a
+  Speed CHOP, because time multiplied by a speed jumps when the control moves; and every
+  control is tried at its minimum and maximum before a piece is called done.
 - **`td-network-analysis` is a short skill with one job** (ticket 22): reading a `.toe` /
   `.tox` the agent did not build and explaining it with `expand_toe_file`, in 5,167
   characters instead of 16,285. Its folder is renamed from `Agents/td_network_analysis`
@@ -653,6 +685,39 @@
   through `td_build_project`" now says it is about `.toe`/`.tox` files: on the
   live server it read as forbidding scripts. Session primers and the two builder
   expert prompts match.
+- **A parameter a design leaves out starts where a new operator starts** (ticket 101, the
+  builder half; it takes effect with a KB that holds `starts_at`, which the published KB
+  0.2.2 does not, so no build changes until the next KB is in use). TouchDesigner gives a
+  parameter that a file leaves out its declared default. An operator made in TouchDesigner
+  starts elsewhere on some parameters: time slicing is on for a new Lag CHOP, a new Camera
+  COMP stands at `tz` 5, a new Render TOP is 1280 x 720, a new Execute DAT is set to
+  Python. So a design built to a file and the same design made live did not start alike.
+  Both builders now write that value for every parameter the design leaves out, when the KB
+  in use records it (`starts_at` with `val` or `expr`, the KB half of the ticket).
+  - *One module, one call.* `MCP/engine/core/starting_values.py` reads the field and
+    completes the finished `.parm` file of each node of the design. Both builders call it
+    once, in the tail they share, after the last operator is written. A name that has a
+    line in the file keeps it: a value the design sets, in any form the design reader
+    takes, is never written again, and neither is a line the builder writes on its own (the
+    link to a docked DAT, a file link, the uniforms of a GLSL TOP).
+  - *Never written:* a value the KB marks `points_at`, or that names one operator inside
+    the component (`./back` on a Slider COMP) or a component of TouchDesigner's own
+    (`op.TDTox...`, `/sys/...`); an expression that reads an extension (`me.EncloseOPs` on
+    an Annotate COMP); the link to a helper DAT (`callbacks`: the docking table writes it
+    with the DAT); a field of a sequence block (the points of a Line POP, ticket 102); a
+    parameter marked `machine_menu`; a value equal to the declared default. A palette
+    component and an `external_tox` placeholder get none, and neither does a node the build
+    makes itself (the root, a helper DAT).
+  - *On the values of the KB half* (199 on 135 operators, measured on TouchDesigner
+    2025.33550): a design holding all 135 operators is built with 182 of them on 132
+    operators (CHOP 88, COMP 41, TOP 35, DAT 17, MAT 1), the same in both builders; 17 are
+    left out.
+  - *The answer* of `td_build_project` says `starting_values_written` when the count is
+    above 0. With a KB without the field it has the text it had, and so has every built
+    file. `td_validate` is unchanged.
+  - *Tests:* `tests/engine/test_starting_values.py`, 138 tests on a small KB of their own
+    (82 of them need no KB). Two hold the rules against the tracked values of the KB
+    half (`kb_build/corrections_data/starting-values-2025.33550.json`).
 
 ### Added
 - **The KB's guide pages reach the agent** (ticket 56; owner ruling 2026-12-23: "stub by

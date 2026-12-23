@@ -68,7 +68,7 @@ referencing:
 
     - name: "iop"
       description: "Internal operator shortcut: set iop0shortcut and iop0op ('./kid', a path from the component's own network) on the component; works only inside it"
-      example: "iop.Kid.par.const1value"
+      example: "iop.Kid.par.const1value; ipar.Kid.const1value reads the same parameter"
 
   # Common mistakes
   common_errors:
@@ -316,26 +316,33 @@ extensions:
   promotion:
     description: "Call a promoted member on the component itself: op('comp').MyMethod()"
     setup:
-      - "Set Extension Object (ext0object) to op('./MyClass').module.MyClass(me), where MyClass is the Text DAT in the component that holds the class. 'op.MyClass' does not work: it raises AttributeError."
-      - "Set Promote Extension (ext0promote) to On, then pulse Re-Init Extensions (reinitextensions)"
+      - "Set Extension Object (ext0object) to op('./MyClass').module.MyClass(me), where MyClass is the Text DAT in the component that holds the class. 'op.MyClass' does not work: it raises AttributeError. me.mod.MyClass.MyClass(me) works too; bare mod.MyClass.MyClass(me) fails (ModuleNotFoundError)."
+      - "Set Promote Extension (ext0promote) to On. No Re-Init pulse is needed: a change of an extension parameter or of the DAT's text re-inits by itself"
       - "Promoted: op('comp').MyMethod(). Not promoted: op('comp').ext.MyClass.MyMethod()"
       - "A wrong Extension Object fails quietly: errors() stays empty, the traceback is only in the component's scriptErrors()"
+    # The rest of this section was seen on TouchDesigner 2025.33550 only.
+    rules:
+      - "Every capitalised member is promoted, attributes as well as methods. Lowercase members are reached only through .ext.MyClass"
+      - "The same promoted name in two extensions: the lower block wins; the other is still reached through .ext.<its class>"
+      - "ext.MyClass searches upward: every operator inside the component reaches it, the component's own parent does not"
+
+  # Where state lives, and what an expression follows
+  state:
+    - "Everything on self is lost at every re-init (extension code edit, extension parameter change, pulse); a copy starts new too"
+    - "StorageManager(self, ownerComp, storedItems), from TDStoreTools, keeps its items across a re-init and a copy, in the component's storage under '<ClassName>Stored'. An item with property: True is a promoted member; with dependable: True an expression that reads it updates"
+    - "TDF.createProperty(self, 'Prop', value=0, dependable=True, readOnly=False), with import TDFunctions as TDF: a promotable property that expressions follow. It is back at value after every re-init and in a copy. With readOnly=True set it through self._Prop.val"
+    - "self.Dep = tdu.Dependency(0): an expression op('comp').Dep follows self.Dep.val = 6"
+    - "A plain attribute read by an expression never updates: after comp.Plain = 4, op('comp').Plain still gives the old value, silently. Use one of the three above"
+
+  init:
+    - "Using the extension inside its own __init__ (ownerComp.MyMethod()) raises 'Cannot use an extension during its initialization'"
+    - "onInitTD(self) runs once after each init. A promoted member of another extension still raises there; self.ownerComp.ext.Other.Method() works"
+    - "onDestroyTD(self) runs on the old object at every re-init"
+    - "An exception in a method goes to the caller only; nothing is recorded on the component"
+    - "A class DAT imports another in the same component by name (from BaseExt import BaseExt); one in another component needs op('<path>').module"
 
   # Common extension patterns
   patterns:
-    - name: "State management"
-      description: "Store and manage component state. Everything on self is lost at every re-init (extension code edit, extension parameter change, copy); StorageManager from TDStoreTools keeps items"
-      code: |
-        def __init__(self, ownerComp):
-            self.ownerComp = ownerComp
-            self._state = {}
-
-        def SetState(self, key, value):
-            self._state[key] = value
-
-        def GetState(self, key, default=None):
-            return self._state.get(key, default)
-
     - name: "Event broadcasting"
       description: "Notify other components of events"
       code: |

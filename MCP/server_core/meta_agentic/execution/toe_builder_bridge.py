@@ -186,6 +186,8 @@ _ITEM_LISTS = _import_engine_core("item_lists", "take")
 _LAYOUT = _import_engine_core("node_layout", "auto_positions")
 # What a build of a design has to write, and the check that it did (ticket 78).
 _PARTS = _import_engine_core("design_parts", "settle")
+# Where a new operator starts on a parameter the design leaves out (ticket 101).
+_STARTS = _import_engine_core("starting_values", "write")
 TILE_W, TILE_H = _LAYOUT.TILE_W, _LAYOUT.TILE_H
 COMP_TILE_W, COMP_TILE_H = _LAYOUT.COMP_TILE_W, _LAYOUT.COMP_TILE_H
 
@@ -627,6 +629,7 @@ class ToeBuilderBridge:
         self._declared_wires = set()
         self._written_wires = set()
         self.wires_written = 0         # wire rows written (.n inputs lines + compinputs rows)
+        self.starting_values = 0       # starting values written for left-out parameters
         self._wires_normalized = False # set once _prepass_design_comps rebuilt self.connections
         # Standalone = embed DAT text, link nothing; else link files relatively. Each build
         # entry point sets it from the design: default True for .toe and .tox (ticket 72).
@@ -867,6 +870,10 @@ class ToeBuilderBridge:
         references (Round-4 #1) — `<project>.components.md` in the output dir. Each entry is
         a reusable, file-backed component; this makes the project self-documenting and is the
         place a component manifest (inputs/outputs/params) is surfaced (extended in #1b)."""
+        # Ticket 101, the one call for both builders: a parameter the design leaves out
+        # starts where a new operator starts, when the KB in use says where.
+        self.starting_values = _STARTS.write(getattr(self, "_parts", None), self.project_dir,
+                                             _parm_line)
         # Both builders (.toe here, .tox in ToxBuilder.build_tox) call this right after the
         # last operator is written and before collapsing, so it is the one place every
         # declared wire, and every operator and text of the design (ticket 78), can be

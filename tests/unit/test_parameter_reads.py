@@ -154,6 +154,28 @@ def test_an_expression_keeps_its_old_shape(svc):
     assert d["_expressions"]["offset"] == {"mode": "expression", "expr": "absTime.seconds"}
 
 
+def test_what_expressions_gives_is_accepted_when_it_is_sent_back(svc, monkeypatch):
+    """A session puts a parameter back with the entry it read. The client checks such an
+    object before it sends it (ticket 190): none of these may be stopped."""
+    class Broken(_Par):
+        def eval(self):
+            raise ValueError("NoneType has no attribute 'chan1'")
+
+    node = _node()
+    node._pars += [Broken("tx", 0, "EXPRESSION", expr="op('gone')['chan1']"),
+                   _Par("ty", 1.0, "BIND", expr="an unused expression",
+                        bindExpr="op('src').par.value1")]
+    monkeypatch.setattr(api.td, "op", lambda p: node)
+    entries = svc.get_node_detail(node.path)["data"]["_expressions"]
+    assert set(entries) == {"amp", "offset", "rough", "cellpar", "tx", "ty"}
+    assert "eval_error" in entries["tx"] and set(entries["ty"]) == {"mode", "expr", "bindExpr"}
+    rows = {row.name: row for row in live.LIVE_TOOLS}
+    assert rows["update_td_node_parameters"].refuse(
+        {"node_path": node.path, "properties": entries}) is None
+    assert rows["create_td_node"].refuse(
+        {"parent_path": "/project1", "node_type": "noiseTOP", "parameters": entries}) is None
+
+
 def test_without_arguments_every_parameter_and_every_old_key(svc):
     d = svc.get_node_detail("/project1/tgt")["data"]
     for key in ("id", "name", "path", "opType", "properties"):

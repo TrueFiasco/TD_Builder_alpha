@@ -26,8 +26,10 @@ import td
 from utils.logging import log_message
 from utils.td_errors import (
     ENGINE_BLIND_NOTE,
+    KINDS,
     collect,
     glsl_failure_text,
+    glsl_unread_note,
     is_interface_path,
     repeats_script_error,
     script_error_text,
@@ -61,6 +63,7 @@ _RECORD_KIND = {
     "error": "op_errors",
     "warning": "op_warnings",
     "glsl_compile": "glsl_compile_failure",
+    "glsl_info": "glsl_compile_failure",
     "engine": "engine_status",
     "script": "script_error",
 }
@@ -169,6 +172,8 @@ class ErrorMonitorService:
                 severity = "warning"
             elif kind == "glsl_compile":
                 message = glsl_failure_text(message)
+        elif kind == "glsl_info":
+            message = glsl_failure_text(message)
         elif kind == "script":
             record["docked_to"] = finding["docked_to"]
             message = script_error_text(finding)
@@ -201,7 +206,8 @@ class ErrorMonitorService:
     # ------------------------------------------------------------------
 
     def _collect_all_errors(
-        self, scope_path: Optional[str] = None, include_interface: bool = True
+        self, scope_path: Optional[str] = None, include_interface: bool = True,
+        kinds: Tuple[str, ...] = KINDS,
     ) -> Tuple[List[Dict[str, Any]], int, Dict[str, Any]]:
         """Error DAT rows and the collector's findings as one list of records.
 
@@ -211,7 +217,8 @@ class ErrorMonitorService:
         repeats a failed callback is dropped (the callback's record carries the
         whole traceback), and records with the same source, message and absframe
         are one. ``notes`` says what was read: how many Error DATs, how many
-        entries errors() and warnings() held, the Engine COMPs in scope.
+        entries errors() and warnings() held, the Engine COMPs in scope, the GLSL
+        COMPs whose shader was not checked. ``kinds`` as in the collector.
         """
         scope_op = td.op(scope_path) if scope_path else td.root
         notes: Dict[str, Any] = {
@@ -237,7 +244,8 @@ class ErrorMonitorService:
         kept: List[Dict[str, Any]] = []
         left_out: List[Dict[str, Any]] = []
         if scope_op is not None:
-            collected = collect(scope_op, td, recurse=True, include_interface=include_interface)
+            collected = collect(scope_op, td, recurse=True,
+                                include_interface=include_interface, kinds=kinds)
             fallback = str(getattr(scope_op, "path", "/"))
             notes["op_errors_lines"] = collected["read"]["errors"]
             notes["op_warnings_lines"] = collected["read"]["warnings"]
@@ -249,6 +257,9 @@ class ErrorMonitorService:
                 notes["engine_note"] = ENGINE_BLIND_NOTE
             if collected["engine_unread"]:
                 notes["engine_status_unread"] = collected["engine_unread"]
+            if collected["glsl_unread"]:
+                notes["glsl_not_checked"] = collected["glsl_unread"]
+                notes["glsl_note"] = glsl_unread_note(collected["glsl_unread"])
             notes["script_errors"] = collected["read"]["script"]
 
             # An Error DAT row that says what a failed callback says is dropped,
@@ -389,8 +400,10 @@ class ErrorMonitorService:
         """Filter aggregated records for Python-flavored exceptions (failed
         callbacks first). ``include_interface`` as in get_cook_errors."""
         try:
+            # No shader finding is wanted here, so no shader is compiled for one.
             records, interface_left_out, notes = self._collect_all_errors(
-                include_interface=include_interface)
+                include_interface=include_interface,
+                kinds=tuple(k for k in KINDS if k != "glsl_info"))
             records = sorted(records, key=lambda r: r.get("kind") != "script_error")
 
             exceptions: List[Dict[str, Any]] = []

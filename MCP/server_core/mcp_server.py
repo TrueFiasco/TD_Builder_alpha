@@ -3931,7 +3931,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             # Ticket 151: no design, or one no build would read whole, is refused here,
             # before its types are judged and before a background build starts.
             refusal = (_no_design_given(arguments)
-                       or _the_design_itself(network_design or design)[1])
+                       or _the_design_itself(network_design or design)[1]
+                       or _with_table_data({}, table_data)[1])
             if refusal:
                 return [TextContent(type="text", text=json.dumps(refusal))]
 

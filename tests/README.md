@@ -5,7 +5,7 @@ quality-measurement harness lives in the dev repo, not the release).
 
 ## Run it
 ```powershell
-py -3.11 -m pytest tests\acceptance tests\measure -q     # ~34 checks
+py -3.11 -m pytest tests\acceptance tests\measure -q     # 54 checks
 ```
 
 - **Offline checks** (server identity, tool inventory, KB search, `td_validate`/`td_convert`/
@@ -17,6 +17,9 @@ py -3.11 -m pytest tests\acceptance tests\measure -q     # ~34 checks
   open project (inside a throwaway sandbox container) and P20 writes a file beside it, so a
   reachable port alone is not treated as consent. To keep a run away from an open
   TouchDesigner altogether, set `TD_API_URL=http://127.0.0.1:9`.
+- A pull request that adds or removes a live check updates
+  [`docs/WHAT_IS_TESTED.md`](../docs/WHAT_IS_TESTED.md) in the same pull request. The docs lint
+  fails when a live probe is not named there.
 - The first KB-dependent test loads the knowledge base (about half a minute).
 
 ## Layout

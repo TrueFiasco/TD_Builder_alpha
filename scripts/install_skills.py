@@ -30,8 +30,12 @@ What it never does:
     folder on purpose (its files are backed up first);
   * overwrite a copy someone edited after the install, unless ``--force``
     (the edited files are backed up first);
-  * delete a file it did not write, delete a whole folder in one go, or write
-    through a link or junction;
+  * delete a file it did not write, or delete a whole folder in one go;
+  * write or delete in a skill folder that is, or holds anywhere inside it, a
+    link or junction, or write a backup through a linked backups folder;
+  * follow a manifest entry out of its skill folder: a manifest that lists a
+    file outside its skill's folder, or a skill that is not a plain folder
+    name, stops the run before anything is changed;
   * write inside the repo it reads from.
 
 Backups are zip files in ``.td-builder-skills-backups/`` in the skills folder.
@@ -69,7 +73,7 @@ import subprocess
 import sys
 import zipfile
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -97,6 +101,11 @@ _ANY_MARKER = "<!-- Installed copy"
 
 class InstallerError(Exception):
     """A problem that stops the whole run (bad manifest, bad target)."""
+
+
+class UnsafePath(OSError):
+    """A write or delete that would leave a skill folder or go through a link.
+    An OSError, so a command reports it for that skill like any failed write."""
 
 
 # ---------------------------------------------------------------------------
@@ -341,6 +350,76 @@ def is_link(p: Path) -> bool:
     return bool(getattr(st, "st_file_attributes", 0) & 0x400)  # REPARSE_POINT
 
 
+def stays_inside(folder: Path, rel: object) -> bool:
+    """Whether ``rel``, a manifest file entry, names a file inside ``folder``:
+    a relative posix path with no empty, ``.`` or ``..`` part and no root or
+    drive, that the operating system also reads as a path below ``folder``,
+    not the folder itself (``os.path.abspath`` applies Windows' own trimming
+    of trailing dots and spaces: ``".. "`` reads as the folder). Links are not
+    looked at here; see ``managed_path``."""
+    if not isinstance(rel, str) or not rel or "\0" in rel:
+        return False
+    if rel.startswith("/") or any(part in ("", ".", "..") for part in rel.split("/")):
+        return False
+    if os.name == "nt" and ("\\" in rel or PureWindowsPath(rel).anchor):
+        return False
+    base = os.path.normcase(os.path.abspath(folder)).rstrip(os.sep) + os.sep
+    full = os.path.normcase(os.path.abspath(os.path.join(folder, rel))).rstrip(os.sep)
+    return full.startswith(base)
+
+
+def managed_path(folder: Path, rel: str) -> Path:
+    """``folder / rel``, for a file this script writes or deletes. Raises
+    UnsafePath when ``rel`` leaves ``folder``, or when ``folder`` or anything
+    on the way down to the file, the file included, is a link or junction."""
+    if not stays_inside(folder, rel):
+        raise UnsafePath(f"{rel!r} is outside the skill folder {folder}")
+    steps = [folder]
+    for part in rel.split("/"):
+        steps.append(steps[-1] / part)
+    for p in steps:
+        if is_link(p):
+            raise UnsafePath(f"{p} is a link or junction; nothing is written or "
+                             "deleted through it")
+    return steps[-1]
+
+
+def scan(folder: Path) -> tuple[list[str], list[str]]:
+    """(files, links) under ``folder``, as sorted folder-relative posix paths.
+    A link or junction goes in ``links`` and is never walked into. Not
+    ``os.walk``: on Windows it walks into junctions even with followlinks=False."""
+    files: list[str] = []
+    links: list[str] = []
+    if is_link(folder) or not folder.is_dir():
+        return files, links
+    todo = [folder]
+    while todo:
+        with os.scandir(todo.pop()) as entries:
+            for e in entries:
+                p = Path(e.path)
+                rel = p.relative_to(folder).as_posix()
+                if is_link(p):
+                    links.append(rel)
+                elif e.is_dir(follow_symlinks=False):
+                    todo.append(p)
+                else:
+                    files.append(rel)
+    return sorted(files), sorted(links)
+
+
+def link_refusal(folder: Path) -> str | None:
+    """Why a skill folder must be left alone, or None. Nothing is written or
+    deleted in a folder that is, or holds anywhere inside it, a link or
+    junction: a write or delete there could land outside the folder."""
+    if is_link(folder):
+        return "the folder is a link or junction"
+    links = scan(folder)[1]
+    if not links:
+        return None
+    what = "is a link or junction" if len(links) == 1 else "are links or junctions"
+    return f"{_list(links)} inside the folder {what}"
+
+
 def load_manifest(target: Path) -> dict:
     path = target / MANIFEST_NAME
     if not path.exists():
@@ -356,7 +435,31 @@ def load_manifest(target: Path) -> dict:
     if data.get("format", 0) > MANIFEST_FORMAT:
         raise InstallerError(f"the manifest {path} was written by a newer installer "
                              f"(format {data.get('format')}). Nothing was changed.")
+    # A damaged or edited manifest must not steer a delete out of the skill
+    # folders: every name and file it lists is checked before anything runs.
+    for name, entry in data["skills"].items():
+        if not SKILL_NAME_RE.fullmatch(name):
+            raise InstallerError(f"the manifest {path} lists a skill whose name is not a "
+                                 f"plain folder name: {name!r}. Nothing was changed; fix or "
+                                 "move that file first.")
+        files = entry.get("files", {}) if isinstance(entry, dict) else None
+        if not isinstance(files, dict) or not all(isinstance(i, dict) for i in files.values()):
+            raise InstallerError(f"the manifest {path} is not in the expected shape "
+                                 f"(skill {name}). Nothing was changed.")
+        for rel in files:
+            if not stays_inside(target / name, rel):
+                raise InstallerError(f"the manifest {path} lists a file outside the folder "
+                                     f"of skill {name}: {rel!r}. Nothing was changed; fix "
+                                     "or move that file first.")
     return data
+
+
+def refuse_linked_backups_folder(target: Path) -> None:
+    bdir = target / BACKUP_DIR_NAME
+    if is_link(bdir):
+        raise InstallerError(f"the backups folder {bdir} is a link or junction; nothing is "
+                             "written through it. Nothing was changed; remove the link (not "
+                             "what it points at) first.")
 
 
 def _atomic_write(path: Path, data: bytes) -> None:
@@ -375,16 +478,13 @@ def save_manifest(target: Path, manifest: dict) -> Path:
 
 
 def _files_on_disk(folder: Path) -> list[str]:
-    out = []
-    for root, dirs, files in os.walk(folder, followlinks=False):
-        dirs[:] = sorted(dirs)
-        for f in files:
-            out.append((Path(root) / f).relative_to(folder).as_posix())
-    return sorted(out)
+    return scan(folder)[0]
 
 
 def backup(target: Path, name: str, folder: Path, files: list[str], stamp: str) -> Path:
     bdir = target / BACKUP_DIR_NAME
+    if is_link(bdir):  # the commands refuse this up front; this is the backstop
+        raise UnsafePath(f"the backups folder {bdir} is a link or junction")
     bdir.mkdir(parents=True, exist_ok=True)
     zpath = bdir / f"{name}-{stamp}.zip"
     n = 1
@@ -400,19 +500,23 @@ def backup(target: Path, name: str, folder: Path, files: list[str], stamp: str) 
 
 
 def _remove_file_and_empty_parents(folder: Path, rel: str) -> None:
-    p = folder / rel
-    if p.is_file() and not is_link(p):
+    """Delete ``folder / rel``, a file this script wrote, then each folder
+    above it, up to and including ``folder``, that this leaves empty. Raises
+    UnsafePath for a path out of ``folder`` or through a link, whatever the
+    caller checked. The walk up takes one step per part of ``rel``, so it ends."""
+    p = managed_path(folder, rel)
+    if p.is_file():
         p.unlink()
-    parent = p.parent
-    while True:
+    parts = rel.split("/")
+    for i in range(len(parts) - 1, -1, -1):
+        d = folder.joinpath(*parts[:i])
         try:
-            if parent.exists() and not any(parent.iterdir()):
-                parent.rmdir()
+            if d.exists():
+                if any(d.iterdir()):
+                    break
+                d.rmdir()
         except OSError:
             break
-        if parent == folder:
-            break
-        parent = parent.parent
 
 
 def _inside(child: Path, parent: Path) -> bool:
@@ -523,13 +627,14 @@ def _write_skill(ctx: Context, skill: RepoSkill, folder: Path, commit: Commit,
         links += n
         entry_files[rel] = {"sha256": sha256(out), "source_sha256": source_sha256(data)}
         if not dry_run:
-            _atomic_write(folder / rel, out)
+            _atomic_write(managed_path(folder, rel), out)
     return entry_files, links
 
 
 def cmd_install(ctx: Context, wanted: list[str] | None, adopt: list[str], force: bool,
                 prune: bool, dry_run: bool) -> int:
     manifest = load_manifest(ctx.target)
+    refuse_linked_backups_folder(ctx.target)
     selected, unknown = _select(ctx, wanted)
     refused = bool(unknown)
     changed = False
@@ -546,12 +651,14 @@ def cmd_install(ctx: Context, wanted: list[str] | None, adopt: list[str], force:
         commit = source_commit(ctx.repo, skill.rel)
         label = f"  {skill.name}:"
 
-        if is_link(folder):
-            ctx.say(f"{label} the folder is a link or junction; left alone (never written through)")
+        why = link_refusal(folder)
+        if why:
+            ctx.say(f"{label} {why}; left alone (never written or deleted through)")
             refused = True
             continue
 
         backup_note = ""
+        to_back_up: tuple[str, list[str]] | None = None   # (which, files)
         if entry is None:
             if folder.exists():
                 if skill.name not in adopt:
@@ -560,9 +667,7 @@ def cmd_install(ctx: Context, wanted: list[str] | None, adopt: list[str], force:
                             f"{skill.name} to take it over (its files are backed up first).")
                     refused = True
                     continue
-                if not dry_run:
-                    z = backup(ctx.target, skill.name, folder, _files_on_disk(folder), ctx.stamp)
-                    backup_note = f"; the old files are backed up in {z.relative_to(ctx.target).as_posix()}"
+                to_back_up = ("old", _files_on_disk(folder))
                 action = "adopted and updated"
             else:
                 action = "installed"
@@ -578,13 +683,16 @@ def cmd_install(ctx: Context, wanted: list[str] | None, adopt: list[str], force:
             if d.copy_ok and d.repo_ok:
                 ctx.say(f"{label} up to date (commit {entry.get('commit_short') or 'unknown'})")
                 continue
-            if d.edited and not dry_run:
-                z = backup(ctx.target, skill.name, folder, d.edited, ctx.stamp)
-                backup_note = f"; the edited files are backed up in {z.relative_to(ctx.target).as_posix()}"
+            if d.edited:
+                to_back_up = ("edited", d.edited)
             action = "updated"
             old_files = entry.get("files", {})
 
         try:
+            if to_back_up and not dry_run:
+                z = backup(ctx.target, skill.name, folder, to_back_up[1], ctx.stamp)
+                backup_note = (f"; the {to_back_up[0]} files are backed up in "
+                               f"{z.relative_to(ctx.target).as_posix()}")
             files, links = _write_skill(ctx, skill, folder, commit, dry_run)
             # Files this script wrote before that the repo no longer has. An edited
             # one was refused above, or backed up with --force.
@@ -641,8 +749,9 @@ def _remove_managed(ctx: Context, manifest: dict, name: str, force: bool, dry_ru
     entry = manifest["skills"][name]
     folder = ctx.target / name
     label = f"  {name}:"
-    if is_link(folder):
-        ctx.say(f"{label} the folder is a link or junction; left alone")
+    why = link_refusal(folder)
+    if why:
+        ctx.say(f"{label} {why}; left alone (never written or deleted through)")
         return False
     d = drift_of(entry, folder, None)
     if d.edited and not force:
@@ -651,11 +760,16 @@ def _remove_managed(ctx: Context, manifest: dict, name: str, force: bool, dry_ru
         return False
     note = ""
     if not dry_run:
-        if d.edited:
-            z = backup(ctx.target, name, folder, d.edited, ctx.stamp)
-            note = f"; the edited files are backed up in {z.relative_to(ctx.target).as_posix()}"
-        for rel in entry.get("files", {}):
-            _remove_file_and_empty_parents(folder, rel)
+        try:
+            if d.edited:
+                z = backup(ctx.target, name, folder, d.edited, ctx.stamp)
+                note = f"; the edited files are backed up in {z.relative_to(ctx.target).as_posix()}"
+            for rel in entry.get("files", {}):
+                _remove_file_and_empty_parents(folder, rel)
+        except OSError as e:
+            ctx.say(f"{label} removing failed ({e}); some of its files may be gone already. "
+                    "Fix the cause, then run the command again.")
+            return False
         if folder.exists():
             try:
                 folder.rmdir()
@@ -669,6 +783,7 @@ def _remove_managed(ctx: Context, manifest: dict, name: str, force: bool, dry_ru
 
 def cmd_uninstall(ctx: Context, wanted: list[str] | None, force: bool, dry_run: bool) -> int:
     manifest = load_manifest(ctx.target)
+    refuse_linked_backups_folder(ctx.target)
     names = wanted or sorted(manifest["skills"])
     refused = False
     changed = False
@@ -734,8 +849,9 @@ def cmd_check(ctx: Context, wanted: list[str] | None) -> int:
             else:
                 ctx.say(f"{label} not installed")
             continue
-        if is_link(folder):
-            ctx.say(f"{label} the folder is now a link or junction; not checked")
+        why = link_refusal(folder)
+        if why:
+            ctx.say(f"{label} {why}; not checked")
             drift = True
             continue
         if not folder.is_dir():

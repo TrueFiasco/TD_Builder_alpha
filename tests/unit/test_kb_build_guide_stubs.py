@@ -63,12 +63,17 @@ def _index(concepts, pages):
     return IC.GuideIndex(concepts, {"pages": pages})
 
 
+# A stub for a page none of these tests' records is: a stub file with no stub stops the
+# build (ticket 125), and this one changes no entry.
+ELSEWHERE = {"Elsewhere.htm": _entry("Elsewhere", "A page no record of these tests has.")}
+
+
 def _built(tmp_path, monkeypatch, concepts, pages, yaml_text=""):
     haiku = tmp_path / "haiku_output"
     haiku.mkdir()
     (haiku / "concept_semantic_descriptions.yaml").write_text(yaml_text, encoding="utf-8")
     stubs = tmp_path / "guide_stubs.json"
-    stubs.write_text(json.dumps({"pages": pages}), encoding="utf-8")
+    stubs.write_text(json.dumps({"pages": {**ELSEWHERE, **pages}}), encoding="utf-8")
     monkeypatch.setattr(C, "HAIKU", haiku)
     monkeypatch.setattr(IC, "GUIDE_STUBS", stubs)
     monkeypatch.setattr(IC, "CONCEPT_NOTES", {}, raising=False)
@@ -224,11 +229,57 @@ def test_a_stub_file_of_the_wrong_shape_stops_the_build(content, tmp_path, monke
         IC.GuideIndex.load([_rec("Extensions", "Extensions.htm")])
 
 
-def test_a_stub_file_with_no_stubs_lets_the_build_run(tmp_path, monkeypatch):
+# --- ticket 125: a stub file with no stub stops the build too ------------------------------
+# The server reads these files without a fault and goes on without stubs, saying so in one
+# line. A build that did the same wrote every page's first sentences in place of its stub
+# and printed nothing (review finding 44: twelve of 41 shapes). The last three are the
+# likely hand edits: every entry under a wrong key, the entries with no key around them,
+# the stub field renamed.
+_TWO = {"Extensions.htm": _entry("Extensions", "Python classes on a COMP."),
+        "Instance.htm": _entry("Instance", "One geometry drawn many times.")}
+NO_STUBS = {
+    "a list": "[]", "a text": '""', "0": "0", "false": "false", "null": "null", "{}": "{}",
+    '"pages" 0': '{"pages": 0}', '"pages" a text': '{"pages": ""}',
+    '"pages" a list': '{"pages": []}', '"pages" empty': '{"pages": {}}',
+    'the entries under "page"': json.dumps({"page": _TWO}),
+    "the entries with no key around them": json.dumps(_TWO),
+    "no entry with a stub text": json.dumps(
+        {"pages": {k: {f: v for f, v in e.items() if f != "stub"} for k, e in _TWO.items()}}),
+}
+
+
+@pytest.mark.parametrize("content", NO_STUBS.values(), ids=NO_STUBS.keys())
+def test_a_stub_file_with_no_stubs_stops_the_build(content, tmp_path, monkeypatch):
     stubs = tmp_path / "guide_stubs.json"
-    stubs.write_text('{"pages": {}}', encoding="utf-8")
+    stubs.write_text(content, encoding="utf-8")
     monkeypatch.setattr(IC, "GUIDE_STUBS", stubs)
-    assert IC.GuideIndex.load([_rec("Extensions", "Extensions.htm")]).pages.stubs == {}
+    recs = [_rec("Extensions", "Extensions.htm"), _rec("Instance", "Instance.htm")]
+    with pytest.raises(ValueError) as err:
+        IC.GuideIndex.load(recs)
+    said = str(err.value)
+    assert str(stubs) in said and "holds no stubs" in said, said      # the file, and what
+    doc = json.loads(content)
+    if isinstance(doc, dict) and doc and "pages" not in doc:
+        assert 'no "pages" key' in said, said                        # ... is wrong with it
+    # the server's side does not change: it reads the same file and goes on
+    assert G.GuidePages(recs, doc, None).stub_problem is None
+
+
+def test_the_tracked_stub_file_builds_with_every_stub_it_holds():
+    doc = json.loads(IC.GUIDE_STUBS.read_text(encoding="utf-8"))
+    guide = IC.GuideIndex.load([])
+    assert len(guide.pages.stubs) == len(doc["pages"]) > 700
+
+
+def test_the_build_says_how_many_written_stubs_it_read_and_used(tmp_path, monkeypatch, capsys):
+    recs = [_rec("Extensions", "Extensions.htm"), _rec("Instance", "Instance.htm"),
+            _rec("Keyboard UI", "Keyboard_UI.htm")]
+    by_id = _built(tmp_path, monkeypatch, recs, _TWO, "Extensions: A model's line.\n")
+    assert sorted(by_id) == ["concept:extensions", "concept:instance", "concept:keyboard_ui"]
+    out = capsys.readouterr().out
+    # three in the file (ELSEWHERE too); the term entry Extensions and the page entry
+    # Instance carry theirs, Keyboard UI has none
+    assert "[concepts] 3 written stubs in guide_stubs.json; 2 search entries carry one" in out, out
 
 
 # --- the real records, read again from the build's help copy ------------------------------

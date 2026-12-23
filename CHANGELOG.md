@@ -99,6 +99,26 @@
     calls, 127 without, on build two's inputs; no entry the server rewrites), and on
     today's KB the `COMP` hit no longer points at a page of 10 characters. Build code
     takes effect at the next KB rebuild; no KB was built here.
+- **KB build: a stub file with no stub in it stops the build** (ticket 125; review finding 44
+  of pull request 163; build code only, no KB built). The changelog of ticket 85 says the
+  KB build stops on a `KB/guide_stubs.json` of the wrong shape. On 12 of the 41 shapes the
+  review tried it ran instead, with no stub, and printed nothing about it: `[]`, `""`, `0`,
+  `false`, `null`, `{}`, a `"pages"` of `0`, `""`, `[]` or `{}`, every entry under another
+  key, and the entries with no `"pages"` key around them. Such a build writes every page's
+  first sentences in place of its written stub, and its lines read as on a good file.
+  - The build now stops on all twelve. It also stops on a file whose entries have no stub
+    text (the field renamed). The message names the file and what it holds in place of
+    stubs. For the last two hand edits it says that the `"pages"` key is missing and which
+    key comes first.
+  - The build prints one line more: how many written stubs the file gave, and how many
+    search entries carry one. On the real records and today's file it reads `714 written
+    stubs in guide_stubs.json; 663 search entries carry one`.
+  - On the review's 41 shapes the build now stops on 33. It builds with all 714 stubs on
+    the other 8: the real file, and seven with one odd field in one entry.
+  - The server does not change: it reads such a file as before, goes on without stubs and
+    says so in one line.
+  - A test that made a build with no written stubs gave it `{"pages": {}}`. It now gives a
+    file with one stub, for a page none of its records is.
 - **KB build: guide and page text reaches search** (ticket 73; build code only, takes
   effect at the next KB rebuild, no KB was built here). Five faults ticket 56's count found:
   - *Authoring guides are split, not cut.* Every section of the ten `Write a …` guides was
@@ -1394,10 +1414,11 @@
   `pointtransform` gave a palette component page and no word of Chroma Key TOP, Optical
   Flow TOP, Point Generator POP or Point Transform TOP. A name that is a documented
   operator's name or TouchDesigner type written without its spaces now answers with that
-  operator, whose `guide_page` names the page (seven names on KB 0.2.2, with `artnet`,
-  `cubemap` and `nvidiaflow`); a name of several operators (`leapmotion`, `oculusrift`)
-  answers with the page and an `operators` list holding the call of each. A build token
-  does not count: `comp` is still the COMP page, not Composite TOP (`TOP:comp`). The 38
+  operator, whose `guide_page` names the page (eight names on KB 0.2.2, with `artnet`,
+  `cubemap`, `nvidiaflow` and `Socket.IO`, which now gives SocketIO DAT; this said seven
+  until the review of 23 December counted `Socket.IO`); a name of several operators
+  (`leapmotion`, `oculusrift`) answers with the page and an `operators` list holding the
+  call of each. A build token does not count: `comp` is still the COMP page, not Composite TOP (`TOP:comp`). The 38
   names still answered by a page alone are listed in `tests/unit/test_guide_pages_kb.py`,
   so a KB rebuild that moves one fails there; KB build two moves none. A
   `KB/guide_stubs.json` that is valid JSON of another shape (a list, a text, a number,

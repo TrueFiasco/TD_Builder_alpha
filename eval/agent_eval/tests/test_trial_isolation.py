@@ -50,6 +50,23 @@ def test_runner_turns_auto_memory_off_for_every_arm(monkeypatch):
     assert "ANTHROPIC_API_KEY" not in env          # D-A untouched
 
 
+def test_a_surrounding_claude_session_does_not_reach_a_trial(monkeypatch):
+    """Started from the desktop app, a trial inherited that session's
+    variables: more bundled skills (which pushed the staged skill's description
+    out of the skill list), an extra instruction paragraph, the account e-mail."""
+    host = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_CHILD_SESSION",
+            "CLAUDE_CODE_USER_EMAIL", "CLAUDE_CODE_SOME_FUTURE_SWITCH", "CLAUDE_EFFORT",
+            "CLAUDE_PID", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_PREVIEW_CLASSIFIER_FLOOR")
+    kept = ("CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CONFIG_DIR",
+            "TD_BUILDER_ROOT")
+    for name in host + kept:
+        monkeypatch.setenv(name, "from-the-shell")
+    env = R._subprocess_env()
+    assert [n for n in host if n in env] == []
+    assert [n for n in kept if env.get(n) != "from-the-shell"] == []
+    assert env[R.AUTO_MEMORY_OFF_ENV] == "1" and "PATH" in {k.upper() for k in env}
+
+
 def test_parser_reads_the_auto_memory_path():
     run = S.parse_stream_json([_init(memory_paths={"auto": "C:/u/.claude/projects/r/memory/"}),
                                _end()])

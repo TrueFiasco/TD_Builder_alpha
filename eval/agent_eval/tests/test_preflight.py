@@ -25,7 +25,8 @@ MEMORY_REMINDER = ("<system-reminder>\nCodebase and user instructions are shown 
                    "auto-memory, persists across conversations):\n\n# Memory index\n"
                    "</system-reminder>")
 LISTING = ("<system-reminder>\nThe following skills are available for use with the Skill "
-           "tool:\n\n- td-builder-howto\n- mattpocock-skills:tdd\n- td-tutorial-captures\n"
+           "tool:\n\n- td-builder-howto: Load when working in or with the TD Builder\n"
+           "- mattpocock-skills:tdd\n- td-tutorial-captures\n"
            "- dataviz: Use this skill whenever you are about to create ANY chart\n"
            "</system-reminder>")
 
@@ -85,6 +86,28 @@ def test_skill_arm_clean(tmp_path):
     assert r["skills_listed"] == ["td-builder-howto", "dataviz"]
     assert r["staged_loaded_from_trial"] == {"td-builder-howto": True}
     assert r["user_skills_loadable"] == [] and r["leaks"] == []
+
+
+def test_a_staged_skill_listed_without_its_description_fails(tmp_path):
+    """CLI 2.1.354, 2026-12-23: with the desktop app's extra bundled skills the
+    list passed its size limit and the staged skill came through as a bare
+    name; it still loads when asked for, so only the list shows the fault."""
+    root = tmp_path / "skills_home" / ".claude" / "skills"
+    listing = ("The following skills are available for use with the Skill tool:\n\n"
+               "- td-builder-howto\n- dataviz: Use this skill for ANY chart\n</system-reminder>")
+    lines = [_init(tools=["ToolSearch", "Skill", "Read"]),
+             *_load("m1", "t1", "td-builder-howto", base=str(root / "td-builder-howto"))]
+
+    def report(text):
+        return P.analyse(_req(text, tools=("Skill", "Read")), lines, root,
+                         ["td-builder-howto"], ["td-builder-howto"])
+    cut = report(listing)
+    assert cut["staged_loaded_from_trial"] == {"td-builder-howto": True}
+    assert cut["staged_without_description"] == ["td-builder-howto"]
+    assert len(cut["leaks"]) == 1 and "without its description" in cut["leaks"][0]
+    whole = report(listing.replace("- td-builder-howto\n", "- td-builder-howto: Load when\n"))
+    assert whole["staged_without_description"] == [] and whole["leaks"] == []
+    assert whole["skill_list_chars"] > cut["skill_list_chars"] > 0
 
 
 def test_skill_arm_with_user_and_plugin_skills_leaks(tmp_path):

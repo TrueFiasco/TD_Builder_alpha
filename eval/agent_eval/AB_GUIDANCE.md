@@ -107,10 +107,8 @@ arm.
   the init event), but without the Skill tool the request carries no skill list
   and no skill text.
 - **The skill arm sees only the skills under test, plus Claude Code's own
-  bundled skills** (debug, simplify, update-config and the like; launched from
-  the Claude desktop app, also a few the app adds, such as dataviz and
-  artifact-design; the list varied slightly between runs and is recorded per
-  trial in `skills_offered`). It runs with
+  bundled skills** (debug, simplify, update-config and the like; the list varied
+  slightly between runs and is recorded per trial in `skills_offered`). It runs with
   `--setting-sources project`, which drops user skills, user-enabled plugins,
   synced skills and local settings; loading a user skill then fails with
   "Unknown skill". This matters: a user skill beats a project skill of the same
@@ -134,13 +132,24 @@ arm.
   `.claude/settings.json`, and refuses (ERROR, no model call) if one exists;
   none does today. A runs folder under your home folder is refused for the same
   reason (`~/.claude/skills` is above it).
+- **The skill's description must be in the skill list.** Claude Code limits the
+  list to about 1 % of the model's context (8,000 characters for the pinned
+  model) and, when it is longer, lists some skills by name only, starting with
+  installed ones, not its own. Claude Code 2.1.354's own skills take about
+  7,000. `preflight.py` fails when a skill under test is listed without its
+  description, and prints the list's length. Measured the same way on
+  2026-12-23 with made-up skills of about 330 characters of description each:
+  three fit, a fourth pushes one out; on a model with a 1M context all twelve
+  tried fit. Count this in when trying a layout of several skills.
 - **Shared by every arm, not guidance:** Claude Code adds the repository's git
-  status (branch, last commit subjects) and the account e-mail to the first
-  message, because the trial runs inside the repository. When the harness is
-  started from a Claude desktop session, the child CLI also inherits that
-  session's environment and gets desktop-session text about worktrees. Start
-  all arms of one A/B from the same place (all from a plain terminal, or all
-  from the same app), so this stays constant.
+  status (branch, last commit subjects) to the first message, because the
+  trial runs inside the repository: commit nothing while a round runs. The
+  runner drops the variables a surrounding Claude Code or desktop-app session
+  sets (`_subprocess_env`), so a trial sees the same from a terminal and from
+  the app. Until 2026-12-23 it inherited them: extra bundled skills, an extra
+  instruction paragraph and the account e-mail. On 2.1.354 those extra skills
+  pushed `td-builder-howto`'s description out of the list; on 2.1.283, in the
+  round of 18 December, it was still there in all eight skill trials.
 
 ## What every trial records
 

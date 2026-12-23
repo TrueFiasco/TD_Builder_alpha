@@ -5,6 +5,12 @@ merged). No code was changed, TouchDesigner was not contacted, no live tool was 
 Line numbers below are `MCP/live_client/td_live_client.py` on that commit unless another
 file is named.
 
+Updated the same day: the branch now holds `origin/main` at `5c9b50dd` (pull requests
+134 to 136). None of them touched the live client, the live server, the risk file or
+the webserver component, so every line number here still holds. The orchestrating
+session has answered the seven questions; section 12 gives the rulings and the
+sections they change are marked "Ruled".
+
 Phase 2 starts only after live bridge batch 5 (tickets 64, 68, 61; MCP API 1.15.0) has
 merged. Section 11 says what in this plan that batch is expected to move.
 
@@ -29,8 +35,9 @@ merged. Section 11 says what in this plan that batch is expected to move.
 - Order: safety net, then the capability table, then all 24 rows declared, then the
   tools moved onto one runner in four groups, simplest first. There is a clean place
   to stop after each step (section 7).
-- Two findings to rule on: one older-component sentence names the wrong version, and
-  `openapi.yaml` has drifted in five places. Seven open questions are in section 12.
+- Two findings: one older-component sentence names the wrong version, and
+  `openapi.yaml` has drifted in five places. Both are ruled on, with five other
+  questions, in section 12.
 
 ## 2. Inventory: the 24 tools as they are
 
@@ -218,7 +225,7 @@ newer". The README (`MCP/td-webserver/README.md:109`) says 1.14.0, and the histo
 agrees with the README: commit `930b249c` was written on a branch whose stamp was
 1.10.0 and reached `main` as 1.14.0 (`0f0022a5`). A component of 1.10.0 to 1.13.1 is
 told it is new enough when it is not. `tests/unit/test_late_script_results.py:421`
-pins "1.10.0". Question 1 in section 12.
+pins "1.10.0". Ruled: corrected as the last commit (section 12, 1).
 
 ### 4.2 `openapi.yaml` has drifted in five places
 
@@ -233,7 +240,8 @@ parameter is passed to the handler). So the drift breaks nothing today:
 - `get_module_help` does not declare `mode`.
 
 The file is inside the component, so correcting it means rebuilding the `.tox`.
-Question 2.
+Ruled: the check comes with the gaps listed; the correction only if there is time
+(section 12, 2).
 
 ### 4.3 What the tests hold on to
 
@@ -361,10 +369,10 @@ functions that derive things from rows (schema, request, the risk-file object). 
 in that file, used by name in the tests. This keeps every diff small and in place:
 a handler shrinks to a row, nothing else moves.
 
-Moving the rows and their writers into `bridge_contract.py` as well is then one last
+Moving the rows and their writers into `bridge_contract.py` as well would be one
 commit that changes no line, only its file (the review's July candidate 4, "split the
-file"). I would do it in this pull request only if everything else is done and green;
-otherwise it is a follow-up. Question 3.
+file"). Ruled: the rows stay in `td_live_client.py`; that move is a follow-up, not
+this pull request (section 12, 3).
 
 ### 5.4 Generated, or checked by a test
 
@@ -460,8 +468,11 @@ commit; the quick lane and the client's tests are run at every step.
 | 4b | Read tools with capability rows: `get_td_info`, `get_td_nodes`, `get_td_node_parameters`, `get_td_class_details`, `get_cook_errors`, `capture_network_layout`, `get_top_info`, `get_cook_performance`, `get_glsl_status`, `get_mutation_status`. | 15 of 24 moved. |
 | 4c | Edit tools: `delete_td_node`, `update_td_node_parameters`, `create_td_node`, `wire_td_node`, `exec_node_method`, `execute_python_script`, `save_td_project`. | 22 of 24 moved. |
 | 4d | The captures: `capture_top_output`, then `capture_op_viewer` (moved if its exchange fits the runner cleanly, else it keeps `exchange` and the report says so). | Criterion 1 met. |
-| 5 | Documents (the risk file's comment, `docs/TOOL_RISK_ANNOTATIONS.md` "adding a live tool", `MCP/README.md`), `CHANGELOG.md` under Unreleased, the live proof, the pull request. | Done. |
-| 6 | Optional, last: the rows and their writers move to `bridge_contract.py`, no line changed. | The file is split as well. |
+| 5 | Documents (the risk file's comment, `docs/TOOL_RISK_ANNOTATIONS.md` "adding a live tool", `MCP/README.md`), the contract module's docstring, `CHANGELOG.md` under Unreleased. | The refactor is complete; no answer has changed. |
+| 6 | The live proof, when the lane is handed over (section 10). | Proven against TouchDesigner. |
+| 7 | The one intended difference: the script-results sentence names the version that is true on `main` then (1.14.0 unless batch 5 moved it), with its test line and its recorded answer. Its own commit. | — |
+| 8 | Only if there is time while I hold the lane: the five `openapi.yaml` corrections, the component rebuilt with its hashes file, the reloaded component included in the live proof. Its own commit, listed as an intended difference. If there is no time the gaps stay listed and the report says so. | — |
+| 9 | Last commit: this plan file is removed; what a reader needs is in the pull request description and the module's docstring. Then the pull request. | Done. |
 
 Read tools go before edit tools because a mistake there cannot change a project, and
 the edit tools carry the most notes (restore point, undo, follow, receipts, the error
@@ -489,15 +500,21 @@ Added:
 Changed, and only these:
 - `tests/unit/test_live_tool_risk.py:139` and `tests/unit/test_output_budgets.py:383`:
   the hard-coded 24 goes; the count comes from the table.
-- `tests/unit/test_execute_dat_docs.py` and `scripts/docs_lint_rules.json`
-  (`live_registry`): only if step 6 moves the descriptions to another file.
+- `tests/unit/test_late_script_results.py:421`: the version it pins, in the commit of
+  step 7.
+- `tests/unit/test_execute_dat_docs.py` and `scripts/docs_lint_rules.json` stay as they
+  are: the descriptions stay in `td_live_client.py`.
 
 Not deleted in this pull request: the existing older-component tests
 (`test_live_tools_after_upgrade.py`, `_Old` in `test_live_network_tools.py`,
 `test_editor_follows_agent.py`, `test_save_increment.py` and others). The review lists
 them as tests the table lets us delete. Deleting tests in the pull request that moves
 the code they guard takes away the second net, so I leave them and name them in the
-report as a follow-up.
+report as a follow-up. Ruled: they stay (section 12, 7).
+
+`docs/WHAT_IS_TESTED.md` (its rule arrived with pull request 136) says a pull request
+that records a run against a running TouchDesigner updates that page. In phase 2 I
+check whether the live proof needs a line there.
 
 Run at every step: `py -3.11 -m pytest -m "not requires_kb and not live_td" -q`, and
 the replay lane before the pull request (free). Baseline on `79853449`, run for this
@@ -506,10 +523,17 @@ taken again after batch 5 has merged.
 
 ## 9. Intended differences
 
-None planned. No tool name, description, schema, request or answer text changes. The
-one candidate is the version in the script-results sentence (4.1), and only if the
-orchestrating session says so; it would be its own commit, with the recorded file's
-diff as the proof of its size.
+Ruled: one, and a second only if there is time.
+
+1. The script-results sentence names the right version (4.1): one sentence, one test
+   line, one recorded answer, in its own commit after the refactor is proven. The
+   number is checked against `main` as batch 5 leaves it before it is written.
+2. Only if step 8 happens: `openapi.yaml` gains the four missing parameters and the
+   current version, and the component is rebuilt. No answer text changes; the
+   difference is in the component's files.
+
+Apart from these, no tool name, description, schema, request or answer text changes.
+The diff of the recorded file is the proof of the size of each.
 
 ## 10. Live proof, when the lane is handed over
 
@@ -518,16 +542,19 @@ deleted afterwards, with no save, no `ui.*`, no `time.sleep`:
 
 1. Each of the 24 tools is called once through the new client; edits happen only inside
    the scratch container. The answers are read for errors.
-2. The stronger half, if allowed (question 5): the same 24 calls are first made through
+2. The stronger half (ruled: yes, once I hold the lane): the same 24 calls are first made through
    the old client (the file from the safety-net commit, loaded by path) with a
    transport that records the raw replies; then those exact replies are replayed
    through the new client offline and the answers compared byte for byte. That shows
    the new client writes the same answer for what TouchDesigner really sends, not only
    for faked replies. The recordings hold this machine's paths and system details, so
-   they stay out of git and out of the report; the report gives the counts and any
-   difference.
+   they stay in the scratchpad, out of git, and are never printed; the report gives
+   the counts and any difference. Read-only tools are called freely; edits only inside
+   the scratch container; no save.
 
-`save_td_project` is the one tool whose every real call writes a file (question 4).
+`save_td_project` is the one tool whose every real call writes a file. Ruled: the live
+proof only shows the tool is reached, with a refused mode, so nothing is sent and
+nothing is written; its answers stay with the recorded cases.
 
 ## 11. What batch 5 is expected to change here
 
@@ -545,31 +572,30 @@ To be confirmed from its report when it has merged:
 
 The safety net is recorded after that merge, on the client as the batch leaves it.
 
-## 12. Open questions
+## 12. Questions and rulings
+
+Answered by the orchestrating session on 23 December 2026.
 
 1. **The script-results sentence says 1.10.0; the right version is 1.14.0 (4.1).**
-   Leave it word for word and file it, or correct it in this pull request as the one
-   listed difference (one sentence, one test line, one recorded answer)?
-   Recommendation: correct it here, as the last commit. The new test "a sentence that
-   names a version names its row's version" would otherwise need an exception for a
-   sentence known to be wrong.
-2. **`openapi.yaml` (4.2).** The five corrections need a `.tox` rebuild. Should batch 5
-   take them in the rebuild it is doing anyway, or do they become a follow-up ticket?
-   Recommendation: batch 5 if it is still open, else a follow-up; this pull request
-   only adds the check, with the gaps listed. I would not rebuild the component in a
-   refactor of the client.
-3. **Where the rows live (5.3).** Rows in `td_live_client.py` beside their writers,
-   with the move into `bridge_contract.py` as an optional last commit or a follow-up:
-   agreed? The other way (rows and writers in the new file from the start) moves about
-   2,000 lines before anything is proven.
-4. **`save_td_project` in the live proof.** The brief says every tool once and no save.
-   Its default mode copies the last-saved file into the project's `Backup` folder, in
-   the main tree. May I make that one checkpoint copy and delete the copy afterwards,
-   or should the live proof show only that the tool is reached (a refused mode, nothing
-   sent) and leave its answers to the recorded cases? Recommendation: the second.
-5. **Recording real replies (section 10, step 2).** May the old client be run against
-   TouchDesigner once to record raw replies, kept outside git?
-6. **This file.** Keep `reports/ticket60-plan.md` in the pull request, or remove it in
-   the last commit and put what matters in the description? Recommendation: remove it.
-7. **Older-component tests.** Leaving the existing ones in place and proposing their
-   removal as a follow-up (section 8): agreed?
+   Ruled: correct it, as the last commit of the change, listed as the one intended
+   difference (sentence, test line, recorded answer). Before writing the number, check
+   it against what batch 5 merges: if that batch moves the feature or the stamp, use
+   what is true on `main` then.
+2. **`openapi.yaml` (4.2).** Ruled: batch 5 is not disturbed. This pull request adds
+   the check with the five gaps listed as known. If there is time after the refactor
+   is proven and while I hold the live lane, the five places are corrected in one
+   separate final commit with the component rebuild and its hashes file, listed as an
+   intended difference, and the reloaded component is part of the live proof. If
+   there is no time, the gaps stay listed, the report says so, and the orchestrating
+   session files the follow-up.
+3. **Where the rows live (5.3).** Ruled: in `td_live_client.py` beside their writers.
+   The move into the new file is a follow-up.
+4. **`save_td_project` in the live proof.** Ruled: only show the tool is reached, with
+   a refused mode; nothing written. Its answers stay with the recorded cases.
+5. **Recording real replies (section 10).** Ruled: yes, once I hold the live lane.
+   Read-only tools freely; edits only inside a scratch container that is deleted; no
+   save. The raw replies stay in the scratchpad, outside git, and are never printed.
+6. **This file.** Ruled: removed in the last commit. What a reader needs goes into the
+   pull request description and the module's docstring.
+7. **Older-component tests.** Ruled: they stay in place in this pull request; their
+   removal is proposed in the report.

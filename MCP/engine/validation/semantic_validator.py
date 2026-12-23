@@ -49,6 +49,10 @@ class SemanticValidator:
         # Handle TDNetwork objects
         if isinstance(network_json, TDNetwork):
             operators_data = [self._operator_to_dict(op) for op in network_json.operators]
+            # The nodes of a builder design below its top-level operators (containers and
+            # what is inside them, at any depth): FormatConverter.from_builder keeps them
+            # here, read by core/design.py as the builder writes them.
+            operators_data += list(getattr(network_json, "nested_operators", None) or [])
         else:
             operators_data = network_json.get("operators", [])
 
@@ -80,6 +84,7 @@ class SemanticValidator:
         """Validate single operator."""
         errors = []
         path = operator.get("path", f"operator[{index}]")
+        where = operator.get("location") or f"operators[{index}]"
 
         # Validate family
         family_str = operator.get("family", "")
@@ -89,7 +94,7 @@ class SemanticValidator:
                 stage="semantic",
                 severity="error",
                 message="Operator missing 'family' field",
-                location=f"operators[{index}].family",
+                location=f"{where}.family",
                 path=path,
                 suggestion="Add family: CHOP, TOP, SOP, DAT, COMP, MAT, or POP"
             ))
@@ -103,7 +108,7 @@ class SemanticValidator:
                 stage="semantic",
                 severity="error",
                 message=f"Invalid operator family: '{family_str}'",
-                location=f"operators[{index}].family",
+                location=f"{where}.family",
                 path=path,
                 suggestion="Use one of: CHOP, TOP, SOP, DAT, COMP, MAT, POP"
             ))
@@ -117,7 +122,7 @@ class SemanticValidator:
                 stage="semantic",
                 severity="error",
                 message="Operator missing 'type' field",
-                location=f"operators[{index}].type",
+                location=f"{where}.type",
                 path=path,
                 suggestion="Add operator type (e.g., 'noise', 'render', etc.)"
             ))
@@ -135,7 +140,7 @@ class SemanticValidator:
                 stage="semantic",
                 severity="error",
                 message=f"Operator type '{family_str}:{type_name}' does not exist",
-                location=f"operators[{index}].type",
+                location=f"{where}.type",
                 path=path,
                 suggestion=suggestion
             ))
@@ -144,15 +149,18 @@ class SemanticValidator:
         # Validate parameters
         parameters = operator.get("parameters", {})
         if parameters:
-            param_errors = self._validate_parameters(family, type_name, parameters, index, path)
+            param_errors = self._validate_parameters(family, type_name, parameters, index, path,
+                                                     where)
             errors.extend(param_errors)
 
         return errors
 
     def _validate_parameters(self, family: OperatorFamily, type_name: str,
-                            parameters: Dict[str, Any], op_index: int, op_path: str) -> List[ValidationError]:
+                            parameters: Dict[str, Any], op_index: int, op_path: str,
+                            where: str = None) -> List[ValidationError]:
         """Validate operator parameters."""
         errors = []
+        where = where or f"operators[{op_index}]"
 
         # Get parameter specs from registry
         param_specs = self.registry.get_parameters(family, type_name)
@@ -175,7 +183,7 @@ class SemanticValidator:
                         message=(f"Parameter '{param_name}' of {family.value}:{type_name} is now "
                                  f"called '{current}'. TouchDesigner still accepts the old "
                                  f"name, but what it means and its menu words can differ"),
-                        location=f"operators[{op_index}].parameters.{param_name}",
+                        location=f"{where}.parameters.{param_name}",
                         path=op_path,
                         suggestion=f"Use '{current}'"
                     ))
@@ -186,7 +194,7 @@ class SemanticValidator:
                     stage="semantic",
                     severity="error",
                     message=f"Parameter '{param_name}' does not exist for {family.value}:{type_name}",
-                    location=f"operators[{op_index}].parameters.{param_name}",
+                    location=f"{where}.parameters.{param_name}",
                     path=op_path,
                     suggestion=f"Check operator documentation for valid parameters"
                 ))

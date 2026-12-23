@@ -7,7 +7,12 @@ a CUDA DLL, a Shared-Memory CHOP, ...). They answer goal-shaped "how do I write 
 already accept `type:"guide"` (e.g. ho-07), so indexing these lifts howto directly.
 
 Each guide -> one `guide_overview` (title + intro + section index, the richest
-discriminator) + one `guide_section` per heading. Chunk_type stays granular for the
+discriminator) + its sections as `guide_section` chunks. A section is one chunk
+when the embedding model reads it whole (chunking.EMBED_MAX_TOKENS); a longer one
+is split at paragraph, list-item, table-row or code-line borders into parts
+`s<i>`, `s<i>:p2`, ... Every part carries the guide and section heading, and no
+text is cut (ticket 73: the sections used to be cut at 1,200 characters, which
+kept 40 % of the guides out of the index). Chunk_type stays granular for the
 histogram, but **meta.type is forced to "guide"** so the howto `type_any` predicate
 matches (it lists "guide", not "guide_overview"). Guides assert NO operator identity
 (no python_class) so they stay clean through the name-integrity gate.
@@ -20,9 +25,11 @@ bs4 is not available). wiki_url is carried for hydration.
 from __future__ import annotations
 
 import re
-from html.parser import HTMLParser
+from typing import Callable, Optional
 
+import chunking
 import common as C
+import wiki_html
 
 # (page stem, display title, family|None, topic, source 'md'|'htm').
 # C++ pages: title uses "C++" but we also fold "CPlusPlus" into the text so both
@@ -40,8 +47,7 @@ GUIDES = [
     ("Write_a_Shared_Memory_TOP",  "Write a Shared Memory TOP",  "TOP",  "Shared Memory", "htm"),
 ]
 
-_OV_INTRO_CAP = 700
-_SEC_CAP = 1200
+_OV_TITLES = 14          # section titles listed in the overview
 
 
 def _squash(s: str) -> str:
@@ -49,111 +55,111 @@ def _squash(s: str) -> str:
 
 
 # --------------------------------------------------------------------------- md
-def _parse_md(text: str) -> tuple[str, list[tuple[str, str]]]:
-    """(intro, [(heading, body)]) from markdown. Intro = text before the first
-    `##`/`###` after the title; sections split on `##`/`###` headings."""
+def _md_blocks(lines: list[str]) -> list[str]:
+    """Paragraph blocks of a markdown section: split at blank lines, a fenced
+    code block kept as one block (its own blank lines included)."""
+    blocks: list[str] = []
+    cur: list[str] = []
+    fenced = False
+    for ln in lines:
+        if ln.lstrip().startswith("```"):
+            fenced = not fenced
+            cur.append(ln)
+            continue
+        if not ln.strip() and not fenced:
+            if cur:
+                blocks.append("\n".join(cur))
+                cur = []
+        else:
+            cur.append(ln)
+    if cur:
+        blocks.append("\n".join(cur))
+    return [b for b in blocks if b.strip()]
+
+
+def _parse_md(text: str) -> tuple[list[str], list[tuple[str, list[str]]]]:
+    """(intro blocks, [(heading, blocks)]) from markdown. Intro = text before the
+    first `##`/`###` after the title; sections split on `##`/`###` headings. A
+    line inside a fenced code block is never a heading or the title (a Python
+    comment `# ...` there is code)."""
     intro_lines: list[str] = []
     sections: list[tuple[str, list[str]]] = []
     cur_h, cur_body = None, []
+    fenced = False
     for ln in text.splitlines():
-        m = re.match(r"^(#{2,3})\s+(.*)$", ln)
-        if re.match(r"^#\s+\S", ln):           # top title line — skip (we set our own)
-            continue
-        if m:
-            if cur_h is not None:
-                sections.append((cur_h, cur_body))
-            cur_h, cur_body = m.group(2).strip(), []
-        elif cur_h is None:
-            intro_lines.append(ln)
-        else:
-            cur_body.append(ln)
+        if ln.lstrip().startswith("```"):
+            fenced = not fenced
+        elif not fenced:
+            if re.match(r"^#\s+\S", ln):           # top title line — skip (we set our own)
+                continue
+            m = re.match(r"^(#{2,3})\s+(.*)$", ln)
+            if m:
+                if cur_h is not None:
+                    sections.append((cur_h, cur_body))
+                cur_h, cur_body = m.group(2).strip(), []
+                continue
+        (intro_lines if cur_h is None else cur_body).append(ln)
     if cur_h is not None:
         sections.append((cur_h, cur_body))
-    intro = _squash(" ".join(intro_lines))
-    return intro, [(h, _squash(" ".join(b))) for h, b in sections if _squash(" ".join(b))]
+    secs = [(h, _md_blocks(b)) for h, b in sections]
+    return _md_blocks(intro_lines), [(h, b) for h, b in secs if b]
 
 
 # ------------------------------------------------------------------------- html
-class _MWParser(HTMLParser):
-    """Pull (heading, text) sections from a MediaWiki article body. Section breaks
-    on h2/h3; ignores script/style/sup(citations) and the [edit] section links."""
-
-    def __init__(self):
-        super().__init__()
-        self.sections: list[tuple[str, list[str]]] = []
-        self.intro: list[str] = []
-        self._cur_h = None
-        self._buf: list[str] = []
-        self._skip = 0          # inside script/style/sup
-        self._in_head = 0       # inside h2/h3
-        self._head_buf: list[str] = []
-        self._in_editsection = 0
-
-    def _flush(self):
-        if self._cur_h is None:
-            self.intro = self._buf
-        else:
-            self.sections.append((self._cur_h, self._buf))
-        self._buf = []
-
-    def handle_starttag(self, tag, attrs):
-        if tag in ("script", "style", "sup"):
-            self._skip += 1
-        elif tag in ("h2", "h3"):
-            self._flush()
-            self._in_head += 1
-            self._head_buf = []
-        a = dict(attrs)
-        if a.get("class") and "mw-editsection" in a.get("class", ""):
-            self._in_editsection += 1
-
-    def handle_endtag(self, tag):
-        if tag in ("script", "style", "sup") and self._skip:
-            self._skip -= 1
-        elif tag in ("h2", "h3") and self._in_head:
-            self._in_head -= 1
-            self._cur_h = _squash("".join(self._head_buf)) or "Section"
-        # editsection close is approximated by the heading close; reset defensively
-        if tag in ("h2", "h3"):
-            self._in_editsection = 0
-
-    def handle_data(self, data):
-        if self._skip or self._in_editsection:
-            return
-        if self._in_head:
-            self._head_buf.append(data)
-        else:
-            self._buf.append(data)
+def _html_blocks(blocks: list) -> list[str]:
+    """wiki_html blocks as the text blocks the splitter takes; a heading below
+    the section level reads `#### Title`, as it does in the markdown guides."""
+    return [("#" * max(b.level, 4) + " " + b.text) if b.kind == "h" else wiki_html.block_text(b)
+            for b in blocks]
 
 
-def _html_body(raw: str) -> str:
-    """Bound the article to the MediaWiki content region (drop nav/footer chrome)."""
-    i = raw.find("mw-parser-output")
-    if i == -1:
-        i = raw.find('id="mw-content-text"')
-    if i != -1:                          # start AFTER the opening tag's '>' (not mid-tag)
-        gt = raw.find(">", i)
-        i = gt + 1 if gt != -1 else i
-    body = raw[i:] if i != -1 else raw
-    for marker in ('<div class="printfooter"', 'id="catlinks"', "<!-- \nNewPP",
-                   "<!-- NewPP", 'class="mw-data-after-content"', 'id="footer"'):
-        j = body.find(marker)
-        if j != -1:
-            body = body[:j]
-    return body
-
-
-def _parse_html(raw: str) -> tuple[str, list[tuple[str, str]]]:
-    p = _MWParser()
-    p.feed(_html_body(raw))
-    p._flush()
-    intro = _squash("".join(p.intro))
-    secs = [(_squash(h), _squash("".join(b))) for h, b in p.sections]
-    return intro, [(h, b) for h, b in secs if b]
+def _parse_html(raw: str) -> tuple[list[str], list[tuple[str, list[str]]], bool]:
+    """(intro blocks, [(heading, blocks)], the page has a table of contents)."""
+    art = wiki_html.parse(raw)
+    intro, secs = wiki_html.sections(art.blocks, levels=(2, 3))
+    out = [(h, _html_blocks(b)) for h, b in secs]
+    return _html_blocks(intro), [(h, b) for h, b in out if b], art.has_toc
 
 
 # ------------------------------------------------------------------------ build
-def build(idn: C.Identity) -> list[dict]:
+def _section_rows(sid: str, title: str, heading: str, blocks: list[str], wiki_url: str,
+                  base_meta: dict, parent: str, count: Callable[[str], int]) -> list[dict]:
+    """The chunks of one section. One chunk, exactly as before the split, when
+    the model reads it whole; else parts `sid`, `sid:p2`, ... each carrying the
+    guide and section heading and saying which part it is."""
+    tail = f" (wiki: {wiki_url})"
+
+    def row(rid: str, text: str, part: Optional[int] = None, parts: Optional[int] = None) -> dict:
+        meta = dict(base_meta)
+        meta["section"] = heading
+        if part is not None:
+            meta["part"], meta["parts"] = part, parts
+        r = C.make_row(rid, text, "guide_section", C.STORE_GUIDE, meta, parent=parent)
+        r["meta"]["type"] = "guide"               # howto type_any matches "guide"
+        return r
+
+    whole = f"GUIDE: {title} — {heading}. {_squash(' '.join(blocks))}{tail}"
+    if count(whole) <= chunking.EMBED_TEXT_TOKENS:
+        return [row(sid, whole)]
+    # Room for the text once the longest heading line this section can get is taken out.
+    budget = chunking.EMBED_TEXT_TOKENS - count(
+        f"GUIDE: {title} — {heading} (part 99 of 99). {tail}")
+    bodies = chunking.split_blocks(blocks, count, budget)
+    n = len(bodies)
+    rows = []
+    for k, body in enumerate(bodies, start=1):
+        text = f"GUIDE: {title} — {heading} (part {k} of {n}). {body}{tail}"
+        if count(text) > chunking.EMBED_TEXT_TOKENS:
+            raise RuntimeError(f"guide chunk {sid} part {k} is longer than the embedding "
+                               f"model reads ({count(text)} > {chunking.EMBED_TEXT_TOKENS})")
+        rows.append(row(sid if k == 1 else f"{sid}:p{k}", text, k, n))
+    return rows
+
+
+def build(idn: C.Identity, count: Optional[Callable[[str], int]] = None) -> list[dict]:
+    """``count`` counts a text in the embedding model's tokens (default: the
+    model's own tokenizer); tests pass their own."""
+    count = count or chunking.token_counter()
     rows: list[dict] = []
     for stem, title, family, topic, src in GUIDES:
         if src == "md":
@@ -167,7 +173,15 @@ def build(idn: C.Identity) -> list[dict]:
             print(f"[guides] MISSING source for {title} ({path.name}) — skipped")
             continue
         raw = path.read_text(encoding="utf-8", errors="replace")
-        intro, sections = (_parse_md(raw) if src == "md" else _parse_html(raw))
+        if src == "md":
+            intro, sections = _parse_md(raw)
+            first = 0
+        else:
+            intro, sections, has_toc = _parse_html(raw)
+            # The table of contents used to be indexed as section 0. It is no
+            # longer a section; its number stays unused so the sections after it
+            # keep the ids they had.
+            first = 1 if has_toc else 0
 
         wiki_url = f"https://docs.derivative.ca/{stem}"
         base_meta = {
@@ -181,24 +195,28 @@ def build(idn: C.Identity) -> list[dict]:
         gid = f"guide:{C.slug(stem)}:overview"
         sec_titles = [h for h, _ in sections]
         fam_word = f" {family}" if family else ""
-        ov = (f"GUIDE: {title} — TouchDesigner authoring guide ({topic}{fam_word}). "
-              f"{intro[:_OV_INTRO_CAP]}"
-              + (f" Covers: {'; '.join(sec_titles[:14])}." if sec_titles else "")
-              + f" wiki: {wiki_url}")
+        ov_head = f"GUIDE: {title} — TouchDesigner authoring guide ({topic}{fam_word}). "
+        ov_tail = ((f" Covers: {'; '.join(sec_titles[:_OV_TITLES])}." if sec_titles else "")
+                   + f" wiki: {wiki_url}")
+        intro_text = _squash(" ".join(intro))
+        ov = f"{ov_head}{intro_text}{ov_tail}"
+        intro_rows: list[dict] = []
+        if count(ov) > chunking.EMBED_TEXT_TOKENS:
+            # The overview keeps the start of the introduction; all of it is
+            # indexed as the guide's "Introduction" chunks.
+            lead = chunking.split_blocks(
+                intro, count, chunking.EMBED_TEXT_TOKENS - count(f"{ov_head}{ov_tail}"))
+            ov = f"{ov_head}{lead[0] if lead else ''}{ov_tail}"
+            intro_rows = _section_rows(f"guide:{C.slug(stem)}:intro", title, "Introduction",
+                                       intro, wiki_url, base_meta, gid, count)
         ov_row = C.make_row(gid, ov, "guide_overview", C.STORE_GUIDE, dict(base_meta))
         ov_row["meta"]["type"] = "guide"          # howto type_any matches "guide"
         rows.append(ov_row)
+        rows.extend(intro_rows)
 
-        for i, (heading, body) in enumerate(sections):
-            if not body:
-                continue
-            stext = f"GUIDE: {title} — {heading}. {body[:_SEC_CAP]} (wiki: {wiki_url})"
-            smeta = dict(base_meta)
-            smeta["section"] = heading
-            srow = C.make_row(f"guide:{C.slug(stem)}:s{i}", stext,
-                              "guide_section", C.STORE_GUIDE, smeta, parent=gid)
-            srow["meta"]["type"] = "guide"
-            rows.append(srow)
+        for i, (heading, blocks) in enumerate(sections, start=first):
+            rows.extend(_section_rows(f"guide:{C.slug(stem)}:s{i}", title, heading, blocks,
+                                      wiki_url, base_meta, gid, count))
     return rows
 
 

@@ -34,6 +34,7 @@ import common as C
 import corrections
 import opsnippets
 import td_stubs
+import wiki_pages
 
 REPO = Path(__file__).resolve().parents[1]      # this checkout (C.MAIN is the main tree)
 
@@ -332,11 +333,18 @@ def main():
           + (f": {', '.join(f'{n} ({f})' for f, n, _ in idn.n_token_missing)}"
              if idn.n_token_missing else ""))
 
+    # Page records: their own names and their whole text, read again from the
+    # wiki HTML of the corpus (ticket 73). Before the sections, which read them,
+    # and before the registry is written.
+    page_stats = wiki_pages.refresh(idn.concepts, C.WIKI_DOCS)
+    print(wiki_pages.summary_line(page_stats))
+
     rows: list[dict] = []
     inputs: list[Path] = [idn.source_path, C.GT_OPERATOR_TYPES, C.GT_CENSUS,
                           corrections.data_path(td_build),
                           corrections.measured_names_path(td_build)]
     inputs += corrections.help_paths(C.GT_CENSUS)
+    inputs += page_stats["inputs"]
     section_counts: dict[str, int] = {}
 
     for mod_name, label in SECTION_ORDER:
@@ -366,8 +374,12 @@ def main():
     # Was a verbatim copy of the shipped operators.json; now writes the Identity's
     # registry — regrounded base (build-gate) + injected tuplet components — so the
     # runtime get_parameter_detail resolves tuplet codes (lag1=0.2) and the staged
-    # registry matches the chunks. Classes/concepts are preserved.
+    # registry matches the chunks. Classes are preserved; the concept (page)
+    # records were read again above (wiki_pages.refresh).
     idn.raw["metadata"] = registry_header(idn.raw.get("metadata"), len(idn.operators), td_build)
+    # `parser_version` above is the 2025 parse of the operator pages; this says
+    # which parse wrote the page records' text and names in this build.
+    idn.raw["metadata"]["concept_pages"] = wiki_pages.summary(page_stats)
     (out_dir / "operators.json").write_text(
         json.dumps(idn.raw, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"[operators] registry source={idn.source_path.name}  "

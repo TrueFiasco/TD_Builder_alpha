@@ -11,7 +11,8 @@ logger = logging.getLogger(__name__)
 
 from paths import resolve_td_tool, td_tool_missing_error
 
-from .toe_builder_bridge import ToeBuilderBridge, _truthy, _LAYOUT, COMP_TILE_W, COMP_TILE_H
+from .toe_builder_bridge import (ToeBuilderBridge, _truthy, _DESIGN, _LAYOUT, COMP_TILE_W,
+                                 COMP_TILE_H)
 
 # Hang-guard for the toecollapse subprocess. Generous (toecollapse is normally fast);
 # this only catches a genuinely stuck process so the build can't block forever. NOTE:
@@ -42,7 +43,7 @@ class ToxBuilder(ToeBuilderBridge):
         self.project_dir = self._fresh_working_folder(self._artifact)
         self.toc_entries = []
         self._placed = {}
-        self._plan_layout(_LAYOUT.with_parent_groups(network), component_name)
+        self._plan_layout(network, component_name, _LAYOUT.with_parent_groups(network))
 
         self._build_connection_map(network.get("connections", []))
         # BUG-3: prime component interfaces before ANY op writes (design order is
@@ -61,11 +62,8 @@ osversion 10
         self._write_file(".build", build_content)
 
         self.log("[2/4] Creating root component...")
-        comp_n = """COMP:base
-tile 0 0 200 150
-flags =  parlanguage 0
-end
-"""
+        comp_n = (f"COMP:base\n{_LAYOUT.tile_line(*_LAYOUT.TOX_ROOT_TILE)}\n"
+                  "flags =  parlanguage 0\nend\n")
         self._write_file(f"{component_name}.n", comp_n)
         parm_content = """?
 ?
@@ -82,23 +80,16 @@ end
             # Group operators by parent, write containers first, then children
             # =================================================================
 
-            # Step 1: Identify parent containers and group children
-            parent_containers = {}  # parent_name -> list of child operators
-            root_operators = []     # operators without parent field
-            container_ops = {}      # name -> operator (for container creation)
-
+            # Step 1: Identify parent containers and group children (core/design.py, the
+            # one reading of the "parent" form): parent name -> the operators that name
+            # it, the operators that name none, and those by name. The reader leaves out
+            # what is not an object; a build stops on it.
             for op in flat_operators:
-                parent = op.get("parent")
-                if parent:
-                    # Normalize parent name (strip leading slashes, path prefixes)
-                    parent = parent.lstrip("/").split("/")[-1]
-                    if parent not in parent_containers:
-                        parent_containers[parent] = []
-                    parent_containers[parent].append(op)
-                else:
-                    root_operators.append(op)
-                    # Track if this is a container that will have children
-                    container_ops[op.get("name")] = op
+                if not isinstance(op, dict):
+                    raise ValueError(
+                        f"\"operators\" must be a list of objects such as "
+                        f"{{\"name\": \"noise1\", \"type\": \"TOP:noise\"}}; got {str(op)[:60]!r}.")
+            parent_containers, root_operators, container_ops = _DESIGN.parent_groups(network)
 
             # Step 2: Write parent containers first (create directories)
             for parent_name in parent_containers.keys():

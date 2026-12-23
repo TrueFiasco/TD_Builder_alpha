@@ -147,4 +147,7 @@ def build(idn: C.Identity) -> list[dict]:
     return rows
 
 
-INPUTS = [C.SHIPPED_KB / "operators.json", C.SHIPPED_KB / "docked_dats.json"]
+# Only the file this section opens itself. The registry comes through the
+# Identity, and build_kb pins the file the Identity read (ticket 73: this used
+# to pin KB/operators.json, which is not read when a regrounded registry exists).
+INPUTS = [C.SHIPPED_KB / "docked_dats.json"]

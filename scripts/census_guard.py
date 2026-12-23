@@ -5,7 +5,7 @@ The ground-truth drift of July 2026 -- KB 663, eval ground truth 685, live
 TouchDesigner 647 -- was found BY HAND, in an audit. Nothing was red. This module makes the
 next drift fail a gate instead.
 
-Five checks, against the committed census snapshot:
+Six checks, five against the committed census snapshot and one on the KB alone:
 
   (a) snapshot identity + self-consistency -- schema, build id, families seen,
       by_family agrees with the lists it summarises, inheritance chains well formed
@@ -19,6 +19,9 @@ Five checks, against the committed census snapshot:
   (e) count-truth: the three numbers docs may quote agree with the artifacts.
       The docs-scanning half lives in scripts/docs_lint.py, which runs in a lane
       with no KB; the KB-side half runs in tests/unit/test_census_guard.py.
+  (f) the KB's menu lists, per family. The menu check in td_validate can only be
+      as good as these lists, and a family whose lists went missing would look
+      exactly like a family with nothing to report.
 
 THE THREE NUMBERS, which must never be conflated (owner ruling):
     655 = operators in TouchDesigner   (this census, build 2025.33550)
@@ -92,6 +95,41 @@ KNOWN_FOSSILS: frozenset[tuple[str, str]] = frozenset({
     ("POP", "GLSL Create POP"), ("SOP", "Font SOP"),
     ("TOP", "CUDA TOP"), ("TOP", "Layer TOP"), ("TOP", "SVG TOP"),
     ("TOP", "Simple Render TOP"),
+})
+
+# Check (f). How it counts, over every entry of every operator's `parameters`:
+#   menus         type is "menu"
+#   without list  a menu whose menuNames is missing or empty
+#   words         all menuNames of those menus together, so a list that shrinks shows
+#   unknown type  type is null, missing or "unknown": the KB cannot say if it is a menu
+#   text + list   not a menu, but has menuNames: a text field that offers words
+# The change that publishes a KB rebuild updates these numbers and the list below,
+# as it does EXPECTED_KB_ENTRIES: the guard prints every number that moved. Look at a
+# drop before you accept it.
+MENU_PINS: dict[str, dict[str, int]] = {
+    "CHOP": {"menus": 843, "without list": 0, "words": 3175, "unknown type": 141, "text + list": 8},
+    "TOP": {"menus": 1669, "without list": 148, "words": 10820, "unknown type": 476, "text + list": 0},
+    "SOP": {"menus": 269, "without list": 1, "words": 1058, "unknown type": 207, "text + list": 0},
+    "DAT": {"menus": 332, "without list": 0, "words": 2584, "unknown type": 57, "text + list": 3},
+    "COMP": {"menus": 864, "without list": 0, "words": 3848, "unknown type": 445, "text + list": 0},
+    "MAT": {"menus": 417, "without list": 0, "words": 2287, "unknown type": 37, "text + list": 0},
+    "POP": {"menus": 697, "without list": 11, "words": 3587, "unknown type": 260, "text + list": 6},
+}
+
+# Menus whose default, as the KB has it, is not a word on the KB's own list. Keyed
+# (family, operator, parameter). Whoever refuses words that are not on a list has to
+# let these defaults through. A repaired one must leave this list.
+KNOWN_DEFAULTS_OFF_LIST: frozenset[tuple[str, str, str]] = frozenset({
+    ("COMP", "Actor COMP", "instancerottoorder"),
+    ("COMP", "Annotate COMP", "Opvieweroversize"),
+    ("COMP", "Geo Text COMP", "instancerottoorder"),
+    ("COMP", "Geometry COMP", "instancerottoorder"),
+    ("COMP", "Nvidia Flow Emitter COMP", "instancerottoorder"),
+    ("COMP", "glTF In COMP", "instancerottoorder"),
+    ("COMP", "glTF Out COMP", "instancerottoorder"),
+    ("MAT", "GLSL MAT", "glslversion"), ("TOP", "GLSL Multi TOP", "glslversion"),
+    ("TOP", "GLSL TOP", "glslversion"), ("TOP", "Movie File Out TOP", "videocodec"),
+    ("TOP", "Remap TOP", "interp"),
 })
 
 
@@ -286,33 +324,136 @@ def check_counts(census: dict, kb_operators: list[dict], gt: dict) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
+# (f) the KB's menu lists
+# ---------------------------------------------------------------------------
+def menu_counts(kb_operators: list[dict]) -> dict[str, dict[str, int]]:
+    """The numbers MENU_PINS holds, counted from the KB."""
+    out: dict[str, dict[str, int]] = {}
+    for o in kb_operators:
+        c = out.setdefault(o.get("family"), {
+            "menus": 0, "without list": 0, "words": 0, "unknown type": 0, "text + list": 0})
+        for p in o.get("parameters") or []:
+            words = p.get("menuNames") or []
+            if p.get("type") == "menu":
+                c["menus"] += 1
+                c["without list"] += not words
+                c["words"] += len(words)
+            else:
+                c["unknown type"] += p.get("type") in (None, "unknown")
+                c["text + list"] += bool(words)
+    return out
+
+
+def check_menu_data(kb_operators: list[dict],
+                    pins: dict[str, dict[str, int]] | None = None,
+                    known_off_list: frozenset = KNOWN_DEFAULTS_OFF_LIST) -> list[str]:
+    pins = MENU_PINS if pins is None else pins
+    out: list[str] = []
+    counts = menu_counts(kb_operators)
+    for fam in sorted(set(pins) | set(counts), key=str):
+        want, have = pins.get(fam, {}), counts.get(fam, {})
+        for key in {**want, **have}:
+            if want.get(key) != have.get(key):
+                out.append(f"menu data: {fam} {key}: pinned at {want.get(key)}, "
+                           f"KB has {have.get(key)}")
+
+    off_list = set()
+    for o in kb_operators:
+        for p in o.get("parameters") or []:
+            where = (o.get("family"), o.get("name"), p.get("code"))
+            words, labels = p.get("menuNames") or [], p.get("menuLabels") or []
+            if len(words) != len(labels):
+                out.append(f"menu data: {where} has {len(words)} words and "
+                           f"{len(labels)} labels")
+            if (p.get("type") == "menu" and words and p.get("default") is not None
+                    and p["default"] not in words):
+                off_list.add(where)
+    for w in sorted(off_list - known_off_list):
+        out.append(f"menu data: the default of {w} is not on its own list, and that is "
+                   f"not a known case")
+    for w in sorted(known_off_list - off_list):
+        out.append(f"menu data: the default of {w} is a known case but is on its list "
+                   f"now, or gone -- remove it from KNOWN_DEFAULTS_OFF_LIST")
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Self-test: the red-green demonstration
 # ---------------------------------------------------------------------------
+def edit_parameters(kb_operators: list[dict], family: str, edit: Callable[[dict], dict | None],
+                    limit: int | None = None) -> list[dict]:
+    """A copy of the KB list in which `edit` changed up to `limit` parameters of one
+    family. `edit` gets a copy of each parameter and returns it, or None to pass."""
+    left = [limit]
+    out = []
+    for o in kb_operators:
+        if o.get("family") == family:
+            params = []
+            for p in o.get("parameters") or []:
+                new = edit(dict(p)) if left[0] != 0 else None
+                if new is not None and left[0] is not None:
+                    left[0] -= 1
+                params.append(p if new is None else new)
+            o = {**o, "parameters": params}
+        out.append(o)
+    return out
+
+
+def _is_listed_menu(p: dict) -> bool:
+    return p.get("type") == "menu" and len(p.get("menuNames") or []) > 1
+
+
 def _mutations(census: dict, gt: dict) -> list[tuple[str, Callable, str, frozenset]]:
     """(label, doctor_fn, substring the resulting finding must contain, the hole
-    allowlist to check with)."""
-    def wrong_build(c, g):
+    allowlist to check with). A doctor changes the census and ground truth it gets in
+    place; one that doctors the KB returns the changed operator list instead."""
+    def wrong_build(c, g, kb):
         c["td_build"] = "099.2025.32460"
 
-    def desync_by_family(c, g):
+    def desync_by_family(c, g, kb):
         c["operators"]["CHOP"].pop()          # list shrinks, by_family untouched
 
-    def break_family_pin(c, g):
+    def break_family_pin(c, g, kb):
         c["operators"]["CHOP"].pop()
         c["by_family"]["CHOP"] -= 1
         c["total_operators"] -= 1
 
-    def unlisted_hole(c, g):
+    def unlisted_hole(c, g, kb):
         c["operators"]["CHOP"].append("bogusCHOP")
         c["by_family"]["CHOP"] += 1
         c["total_operators"] += 1
         c["inherits"]["bogusCHOP"] = ["CHOP", "OP"]
 
-    def phantom_in_gt(c, g):
+    def phantom_in_gt(c, g, kb):
         g["operators"]["POP"].append({"name": "Source_POP", "td_create": "sourcePOP"})
 
-    def stale_allowlist(c, g):
+    def stale_allowlist(c, g, kb):
         pass                                  # the allowlist is what is doctored
+
+    def emptied_family(c, g, kb):
+        return edit_parameters(kb, "CHOP", lambda p: {**p, "menuNames": [], "menuLabels": []}
+                               if _is_listed_menu(p) else None)
+
+    def shortened_list(c, g, kb):
+        return edit_parameters(kb, "TOP", lambda p: {
+            **p, "menuNames": p["menuNames"][:1], "menuLabels": p["menuLabels"][:1],
+            "default": p["menuNames"][0]} if _is_listed_menu(p) else None, limit=1)
+
+    def lost_type(c, g, kb):
+        return edit_parameters(kb, "DAT", lambda p: {**p, "type": None}
+                               if _is_listed_menu(p) else None, limit=1)
+
+    def lost_label(c, g, kb):
+        return edit_parameters(kb, "MAT", lambda p: {**p, "menuLabels": p["menuLabels"][:-1]}
+                               if _is_listed_menu(p) else None, limit=1)
+
+    def bad_default(c, g, kb):
+        return edit_parameters(kb, "SOP", lambda p: {**p, "default": "no such word"}
+                               if _is_listed_menu(p) else None, limit=1)
+
+    def repaired_default(c, g, kb):
+        return edit_parameters(kb, "TOP", lambda p: {**p, "default": p["menuNames"][0]}
+                               if p.get("code") == "glslversion" else None)
 
     # An operator the KB does have, so the row works with an empty KNOWN_HOLES too.
     stale = KNOWN_HOLES | {"noiseTOP"}
@@ -324,6 +465,13 @@ def _mutations(census: dict, gt: dict) -> list[tuple[str, Callable, str, frozens
         ("bogusCHOP injected into the census", unlisted_hole, "not an allowlisted hole", KNOWN_HOLES),
         ("phantom Source_POP injected into the GT", phantom_in_gt, "not in the census", KNOWN_HOLES),
         ("noiseTOP allowlisted as a hole (allowlist goes stale)", stale_allowlist, "no longer one", stale),
+        ("every CHOP menu list emptied", emptied_family, "menu data: CHOP without list", KNOWN_HOLES),
+        ("one TOP list cut to its first word", shortened_list, "menu data: TOP words", KNOWN_HOLES),
+        ("one DAT menu lost its type", lost_type, "menu data: DAT unknown type", KNOWN_HOLES),
+        ("one MAT list lost a label", lost_label, "labels", KNOWN_HOLES),
+        ("one SOP default not on its list", bad_default, "not a known case", KNOWN_HOLES),
+        ("a known default repaired (list goes stale)", repaired_default,
+         "remove it from KNOWN_DEFAULTS_OFF_LIST", KNOWN_HOLES),
     ]
 
 
@@ -333,11 +481,12 @@ def run_all(census: dict, kb_operators: list[dict], gt: dict,
             + check_family_pins(census)
             + check_kb_reconciliation(census, kb_operators, gt, known_holes)
             + check_gt_subset(census, gt)
-            + check_counts(census, kb_operators, gt))
+            + check_counts(census, kb_operators, gt)
+            + check_menu_data(kb_operators))
 
 
 def self_test(census: dict, kb_operators: list[dict], gt: dict) -> int:
-    print("census_guard --self-test: each row doctors the snapshot IN MEMORY and")
+    print("census_guard --self-test: each row doctors the snapshot or the KB IN MEMORY and")
     print("asserts the guard produces the expected finding. No file is modified.\n")
     clean = run_all(census, kb_operators, gt)
     print(f"  [green] pristine snapshot -> {len(clean)} finding(s)"
@@ -348,10 +497,11 @@ def self_test(census: dict, kb_operators: list[dict], gt: dict) -> int:
         return 2
 
     failures = 0
-    for label, doctor, expect, holes in _mutations(census, gt):
+    mutations = _mutations(census, gt)
+    for label, doctor, expect, holes in mutations:
         c2, g2 = copy.deepcopy(census), copy.deepcopy(gt)
-        doctor(c2, g2)
-        found = run_all(c2, kb_operators, g2, holes)
+        kb2 = doctor(c2, g2, kb_operators) or kb_operators
+        found = run_all(c2, kb2, g2, holes)
         hit = [f for f in found if expect in f]
         status = "red " if hit else "MISS"
         print(f"  [{status}] {label}")
@@ -367,7 +517,7 @@ def self_test(census: dict, kb_operators: list[dict], gt: dict) -> int:
         print(f"  {failures} mutation(s) did NOT trip the guard -- it is not "
               f"actually guarding.", file=sys.stderr)
         return 1
-    print("  all 6 mutations tripped the guard; pristine snapshot is clean.")
+    print(f"  all {len(mutations)} mutations tripped the guard; pristine snapshot is clean.")
     return 0
 
 
@@ -407,12 +557,15 @@ def main() -> int:
           f"{census.get('td_build')}")
     print(f"  KB      : {len(kb_operators)} entries")
     print(f"  gt      : {sum(len(v) for v in (gt.get('operators') or {}).values())} entries")
+    menus = menu_counts(kb_operators).values()
+    print(f"  menus   : {sum(c['menus'] for c in menus)}, of which "
+          f"{sum(c['without list'] for c in menus)} without a list")
     if findings:
         print(f"\ncensus_guard: {len(findings)} finding(s) --", file=sys.stderr)
         for f in findings:
             print(f"  - {f}", file=sys.stderr)
         return 1
-    print("\n  clean: census, KB and eval ground truth agree.")
+    print("\n  clean: census, KB, menu lists and eval ground truth agree.")
     return 0
 
 

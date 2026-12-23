@@ -40,6 +40,8 @@ Tintg, Tintb). Toggles are on/off, menus are written by name.
 import json
 import re
 
+from . import design as _design
+
 # style name -> (style byte, components layout byte, component suffixes, kind, evidence)
 # evidence = number of palette components (of 281) whose .cparm has that exact form.
 # kind: "number" (Float/Int), "toggle", "text" (string slot), "menu", "strmenu", "none".
@@ -523,38 +525,28 @@ def _value_entry(p, code, value):
     return (code, CPARM_CONSTANT_MODE, value, None)
 
 
-def design_custom_par_findings(builder_json):
+def design_custom_par_findings(builder_json, as_tox: bool = False):
     """td_validate's half: [(severity, message)] for every operator of a builder-shape
     design that carries custom parameters, at any depth. "error" = the builder refuses
-    the build with this same message; "warning" = they have no effect there."""
+    the build with this same message; "warning" = they have no effect there. The nodes
+    are the ones the builder writes, each with the parameters it merges and the family
+    of the token it writes (core/design.py; ``as_tox`` reads the ``"parent"`` form as the
+    .tox builder does)."""
     findings = []
-
-    def walk(nodes, comp_default=False):
-        for node in nodes or []:
-            if not isinstance(node, dict):
-                continue
-            name = str(node.get("name") or node.get("path") or "?")
-            if has_custom_pars(node) and node.get("palette"):
-                findings.append(("warning", no_effect_message(name, f"palette '{node['palette']}'")))
-            elif has_custom_pars(node):
-                # Checked on every operator, so td_validate and the builder agree whatever
-                # family the builder infers; only the "no effect" warning needs the family.
-                pars, _pages, problems = check_custom_pars(node, name)
-                findings.extend(("error", p) for p in problems)
-                if not problems:
-                    params = node.get("parameters") or {}
-                    findings.extend(("error", p) for p in value_entries(pars, params, name)[2])
-                fam = "COMP" if comp_default else known_family(node.get("type"),
-                                                                node.get("family"))
-                if fam not in ("", "COMP"):
-                    findings.append(("warning", no_effect_message(name, node.get("type"))))
-            inner = node.get("network") or {}
-            walk(node.get("operators") or inner.get("operators") or node.get("children"))
-            walk(node.get("containers") or inner.get("containers"), comp_default=True)
-
-    if isinstance(builder_json, dict):
-        walk(builder_json.get("operators"))
-        walk(builder_json.get("containers"), comp_default=True)
+    for node in _design.read(builder_json, as_tox=as_tox).in_design_order():
+        raw = node.raw
+        name = str(raw.get("name") or raw.get("path") or "?")
+        if has_custom_pars(raw) and raw.get("palette"):
+            findings.append(("warning", no_effect_message(name, f"palette '{raw['palette']}'")))
+        elif has_custom_pars(raw):
+            pars, _pages, problems = check_custom_pars(raw, name)
+            findings.extend(("error", p) for p in problems)
+            if not problems:
+                params = node.params_or_none() or {}
+                findings.extend(("error", p) for p in value_entries(pars, params, name)[2])
+            # Only the "no effect" warning needs the family: the one the builder writes.
+            if node.family not in ("", "COMP"):
+                findings.append(("warning", no_effect_message(name, raw.get("type"))))
     return findings
 
 

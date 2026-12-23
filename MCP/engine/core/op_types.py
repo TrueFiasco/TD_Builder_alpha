@@ -1,0 +1,575 @@
+"""The operator token of a design node: the one rule td_build_project and td_validate share.
+
+A design names an operator by ``"type"`` and, optionally, ``"family"``: ``"noise"`` with
+``"family": "CHOP"``, ``"CHOP:noise"``, ``"noiseCHOP"``, or an alias such as ``"glsl_top"``.
+The builder writes one ``FAMILY:type`` token as the first line of the node's ``.n`` file, and
+that token decides what the node is: which helper DATs get docked under it, which
+parameters it has, how many inputs it takes. ``resolve`` is the only place that turns the
+design's spelling into the token; the builder (``toe_builder_bridge._map_op_type``) and the
+layout planner (``node_layout.builder_type``) both call it, so td_validate predicts the
+node the build writes.
+
+The order of the rules, first hit wins:
+  1. the grounded token: KB/operators.json carries the token TouchDesigner really saves
+     for each operator (``build_token``), found by family and name;
+  2. ``FAMILY:type`` already written out: kept, the family in capitals;
+  3. a name that exists in several families (``AMBIGUOUS_OPERATORS``), or any POP: the
+     family the design gives;
+  4. the alias table (``OP_TYPE_MAP``): as written, in lower case, without spaces and
+     underscores;
+  5. any other name with a family the design gives;
+  6. the ``noiseCHOP`` form;
+  7. a family guessed from the name of the container the node is in, else TOP.
+"""
+import json
+import logging
+import re
+from typing import Callable, Optional
+
+logger = logging.getLogger(__name__)
+
+# The order the "noiseCHOP" form is tried in.
+FAMILIES = ("CHOP", "TOP", "SOP", "DAT", "COMP", "MAT", "POP")
+
+# Operator type mapping (TD Designer type -> TouchDesigner family:type)
+OP_TYPE_MAP = {
+    # CHOPs - Audio operators (TD internal names are LOWERCASE)
+    # CRITICAL: TD requires lowercase internal names like CHOP:audiodevin, not CHOP:audioDeviceIn
+    "audiodevicein": "CHOP:audiodevin",
+    "audiodeviceinchop": "CHOP:audiodevin",  # OPSnippets/wiki format
+    "audioDeviceIn": "CHOP:audiodevin",
+    "AudioDeviceIn": "CHOP:audiodevin",
+    "audio_device_in": "CHOP:audiodevin",
+    "Audio_Device_In": "CHOP:audiodevin",  # Wiki doc format
+    "audiodevice": "CHOP:audiodevin",  # Common abbreviation
+    "audiodevin": "CHOP:audiodevin",  # Direct TD internal name
+    "audiospectrum": "CHOP:audiospect",
+    "audiospect": "CHOP:audiospect",  # Direct TD internal name
+    "audiofilter": "CHOP:audiofilter",
+    "audiofilein": "CHOP:audiofilein",
+    "audiofileout": "CHOP:audiofileout",
+    "audiodeviceout": "CHOP:audiodevout",
+    "audiodevout": "CHOP:audiodevout",  # Direct TD internal name
+    "audiobandeq": "CHOP:audiobandeq",
+    "audiodynamics": "CHOP:audiodynamics",
+    "audioparaeq": "CHOP:audioparaeq",
+    "audiorender": "CHOP:audiorender",
+    "audiooscillator": "CHOP:audioosc",
+    "audioosc": "CHOP:audioosc",  # Direct TD internal name
+    "analyze": "CHOP:analyze",
+    "beat": "CHOP:beat",
+    "null": "CHOP:null",  # Default to CHOP, will be overridden by context
+    "math": "CHOP:math",
+    "lag": "CHOP:lag",
+    "filter": "CHOP:filter",
+    "select": "CHOP:select",
+    "merge": "CHOP:merge",
+    "constant_chop": "CHOP:constant",
+    "noise_chop": "CHOP:noise",
+    "out_chop": "CHOP:out",
+
+    # TOPs
+    "noise": "TOP:noise",
+    "ramp": "TOP:ramp",
+    "constant": "TOP:constant",
+    "level": "TOP:level",
+    "composite": "TOP:comp",  # TD internal name is "comp", not "composite"
+    "feedback": "TOP:feedback",
+    "blur": "TOP:blur",
+    "displace": "TOP:displace",
+    "lookup": "TOP:lookup",
+    "hsvadjust": "TOP:hsvadj",
+    "hsvAdjust": "TOP:hsvadj",
+    "hsvadj": "TOP:hsvadj",  # Direct TD internal name
+    "bloom": "TOP:bloom",
+    "out": "TOP:out",
+    "null_top": "TOP:null",
+    "switch": "TOP:switch",
+    "threshold": "TOP:threshold",
+    "reorder": "TOP:reorder",
+    "render": "TOP:render",
+
+    # SOPs
+    "sphere": "SOP:sphere",
+    "grid": "SOP:grid",
+    "box": "SOP:box",
+    "transform": "SOP:transform",
+    "noise_sop": "SOP:noise",
+    "particle": "SOP:particle",
+    "force": "SOP:force",
+    "add": "SOP:add",
+    "limit": "SOP:limit",
+    "tube": "SOP:tube",
+    "point": "SOP:point",
+    "convert": "SOP:convert",
+    "circle": "SOP:circle",
+    "line": "SOP:line",
+    "copy": "SOP:copy",
+    "null_sop": "SOP:null",
+    "out_sop": "SOP:out",
+
+    # COMPs
+    "container": "COMP:container",
+    # TD's Geometry COMP OPType is "geo" (NOT "geometry"); writing COMP:geometry makes TD
+    # fall back to a base COMP on import (BUG 2). Both aliases resolve to the real token.
+    "geo": "COMP:geo",
+    "geometry": "COMP:geo",
+    "camera": "COMP:camera",
+    "light": "COMP:light",
+    "base": "COMP:base",
+
+    # CHOPs (additional)
+    "lfo": "CHOP:lfo",
+    "midiinCHOP": "CHOP:midiin",
+    "midiin": "CHOP:midiin",
+    "midiIn": "CHOP:midiin",  # Common variant
+    "midiinmap": "CHOP:midiinmap",
+    "midiout": "CHOP:midiout",
+
+    # Family-specific aliases for ambiguous operators (40+ operators exist in multiple families)
+    # These allow explicit type selection: noise_chop, constant_chop, etc.
+
+    # CRITICAL: null (7 families), select (7 families)
+    "null_top": "TOP:null",
+    "null_chop": "CHOP:null",
+    "null_sop": "SOP:null",
+    "null_dat": "DAT:null",
+    "null_comp": "COMP:null",
+    "null_mat": "MAT:null",
+    "select_chop": "CHOP:select",
+    "select_top": "TOP:select",
+    "select_sop": "SOP:select",
+    "select_dat": "DAT:select",
+
+    # HIGH: in, out, switch (6 families each)
+    "in_chop": "CHOP:in",
+    "in_top": "TOP:in",
+    "in_sop": "SOP:in",
+    "in_dat": "DAT:in",
+    "out_chop": "CHOP:out",
+    "out_top": "TOP:out",
+    "out_sop": "SOP:out",
+    "out_dat": "DAT:out",
+    "switch_chop": "CHOP:switch",
+    "switch_top": "TOP:switch",
+    "switch_sop": "SOP:switch",
+    "switch_dat": "DAT:switch",
+
+    # MODERATE: blend, merge, noise, transform, script, limit, text, sort, glsl
+    "blend_chop": "CHOP:blend",
+    "blend_top": "TOP:blend",
+    "blend_mat": "MAT:blend",
+    "merge_chop": "CHOP:merge",
+    "merge_sop": "SOP:merge",
+    "noise_chop": "CHOP:noise",
+    "noise_sop": "SOP:noise",
+    "noise_top": "TOP:noise",
+    "transform_sop": "SOP:transform",
+    "transform_chop": "CHOP:transform",
+    "script_chop": "CHOP:script",
+    "script_sop": "SOP:script",
+    "limit_chop": "CHOP:limit",
+    "limit_sop": "SOP:limit",
+    "text_top": "TOP:text",
+    "text_sop": "SOP:text",
+    "sort_chop": "CHOP:sort",
+    "sort_sop": "SOP:sort",
+    "sort_dat": "DAT:sort",
+    # GLSL operators - many naming variants (Bug #1 fix)
+    "glsl_top": "TOP:glsl",
+    "glslTOP": "TOP:glsl",  # CamelCase variant
+    "glsltop": "TOP:glsl",  # lowercase variant
+    "glslTop": "TOP:glsl",  # mixed case variant
+    "glsl": "TOP:glsl",     # base name defaults to TOP
+    "glslmulti": "TOP:glslmulti",
+    "glslmultiTOP": "TOP:glslmulti",
+    "glslmulti_top": "TOP:glslmulti",
+    "glsl_mat": "MAT:glsl",
+    "glslMAT": "MAT:glsl",  # CamelCase variant
+    "glslmat": "MAT:glsl",  # lowercase variant
+    "cplusplus_chop": "CHOP:cplusplus",
+    "cplusplus_top": "TOP:cplusplus",
+    "cplusplus_sop": "SOP:cplusplus",
+    "cplusplus_dat": "DAT:cplusplus",
+
+    # COMMON: analyze, constant, level, math, lookup, cache, feedback
+    "analyze_chop": "CHOP:analyze",
+    "analyze_top": "TOP:analyze",
+    "constant_chop": "CHOP:constant",
+    "constant_top": "TOP:constant",
+    "constant_mat": "MAT:constant",
+    "level_chop": "CHOP:level",
+    "level_top": "TOP:level",
+    "math_chop": "CHOP:math",
+    "math_sop": "SOP:math",
+    "lookup_chop": "CHOP:lookup",
+    "lookup_top": "TOP:lookup",
+    "cache_chop": "CHOP:cache",
+    "cache_top": "TOP:cache",
+    "cache_sop": "SOP:cache",
+    "feedback_chop": "CHOP:feedback",
+    "feedback_top": "TOP:feedback",
+    "copy_sop": "SOP:copy",
+    "copy_dat": "DAT:copy",
+    "delete_chop": "CHOP:delete",
+    "delete_sop": "SOP:delete",
+    "trail_chop": "CHOP:trail",
+    "trail_sop": "SOP:trail",
+    "convert_chop": "CHOP:convert",
+    "convert_sop": "SOP:convert",
+    "circle_sop": "SOP:circle",
+    "circle_top": "TOP:circle",
+    "line_chop": "CHOP:line",
+    "line_sop": "SOP:line",
+    "line_mat": "MAT:line",
+    "clip_chop": "CHOP:clip",
+    "clip_sop": "SOP:clip",
+    "clip_top": "TOP:clip",
+    "attribute_chop": "CHOP:attribute",
+    "attribute_sop": "SOP:attribute",
+    "reorder_chop": "CHOP:reorder",
+    "reorder_top": "TOP:reorder",
+    "force_sop": "SOP:force",
+
+    # 2 FAMILIES but commonly confused
+    # Composite TOP - TD internal name is "comp" (BUG-011 fix)
+    "composite_top": "TOP:comp",
+    "compositeTOP": "TOP:comp",
+    "compTOP": "TOP:comp",
+    "comp_top": "TOP:comp",
+    "cross_chop": "CHOP:cross",
+    "cross_sop": "SOP:cross",
+    "function_chop": "CHOP:function",
+    "grid_sop": "SOP:grid",
+    "grid_top": "TOP:grid",
+    "pattern_chop": "CHOP:pattern",
+    "pattern_top": "TOP:pattern",
+    "render_top": "TOP:render",
+    "render_pass": "TOP:renderPass",
+    "slope_chop": "CHOP:slope",
+    "slope_sop": "SOP:slope",
+    "sphere_sop": "SOP:sphere",
+
+    # TOPs (additional)
+    "resolution": "TOP:resolution",
+
+    # DATs
+    "text": "DAT:text",
+    "table": "DAT:table",
+    "script": "DAT:script",
+    # DAT aliases for invented/alternate names
+    "tabledatcreate": "DAT:table",
+    "tabledat": "DAT:table",
+    "createtable": "DAT:table",
+    "textdat": "DAT:text",
+    "scriptdat": "DAT:script",
+
+    # Conversion operators (family-to-family)
+    # DAT to CHOP
+    "datto": "CHOP:datto",
+    "dattochop": "CHOP:datto",
+    # SOP to CHOP
+    "sopto": "CHOP:sopto",
+    "soptochop": "CHOP:sopto",
+    # TOP to CHOP
+    "topto": "CHOP:topto",
+    "toptochop": "CHOP:topto",
+    # CHOP to TOP
+    "chopto": "TOP:chopto",
+    "choptotop": "TOP:chopto",
+    # CHOP to SOP
+    "choptosop": "SOP:chopto",
+    # CHOP to DAT
+    "choptodat": "DAT:chopto",
+    # SOP to DAT
+    "soptodat": "DAT:sopto",
+
+    # Particles (GPU)
+    "particlesgpu": "COMP:particlesGpu",
+    "forcegpu": "TOP:forceGpu",
+    "pointrender": "TOP:pointRender",
+}
+
+# Internal name overrides - user name -> TD internal name (BUG-011 fix)
+# These are operators where the user-friendly name differs from TD's internal name
+INTERNAL_NAME_MAP = {
+    "composite": "comp",  # Composite TOP internal name is "comp"
+    "hsvadjust": "hsvadj",  # HSV Adjust TOP
+    "audiospectrum": "audiospect",  # Audio Spectrum CHOP
+    "audiodevicein": "audiodevin",  # Audio Device In CHOP
+    "audiodeviceout": "audiodevout",  # Audio Device Out CHOP
+    "audiooscillator": "audioosc",  # Audio Oscillator CHOP
+    # POP operators whose TD .n token differs from the wiki/display-derived name
+    # (BUG 1). Verified against a live TD save+expand of all 100 POPs: only these 7
+    # differ; the rest match their basename. Without these, the builder writes e.g.
+    # POP:pointgenerator and TD imports it as a base COMP (dropping numpoints).
+    "pointgenerator": "pointgen",   # Point Generator POP
+    "glsladvanced": "glsladv",      # GLSL Advanced POP
+    "attributecombine": "attcombine",   # Attribute Combine POP
+    "attributeconvert": "attconvert",   # Attribute Convert POP
+    "lookupattribute": "lookupatt",     # Lookup Attribute POP
+    "lookupchannel": "lookupchan",      # Lookup Channel POP
+    "lookuptexture": "lookuptex",       # Lookup Texture POP
+}
+
+# Operators that exist in multiple families - require explicit family or alias
+# CRITICAL (7 families): null, select
+# HIGH (6 families): in, out, switch
+# MODERATE (4+ families): blend, merge, noise, transform, script, limit, text, sort, glsl
+# LOW (3 families): analyze, constant, level, math, lookup, cache, feedback, copy, delete, trail, etc.
+AMBIGUOUS_OPERATORS = {
+    # Critical - exist in almost all families
+    "null", "select",
+    # High - 6 families
+    "in", "out", "switch",
+    # Moderate - 4-5 families
+    "blend", "merge", "noise", "transform", "script", "limit", "text", "sort", "glsl", "cplusplus",
+    # Common - 3 families
+    "analyze", "constant", "level", "math", "lookup", "cache", "feedback", "copy", "delete",
+    "trail", "convert", "circle", "line", "clip", "attribute", "reorder", "force",
+    # 2 families but commonly confused
+    "composite", "cross", "function", "grid", "pattern", "render", "slope", "sphere",
+}
+
+
+def alnum(s) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
+
+
+# Build-token grounding index (the SOURCE fix): KB/operators.json carries the live-real
+# `.n` token per op as `build_token` (added by the re-grounding step from operator_ground_truth).
+# We index (FAMILY, alnum-alias) -> build_token so resolve() can return the live-faithful
+# token instead of the wiki-display-derived one. Empty when operators.json predates re-grounding
+# (no build_token field) -> grounding is a no-op and resolve() falls back to the older rules
+# (fully backward-compatible).
+_BUILD_TOKEN_INDEX = None
+
+
+def load_build_token_index() -> dict:
+    global _BUILD_TOKEN_INDEX
+    if _BUILD_TOKEN_INDEX is None:
+        _BUILD_TOKEN_INDEX = {}
+        try:
+            from paths import KB_OPERATORS  # lazy: no import-time repo dependency
+            with open(KB_OPERATORS, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            for o in data.get("operators", []):
+                bt = o.get("build_token")
+                fam = o.get("family")
+                name = o.get("name")
+                if not bt or not fam or not name or ":" not in bt:
+                    continue
+                aliases = set()
+                base = name[: -len(fam)].strip() if name.endswith(fam) else name
+                aliases.add(alnum(base))                       # display-derived token
+                aliases.add(alnum(bt.split(":", 1)[1]))        # the build token's own type
+                tdc = o.get("python_class") or ""
+                if tdc.endswith("_Class"):
+                    cls_base = tdc[: -len("_Class")]
+                    # strip the family only as a trailing suffix; a global replace would
+                    # mangle any class name containing the family string mid-word
+                    if cls_base.endswith(fam):
+                        cls_base = cls_base[: -len(fam)]
+                    aliases.add(alnum(cls_base))               # td_create base
+                for a in aliases:
+                    if not a:
+                        continue
+                    key = (fam.upper(), a)
+                    prev = _BUILD_TOKEN_INDEX.setdefault(key, bt)   # first-wins
+                    if prev != bt:
+                        logger.warning(
+                            "build_token alias collision: %s -> %s kept, %s (from %r) ignored"
+                            " — check python_class grounding in operators.json",
+                            key, prev, bt, name)
+        except Exception as e:
+            logger.error("build_token index not loaded (%s); grounded build tokens DISABLED"
+                         " — builder falls back to legacy OP_TYPE_MAP tokens", e)
+            _BUILD_TOKEN_INDEX = {}
+        if not _BUILD_TOKEN_INDEX:
+            logger.error("build_token index is EMPTY (operators.json missing build_token"
+                         " fields?); grounded build tokens DISABLED — builder falls back"
+                         " to legacy OP_TYPE_MAP tokens")
+    return _BUILD_TOKEN_INDEX
+
+
+def _quiet(_msg) -> None:
+    return None
+
+
+def resolve(op_type: str, container_path: str = "", explicit_family: str = None,
+            log: Optional[Callable[[str], None]] = None,
+            on_default: Optional[Callable[[str, str], None]] = None) -> str:
+    """The ``FAMILY:type`` token the builder writes for a design's ``type`` (and ``family``).
+
+    GROUNDING (the source fix): first consult the live-real ``build_token`` index
+    (from the re-grounded ``operators.json``). When the op is grounded, return the
+    captured live token directly -- this fixes BOTH the abbreviation mismatches
+    (Camera ``COMP:camera`` -> ``COMP:cam``) and the wrong-family mismatches
+    (Add ``SOP:add`` -> ``TOP:add``, where ``OP_TYPE_MAP`` used to override the
+    explicit family). Falls back to the legacy derivation when the op isn't grounded
+    (e.g. operators.json predates re-grounding, or a brand-new op).
+
+    ``container_path`` is the path the node is written in (its last part is the name the
+    family may be guessed from). ``log`` receives the builder's progress lines;
+    ``on_default(op_type, internal_name)`` is called when nothing names a family and TOP is
+    assumed."""
+    log = log or _quiet
+    grounded = grounded_token(op_type, explicit_family)
+    if grounded:
+        log(f"  _map_op_type: grounded '{op_type}'/{explicit_family} -> {grounded}")
+        return grounded
+    return resolve_raw(op_type, container_path, explicit_family, log, on_default)
+
+
+def grounded_token(op_type: str, explicit_family: str = None):
+    """Look up the live-real build token for (family, op_type) in the grounding index.
+    Returns None when not grounded (index empty or op absent).
+
+    This is the BUILD-TIME half of the grounding override: it rewrites the emitted
+    .n token to the captured live token per op. The validation-side half —
+    engine/validation/grounding_validator.py (GroundingValidator.ground_design /
+    .validate) — reads the SAME KB source (KB/operators.json build_token) so the
+    builder and td_validate agree on grounding by construction."""
+    idx = load_build_token_index()
+    if not idx:
+        return None
+    fam = (explicit_family or "").upper()
+    t = op_type.split(":", 1)[1] if ":" in op_type else op_type
+    if not fam and ":" in op_type:
+        fam = op_type.split(":", 1)[0].upper()
+    if not fam:
+        return None
+    key = alnum(t)
+    hit = idx.get((fam, key))
+    if hit:
+        return hit
+    # OPType-style types carry the family as a suffix ("renameCHOP"); the
+    # grounding aliases are family-stripped, so retry without it. Otherwise
+    # the lookup misses and the legacy map emits an invalid .n token
+    # (proven live: type "renameCHOP" imported as a baseCOMP placeholder).
+    if key.endswith(fam.lower()) and len(key) > len(fam):
+        return idx.get((fam, key[: -len(fam)]))
+    return None
+
+
+def resolve_raw(op_type: str, container_path: str, explicit_family: str = None,
+                log: Optional[Callable[[str], None]] = None,
+                on_default: Optional[Callable[[str, str], None]] = None) -> str:
+    """Legacy wiki-display-derived resolver (INTERNAL_NAME_MAP + OP_TYPE_MAP + family
+    inference). Used as the fallback when grounding has no entry for the op."""
+    log = log or _quiet
+    families = list(FAMILIES)
+
+    log(f"  _map_op_type: input='{op_type}' family='{explicit_family}'")
+
+    # Normalize input: strip whitespace and convert "Audio Device In" to "audiodevicein"
+    op_type_normalized = op_type.replace(" ", "").replace("_", "").strip()
+
+    # Already in FAMILY:type format - return as-is
+    for family in families:
+        if op_type.upper().startswith(f"{family}:"):
+            # Already formatted, just normalize case: "chop:noise" -> "CHOP:noise"
+            result = f"{family}:{op_type[len(family)+1:]}"
+            log(f"  _map_op_type: already formatted -> {result}")
+            return result
+
+    op_lower = op_type.lower()
+    op_normalized_lower = op_type_normalized.lower()
+
+    # PRIORITY 1: Explicit family OVERRIDES OP_TYPE_MAP for ambiguous operators
+    # This fixes: {"type": "noise", "family": "CHOP"} -> CHOP:noise (not TOP:noise)
+    # BUG 1: also override whenever family is POP. OP_TYPE_MAP has ZERO POP entries, so
+    # a POP basename that collides with a mapped SOP/TOP (box/tube/point/particle ->
+    # SOP:box ...) would otherwise mis-resolve to the wrong family despite family:"POP".
+    if explicit_family and (
+        op_lower in AMBIGUOUS_OPERATORS
+        or op_normalized_lower in AMBIGUOUS_OPERATORS
+        or explicit_family.upper() == "POP"
+    ):
+        family_upper = explicit_family.upper()
+        # BUG-011 FIX: Use internal name if different from user name
+        internal_name = INTERNAL_NAME_MAP.get(op_lower, op_type)
+        log(f"  Using explicit family {family_upper} for operator '{op_type}' -> {internal_name}")
+        return f"{family_upper}:{internal_name}"
+
+    # PRIORITY 2: Direct lookup in OP_TYPE_MAP
+    if op_type in OP_TYPE_MAP:
+        mapped = OP_TYPE_MAP[op_type]
+        mapped_family = mapped.split(":")[0]
+        log(f"  _map_op_type: found in OP_TYPE_MAP -> {mapped}")
+        # Warn if ambiguous operator used without explicit family
+        if op_lower in AMBIGUOUS_OPERATORS and not explicit_family:
+            log(f"  [WARN] '{op_type}' exists in multiple families - defaulting to {mapped_family}")
+            log(f"         Add 'family' field to specify: CHOP, TOP, SOP, or DAT")
+        # Warn if user provided conflicting family for non-ambiguous operator
+        elif explicit_family and explicit_family.upper() != mapped_family:
+            log(f"  [WARN] '{op_type}' only exists as {mapped_family}, ignoring family='{explicit_family}'")
+        return mapped
+
+    # Try lowercase
+    if op_lower in OP_TYPE_MAP:
+        mapped = OP_TYPE_MAP[op_lower]
+        mapped_family = mapped.split(":")[0]
+        log(f"  _map_op_type: found lowercase in OP_TYPE_MAP -> {mapped}")
+        # Warn if ambiguous operator used without explicit family
+        if op_lower in AMBIGUOUS_OPERATORS and not explicit_family:
+            log(f"  [WARN] '{op_type}' exists in multiple families - defaulting to {mapped_family}")
+            log(f"         Add 'family' field to specify: CHOP, TOP, SOP, or DAT")
+        # Warn if user provided conflicting family for non-ambiguous operator
+        elif explicit_family and explicit_family.upper() != mapped_family:
+            log(f"  [WARN] '{op_type}' only exists as {mapped_family}, ignoring family='{explicit_family}'")
+        return mapped
+
+    # Try normalized (spaces/underscores removed): "Audio Device In" -> "audiodevicein"
+    if op_normalized_lower in OP_TYPE_MAP:
+        mapped = OP_TYPE_MAP[op_normalized_lower]
+        mapped_family = mapped.split(":")[0]
+        log(f"  _map_op_type: found normalized in OP_TYPE_MAP -> {mapped}")
+        return mapped
+
+    # PRIORITY 3: Explicit family for unknown operators (not in map)
+    if explicit_family:
+        family_upper = explicit_family.upper()
+        # BUG-011 FIX: Use internal name if different from user name
+        internal_name = INTERNAL_NAME_MAP.get(op_lower, op_type)
+        log(f"  Using explicit family {family_upper} for unknown operator '{op_type}' -> {internal_name}")
+        return f"{family_upper}:{internal_name}"
+
+    # Handle combined format like "noiseCHOP", "levelTOP", "mathCHOP", etc.
+    # Pattern: {operatorName}{FAMILY} -> FAMILY:{operatorName}
+    for family in families:
+        if op_type.upper().endswith(family):
+            base_type = op_type[:-len(family)]
+            if base_type:
+                return f"{family}:{base_type}"
+        # Also check lowercase suffix (e.g., "noiseChop")
+        if op_lower.endswith(family.lower()):
+            base_type = op_type[:-len(family)]
+            if base_type:
+                return f"{family}:{base_type}"
+
+    # Infer family from container name
+    container_name = container_path.split("/")[-1].lower()
+    # BUG-011 FIX: Always use internal name for inferred/default cases
+    internal_name = INTERNAL_NAME_MAP.get(op_lower, op_type)
+
+    if "audio" in container_name:
+        result = f"CHOP:{internal_name}"
+        log(f"  _map_op_type: inferred from container 'audio' -> {result}")
+        return result
+    elif "particle" in container_name:
+        result = f"TOP:{internal_name}"
+        log(f"  _map_op_type: inferred from container 'particle' -> {result}")
+        return result
+    elif any(x in container_name for x in ["visual", "core", "ray", "glitch", "composite"]):
+        result = f"TOP:{internal_name}"
+        log(f"  _map_op_type: inferred from container name -> {result}")
+        return result
+
+    # Default to TOP -- the caller warns loudly (on_default): an ungrounded type with no
+    # family silently becomes TOP:* here, which TD imports as a base COMP when the token
+    # is wrong (the GAPS BUG-1 symptom).
+    if on_default is not None:
+        on_default(op_type, internal_name)
+    log(f"  [WARN] _map_op_type: '{op_type}' NOT FOUND in OP_TYPE_MAP - defaulting to TOP:{internal_name}")
+    return f"TOP:{internal_name}"

@@ -173,4 +173,8 @@ def build(idn: C.Identity) -> list[dict]:
     return rows
 
 
-INPUTS = [C.SHIPPED_KB / "operators.json", C.GT_OPERATOR_TYPES]
+# This section opens no file of its own: it reads the Identity, and build_kb
+# pins the files the Identity read (the registry it loaded, operator_types.json,
+# the census). It used to pin KB/operators.json here, which the Identity does
+# not read when a regrounded registry exists (ticket 73).
+INPUTS: list = []

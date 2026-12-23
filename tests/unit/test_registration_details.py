@@ -13,6 +13,9 @@ chromadb, no sentence-transformers.
            definition default.
   * AM10 — register_user_component.py holds the commit lock while it writes the
            registry.
+  * ticket 75 — an on/off switch is read as a switch, and the value it was saved
+           with is its default; it used to be read as a number from 0 to 1, which
+           dropped every saved 'on' and 'off'.
 """
 from __future__ import annotations
 
@@ -73,6 +76,82 @@ def test_am4_multi_component_par_set_by_expression_omits_the_default():
                         {"Tintg": "me.par.Tintr"})
     assert "default" not in by["Tint"]
     assert any("Tintg" in w and "expression" in w for w in warns)
+
+
+# ---------------------------------------------------------------------------
+# Ticket 75 — an on/off switch is a switch, not a number from 0 to 1
+#
+# The line shapes TouchDesigner writes for one (the names are made up): the low
+# byte of the code is the type, 3; the other bits say whether an enable expression
+# or a help text follows, and one save format has the top bit set.
+# ---------------------------------------------------------------------------
+SWITCHES = {
+    "plain": '772804867 Loop "Loop Clip" 1 1 0 0 1 1 1 2 {n} "" "" Main 1',
+    "one text slot": '772804867 Loop "Loop Clip" 1 1 0 0 1 1 1 0 {n} "" Main 1',
+    "top bit set": '-1374678781 Loop "Loop Clip" 1 1 0 0 1 1 1 2 {n} "" "" Main 1',
+    "enable expression": '772935939 Loop "Loop Clip" 1 1 0 0 1 1 1 2 {n} "" "" Main 1 '
+                         'me.par.Play',
+    "top bit and enable expression": '-1374547709 Loop "Loop Clip" 1 1 0 0 1 1 1 0 {n} '
+                                     '"" Main 1 me.par.Play',
+}
+
+
+@pytest.mark.parametrize("line", SWITCHES.values(), ids=SWITCHES.keys())
+@pytest.mark.parametrize("n, word, other", [(0, "off", "on"), (1, "on", "off")])
+def test_a_switch_is_read_as_a_switch(line, n, word, other):
+    line = line.format(n=n)
+    switch = {"name": "Loop", "label": "Loop Clip", "page": "Main", "type_class": "toggle"}
+    by, warns = _pars([line])
+    assert warns == []
+    assert by["Loop"] == {**switch, "default": word}       # as defined
+    by, warns = _pars([line], {"Loop": other})
+    assert warns == []
+    assert by["Loop"] == {**switch, "default": other}      # as saved
+
+
+def test_a_switch_set_by_an_expression_keeps_the_expression():
+    by, warns = _pars_x([SWITCHES["plain"].format(n=0)], {"Loop": "on"},
+                        {"Loop": "me.par.Play"})
+    assert warns == []
+    assert by["Loop"]["type_class"] == "toggle"
+    assert by["Loop"]["default"] == "me.par.Play"
+    assert by["Loop"]["default_is_expression"] is True
+
+
+def test_a_switch_defined_by_an_expression_keeps_it_until_a_value_is_saved():
+    line = '772804867 Loop "Loop Clip" 1 1 0 0 1 1 1 2 0 "" me.par.Play Main 1'
+    by, warns = _pars([line])
+    assert warns == []
+    assert by["Loop"]["type_class"] == "toggle"
+    assert by["Loop"]["default"] == "me.par.Play"
+    assert by["Loop"]["default_is_expression"] is True
+    by, warns = _pars([line], {"Loop": "off"})
+    assert warns == []
+    assert by["Loop"]["default"] == "off" and "default_is_expression" not in by["Loop"]
+
+
+def test_a_switch_defined_as_neither_0_nor_1_has_no_default():
+    by, warns = _pars([SWITCHES["plain"].format(n=7)])
+    assert by["Loop"]["type_class"] == "toggle" and "default" not in by["Loop"]
+    assert len(warns) == 1 and "'Loop'" in warns[0] and "on/off" in warns[0]
+
+
+def test_a_switch_never_holds_another_word():
+    by, warns = _pars([SWITCHES["plain"].format(n=1)], {"Loop": "sometimes"})
+    assert by["Loop"]["type_class"] == "toggle" and "default" not in by["Loop"]
+    assert len(warns) == 1 and "'Loop'" in warns[0] and "'sometimes'" in warns[0]
+
+
+def test_a_number_from_0_to_1_is_still_a_number():
+    by, warns = _pars([MIX], {"Mix": "1"})
+    assert warns == []
+    assert by["Mix"]["type_class"] == "number"
+    assert (by["Mix"]["default"], by["Mix"]["min"], by["Mix"]["max"]) == (1, 0, 1)
+
+
+def test_the_search_text_of_a_switch_says_on_or_off():
+    by, _ = _pars([SWITCHES["plain"].format(n=0)], {"Loop": "on"})
+    assert uc._format_custom_par(by["Loop"]) == "Loop (Loop Clip; default on)"
 
 
 # ---------------------------------------------------------------------------

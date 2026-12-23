@@ -135,6 +135,31 @@ def test_am4_expression_bound_number_par_records_its_expression(tmp_path):
     assert "default expression: me.par.iop2.eval().par.Play" in io
 
 
+def test_register_component_returns_the_saved_value_of_a_switch(tmp_path):
+    """Ticket 75: what register_component hands back (prepare) and stores (the entry)
+    for a component whose switch is defined off and saved on."""
+    import shutil
+    dst = tmp_path / "pulseglow.tox.dir"
+    shutil.copytree(FIXTURES / "pulseglow.tox.dir", dst)
+    shutil.copy2(FIXTURES / "pulseglow.tox.toc", tmp_path / "pulseglow.tox.toc")
+    cparm, parm = dst / "pulseglow.cparm", dst / "pulseglow.parm"
+    cparm.write_text(cparm.read_text(encoding="utf-8").replace(
+        "772804869 Help", '772804867 Loop "Loop Clip" 1 1 0 0 1 1 1 2 0 "" "" Pulse 3\n'
+        "772804869 Help"), encoding="utf-8")
+    parm.write_text(parm.read_text(encoding="utf-8").replace(
+        "Rate 64 12", "Rate 64 12\nLoop 64 on"), encoding="utf-8")
+    saved = {"name": "Loop", "label": "Loop Clip", "page": "Pulse",
+             "type_class": "toggle", "default": "on"}
+
+    item = uc.prepare_specs([{"tox_path": str(dst)}])[0]
+    assert item["ok"] and item["parse_warnings"] == []
+    assert [p for p in item["custom_parameters"] if p["name"] == "Loop"] == [saved]
+
+    entry, _ = uc.build_entry(uc.parse_component(dst), source="project",
+                              tox_path="C:/p/pulseglow.tox", summary="s")
+    assert [p for p in entry["custom_parameters"] if p["name"] == "Loop"] == [saved]
+
+
 # ---------------------------------------------------------------------------
 # entry + chunk text — registry field, io-chunk content, description round-trip
 # ---------------------------------------------------------------------------

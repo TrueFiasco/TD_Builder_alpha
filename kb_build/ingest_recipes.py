@@ -158,6 +158,83 @@ RECIPES = [
         "ops": ["Composite TOP", "Over TOP"],
         "hydrate": "find_parameter_usage('compositeTOP_Class', 'operand')",
     },
+    # --- ticket 05: how operators fit together, checked against the KB or live on
+    # 2025.33550. "C4 n" is the row of the check; "33550 only" was seen on that build alone. ---
+    {   # C4 4, 33550 only
+        "id": "render_pop_in_geometry",
+        "title": "Render a POP in a Geometry COMP",
+        "text": "RECIPE — Render a POP in a Geometry COMP. Chain, inside the Geometry COMP: POPs -> "
+                "Null POP (the output); outside: Camera COMP + Geometry COMP -> Render TOP. The "
+                "output POP needs its render flag on (the display flag is optional). POPs made by "
+                "script start with render and display off, so set op('geo1/null1').render = True "
+                "or the render stays empty with no error. A material inside the component is "
+                "referenced as material='./mat'; a bare 'mat' finds nothing. Keywords: render pop, "
+                "pop geometry, empty render, black render, nothing shows, render flag, material "
+                "inside geometry.",
+        "ops": ["Geometry COMP", "Null POP", "Render TOP", "Camera COMP"],
+        "hydrate": "get_operator_info('Geometry COMP')",
+    },
+    {   # C4 32
+        "id": "instance_from_pop",
+        "title": "Instance geometry straight from a POP",
+        "text": "RECIPE — Instance geometry straight from a POP, one copy per point. Chain: POP -> "
+                "Null POP -> Geometry COMP (instancing). On the Geometry COMP turn instancing on, "
+                "point instanceop at the Null POP and set instancetx='P(0)', instancety='P(1)', "
+                "instancetz='P(2)'. No POP to CHOP is needed. Keywords: instance pop, instancing "
+                "from points, copies on points, instance per point, scatter on a grid.",
+        "ops": ["Geometry COMP", "Null POP"],
+        "hydrate": "get_operator_info('Geometry COMP')",
+    },
+    {   # C4 31
+        "id": "component_inputs",
+        "title": "Give a component inputs, with a built-in default",
+        "text": "RECIPE — Give a component inputs, with a built-in default. A component has no input "
+                "connectors until an In operator (In TOP, In CHOP, In POP, In SOP, In DAT, In MAT) "
+                "exists inside it. With several, connectorder sets the order of the connectors, then "
+                "the name. A source wired into the In operator's own input is used when nothing is "
+                "wired from outside: that is the default. Keywords: component input, input "
+                "connector, base comp input, reorder inputs, fallback input, default input, cannot "
+                "wire into component.",
+        "ops": ["In TOP", "In CHOP", "In POP", "In SOP", "In DAT", "In MAT", "Base COMP"],
+        "hydrate": "get_operator_info('In TOP')",
+    },
+    {   # C4 12, 33550 only
+        "id": "feedback_loop_3d",
+        "title": "Feedback loop on a 3D texture",
+        "text": "RECIPE — Feedback loop on a 3D texture (volume simulation). Chain: 3D source TOP -> "
+                "Feedback TOP -> GLSL TOP or GLSL Multi TOP reading sTD3DInputs[0] -> Null TOP, with "
+                "the Feedback TOP's Target TOP (top) set to the end of the loop. A Feedback TOP with "
+                "nothing wired in outputs 2D, and the 3D shader after it fails to compile "
+                "('sTD3DInputs' : undeclared identifier). Wire the 3D source into the Feedback TOP: "
+                "it then stays 3D even before its target is set. Keywords: 3d feedback, 3d texture, "
+                "volume, voxel, reaction diffusion 3d, fluid.",
+        "ops": ["Feedback TOP", "GLSL TOP", "GLSL Multi TOP", "Null TOP"],
+        "hydrate": "get_operator_info('Feedback TOP')",
+    },
+    {   # C4 8
+        "id": "glsl_mat_one_dat",
+        "title": "Write a GLSL Material in one DAT",
+        "text": "RECIPE — Write a GLSL Material in one DAT, vertex and pixel shader together. Put both "
+                "shaders in one Text DAT, guard each stage with #ifdef TD_VERTEX_SHADER ... #endif "
+                "and #ifdef TD_PIXEL_SHADER ... #endif, and point both vdat and pdat of the GLSL MAT "
+                "at that DAT. Keywords: glsl mat single dat, one shader file, combined vertex and "
+                "pixel shader, shader stages.",
+        "ops": ["GLSL MAT", "Text DAT"],
+        "hydrate": "Write_a_GLSL_Material",
+    },
+    {   # C4 5
+        "id": "pop_motion_math_combine",
+        "title": "Move POP points without a shader (Math Combine POP)",
+        "text": "RECIPE — Move POP points without a shader, with a Math Combine POP. Its Combine "
+                "blocks are enough for a floor bounce, a respawn or a velocity step: comb0oper='abs' "
+                "on the height P(1) folds points back above the floor, 'sign' tells which side they "
+                "are on, 'ifelse' gives A if C else B (respawn), and the built-in _StepSeconds is the "
+                "time step. Each block takes comb0scopea, comb0scopeb and comb0scopec and writes to "
+                "comb0result. Keywords: pop motion, bounce, floor, respawn, velocity, integrate, no "
+                "glsl.",
+        "ops": ["Math Combine POP"],
+        "hydrate": "get_operator_info('Math Combine POP')",
+    },
 ]
 
 

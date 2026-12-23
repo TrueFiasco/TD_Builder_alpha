@@ -1,0 +1,288 @@
+"""Ticket 87: a type written as TouchDesigner's own type name gets the KB's build token.
+
+A design may name an operator's type three ways: the short name with a family
+(``"type": "audiospectrum", "family": "CHOP"``), the family as a prefix
+(``"CHOP:audiospectrum"``), or TouchDesigner's own type name, the family as a suffix
+(``"audiospectrumCHOP"``). The first two were looked up in the KB (``KB/operators.json``,
+``build_token``) and gave the token TouchDesigner writes itself, ``CHOP:audiospect``. The
+third was never looked up: the suffix was cut off and the rest written as the token,
+``CHOP:audiospectrum``. For 69 of the KB's 647 operators that is another word than
+TouchDesigner's, and TouchDesigner 2025.33550 does not make such an operator (measured,
+see the changelog entry). ``td_validate`` called the design valid and the build answered
+SUCCESS.
+
+``core/op_types.grounded_token`` now reads the family from the suffix when a type names
+no family, and looks the rest up as it does for the other two spellings.
+
+KB-free unless marked: the first part gives the resolver a KB of seven entries.
+"""
+import copy
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+import bootstrap  # noqa: E402
+bootstrap.setup()
+
+from core import design as reader  # noqa: E402
+from core import op_types  # noqa: E402
+
+# (FAMILY, name as a design may give it) -> the token TouchDesigner writes
+_SMALL_KB = {
+    ("COMP", "geometry"): "COMP:geo", ("COMP", "geo"): "COMP:geo",
+    ("COMP", "base"): "COMP:base",
+    ("CHOP", "audiospectrum"): "CHOP:audiospect", ("CHOP", "audiospect"): "CHOP:audiospect",
+    ("TOP", "threshold"): "TOP:thresh", ("TOP", "thresh"): "TOP:thresh",
+    ("TOP", "noise"): "TOP:noise", ("CHOP", "noise"): "CHOP:noise",
+    ("DAT", "evaluate"): "DAT:eval", ("DAT", "eval"): "DAT:eval",
+}
+# TouchDesigner's own type name -> the KB's token; the three that were tried in TouchDesigner
+MEASURED = [("geometryCOMP", "COMP:geo"), ("audiospectrumCHOP", "CHOP:audiospect"),
+            ("thresholdTOP", "TOP:thresh")]
+
+
+@pytest.fixture
+def small_kb(monkeypatch):
+    monkeypatch.setattr(op_types, "_BUILD_TOKEN_INDEX", dict(_SMALL_KB))
+
+
+@pytest.fixture
+def no_kb(monkeypatch):
+    monkeypatch.setattr(op_types, "load_build_token_index", lambda: {})
+
+
+# ---------------------------------------------------------------------------
+# The resolver
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("type_name, token", MEASURED + [("evaluateDAT", "DAT:eval")])
+def test_a_type_name_gets_the_kb_token(small_kb, type_name, token):
+    assert op_types.resolve(type_name) == token
+    assert op_types.grounded_token(type_name) == token
+
+
+@pytest.mark.parametrize("type_name, token", MEASURED)
+def test_the_three_spellings_of_a_type_give_one_token(small_kb, type_name, token):
+    family = token.split(":")[0]
+    stem = type_name[:-len(family)]
+    assert op_types.resolve(stem, "", family) == token          # the family as a field
+    assert op_types.resolve(f"{family}:{stem}") == token        # as a prefix
+    assert op_types.resolve(type_name) == token                 # as a suffix
+    assert op_types.resolve(type_name, "", family) == token     # as a suffix and a field
+
+
+@pytest.mark.parametrize("spelling", [
+    "geometrycomp", "geometryComp", "GeometryCOMP", "geometry_comp", "geometry_COMP",
+    "Geometry COMP", "geoCOMP", "geocomp", "geo_comp"])
+def test_the_suffix_is_read_in_any_case_and_with_a_separator(small_kb, spelling):
+    assert op_types.resolve(spelling) == "COMP:geo"
+
+
+def test_the_suffix_names_the_family_of_a_name_two_families_have(small_kb):
+    assert op_types.resolve("noiseCHOP") == "CHOP:noise"
+    assert op_types.resolve("noiseTOP") == "TOP:noise"
+    assert op_types.resolve("noisechop") == "CHOP:noise"
+
+
+def test_the_container_plays_no_part(small_kb):
+    for path in ("", "project1", "project1/audio", "project1/particle_core/visual"):
+        assert op_types.resolve("thresholdTOP", path) == "TOP:thresh"
+        assert op_types.resolve("audiospectrumCHOP", path) == "CHOP:audiospect"
+
+
+def test_a_name_the_kb_does_not_have_is_read_as_before(small_kb):
+    """The suffix is cut off and the rest is the token: what the type check then refuses,
+    or what a KB that is older than the operator leaves to the builder."""
+    assert op_types.grounded_token("nosuchthingCHOP") is None
+    assert op_types.resolve("nosuchthingCHOP") == "CHOP:nosuchthing"
+    assert op_types.grounded_token("nosuchthing") is None
+    assert op_types.grounded_token("CHOP") is None          # a family alone names no type
+    assert op_types.grounded_token("comp") is None
+
+
+def test_a_short_name_with_no_family_is_read_as_before(small_kb):
+    """Only a name that ends in a family is looked up this way: ``noise`` alone still goes
+    to the alias table, which says TOP."""
+    assert op_types.grounded_token("noise") is None
+    assert op_types.resolve("noise") == "TOP:noise"
+    assert op_types.grounded_token("geometry") is None
+    assert op_types.resolve("geometry") == "COMP:geo"       # the alias table's own entry
+
+
+def test_without_the_kb_the_rest_of_the_name_is_the_token(no_kb):
+    """No KB, no lookup: the builder has nothing better than the name it was given."""
+    assert op_types.grounded_token("geometryCOMP") is None
+    assert op_types.resolve("geometryCOMP") == "COMP:geometry"
+    assert op_types.resolve("audiospectrumCHOP") == "CHOP:audiospectrum"
+
+
+# ---------------------------------------------------------------------------
+# The design reader and the two builds
+# ---------------------------------------------------------------------------
+def _three(prefix="n"):
+    return [{"name": f"{prefix}{i}", "type": t} for i, (t, _tok) in enumerate(MEASURED)]
+
+
+# Every place a design can hold an operator, each with the three type names.
+PLACES = {
+    "at the top level": {"operators": _three()},
+    "at the top level of a design in network_design": {"network_design": {"operators": _three()}},
+    "a child of a component (operators)": {"operators": [
+        {"name": "c", "type": "base", "family": "COMP", "operators": _three()}]},
+    "a child of a component (children)": {"operators": [
+        {"name": "c", "type": "base", "family": "COMP", "children": _three()}]},
+    "a child of a component (network)": {"operators": [
+        {"name": "c", "type": "base", "family": "COMP", "network": {"operators": _three()}}]},
+    "a grandchild": {"operators": [{"name": "c", "type": "base", "family": "COMP", "operators": [
+        {"name": "d", "type": "base", "family": "COMP", "operators": _three()}]}]},
+    "in a containers entry": {"containers": [{"name": "k", "operators": _three()}]},
+}
+
+
+def _builder(tmp_path, tox):
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+    from meta_agentic.execution.tox_builder import ToxBuilder
+    if tox:
+        b = ToxBuilder(str(tmp_path), verbose=False)
+        b._collapse_tox = lambda name: None
+    else:
+        b = ToeBuilderBridge(str(tmp_path), verbose=False)
+        b._collapse = lambda name: None
+    return b
+
+
+def _tokens(tmp_path, design, tox) -> dict:
+    """Build ``design`` up to the collapse step: {the node's name: the first line of its
+    ``.n`` file}."""
+    b = _builder(tmp_path, tox)
+    design = copy.deepcopy(design)
+    b.build_tox(design, "p") if tox else b.build_from_design(design, "p")
+    return {f.stem: f.read_text(encoding="utf-8").split("\n")[0].split()[0]
+            for f in Path(b.project_dir).rglob("*.n")}
+
+
+@pytest.mark.parametrize("place", list(PLACES))
+def test_the_reader_gives_the_kb_token_in_every_place(small_kb, place):
+    tree = reader.read(copy.deepcopy(PLACES[place]))
+    tokens = {n.name: n.token for n in tree.walk()}
+    assert [tokens[f"n{i}"] for i in range(3)] == [tok for _t, tok in MEASURED]
+
+
+@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
+@pytest.mark.parametrize("place", list(PLACES))
+def test_the_build_writes_the_kb_token_in_every_place(small_kb, tmp_path, place, tox):
+    tokens = _tokens(tmp_path, PLACES[place], tox)
+    assert [tokens[f"n{i}"] for i in range(3)] == [tok for _t, tok in MEASURED]
+
+
+@pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
+def test_a_component_given_by_its_type_name_is_written_with_the_kb_token(small_kb, tmp_path, tox):
+    """The component itself, with children, as an operator and as a ``containers`` entry."""
+    design = {"operators": [{"name": "g", "type": "geometryCOMP", "operators": [
+                  {"name": "inside", "type": "null", "family": "TOP"}]}],
+              "containers": [{"name": "k", "type": "geometryCOMP", "operators": [
+                  {"name": "inside2", "type": "null", "family": "TOP"}]}]}
+    tokens = _tokens(tmp_path, design, tox)
+    assert tokens["g"] == "COMP:geo" and tokens["k"] == "COMP:geo"
+    assert "inside" in tokens and "inside2" in tokens
+
+
+def test_a_component_described_twice_is_one_type_in_either_spelling(small_kb):
+    """An operator and a ``containers`` entry of one name are one component when their
+    types agree. ``geometryCOMP`` and ``geo`` with family COMP are one type."""
+    design = {"operators": [{"name": "g", "type": "geometryCOMP"}],
+              "containers": [{"name": "g", "type": "geo", "family": "COMP", "operators": [
+                  {"name": "inside", "type": "null", "family": "TOP"}]}]}
+    tree = reader.read(design)
+    assert [n.rel_path for n in tree.walk()] == ["g", "g/inside"]
+    assert next(tree.walk()).token == "COMP:geo"
+
+
+# ---------------------------------------------------------------------------
+# With the KB: every operator TouchDesigner has
+# ---------------------------------------------------------------------------
+def _kb_operators():
+    from paths import KB_OPERATORS
+    with open(KB_OPERATORS, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    out = []
+    for o in data.get("operators", []):
+        token, family, cls = o.get("build_token"), o.get("family"), o.get("python_class") or ""
+        if token and family and cls.endswith("_Class"):
+            out.append((cls[:-len("_Class")], family, token, o.get("name") or ""))
+    return out
+
+
+@pytest.mark.requires_kb
+def test_every_operator_of_the_kb_gets_its_token_from_its_type_name():
+    """The KB's own data, no list written by hand: for every operator, TouchDesigner's
+    type name with no family, the same name in lower case, the name the wiki shows, and
+    the short name with the family all give the KB's build token."""
+    operators = _kb_operators()
+    assert len(operators) >= 640, len(operators)
+    wrong = []
+    for type_name, family, token, shown in operators:
+        assert type_name.endswith(family), type_name
+        stem = type_name[:-len(family)]
+        answers = {
+            "type name": op_types.resolve(type_name),
+            "lower case": op_types.resolve(type_name.lower()),
+            "with the family": op_types.resolve(stem, "", family),
+            "family as a prefix": op_types.resolve(f"{family}:{stem}"),
+            "type name and family": op_types.resolve(type_name, "", family),
+        }
+        if shown.endswith(family):
+            answers["the name the wiki shows"] = op_types.resolve(shown)
+        for how, got in answers.items():
+            if got != token:
+                wrong.append((type_name, how, got, token))
+    assert not wrong, wrong[:10]
+
+
+@pytest.mark.requires_kb
+def test_how_many_type_names_the_rest_of_the_name_would_get_wrong():
+    """The size of the fault this closes, counted from the KB: the operators whose build
+    token is not the type name without its family. When the KB is rebuilt the number may
+    move; it must not be zero, or this file tests nothing."""
+    differ = [(t, tok) for t, fam, tok, _shown in _kb_operators()
+              if f"{fam}:{t[:-len(fam)]}" != tok]
+    assert len(differ) >= 50, len(differ)
+    assert ("geometryCOMP", "COMP:geo") in differ
+    assert ("audiospectrumCHOP", "CHOP:audiospect") in differ
+    assert ("thresholdTOP", "TOP:thresh") in differ
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("place", list(PLACES))
+def test_td_validate_and_the_build_tool_in_every_place(server, tmp_path, place):
+    """Through the two tools: the design is valid, the build answers SUCCESS, and the files
+    hold the KB's tokens."""
+    import asyncio
+    design = copy.deepcopy(PLACES[place])
+    route = "network_design" if "network_design" in design or "containers" in design else "design"
+    body = design.get("network_design", design)
+    answer = json.loads(asyncio.run(server.call_tool("td_validate", {"network": design}))[0].text)
+    assert answer["valid"] is True, answer["errors"]
+    from meta_agentic.execution.tox_builder import ToxBuilder
+    keep = ToxBuilder._collapse_tox
+
+    def no_collapse(self, name):
+        path = Path(self.output_dir) / f"{name}.tox"
+        path.write_bytes(b"placeholder")
+        return path
+
+    ToxBuilder._collapse_tox = no_collapse
+    try:
+        built = json.loads(asyncio.run(server.call_tool("td_build_project", {
+            route: body, "project_name": "p", "output_dir": str(tmp_path), "mode": "tox"}))[0].text)
+    finally:
+        ToxBuilder._collapse_tox = keep
+    assert built["status"] == "SUCCESS", built
+    tokens = {f.stem: f.read_text(encoding="utf-8").split("\n")[0].split()[0]
+              for f in tmp_path.rglob("*.n")}
+    assert [tokens[f"n{i}"] for i in range(3)] == [tok for _t, tok in MEASURED]

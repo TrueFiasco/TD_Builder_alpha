@@ -29,7 +29,10 @@ What ``settle`` refuses:
       with an empty type, a parent of the ``"parent"`` form that is no component. (An
       operator of the top level has its sentence from td_validate's own check of a type,
       which td_build_project asks too.)
-  ``"flags"`` that is no object.
+  ``"flags"`` that is no object; ``"table_data"`` that is no object of rows.
+  an operator with no name
+      The build wrote it as ``op0``, a name no wire of the design can know. A
+      ``containers`` entry that leaves the name out is named ``container``.
   a text with no DAT to hold it
       a text field on a node that has no DAT for it, the same text given in two fields
       with two contents, rows in ``table_data`` for a name no DAT has.
@@ -252,6 +255,29 @@ def _where(node) -> str:
     return f"inside '{'/'.join(node.scope)}'" if node.scope else "at the top level"
 
 
+def no_name(where: str) -> str:
+    """The sentence for an operator with no usable name, for td_validate's check of the
+    top level and for ``_form_problems`` at every level."""
+    return (f"{where} has no \"name\". Give every operator a unique name, e.g. "
+            f"{{\"name\": \"noise1\", \"type\": \"TOP:noise\"}}.")
+
+
+def table_data_problem(value) -> Optional[str]:
+    """What is wrong with a ``"table_data"``, in the design or as the tools' argument, or
+    None. Its rows were left out without a word when it was no object, and those of a table
+    that gives no list and no text (ticket 153)."""
+    if value and not isinstance(value, dict):
+        return (f"\"table_data\" is {_design.kind_of(value)}. Write it as an object of "
+                f"{{table name: rows}}, e.g. \"table_data\": {{\"table1\": "
+                f"[[\"name\", \"value\"], [\"a\", 1]]}}.")
+    for name, rows in (value or {}).items():
+        if not (rows is None or rows == {} or isinstance(rows, (list, str))):
+            return (f"\"table_data\" gives '{name}' {_design.kind_of(rows)} and no rows. "
+                    f"Write them as a list of rows, e.g. \"{name}\": "
+                    f"[[\"name\", \"value\"], [\"a\", 1]].")
+    return None
+
+
 def no_family(label: str) -> str:
     """The sentence for an operator that names no family, for td_validate's check of the
     top level and for ``_form_problems`` below it."""
@@ -281,8 +307,11 @@ def _form_problems(tree) -> List[str]:
         raw = node.raw
         if node.kind == "parent":        # made up for a parent nobody describes
             continue
+        entry = node.kind == "container"
         name = raw.get("name")
         label = tree.place_of(node) + (f" ('{name}')" if name else "")
+        if not _design.usable_name(name) and not (entry and "name" not in raw):
+            out.append(no_name(tree.place_of(node)))
         flags = raw.get("flags")
         if flags is not None and not isinstance(flags, dict):
             out.append(f"{label}: \"flags\" is {_design.kind_of(flags)}. Write it as an "
@@ -305,7 +334,6 @@ def _form_problems(tree) -> List[str]:
                            f"Make it a component (e.g. \"type\": \"base\", \"family\": "
                            f"\"COMP\"), or take their \"parent\" out.")
             continue
-        entry = node.kind == "container"
         no_type = (f"{label} has no operator type. Give \"type\": \"TOP:noise\" (or "
                    f"\"type\": \"noise\" with \"family\": \"TOP\")."
                    if not entry else
@@ -332,7 +360,8 @@ def _same_name_problems(tree) -> List[str]:
     entry of its name are one component, or a sentence of their own (``design.joined``)."""
     at: Dict[str, list] = {}
     for node in tree.walk():
-        at.setdefault(node.path, []).append(node)
+        if _design.usable_name(node.name):    # no name: _form_problems says so
+            at.setdefault(node.path, []).append(node)
     out = []
     for nodes in at.values():
         operators = sum(n.kind == "operator" for n in nodes)
@@ -419,6 +448,8 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
     parts.problems.extend(tree.described_twice)
     try:
         parts.problems.extend(_form_problems(tree))
+        wrong = table_data_problem(tree.network.get("table_data"))
+        parts.problems.extend([wrong] if wrong else [])
         parts.problems.extend(_same_name_problems(tree))
         parts.problems.extend(_unread_problems(tree))
         parts.problems.extend(_value_problems(tree))

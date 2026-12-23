@@ -2221,6 +2221,37 @@
   had stopped part-way. No built file changed, and no design moved between built and
   refused. The operator count in the answer moved for 1,259 of the 4,416 builds that
   wrote a file (634 as a `.toe`, 625 as a `.tox`).
+- **Five last differences between `td_validate` and `td_build_project`** (ticket 153;
+  behaviour change for the second and the fifth).
+  - *A wire to or from an operator that does not exist* has one sentence in both tools:
+    `Connection 'a' -> 'zzz': the target 'zzz' names no operator at the top level, so
+    TouchDesigner would drop the wire. Operators there: ['a', 'b'].` It names the wire,
+    the missing operator and those there are, at any depth; the build adds the place in
+    brackets. `core/wires.py` judges it for both. A build stopped for a missing *target*
+    had written its files by then; it stops before that now. `td_validate` no longer
+    refuses a wire that gives the design's root in front of a name (`project1/b`), which
+    the build always took.
+  - *An operator with no name* is refused by both, at any depth. The build wrote it as
+    `op0`, a name no wire of the design can know; so it did for one that gives `"path"`
+    and no `"name"`. A `containers` entry that leaves the name out is still `container`.
+  - *No wire sentence holds an empty name* (`'comp1//op3'`): a node with none goes by its
+    place, `'comp1/operators[0]/op3'`.
+  - *A nested component is named by its path in every wire sentence*, also in the two
+    that said its bare name (a component with no In ops, an input it does not have).
+  - *`table_data` that holds no rows* is refused, in the design and as the argument: a
+    list or JSON as text in place of the object of `{table name: rows}`, and a table whose
+    rows are a number, `true` or an object. The rows were left out without a word.
+
+  Measured on 6,464 designs (the test suite's, the reviews', the hand-written ones with
+  106 new shapes for this), through `td_validate`, the type check and both builders before
+  and after. Of the designs that existed, 91 no longer build: 90 hold an operator with no
+  name, 1 a `table_data` that is a list. None is refused for a wire the build took before,
+  and no built file differs. Two that `td_validate` refused, although the build takes
+  them, are valid. Of 116 different designs that models sent in stored runs, none changes
+  under the second or the fifth point.
+  Not changed: the build still writes a wire from a source that is not there in three
+  forms (`noise1/x`, `noise1_pixel`, and `glsl1_pixel` of a GLSL TOP that names its own
+  shader DAT). `td_validate` refuses them at the top level only.
 - **`td_validate` and the build give one answer to four more kinds of wire at a component**
   (ticket 170; finding 59 of the review of pull request 210). The review enumerated 1,595
   small designs; 75 were valid in `td_validate` and stopped the build. The shared rules

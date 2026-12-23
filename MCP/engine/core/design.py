@@ -98,6 +98,11 @@ def network_of(design: dict) -> dict:
     return design
 
 
+def usable_name(value) -> bool:
+    """True for a name a build can write and a wire can give: text that is not blank."""
+    return isinstance(value, str) and bool(value.strip("/").strip())
+
+
 def kind_of(value) -> str:
     """What a value of a design is, in the words a sentence uses."""
     if value is None:
@@ -110,6 +115,8 @@ def kind_of(value) -> str:
         return "text"
     if isinstance(value, list):
         return "a list"
+    if isinstance(value, dict):
+        return "an object"
     return type(value).__name__
 
 

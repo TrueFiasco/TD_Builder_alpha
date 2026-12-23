@@ -2291,8 +2291,13 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             listed = _DESIGN.listed_expressions(network, self._listed_roots())[0]
         except Exception:  # noqa: BLE001 -- _sort_expressions below names what is wrong
             listed = {}
-        problems = _WIRES.design_wire_problems(network, self._component_inputs,
-                                               self._input_limits, listed=listed)
+        missing = []    # the ends that name no operator, in td_validate's words too
+        problems = _WIRES.design_wire_problems(
+            network, self._component_inputs, self._input_limits, listed=listed,
+            missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at)
+        problems += [_WIRES.with_place(
+            m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],
+            m["end"]) for m in missing if not m["written"]]
         if problems:
             more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
             raise ValueError(" ".join(problems[:3]) + more)
@@ -2470,11 +2475,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             s, d = s[1:], d[1:]
 
         if not self._names_an_operator(s[0], names):
-            where = f"inside '{scope}'" if scope else "at the top level"
-            raise ValueError(_WIRES.with_place(
-                f"Connection '{src}' -> '{dst}': the source '{s[0]}' names no operator "
-                f"{where}, so TouchDesigner would drop the wire. Operators there: "
-                f"{sorted(names) if names else 'none'}.", entry, "from"))
+            raise ValueError(_WIRES.with_place(_WIRES.no_such_operator(
+                _WIRES.label(src, dst), "from", s[0], scope, names or ()), entry, "from"))
         if names.get(s[0]) == "plain" and len(s) == 2 and _WIRES.out_suffix(s[1]):
             s = s[:1]  # 'noise1/out1' on an ordinary operator is 'noise1'
 

@@ -810,6 +810,16 @@
     half (`kb_build/corrections_data/starting-values-2025.33550.json`).
 
 ### Added
+- **Does the model read the skill's side files? Yes, on offline builds** (ticket 123; a
+  recorded run, no code). `reports/ticket123-skill-file-uptake.md`: twelve trials of the
+  skill with the experts (s02, s04, s06, s07, three each) on the skill as a core with eight
+  files beside it. All 24 reads the tasks called for happened, on turn 2, before the first
+  build; no file was missed and none was read without need. 11 of 12 passed. A trial cost
+  $0.61 on average against $0.55 in round 2, so the smaller core did not make a task
+  cheaper: the model now fetches more expert text. All three GLSL POP trials read the third
+  part of the GLSL expert's prompt; the GLSL TOP trials stopped at the first or fetched
+  none. Five side files were called for by no task, so nothing is known about them.
+  `docs/WHAT_IS_TESTED.md` records the run.
 - **The KB's guide pages reach the agent** (ticket 56; owner ruling 2026-12-23: "stub by
   default", the whole page on request). The KB holds about 700 wiki pages (Extensions,
   Custom Parameters, the palette components, Python modules, the GLSL guides) that no tool

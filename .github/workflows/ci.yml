@@ -197,7 +197,7 @@ jobs:
             /t178_*
           sparse-checkout-cone-mode: false
       - name: The commit to compare with
-        if: ${{ matrix.lane == 'files' || matrix.lane == 'asserts-base' }}
+        if: ${{ matrix.lane == 'files' || matrix.lane == 'asserts-base' || contains(matrix.lane, 'pair') }}
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.base }}

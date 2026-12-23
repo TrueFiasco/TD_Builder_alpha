@@ -302,6 +302,34 @@ def connector_key(op: dict, listed: Optional[dict] = None, name=None) -> tuple:
     return (n or 0, natural_key(op.get("name", "") if name is None else name))
 
 
+def connectors(component: dict, listed: Optional[Dict[int, dict]] = None):
+    """The In ops and the Out ops directly inside a component the design defines, each in
+    connector order: ([{"name", "family", "node"}, ...], [...]). An In / Out op is an
+    ordinary operator whose token is ``<FAMILY>:in`` / ``<FAMILY>:out``, however the
+    design spells its type; a component, a palette or an external .tox inside it is not
+    one. ``listed`` is the whole map ``listed_expressions`` gives."""
+    name = str(component.get("name", "container"))
+    ops = children(component)[0]
+    ins, outs = [], []
+    for idx, o in enumerate(ops if isinstance(ops, list) else []):
+        if (not isinstance(o, dict) or is_comp_with_children(o) or o.get("palette")
+                or o.get("external_tox") or o.get("externaltox")):
+            continue
+        try:
+            family, _, base = _op_types.resolve(
+                str(o.get("type", "null")), name, o.get("family")).partition(":")
+        except Exception:  # noqa: BLE001 -- a type the resolver cannot read is no connector
+            continue
+        if base in ("in", "out"):
+            (ins if base == "in" else outs).append(
+                {"name": o.get("name", f"op{idx}"), "family": family, "node": o})
+
+    def key(entry):
+        return connector_key(entry["node"], (listed or {}).get(id(entry["node"])),
+                             entry["name"])
+    return sorted(ins, key=key), sorted(outs, key=key)
+
+
 # --------------------------------------------------------------------------------------
 # The node tree
 # --------------------------------------------------------------------------------------
@@ -456,6 +484,16 @@ class Design:
         with everything in it, then the operators. A ``.tox``: the parents some operator
         names, the other operators, the children inside their parents, the containers."""
         return iter(self._order)
+
+    def in_design_order(self) -> Iterator[Node]:
+        """Every node, the top-level operators before the top-level containers (the order
+        a design lists them, and the order td_validate reports in); below the top level,
+        and for the ``.tox`` reading, the same as ``walk``."""
+        if self.as_tox:
+            return iter(self._order)
+        tops = ([n for n in self.top if n.kind == "operator"]
+                + [n for n in self.top if n.kind != "operator"])
+        return (node for top in tops for node in top.walk())
 
     def node_of(self, raw) -> Optional[Node]:
         """The node read from this object of the design, or None."""

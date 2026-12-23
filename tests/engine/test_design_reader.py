@@ -431,6 +431,49 @@ def test_the_nodes_come_in_the_order_the_builder_writes_them(tmp_path, tox):
     assert got["box"] == ["b1", "inner"] and got["box/inner"] == ["i1"]
 
 
+def test_design_order_puts_the_top_level_operators_first():
+    got = [n.rel_path for n in reader.read(BIG).in_design_order()]
+    assert got == ["a", "comp1", "comp1/c1a", "comp1/c1b", "comp1/deep", "comp1/deep/d1",
+                   "p1", "g1", "box", "box/b1", "box/inner", "box/inner/i1"]
+    tox = reader.read(BIG, as_tox=True)
+    assert list(tox.in_design_order()) == list(tox.walk())
+
+
+CONNECTORS = {"name": "fx", "type": "base", "family": "COMP", "operators": [
+    {"name": "in10", "type": "in", "family": "TOP"},
+    {"name": "in2", "type": "inTOP"},
+    {"name": "late", "type": "TOP:in", "parameters": {"connectorder": 5}},
+    {"name": "early", "type": "in", "family": "CHOP", "params": {"connectorder": -1}},
+    {"name": "by_expr", "type": "in", "family": "TOP", "parameters": {"connectorder": 9},
+     "expressions": {"connectorder": "me.digits"}},
+    {"name": "out1", "type": "out", "family": "TOP"},
+    {"name": "null1", "type": "null", "family": "TOP"},
+    {"name": "inner", "type": "base", "family": "COMP",
+     "operators": [{"name": "in1", "type": "in", "family": "TOP"}]},
+    {"name": "pal", "type": "in", "family": "TOP", "palette": "x"},
+]}
+
+
+def test_the_connectors_of_a_component_in_connector_order():
+    ins, outs = reader.connectors(CONNECTORS)
+    # the constant connectorder first (0 when not set or set by an expression), then the
+    # name in natural order
+    assert [e["name"] for e in ins] == ["early", "by_expr", "in2", "in10", "late"]
+    assert [e["family"] for e in ins] == ["CHOP", "TOP", "TOP", "TOP", "TOP"]
+    assert [e["name"] for e in outs] == ["out1"]
+
+
+def test_a_listed_expression_on_connectorder_counts_as_not_set():
+    comp = {"name": "fx", "operators": [
+        {"name": "b", "type": "in", "family": "TOP", "parameters": {"connectorder": 3}},
+        {"name": "a", "type": "in", "family": "TOP", "parameters": {"connectorder": 7}}]}
+    design = {"containers": [comp], "expressions": [
+        {"operator": "fx/a", "param": "connectorder", "expression": "1"}]}
+    listed = reader.listed_expressions(design)[0]
+    assert [e["name"] for e in reader.connectors(comp)[0]] == ["b", "a"]
+    assert [e["name"] for e in reader.connectors(comp, listed)[0]] == ["a", "b"]
+
+
 def test_wires_stay_with_the_node_that_lists_them():
     got = reader.read(BIG)
     assert got.connections == [{"from": "a", "to": "g1"}]

@@ -659,6 +659,68 @@
   unnamed component. The answers of `td_validate` that moved from valid are all among
   the designs added here: that wire (5 designs the build refused already) and a made-up
   operator type inside a `baseCOMP` (1 design, an error now that the children are read).
+- **A type written as TouchDesigner's own type name is built as that operator** (ticket 87).
+  A design may give an operator's type as TouchDesigner's own type name with no `family`
+  field: `"type": "geometryCOMP"`, `"audiospectrumCHOP"`, `"thresholdTOP"`. The tool's own
+  description offers that spelling. The builder cut the family off and wrote the rest as
+  the operator's word in the file: `COMP:geometry`, `CHOP:audiospectrum`,
+  `TOP:threshold`. TouchDesigner's words are `COMP:geo`, `CHOP:audiospect`, `TOP:thresh`:
+  the KB has them (`build_token`), and the spelling with a `family` field has always
+  written them. For 69 of the KB's 647 operators the two differ (24 TOP, 15 CHOP, 10 DAT,
+  8 COMP, 7 POP, 5 SOP). `td_validate` called such a design valid and the build answered
+  SUCCESS.
+  - *The type name.* `core/op_types.py` now reads the family from the end of a type that
+    names none (`grounded_token`), in any case and with a space or an underscore before
+    it, and asks the KB as it does for the other two spellings. So `geometryCOMP`,
+    `geometrycomp`, `geometry_comp`, `Geometry COMP` (the name the wiki shows) and
+    `geo` with `"family": "COMP"` are one operator, `COMP:geo`. This holds in every place
+    a design can hold an operator. A name the KB does not have is read as before.
+  - *A bare name the alias table places.* The same loss by another road: the resolver's
+    hand-written table of short names gave a word of its own for eight operators the KB
+    has under another word: `camera` (`COMP:camera`, the KB says `COMP:cam`), `threshold`
+    (`TOP:thresh`), `resolution` (`TOP:res`), `audiobandeq` (`CHOP:audioband`),
+    `audiodynamics` (`CHOP:audiodyna`), `audioparaeq` (`CHOP:audiopara`), `render_pass`
+    (`TOP:renderpass`), `audiooscillator` (`CHOP:audioosci`). A design reaches them with
+    no `family` inside a component (at the top level a type with no family is refused).
+    The resolver (`resolve`) now asks the KB once more with the family the table, the
+    container's name or the TOP default chose, for the word they give and then for the
+    design's own, so the word in the file is the KB's whenever the KB has that operator
+    in that family. The table itself is not changed.
+
+  The KB decides, not a list written by hand: a test walks every operator of the KB and
+  asks for its token by type name, by type name in lower case, by the name the wiki
+  shows, with the family as a field and as a prefix; all give the KB's token. A second
+  test asks every entry of the alias table. Without the KB files nothing is looked up and
+  the rest of the name is the token, as before.
+  Asked for every spelling of every KB operator and every table entry, in three
+  containers (16,107 answers): 4,265 moved, each from a word the KB does not have to the
+  KB's token; none moved from one KB token to another. A second test builds one design
+  with every KB operator twice, by type name and by short name with the family: the
+  two `.toe` builds are the same files byte for byte, and so are the two `.tox` builds.
+  Measured on 3,640 designs through `td_validate`, a `.toe` build and a `.tox` build,
+  before and after (`scripts/design_corpus/`): the 3,549 of ticket 83 and 91 from this
+  ticket's tests and hand-written shapes, every one of the 69 type names among them.
+  3,538 are identical in every part and 102 differ:
+  - 97 are built with other files: 729 node files hold another word for their operator
+    (76 different words, each from one the KB does not have to the KB's). In 89 of the
+    97 nothing else differs. In 6 the operator also gets the callbacks or compute DAT
+    its type has (`audiodevicesDAT`, `glsladvancedPOP` and others), which moves the
+    tiles beside it: the files the spelling with a family always gave. 2 are valid in
+    `td_validate` now and were not (`render_pass` in a component, "Operator type
+    'TOP:renderPass' does not exist").
+  - 1 was stopped by the build's own check and is built now: the six names the wiki
+    shows (`"Geometry COMP"` was written as `COMP:Geometry ` with the space).
+  - 4 get the answer they got, in a sentence that names the KB's word now
+    (`'comp1' is a COMP:geo`, "Parameter 'amp' does not exist for TOP:comp").
+
+  35 of the 102 are among the 1,794 designs of ticket 78 and 26 among the review's
+  1,676: a `geometryCOMP` or a `cameraCOMP` in 29 of ticket 74's own tests and 4 of its
+  hand-written shapes was built as `COMP:geometry` or `COMP:camera`. In each of the 61
+  only the word differs, or the word in a sentence.
+  Not in this change: 17 entries of the alias table name an operator the KB does not
+  have in that family at all (`particlesgpu` -> `COMP:particlesGpu`, `audioosc`,
+  `blend_top`, `level_chop` and others). The build tool refuses a design that uses one,
+  so nothing is lost silently.
 - **One reader for a design** (ticket 59, stages 1 and 2). A design can hold a node's
   children under `operators`, `network.operators`, `children` or the `"parent"` form, and
   its parameters under `params`, `parameters`, `expressions` or a list of expressions

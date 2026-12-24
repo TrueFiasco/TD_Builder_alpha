@@ -372,7 +372,8 @@ class FormatConverter:
         # ... and those that may have been meant for data, or that nobody could check: that
         # stage warns, as the build does.
         network.parent_wire_warnings = [
-            {"code": "COMPONENT_NOT_CHECKED" if j["unseen"] else "PARENT_WIRE_CARRIES_NO_DATA",
+            {"code": "COMPONENT_NOT_CHECKED" if j["unseen"] else "PARENT_WIRE_MAY_BE_LOST"
+             if j.get("typed") else "PARENT_WIRE_CARRIES_NO_DATA",
              "sentence": j["sentence"], "place": _wires.place_of(
                 f"/{metadata.root_comp}/{j['entry']}" if j["nested"] else j["entry"], "to")}
             for j in joined if j["sentence"]]

@@ -361,11 +361,12 @@ HOWS = ["externaltox", "clone", "the file of an Engine COMP"]
 @LEVELS
 @BOTH
 @pytest.mark.parametrize("into", ["d", "d/in1"])
-@pytest.mark.parametrize("target", HOWS)
+@pytest.mark.parametrize("target", HOWS[2:])
 @pytest.mark.parametrize("source", HOWS)
 def test_from_one_filled_component_into_another(tmp_path, source, target, into, mode, path):
-    """Nobody knows the ends: written as given, and one warning names what fills each (the
-    rule of ticket 231; this one refused it first)."""
+    """Into an Engine COMP, which nobody read: written as given, and one warning names what
+    fills each. TouchDesigner drops it into the others, and both tools refuse it (ticket 299,
+    test_a_wire_between_two_filled_components.py)."""
     (by, comp), (fills, d) = FILLED[source], copy.deepcopy(FILLED[target])
     design = _at(path, [MASTER, comp, dict(d, name="d")], [_wire("c/out1", into)])
     assert _problems(design) == []

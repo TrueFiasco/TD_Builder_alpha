@@ -1848,7 +1848,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         kinds = {c: _FILES.named("File", c) for c in comps}
         far = [c for c, kind in kinds.items() if kind and kind[1]]
         # Read on TouchDesigner 2025.33550 (ticket 283): from inside a loaded .tox the file is
-        # looked for beside the open project, never beside the .tox.
+        # looked for beside the open project. Beside the .tox only where that was loaded by
+        # "externaltox" and the "relpath" of the component around it says so.
         near = [c for c, kind in kinds.items() if kind and not kind[1]]
         rest = [c for c in comps if c not in far + near]
         if near:

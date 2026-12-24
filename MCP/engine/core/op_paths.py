@@ -319,7 +319,7 @@ def _from_the_project(nodes, texts, index, judged: set, of_the_design) -> List[s
 def _instead(use: str, here: Path, target: Path) -> str:
     """What finds ``target`` from ``here`` in any kind of file, in the form the text is used
     in (``python_names.texts``; ``""`` for the value of a parameter). A call keeps its name. A
-    text that is kept or compared stays a text, the operator's own ``.path``: that is right
+    text that has a name or is compared stays a text, the operator's own ``.path``: that is right
     whatever is done with it. A component around the asker is ``parent(2)`` in Python."""
     text = text_for(here, target)
     if not use:

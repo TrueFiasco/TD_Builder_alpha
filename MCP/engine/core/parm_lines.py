@@ -218,8 +218,8 @@ class Operator:
         self.types: Dict[str, str] = {}
         self.rows: Dict[str, tuple] = {}
         self._dialog: List[Tuple[str, str, tuple]] = []     # (name, label, its parameters)
-        self.read = {name for table in (_names.MEASURED_CODES, _names.TAKEN_BUT_NOT_LISTED,
-                                        self._READ) for name in table.get(token, ())}
+        self.read = {name for table in (_names.TAKEN_BUT_NOT_LISTED, self._READ)
+                     for name in table.get(token, ())}
         self._found: Dict[str, tuple] = {}      # {name: the answer of ``find``}
         for code, p in listed:
             self.read.update(p.get("former_names") or ())
@@ -430,7 +430,7 @@ def _of_one(node, parts, text: str, said_already, resolve) -> List[_Fault]:
     def known(name: str) -> bool:       # asked only behind a value that does not end
         listed = op or operator(token)
         return (listed is None or listed.knows(name) or name in own
-                or name.lower() in own_words or comes_from(name) is not None)
+                or comes_from(name) is not None)
 
     faults: Dict[tuple, _Fault] = {}
     lines = read(text, known)

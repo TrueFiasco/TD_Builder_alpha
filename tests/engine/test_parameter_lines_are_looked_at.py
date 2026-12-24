@@ -201,6 +201,8 @@ MADE_UP = _made_up(
     *[(Line("cycle", 0, v), None) for v in ("on", "off", "0", "1", "true", "False", "1.0")],
     *[(Line("cycle", 0, v), SWITCH) for v in ("0.3", "2", "loud", "", "-1")],
     (Line("cycle", 49, "0", "me.x > 1"), None),
+    # what stands beside an expression is not used
+    (Line("cycle", 49, "2", "me.x > 1"), None), (Line("gain", 49, "loud", "me.x"), None),
     # a number
     *[(Line("gain", 0, v), None) for v in ("0", "-1.5", ".5", "2.", "1e-3", "+4", "1E5")],
     *[(Line("gain", 0, v), NUMBER) for v in ("loud", "on", "", "1,5", "50%", "0x10", "1 2", "nan")],
@@ -213,7 +215,8 @@ def test_one_line_is_judged(line, expected):
     assert judge(MADE_UP, line) == expected
 
 
-@pytest.mark.parametrize("number, last, expected", [("3", 2, None), ("3", 1, COUNTER), ("2", 5, None)])
+@pytest.mark.parametrize("number, last, expected", [
+    ("3", 2, None), ("3", 1, COUNTER), ("2", 5, None), ("2.5", 5, COUNTER)])
 def test_a_number_of_blocks_that_are_there(number, last, expected):
     """A block is there when one of its parameters has a line."""
     line = Line("vec", 0, number)
@@ -281,6 +284,9 @@ SAID = {
     "a word for a number": (
         _op("CHOP:math"), "gain 0 loud",
         ("(CHOP:math): 'gain' is a number, and 'loud' is none: TouchDesigner reads 0.",)),
+    "true for a number, which the builder writes as on": (
+        _op("CHOP:math", {"gain": True}), "gain 0 on",
+        ("(CHOP:math): 'gain' is a number, and 'true' is none: TouchDesigner reads 0.",)),
     # a value that does not end is shown as the design gives it
     "a backslash at the end": (
         _op("DAT:folder", {"rootfolder": "C:\\My Videos\\"}), 'rootfolder 0 "C:\\My Videos\\"',
@@ -373,6 +379,9 @@ LISTS = {
     "nothing like it": (
         "TOP:level", "color", [1, 0, 0], ("colorr", "colorg", "colorb"),
         "'colorr', 'colorg' and 'colorb', parameters", "get_operator_info names its parameters."),
+    "the number of blocks of a sequence": (
+        "CHOP:constant", "const", [1, 2], ("const1", "const2"),
+        "'const1' and 'const2', parameters", "It lists const0name and const0value."),
     "one name TouchDesigner reads": (
         "TOP:transform", "rotate", [0, 0, 45], ("rx", "ry", "rz"),
         "'rx' and 'ry', parameters", "It lists rotate."),
@@ -389,6 +398,19 @@ def test_a_list_written_under_names_nobody_knows(tmp_path, monkeypatch, what):
                          f"for this operator: TouchDesigner may not use the value. {use}")
 
 
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("kind, parameters, lines, begins", [
+    # a list whose names are one name with a number behind it (``menu_values.INDEXED``)
+    ("CHOP:math", {"fromrange": [0, "loud"]}, ["fromrange1 0 0", "fromrange2 0 loud"],
+     "'op1' (CHOP:math): 'fromrange' (written as 'fromrange2') is a number, and 'loud' is none"),
+    # beside a value the build leaves out, because it is one for several (ticket 248)
+    ("COMP:geo", {"t": 0.5, "scale": "loud"}, "scale 0 loud",
+     "'op1' (COMP:geo): 'scale' is a number, and 'loud' is none")])
+def test_a_line_is_led_back_to_what_the_design_gives(tmp_path, kind, parameters, lines, begins):
+    [said] = _look(tmp_path, [_op(kind, parameters)], {"op1": lines})
+    assert said.startswith(begins)
+
+
 HAS = _made_up(
     {**_row("c", "cr", "cg", "cb"), "display_name": "Light Color"},
     {**_row("bgcolor", "bgcolorr", "bgcolorg", "bgcolorb"), "display_name": "Background Color"},
@@ -400,12 +422,16 @@ HAS = _made_up(
     _p("colormap", "op", display_name="Color Map"),     # KB 0.2.2 lists 17 parameters twice
     _p("bloomthreshold", "float", display_name="Threshold of the Bloom"),
     _p("ptoutputattrs", "string", display_name="Point Attributes"),
-    _p("numchan", "int", display_name="Channels"))
+    _p("numchan", "int", display_name="Channels"),
+    _p("shift", "float", display_name="Period"), _p("period", "float", display_name="Length"))
 
 
 @pytest.mark.parametrize("name, several, names", [
     ("T", True, ("tx", "ty")), ("rate", False, ("rate",)), ("rate", True, ("rate",)),
-    ("center", True, ("tx", "ty")), ("Color Map", False, ("colormap",)),    # its label
+    ("period", False, ("period",)),                                         # not the label
+    # its label, for one value and for a list
+    ("center", True, ("tx", "ty")), ("center", False, ("tx", "ty")),
+    ("lightcolor", True, ("cr", "cg", "cb")), ("Color Map", False, ("colormap",)),
     # a word of the label: for a list the rows, for one value the others
     ("color", True, ("cr", "cg", "cb", "bgcolorr", "bgcolorg", "bgcolorb")),
     ("color", False, ("colormap",)), ("threshold", False, ("bloomthreshold",)),
@@ -414,6 +440,14 @@ HAS = _made_up(
     ("rotate", False, ()), ("size", True, ()), ("s", True, ()), ("nosuch", False, ())])
 def test_the_names_to_use_instead(name, several, names):
     assert HAS.like(name, several) == names
+
+
+def test_another_kb_is_read_afresh(monkeypatch):
+    """One built anew, or a test's own, lists other parameters for the same operator."""
+    for code in ("gain", "loudness"):
+        listed = [(code, _p(code, "float"))]
+        monkeypatch.setattr(param_names, "records_of", lambda _token, _listed=listed: _listed)
+        assert parm_lines.operator("CHOP:madeup").types == {code: "float"}
 
 
 @pytest.mark.requires_kb
@@ -451,6 +485,23 @@ def test_a_value_that_does_not_end_is_said_first(tmp_path):
     assert said[0].startswith("'op1' (DAT:folder): the value of 'rootfolder' ends in a backslash")
 
 
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("whose, name", [
+    ("the KB lists it", "opshortcut"), ("the component declares it", "Takes"),
+    ("it stands so in the design", "nosuchname"), ("the builder made it of a list", "offsetx")])
+def test_the_line_behind_such_a_value_is_known_by_its_name(tmp_path, monkeypatch, whose, name):
+    """Nothing else says where the text before it was meant to end. This one has no end
+    either, so it has to be said as well."""
+    if name == "offsetx":
+        _split(monkeypatch, "offset", ["C:\\My Takes\\", 0], "offsetx", "offsety")
+    op = _op("COMP:base", {"nosuchname": "C:\\My Takes\\", "offset": ["C:\\My Takes\\", 0]},
+             customPars=[{"name": "Takes", "style": "Folder"}])
+    first, second = _look(tmp_path, [op], {"op1": ['parentshortcut 0 "C:\\My Videos\\"',
+                                                   f'{name} 0 "C:\\My Takes\\"']})
+    assert "'parentshortcut' ends in a backslash" in first
+    assert f"'{name}'" in second and "ends in a backslash" in second
+
+
 # --------------------------------------------------------------------------------------
 # What it does not say
 # --------------------------------------------------------------------------------------
@@ -486,6 +537,9 @@ def test_a_value_another_warning_shows_is_not_said_again(tmp_path):
         for other in (word.format("preoff"), word.format(name).replace("loud", "quiet"),
                       word.format(name).replace("op1", "op2")):
             assert len(_look(tmp_path, [given], {"op1": line}, said_already=[other])) == 1
+    # by the name the design gives it
+    assert _look(tmp_path, [_op("CHOP:math", {"Gain": "loud"})], {"op1": "gain 0 loud"},
+                 names={"Gain": "gain"}, said_already=[word.format("Gain")]) == []
 
 
 @pytest.mark.requires_kb
@@ -708,7 +762,9 @@ QUIET = {
     "a former name the KB lists": _op("CHOP:select", {"chop": "../out1"}),
     "a former name it does not list": _op("TOP:transform", {"rotatez": 45}),
     "a parameter whose name is a row's elsewhere": _op("TOP:blur", {"size": 5}),
-    "points": _op("POP:line", {"pt0pos": [0, 0, 0], "pt1pos": [1, 0, 0]}),
+    "points, one more than the KB lists": _op(
+        "POP:line", {"pt0pos": [0, 0, 0], "pt1pos": [1, 0, 0], "pt2pos": [1, 1, 0]}),
+    "layers": _op("TOP:layermix", {"lay0top": "movie1", "lay1top": "movie2"}),
     "a name TouchDesigner has and the KB not yet": _op("POP:pointfilein", {"t": [0, 1, 0]}),
     "a page the KB's record of a light lacks": _op(
         "COMP:environment", {"r": [0, 90, 0], "s": [1, 1, 1], "bgcolor": [1, 1, 1]}),

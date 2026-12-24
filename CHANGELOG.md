@@ -2044,6 +2044,13 @@
   is none, so two TouchDesigners that start together use one token; on Mac and Linux it is for
   its owner only from the start (the rights were narrowed afterwards). A token shorter than 16
   characters gets one warning on the textport.
+- **Two TouchDesigners that start together on an empty token file use one token** (ticket 198,
+  the rest of it; MCP API 1.23.0, rebuilt `mcp_webserver_base.tox`, not run in TouchDesigner
+  yet). When the file was there and empty, each wrote its own token over it without looking
+  again: two starts could end with two tokens, and a token somebody saved into the file at that
+  moment was lost. Now one at a time may fill it, and looks again right before it writes. The
+  same holds on a drive that can neither move nor link a file. On one that knows no file locks,
+  the last look alone has to do.
 - **The numbers of a CHOP are those of all its samples, and a capture has upper limits**
   (ticket 199, the rest of it; MCP API 1.22.0). `capture_op_viewer` gave the minimum, maximum and average of a
   channel's first 1,000 samples as those of the whole channel. All samples are read now; where

@@ -1086,6 +1086,15 @@ def _place_files_by(way, monkeypatch, *modules):
 
 
 WAYS = ["this system's way", "a hard link", "a drive that can do neither"]
+
+
+def _all_hold(token_file, held) -> bool:
+    """Every start has a token, and it is the one in the file. Kept in a name before the
+    assert, so that a failure prints neither."""
+    inside = token_file.read_bytes()
+    return bool(inside) and all(one and one.encode("ascii") == inside for one in held)
+
+
 EMPTY_ONES = {"no file": None, "empty": b"", "only a mark": b"\xef\xbb\xbf\r\n"}
 
 
@@ -1132,7 +1141,8 @@ def test_many_starts_at_once_leave_one_token(token_file, start, monkeypatch, way
             thread.start()
         for thread in threads:
             thread.join(20)
-        assert len(got) == len(parties) and set(got) == {token_file.read_text(encoding="ascii")}
+        one_token = len(got) == len(parties) and _all_hold(token_file, got)
+        assert one_token, f"{len(set(got))} different answers from {len(got)} starts"
         token_file.unlink()
 
 
@@ -1167,9 +1177,8 @@ def test_an_empty_file_gets_one_token_whenever_the_second_start_comes(
     first, second, other = start(), start(), []
     assert 2 * first.READ_TRIES == 8
     after_read(looks, lambda: other.append(second.get_expected_token()))
-    mine = first.get_expected_token()
-    assert mine and [mine] == other
-    assert token_file.read_bytes() == mine.encode("ascii")
+    one_token = _all_hold(token_file, [first.get_expected_token(), *other]) and len(other) == 1
+    assert one_token, "the two starts and the file do not hold the same one"
     assert [p.name for p in token_file.parent.iterdir()] == ["api_token"]
 
 
@@ -1181,10 +1190,12 @@ def test_a_second_start_while_the_first_one_writes_takes_its_token_later(
     first, second, other = start(), start(), []
     after_read(9, lambda: other.append(second.get_expected_token()))
     mine = first.get_expected_token()
-    assert mine and other == [None], "it neither wrote its own nor invented one"
+    none_yet = other == [None]
+    assert none_yet, "it neither wrote its own nor invented one"
     assert str(token_file) in capsys.readouterr().out
     start.clock[0] += 60
-    assert second.token_matches(mine) and token_file.read_bytes() == mine.encode("ascii")
+    one_token = _all_hold(token_file, [mine, second.get_expected_token()])
+    assert one_token
 
 
 def test_words_written_into_the_empty_file_at_the_last_moment_stay(token_file, start, after_read):
@@ -1192,8 +1203,8 @@ def test_words_written_into_the_empty_file_at_the_last_moment_stay(token_file, s
     token_file.write_bytes(b"")
     td = start()
     after_read(8, lambda: token_file.write_bytes(ENCODINGS["utf-8"]))
-    assert td.get_expected_token() == MADE_UP
-    assert token_file.read_bytes() == ENCODINGS["utf-8"]
+    kept = td.get_expected_token() == MADE_UP and token_file.read_bytes() == ENCODINGS["utf-8"]
+    assert kept, "what was written by hand was replaced"
 
 
 def test_a_start_that_is_slow_between_the_file_and_its_token_leaves_one(token_file, start, monkeypatch):
@@ -1209,9 +1220,8 @@ def test_a_start_that_is_slow_between_the_file_and_its_token_leaves_one(token_fi
             other[0] = second.get_expected_token()
         return handle
     monkeypatch.setattr(os, "open", slow)
-    mine = first.get_expected_token()
-    assert mine and [mine] == other
-    assert token_file.read_bytes() == mine.encode("ascii")
+    one_token = _all_hold(token_file, [first.get_expected_token(), *other]) and len(other) == 1
+    assert one_token, "the two starts and the file do not hold the same one"
 
 
 @pytest.mark.parametrize("before", EMPTY_ONES.values(), ids=EMPTY_ONES)
@@ -1225,9 +1235,9 @@ def test_a_drive_that_knows_no_locks_gets_a_token_too(token_file, start, client_
         raise OSError(errno.ENOLCK, "No locks available")
     td = start()
     monkeypatch.setattr(td.msvcrt or td.fcntl, "locking" if td.msvcrt else "flock", cannot)
-    token = td.get_expected_token()
-    assert token and token_file.read_bytes() == token.encode("ascii")
-    assert client_mod._resolve_token() == start().get_expected_token() == token
+    one_token = _all_hold(token_file, [
+        td.get_expected_token(), client_mod._resolve_token(), start().get_expected_token()])
+    assert one_token
 
 
 def test_a_file_that_another_start_is_still_writing_is_waited_for(token_file, start, monkeypatch):

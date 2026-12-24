@@ -1650,6 +1650,7 @@ class TouchDesignerApiService(IApiService):
 		self._dirty_since_snapshot = False  # >=1 API mutation since last EXPLICIT snapshot
 		self._last_snapshot = None         # {path, source_mtime, at_seq} — save_td_project
 		self._restore_point_meta = None    # {source_mtime, at_seq} — implicit restore point
+		self._restore_retry_at = 0.0       # not before this (time.monotonic), after a failure
 		# (the project file as saved when they were made, how many edits since then)
 		self._edits_since_save = (None, 0)
 
@@ -1660,6 +1661,7 @@ class TouchDesignerApiService(IApiService):
 
 	def _ensure_session_restore_point(self) -> None:
 		"""Copy the last-saved .toe to a restore point once, before the first mutation.
+		A copy that failed is tried again at the next edit (ticket 201, F17).
 
 		TD's auto-backup only fires on save, and the undo steps API mutations make
 		(MCP API 1.9.0) are gone when TouchDesigner closes, so we capture a
@@ -1683,9 +1685,10 @@ class TouchDesignerApiService(IApiService):
 		Best-effort: any failure is recorded in _restore_point_status (surfaced via
 		get_td_info) and logged; the mutation always proceeds.
 		"""
-		if self._session_saved:
+		if self._session_saved or time.monotonic() < self._restore_retry_at:
 			return
-		# Set the flag first: once-per-session regardless of outcome.
+		started = time.monotonic()
+		# Set the flag first: whatever comes, one attempt per call. A failure takes it back.
 		self._session_saved = True
 		try:
 			src = os.path.join(td.project.folder, td.project.name)
@@ -1712,6 +1715,11 @@ class TouchDesignerApiService(IApiService):
 			)
 		except Exception as e:  # noqa: BLE001 — safety net must not block work
 			self._restore_point_status = f"unavailable: {e}"
+			# The next edit tries again. One that took long to fail (a full disk, a big
+			# project) waits twenty times as long, so that it never slows every edit.
+			self._session_saved = False
+			now = time.monotonic()
+			self._restore_retry_at = now + 20 * (now - started)
 			log_message(
 				f"Session restore-point copy failed (continuing): {e}",
 				LogLevel.WARNING,
@@ -1902,9 +1910,9 @@ class TouchDesignerApiService(IApiService):
 		copyfile does not preserve mtime, so the implicit restore point's source
 		mtime exists only at copy time — capture it here (pre-copy) so the recovery
 		contract can disclose how stale the DEFAULT rollback target is. Records
-		_restore_point_meta {source_mtime, at_seq: 0} iff the copy landed (status
-		'ok'); at_seq is 0 by construction (the copy fires before the first mutation
-		commit). Never blocks the mutation. The §11 spy targets the underlying
+		_restore_point_meta {source_mtime, at_seq} iff the copy landed (status
+		'ok'); at_seq is 0 unless an earlier try failed (the copy fires before the
+		first mutation commit). Never blocks the mutation. The §11 spy targets the underlying
 		_ensure_session_restore_point, which this invokes transitively.
 		"""
 		if self._session_saved:
@@ -1918,7 +1926,7 @@ class TouchDesignerApiService(IApiService):
 			src_mtime = None
 		self._ensure_session_restore_point()  # FROZEN primitive (best-effort)
 		if self._restore_point_status.startswith("ok"):
-			self._restore_point_meta = {"source_mtime": src_mtime, "at_seq": 0}
+			self._restore_point_meta = {"source_mtime": src_mtime, "at_seq": self._mutation_seq}
 
 	def _count_edit(self) -> None:
 		"""Count an edit since the last save of the project file, by whoever saved it. The

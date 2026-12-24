@@ -104,3 +104,64 @@ def test_the_client_shows_it(live_server, monkeypatch):
     assert "- **Not in it**: 3 edits since that save are not in it.\n" in said
     assert "Not in it" not in answer(edits_not_in_copy=0)
     assert "Not in it" not in answer(), "an older component does not say"
+
+
+# ---- F17: a copy that failed -------------------------------------------------------
+
+@pytest.fixture
+def clock(api, monkeypatch):
+    """``clock[0]``: what the service reads as ``time.monotonic()``; the rest of ``time`` is
+    the real one. With the real clock a copy that fails takes long on a loaded computer."""
+    now = [100.0]
+
+    class Time:
+        monotonic = staticmethod(lambda: now[0])
+
+        def __getattr__(self, name):
+            return getattr(time, name)
+    monkeypatch.setattr(api, "time", Time())
+    return now
+
+
+def _copies(tmp_path):
+    return sorted(p.name for p in (tmp_path / "copies").glob("*"))
+
+
+def test_a_copy_that_failed_is_tried_again_at_the_next_edit(
+        api, service, tmp_path, monkeypatch, clock):
+    real, broken = api.shutil.copyfile, [True]
+
+    def copyfile(src, dst):
+        if broken[0]:
+            raise PermissionError(13, "Permission denied")
+        return real(src, dst)
+    monkeypatch.setattr(api.shutil, "copyfile", copyfile)
+    service._ensure_restore_point_tracked()
+    assert service._restore_point_triple()["status"] == "unavailable"
+    service._record_mutation("create_td_node", "/project1/a")
+    service._record_mutation("create_td_node", "/project1/b")
+    broken[0] = False
+    service._ensure_restore_point_tracked()
+    now = service._restore_point_extended()
+    assert now["status"] == "ok" and len(_copies(tmp_path)) == 1
+    assert now["at_seq"] == 2, "it is a copy from after two edits, not from before the first"
+    service._ensure_restore_point_tracked()
+    assert service._restore_point_extended()["at_seq"] == 2, "one that landed is made once"
+
+
+def test_a_copy_that_fails_slowly_does_not_slow_every_edit(api, service, monkeypatch, clock):
+    """A full disk is found out after most of a big project has been written."""
+    tries = []
+
+    def copyfile(src, dst):
+        tries.append(clock[0])
+        clock[0] += 3.0
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(api.shutil, "copyfile", copyfile)
+    for _ in range(5):
+        service._ensure_restore_point_tracked()
+        clock[0] += 1.0
+    assert len(tries) == 1
+    clock[0] += 60.0
+    service._ensure_restore_point_tracked()
+    assert len(tries) == 2

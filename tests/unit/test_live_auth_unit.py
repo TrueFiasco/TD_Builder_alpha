@@ -305,18 +305,19 @@ def test_restore_point_only_once(api_service_mod, tmp_path, restore_dir, monkeyp
     assert spy.call_count == 1
 
 
-def test_restore_point_only_once_even_after_failure(api_service_mod, tmp_path, restore_dir, monkeypatch):
-    """Flag-first guarantee: _session_saved is set BEFORE the copy, so a FAILED first
-    snapshot must NOT retry-storm — the primitive is attempted at most once per instance
-    even when it raises (guards against moving the flag-set below the try)."""
+def test_a_failed_restore_point_is_tried_once_per_edit(api_service_mod, tmp_path, restore_dir, monkeypatch):
+    """A failed copy is tried again at the next edit (ticket 201, F17), once per call; how
+    long one that fails slowly waits is in test_project_copies.py."""
     td = sys.modules["td"]
     _saved_project(td, tmp_path, "saved.toe")
     spy = mock.Mock(side_effect=PermissionError("locked"))
     monkeypatch.setattr(api_service_mod.TouchDesignerApiService, "_snapshot_toe", spy)
     svc = api_service_mod.TouchDesignerApiService()
     svc._ensure_session_restore_point()  # first: raises internally → swallowed
-    svc._ensure_session_restore_point()  # second: flag already set → no retry
     assert spy.call_count == 1
+    monkeypatch.setattr(svc, "_restore_retry_at", 0.0)
+    svc._ensure_session_restore_point()  # the next edit
+    assert spy.call_count == 2
     assert svc._restore_point_status.startswith("unavailable:")
 
 

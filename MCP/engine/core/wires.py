@@ -68,15 +68,16 @@ the build in one sentence (ticket 88; the build said these alone before):
   * a wire from a component into itself (``into_itself``).
 A component with nothing listed inside it (a Geometry COMP wired to a Render TOP) is not
 judged here.
+A number into such a component counts its In ops in connector order. Where that is another
+In op than the list has in that place, because the names settled it, the caller is told which
+one was reached (``counted_by_name``; ticket 277): a warning in both tools, for the wire is
+right in the file.
+
 A palette or external_tox component is entered and left the same way, and its In and Out ops
 lie directly inside it. Its name is the first in a wire's end that names such a component
 (``loaded_end``), and all that follows has to be one of those ops: ``"st/out1/out2"`` is
 none (``out_of_loaded``, ``into_loaded``; ticket 294). Of an external .tox nobody has read,
 only that is known (``not_directly_inside``).
-A number into such a component counts its In ops in connector order. Where that is another
-In op than the list has in that place, because the names settled it, the caller is told which
-one was reached (``counted_by_name``; ticket 277): a warning in both tools, for the wire is
-right in the file.
 
 An operator of the design's own list may name the component it goes into, ``"parent": "p"``
 (only a ``.tox`` build reads that). Its wires stand in the design's own list too, with its

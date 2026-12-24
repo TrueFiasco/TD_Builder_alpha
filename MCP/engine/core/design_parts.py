@@ -1003,7 +1003,7 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                     without_text.append((own, node, spec["stub"]))
                 continue
             chose(node, fields, field)
-            link = _values.plain(given)
+            link = _layout.link_value(given)
             what = (f"'{node.name}' carries the text of its {role or 'helper'} DAT in "
                     f"\"{field}\"")
             if (link or _values.is_raw(given)) and not plain_name(link):

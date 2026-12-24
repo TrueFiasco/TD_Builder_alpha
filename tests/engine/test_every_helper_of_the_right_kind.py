@@ -423,6 +423,36 @@ def test_the_build_makes_the_helper_for_each_form(tmp_path, tox, form):
                                     parameters={"callbacks": value}))) == (True, [], [])
 
 
+@pytest.mark.requires_kb
+@BOTH
+@FORMS
+@pytest.mark.parametrize("there", [False, True], ids=["no such DAT", "the DAT is there"])
+@pytest.mark.parametrize("name", ["timer1_callbacks", "mine"])
+def test_a_text_beside_the_link_goes_where_each_form_names(tmp_path, tox, form, there, name):
+    """The text goes in the DAT the link names. ``{"value": "mine"}`` was refused there as
+    "an expression", which it is not; the plain name and ``raw`` were built."""
+    def design(value):
+        dat = [_op("text", "DAT", name)] if there else []
+        return _design(_op("timer", "CHOP", "timer1", callbacks=SCRIPT,
+                           parameters={"callbacks": value}), *dat)
+    _named, where = _build(tmp_path / "named", design(_written_as(form, name)), tox)
+    _plain, at = _build(tmp_path / "plain", design(name), tox)
+    assert b"def onDone(timerOp, segment, interrupt):" in (where / f"{name}.text").read_bytes()
+    assert _files(where) == _files(at)
+    assert _td_validate(design(_written_as(form, name)))[:2] == (True, [])
+
+
+@pytest.mark.requires_kb
+@BOTH
+def test_an_empty_constant_still_asks_for_no_link(tmp_path, tox):
+    """``td_convert`` writes a link a person emptied as ``{"value": "", "mode":
+    "constant"}``: built again, the operator has none either."""
+    b, where = _build(tmp_path, _design(_op("timer", "CHOP", "timer1", parameters={
+        "callbacks": {"value": "", "mode": "constant"}})), tox)
+    assert not (where / "timer1_callbacks.n").exists() and not b.build_warnings
+    assert _values(where / "timer1.parm")["callbacks"] == '""'
+
+
 # ---------------------------------------------------------------------------
 # The kind a helper is written as
 # ---------------------------------------------------------------------------

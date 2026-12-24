@@ -1936,6 +1936,13 @@ def _helpers_of_the_right_kind():
                                                             "mode": "expression"})):
         out[f"own name/written as {label}"] = {"operators": [
             op("timer1", "timer", "CHOP", parameters={"callbacks": value})]}
+    for label, value in (("a value", {"value": "mine"}), ("raw", {"raw": "mine"}),
+                         ("an empty constant", {"value": "", "mode": "constant"})):
+        out[f"own name/another name as {label}, beside the text"] = {"operators": [
+            op("timer1", "timer", "CHOP", callbacks=script, parameters={"callbacks": value})]}
+    out["own name/an empty constant"] = {"operators": [
+        op("timer1", "timer", "CHOP",
+           parameters={"callbacks": {"value": "", "mode": "constant"}})]}
     out["own name/written as raw, the name elsewhere"] = {"operators": [
         box("fx", op("timer1", "timer", "CHOP",
                      parameters={"callbacks": {"raw": "timer1_callbacks"}})), dat()]}

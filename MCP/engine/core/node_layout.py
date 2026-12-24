@@ -226,18 +226,22 @@ def own_kind_only(spec: dict) -> bool:
     return helper_token(spec) not in ("DAT:text", "DAT:table", "DAT:info")
 
 
-def _link_text(given) -> Optional[str]:
-    """The text a design gives a link parameter as a constant, whichever way it writes one
-    value: plain, ``{"raw": X}``, or as td_convert has it (``{"value": X}``, with
-    ``"mode": "constant"`` or without). None for an expression and for anything else."""
-    if isinstance(given, dict):
+def link_value(given):
+    """What a design gives a link parameter, for a reader that asks which DAT it names: the
+    name, whichever of the three ways the design writes one value (plain, ``{"raw": X}``,
+    or ``{"value": X}`` with ``"mode": "constant"`` or without, as td_convert has it).
+
+    An expression comes back as the object it was given as, and so does an empty
+    ``{"value": ""}``: td_convert writes a link a person emptied that way, and the build
+    leaves it empty."""
+    values = _sibling("param_values")
+    if isinstance(given, dict) and not values.is_raw(given):
         try:
-            given, expr, _promoted = _sibling("param_values").value_and_expr("", "", given)
+            text, expr, _promoted = values.value_and_expr("", "", given)
         except ValueError:      # a form no build writes: the design is refused for it
-            return None
-        if expr:
-            return None
-    return given if isinstance(given, str) else None
+            return given
+        return text if not expr and isinstance(text, str) and text.strip() else given
+    return values.plain(given)
 
 
 def no_link(name: str, spec: dict, given, beside=None, anywhere=None) -> bool:
@@ -258,7 +262,7 @@ def no_link(name: str, spec: dict, given, beside=None, anywhere=None) -> bool:
     path finds it. Whoever asks whether a design brings its own DAT for a helper asks
     here."""
     usual = f"{name}{spec.get('suffix', '')}"
-    if not name or _link_text(given) != usual:
+    if not name or link_value(given) != usual:
         return False
     return not (beside and usual in beside) and not (anywhere and usual in anywhere)
 
@@ -383,7 +387,7 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
         given = design.value_of(params, link_par, codes) if link_par else None
         if no_link(name, spec, given, beside, anywhere):
             given = None                # the helper's own name, and no node of it
-        link = values.plain(given)
+        link = link_value(given)
         usual = f"{name}{spec.get('suffix', '')}"
         carries = spec.get("dat") in ("text", "table") and parts.is_text(
             parts.docked_text(op, spec.get("role", ""), not has_pixel, in_callbacks)[1])

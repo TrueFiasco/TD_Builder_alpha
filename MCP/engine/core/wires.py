@@ -64,8 +64,9 @@ fills it when TouchDesigner loads the file (``filled_by``): its outputs are not 
 a wire from ``c/out1`` is written as given and both tools say that nobody checked it
 (``not_checked``). With nothing to fill it, it has no outputs, and ``c/out1`` is refused
 (``no_out_ops``) as ``c`` is (``two_families``). Only of an ordinary operator is ``/out1``
-the operator itself. A wire from one empty component into another is their parent wire, which
-is not judged here.
+the operator itself. Whatever family the output of a filled component has, it is not COMP:
+into a component that lists no In op it is refused as every other wire of data. A wire from
+one empty component into another is their parent wire, which is not judged here.
 
 An operator of the design's own list may name the component it goes into, ``"parent": "p"``
 (only a ``.tox`` build reads that). Its wires stand in the design's own list too, with its
@@ -1175,6 +1176,12 @@ def design_wire_problems(design: dict,
             from the family it converts."""
             reads = lim and lim[3] and lim[3].upper()
             source = out_end(w) if misfits is not None else None
+            head, *inner = w["source"]
+            if inner and target[0] == "COMP" and head not in inside \
+                    and is_component(head, w.get("home")):
+                node = standing(head, w.get("home"))
+                if filled_by(node, listed.get(id(node))):   # of any family, but never a COMP
+                    source = "an Out op", f"'{path_of(head)}' (Out op '{'/'.join(inner)}')"
             if not source or not source[0] or not target[0] or source[0] in (target[0], reads):
                 return
             said = two_families(source, target, lim[0] if lim else "")
@@ -1392,7 +1399,7 @@ def design_wire_problems(design: dict,
                                "prefix": written(w, s[0]) + "/"}))
                 continue
             if missing is not None and s[0] != "..":
-                node = nodes.get(s[0], {})
+                node = standing(s[0], w.get("home"))
                 there = s[0] in nodes or s[0] in helpers
                 if not there and s[0] not in inside and (docked is not None or not
                                                          names_an_operator(s[0], nodes, docked_specs)):

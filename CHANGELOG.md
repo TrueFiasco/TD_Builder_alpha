@@ -2911,6 +2911,12 @@
   Both tools warn that the wires were not checked, in one sentence that names the parameter.
   The `file` parameter of an Engine COMP counts too. The `external_tox` field, whose file
   the build reads, is as it was.
+  *Into another component* that lists no In op such a wire is refused, `c/out1` to `d` and to
+  `d/in1`, as every wire of data into one is. TouchDesigner dropped it, and the family of an
+  output nobody can see kept both tools quiet.
+  *One name in two parents* of the `"parent"` form of a `.tox`: a Noise TOP `q/c` beside a
+  filled component `p/c` stays an operator without outputs of its own, and the other way
+  round. `td_validate` said of the one what holds for the other, and refused right designs.
   *A component that nothing fills has no outputs*: `c/out1` from an empty Base or Camera
   COMP was valid and written as `c`. Both tools refuse it now, as they refuse `c` alone. The
   wire from one empty COMP into another, the parent wire of a 3D scene, is as it was.

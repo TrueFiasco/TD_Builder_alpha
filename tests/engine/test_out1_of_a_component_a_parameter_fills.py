@@ -200,6 +200,17 @@ def test_a_conversion_operator_reads_the_out_op(tmp_path, source, path, mode):
         w for w in b.build_warnings if "not checked" in w] != []
 
 
+@pytest.mark.parametrize("family,kind", [
+    ("CHOP", "topto"), ("CHOP", "sopto"), ("CHOP", "datto"), ("TOP", "chopto"),
+    ("SOP", "chopto"), ("DAT", "chopto"), ("DAT", "sopto")])
+def test_every_conversion_operator_takes_it(family, kind):
+    """Of an output nobody can see the family is not known: no reason to refuse the wire."""
+    s = _op("s", kind, family, inputs=["c/out1"])
+    for design in (_at("", [FILLED["clone"][1], s]), _at("", [FILLED["clone"][1], _comp(
+            "w", [dict(s, inputs=["../c/out1"])])])):
+        assert _problems(design) == []
+
+
 def test_the_parent_form_of_a_tox(tmp_path):
     own = {"parent": "p"}
     design = {"operators": [_op("c", "base", "COMP", parameters={"externaltox": "x.tox"}, **own),
@@ -207,6 +218,93 @@ def test_the_parent_form_of_a_tox(tmp_path):
     b, folder = _build(tmp_path, design, "tox")
     assert _rows(folder, "d") == [["0", "c/out2"]]
     assert [w for w in b.build_warnings if "not checked" in w] == [w for _, w, _ in _warned(design)]
+
+
+# One name in two places of the "parent" form of a .tox: what ``c`` is, and the outputs it has.
+TWO_PLACES = pytest.mark.parametrize("here,there", [("p", "q"), ("p", None), (None, "p")],
+                                     ids=["two parents", "a parent", "the top level"])
+KINDS = {"plain": _op("c"), "filled": FILLED["externaltox"][1], "clone": FILLED["clone"][1],
+         "empty": _comp("c")}
+ORDERS = pytest.mark.parametrize("first", [True, False], ids=["listed first", "listed last"])
+SPELLINGS = pytest.mark.parametrize("form", ["inputs", "connections"])
+
+
+def _beside_another(kind, other, here, there, first, form, source):
+    """``c`` with a wire to ``d``, both in ``here``, and another ``c`` in ``there``."""
+    def put(node, place):
+        return {**copy.deepcopy(node), **({"parent": place} if place else {})}
+    both = [put(KINDS[kind], here), put(KINDS[other], there)]
+    at = f"{here}/" if here else ""
+    d = put(_op("d", "null", **({"inputs": [source]} if form == "inputs" else {})), here)
+    return {"operators": [_comp("p"), _comp("q"), d, *(both if first else both[::-1])],
+            "connections": [] if form == "inputs" else [_wire(f"{at}{source}", f"{at}d")]}
+
+
+@TWO_PLACES
+@ORDERS
+@SPELLINGS
+@pytest.mark.parametrize("kind,other,source,written", [
+    ("plain", "filled", "c/out1", "c"), ("plain", "clone", "c/out1", "c"),
+    ("filled", "plain", "c/out1", "c/out1"), ("filled", "plain", "c/picOut", "c/picOut"),
+    ("clone", "plain", "c/out2", "c/out2"), ("filled", "empty", "c/out2", "c/out2"),
+    ("filled", "empty", "c/picOut", "c/picOut")])
+def test_the_component_beside_the_wire_decides(tmp_path, kind, other, source, written, here,
+                                               there, first, form):
+    """The build asked by the name alone, and the operator listed last won: a Noise TOP's
+    ``c/out1`` was written as an output it does not have, or a filled component's as ``c``."""
+    design = _beside_another(kind, other, here, there, first, form, source)
+    assert _problems(design, as_tox=True) == []
+    b, folder = _build(tmp_path, design, "tox")
+    assert _rows(folder, "d") == [["0", written]]
+    said = [w for w in b.build_warnings if "not checked" in w]
+    assert len(said) == (kind != "plain") and [w for _, w, _ in _warned(design)] == said
+
+
+@TWO_PLACES
+@ORDERS
+@SPELLINGS
+@pytest.mark.parametrize("kind,source,words", [
+    ("plain", "c/picOut", "names no operator"), ("empty", "c/picOut", "names no operator"),
+    ("empty", "c/out1", "contains no Out operators")])
+def test_nor_does_another_component_lend_it_outputs(tmp_path, kind, source, words, here, there,
+                                                    first, form):
+    design = _beside_another(kind, "filled", here, there, first, form, source)
+    said, = _problems(design, as_tox=True)
+    assert words in said
+    with pytest.raises(ValueError, match=words):
+        _build(tmp_path, design, "tox")
+    assert not list(tmp_path.rglob("*.n"))
+
+
+@ORDERS
+@pytest.mark.parametrize("kind,other,read", [("filled", "plain", "c/out1"),
+                                             ("plain", "filled", "c")])
+def test_a_conversion_operator_beside_another_component(tmp_path, kind, other, read, first):
+    design = _beside_another(kind, other, "p", "q", first, "inputs", "c/out1")
+    design["operators"][2].update(type="topto", family="CHOP")
+    _, folder = _build(tmp_path, design, "tox")
+    parm, = folder.rglob("d.parm")
+    assert f"op('{read}')" in parm.read_text(encoding="utf-8")
+
+
+@LEVELS
+@BOTH
+@pytest.mark.parametrize("into", ["d", "d/in1"])
+@pytest.mark.parametrize("target", [FILLED["externaltox"][1], FILLED["clone"][1], _comp("c"),
+                                    _op("c", "geo", "COMP")],
+                         ids=["externaltox", "clone", "empty", "an empty Geometry COMP"])
+def test_into_a_component_that_lists_no_in_op(tmp_path, target, into, mode, path):
+    """Refused as from any other Out op, whose family is known: TouchDesigner keeps the wires
+    into a component by its In ops, and drops this one from ``d``'s own inputs."""
+    comp, d = FILLED["externaltox"][1], {**copy.deepcopy(target), "name": "d"}
+    design = _at(path, [MASTER, comp, d], [_wire("c/out1", into)])
+    said, = _problems(design)
+    at = f"{path}/" if path else ""
+    assert said.startswith(f"Cannot connect an Out op to COMP: '{at}c' (Out op 'out1') feeds "
+                           f"'{at}d' (COMP). A COMP is wired through an In or Out op")
+    with pytest.raises(ValueError, match="Cannot connect an Out op to COMP"):
+        _build(tmp_path, design, mode)
+    assert not list(tmp_path.rglob("*.n"))
 
 
 @BOTH
@@ -275,10 +373,9 @@ def test_an_ordinary_operator_is_its_own_source(tmp_path, source, mode, path):
 
 
 @BOTH
-@pytest.mark.parametrize("source", ["g", "g/out1"])
-def test_the_parent_wire_of_two_components_is_left_alone(tmp_path, source, mode):
+def test_the_parent_wire_of_two_components_is_left_alone(tmp_path, mode):
     """A Geometry COMP under another one: that wire is the component's own (ticket 231)."""
-    design = _at("w", [_op("g", "geo", "COMP"), _op("h", "geo", "COMP")], [_wire(source, "h")])
+    design = _at("w", [_op("g", "geo", "COMP"), _op("h", "geo", "COMP")], [_wire("g", "h")])
     assert _problems(design) == []
     _, folder = _build(tmp_path, design, mode)
     assert _rows(folder, "h") == [["0", "g"]]

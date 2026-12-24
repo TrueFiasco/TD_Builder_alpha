@@ -737,6 +737,7 @@ class ToeBuilderBridge:
         self._as_tox = False          # which builder's reading of "parent" (_settle)
         self._docked: dict = {}       # path below the project of each helper DAT -> its host
         self._homes: dict = {}        # the "parent" form: name -> the parents it stands in
+        self._names_in: dict = {}     # ... and each parent's operators (_scope_names)
         self._inputs_at = _WIRES.inputs_at(None)    # ... for a top-level node's `inputs`
         self._place_root = "project1"
         self.wires_written = 0         # wire rows written (.n inputs lines + compinputs rows)
@@ -2359,6 +2360,13 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 top_names[parent] = "comp"
                 self._op_families.setdefault(self._scoped(parent, [o.get("name")]),
                                              _WIRES.family_of(o, None))
+        # One name can stand in two parents: what it is, by the place a wire stands in, as
+        # the shared rules ask it (ticket 236).
+        parents, root, _ = _DESIGN.parent_groups(network)
+        self._names_in = {place: {**top_names, **self._scope_names(ops, [])}
+                          for place, ops in parents.items()}
+        self._names_in[None] = {**top_names, **self._scope_names(
+            root, network.get("containers", []) or []), **dict.fromkeys(parents, "comp")}
         # The connection map is rebuilt here from each wire's one settled spelling, so
         # the wire the builder writes and the wire it declared are the same pair.
         self.connections = {}
@@ -2567,6 +2575,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             if places:
                 raise ValueError(_WIRES.with_place(_WIRES.which_parent(lbl, places, s, d),
                                                    entry, "to"))
+            names = self._names_in.get(home, names)
         # A wire whose two ends sit inside the same component belongs to that scope.
         node, scope = children, scope_name
         while len(s) > 1 and len(d) > 1 and s[0] == d[0] and s[0] in node:

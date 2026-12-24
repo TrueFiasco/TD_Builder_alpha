@@ -71,6 +71,7 @@ from __future__ import annotations
 
 import re
 import sys
+from collections import Counter
 from pathlib import Path as _Path
 
 sys.path.insert(0, str(_Path(__file__).parent.parent))
@@ -191,10 +192,15 @@ class ComponentSourceValidator:
 
         if isinstance(network_json, TDNetwork):
             root = (network_json.metadata.root_comp or "").strip("/")
+            count = Counter(self._norm_identity(op.path, root) for op in network_json.operators)
             for op in network_json.operators:
                 cd = getattr(op, "custom_data", None) or {}
                 cio = cd.get("component_io")
                 if not cio:
+                    continue
+                # One name in two parents of the "parent" form has one path here, so a wire
+                # does not say which it means: the converter has judged it (core/wires.py).
+                if cio.get("kind") == "comp" and count[self._norm_identity(op.path, root)] > 1:
                     continue
                 # key by FULL normalized IDENTITY, never basename: two same-basename comps at
                 # different paths stay distinct, and an explicit inner ref can never collide

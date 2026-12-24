@@ -89,10 +89,15 @@ class Entry(NamedTuple):
     ``kind``        which way it goes (``STEP`` ...; ``RAW``: past the menu step)
     ``given``       its name as the design gives it
     ``written``     the name it is written under (``STEP``, ``RAW``, ``TWICE``; for
-                    ``NO_LABEL`` the name that was refused), else ""
+                    ``NO_LABEL`` the name that was refused; for ``PARTS`` and ``NO_PLACE``
+                    the group's or the counter's own name, ``rad`` for ``radius``, under
+                    which nothing is written), else ""
     ``value``       its value, read (``param_values.value_and_expr``). ``STEP``: what the
                     menu step gets, which beside an expression is the constant written
-                    with it (0 unless the design gives one)
+                    with it (0 unless the design gives one). ``PARTS``, ``NO_PLACE``: one
+                    value, never a list (a list is ``RESOLUTION``, ``VECTOR``, ``INDEXED``
+                    or ``STEP``); ``PARTS`` writes it, or ``expression``, to each of
+                    ``names``, ``NO_PLACE`` nowhere
     ``expression``  the expression it runs on, or None
     ``names``       ``RESOLUTION``, ``VECTOR``: the names of its components, in order;
                     ``INDEXED``: the name the numbers are put behind; ``PARTS``: the

@@ -141,22 +141,118 @@ def test_a_script_can_repair_an_expression_that_raises(td, noticed, line):
     noise.par.period.eval()
 
 
+@pytest.fixture
+def silent(monkeypatch):
+    """``connect()`` makes no wire and says nothing. TouchDesigner 2025.33550 was not seen to do
+    that: what it does not take, it raises about. ``silent(at=0)`` puts the wire at that input
+    instead, wherever it was asked for."""
+    from fake_td_network import Connector
+
+    def become(at=None):
+        def connect(self, target):       # by its name the watch knows it
+            if at is not None:
+                into, out = (self, target) if self.isInput else (target, self)
+                out = getattr(out, "outputConnectors", [out])[0]
+                into.owner.inputConnectors[at].connections[:] = [out]
+        monkeypatch.setattr(Connector, "connect", connect)
+    return become
+
+
 @pytest.mark.parametrize("op_type", ["compositeTOP", "switchTOP"])
-@pytest.mark.parametrize("line", ["c.inputConnectors[1].connect(n)",
-                                  "c.inputConnectors[1].connect(n.outputConnectors[0])",
-                                  "n.outputConnectors[0].connect(c.inputConnectors[1])"])
-def test_a_wire_that_landed_on_another_input_is_a_wire(td, noticed, op_type, line):
+def test_the_wires_of_an_operator_with_many_inputs(td, noticed, op_type):
+    """As read in TouchDesigner, step by step; nothing is said of any of them."""
     p = td.op("/project1")
-    p.create("noiseTOP", "noise1"), p.create("noiseCHOP", "noise2"), p.create(op_type, "c1")
+    p.create("noiseTOP", "a"), p.create("noiseTOP", "b"), p.create(op_type, "c")
+
+    def wires():
+        return [[wire.owner.name for wire in c.connections] for c in p.op("c").inputConnectors]
+    for line, after in [
+        ("c.inputConnectors[0].connect(a)", [["a"], []]),
+        ("c.inputConnectors[1].connect(a)", [["a"], ["a"], []]),
+        ("c.inputConnectors[1].connect(b)", [["a"], ["b"], []]),
+        ("b.outputConnectors[0].connect(c.inputConnectors[0])", [["b"], ["b"], []]),
+        ("c.inputConnectors[0].disconnect()", [["b"], []]),
+    ]:
+        assert noticed(P + "a, b, c = p.op('a'), p.op('b'), p.op('c')\n" + line) is None, line
+        assert wires() == after, line
+
+
+@pytest.mark.parametrize("line", [
+    "c.inputConnectors[1].connect(n)", "n.outputConnectors[0].connect(c.inputConnectors[1])"])
+def test_a_wire_that_landed_on_another_input_is_a_wire(td, noticed, silent, line):
+    p = td.op("/project1")
+    p.create("noiseTOP", "noise1"), p.create("levelTOP", "c1")
+    silent(at=0)
     assert noticed(P + "n, c = p.op('noise1'), p.op('c1')\n" + line) is None
-    assert p.op("c1").inputConnectors[0].connections and not p.op("c1").inputConnectors[1].connections
-    assert noticed(P + "p.op('c1').inputConnectors[1].connect(p.op('noise2'))") == {
-        "noWire": [{"from": "/project1/c1", "to": "/project1/noise2"}]}
+    assert p.op("c1").inputConnectors[0].connections
 
 
-def test_a_connect_that_makes_no_wire_is_named(td, noticed):
+ON_INPUT_ONE = ["c.inputConnectors[1].connect(n)",
+                "c.inputConnectors[1].connect(n.outputConnectors[0])",
+                "n.outputConnectors[0].connect(c.inputConnectors[1])"]
+AT_INPUT_ZERO = P + "c = p.create('{}', 'c1')\nn = p.create('noiseTOP', 'noise2')\nc.inputConnectors[0].connect(n)\n"
+
+
+@pytest.mark.parametrize("line", ON_INPUT_ONE)
+@pytest.mark.parametrize("component", [False, True], ids=["an operator", "a component"])
+def test_a_wire_the_target_had_before_does_not_hide_a_missing_one(
+        td, noticed, silent, line, component):
+    """The operator is at input 0 already, and the connect to input 1 makes nothing. Of a
+    component, ``inputs`` holds the Out operator inside, not the component."""
+    if component:
+        n = td.op("/project1").create("baseCOMP", "noise2")
+        n.outputConnectors[0].inside = n.create("outTOP", "out1")
+        assert noticed(P + "c = p.create('levelTOP', 'c1')\n"
+                           "c.inputConnectors[0].connect(p.op('noise2').outputConnectors[0])") is None
+        assert td.op("/project1/c1").inputs == [n.op("out1")]
+    else:
+        assert noticed(AT_INPUT_ZERO.format("levelTOP")) is None
+    silent()
+    said = noticed(P + "c, n = p.op('c1'), p.op('noise2')\n" + line)
+    ends = ["/project1/c1", "/project1/noise2"]
+    if line.startswith("n."):
+        ends.reverse()
+    assert said == {"noWire": [{"from": ends[0], "to": ends[1]}]}
+
+
+@pytest.mark.parametrize("line", ON_INPUT_ONE + [
+    "c.inputConnectors[0].connect(n)", "n.outputConnectors[0].connect(c)",     # there already
+])
+def test_a_second_wire_from_the_same_operator_is_a_wire(td, noticed, line):
+    assert noticed(AT_INPUT_ZERO.format("compositeTOP") + line) is None
+
+
+def test_many_inputs_are_not_read_at_every_connect(td, noticed, monkeypatch):
+    """Only an operator that has a wire there already costs a look at all inputs."""
+    c = td.op("/project1").create("compositeTOP", "c1")
+    kind, reads = type(c.inputConnectors[0]), []
+    c.inputConnectors[:] = [kind(c, True, n) for n in range(100)]
+
+    class Counted(kind):
+        @property
+        def connections(self):
+            reads.append(self.index)
+            return self.__dict__["connections"]
+
+        @connections.setter
+        def connections(self, value):
+            self.__dict__["connections"] = value
+    monkeypatch.setattr(type(c), "inputs", property(lambda self: ()))      # one read in TouchDesigner
+    for connector in c.inputConnectors:
+        connector.__class__ = Counted
+
+    def connect(self, other):
+        self.connections.append(other.outputConnectors[0])
+    monkeypatch.setattr(kind, "connect", connect)
+    assert noticed(P + "for n in range(100):\n    p.op('c1').inputConnectors[n].connect("
+                       "p.create('noiseTOP', f'x{n}'))") is None
+    assert len(reads) <= 400
+
+
+def test_a_connect_that_makes_no_wire_is_named(td, noticed, silent):
     p = td.op("/project1")
-    p.create("noiseTOP", "noise1"), p.create("noiseCHOP", "noise2"), p.create("levelTOP", "level1")
+    p.create("noiseTOP", "noise1"), p.create("noiseTOP", "noise2"), p.create("levelTOP", "level1")
+    silent()
     said = noticed(P + "p.op('level1').inputConnectors[0].connect(p.op('noise2'))")
     assert said == {"noWire": [{"from": "/project1/level1", "to": "/project1/noise2"}]}
     said = noticed(P + "a = p.op('noise2').outputConnectors[0]\n"
@@ -164,17 +260,15 @@ def test_a_connect_that_makes_no_wire_is_named(td, noticed):
     assert said == {"noWire": [{"from": "/project1/noise2", "to": "/project1/level1"}]}
 
 
-def test_a_connect_that_left_the_old_wire_in_place_is_named(td, noticed):
+def test_a_connect_that_left_the_old_wire_in_place_is_named(td, noticed, silent):
     p = td.op("/project1")
-    p.create("noiseTOP", "noise1"), p.create("noiseCHOP", "noise2"), p.create("levelTOP", "level1")
-    p.create("nullTOP", "null1")
+    p.create("noiseTOP", "noise1"), p.create("noiseTOP", "noise2"), p.create("levelTOP", "level1")
     p.op("level1").inputConnectors[0].connect(p.op("noise1"))
+    silent()
     said = noticed(P + "p.op('level1').inputConnectors[0].connect(p.op('noise2'))")
     assert said == {"noWire": [{"from": "/project1/level1", "to": "/project1/noise2"}]}
     said = noticed(P + "p.op('noise1').outputConnectors[0].connect(p.op('noise2'))")
     assert said == {"noWire": [{"from": "/project1/noise1", "to": "/project1/noise2"}]}
-    assert noticed(P + "p.op('noise1').outputConnectors[0].connect(p.op('null1'))\n"
-                       "p.op('level1').inputConnectors[0].connect(p.op('null1'))") is None
 
 
 @pytest.mark.parametrize("line", [
@@ -182,6 +276,7 @@ def test_a_connect_that_left_the_old_wire_in_place_is_named(td, noticed):
     "n.outputConnectors[0].connect(l)",
     "l.inputConnectors[0].connect(n)\nl.inputConnectors[0].connect(n)",
     "l.inputConnectors[0].connect(p.create('noiseTOP', 'new1'))",
+    "l.inputConnectors[0].connect(n)\nl.inputConnectors[0].connect(p.create('noiseTOP', 'new1'))",
 ])
 def test_nothing_is_said_of_a_connect_that_made_its_wire(td, noticed, line):
     p = td.op("/project1")
@@ -478,6 +573,8 @@ def failure(service, script):
 @pytest.mark.parametrize("line, says", [
     ("n.par.nothing = 1", "'td.ParCollection' object has no attribute 'nothing'"),
     ("n.inputConnectors[0].connect(p)", "Invalid number or type of arguments"),
+    ("n.inputConnectors[0].connect(p.create('noiseCHOP', 'c'))", "Invalid number or type of arg"),
+    ("p.create('switchTOP', 's').inputConnectors[1].connect(n)", "list index out of range"),
     ("p.op('missing').par.amp = 1", "'NoneType' object has no attribute 'par'"),
     ("setattr(n.par, 'amp')", "setattr expected 3 arguments"),
     ("me.par.amp = 1", "`me` is not available"),
@@ -699,3 +796,13 @@ def test_the_answers_of_the_tools_carry_the_sentences(client):
 def test_an_error_answer_names_where_cooking_is_off(client):
     lines = client._engine_note_lines({"cooking_off": ["/project1"], "cooking_off_note": "Old."})
     assert lines == ["\nCooking is off on: /project1. Old."]
+
+
+@pytest.mark.parametrize("states, told", [
+    (["failed"], True), (["compiled", "failed"], True), (["compiled"], False), (["not_run"], False)])
+def test_a_shader_that_fails_is_sent_to_the_tool_with_the_lines(client, states, told):
+    """The check after the edit says "Use Info DAT to see details" of a GLSL TOP, no more
+    (read in TouchDesigner 2025.33550)."""
+    note = client._noticed_note({"noticed": {"shaders": [
+        {"path": f"/project1/g{n}", "state": state} for n, state in enumerate(states)]}})
+    assert ("get_glsl_status gives the compiler's lines" in note) is told

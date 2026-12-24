@@ -1446,6 +1446,21 @@ def _component_wire_shapes():
         out[f"palette below the top/{label}, two levels down in containers"] = {
             "containers": [{"name": "box", "containers": [
                 {"name": "inner", "operators": [pal]}]}]}
+    # an output of a component that lists nothing: one of its parameters fills it, or nothing
+    # does (ticket 236)
+    master = comp("k", [op("out1", kind="out"), op("out2", kind="out")])
+    for label, node in (
+            ("externaltox", op("c", "COMP", "base", parameters={"externaltox": "x.tox"})),
+            ("clone", op("c", "COMP", "base", parameters={"clone": "k"})),
+            ("an Engine COMP's file", op("c", "COMP", "engine", parameters={"file": "x.tox"})),
+            ("nothing", op("c", "COMP", "base")), ("nothing, a Camera COMP", op("c", "COMP", "cam"))):
+        for wired in (["c/out1"], ["c/out1", "c/out2"], ["c/picOut"], ["c"]):
+            ops = [master, node, op("d", kind="composite", inputs=wired)]
+            what = f"filled by {label}/{' and '.join(wired)}"
+            out[what] = {"operators": ops}
+            out[f"{what}, one level down"] = {"operators": [comp("w", ops)]}
+        out[f"filled by {label}/../c/out1 into a conversion operator"] = {"operators": [
+            master, node, comp("w", [op("s", "CHOP", "sopto", inputs=["../c/out1"])])]}
     out["count/four levels deep"] = {
         "operators": [op("a"), comp("b", [op("x"), comp("deep", [op("y"), op("z")])])],
         "containers": [{"name": "box", "children": [op("k")], "containers": [

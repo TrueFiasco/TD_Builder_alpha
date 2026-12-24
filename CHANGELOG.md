@@ -2855,6 +2855,19 @@
   text), which both tools refused. So is what a COMP gets from its `externaltox` or `clone`
   parameter, which nobody can see in the design (`td_validate` refused that at the top
   level).
+- **`c/out1` stays `c/out1` when a parameter fills the component `c`** (ticket 236).
+  `noise1/out1` is `noise1`, and the build shortened the name the same way for a COMP whose
+  `externaltox` or `clone` parameter gives it its content. `c/out1` and `c/out2` were both
+  written as `c`, which is no output; `td_validate` said valid, the build SUCCESS. Only
+  `out1`, `out2` and so on were hit, the names Out operators have by default: `c/picOut` was
+  right. Now each output is written as given, at every level, and into a conversion
+  operator's parameter (`op('c/out1')`, also `op('../c/out1')`, which both tools refused).
+  Both tools warn that the wires were not checked, in one sentence that names the parameter.
+  The `file` parameter of an Engine COMP counts too. The `external_tox` field, whose file
+  the build reads, is as it was.
+  *A component that nothing fills has no outputs*: `c/out1` from an empty Base or Camera
+  COMP was valid and written as `c`. Both tools refuse it now, as they refuse `c` alone. The
+  wire from one empty COMP into another, the parent wire of a 3D scene, is as it was.
 - **The wires of the `"parent"` form of a `.tox` get one answer** (ticket 204). An
   operator of the design's own list may name the component it goes into, `"parent": "p"`.
   The build wrote a wire from such an operator to one outside `p`, and one into `p`, and

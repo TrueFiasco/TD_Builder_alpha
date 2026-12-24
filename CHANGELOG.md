@@ -2386,6 +2386,19 @@
   a script the look comes at the moment of the save, so a script can take the value out and
   save in one go. The look ends after 2 seconds. When it did not see everything, the answer of
   the save, or the error output of the script, says so.
+- **A live edit's answer says what TouchDesigner does not** (ticket 227; MCP API 1.25.0, rebuilt
+  `mcp_webserver_base.tox`, not run in TouchDesigner yet). A script that changed a shader gets the
+  compile state of every GLSL operator that uses it. A script is told when a plain value ended an
+  expression, when `connect()` made no wire, and when cooking is off where it worked. Every edit
+  is told when a reference finds nothing although TouchDesigner gives no warning for it (Render
+  TOP `geometry` and `lights`, Geometry COMP `material`, Feedback TOP `top`, Composite TOP `tops`,
+  and what four of the Execute DATs watch), and, once in a session for each component, when it was
+  inside one that is loaded from a file at the next start. The error tools name where cooking is
+  off. All of it takes 400 characters at most, and an answer with nothing to say has none of it.
+- **A stored value that ends the program when it is saved is refused like the others** (the rest
+  of ticket 230; the same component). `save_td_project` gave no answer when a class raised
+  `SystemExit`, and a class whose name cannot be read ended the look at its operator, so a lock
+  behind it was not found. Of an error the class itself raises, no word is quoted any more.
 - **The numbers of a CHOP are those of all its samples, and a capture has upper limits**
   (ticket 199, the rest of it; MCP API 1.22.0). `capture_op_viewer` gave the minimum, maximum and average of a
   channel's first 1,000 samples as those of the whole channel. All samples are read now; where

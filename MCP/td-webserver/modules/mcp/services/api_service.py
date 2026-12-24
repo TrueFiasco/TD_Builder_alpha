@@ -31,6 +31,7 @@ from utils.logging import log_message
 from utils.result import error_result, success_result
 from utils.serialization import ValueReader, cut_middle, exception_words, read_value
 from utils.td_errors import (
+	COOKING_OFF_NOTE,
 	ENGINE_BLIND_NOTE,
 	KINDS as FINDING_KINDS,
 	collect as collect_findings,
@@ -42,6 +43,7 @@ from utils.td_errors import (
 )
 from utils import follow as follow_editor
 from utils import menu_rule
+from utils import script_watch
 from utils import temp_viewers
 from utils import undo as undo_steps
 from utils.td_wires import wires_into
@@ -65,6 +67,17 @@ def _run_glsl_receipt(node, properties):
 		return glsl_status_service.receipt_for_mutation(node, properties)
 	except Exception:  # noqa: BLE001
 		return None
+
+
+def _shader_states(changed, dats) -> dict:
+	"""The compile states of the GLSL operators a script gave another shader (ticket 227);
+	``{}`` when they cannot be read. Lazy import as in ``_run_glsl_receipt``."""
+	try:
+		from mcp.services.glsl_status import glsl_status_service
+		return glsl_status_service.states_after_script(changed, dats)
+	except Exception as e:  # noqa: BLE001 - a word less, never a script without an answer
+		log_message(f"Shader states after a script skipped: {e}", LogLevel.WARNING)
+		return {}
 
 
 def _glsl_sidecar_summary(node):
@@ -928,7 +941,8 @@ class _Scale:
 
 
 # What pickle itself says about a value: names of types and functions only. Any other words
-# of an error are left out, because a class can put a part of the value into them.
+# of an error are left out, because a class can put a part of the value into them; also these
+# words, when Python code raised them and not pickle.
 _PICKLE_SAYS = re.compile(
 	r"cannot pickle '[\w.<>]+' object|Can't pickle local object '[\w.<>]+'"
 	r"|(?:attribute lookup \S+ on \S+ failed|import of module \S+ failed"
@@ -939,16 +953,26 @@ def _cut(text: str, most: int) -> str:
 	return text if len(text) <= most else text[:most].rstrip() + "..."
 
 
-def _why_not_saved(value, error: Exception) -> str:
-	"""``_thread.lock, TypeError: cannot pickle '_thread.lock' object``."""
-	kind = type(value)
-	name = (kind.__qualname__ if kind.__module__ == "builtins"
-			else f"{kind.__module__}.{kind.__qualname__}")
+def _class_name(value) -> str:
+	"""``_thread.lock``. A class can be made so that asking for its name raises."""
 	try:
-		said = _PICKLE_SAYS.search(str(error))
-	except Exception:  # noqa: BLE001 - it can hold an object that has no text
-		said = None
-	return (f"{_cut(name, _NAME_MAX)}, {_cut(type(error).__name__, _NAME_MAX)}"
+		kind = type(value)
+		return _cut(str(kind.__qualname__) if kind.__module__ == "builtins"
+					else f"{kind.__module__}.{kind.__qualname__}", _NAME_MAX)
+	except BaseException:  # noqa: BLE001
+		return "an object whose class has no readable name"
+
+
+def _why_not_saved(value, error: BaseException) -> str:
+	"""``_thread.lock, TypeError: cannot pickle '_thread.lock' object``. ``error`` as it was
+	caught around the pickling: with no Python code on the way to it, pickle raised it."""
+	said = None
+	if error.__traceback__ is not None and error.__traceback__.tb_next is None:
+		try:
+			said = _PICKLE_SAYS.search(str(error))
+		except Exception:  # noqa: BLE001 - it can hold an object that has no text
+			pass
+	return (f"{_class_name(value)}, {_class_name(error).rsplit('.', 1)[-1]}"
 			+ (f": {_cut(said[0], _WHY_NOT_SAVED_MAX)}" if said else ""))
 
 
@@ -972,11 +996,11 @@ def _look_at_storage(path: str, storage, scale: _Scale, cannot: list) -> None:
 			pickle.Pickler(scale, protocol=pickle.HIGHEST_PROTOCOL).dump(value)
 		except _TimeIsUp:
 			raise
-		except Exception as e:  # noqa: BLE001 - whatever the value raises, it is not saved
-			try:
+		except BaseException as e:  # noqa: BLE001 - whatever the value raises, it is not
+			try:                   # saved; a SystemExit would leave the call without an answer
 				shown = repr(key)
-			except Exception:  # noqa: BLE001
-				shown = f"a {type(key).__name__}"
+			except BaseException:  # noqa: BLE001
+				shown = f"a {_class_name(key)}"
 			# ``unstore`` would take a pattern: with the key "cache*" also "cache_a".
 			literal = type(key) is str and len(shown) <= _NAME_MAX
 			held = f"op({path!r}).storage"
@@ -1881,6 +1905,9 @@ def _places_of(error, namespace) -> list:
 	places = []
 	step = error.__traceback__.tb_next if error.__traceback__ else None  # the first is exec()
 	while step is not None and step.tb_frame.f_globals is not globals():
+		if step.tb_frame.f_globals is vars(script_watch):  # between the script and its own call
+			step = step.tb_next
+			continue
 		code, file = step.tb_frame.f_code, step.tb_frame.f_code.co_filename
 		if file == _SCRIPT_FILE:
 			own = step.tb_frame.f_globals is namespace
@@ -2402,9 +2429,15 @@ class TouchDesignerApiService(IApiService):
 			data["follow"] = report
 		return data
 
-	def _done_edit(self, data: dict, tool: str, target_path, follow_to) -> Result:
+	def _done_edit(self, data: dict, tool: str, target_path, follow_to,
+				   container=None, dead=()) -> Result:
 		"""The answer to an edit whose undo step has closed: count it
-		(``_stamp_mutation``), then let the editor follow it (``_follow``)."""
+		(``_stamp_mutation``), then let the editor follow it (``_follow``). ``noticed``
+		(ticket 227) says when ``container``, which the edit changed something in, is loaded
+		from a file, and which references find nothing since (``dead``)."""
+		noticed = script_watch.in_an_edit(container, list(dead))
+		if noticed:
+			data["noticed"] = noticed
 		return success_result(self._follow(self._stamp_mutation(data, tool, target_path), follow_to))
 
 	@staticmethod
@@ -3182,6 +3215,10 @@ class TouchDesignerApiService(IApiService):
 		if collected["engine_comps"]:
 			data["engineComps"] = collected["engine_comps"]
 			data["engineNote"] = ENGINE_BLIND_NOTE
+		# Ticket 227 (MCP API 1.25.0): where cooking is off, all of this is of the last cook.
+		if collected["cooking_off"]:
+			data["cookingOff"] = collected["cooking_off"]
+			data["cookingOffNote"] = COOKING_OFF_NOTE
 		return success_result(data)
 
 	def get_nodes(
@@ -3373,7 +3410,9 @@ class TouchDesignerApiService(IApiService):
 		if raised is not None:
 			return self._made_then_failed(new_node, f"{parent_shown}/{node_name or '?'}", raised,
 										  param_report, undo_report)
-		return self._done_edit(result, "create_td_node", new_node.path, new_node)
+		return self._done_edit(
+			result, "create_td_node", new_node.path, new_node, parent_node,
+			script_watch.dead_after_writing(new_node, (param_report or {}).get("set") or ()))
 
 	def _created_answer(self, new_node, param_report, glsl_receipt, undo_report,
 						placed: bool, name_checked: bool) -> dict:
@@ -3482,6 +3521,8 @@ class TouchDesignerApiService(IApiService):
 			return refused
 
 		node_info = self._get_node_summary(node)
+		container = script_watch.container_of(node)
+		dead = script_watch.dead_references(td)
 		with undo_steps.step(td.ui, "delete_td_node", path) as undo_report:
 			node.destroy()
 
@@ -3491,9 +3532,11 @@ class TouchDesignerApiService(IApiService):
 			log_message(f"Failed to verify node deletion: {path}", LogLevel.WARNING)
 			return error_result(f"Failed to delete node: {path}")
 		log_message(f"Node deleted successfully: {path}", LogLevel.DEBUG)
-		return success_result(self._stamp_mutation(
-			{"deleted": True, "node": node_info, "undo": undo_report},
-			"delete_td_node", path))
+		data = {"deleted": True, "node": node_info, "undo": undo_report}
+		noticed = script_watch.in_an_edit(container, script_watch.newly_dead(td, dead))
+		if noticed:
+			data["noticed"] = noticed
+		return success_result(self._stamp_mutation(data, "delete_td_node", path))
 
 	def wire_node(
 		self,
@@ -3564,7 +3607,7 @@ class TouchDesignerApiService(IApiService):
 					{"inputs": _wired_inputs(target), "undo": undo_report})
 			return self._done_edit(self._wire_answer(
 				target, action, i_in, None, None, True, before, undo_report),
-				"wire_td_node", target_path, target)
+				"wire_td_node", target_path, target, script_watch.container_of(target))
 
 		if not source_path:
 			return error_result(
@@ -3633,7 +3676,7 @@ class TouchDesignerApiService(IApiService):
 				{"inputs": _wired_inputs(target), "undo": undo_report})
 		return self._done_edit(self._wire_answer(
 			target, action, i_in, source_shown, i_out, True, before, undo_report),
-			"wire_td_node", target_path, target)
+			"wire_td_node", target_path, target, script_watch.container_of(target))
 
 	def _input_after_a_failure(self, target_path: str, i_in: int, connector, before: list,
 							   undo_report: dict, same: str = "Nothing was wired") -> str:
@@ -3708,6 +3751,8 @@ class TouchDesignerApiService(IApiService):
 			return error_result(f"{method} is not a callable method")
 
 		raised = None
+		container = script_watch.container_of(node, method_name)
+		dead = script_watch.dead_references(td) if method_name == "destroy" else None
 		with undo_steps.step(
 			td.ui, "exec_node_method", f"{path}.{method_name}()"
 		) as undo_report:
@@ -3740,7 +3785,8 @@ class TouchDesignerApiService(IApiService):
 		if unread:
 			data["resultError"] = unread
 		data["undo"] = undo_report
-		return self._done_edit(data, "exec_node_method", path, lambda: td.op(path))
+		return self._done_edit(data, "exec_node_method", path, lambda: td.op(path),
+							   container, script_watch.newly_dead(td, dead))
 
 	def exec_python_script(self, script: str, script_id=None) -> Result:
 		"""Execute a Python script directly in TouchDesigner
@@ -3864,6 +3910,9 @@ class TouchDesignerApiService(IApiService):
 			return error_result(save_refusal)
 		_look_before_each_save(tree)
 		local_vars[_LOOKED_BEFORE] = _looked_before
+		# Ticket 227: what the script does without a word from TouchDesigner is noted.
+		watch = local_vars[script_watch.WATCH] = script_watch.Watch(td)
+		watch.follow(tree)
 
 		if (
 			tree.body
@@ -3896,6 +3945,7 @@ class TouchDesignerApiService(IApiService):
 			with undo_steps.step(
 				td.ui, "execute_python_script", undo_steps.script_excerpt(script)
 			) as undo_report:
+				watch.start()
 				try:
 					# Single namespace (globals IS locals) so the script behaves like real
 					# module-level code: comprehensions, generator expressions, and nested
@@ -3912,6 +3962,7 @@ class TouchDesignerApiService(IApiService):
 					# exit requested with arguments: ..." and the script goes on.
 					exec_error = caught
 			if exec_error is not None:
+				watch.close()
 				# R1: the script may have mutated the graph before raising — flag
 				# the session dirty (NO seq bump) before returning the error. The
 				# earlier returns (parse/compile SyntaxError, time.sleep guard) fire
@@ -3957,6 +4008,10 @@ class TouchDesignerApiService(IApiService):
 					"The script ran to its end, but its result could not be read: " + unread
 				) if unread else None,
 			)
+			# After the result is kept: a shader's compile can take its time.
+			noticed = watch.report(_shader_states)
+			if noticed:
+				answer["noticed"] = noticed
 			if follow_on:
 				# Once, at the end: the operator the script created last, else the one
 				# place() moved last; a script that only read moves nothing.
@@ -4213,6 +4268,8 @@ class TouchDesignerApiService(IApiService):
 
 		# One undo step: every parameter written, and the GLSL receipt's docked
 		# `<name>_info` DAT when it makes one (utils/undo.py).
+		renames = isinstance(properties, dict) and "name" in properties
+		dead = script_watch.dead_references(td) if renames else None
 		with undo_steps.step(td.ui, "update_td_node_parameters", path) as undo_report:
 			menus = _MenuWrites(menu_hints, menu_raw)
 			updated_properties, failed_properties, differs = self._write_properties(
@@ -4249,7 +4306,12 @@ class TouchDesignerApiService(IApiService):
 			)
 			if glsl_receipt is not None:
 				result["glslStatus"] = glsl_receipt
-			return self._done_edit(result, "update_td_node_parameters", path, node)
+			lost = script_watch.newly_dead(td, dead)
+			lost += [reference for reference
+					 in script_watch.dead_after_writing(node, updated_properties)
+					 if reference not in lost]
+			return self._done_edit(result, "update_td_node_parameters", path, node,
+								   script_watch.container_of(node), lost)
 		else:
 			log_message(
 				f"No properties were updated. Failed: {failed_properties}",

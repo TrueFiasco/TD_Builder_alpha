@@ -1612,6 +1612,45 @@ def test_no_part_of_the_value_is_in_the_answer(setup, error, inside):
     assert type(error).__name__ in said and "hunter2" not in said and "\n" not in said
 
 
+def test_python_s_own_words_are_left_out_when_the_class_says_them(setup):
+    """``cannot pickle '...' object`` is let through as pickle's own. A class can put its
+    value between the quotes."""
+    held = _Secret(TypeError("cannot pickle 'hunter2' object"))
+    svc, _ = setup(ops=[_Op("/project1/logger", storage={"held": held}), _bad("/project1/b")])
+    said = svc.save_project(mode="increment")["error"]
+    assert "_Secret, TypeError)" in said and "hunter2" not in said
+    assert "cannot pickle '_thread.lock' object" in said
+
+
+class _Nameless(type):
+    @property
+    def __module__(cls):
+        raise RuntimeError("no name")
+
+
+def test_a_class_without_a_readable_name_is_refused_and_ends_no_look(setup):
+    class Odd(metaclass=_Nameless):
+        def __reduce_ex__(self, protocol):
+            raise RuntimeError("no")
+    held = {"held": Odd(), "after": threading.Lock()}
+    svc, proj = setup(ops=[_Op("/project1/logger", storage=held)])
+    r = svc.save_project(mode="increment")
+    assert r["success"] is False and proj.calls == []
+    said = r["error"]
+    assert said.startswith("Not saved: 2 stored values")
+    assert "key 'held' (an object whose class has no readable name, RuntimeError)" in said
+    assert "key 'after' (_thread.lock" in said
+
+
+@pytest.mark.parametrize("error", [SystemExit(1), KeyboardInterrupt(), GeneratorExit()],
+                         ids=lambda e: type(e).__name__)
+def test_a_value_that_ends_the_program_when_it_is_saved_is_refused(setup, error):
+    svc, proj = setup(ops=[_Op("/project1/logger", storage={"held": _Secret(error)})])
+    r = svc.save_project(mode="increment")
+    assert r["success"] is False and proj.calls == []
+    assert "key 'held'" in r["error"] and type(error).__name__ in r["error"]
+
+
 @pytest.mark.parametrize("key, value", [
     ("k" * 100_000, threading.Lock()),
     ("held", type("Long" * 5000, (_NeverSaved,), {})()),

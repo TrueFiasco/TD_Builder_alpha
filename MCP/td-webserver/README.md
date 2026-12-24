@@ -248,6 +248,15 @@ be saved opens a dialog in TouchDesigner, for `save_td_project(mode="increment")
 `project.save` in a script alike, and no call is answered until someone clicks it. Nothing in
 the client says so.
 
+A component older than 1.25.0 gives no compile state of a shader that a script changed. It does
+not say when a plain value ended an expression, when a script's `connect()` made no wire, when a
+reference that TouchDesigner does not warn about finds nothing, that cooking is off where a
+script or an error read goes, or that a component is loaded from a file at the next start (see
+"What an edit did that TouchDesigner does not say"). An answer without these sentences looks the
+same from a new component that has nothing to say, so the client cannot tell. 1.24.0 also gave
+no answer to a save while a stored value raises `SystemExit` when it is saved, and stopped its
+look at an operator at a value whose class has no readable name.
+
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
 `tests/unit/test_bridge_contract.py` checks two things about this section: a version
@@ -984,6 +993,46 @@ has no error any more, so its problem is called gone.
 
 The timeline needs a component of 1.7.0 or newer; the rest works with every component.
 `TD_LIVE_ERROR_CHECK=0` in the live server's environment switches all of it off.
+
+## What an edit did that TouchDesigner does not say
+
+Since MCP API 1.25.0 (ticket 227) the answer to an edit has `noticed` when there is something to
+say, and not otherwise. The live client makes sentences of it, 400 characters at most: fewer
+names first, then whole kinds left out and counted.
+
+| In `noticed` | Said by | When |
+|---|---|---|
+| `shaders`, `shadersNotRead` | a script | for every GLSL operator whose shader the script changed: `compiled`, `failed`, `missing`, `cooking_off`, `not_run` (its `mode` runs another DAT), `no_result` or `no_info_dat` |
+| `endedExpressions` | a script | a parameter followed an expression, a bind or an export before, and holds a plain value now. Not when the script set the mode or the expression itself |
+| `noWire` | a script | a `connect()` ran without an error and made no wire, as between a CHOP and a TOP |
+| `deadReferences` | a script, `create_td_node`, `update_td_node_parameters`, and whatever deletes or renames | a reference finds no operator, and TouchDesigner gives no warning for it |
+| `cookingOff` | a script | cooking is off on a component the script worked in or asked for an operator of, unless the script switched it itself |
+| `loadedFromFile` | every edit | the edit was inside a component that is loaded from a file (`externaltox`) when the project starts, so it is gone then unless the file is saved too. The client says it once for each component in a session |
+
+`get_td_node_errors` has the same `cookingOff`, with a note; `get_cook_errors` and
+`get_error_summary` have it as `cooking_off` in their `notes`. It names the component the asked
+operator is in, or those below it.
+
+- **How a script is watched.** Its assignments, its `op(...)` and its calls of `create`, `copy`,
+  `copyOPs`, `destroy`, `connect`, `write` and `clear` go through `utils/script_watch.py`, which
+  does what the script says and looks before and after. Each part runs once and in its order, an
+  error is the script's own, and what the script leaves behind (`run(...)`) runs without it.
+- **What it does not see:** operators reached through `children`, `findChildren` or `ops` that are
+  only read, an item assigned through a name (`p = n.par; p['tx'] = 5`), and what a callback or a
+  `run(...)` does later. After 1,000 looks the rest of the script runs unwatched, and the answer
+  says so.
+- **A shader** is cooked by force and read as `get_glsl_status` reads it, at most ten in one answer
+  and no further one after a second. The others are named as not read. No Info DAT is made: an
+  operator without one is `no_info_dat`. A new compile failure stands with its lines in the check
+  after the edit (see above).
+- **The references** are the ones that say nothing although their operator is in use, read on
+  2025.33550: Render TOP `geometry` and `lights`, Geometry COMP `material`, Feedback TOP `top`,
+  Composite TOP `tops`, CHOP Execute DAT `chop`, DAT Execute DAT `dat`, Panel Execute DAT `panels`,
+  Parameter Execute DAT `op`. For the others TouchDesigner's own warning is in the check after the
+  edit. After a deletion or a renaming those of the whole project are read, before and after, and
+  only new ones are named. Where the walk takes more than 5 ms it is given up and nothing is said.
+- **Not said:** that nobody asks for an operator, so that it does not cook. That is so of nearly
+  everything that was just built.
 
 ## A script that fails
 

@@ -529,11 +529,34 @@ def _names_not_taken(tree) -> List[str]:
     """One sentence for each node with a name TouchDesigner does not take
     (``core/op_names.py``), with a name no node beside it has."""
     taken = {scope: {n.name.lower() for n in nodes} for scope, nodes in tree.scopes().items()}
+    # the components beside each node whose list a design writes (ticket 251)
+    holders = {scope: {n.name for n in nodes if (n.is_container or _design.is_comp_type(n.raw))
+                       and not n.is_palette and not n.is_external}
+               for scope, nodes in tree.scopes().items()}
+    # the components of the top level whose operators name them with "parent"
+    parents = {str(n.raw.get("parent")).strip("/") for n in tree.walk()
+               if isinstance(n.raw.get("parent"), str)}
+
+    def into_holders(scope, comps) -> bool:
+        """``comps`` is a path of components the design writes the list of, from ``scope``
+        down (``a/b`` of ``a/b/n``: 'b' inside 'a')."""
+        for comp in comps:
+            if comp not in holders.get(scope, ()) and not (scope == () and comp in parents):
+                return False
+            scope += (comp,)
+        return True
+
     out: List[str] = []
     for node in tree.in_design_order():
         if not _design.usable_name(node.raw.get("name", node.name)) \
                 or _op_names.is_legal(node.name):       # 5 or ["x"] is no name: ``no_name``
             continue                     # no name: _form_problems says so
+        path = _op_names.path_parts(node.name)
+        if path and into_holders(node.scope, path[0]):
+            out.append(_op_names.path_problem(
+                node.name, tree.place_of(node),
+                parent_form=node.scope == () and len(path[0]) == 1 and path[0][0] in parents))
+            continue
         better = _op_names.free_name(node.name, taken[node.scope])
         taken[node.scope].add(better.lower())
         out.append(_op_names.problem(node.name, tree.place_of(node), better))

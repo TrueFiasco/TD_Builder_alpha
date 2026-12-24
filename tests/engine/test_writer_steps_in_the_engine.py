@@ -386,7 +386,7 @@ _LEFT_OUT = ("'n1': no parameter with the label '{}' was found, so it was left o
      ["resolutionw 0 1280", "resolutionh 0 720", "tx 0 1", "ty 0 2", "tz 0 3",
       "fromrange1 0 0", "fromrange2 0 1", 'period 0 "[1, 2]"'],
      ["'n1': 'period' was given a list, which the builder cannot split for this parameter; "
-      "it was written as the text '[1, 2]'. Set each component by its own name."], []),
+      "it was written as the text '[1, 2]'. 'period' takes one value: give it one."], []),
     ({"No Such Label": 3, "mono": True}, "TOP:noise", "noise", ["mono 0 on"],
      [_LEFT_OUT.format("No Such Label")], []),
     ({"Group Name": "a"}, "POP:group", "group", [], [_LEFT_OUT.format("Group Name")], []),

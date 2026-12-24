@@ -2202,23 +2202,6 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
-- **A note is built whole: its title, its text, its colours and its size** (ticket 282). The KB
-  lists `Titletext`, `Bodytext`, `Mode`, `Backcolorr` ... as parameters of the Annotate COMP.
-  TouchDesigner has them only with the inside it clones into a new one, and a build wrote no line
-  that asks for it: the design was valid, the build said SUCCESS, and the note was empty (read in
-  2025.33550; only its log had a line).
-  - A build writes the nine lines every Annotate COMP has in a file TouchDesigner saved, and
-    `enablecloning`. Read in 2025.33550: the values arrive and are shown, without an error. The
-    nine alone lose the values, and `clone` alone gives errors inside.
-  - Both tools warn (`COMPONENT_BUILT_EMPTY`) where it cannot be whole, and name what works: a
-    design that puts operators inside the note and gives it a title too, declares `customPars` on
-    it (they take the place of its own parameters), or switches `clone` or `enablecloning` off.
-  - The third and fourth number of `position` (`[x, y, width, height]`, the same in `tile`, or
-    `w` and `h`) are the size of an Annotate COMP in the built file; it was 130 x 90, or 200 x 150
-    with operators inside. Every other operator keeps its usual tile.
-  - A note overlaps nothing: laid round nodes, it was reported with the advice to move it.
-  - The rules: `MCP/engine/core/annotate.py`; the size and the overlaps in
-    `MCP/engine/core/node_layout.py`.
 - **A type TouchDesigner retired is named by both tools, with what replaced it** (ticket 278).
   The KB marks 19 operators with `lifecycle` (renamed, replaced or deprecated) and, for 14,
   a `successor`. Only the lookup tools read it: `{"name": "f1", "type": "force", "family":
@@ -2294,6 +2277,23 @@
     right: a name of block N is a parameter where block 0 has that field, and the operator
     has the sequence (`core/repeating_blocks.py`, moved into the engine for it). The
     registry's own `const1name` to `const9value` for the Constant CHOP are gone with it.
+- **A note is built whole: its title, its text, its colours and its size** (ticket 282). The KB
+  lists `Titletext`, `Bodytext`, `Mode`, `Backcolorr` ... as parameters of the Annotate COMP.
+  TouchDesigner has them only with the inside it clones into a new one, and a build wrote no line
+  that asks for it: the design was valid, the build said SUCCESS, and the note was empty (read in
+  2025.33550; only its log had a line).
+  - A build writes the nine lines every Annotate COMP has in a file TouchDesigner saved, and
+    `enablecloning`. Read in 2025.33550: the values arrive and are shown, without an error. The
+    nine alone lose the values, and `clone` alone gives errors inside.
+  - Both tools warn (`COMPONENT_BUILT_EMPTY`) where it cannot be whole, and name what works: a
+    design that puts operators inside the note and gives it a title too, declares `customPars` on
+    it (they take the place of its own parameters), or switches `clone` or `enablecloning` off.
+  - The third and fourth number of `position` (`[x, y, width, height]`, the same in `tile`, or
+    `w` and `h`) are the size of an Annotate COMP in the built file; it was 130 x 90, or 200 x 150
+    with operators inside. Every other operator keeps its usual tile.
+  - A note overlaps nothing: laid round nodes, it was reported with the advice to move it.
+  - The rules: `MCP/engine/core/annotate.py`; the size and the overlaps in
+    `MCP/engine/core/node_layout.py`.
 - **A name that starts with a digit is taken by both tools** (ticket 240, finding 87 of the
   review of 23 December). `1n` or `9` as an operator, a component or a palette component at
   the top level was refused by `td_validate` only, with the JSON schema's pattern as the whole

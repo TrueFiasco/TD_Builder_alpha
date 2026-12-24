@@ -405,6 +405,11 @@ case("layout.overlapping", "capture_network_layout", {"comp_path": "/project1"},
      D(plus(LAYOUT, nodes=_OVERLAP_NODES[:2], node_count=2, connections=[])))
 case("layout.overlapping_docked", "capture_network_layout", {"comp_path": "/project1"},
      D(plus(LAYOUT, nodes=_OVERLAP_NODES, node_count=4, connections=[])))
+_MANY_NODES = [plus(LAYOUT["nodes"][0], name=f"noise{i}", path=f"/project1/noise{i}", x=i * 200)
+               for i in range(60)]
+for _name, _asked in (("layout.long_cut", {}), ("layout.long_cut_deep", {"depth": 3})):
+    case(_name, "capture_network_layout", {"comp_path": "/project1", **_asked},
+         D(plus(LAYOUT, nodes=_MANY_NODES, node_count=60)), answer_max_bytes=SMALL)
 case("layout.older_no_output_indexes", "capture_network_layout", {"comp_path": "/project1"},
      D(plus(LAYOUT, connections=[{"from_path": "/project1/noise1",
                                   "to_path": "/project1/level1", "to_input": 0}])),
@@ -432,6 +437,9 @@ case("exceptions.none_with_interface_count", "get_python_exceptions", {"limit": 
      D({"exceptions": [], "total_count": 0, "interface_left_out": 4}))
 case("exceptions.none", "get_python_exceptions", {"include_interface": True, "limit": None},
      D({"exceptions": [], "total_count": 0, "interface_left_out": 0}))
+case("exceptions.long_cut", "get_python_exceptions", {},
+     D(plus(EXCEPTIONS, exceptions=EXCEPTIONS["exceptions"] * 10, total_count=33)),
+     answer_max_bytes=SMALL)
 case("exceptions.older", "get_python_exceptions", {}, D(without(EXCEPTIONS, "interface_left_out")))
 
 
@@ -660,6 +668,17 @@ case("glsl.file_older_stage_not_in_use", "get_glsl_status", {"file_path": _FILE}
      D({"file_path": _FILE, "ok": False, "compiled": True, "compile_failed": False,
         "checked_ops": ["/project1/glsl1"], "matched_dats": ["/project1/glsl1_pixel"],
         "statuses": [GLSL_STAGE_OLDER]}))
+# Ticket 183: the file asked about is the compute shader; the first TOP is in pixel mode
+# and does not run it, the second is in compute mode and does.
+_COMPUTE = {"par": "computedat", "dat": "/project1/glsl1_compute", "dat_name": "glsl1_compute",
+            "file": "shaders/c.glsl"}
+_COMPUTE_RUNS = plus(GLSL_OK, node_path="/project1/glsl2", shader_sources=[_COMPUTE],
+                     shader_pars=["computedat"], unused_shader_pars=["pixeldat", "vertexdat"])
+for _name, _statuses in (("only_idle", [GLSL_STAGE]), ("idle_and_run", [GLSL_STAGE, _COMPUTE_RUNS])):
+    case(f"glsl.file_{_name}", "get_glsl_status", {"file_path": "shaders/c.glsl"},
+         D({"file_path": "shaders/c.glsl", "ok": True, "compiled": True, "compile_failed": False,
+            "checked_ops": [s["node_path"] for s in _statuses],
+            "matched_dats": ["/project1/glsl1_compute"], "statuses": _statuses}))
 case("glsl.file_not_compiled", "get_glsl_status", {"file_path": _FILE},
      D({"file_path": _FILE, "ok": False, "compiled": False, "compile_failed": False,
         "checked_ops": ["/project1/glsl1", "/project1/glsl2"],
@@ -1191,6 +1210,9 @@ _EDIT_TOP = {"node_path": "/project1/glsl1", "properties": {"resolutionw": 640}}
 case("update.glsl_stage_in_use", "update_td_node_parameters", _EDIT_TOP,
      D(plus(UPDATED, updated=["resolutionw"],
             glslStatus=_receipt_of(GLSL_STAGE))))
+case("update.glsl_edit_of_the_stage_not_in_use", "update_td_node_parameters",
+     {"node_path": "/project1/glsl1_compute", "properties": {"text": "void main(){}"}},
+     D(plus(UPDATED, updated=["text"], glslStatus=_receipt_of(GLSL_STAGE))))
 case("update.older_glsl_stage_not_in_use", "update_td_node_parameters", _EDIT_TOP,
      D(plus(UPDATED, updated=["resolutionw"], glslStatus=_receipt_of(GLSL_STAGE_OLDER))),
      lacks="glsl_receipt_stage_in_use", twin="update.glsl_stage_in_use")
@@ -1515,9 +1537,15 @@ case("node_errors.recurse_true", "get_td_node_errors",
      {"node_path": "/project1", "recurse": True}, D(NODE_ERRORS))
 case("node_errors.recurse_none", "get_td_node_errors",
      {"node_path": "/project1", "recurse": None}, D(NODE_ERRORS))
-case("node_errors.long_whole", "get_td_node_errors", {"node_path": "/project1"},
-     D(plus(NODE_ERRORS, errors=[{"nodePath": f"/project1/op{i}", "message": "m" * 100}
-                                 for i in range(60)])))
+_MANY_ERRORS = plus(NODE_ERRORS, errors=[{"nodePath": f"/project1/op{i}", "message": "m" * 100}
+                                         for i in range(60)])
+case("node_errors.long_whole", "get_td_node_errors", {"node_path": "/project1"}, D(_MANY_ERRORS))
+_MANY_ERRORS = plus(_MANY_ERRORS, errorCount=60, glslNotChecked=[
+    {"path": "/project1/glsl2", "why": "cooking is switched off"}])
+case("node_errors.long_cut", "get_td_node_errors", {"node_path": "/project1"}, D(_MANY_ERRORS),
+     answer_max_bytes=SMALL)
+case("node_errors.long_cut_one_node", "get_td_node_errors",
+     {"node_path": "/project1/glsl1", "recurse": False}, D(_MANY_ERRORS), answer_max_bytes=SMALL)
 
 CLASSES = {"classes": [{"name": "OP", "description": "Base class"},
                        {"name": "noiseTOP", "description": "Noise"}], "count": 2}
@@ -1570,7 +1598,7 @@ case("help.full_any_case", "get_td_module_help", {"target": "td.OP", "mode": " F
      D({"helpText": "Help on class OP ...\n" + "line\n" * 30}))
 case("help.no_text", "get_td_module_help", {"target": "td.nothing", "mode": None},
      D({"moduleName": "td.nothing"}))
-case("help.long_whole", "get_td_module_help", {"target": "td", "mode": "full"},
+case("help.long_cut", "get_td_module_help", {"target": "td", "mode": "full"},
      D({"helpText": LONG * 6}), answer_max_bytes=SMALL)
 case("help.mode_not_text", "get_td_module_help", {"target": "td.OP", "mode": 5})
 

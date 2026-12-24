@@ -478,7 +478,7 @@ def no_component(label: str, word: str, families, inside: str = "", token: str =
            "Container COMP)"
     other = "" if inside else (f", or list it among the operators with its family, e.g. "
                                f"\"type\": \"{(token or families[0]).partition(':')[0]}:"
-                               f"{word}\"")
+                               f"{_bare(word)}\"")
     if token:
         return (f"{head}: it is built as {token}{f', with {inside} inside it' if inside else ''}"
                 f". {give}{other}.")
@@ -498,7 +498,13 @@ def guessed_family(label: str, word: str, token: str, families, rather: str = ""
         (f for f in families if f != taken), families[0])
     return (f"{label}: '{word}' names no family, and there is {_one_of(families)} of that "
             f"name: it is built as {token}. Give its family if that is not the one, e.g. "
-            f"\"type\": \"{other}:{word}\".")
+            f"\"type\": \"{other}:{_bare(word)}\".")
+
+
+def _bare(word: str) -> str:
+    """The word an example puts after a family: ``noise`` of ``":noise"``, whose family
+    part is empty."""
+    return word.rpartition(":")[2] or word
 
 
 # Ticket 257: what the builder guesses below the top level, where the design names no family

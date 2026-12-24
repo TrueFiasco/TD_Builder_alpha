@@ -142,6 +142,20 @@ def test_the_components_name_guesses_as_before(kb, path, family):
     assert op_types.resolve("XYZ:noise", path) == f"{family}:XYZ:noise"
 
 
+def test_an_empty_family_part_gives_an_example_of_a_type(kb):
+    """``":noise"`` names no family: its example is ``"TOP:noise"``, not ``"TOP::noise"``."""
+    said = parts.guessed_family("x", ":noise", "CHOP:noise", ("CHOP", "TOP"))
+    assert said.endswith('e.g. "type": "TOP:noise".'), said
+    alone = parts.no_component("x", ":noise", ("CHOP", "TOP"), "", "TOP:noise")
+    assert alone.endswith('e.g. "type": "TOP:noise".'), alone
+    settled = parts.settle({"operators": [_base({"name": "x1", "type": ":noise"})]})
+    assert settled.guesses and "::" not in settled.guesses[0], settled.guesses
+    from core import wires
+    said = wires.two_families(("TOP", "'n' (TOP, a guess)", ":noise"),
+                              ("CHOP", "'c' (CHOP)", ""))
+    assert 'Give it, e.g. "type": "CHOP:noise"' in said, said
+
+
 def test_a_guess_that_is_an_operator_is_kept(kb):
     """The KB has a Noise CHOP: ``noise`` in an audio component stays the CHOP the name
     gives, and elsewhere the TOP the table gives."""

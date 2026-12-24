@@ -791,7 +791,8 @@ def two_families(source: tuple, target: tuple, optype: str = "") -> str:
             f"operator made for it if needed.")
     if any(words):
         # the example names an operator there is: a guessed end in the other end's family
-        give = next((f"{family}:{word}" for word, family in ((words[1], sf), (words[0], tf))
+        give = next((f"{family}:{word.rpartition(':')[2] or word}"   # ":noise" -> TOP:noise
+                     for word, family in ((words[1], sf), (words[0], tf))
                      if word and family in _op_types.families_of(word)), "")
         example = f", e.g. \"type\": \"{give}\"" if give else ""
         way = (f"A family marked a guess is the builder's: the design names none. Give it"

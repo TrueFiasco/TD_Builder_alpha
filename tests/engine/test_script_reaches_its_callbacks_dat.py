@@ -61,6 +61,11 @@ FILLED = {token: specs for token, specs in FILLED.items() if specs}
 NO_HELPER = [("DAT", "udpout"), ("DAT", "oscout"), ("DAT", "artnet"), ("CHOP", "clip"),
              ("TOP", "moviefilein"), ("TOP", "pointfilein")]
 
+# Without a knowledge base the type reader takes "midiin" for the CHOP of that name, whatever
+# the family says, so that one kind is tested where the KB is.
+KINDS = [pytest.param(kind, marks=pytest.mark.requires_kb) if kind == "midiin" else kind
+         for kind in CALLBACK_DATS]
+
 BOTH = pytest.mark.parametrize("tox", [False, True], ids=["toe", "tox"])
 PLACES = pytest.mark.parametrize("nested", [False, True], ids=["top level", "nested"])
 LINKED = pytest.mark.parametrize("linked", [False, True], ids=["embedded", "linked build"])
@@ -148,7 +153,7 @@ def test_the_table_lists_the_28_kinds():
 
 
 @pytest.mark.parametrize("field", OWN_FIELDS)
-@pytest.mark.parametrize("kind", CALLBACK_DATS)
+@pytest.mark.parametrize("kind", KINDS)
 def test_the_plan_puts_the_script_in_the_callbacks_dat(kind, field):
     """What td_validate and both builds read: one text, and it belongs in the callbacks DAT."""
     for nested in (False, True):
@@ -162,7 +167,7 @@ def test_the_plan_puts_the_script_in_the_callbacks_dat(kind, field):
 @BOTH
 @PLACES
 @LINKED
-@pytest.mark.parametrize("kind", CALLBACK_DATS)
+@pytest.mark.parametrize("kind", KINDS)
 def test_the_build_writes_the_script_into_the_callbacks_dat(tmp_path, kind, linked, nested, tox):
     """It lay in ``d1.text``, which nothing runs, beside the default script."""
     design = _design(_op(kind, content=SCRIPT), nested=nested, linked=linked)
@@ -194,9 +199,10 @@ def test_td_validate_passes_it_without_a_word(kind, field):
 
 
 @BOTH
-@pytest.mark.parametrize("spelling", [{"type": "scriptDAT"}, {"type": "DAT:script"},
-                                      {"type": "Script", "family": "dat"}],
-                         ids=["scriptDAT", "DAT:script", "Script + dat"])
+@pytest.mark.parametrize("spelling", [
+    {"type": "scriptDAT"}, {"type": "DAT:script"},
+    pytest.param({"type": "Script", "family": "dat"}, marks=pytest.mark.requires_kb)],
+    ids=["scriptDAT", "DAT:script", "Script + dat"])
 def test_every_spelling_of_the_type_is_read_so(tmp_path, tox, spelling):
     b, where = _build(tmp_path, {"operators": [dict({"name": "d1", "content": SCRIPT},
                                                      **spelling)]}, tox)
@@ -376,9 +382,10 @@ def test_the_refusal_names_the_field_of_each_helper(tmp_path, token):
     design = _design(_op(kind, family, "s1", **{field: ROWS if field == "rows" else SCRIPT}))
     problems = _settle(design).problems
     assert len(problems) == 1, problems
-    for word in ["'s1'", f'"{field}"', token] + [f'"{_field_of(s)}"' for s in specs]:
+    for word in ["'s1'", f'"{field}"', token, 'beside "name"'] + [
+            f'"{_field_of(s)}"' for s in specs]:
         assert word in problems[0], (word, problems[0])
-    for untrue in ("has no DAT for it", "Put it in a Text DAT", 'under "parameters"'):
+    for untrue in ("has no DAT for it", "Put it in a Text DAT"):
         assert untrue not in problems[0], problems[0]
     for tox in (False, True):
         assert problems[0] in _refusal(tmp_path / ("tox" if tox else "toe"), design, tox)
@@ -399,6 +406,35 @@ def test_a_glsl_copy_pop_is_told_its_three_fields(field):
     assert len(problems) == 1
     for word in ('"primCompute"', '"vertCompute"', '"ptCompute"'):
         assert word in problems[0], problems[0]
+
+
+@pytest.mark.parametrize("field", ["text", "content"])
+def test_a_text_that_is_no_script_is_not_sent_into_the_callbacks_dat(field):
+    """A Text COMP has a callbacks DAT, and ``"text": "Hello"`` is the text it shows: the
+    sentence names the field of the script and does not say that this text belongs there."""
+    problems = _settle(_design(_op("text", "COMP", "x1", **{field: "Hello"}))).problems
+    assert len(problems) == 1, problems
+    for word in ('keeps its script in "callbacks"', "if it is that text",
+                 'the value of a parameter goes under "parameters"'):
+        assert word in problems[0], (word, problems[0])
+
+
+@pytest.mark.parametrize("family, kind, first, field", [
+    ("TOP", "glsl", "shader", "pixel_shader"), ("MAT", "glsl", "shader", "pixel_shader"),
+    ("CHOP", "script", "callbacks", "script"), ("DAT", "script", "callbacks", "content")])
+def test_a_text_behind_an_empty_field_is_told_so(tmp_path, family, kind, first, field):
+    """``"shader": "  "`` is read first and holds nothing, so the real text beside it is not
+    read: the sentence said "has no DAT for it", and would now name the very field the text
+    is in."""
+    design = _design(_op(kind, family, "s1", **{first: "  ", field: SHADER}))
+    problems = _settle(design).problems
+    assert len(problems) == 1, problems
+    for word in ("'s1'", f'"{field}"', f'"{first}" is read before it', "holds no text"):
+        assert word in problems[0], (word, problems[0])
+    assert "has no DAT for it" not in problems[0] and "keeps" not in problems[0]
+    assert problems[0] in _refusal(tmp_path, design)
+    del design["operators"][0][first]
+    assert _settle(design).problems == []
 
 
 def test_the_sentence_is_true_for_the_field_it_names(tmp_path):
@@ -534,21 +570,34 @@ QUIET = ["cb", "../cb", "./cb", "/project1/cb", "cb*", "cb_1", "", "op('cb')", "
          {"raw": "a b"}, {"raw": "a\nb"}, 3, True]
 
 
+WARNED_ON = pytest.mark.parametrize("family, kind, par, field", [
+    ("CHOP", "script", "callbacks", "callbacks"), ("TOP", "glsl", "pixeldat", "pixel_shader")])
+
+
 @pytest.mark.parametrize("value", WARNED)
-@pytest.mark.parametrize("family, kind, par, field", [("CHOP", "script", "callbacks", "callbacks"),
-                                                      ("TOP", "glsl", "pixeldat", "pixel_shader")])
-def test_a_space_or_a_bracket_in_a_link_parameter_is_a_warning(tmp_path, family, kind, par,
-                                                               field, value):
-    """A pattern and several names hold them too, so the design is built; the warning says
-    where the text belongs if it is one."""
+@WARNED_ON
+def test_a_space_or_a_bracket_in_a_link_parameter_is_a_warning(family, kind, par, field, value):
+    """A pattern and several names hold them too, so the design is not refused; the warning
+    says where the text belongs if it is one."""
     design = _design(_op(kind, family, "s1", parameters={par: value}))
     settled = _settle(design)
     assert settled.problems == [] and len(settled.link_texts) == 1, settled.link_texts
     for word in ("'s1'", f'"{par}"', f'"{field}"', "name of a DAT"):
         assert word in settled.link_texts[0], (word, settled.link_texts[0])
+
+
+@pytest.mark.requires_kb            # (the build writes the parameter, and asks the KB its name)
+@pytest.mark.parametrize("value", WARNED)
+@WARNED_ON
+def test_both_builds_say_that_warning_and_write_the_value_as_given(tmp_path, family, kind, par,
+                                                                   field, value):
+    design = _design(_op(kind, family, "s1", parameters={par: value}))
+    said = _settle(design).link_texts[0]
     for tox in (False, True):
-        b, _where = _build(tmp_path / str(tox), design, tox)
-        assert settled.link_texts[0] in b.build_warnings
+        b, where = _build(tmp_path / str(tox), design, tox)
+        assert b.build_warnings.count(said) == 1, b.build_warnings
+        assert not [w for w in b.build_warnings if "finds no operator" in w]
+        assert [line for line in _parm(where / "s1.parm") if line.startswith(f"{par} 0 ")]
 
 
 @pytest.mark.parametrize("value", QUIET, ids=[str(v) for v in QUIET])

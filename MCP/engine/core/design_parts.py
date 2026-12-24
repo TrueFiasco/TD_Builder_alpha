@@ -771,9 +771,9 @@ def _link_finding(node, given_as, link_par: str, given, field: str):
     own = _OWN_FIELD.format(field=field)
     if "\n" in value or "\r" in value:
         return (f"'{node.name}' sets \"{given_as}\" to a text with a line break in it. The "
-                f"parameter takes the name of a DAT, so that text would be in no DAT and "
-                f"'{node.name}' would have none. Give the text in {own}: the build makes the "
-                f"DAT and links it. Or name a DAT of the design that holds it."), None
+                f"parameter takes the name of a DAT, so the text would be in no DAT and "
+                f"'{node.name}' would get no helper DAT. Give the text in {own}: the build "
+                f"makes the DAT and links it. Or name a DAT of the design that holds it."), None
     if promote and _values.is_expression(value, link_par):
         return None, None
     text = value.strip()
@@ -804,6 +804,27 @@ def _kept_in(op_specs) -> List[str]:
 
 def _listed(said: List[str]) -> str:
     return said[0] if len(said) == 1 else ", ".join(said[:-1]) + " and " + said[-1]
+
+
+def _read_before(node, field: str, specs: dict) -> Optional[str]:
+    """The field that is read before ``field`` for the same helper DAT of ``node`` and holds
+    no text (``"shader": "  "`` beside a real ``"pixel_shader"``), or None. The text in
+    ``field`` is then not read, and the reason is not that the operator has no DAT for it."""
+    if node.is_container or node.is_palette:
+        return None
+    token = written_token(node)
+    op_specs = specs.get(token) or []
+    has_pixel = any(s.get("role") == "pixel" for s in op_specs)
+    in_callbacks = script_in_callbacks(token, specs)
+    for spec in op_specs:
+        role = spec.get("role", "")
+        if spec.get("dat") not in ("text", "table") \
+                or field not in role_fields(role, not has_pixel, in_callbacks):
+            continue
+        first, text = docked_text(node.raw, role, not has_pixel, in_callbacks)
+        if first and first != field and not is_text(text):
+            return first
+    return None
 
 
 def _names_callbacks(token: str) -> bool:
@@ -971,6 +992,12 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                     f"'{node.name}' gives one text twice, in \"{instead[field]}\" and in "
                     f"\"{field}\", with two contents: only \"{instead[field]}\" would be "
                     f"built. Give it once.")
+            elif _read_before(node, field, specs):
+                first = _read_before(node, field, specs)
+                parts.problems.append(
+                    f"'{node.name}' carries text in \"{field}\", and no build writes it: "
+                    f"\"{first}\" is read before it for the same DAT and holds no text. "
+                    f"Take \"{first}\" out, or give the text there.")
             elif is_dat(node):
                 token = written_token(node)
                 if script_in_callbacks(token, specs):
@@ -997,11 +1024,14 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                         if node.is_container and not node.is_palette
                         else f"a {written_token(node) or 'palette component'}")
                 if kept:
+                    one = len(kept) == 1
                     parts.problems.append(
                         f"'{node.name}' carries text in \"{field}\", and no build writes it "
-                        f"from there: {what} keeps {_listed(kept)}. "
-                        + ("Give the text there." if len(kept) == 1 else
-                           "Give the text in the field of the DAT it is for."))
+                        f"from there: {what} keeps {_listed(kept)}, "
+                        f"{'a field' if one else 'fields'} of the operator beside \"name\". "
+                        f"Give it {'there if it is that text' if one else 'in the one it is for'}"
+                        f"; the value of a parameter goes under \"parameters\", by the "
+                        f"parameter's name.")
                 elif helpers and isinstance(value, str) and _names_callbacks(token) \
                         and field in SCRIPT_MEANT:
                     parts.problems.append(

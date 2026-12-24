@@ -309,8 +309,8 @@ def test_a_component_file_ticket_72_lists_appears_once(tmp_path, tox):
             "parameters": {"externaltox": "comps/c1.tox"}},
            _movie()]
     b = _build(tmp_path, ops, tox)
-    component = ("the component file(s) it loads by path" if tox else
-                 "the 1 component file(s) it loads by relative path, beside p.toe")
+    component = "the 1 component file(s) it loads by relative path, beside " + (
+        "the .toe that loads p.tox" if tox else "p.toe")
     assert b.files_needed() == (
         f"{component}: comps/c1.tox; the 1 file(s) and folder(s) "
         f"its parameters name by relative path, {_where(tox)}: 'media/clip.mov' (movie1 file)")

@@ -10,7 +10,8 @@ one and lost in the other, and both tools were silent:
   - ``"resolution"`` at the top is the size of a ``.toe``'s project. A ``.tox`` has no place
     for it: a warning. A wrong form of it was built 1 wide and 9 high, or ended the build in
     an internal error: both tools refuse it (``core/design.size_problem``).
-  - ``files_needed`` named a component file without its place.
+  - ``files_needed`` named a component file without its place: beside the ``.toe``, or the one
+    that loads the ``.tox``.
 """
 import asyncio
 import copy
@@ -586,6 +587,17 @@ def test_without_the_key_a_toe_is_full_hd_and_a_tox_says_nothing(tmp_path):
     assert b.build_warnings == []
 
 
+def test_no_panel_file_is_written(tmp_path):
+    # Read on TouchDesigner 2025.33550: it passes over the form this build wrote, without a
+    # word, and a container without the file has the size its "w" and "h" say.
+    ui = _op("ui", "container", "COMP", parameters={"w": 640, "h": 360})
+    _b, root = _build(tmp_path, dict(SIZED, operators=[ui]), tox=False)
+    assert (root / "ui.n").is_file() and not list(tmp_path.rglob("*.panel"))
+    toc = (tmp_path / "glow.toe.toc").read_text(encoding="utf-8")
+    assert "project1.parm" in toc and ".panel" not in toc
+    assert "\nw 0 1280\nh 0 720\n" in (root.parent / "project1.parm").read_text(encoding="utf-8")
+
+
 def test_a_tox_says_that_the_size_has_no_effect_and_what_does_it(tmp_path):
     b, root = _build(tmp_path, SIZED, tox=True)
     one, = b.build_warnings
@@ -622,10 +634,14 @@ def _loads(*paths):
                           for i, path in enumerate(paths, 1)]}
 
 
-def test_a_toe_says_where_its_component_file_lies(tmp_path):
-    b, _root = _build(tmp_path, _loads("comps/fx.tox", "comps/b.tox"), tox=False)
-    assert b.files_needed() == ("the 2 component file(s) it loads by relative path, beside "
-                                "glow.toe: comps/b.tox, comps/fx.tox")
+@pytest.mark.parametrize("tox, place", [
+    (False, "beside glow.toe"), (True, "beside the .toe that loads glow.tox")], ids=["toe", "tox"])
+def test_a_build_says_where_its_component_files_lie(tmp_path, tox, place):
+    # Read on TouchDesigner 2025.33550: inside a loaded .tox the file is looked for beside the
+    # open project, never beside the .tox, and one that is not there is said nowhere.
+    b, _root = _build(tmp_path, _loads("comps/fx.tox", "comps/b.tox"), tox)
+    assert b.files_needed() == (f"the 2 component file(s) it loads by relative path, {place}: "
+                                f"comps/b.tox, comps/fx.tox")
 
 
 @BOTH

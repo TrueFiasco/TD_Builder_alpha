@@ -1478,6 +1478,40 @@
   compiled, and which Mode runs it. A file that one operator runs and another does not is reported
   for each. For a component older than 1.18.0 the client reads the stage from the Info DAT text
   where the answer carries one; a receipt after an edit does not, and is as before.
+- **Live bridge, MCP API 1.21.0: the save guard reads nested blocks in order** (ticket 184:
+  findings 65 and 66 of the code review of range 13; rebuilt `mcp_webserver_base.tox`, swap or
+  reload the component as the README says). `execute_python_script` refuses a script whose
+  `project.save` can land on a file that is there. What the guard reads differently now:
+  - **A function, a branch or a loop is walked block by block**, as the top level is. Before, the
+    deeper saves in one were judged last: `def snap():` with a save to another folder under an `if`,
+    and then a relative `project.save('b.toe')` on the function's own level, went through with a
+    `b.toe` in that other folder. Two saves of one block onto the same new file are now refused as
+    well; before, no two saves inside one branch, loop or function were compared.
+  - **Each arm starts where the project was before the statement**: the arms of an `if`, a
+    conditional expression or a `match`, and the handlers of a `try`. Before, an `else` arm was read
+    as if the other arm had run, and a safe save there was refused.
+  - **A function's relative save** is read in every folder a save of the script moves the project to:
+    it runs when it is called, not where it is written.
+  - **A `with` body** counts as run to its end only under a manager that is known to let errors
+    through: one made by `open`, `zipfile.ZipFile`, a lock, semaphore or condition of `threading`, a
+    temporary file or folder of `tempfile`, or `nullcontext`, `closing`, `redirect_stdout` or
+    `redirect_stderr` of `contextlib`. Under any other, `contextlib.suppress` for one, the body may
+    have stopped early: a save in it may not have run, and a change of the Increment Filename
+    preference in it is not known to be made. (1.15.0 refused the review's script; 1.16.0 to 1.20.0
+    let it through.)
+    **`with lock:` still counts when the script makes the lock itself** (`lock = threading.Lock()`);
+    a `lock` that comes from somewhere else does not, so a relative save after it is also read in the
+    folder the project was in before.
+  - **Run against a model of what a script's saves land on.** The review's 99,220 cases: no case
+    1.19.0 refused goes through, and none that can raise the dialog; 376 more are refused without
+    need (a function's relative save, and a later save to another folder). 36,000 cases of random
+    nested scripts: no case 1.19.0 refused goes through that can raise the dialog. Of those that can,
+    1.19.0 let 2,128 through and 1.21.0 lets 49, all of them a function that is called after a save
+    that stands below it. 588 more are refused without need, 201 fewer. A loop runs at most once in
+    these numbers.
+  - A component older than 1.21.0 judges as before, and the client cannot tell from a reply: swap the
+    component. What the guard still does not see is listed in the README, and a test holds the list
+    to the code.
 - **Live bridge, MCP API 1.18.0: the folder a script's relative save is read in, and the
   GLSL stage in use** (ticket 135: findings 46 and 47 of the code review of range 8, both
   of which came in with 1.16.0; rebuilt `mcp_webserver_base.tox`, swap or reload the

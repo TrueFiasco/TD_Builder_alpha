@@ -673,13 +673,13 @@ def test_a_build_that_lost_nothing_passes_its_own_check(tmp_path, tox):
 
 
 @BOTH
-def test_the_check_looks_where_the_builder_writes_a_name_it_does_not_clean(tmp_path, tox):
-    """A name with a space is written as it is. The check does not judge the name: it finds
-    the text there and the build is not stopped by it. (An empty name, once ``.n`` and
-    ``.text``, is refused since ticket 153.)"""
-    design = {"operators": [_top("a"), dict(_text_dat("my text"), content="hello")]}
+def test_the_check_looks_where_the_builder_writes_an_unusual_name(tmp_path, tox):
+    """A name TouchDesigner takes is written as it is, and the check finds the text there.
+    (An empty name, once ``.n`` and ``.text``, is refused since ticket 153, and a name with
+    a space since ticket 209.)"""
+    design = {"operators": [_top("a"), dict(_text_dat("1_Text"), content="hello")]}
     b, root = _build(tmp_path, design, tox)
-    assert _text(b, f"{root}/my text.text") == "hello"
+    assert _text(b, f"{root}/1_Text.text") == "hello"
     assert parts.missing(b._parts, b.project_dir, b._guard().planned()) == []
 
 

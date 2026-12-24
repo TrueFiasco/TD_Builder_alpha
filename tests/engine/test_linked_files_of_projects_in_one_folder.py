@@ -353,6 +353,21 @@ def test_a_project_keeps_its_place_when_the_other_one_goes(tmp_path, packs):
     assert _link(tmp_path, "proj_b.toe") == OWN_B and b.build_warnings == []
 
 
+@pytest.mark.parametrize("kind", ["toe", "tox"])
+def test_the_folder_of_a_project_has_a_plain_name(tmp_path, packs, kind):
+    """A project may be named as a file can be (ticket 209). The path goes into a parameter,
+    so its folder has no space and no letter outside ASCII; two that come out alike are two."""
+    names = ["My Show", "My.Show", "B\u00fchne"]
+    _make(tmp_path, "proj_a.toe", _linked(_glsl(RED)))
+    for n, name in enumerate(names):
+        _make(tmp_path, f"{name}.{kind}", _linked(_glsl(_shader(f"{n},{n},{n},1"))))
+    links = [_link(tmp_path, f"{name}.{kind}") for name in names]
+    assert links == ["shaders/My_Show/glsl1_pixel.glsl", "shaders/My_Show-2/glsl1_pixel.glsl",
+                     "shaders/B_hne/glsl1_pixel.glsl"]
+    assert [_reads(tmp_path, f"{name}.{kind}") for name in names] == [
+        _shader(f"{n},{n},{n},1") for n in range(3)]
+
+
 def test_an_operator_without_text_gets_a_stub_and_not_the_other_projects_shader(tmp_path, packs):
     _make(tmp_path, "proj_a.toe", _linked(_glsl(RED)))
     _make(tmp_path, "proj_b.toe", _linked(_glsl()))

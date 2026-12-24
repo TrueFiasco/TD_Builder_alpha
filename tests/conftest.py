@@ -6,10 +6,13 @@ stdout, exposes a `probe` for sync tool calls + cross-cutting metrics, a
 """
 from __future__ import annotations
 
+import functools
+import gc
 import itertools
 import os
 import re
 import socket
+import ssl
 import sys
 import time
 from pathlib import Path
@@ -21,6 +24,12 @@ sys.path.insert(0, os.path.dirname(__file__))  # make `measure` importable
 
 from measure._server import load_server  # noqa: E402
 from measure.probe import Probe  # noqa: E402
+
+# Python's garbage collector goes through every object alive, again and again, and a run of
+# all tests keeps hundreds of thousands: the test files, the tests, the knowledge base. Asked
+# less often it takes 4 instead of 28 s of the lane with the KB and 1 instead of 7 s of the
+# one without, and the run needs no more memory (measured on GitHub, ticket 178).
+gc.set_threshold(50_000, 20, 100)
 
 
 def pytest_addoption(parser):
@@ -226,6 +235,17 @@ def _td_reachable(timeout: float = 2.0) -> bool:
 def td_live() -> bool:
     """True when TouchDesigner's WebServer DAT is reachable (TD_API_URL, default 9981)."""
     return _td_reachable()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _certificates_read_once():
+    """A TLS context reads the whole list of certificates, 0.2 to 0.5 s. A process of the
+    live client makes one; here a dozen test files load a client of their own, and each
+    would read the list again (ticket 178). The same arguments give the same context."""
+    real = ssl.create_default_context
+    ssl.create_default_context = functools.lru_cache(maxsize=None)(real)
+    yield
+    ssl.create_default_context = real
 
 
 @pytest.fixture(scope="session")

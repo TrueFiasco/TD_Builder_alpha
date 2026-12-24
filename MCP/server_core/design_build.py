@@ -18,7 +18,7 @@ The order every caller keeps: ``type_refusal`` first, on the design as given, th
 import sys
 import time
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 _MCP_ROOT = str(Path(__file__).resolve().parents[1])  # MCP/, for feedback_classify
 if _MCP_ROOT not in sys.path:
@@ -283,8 +283,11 @@ def the_design_itself(design_like):
     ``palette`` key keeps its own sentence (``reject_design_level_palette``), and so does
     what is empty (``no_design_given``). A list, a text or a number is refused as well
     (ticket 185: the command line hands on whatever its file holds)."""
-    if not design_like or (isinstance(design_like, dict) and "palette" in design_like):
+    if not design_like:
         return design_like, None
+    refused = reject_design_level_palette(design_like)
+    if refused:    # before the types are judged, as td_validate does
+        return None, refused
     from core import design as design_reader
     problems = (design_reader.wrapper_problems(design_like) if isinstance(design_like, dict)
                 else [design_reader.not_an_object(design_like)])
@@ -361,10 +364,31 @@ def with_table_data(design_like, table_data):
     return out, None
 
 
-async def run_build(network_design, design, table_data, project_name, output_dir, mode) -> dict:
+def lists_beside_the_design(arguments) -> List[str]:
+    """The warning for ``operators``, ``containers`` or ``connections`` that a call of
+    td_build_project gives as arguments of their own beside a design (ticket 164): only the
+    design is built, and they were dropped without a word. A call with no design at all is
+    refused (``no_design_given``)."""
+    from core import design as design_reader
+    loose = [key for key in design_reader.DESIGN_LISTS if arguments.get(key)]
+    if not loose:
+        return []
+    built = "network_design" if arguments.get("network_design") else "design"
+    names = ", ".join(f'"{key}"' for key in loose)
+    return [f'td_build_project does not read {names} as '
+            f'{"an argument of its own" if len(loose) == 1 else "arguments of their own"}: only '
+            f'what is inside "{built}" is built. Put {"it" if len(loose) == 1 else "them"} '
+            f'into "{built}".']
+
+
+async def run_build(network_design, design, table_data, project_name, output_dir, mode,
+                    not_read=()) -> dict:
     """Build a .tox/.toe and return the result envelope dict (callers run B08 pre-validation
     first). network_design -> ToeBuilderBridge advanced path; otherwise the simple
-    td_build_project() path. Same envelopes the tool returned before the refactor."""
+    td_build_project() path. Same envelopes the tool returned before the refactor.
+    ``not_read``: warnings about the call itself (``lists_beside_the_design``)."""
+    from core import design as design_reader
+    not_read = [*not_read, *design_reader.unread_notes(network_design or design)]
     # BUG-1: a flat simple `design` requesting mode="toe" must reach ToeBuilderBridge, which
     # honors mode. The simple td_build_project() fallback below is tox-only and silently drops
     # `mode` -> a .toe request produced a .tox. Promote it to the advanced path (build_from_design
@@ -395,6 +419,18 @@ async def run_build(network_design, design, table_data, project_name, output_dir
     perr = reject_design_level_palette(network_design or design)
     if perr:
         return perr
+    answer = await _built(network_design, design, project_name, output_dir, mode)
+    # Ticket 164: what of the call and of the design nothing read, also where the build
+    # failed: a wire to an operator under a misspelt key fails for that key. The builder
+    # names the keys of the design it is given; the rest it never sees.
+    if not_read:
+        answer["warnings"] = not_read + [w for w in answer.get("warnings", [])
+                                         if w not in not_read]
+    return answer
+
+
+async def _built(network_design, design, project_name, output_dir, mode) -> dict:
+    """The answer of the builder for a design that ``run_build`` has made ready."""
     if network_design and EXPERT_WORKFLOW_ENABLED:
         try:
             if not output_dir:

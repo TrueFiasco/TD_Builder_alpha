@@ -167,13 +167,14 @@ class OutputGuard:
                 and any(_key(r) == key for r in self._links(a, record)) and self._present(a)]
 
     def _places(self, rel: str):
-        """`rel`, then the places a project can have to itself."""
+        """`rel`, then the places a project can have to itself. The path becomes the value of
+        a parameter: the folder has no space and no letter outside ASCII, as the component of
+        a .tox (ticket 209)."""
         yield rel
         folder, name = posixpath.split(rel)
-        project = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", _project(self.artifact)).strip(" .")
+        project = re.sub(r"[^A-Za-z0-9_-]", "_", _project(self.artifact)) or "project"
         for n in range(1, 10):
-            yield posixpath.join(folder, (project or "project") + (f"-{n}" if n > 1 else ""),
-                                 name)
+            yield posixpath.join(folder, project + (f"-{n}" if n > 1 else ""), name)
 
     def place(self, rel: str, data: bytes = None, authored: bool = False) -> str:
         """Where this project has the file the builder calls `rel`. `data` is what goes

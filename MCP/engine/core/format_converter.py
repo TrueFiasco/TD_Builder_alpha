@@ -350,6 +350,8 @@ class FormatConverter:
         # A table "table_data" gives null (core/design_parts.py, ticket 215): the build
         # writes an empty one, with the same warning.
         network.table_findings = parts.notes
+        # A list with more values than its operator has fields (ticket 242): the same.
+        network.left_over_findings = parts.left_over
         # The keys at the top of the design that nothing reads (ticket 164): a warning.
         network.unread_key_findings = unread_keys
         # Parameters whose text finds no operator of the built file (ticket 219,

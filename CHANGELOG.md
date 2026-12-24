@@ -123,6 +123,26 @@
     written.
   - A Table DAT cell given as `null` is an empty cell; it was written as the word `None`.
     `null` in the place of a row is an empty row.
+- **A value the build has no place for is not lost without a word** (ticket 242, findings 89
+  and 90 of the review of 23 December 2026). `td_validate` called these designs valid, and
+  the build left the value out or ended in a Python error. Both tools give one answer now.
+  - A list with more values than the parameter has fields on any operator (`"t": [1, 2, 3, 4]`,
+    `"resolution": [100, 200, 3]`) lost the rest. It is refused, as a list with too few is,
+    with the names of the fields this operator has and the values left over.
+  - A list with more values than this operator has fields (`"fromrange": [0, 1, 2]` on a
+    Math CHOP, `"t": [1, 2, 3]` on a Transform TOP) is built as before, and both tools name
+    the values left over in a warning. Only the knowledge base knows this number, and its
+    lists of parameters do not refuse a design yet.
+  - The fourth value of a colour was written as `colora` or `bgcolora` on operators that do
+    not have it, so it set nothing (`"color": [1, 0, 0, 0.5]` on a Constant TOP). It goes into
+    the operator's own `alpha` (Constant TOP; Constant, Point Sprite and Wireframe MAT) or
+    `bgalpha` (Text, Circle and Rectangle TOP, Container COMP and the other panels).
+  - A number, `true` or an object as a text (`"text": 5` on a Text DAT,
+    `"pixel_shader": 5` on a GLSL TOP) left the DAT empty, or ended the build with
+    "AttributeError: 'int' object has no attribute 'encode'". It is refused in every field a
+    text is read from, in the sentence a list gets there, and also on an operator that has no
+    DAT for a text. Write it as a string: `"text": "5"`. `false` says that there is no text
+    and stays valid.
 - **A TOP that is given a size gets that size** (ticket 214). `"resolution": [64, 32]` wrote
   the two numbers and left the Output Resolution menu at "Use Input". Behind a 16 x 16 input
   the TOP then came out 16 x 16 (read on 2025.33550), and neither tool said a word.
@@ -1983,6 +2003,20 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **A name that starts with a digit is taken by both tools** (ticket 240, finding 87 of the
+  review of 23 December). `1n` or `9` as an operator, a component or a palette component at
+  the top level was refused by `td_validate` only, with the JSON schema's pattern as the whole
+  reason (`'1n' does not match '^[a-zA-Z_][a-zA-Z0-9_]*$'`), and both builds made it.
+  TouchDesigner takes such a name (ticket 209). The schema's pattern is now `op_names.PATTERN`,
+  the rule of `engine/core/op_names.py`, and a test holds the two together; a name the rule
+  refuses gets its own sentence first, so no answer shows a pattern. Read on 2025.33550: a
+  built `.tox` with `1n`, `9` and `c/1n` loads with their names, values, insides and wires,
+  without an error, and `op('1n')`, a Select TOP and an expression find them. By script,
+  `create()` takes `2n` but refuses a name of digits only (`7`: "Illegal node name
+  specified"), so such a name comes in from a file only. Of the 8,775 recorded designs, three
+  change: `1abc` as an operator, a DAT and a component at the top level is now valid in
+  `td_validate`. The builds do not read the schema and change nothing. Two names that differ
+  only in letter case are ticket 97's (pull request 258).
 - **The guidance says where a name in a parameter leads, and a text that leaves a `.tox` is
   named** (ticket 234, after ticket 219's rule: a name is looked up in the network the
   operator stands in, `../` goes one network up from there and `./` is the operator itself).
@@ -2899,13 +2933,9 @@
     else of itself, not even a name, is the inside of that component; it was a Container COMP
     called `container` beside it, and the component stayed empty. Both tools say how such a
     design was read.
-  - *A number, `true` or an object is no text* (review finding 90, ticket 242's rule):
-    refused in every field a text or rows are read from, on every operator. `"content": 5`
-    left a DAT empty behind SUCCESS, `"shader": 0` gave the default shader without a word,
-    and `"pixel_shader": 5` and `"callbacks": true` ended the build in a Python error.
-    `false` says that there is none. Neither such a value nor a blank text hides the text
-    beside it: `"shader": "  "` with a `"pixel_shader"` was refused because "a TOP:glsl has
-    no DAT for it".
+  - *A blank text does not hide the one beside it*, as a value that is no text does not
+    (ticket 242): `"shader": "  "` with a `"pixel_shader"` was refused because "a TOP:glsl
+    has no DAT for it".
   - *Names in the place of operators* (`"children": ["n1", "n2"]`) are refused with the way
     to write it. The build ended in a Python error.
   - *Given where no build reads it* is refused with the place it belongs in; it was left out

@@ -28,6 +28,7 @@ keep_compiled_files()       # before the imports below, so that they are kept to
 
 from measure._server import load_server  # noqa: E402
 from measure.probe import Probe  # noqa: E402
+from old_runs import pytest_unconfigure  # noqa: E402,F401  their folders, four at a time
 from time_limit import pytest_timeout_set_timer  # noqa: E402,F401  one thread for all tests
 
 # Python's garbage collector goes through every object alive, again and again, and a run of

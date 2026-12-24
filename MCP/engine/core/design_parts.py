@@ -335,6 +335,8 @@ class Parts:
                    says, though nothing is lost: both tools give them as warnings
     ``notes``      one sentence for each entry of ``table_data`` that is ``null`` or an
                    empty text and leaves a table empty: a warning in both tools
+    ``left_over``  one sentence for each list with more values than its operator has fields
+                   (``menu_values.left_over``, ticket 242): a warning in both tools
     ``texts``      every text and every set of rows, with the DAT that holds it
     ``given``      {id(a DAT of the design): text or rows}: the text of the operator that
                    links this DAT, which carries none of its own; or the helper's default
@@ -356,6 +358,7 @@ class Parts:
         self.problems: List[str] = []
         self.remarks: List[str] = []
         self.notes: List[str] = []
+        self.left_over: List[str] = []
         self.texts: List[Text] = []
         self.given: Dict[int, Any] = {}
         self.defaulted: Dict[int, str] = {}
@@ -918,7 +921,7 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         wrong = table_data_problem(tree.network.get("table_data"))
         parts.problems.extend([wrong] if wrong else [])
         parts.problems.extend(_unread_problems(tree))
-        parts.problems.extend(_value_problems(tree))
+        parts.problems.extend(_value_problems(tree, parts.left_over))
         parts.problems.extend(_file_problems(tree))
         helpers = _settle_texts(parts, specs)
         parts.problems.extend(_same_name_problems(tree, helpers))
@@ -935,13 +938,14 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
     return parts
 
 
-def _value_problems(tree) -> List[str]:
+def _value_problems(tree, left_over: List[str]) -> List[str]:
     """One sentence for each parameter value no build reads (core/param_values.py), also as
     a component of a list. Said here, so that td_validate says it whichever key the value
     stands under (ticket 166) and the build refuses it before it writes anything.
 
     So is ``null``, for a parameter or in a list of components, and a list that has too few
-    values for a parameter of several fields (tickets 207 and 213).
+    values for a parameter of several fields (tickets 207 and 213), or too many (ticket 242:
+    ``menu_values.left_over``; where that is a warning, the sentence goes to ``left_over``).
 
     ``raw`` in another way than ``{"raw": X}`` is wrong on every node (ticket 105). For the
     rest a value is left alone where the build does not write the parameter from it: a
@@ -990,7 +994,13 @@ def _value_problems(tree) -> List[str]:
                 said.append(f"'{node.name}': parameter '{pname}' is {str(list(value))[:80]}. "
                             f"{needs}")
                 continue
-            names = menu_values.component_names(pname, value)
+            more = menu_values.left_over(pname, value, token)
+            if more:
+                (said if more[1] else left_over).append(
+                    f"'{node.name}': parameter '{pname}' {more[0]}")
+                if more[1]:
+                    continue
+            names = menu_values.component_names(pname, value, token)
             if (expr and names is None) \
                     or not any(x is None or isinstance(x, dict) for x in value):
                 continue

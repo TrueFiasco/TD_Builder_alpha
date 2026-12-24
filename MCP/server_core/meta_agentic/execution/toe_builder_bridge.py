@@ -2673,7 +2673,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         self._inputs_at = _WIRES.inputs_at(network, parts.design.copies)
         for sentence in parts.remarks:
             self._warn(sentence)
-        for note in parts.notes:        # a table given as null (ticket 215)
+        # a table given as null (ticket 215), a list with values left over (ticket 242)
+        for note in parts.notes + parts.left_over:
             self._warn(note)
         self._parts = parts
         # Ticket 219: a parameter whose text finds no operator of the file (td_validate's

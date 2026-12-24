@@ -500,20 +500,101 @@ def _why(data: dict) -> str:
 _UNBOUND_NAME = re.compile(r"Script execution failed: name '(\w+)' is not defined")
 
 
-def _script_failure(error: str) -> str:
-    """A failed script's error, with one line added under the first when it failed
-    on ``name 'X' is not defined``. Each script runs in a fresh namespace, so a
-    module imported by an earlier call is not there; seen as ``np`` used with no
-    ``import numpy as np`` (ticket 70). Any other error is returned unchanged."""
-    m = _UNBOUND_NAME.match(error)
-    if not m:
-        return error
+# The word directly before the bracket: `self.points.append[p]` is a list's method.
+_POP_READS = r"\.(?:points|prims|verts|bounds|numPoints|numPrims|numVerts)\s*\["
+
+# Where TouchDesigner's Python differs from what a model remembers (ticket 223): the error,
+# a word that must stand in the failing line too (None: the error says enough), and the one
+# sentence that goes under it. ``{0}`` is the error's first group. The first row that fits is
+# used, so a narrow one stands before a wide one. Each row has its case in
+# tests/unit/test_script_error_table.py, in both forms an error comes in.
+_SCRIPT_HINTS = tuple(
+    (re.compile(error), word and re.compile(word), says) for error, word, says in (
+        (r"'NoneType' object has no attribute 'name'", r"\.page\.name\b",
+         "`Par.page` is None for some built-in parameters: test `p.page` before its name."),
+        (r"source code not available", r"\bgetsource\b",
+         "`inspect.getsource` cannot read the module of a DAT: its text is `op('x').text`."),
+        (r"module 'td' has no attribute '(ParMode|PaneType)'", None,
+         "A script has this name by itself: write `{0}`, not `td.{0}`."),
+        # A Perform CHOP has parameters `performmode` and `cookrate`: no sentence may send a
+        # script that means one of them to the whole program's setting.
+        (r"(?:module 'td'|'td\.(?!ParCollection'|performCHOP')\w+' object) has no attribute "
+         r"'performMode'", None,
+         "Perform mode is `ui.performMode`."),
+        (r"'td\.(?:AbsTime' object has no attribute '(?:rate|fps)|"
+         r"\w+' object has no attribute 'cook[rR]ate)'", None,
+         "The project's frame rate is `project.cookRate`; only a Perform CHOP has a parameter "
+         "`cookrate`."),
+        (r"'td\.script(?:TOP|CHOP|SOP|POP)' object has no attribute 'module'", None,
+         "`.module` belongs to a DAT. A Script operator's code is in its callbacks DAT: "
+         "`op('x').par.callbacks.eval().module`."),
+        (r"'td\.Connector' object has no attribute '(?!\w*[cC]onnect)", None,
+         "This is a connector, not an operator: the operator is its `.owner`. "
+         "`op('x').inputs` and `op('x').outputs` hold the operators themselves."),
+        (r"'td\.\w+(?:TOP|CHOP|SOP|POP|DAT|MAT|COMP)' object has no attribute 'owner'",
+         r"\.inputs\b",
+         "`op('x').inputs` holds operators already, and an operator has no `.owner`."),
+        (r"'builtin_function_or_method' object is not subscriptable", _POP_READS,
+         "On a POP these are calls: `points('P')`, `numPoints()`, `bounds()`."),
+        (r"'td\.\w+POP' object has no attribute '(?:point|vert|prim)\w*Attrib\w*'", None,
+         "A POP's attributes are `pointAttributes`, `vertAttributes` and `primAttributes`."),
+        # Read in TouchDesigner for an input's connector only, so the line must hold one.
+        (r"Invalid number or type of arguments\..*Type:<class 'td\.\w+COMP'>",
+         r"\.inputConnectors\[[^\]]*\]\.connect\(",
+         "A component has no output of its own: `inputConnectors[0].connect()` takes its "
+         "`outputConnectors[0]`, once it has an Out operator inside."),
+        (r"Object of type (?:[a-z]\w*(?:TOP|CHOP|SOP|POP|DAT|MAT|COMP)|Par|Cell) "
+         r"is not JSON serializable", None,
+         "JSON holds none of TouchDesigner's objects: give an operator's `.path`, a parameter's "
+         "`.eval()`, a cell's `.val`, or `str()` of it."),
+        (r"'td\.ParCollection' object has no attribute '(\w+)'", None,
+         "The operator has no parameter `{0}` now. `op('x').par['{0}']` gives None instead of an "
+         "error; `[p.name for p in op('x').pars('*part*')]` lists the names that hold a part."),
+    ))
+_SCRIPT_PLACE = re.compile(r" \(\w+ at line (\d+)(?: in [^()`]+\(\))?( of )?")
+
+
+def _failing_code(first: str, script: str):
+    """(what Python said, the code it failed on). Since MCP API 1.20.0 the error's first line
+    goes on with its place (ticket 193): the code is that line of the script, and "" when the
+    place is in other code, a DAT's module for example. An older component says no place, and
+    the code is the whole script."""
+    at = _SCRIPT_PLACE.search(first)
+    if not at:
+        return first, script
+    lines = re.split(r"\r\n|\r|\n", script)      # as Python counts them
+    own = not at[2] and int(at[1]) <= len(lines)
+    return first[:at.start()], lines[int(at[1]) - 1] if own else ""
+
+
+def _script_hint(first: str, script: str):
+    """(the row of ``_SCRIPT_HINTS`` that explains this error line, its sentence), or
+    (None, "")."""
+    said, code = _failing_code(first, script)
+    for row in _SCRIPT_HINTS:
+        error, word, says = row
+        m = error.search(said)
+        if m and (word is None or word.search(code)):
+            return row, says.format(*m.groups())
+    return None, ""
+
+
+def _script_failure(error: str, script: str = "") -> str:
+    """A failed script's error, with one line added under the first where it fails on
+    something we can explain: ``name 'X' is not defined`` (each script runs in a fresh
+    namespace, so a module imported by an earlier call is not there; seen as ``np`` used with
+    no ``import numpy as np``, ticket 70), or a row of ``_SCRIPT_HINTS``. Any other error is
+    returned unchanged."""
     first, nl, rest = error.partition("\n")
-    hint = (f"`{m[1]}` is not bound in this script. A script starts with only "
-            "TouchDesigner's own names (`op`, `td`, `app`, ...) and keeps nothing from an "
-            "earlier call: import a module at the top of the script (`import numpy as np`), "
-            "or check the spelling.")
-    return f"{first}\n{hint}{nl}{rest}"
+    m = _UNBOUND_NAME.match(error)
+    if m:
+        hint = (f"`{m[1]}` is not bound in this script. A script starts with only "
+                "TouchDesigner's own names (`op`, `td`, `app`, ...) and keeps nothing from an "
+                "earlier call: import a module at the top of the script (`import numpy as np`), "
+                "or check the spelling.")
+    else:
+        _row, hint = _script_hint(first, script)
+    return f"{first}\n{hint}{nl}{rest}" if hint else error
 
 
 class LiveFailure(list):
@@ -2818,7 +2899,7 @@ def _answer_wire_td_node(data: dict, arguments: dict, sent: dict):
 
 
 def _script_refused(data: dict, arguments: dict):
-    return _cut_answer(f"Failed: {_script_failure(_why(data))}")
+    return _cut_answer(f"Failed: {_script_failure(_why(data), str(arguments.get('script') or ''))}")
 
 
 def _answer_execute_python_script(data: dict, arguments: dict, sent: dict):
@@ -3686,19 +3767,19 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             "get_mutation_status(script_id=\"last\") (or the id the timeout message names) "
             "to collect the result and printed output.\n"
             "\n"
-            "PERFORMANCE: prefer bulk DAT-read methods over cell-by-cell iteration.\n"
-            "  Table DAT: op('/path').rows()    -> nested list of all rows\n"
-            "  Text DAT:  op('/path').text      -> full text\n"
-            "Measured (Wave 4 B31, 1000x24 float table):\n"
-            "  - rows()                  : ~0.75 ms  (recommended)\n"
-            "  - cell-by-cell 1000x24    : ~11 ms    (15x slower)\n"
-            "The 1000-row case is fine in isolation, but if you're chaining many such reads\n"
-            "in one script the total can compound — bulk is always safer.\n"
-            "\n"
-            "AVAILABLE GLOBALS (Wave 3 B16): op, ops, td, tdu, project, root, absTime, app, ui, "
-            "iop, ipar, ext, mod, families, monitors, licenses, sysinfo, result. "
-            "`me` and `parent` are sentinels in this context (scripts run outside any node) "
-            "and raise a clear RuntimeError on access pointing you to op('/abs/path').\n"
+            "WHERE MEMORY MISLEADS:\n"
+            "- findChildren(depth=2) finds exactly the second level. Down to it: maxDepth=2. "
+            "All levels: neither.\n"
+            "- Par.page is None for some built-in parameters.\n"
+            "- inputConnectors[0].connect(): of a component give its outputConnectors[0].\n"
+            "- op.inputs holds operators. inputConnectors[i].connections holds connectors; "
+            "the operator is their owner.\n"
+            "- On a POP numPoints() and points('P') are calls.\n"
+            "- op('x').par['Name'] is None when there is no such parameter; .par.Name raises.\n"
+            "- An operator's name in a parameter is looked up in the network the operator stands "
+            "in; ../ goes one network up from there, ./ is the operator itself: mat1 for the mat1 "
+            "beside it, not ../mat1.\n"
+            "- me and parent raise: use op('/path').\n"
             "\n"
             "SAVING: never ui.* (messageBox/chooseFile/chooseFolder/…), and never "
             "project.save() with no path or onto an existing file: a dialog opened by a "

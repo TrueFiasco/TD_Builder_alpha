@@ -22,7 +22,7 @@ from core.models import (
 from core.models import ParameterValue, ExpressionLanguage, ParameterMode
 from core.component_manifest import constant_and_text, parm_quoted_fields, quoted_lines
 from core.operator_registry import OperatorRegistry
-from core.unpacking import on_disk, without_number
+from core.unpacking import in_short, on_disk, without_number
 
 _PROJECT_FILES = ('.build', '.start', '.grps', '.root', '.parm', '.application')
 
@@ -211,8 +211,7 @@ class LosslessParser:
 
     def _leave_out(self, line: str, file: str):
         """Note a line that says nothing this parser knows; the answer names it."""
-        line = ' '.join(line.split())
-        self.not_read.append(f"'{line if len(line) <= 60 else line[:57] + '...'}' in '{file}'")
+        self.not_read.append(f"'{in_short(' '.join(line.split()))}' in '{file}'")
 
     def _numbers(self, line: str, file: str, kind=float) -> Optional[List]:
         """The numbers after the first word of a line, or None."""

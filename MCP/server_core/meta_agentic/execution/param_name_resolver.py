@@ -290,7 +290,8 @@ def resolve_menu_value(param_name: str, value) -> str:
     if isinstance(value, bool):
         return "on" if value else "off"
 
-    if param_name not in MENU_VALUE_MAP:
+    # (a list is no word of a menu: written as text, and the builder warns)
+    if param_name not in MENU_VALUE_MAP or isinstance(value, (list, tuple)):
         return str(value)
 
     menu_map = MENU_VALUE_MAP[param_name]

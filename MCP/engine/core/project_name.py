@@ -100,8 +100,12 @@ def one_spelling(rel) -> str:
     """One text for every way to write one path below the output folder: ``./Text/a.txt`` and
     ``text\\a.txt`` are one file on Windows and macOS, and Windows takes ``a.txt.`` and
     ``a.txt `` for ``a.txt``. Elsewhere this says "the same" once too often."""
-    path = "/".join(_plain(part) for part in _parts(rel))
-    return "".join(c.upper() if len(c.upper()) == 1 else c for c in path)
+    return without_capitals("/".join(_plain(part) for part in _parts(rel)))
+
+
+def without_capitals(name: str) -> str:
+    """``name`` as Windows and macOS compare names, letter by letter."""
+    return "".join(c.upper() if len(c.upper()) == 1 else c for c in name)
 
 
 def _parts(rel) -> list:

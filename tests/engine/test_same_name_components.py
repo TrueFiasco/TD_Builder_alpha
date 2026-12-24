@@ -353,18 +353,20 @@ def test_an_unknown_palette_name_is_refused_with_the_operators_name(tmp_path, mo
 
 
 # ---------------------------------------------------------------------------
-# The "parent" form, which only a .tox build reads
+# The "parent" form (core/parent_form.py: read the same way for a .toe and a .tox)
 # ---------------------------------------------------------------------------
 
+@BOTH
 @pytest.mark.parametrize("name", ["p", "a", "t"])
-def test_the_parent_form_is_wired_in_the_top_level_list(tmp_path, name):
+def test_the_parent_form_is_wired_in_the_top_level_list(tmp_path, name, mode):
     ops = [_op("a", "base", "COMP"), _op("n", "noise", parent="a"),
            _op("t", parent="a"), _op("u", parent="a"), _comp("c", [_op("t")])]
-    got = _wires(_write(tmp_path, _top(ops, [("n", "t"), ("a/n", "a/u")]), "tox", name))
+    got = _wires(_write(tmp_path, _top(ops, [("n", "t"), ("a/n", "a/u")]), mode, name))
     assert got == {"a/t": [(0, "n")], "a/u": [(0, "n")]}
 
 
-def test_a_component_with_an_inside_in_the_parent_form(tmp_path, loaded):
+@BOTH
+def test_a_component_with_an_inside_in_the_parent_form(tmp_path, loaded, mode):
     """``c`` is written in ``a`` and listed at the top level: the wires inside it, at any
     depth, find their operators, and those of the ``c`` in ``b`` stay there."""
     inner = _comp("d", [_op("n", "noise"), loaded("f", "one"), _op("t"), _op("u")],
@@ -374,17 +376,18 @@ def test_a_component_with_an_inside_in_the_parent_form(tmp_path, loaded):
                    _comp("b", [_comp("c", [_op("n", "noise"), _op("t")], [("n", "t")])])],
                   [("n", "c")])
     assert _rules(design) == []
-    assert _wires(_write(tmp_path / "out", design, "tox")) == {
+    assert _wires(_write(tmp_path / "out", design, mode)) == {
         "a/c": [("in1", "n")], "a/c/t": [(0, "in1")], "b/c/t": [(0, "n")],
         "a/c/d/f": [("oneIn0", "n")], "a/c/d/t": [(0, "f/oneOut")]}
 
 
-def test_a_loaded_component_in_the_parent_form(tmp_path, loaded):
+@BOTH
+def test_a_loaded_component_in_the_parent_form(tmp_path, loaded, mode):
     ops = [_op("a", "base", "COMP"), _op("n", "noise", parent="a"),
            dict(loaded("f", "one"), parent="a"), _op("t", parent="a")]
     design = _top(ops)
     design["connections"] = [{"from": "n", "to": "f/oneIn1"}, {"from": "f", "to": "t"}]
-    assert _wires(_write(tmp_path / "out", design, "tox")) == {
+    assert _wires(_write(tmp_path / "out", design, mode)) == {
         "a/f": [("oneIn1", "n")], "a/t": [(0, "f/oneOut")]}
 
 

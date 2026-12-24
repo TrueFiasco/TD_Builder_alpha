@@ -757,6 +757,19 @@ def test_a_yes_and_a_no(tmp_path, packs, kind, given, embeds):
 
 
 @KINDS
+@pytest.mark.parametrize("given, embeds", [(None, True), ("yes", True), (False, False), ("no", False)])
+def test_one_file_named_twice_stops_only_a_build_that_writes_it(server, tmp_path, packs, kind, given, embeds):
+    """Embedded, each of two DATs has its own text; linked, one file cannot hold both."""
+    design = {"standalone": given, "operators": [
+        {"name": name, "type": "text", "family": "DAT", "text": text, "file": "t.py"}
+        for name, text in (("t1", "x = 1"), ("t2", "x = 2"))]}
+    answer = _build(tmp_path, "p", kind, design)
+    assert (answer["status"] == "SUCCESS") is embeds, answer
+    verdict = json.loads(asyncio.run(server.call_tool("td_validate", {"network": design}))[0].text)
+    assert verdict["valid"] is embeds, verdict
+
+
+@KINDS
 @ROUTES
 @pytest.mark.parametrize("given", NEITHER, ids=repr)
 def test_what_is_neither_is_refused(tmp_path, packs, kind, route, given):

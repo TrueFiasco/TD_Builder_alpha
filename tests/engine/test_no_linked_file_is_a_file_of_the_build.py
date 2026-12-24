@@ -326,6 +326,18 @@ def test_standalone_given_as_null_is_like_leaving_it_out():
     assert _judged(_linked(*operators)) == ([], {})
 
 
+@KINDS
+@pytest.mark.parametrize("other", ["Notes.TXT", "./notes.txt", "notes.txt.", "notes.txt "])
+def test_two_ways_to_write_one_file_hold_one_text(tmp_path, packs, kind, other):
+    """Ticket 97's rule for two DATs that name one file, with the names Windows shortens."""
+    design = _linked(_dat("notes.txt", "a"), _dat(other, "b", content="another text"))
+    refused, _warned = _judged(design)
+    assert len(refused) == 1 and "'a' and 'b' both name the file" in refused[0], refused
+    answer = _build(tmp_path, "glow", kind, design)
+    assert answer["status"] == "ERROR" and answer["message"] == refused[0], answer
+    assert _tree(tmp_path) == {}
+
+
 @pytest.mark.requires_kb
 def test_the_tool_itself_says_so(server):
     def judged(file):

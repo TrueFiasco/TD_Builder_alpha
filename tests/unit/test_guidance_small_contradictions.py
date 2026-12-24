@@ -122,7 +122,7 @@ def test_the_taught_names_are_the_builders_own():
     assert re.search(r'SCRIPT_FIELDS = \([^)]*"content"', parts) and re.search(
         r'ROWS_FIELDS = \("content"', parts), "the builder no longer reads a DAT's `content`"
     bridge = _read(BRIDGE)
-    for call in ("_PARTS.docked_text(", "_PARTS.dat_script(", "_PARTS.dat_rows("):
+    for call in ("_PARTS.docked_text(", "_PARTS.dat_script(", "_PARTS.table_places("):
         assert call in bridge, f"the builder no longer reads its text fields through {call}"
     server = re.sub(r'"\s*\n\s*"', "", _read(SERVER))  # join adjacent string literals
     assert "GLSL ops take the shader in `shader`" in server

@@ -1700,7 +1700,9 @@
     Then it is called gone only when its operator is still at its path; when it is not, the
     answer says "Moved or deleted with its operator". What a delete tool deleted is gone. At
     most 20,000 pairs of an old and a new problem are compared and ten components looked up;
-    the old problems beyond that are counted in a sentence of their own.
+    the old problems beyond that are counted in a sentence of their own, and so are those
+    that cannot be told from one that moved. A problem is known again too when its message
+    holds a relative path and its operator moves to another component.
   - The failure of a DAT's callback is not called gone while the DAT may still be there
     (ticket 297). TouchDesigner drops it as soon as the DAT's text is written, also when the
     same broken text is, and reports it again only when the callback runs. The answer now says

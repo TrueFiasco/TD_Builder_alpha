@@ -389,6 +389,19 @@ def test_one_script_in_both_fields_is_built_as_before(tmp_path, tox):
     assert _text(where / "d1_callbacks.text") == SCRIPT and _text(where / "d1.text") == SCRIPT
 
 
+@pytest.mark.parametrize("other", [["a", "b"], 5, {"a": 1}],
+                         ids=["a list", "a number", "an object"])
+def test_what_is_no_script_in_callbacks_is_refused_once(tmp_path, other):
+    """A list, a number or an object in ``callbacks`` has a sentence of its own. The script
+    beside it is no second script, so nothing says "only "callbacks" would be built"."""
+    design = _design(_op("script", script=SCRIPT, callbacks=other))
+    problems = _settle(design).problems
+    assert len(problems) == 1, problems
+    assert "'d1'" in problems[0] and '"callbacks"' in problems[0]
+    assert 'only "callbacks" would be built' not in problems[0]
+    assert problems[0] in _refusal(tmp_path, design)
+
+
 def test_a_script_chop_was_refused_so_already(tmp_path):
     """The DAT now answers as the Script CHOP always did."""
     design = _design(_op("script", "CHOP", "s1", script=SCRIPT, callbacks=OTHER))

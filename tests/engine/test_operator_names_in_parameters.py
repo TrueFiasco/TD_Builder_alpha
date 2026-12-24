@@ -494,6 +494,39 @@ def test_both_tools_say_it_once(server, tmp_path, monkeypatch):
     assert answer["warnings"].count(LEAVES) == 1, answer
 
 
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("deep", [False, True], ids=["at the top", "in a component"])
+@pytest.mark.parametrize("mode", ["toe", "tox"])
+def test_neither_tool_names_what_only_touchdesigner_can_make(server, tmp_path, monkeypatch, mode,
+                                                             deep):
+    """Ticket 290, the four designs of the finding in one: the copies of two Replicator COMPs,
+    named by a Select TOP and a Panel CHOP, and the inside of a component a .tox fills. The
+    one name nobody makes is still said, by both tools."""
+    monkeypatch.undo()                                  # the installed KB, not the stand-in
+    ops = [_op("r", "replicator", "COMP", template="t", master="m"),
+           _op("r2", "replicator", "COMP", template="t", master="m", opprefix="cell"),
+           {**_op("t", "table", "DAT"), "rows": [["a"], ["b"]]},
+           {**_op("m", "base", "COMP"), "operators": [_op("out1", "out", "TOP")]},
+           {**_op("b", "base", "COMP", externaltox="made/comp.tox"),
+            "operators": [_op("n1", "noise", "TOP")]},
+           _op("s1", "select", "TOP", top="item1/out1"),
+           _op("s2", "select", "TOP", top="cell1/out1"),
+           _op("p1", "panel", "CHOP", component="item1"),
+           _op("s3", "select", "TOP", top="b/out1"),
+           _op("s4", "select", "TOP", top="itme1/out1")]
+    design = {"operators": [{**_op("c", "base", "COMP"), "operators": ops}] if deep else ops}
+    verdict = json.loads(asyncio.run(server.call_tool(
+        "td_validate", {"network": copy.deepcopy(design)}))[0].text)
+    with _no_collapse():
+        answer = json.loads(asyncio.run(server.call_tool("td_build_project", {
+            "project_name": "p", "output_dir": str(tmp_path), "mode": mode,
+            "network_design": copy.deepcopy(design)}))[0].text)
+    assert verdict["valid"] is True and answer["status"] == "SUCCESS", (verdict, answer)
+    for warned in ([w["message"] for w in verdict["warnings"]], answer["warnings"]):
+        said, = [w for w in warned if "finds no operator" in w]
+        assert "'itme1/out1'" in said
+
+
 # ---------------------------------------------------------------------------
 # The guidance says the rule once, and its examples find what they say
 # ---------------------------------------------------------------------------

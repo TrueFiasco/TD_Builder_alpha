@@ -45,7 +45,9 @@ parameter names, and the build sets that parameter from the operator's first wir
   * only from the family the parameter reads (``sets_source``): two of these operators have
     an input of their own, CHOP to SOP for a SOP and TOP to CHOP for a CHOP (ticket 174);
   * a wire and a parameter that name two operators are refused (``two_sources``): only the
-    parameter counts, so the wire would be lost without a word.
+    parameter counts, so the wire would be lost without a word;
+  * out of a component, also a registered palette component, the operator is the Out op the
+    wire takes, and its family the one that counts (``taken``; ticket 238).
 
 A component the design defines (a node with operators listed inside it). TouchDesigner
 joins only operators that share a parent, so a wire enters such a component through one
@@ -888,10 +890,13 @@ def _may_be_one(named: str, home: List[str], wired: List[str], top_names) -> boo
     return all(a == b for a, b in zip(at, wired))
 
 
-def two_sources(target: str, optype: str, reference: str, named: str, w: dict) -> str:
-    """A conversion operator whose wire and source parameter name two operators."""
+def two_sources(target: str, optype: str, reference: str, named: str, w: dict,
+                out_op: Optional[str] = None) -> str:
+    """A conversion operator whose wire and source parameter name two operators. ``out_op``:
+    the one the build takes, of a component whose wire names none."""
+    source = w["from"] + (f"/{out_op}" if out_op else "")
     return (f"Connection {w['label']} and the \"{reference}\" parameter of '{target}' "
-            f"({optype}) name two operators, '{w['from']}' and '{named}'. It reads only the "
+            f"({optype}) name two operators, '{source}' and '{named}'. It reads only the "
             f"one its parameter names, so the wire would do nothing. Remove the wire, or "
             f"leave \"{reference}\" out and the wire sets it.")
 
@@ -1092,25 +1097,12 @@ def design_wire_problems(design: dict,
                          and _design.parent_name(o["parent"]) == parent), None) if top else None
 
         def source_of(w):
-            """(family, Out op name) of the operator a wire comes from, on this level or
-            above it: for a component the design defines, of the Out op the wire takes,
-            whose name is None unless the wire leaves it to the build. The family is ""
-            when it is not known: of a component that is loaded, of a name that is no node
-            of its level, and above the design."""
-            s, up, there = w["source"], ups(w["source"]), from_parent(w)
-            if there is not None and s[0] not in defined and not is_reference(there):
-                return family_of(there, scope_name), None
-            if up > len(outer) or up == len(s):
-                return "", None
-            (level, made), s = outer[-up] if up else (nodes, defined), s[up:]
-            source = level.get(s[0]) or {}
-            if s[0] not in made:
-                known = source and not is_reference(source)
-                return (family_of(source, scope_name) if known else ""), None
-            outs = [e for e in _design.connectors(source, listed)[1]
-                    if len(s) == 1 or e["name"] == s[1]]
-            return (outs[0]["family"] if outs else "",
-                    outs[0]["name"] if len(s) == 1 and len(outs) == 1 else None)
+            """(family, Out op name) of the operator a wire comes from, by ``taken``. The
+            family is "" when it is not known. The name is None unless the wire leaves the Out
+            op to the build, and there is one it takes."""
+            family, outs, _, _ = taken(w) or ("", (), "", None)
+            left_open = len(w["source"]) == ups(w["source"]) + 1 and len(outs) == 1
+            return family or "", outs[0] if left_open else None
 
         def no_source(node, ws, lim):
             """Whether nothing gives a conversion operator its source."""
@@ -1134,9 +1126,13 @@ def design_wire_problems(design: dict,
             node = standing(name, home)
             return family_of(node, scope_name) if node else ""
 
-        def out_end(w):
-            """(family, how to name it) of a wire's source; None when that is not known, or
-            said elsewhere."""
+        def taken(w):
+            """(family, the Out ops it can be, the path, the node of that end) of the operator a
+            wire comes from, on this level or above it. Of a component, that is the Out op the
+            wire takes: of one the design defines, of a registered palette component, and of an
+            external .tox the build has read. The node is the design's own object of that end
+            (the Out op of a component the design defines), {} when the design has none. None
+            when it is not known, or said elsewhere."""
             s, up = w["source"], ups(w["source"])
             if up > len(outer) or up == len(s):
                 return None     # above the design
@@ -1144,27 +1140,34 @@ def design_wire_problems(design: dict,
             node = (level.get(head) if up else standing(head, w.get("home"))) or {}
             inner = "/".join(inner)
             shown = "/".join(s[:up + 1]) if up else path_of(head)
-            known = connectors_of(head) if not up else component_inputs(node) \
-                if component_inputs and is_reference(node) else None
+            known = component_inputs(node) if component_inputs and is_reference(node) else None
             if head in parents and not up:
-                name, family, node = inner, family_at(inner, head), standing(inner, head)
-            elif head in made:
-                name, family, node = next(((e["name"], e["family"], e["node"])
-                                           for e in _design.connectors(node, listed)[1]
-                                           if not inner or e["name"] == inner), ("", "", {}))
-            elif known:
+                return family_at(inner, head), [inner], shown, standing(inner, head)
+            if head in made:
+                outs = [e for e in _design.connectors(node, listed)[1]
+                        if not inner or e["name"] == inner]
+                return (outs[0]["family"] if outs else "", [e["name"] for e in outs], shown,
+                        outs[0]["node"] if outs else {})
+            if known:
                 name = out_of_loaded(head, "", known[3], known[1], inner or None, "")[0]
-                family = known[5].get(name)
-            elif is_reference(node):
+                return known[5].get(name), [name] if name else [], shown, {}
+            if is_reference(node):
                 return None
-            else:
-                name, family = "", family_of(node, scope_name) if node else ""
-                if not node and ("/".join([*scope_label.split("/")[:-up], head]) in (docked or {})
-                                 if up else head in helpers):
-                    family = "DAT"      # a helper DAT the build docks
-                if inner and (family == "COMP" or not out_suffix(inner)):
-                    return None
-            return _end(family, f"'{shown}' (Out op '{name}' is {family})" if name else
+            family = family_of(node, scope_name) if node else ""
+            if not node and ("/".join([*scope_label.split("/")[:-up], head]) in (docked or {})
+                             if up else head in helpers):
+                family = "DAT"      # a helper DAT the build docks
+            if inner and (family == "COMP" or not out_suffix(inner)):
+                return None
+            return family, [], shown, node
+
+        def out_end(w):
+            """(family, how to name it, the word of a guessed family) of a wire's source
+            (``_end``); None as ``taken`` says."""
+            family, outs, shown, node = taken(w) or (None, None, None, None)
+            if outs is None:
+                return None
+            return _end(family, f"'{shown}' (Out op '{outs[0]}' is {family})" if outs else
                         f"'{shown}' ({family})", node)
 
         def in_end(name, in_op):
@@ -1261,7 +1264,7 @@ def design_wire_problems(design: dict,
                 if lim[2] and family != lim[3].upper():
                     continue
                 if not _may_be_one(named, home(node), wired, top_names):
-                    return two_sources(shown, lim[0], lim[3], named, w)
+                    return two_sources(shown, lim[0], lim[3], named, w, out_op)
             return None
 
         def path_of(name):

@@ -288,6 +288,16 @@ REFUSED = {
         {"operators": [{"name": "k8", "external_tox": "lib/x.tox",
                         "connections": [{"from": "in1", "to": "out1"}]}]},
         ["'k8' loads its inside from 'lib/x.tox'", "wires"]),
+    # td_validate called it valid, and the build stopped after it had begun to write
+    "files that are not below the output folder": (
+        {"operators": [_op("f1", "DAT:text", content="x", file="../x.txt"),
+                       _op("f2", "DAT:text", file="C:\\x.txt"),
+                       _op("f3", "DAT:table", rows=[["a"]], parameters={"file": "/x.tsv"}),
+                       _op("f4", "COMP:base", operators=[_op("f5", "DAT:text", file=".")])]},
+        ["'f1': file path '../x.txt' refused (it contains '..')",
+         "'f2': file path 'C:\\x.txt' refused (it names a drive)",
+         "'f3': file path '/x.tsv' refused (it is absolute)",
+         "'f5': file path '.' refused (it lands outside the output folder)"]),
     "two lists of wires": (
         {"operators": [_op("k9", "COMP:base", operators=[_op("a", "TOP:noise"),
                                                          _op("b", "TOP:null")],
@@ -382,6 +392,18 @@ def test_two_texts_for_one_file_name_both_dats(tmp_path, tox):
 @pytest.mark.requires_kb
 def test_both_tools_refuse_two_texts_for_one_file(server, tmp_path):
     assert "both name the file" in refused(server, tmp_path, TWO_TEXTS)
+
+
+@pytest.mark.requires_kb
+def test_a_list_given_to_a_menu_is_no_python_error(server, tmp_path):
+    """The builder knows other words for the entries of some menus and looked the list up
+    among them: td_validate said valid, and the build ended in "unhashable type: 'list'". A
+    list for a parameter that has no components is written as text, and the build says so."""
+    design = {"operators": [_op("n1", "TOP:noise", parameters={"type": [1]})]}
+    for top in built(server, tmp_path, design).values():
+        assert parm(top / "n1.parm")["type"] == "0 [1]"
+    _top, b = run(tmp_path / "alone", design, True)
+    assert any("'type' was given a list" in w for w in b.build_warnings), b.build_warnings
 
 
 # ---------------------------------------------------------------------------

@@ -638,35 +638,21 @@ _NODE_KEYS = frozenset((
 _DATS_WITH_READ_ENCODING = frozenset((
     "DAT:text", "DAT:table", "DAT:filein", "DAT:execute", "DAT:chopexec", "DAT:datexec",
     "DAT:opexec", "DAT:panelexec", "DAT:parexec", "DAT:pargroupexec"))
-_DRIVE_RE = re.compile(r"^[A-Za-z]:")
-
 
 _truthy = _DESIGN.truthy     # a design toggle as true or false
 
 
 def _checked_relative_file(op_name: str, path, output_dir: Path) -> str:
-    """The design's DAT `file` path, backslashes normalised to '/', or a ValueError that
-    names the operator and the path. Refused: absolute (incl. //server and \\\\server
-    UNC), a drive letter, any '..' segment, anything that lands outside the output
-    folder. Refused, never clamped: a silently rewritten path links the wrong file."""
-    raw = str(path)
-    rel = raw.replace("\\", "/")
-    why = None
-    if rel.startswith("/"):
-        why = "it is absolute"
-    elif _DRIVE_RE.match(rel):
-        why = "it names a drive"
-    elif ".." in rel.split("/"):
-        why = "it contains '..'"
-    else:
-        root = Path(output_dir).resolve()
-        target = (root / rel).resolve()
-        if target == root or root not in target.parents:
-            why = "it lands outside the output folder"
-    if why:
-        raise ValueError(
-            f"operator '{op_name}': file path '{raw}' refused ({why}). Give a path "
-            f"relative to the output folder with forward slashes, e.g. 'shaders/{op_name}.glsl'.")
+    """The design's DAT `file` path with '/' for '\\', or a ValueError that names the
+    operator and the path. What is wrong with a path is core/design_parts.py's to say, for
+    td_validate too, before anything is written; only the disk shows a link that leads out
+    of the output folder."""
+    rel, wrong = _PARTS.relative_file(op_name, path)
+    root = Path(output_dir).resolve()
+    if not wrong and root not in (root / rel).resolve().parents:
+        wrong = _PARTS.file_refused(op_name, path, "it lands outside the output folder")
+    if wrong:
+        raise ValueError(wrong)
     return rel
 
 
@@ -732,10 +718,19 @@ class ToeBuilderBridge:
         logger.info(msg)
 
     def _guard(self, artifact: str = None) -> OutputGuard:
-        """The output folder as this build sees it: replacing a file the builder did not
-        last write keeps a Backup/ copy first and says so in build_warnings."""
-        return OutputGuard(self.output_dir, artifact or self._artifact or "(unnamed)",
-                           self._warn, self.log)
+        """The output folder as this build sees it, one for the whole build: it holds the
+        files the build links until the built file exists. Replacing a file the builder did
+        not last write, or one another project links, keeps a Backup/ copy first and says so
+        in build_warnings."""
+        if self._output is None:
+            self._output = OutputGuard(self.output_dir, artifact or self._artifact or "(unnamed)",
+                                       self._warn, self.log)
+        return self._output
+
+    def files_not_written(self) -> list:
+        """The files a linked build that made no file has not written (ticket 208): what
+        was in the output folder is as it was."""
+        return sorted(self._guard().planned())
 
     def _fresh_working_folder(self, artifact: str) -> Path:
         """The empty working folder `<artifact>.dir` this build writes into ("clock.toe" ->
@@ -1703,8 +1698,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         # (core/param_names.item_list_names, which core/design_parts.writer_params asks too)
         params, twice = _NAMES.item_list_names(td_type, params, resolve_param_name)
         if twice:
-            raise ValueError(f"'{name}': '{twice[0]}' and '{twice[1]}' are the same "
-                             f"parameter; give it once.")
+            raise ValueError(_ITEM_LISTS.same_field(name, *twice))
         cparm, rest, values, errors, warnings = _ITEM_LISTS.take(td_type, params, name)
         if errors:
             raise ValueError(" ".join(errors))
@@ -1726,6 +1720,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
 
     def _reset_file_tracking(self):
         """Start one build's record of the files it links or finds (ticket 72)."""
+        self._output = None            # this build's OutputGuard, made when first asked for
         self._linked_files = []        # relative paths a linked build links (files_needed)
         # Standalone builds: files on disk this build could have linked and did not use,
         # and the ones a warning already names (_report_unused_files leaves those out).
@@ -1797,13 +1792,16 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         """Ticket 72: a standalone build over an earlier linked build's files says that it
         no longer uses them, and leaves them in place. The files are the ones this design
         would link, plus any the output folder's record says an earlier build of this same
-        file wrote (an operator renamed since); a file a warning already names is left out."""
+        file wrote (an operator renamed since); a file a warning already names is left out,
+        and so is one that another built file in the folder links (ticket 208)."""
         if not self.standalone:
             return
+        guard = self._guard()
         found = list(self._unused_files)
-        found += [rel for rel in self._guard().recorded()
+        found += [rel for rel in guard.recorded()
                   if rel != self._artifact and (self.output_dir / rel).is_file()]
-        unused = sorted({r for r in found if r not in self._files_spoken_for})
+        unused = sorted({r for r in found if r not in self._files_spoken_for
+                         and not guard.linked_by(r, same_project=True)})
         if not unused:
             return
         folders = sorted({r.split("/")[0] + "/" if "/" in r else r for r in unused})
@@ -1839,9 +1837,9 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         design gives the DAT, if any; returns what to embed in it.
 
         Linked build ("standalone": false): write `file` (+ `syncfile on`/`loadonstart
-        on` when synced) into the .parm and the file under the output folder -- the
-        design's text when it has some, else an existing file is kept untouched, else an
-        empty file is created.
+        on` when synced) into the .parm, and hold the file for the output folder
+        (output_guard: it goes there once the built file exists) -- the design's text when
+        it has some, else an existing file is kept untouched, else an empty file is created.
         Standalone build (the default, ticket 72): nothing is linked or written; the
         design's text (or, failing that, the existing file's) is embedded in the DAT, and
         build_warnings says so."""
@@ -1868,14 +1866,15 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         if td_type in _DATS_WITH_READ_ENCODING and \
                 not any(ln.startswith("defaultreadencoding ") for ln in parm_lines):
             parm_lines.append(_parm_line("defaultreadencoding", 0, "utf8"))
-        # The design's text wins, but a file changed since the builder wrote it is kept
-        # as a Backup/ copy first (output_guard), and the build's warnings say where.
+        # The design's text wins, but a file changed since the builder wrote it, or one
+        # another project links, is kept as a Backup/ copy first (output_guard), and the
+        # build's warnings say where.
         if text is not None:
-            self._guard().write(rel, text.encode("utf-8"))
-        elif fpath.exists():
+            self._guard().plan(rel, text.encode("utf-8"))
+        elif self._guard().has(rel):
             self.log(f"    {name}: keeping existing {rel} (design gives no text)")
         else:
-            self._guard().write(rel, b"")
+            self._guard().plan(rel, b"")
         self._linked_files.append(rel)
         return held
 
@@ -1959,17 +1958,22 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                 authored = self._authored_for_role(op, spec.get("role", ""), allow_generic=not has_pixel)
                 n = (f"DAT:{dat}\ntile {ix} {iy} {TILE_W} {TILE_H}\nflags =  {flags} parlanguage 0\n"
                      f"color 0.67 0.67 0.67 \ndock {host_name}\nend\n")
+                # Its file in a linked build: the usual name, or one of its own where that
+                # one holds another text, of this design (ticket 97) or of another project
+                # in the folder (ticket 208, output_guard).
+                rel = (parts.linked_as.get((id(op), spec.get("suffix", "")))
+                       if parts is not None else None) or _PARTS.linked_name(spec, child)
                 if self.standalone:
                     # A standalone build (the default, ticket 72) carries its text inside
                     # the DAT, nothing linked. An on-disk file is NOT read here: the builder
                     # picked this file name, and in a shared output folder it may belong to
                     # an unrelated earlier build of an op with the same name.
                     body = authored or spec.get("stub", "")
-                    rel = _PARTS.linked_name(spec, child)
                     found = self.output_dir / rel
                     if found.is_file():
                         self._unused_files.append(rel)
-                    if not authored and found.is_file():
+                    if not authored and found.is_file() and \
+                            not self._guard().linked_by(rel, same_project=True):
                         try:
                             edited = found.read_bytes().decode("utf-8") != spec.get("stub", "")
                         except (OSError, UnicodeDecodeError):
@@ -1989,23 +1993,18 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
                         self._write_binary_table(f"{child_rel}.table", body)
                     parm = "?\n"
                 else:
-                    # (another file where the usual one holds another text, ticket 97)
-                    rel = (parts.linked_as.get((id(op), spec.get("suffix", "")))
-                           if parts is not None else None) or _PARTS.linked_name(spec, child)
-                    fpath = self.output_dir / rel
+                    guard = self._guard()
+                    data = _PARTS.linked_bytes(authored or spec.get("stub", ""), dat == "table")
                     # Design-authored content is the source of truth. When the design carries
                     # none, an existing on-disk file is syncfile-authored work (a hand-edited
                     # shader/script from a prior build) -- preserve it, never re-stub it.
                     # Replacing a file the builder did not last write keeps a Backup/ copy
                     # first (output_guard) and the build's warnings say where.
-                    if authored:
-                        self._guard().write(rel, (_PARTS.table_file_text(authored) if dat == "table"
-                                                  else authored).encode("utf-8"))
-                    elif fpath.exists():
-                        self.log(f"    [docking] {host_name}: keeping existing {fpath.name} "
-                                 f"(design authors no {spec.get('role') or dat} content; not re-stubbing)")
+                    if authored or not guard.has(rel):
+                        guard.plan(rel, data)
                     else:
-                        self._guard().write(rel, spec.get("stub", "").encode("utf-8"))
+                        self.log(f"    [docking] {host_name}: keeping existing {rel} "
+                                 f"(design authors no {spec.get('role') or dat} content; not re-stubbing)")
                     # Relative path (ticket 17): TD resolves it against the open project's
                     # folder. _parm_line still quotes it if the name carries a space.
                     self._linked_files.append(rel)
@@ -2641,7 +2640,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         self._place_root = str((meta if isinstance(meta, dict) else {}).get("root_comp")
                                or "project1")     # the root td_validate names a path from
         parts = _PARTS.settle(network, as_tox=as_tox, root=root,
-                              roots=self._listed_roots(), specs=_load_docked_dats())
+                              roots=self._listed_roots(), specs=_load_docked_dats(),
+                              place=self._guard().place)
         if parts.problems:
             raise ValueError(" ".join(parts.problems))
         self._inputs_at = _WIRES.inputs_at(network, parts.design.copies)
@@ -2673,10 +2673,9 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         parts = getattr(self, "_parts", None)
         if parts is None:           # a direct call that skipped the build's entry point
             return
-        lost = _PARTS.missing(parts, self.project_dir, self.output_dir)
+        lost = _PARTS.missing(parts, self.project_dir, self._guard().planned())
         if lost:
-            raise ValueError(_PARTS.lost_parts_message(lost, self._artifact or "",
-                                                       self._linked_files))
+            raise ValueError(_PARTS.lost_parts_message(lost, self._artifact or ""))
 
     def _raise_on_unwritten_wires(self):
         """Fail the build when a declared wire is not in the file. Such a wire used to
@@ -3294,19 +3293,33 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             self.log(f"[ERROR] {td_tool_missing_error('toecollapse')}")
             return None
 
-        # The previous .toe is set aside (kept under Backup/ if it was opened and saved
-        # since the builder wrote it) and put back if the collapse does not produce one.
-        guard = self._guard(toe_path.name)
-        token = guard.set_aside(toe_path.name)
-        made = None
+        return self._pack(toe_path, lambda: self._run_toecollapse(
+            toecollapse, project_name, toe_path))
+
+    def _pack(self, path: Path, collapse) -> Optional[Path]:
+        """Make the built file with `collapse`, then put the files it links in place: all of
+        it or none (ticket 208). The previous built file is set aside (kept under Backup/ if
+        it was opened and saved since the builder wrote it) and put back if the build ends
+        here in any other way than with a finished file: no file from the collapse, an error
+        out of it, a linked file that cannot be written."""
+        guard = self._guard(path.name)
+        done = None
         try:
-            made = self._run_toecollapse(toecollapse, project_name, toe_path)
-        finally:
-            if made:
-                guard.settle(token, toe_path.name)
-            else:
-                guard.restore(token)
-        return made
+            token = guard.set_aside(path.name)
+            try:
+                made = collapse()
+                if made:
+                    guard.commit(self._linked_files)
+                    done = made
+            finally:
+                if done:
+                    guard.settle(token, path.name)
+                else:
+                    guard.restore(token, path.name)
+        except Exception as e:
+            e.files_not_written = self.files_not_written()      # for the answer (design_build)
+            raise
+        return done
 
     def _run_toecollapse(self, toecollapse, project_name: str, toe_path: Path) -> Optional[Path]:
         """Pack and check the .toe: None when toecollapse failed; a file that lacks an entry

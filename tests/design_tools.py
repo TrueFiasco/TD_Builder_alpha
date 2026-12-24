@@ -165,12 +165,17 @@ def joined(designs: dict) -> dict:
 def builder(folder, tox):
     from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
     from meta_agentic.execution.tox_builder import ToxBuilder
+
+    def packed(_name):
+        """No built file, but the files it links: a build puts them in place once it is
+        packed (ticket 208)."""
+        b._guard().commit(b._linked_files)
     if tox:
         b = ToxBuilder(str(folder), verbose=False)
-        b._collapse_tox = lambda name: None
+        b._collapse_tox = packed
     else:
         b = ToeBuilderBridge(str(folder), verbose=False)
-        b._collapse = lambda name: None
+        b._collapse = packed
     return b
 
 
@@ -218,6 +223,7 @@ def build(server, folder, design, mode, route="network_design", **more) -> dict:
         def collapse(self, name):
             path = Path(self.output_dir) / f"{name}.{ext}"
             path.write_bytes(b"placeholder for a collapsed file " * 4)
+            self._guard().commit(self._linked_files)
             return path
         return collapse
 

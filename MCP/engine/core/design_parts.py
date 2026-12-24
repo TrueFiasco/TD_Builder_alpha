@@ -69,6 +69,7 @@ of the writer is a lost part and not a fault both have.
 """
 from __future__ import annotations
 
+import itertools
 import posixpath
 import re
 import struct
@@ -249,6 +250,11 @@ def table_file_text(value) -> str:
     return "".join("\t".join(row) + "\n" for row in table_rows(value))
 
 
+def linked_bytes(value, table: bool) -> bytes:
+    """What a linked build writes into the file of a DAT that holds ``value``."""
+    return (table_file_text(value) if table else value).encode("utf-8")
+
+
 def rows_problem(value, whose: str, where: str) -> Optional[str]:
     """The sentence for rows no build can read, or None: rows given as objects. Whether
     their keys are a row of the table is the author's to say."""
@@ -300,6 +306,11 @@ def one_file(name: str) -> str:
     return "".join(c.upper() if len(c.upper()) == 1 else c for c in str(name))
 
 
+def _file_key(path) -> str:
+    """``path``, below the output folder, in the one spelling of a file."""
+    return one_file(posixpath.normpath(str(path).replace("\\", "/")))
+
+
 # --------------------------------------------------------------------------------------
 # The parts of a design
 # --------------------------------------------------------------------------------------
@@ -339,8 +350,9 @@ class Parts:
                    default text of that operator's helper (ticket 167)
     ``docked_as``  {(id(an operator), suffix): name}: the helper DAT the build makes
                    under the name the operator's link parameter gives
-    ``linked_as``  {(id(an operator), suffix): path}: in a linked build, the file of a
-                   helper DAT whose usual file (``linked_name``) holds another text
+    ``linked_as``  {(id(an operator), suffix): path}: the file of a helper DAT whose usual
+                   file (``linked_name``) holds another text, one of this design or of
+                   another project in the output folder
     """
 
     def __init__(self, design):
@@ -742,6 +754,31 @@ def _named_file(node) -> Optional[str]:
     return node.raw.get("file") or taken.get("file")
 
 
+def file_refused(name: str, path, why: str) -> str:
+    return (f"operator '{name}': file path '{path}' refused ({why}). Give a path relative to "
+            f"the output folder with forward slashes, e.g. 'shaders/{name}.glsl'.")
+
+
+def relative_file(name: str, path) -> Tuple[str, Optional[str]]:
+    """The path the design gives the ``file`` of the DAT ``name``, with forward slashes, and
+    the sentence for one that is not below the output folder, or None. Refused and never
+    mended: a path rewritten without a word links the wrong file."""
+    rel = str(path).replace("\\", "/")
+    why = ("it is absolute" if rel.startswith("/") else
+           "it names a drive" if re.match(r"[A-Za-z]:", rel) else
+           "it contains '..'" if ".." in rel.split("/") else
+           "it lands outside the output folder" if posixpath.normpath(rel) == "." else None)
+    return rel, why and file_refused(name, path, why)
+
+
+def _file_problems(tree) -> List[str]:
+    """One sentence for each DAT whose ``file`` is not below the output folder, in an
+    embedded build too: it reads the file when the design gives no text."""
+    named = [(node.name, _named_file(node)) for node in tree.in_design_order() if is_dat(node)]
+    said = [relative_file(name, path)[1] for name, path in named if path]
+    return [sentence for sentence in said if sentence]
+
+
 def _takes_default_text(host, own, spec: dict, link, table_data) -> bool:
     """``own``, the design's node with the name of a helper of ``host``, is that helper
     and has no text from anywhere: the build gives it the text TouchDesigner puts in a
@@ -840,11 +877,13 @@ def _adapted(tree, specs: dict) -> list:
 
 
 def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
-           roots=None, specs: Optional[dict] = None) -> Parts:
+           roots=None, specs: Optional[dict] = None, place=None) -> Parts:
     """Read ``design`` (``design.read``, same arguments) and work out what a build of it
     writes: ``Parts``. ``specs`` is the docked-DAT table, keyed by token
-    (``node_layout.load_docked_specs()`` when left out). Quiet: a design that cannot be
-    walked gives no parts and no problems, and the other checks name what is wrong.
+    (``node_layout.load_docked_specs()`` when left out). ``place`` is what a build asks its
+    output folder for a file name (``OutputGuard.place``); td_validate has none. Quiet: a
+    design that cannot be walked gives no parts and no problems, and the other checks name
+    what is wrong.
 
     The checks walk the design in the order it lists its nodes (``in_design_order``), so a
     ``.toe`` and a ``.tox`` are refused in the same words in the same order."""
@@ -863,10 +902,12 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         parts.problems.extend([wrong] if wrong else [])
         parts.problems.extend(_unread_problems(tree))
         parts.problems.extend(_value_problems(tree))
+        parts.problems.extend(_file_problems(tree))
         helpers = _settle_texts(parts, specs)
         parts.problems.extend(_same_name_problems(tree, helpers))
-        if not _design.truthy(tree.network.get("standalone", True)):
-            _settle_files(parts, specs)
+        linked = not _design.truthy(tree.network.get("standalone", True))
+        if linked or place:
+            _settle_files(parts, specs, place, parts.problems if linked else [])
     except Exception:  # noqa: BLE001 -- a design no reader can walk; the build names it
         pass
     return parts
@@ -1168,25 +1209,26 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
     return [(scope, name, hosts[0][0].name) for (scope, name), hosts in made.items()]
 
 
-def _settle_files(parts: Parts, specs: dict) -> None:
+def _settle_files(parts: Parts, specs: dict, place, problems: List[str]) -> None:
     """The files of a linked build (``"standalone": false``), which keeps the text of each
     helper DAT, and of each DAT that names a ``file``, in the output folder and not in the
     DAT. One file holds one text. Two components may each have a ``glsl1``: the first
     keeps the usual name, ``shaders/glsl1_pixel.glsl``, and one with another text gets a
-    file under its component's path (``Parts.linked_as``)."""
+    file under its component's path (``Parts.linked_as``). ``place`` (``settle``) has the
+    word on each name: another project's file in that folder is left to it (ticket 208).
+
+    An embedded build has none of these files. It asks for the names, to say which of an
+    earlier linked build it leaves unread; the ``problems`` are not its own."""
     tree = parts.design
     texts = {t.dat: t for t in parts.texts}
-    holds: Dict[str, tuple] = {}      # the file, without its capitals -> (what is in it, whose)
-
-    def key(path) -> str:
-        return one_file(posixpath.normpath(str(path).replace("\\", "/")))
+    holds: Dict[str, tuple] = {}      # _file_key(the file) -> (what is in it, whose)
 
     def content(text):
         rows = text.kind == "table"
         if rows and isinstance(text.value, list) and any(
                 c in cell for row in table_rows(text.value) for cell in row for c in "\t\n\r"):
             name = text.dat.rpartition("/")[2]
-            parts.problems.append(
+            problems.append(
                 f"A cell in the rows of '{name}' holds a tab or a line end, and a build with "
                 f"\"standalone\": false keeps the table in a tab-separated file, which cannot "
                 f"hold it. Take it out of the cell, or leave \"standalone\" out: the table is "
@@ -1199,9 +1241,9 @@ def _settle_files(parts: Parts, specs: dict) -> None:
         if not named or text is None:
             continue
         mine = content(text)
-        before = holds.setdefault(key(named), (mine, node.name))
+        before = holds.setdefault(_file_key(named), (mine, node.name))
         if before[0] != mine:
-            parts.problems.append(
+            problems.append(
                 f"'{before[1]}' and '{node.name}' both name the file '{named}' and carry two "
                 f"texts, and one file holds one text. Give each a file of its own.")
     beside = _by_scope(tree)
@@ -1213,16 +1255,24 @@ def _settle_files(parts: Parts, specs: dict) -> None:
                 continue              # the design's own DAT: no helper is made
             text = texts.get("/".join((tree.root,) + node.scope + (child,)))
             mine = content(text) if text is not None else ("default", spec.get("stub", ""))
-            path, tries = linked_name(spec, child), 1
-            while holds.get(key(path), (mine,))[0] != mine:
-                folder = "/".join((spec["file_dir"],) + node.scope) if tries == 1 else \
-                    spec["file_dir"]
-                path = linked_name({**spec, "file_dir": folder},
-                                   child if tries == 1 and node.scope else f"{child}_{tries + 1}")
-                tries += 1
-            holds[key(path)] = (mine, child)
+            data = linked_bytes(spec.get("stub", "") if text is None else text.value,
+                                spec["dat"] == "table")
+            for name in _names_to_try(spec, child, node.scope):
+                path = place(name, data, authored=text is not None) if place else name
+                if holds.setdefault(_file_key(path), (mine, child))[0] == mine:
+                    break
             if path != linked_name(spec, child):
                 parts.linked_as[(id(node.raw), suffix)] = path
+
+
+def _names_to_try(spec: dict, child: str, scope: tuple):
+    """The files a helper DAT may have: the usual one, one under its component's path, then
+    numbered ones."""
+    yield linked_name(spec, child)
+    if scope:
+        yield linked_name({**spec, "file_dir": "/".join((spec["file_dir"],) + scope)}, child)
+    for n in itertools.count(2):
+        yield linked_name(spec, f"{child}_{n}")
 
 
 # --------------------------------------------------------------------------------------
@@ -1302,10 +1352,11 @@ def _linked_file(parm: Path) -> Optional[str]:
     return found.group(2) if found.group(1) is None else re.sub(r"\\(.)", r"\1", found.group(1))
 
 
-def _holds(text: Text, folder: Path, output_dir) -> bool:
-    """The DAT ``text.dat`` holds ``text.value``: in every file it takes its content from,
-    and in one at least. That is its own file in the working folder and, in a linked build
-    (``output_dir``), the file its ``.parm`` names, which TouchDesigner loads."""
+def _holds(text: Text, folder: Path, linked: dict) -> bool:
+    """The DAT ``text.dat`` holds ``text.value``: in every place it takes its content from,
+    and in one at least. That is its own file in the working folder, and the file its
+    ``.parm`` names, which TouchDesigner loads, when the build writes that one too
+    (``linked``: ``{_file_key(path): bytes}``)."""
     # (paths by text, as the builder makes them: a name is not checked or cleaned here)
     table = text.kind == "table"
     own = folder / (text.dat + (".table" if table else ".text"))
@@ -1313,12 +1364,13 @@ def _holds(text: Text, folder: Path, output_dir) -> bool:
     try:
         if own.is_file():
             found.append(read_table_file(own) if table else read_text_file(own))
-        linked = _linked_file(folder / (text.dat + ".parm")) if output_dir else None
-        if linked:
-            on_disk = (Path(output_dir) / linked).read_bytes().decode("utf-8")
+        named = _linked_file(folder / (text.dat + ".parm")) if linked else None
+        beside = linked.get(_file_key(named)) if named else None
+        if beside is not None:
+            beside = beside.decode("utf-8")
             # a table given as text is linked as it stands, the blank lines before it too
-            found.append(on_disk if not table else _cells_of(on_disk)
-                         if isinstance(text.value, str) else _trimmed(_file_rows(on_disk)))
+            found.append(beside if not table else _cells_of(beside)
+                         if isinstance(text.value, str) else _trimmed(_file_rows(beside)))
     except (OSError, ValueError, struct.error, IndexError):
         return False
     if table:
@@ -1328,14 +1380,14 @@ def _holds(text: Text, folder: Path, output_dir) -> bool:
     return bool(found) and all(got.replace("\r\n", "\n") == want for got in found)
 
 
-def missing(parts: Parts, folder, output_dir=None) -> List[str]:
+def missing(parts: Parts, folder, linked=None) -> List[str]:
     """The parts of the design that are not in the files of ``folder``, the working
     folder of a build, one phrase each: an operator with no ``.n`` file or with another
-    token on its first line, a text that is not in its DAT. ``output_dir`` is where a
-    linked build (``"standalone": false``) keeps the files its DATs name."""
+    token on its first line, a text that is not in its DAT. ``linked`` are the files a
+    linked build (``"standalone": false``) writes beside the built one,
+    ``{relative path: bytes}``: they go to disk after this check."""
     folder = Path(folder)
-    if _design.truthy(parts.design.network.get("standalone", True)):
-        output_dir = None
+    linked = {_file_key(path): data for path, data in (linked or {}).items()}
     out: List[str] = []
     for node in parts.design.walk():
         want = written_token(node)
@@ -1351,7 +1403,7 @@ def missing(parts: Parts, folder, output_dir=None) -> List[str]:
             out.append(f"the operator '{node.rel_path}' as a {want} (the file has "
                        f"{first.strip() or 'no type'})")
     for text in parts.texts:
-        if _holds(text, folder, output_dir):
+        if _holds(text, folder, linked):
             continue
         name = text.dat.rpartition("/")[2]
         carrier = text.node.name if text.node is not None else None
@@ -1361,20 +1413,15 @@ def missing(parts: Parts, folder, output_dir=None) -> List[str]:
     return out
 
 
-def lost_parts_message(lost: List[str], artifact: str = "", left=()) -> str:
+def lost_parts_message(lost: List[str], artifact: str = "") -> str:
     """The sentence a build stops with when its own check finds parts missing. What the
     design is to blame for was refused before anything was written (``settle``), so this
-    is the builder's fault, and it says so. ``left`` are the linked files it wrote into
-    the output folder."""
+    is the builder's fault, and it says so."""
     shown = "; ".join(lost[:10]) + (f"; and {len(lost) - 10} more" if len(lost) > 10 else "")
-    files = sorted(set(left))
-    kept = ", ".join(files[:10]) + (f" and {len(files) - 10} more" if len(files) > 10 else "")
     return (f"Build stopped: {len(lost)} part(s) of the design are not in what was written"
-            f"{' for ' + artifact if artifact else ''}: {shown}. "
-            + (f"No {artifact or 'project file'} was made from it. The files it links are left "
-               f"in the output folder: {kept}. " if files else "No file was made from it. ")
-            + "Each was read from the design and should have been written: the fault is the "
-              "builder's. Report it with the design.")
+            f"{' for ' + artifact if artifact else ''}: {shown}. No file was made from it. "
+            f"Each was read from the design and should have been written: the fault is the "
+            f"builder's. Report it with the design.")
 
 
 def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:

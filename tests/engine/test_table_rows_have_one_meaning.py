@@ -161,11 +161,11 @@ def test_a_linked_table_s_file_holds_its_rows_wherever_they_are_given(tmp_path, 
 def test_the_check_reads_the_linked_file_and_not_the_writer_s_word_for_it(tmp_path, monkeypatch):
     """The build is stopped, and the table named, when the file does not hold the rows."""
     from meta_agentic.execution import output_guard
-    real = output_guard.OutputGuard.write
+    real = output_guard.OutputGuard.plan
 
     def spoiled(self, rel, data):
         return real(self, rel, data.replace(b"0\t0\t0\t0\t1\n", b"") if "keys" in rel else data)
-    monkeypatch.setattr(output_guard.OutputGuard, "write", spoiled)
+    monkeypatch.setattr(output_guard.OutputGuard, "plan", spoiled)
     with pytest.raises(ValueError, match="the rows of 'ramp1_keys'"):
         run(tmp_path, {"standalone": False, "operators": [
             {"name": "ramp1", "type": "ramp", "family": "TOP", "keys": KEYS}]}, False)
@@ -180,8 +180,9 @@ def test_the_check_does_not_share_the_splitter_s_fault(tmp_path, monkeypatch):
         run(tmp_path, _design("text with Windows line ends", "content"), False)
 
 
-def test_a_stopped_linked_build_names_the_files_it_left(tmp_path, monkeypatch):
-    """"No file was made from it" stood over a folder with the linked files in it."""
+def test_a_stopped_linked_build_leaves_none_of_its_linked_files(tmp_path, monkeypatch):
+    """Finding 30: "No file was made from it" stood over a folder with the linked files in
+    it. They go there with the built file or not at all (ticket 208), so it is true."""
     from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
     real = ToeBuilderBridge._write_binary_table
     monkeypatch.setattr(ToeBuilderBridge, "_write_binary_table",
@@ -191,8 +192,9 @@ def test_a_stopped_linked_build_names_the_files_it_left(tmp_path, monkeypatch):
             {"name": "ramp1", "type": "ramp", "family": "TOP", "keys": KEYS},
             {"name": "table1", "type": "table", "family": "DAT", "rows": GRID}]}, False)
     assert "the rows of 'table1'" in str(stop.value)
-    assert (tmp_path / "tables" / "ramp1_keys.tsv").is_file()
-    assert "tables/ramp1_keys.tsv" in str(stop.value), str(stop.value)
+    assert "No file was made from it. " in str(stop.value), str(stop.value)
+    # the working folder and its list, and no "tables" beside them
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["p.toe.dir", "p.toe.toc"]
 
 
 def test_the_scorer_of_the_model_trials_reads_those_files(tmp_path, monkeypatch):

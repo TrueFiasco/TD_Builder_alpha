@@ -142,19 +142,8 @@ class ToxBuilder(ToeBuilderBridge):
             self.log(f"[ERROR] {td_tool_missing_error('toecollapse')}")
             return None
 
-        # The previous .tox is set aside (kept under Backup/ if it was changed since the
-        # builder wrote it) and put back if the collapse does not produce one.
-        guard = self._guard(tox_path.name)
-        token = guard.set_aside(tox_path.name)
-        made = None
-        try:
-            made = self._run_tox_collapse(toecollapse, project_name, tox_path)
-        finally:
-            if made:
-                guard.settle(token, tox_path.name)
-            else:
-                guard.restore(token)
-        return made
+        return self._pack(tox_path, lambda: self._run_tox_collapse(
+            toecollapse, project_name, tox_path))
 
     def _run_tox_collapse(self, toecollapse, project_name: str, tox_path: Path) -> Optional[Path]:
         """Pack and check the .tox: None when toecollapse failed; a file that lacks an entry

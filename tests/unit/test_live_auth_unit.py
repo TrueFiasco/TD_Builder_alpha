@@ -1135,12 +1135,15 @@ def test_many_starts_at_once_leave_one_token(token_file, start, monkeypatch, way
 
         def run(td):
             gate.wait()
-            got.append(td.get_expected_token())
+            until = time.monotonic() + 20
+            while not (token := td.get_expected_token()) and time.monotonic() < until:
+                td._try_again_at = None     # it gave up waiting for the one that writes: ask again
+            got.append(token)
         threads = [threading.Thread(target=run, args=(td,)) for td in parties]
         for thread in threads:
             thread.start()
         for thread in threads:
-            thread.join(20)
+            thread.join(30)
         one_token = len(got) == len(parties) and _all_hold(token_file, got)
         assert one_token, f"{len(set(got))} different answers from {len(got)} starts"
         token_file.unlink()
@@ -1192,7 +1195,9 @@ def test_a_second_start_while_the_first_one_writes_takes_its_token_later(
     mine = first.get_expected_token()
     none_yet = other == [None]
     assert none_yet, "it neither wrote its own nor invented one"
-    assert str(token_file) in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert f"Another TouchDesigner is writing the token file {token_file}." in said
+    assert "TD_API_TOKEN environment" not in said, "asking again is enough"
     start.clock[0] += 60
     one_token = _all_hold(token_file, [mine, second.get_expected_token()])
     assert one_token
@@ -1205,6 +1210,21 @@ def test_words_written_into_the_empty_file_at_the_last_moment_stay(token_file, s
     after_read(8, lambda: token_file.write_bytes(ENCODINGS["utf-8"]))
     kept = td.get_expected_token() == MADE_UP and token_file.read_bytes() == ENCODINGS["utf-8"]
     assert kept, "what was written by hand was replaced"
+
+
+@pytest.mark.parametrize("before", [b"\xef\xbb\xbf\r\n", b"\r\n", b"\xff\xfe\r\x00\n\x00"],
+                         ids=["a mark", "an empty line", "an empty line in utf-16"])
+def test_a_read_in_the_middle_of_the_write_is_not_taken_for_the_token(
+        token_file, start, monkeypatch, capsys, before):
+    """Another start fills the file while this one reads it: the beginning is from before,
+    the rest from after, and the first letters of the token are missing."""
+    whole = MADE_UP.encode("ascii")
+    token_file.write_bytes(whole)
+    real, half = Path.read_bytes, [before + whole[len(before):]]
+    monkeypatch.setattr(Path, "read_bytes", lambda path: half.pop() if path == token_file and half else real(path))
+    right = start().get_expected_token() == MADE_UP
+    assert right and not half
+    assert capsys.readouterr().out == "", "nothing is wrong with the file"
 
 
 def test_a_start_that_is_slow_between_the_file_and_its_token_leaves_one(token_file, start, monkeypatch):

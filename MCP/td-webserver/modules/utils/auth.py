@@ -165,9 +165,25 @@ def _read_patiently(path: Path, tries: int) -> str:
 
 
 def _read(path: Path) -> str:
-    """The token in the file, "" when it is empty. One of NO_FILE when there is none."""
+    """The token in the file, "" when it is empty. One of NO_FILE when there is none.
+
+    Another start may fill a file with only a mark or an empty line in it (``_fill_empty``)
+    in the middle of a read: what was read then begins with the old bytes and ends with the
+    new ones, a token without its first letters. So bytes that do not begin with the token
+    count when they are read the same twice."""
+    raw = None
     try:
-        return token_in(path.read_bytes())
+        for left in range(READ_TRIES - 1, -1, -1):
+            before, raw = raw, path.read_bytes()
+            last = raw == before or not left
+            try:
+                token = token_in(raw)
+            except ValueError:
+                if last:
+                    raise
+            else:
+                if last or raw.startswith(token.encode("ascii")):  # "" is the start of all
+                    return token
     except NO_FILE:
         raise
     except OSError as exc:
@@ -255,7 +271,7 @@ def _put_if_none(beside: Path, path: Path, token: str) -> None:
 def _fill_empty(path: Path, token: str) -> str:
     """Write the token into the file that is there and empty, and return the one it holds
     then: another TouchDesigner, or its owner, may have been quicker. One at a time gets to
-    write, and looks again before it does. OSError when the others do not let go of it."""
+    write, and looks again before it does."""
     for left in range(READ_TRIES - 1, -1, -1):
         with path.open("r+b", buffering=0) as file:
             try:
@@ -270,7 +286,10 @@ def _fill_empty(path: Path, token: str) -> str:
                     return there or token
             except BlockingIOError:
                 if not left:
-                    raise
+                    raise TokenFault(
+                        f"Another TouchDesigner is writing the token file {path}. The next call "
+                        "reads it again."
+                    ) from None
         time.sleep(READ_WAIT)
         there = _read(path)
         if there:

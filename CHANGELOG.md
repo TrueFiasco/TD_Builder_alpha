@@ -331,6 +331,16 @@
   the next one. Tests: `tests/engine/test_guidance_examples.py` puts every printed design
   through `td_validate` and both kinds of build and compares the two files, and
   `test_guidance_menu_words.py` asks the KB for every parameter name.
+  *Afterwards*: the test passed over three examples without a word (an operator with a short
+  type and a `family`, a list of operators) and every block it could not take. It reads the
+  three now, two of which named an operator they did not show and are whole now, and the blocks
+  it passes over are a held list, as the ones called WRONG are. It also asks what the tools do
+  not say: an `op('slider1')` the example does not hold, a Merge CHOP or an Out CHOP that gets
+  nothing, a Select operator that names no source. The designer's output format has its slider
+  now. The UI expert's two chains carried nothing: their widgets are palette ones (`sliderVert`,
+  output `valueOut`) wired through to the Out CHOP, and the page says that a Slider or Button
+  COMP is built with only what the design lists inside it and is read with a Panel CHOP or
+  `op('fx1').panel.u`. The four designs in `td_glsl_templates.yaml` go through the tools too.
 - **The Python expert's extension patterns** (ticket 120, the expertise half of ticket 46;
   expertise data only, no skill text, no KB build input). `Agents/expertise/td_python.yaml`
   gains what a live check on TouchDesigner 2025.33550 found about extensions and the KB
@@ -1513,6 +1523,37 @@
   - `td_parameters.yaml` says the rule in one line. `td_python.yaml` reached a child
     container with `op('./container1/noise1')`, which looks inside the operator itself; it
     is `op('container1/noise1')` now.
+- **A value for a parameter that TouchDesigner has switched off is named with its switch**
+  (ticket 220; a warning in `td_validate` and in every build, no design refused and nothing
+  switched on). `"bias": 0.75` on an LFO CHOP with a sine is written and counts for nothing:
+  the wave is the same without it (read on 2025.33550). So are `rows` and `cols` of a Table DAT
+  without `fill` (one cell), `attribscope` of a SOP to CHOP without `custom`, and the
+  `cutofffrequency` of an Audio Filter CHOP without `units`. TouchDesigner greys the parameter
+  out and says nothing.
+  - *The reading*: `MCP/engine/core/switched_off.json` holds, for 455 types, the 6,460
+    parameters that are off on a new operator: 3,286 with each single toggle, menu word or
+    wire on the first input that switches them on, 3,174 that no single one does. Names and
+    fixed menu words only.
+  - *The rule*, `MCP/engine/core/switched_off.py`: one sentence for the parameters of an
+    operator that the same switch leaves off, with the operator's place, the values given, how
+    the switch stands and the values it needs (`PARAMETER_SWITCHED_OFF` in `td_validate`). For
+    `bias` it adds a hint: if the whole wave should move up or down, that is `offset`.
+  - Nothing is said where it cannot be known: a switch on an expression, a parameter that no
+    single setting switches on, a numbered block (`attr0value1` hangs on two settings
+    together), a component that something else fills, and a value that is the default or what a
+    new operator starts with. The size of a TOP keeps its own rule (ticket 214). Left out on
+    purpose: a parameter that is on at first and that the design's own setting switches off,
+    such as `period` of a Noise CHOP with `type` at `random`.
+  - *Counted* over 2,189 designs of `scripts/design_corpus` (this repository's tests, the
+    hand-written ones and the machine-made sweep): it speaks in 3 test designs, two of them
+    corrected here, and in 247 of the 669 of the sweep, which sets every parameter of a type.
+  - The warning for a parameter given more than once (ticket 211) names the operator's place
+    (`c/n1`) as well.
+  - The rule found two printed examples in the designer's guide: `instanceop` on a Geometry
+    COMP without `instancing`, which gives no instances, and `attribscope` on a SOP to CHOP
+    without `custom`, which leaves the choice of attributes unread. Both have the switch now,
+    and so has the advice for a SOP to CHOP in `td_network_building.yaml` and
+    `td_problems.yaml`.
 - **The agent eval stops at a `.env` file that would change a run** (ticket 136, code
   review finding 48; eval harness only). The offline server loads a `.env` from the
   checkout, and a trial's server runs from there, so a line that changes the search or

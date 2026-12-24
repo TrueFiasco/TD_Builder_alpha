@@ -291,6 +291,7 @@ _FILES = _import_engine_core("file_parameters", "style")
 _VALUES = _import_engine_core("param_values", "value_and_expr")
 _NAMES = _import_engine_core("param_names", "written_name")
 _MENU = _import_engine_core("menu_values", "menu_step")
+_OFF = _import_engine_core("switched_off", "findings")
 TILE_W, TILE_H = _LAYOUT.TILE_W, _LAYOUT.TILE_H
 COMP_TILE_W, COMP_TILE_H = _LAYOUT.COMP_TILE_W, _LAYOUT.COMP_TILE_H
 
@@ -975,6 +976,7 @@ class ToeBuilderBridge:
         self._say_what_is_in_a_files_form()
         self._say_what_is_unchecked()
         self._say_which_size_is_lost()
+        self._say_what_is_switched_off()
         self._say_what_the_flags_do()
         comps = getattr(self, "external_components", None)
         if not comps:
@@ -2794,6 +2796,14 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         words (core/menu_values.py, ticket 214)."""
         parts = getattr(self, "_parts", None)
         for said in _MENU.size_findings(parts.design, self._reached) if parts else ():
+            self._warn(said)
+
+    def _say_what_is_switched_off(self):
+        """One warning for the parameters of an operator that TouchDesigner has switched off,
+        in td_validate's words (core/switched_off.py, ticket 220)."""
+        parts = getattr(self, "_parts", None)
+        for said in _OFF.findings(parts.design, self._reached,
+                                  resolve=resolve_param_name) if parts else ():
             self._warn(said)
 
     def _say_what_the_flags_do(self):

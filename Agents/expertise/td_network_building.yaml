@@ -46,10 +46,10 @@ build_rules:
       td_type: "CHOP:sopto"
       required_param: "sop"
       description: "Converts SOP geometry data to CHOP channels"
-      example: '"sop": "sphere1", "attribscope": "P"'
+      example: '"sop": "sphere1", "custom": true, "position": false, "attribscope": "P", "renamescope": "tx ty tz"'
       default_params:
         attribscope: "P"  # CRITICAL: Position only by default (BUG-016 FIX)
-        custom: "on"      # Enable custom attribute mode
+        custom: "on"      # attribscope and renamescope count only with it
         position: "off"   # Disable legacy position toggle (use attribscope instead)
 
       # === ATTRIBSCOPE DOCUMENTATION (BUG-016) ===

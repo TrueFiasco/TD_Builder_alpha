@@ -366,7 +366,7 @@ def given_twice(design, *, resolve=None) -> List[str]:
                 together.setdefault(tuple(names), []).append(name)
         for names, codes in together.items():
             shown = ", ".join(f'"{n}": {_short(given[n])}' for n in names)
-            said.append(f"'{node.name}': the parameter{'s' if len(codes) > 1 else ''} "
+            said.append(f"'{node.rel_path}': the parameter{'s' if len(codes) > 1 else ''} "
                         f"{', '.join(codes)} {'are' if len(codes) > 1 else 'is'} given more "
                         f"than once: {shown}. Only the last, \"{names[-1]}\", counts.")
     return said

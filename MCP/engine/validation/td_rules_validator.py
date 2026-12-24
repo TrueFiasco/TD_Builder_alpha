@@ -128,6 +128,13 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="SIZE_NO_EFFECT", stage="td_rules", severity="warning",
                     message=note, location="resolution", suggestion=None))
+            # An operator of a type TouchDesigner deprecated (core/op_types.py, ticket 278),
+            # in the words of the build's own warning. A renamed or replaced one is the
+            # semantic stage's error.
+            for note in getattr(network_json, "retired_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="RETIRED_OPERATOR_TYPE", stage="td_rules", severity="warning",
+                    message=note, location="type", suggestion=None))
             # Operators wired below the inputs they need (core/wires.py, from the numbers
             # TouchDesigner reports): work in progress, so a warning, never an error.
             for note in getattr(network_json, "input_findings", None) or []:

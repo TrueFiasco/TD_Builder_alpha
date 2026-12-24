@@ -608,23 +608,29 @@ class UnifiedGraphQuery:
         hits = difflib.get_close_matches(_compact_op_key(name), list(by_key), n=n, cutoff=0.6)
         return [by_key[h] for h in hits]
 
-    def operator_names_by_family(self, family: str) -> Dict[str, List[str]]:
+    def operator_names_by_family(self, family: str) -> Dict[str, list]:
         """Documented operator names of a family, from operators.json.
 
-        {"operators": names with a live build token (creatable in the TouchDesigner
-        build the KB was grounded on), "no_build_token": documented names without
-        one (retired, renamed or never creatable)}. Empty lists when the
+        {"operators": the names a design may build, "retired": [{"name", "lifecycle",
+        "successor"}] for each one TouchDesigner renamed, replaced or deprecated}. The
+        KB's ``lifecycle`` decides, never a missing build token: Annotate, Button and
+        Slider COMP have none and are sound (ticket 278). Empty lists when the
         documentation did not load."""
         fam = (family or '').strip().upper()
-        real, other = [], []
+        real, retired = set(), {}
         for info in getattr(self, 'enriched_wiki', {}).values():
             if (info.get('family') or '').upper() != fam:
                 continue
             name = info.get('operator_name')
-            if name:
-                (real if ':' in (info.get('build_token') or '') else other).append(name)
-        return {"operators": sorted(set(real), key=str.lower),
-                "no_build_token": sorted(set(other), key=str.lower)}
+            if not name:
+                continue
+            if info.get('lifecycle'):
+                retired[name] = {"name": name, "lifecycle": info['lifecycle'],
+                                 "successor": info.get('successor')}
+            else:
+                real.add(name)
+        return {"operators": sorted(real, key=str.lower),
+                "retired": [retired[n] for n in sorted(retired, key=str.lower)]}
 
     def parameter_usage_summary(self, ref: Dict[str, Any], parameter_name: Optional[str],
                                 top_values: int = 8, example_ids: int = 3) -> Dict[str, Any]:

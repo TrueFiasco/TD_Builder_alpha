@@ -17,6 +17,10 @@ judgement touches it; the name of the parameter is resolved like any other.
   ``is_raw(value)``                   whether it is the raw form
   ``raw_problem(owner, name, value)`` the sentence for a form that is not well made
 
+And when a source parameter counts as left out (ticket 174):
+
+  ``is_empty(value)``                 a value with nothing in it; ``{"raw": ""}`` is none
+
 Nothing else is here, and nothing is read: no KB, no file.
 """
 from __future__ import annotations
@@ -37,6 +41,16 @@ def plain(value) -> Any:
     """X for ``{"raw": X}``; any other value as it is. For a reader that asks what a
     parameter's value says (a connector's place, the DAT a link names)."""
     return value[RAW] if is_raw(value) else value
+
+
+def is_empty(value) -> bool:
+    """Whether a source parameter with this value (``design.value_of``) is left to the build
+    to set: not given, or given with nothing in it. ``{"raw": ""}`` asks for the empty value,
+    so it is none."""
+    if isinstance(value, dict):     # {"value": "", "mode": "constant"}, as td_convert has it
+        return ("value" in value and value["value"] is not None and not value.get("expr")
+                and not value.get("expression") and is_empty(value["value"]))
+    return value is None or (isinstance(value, str) and not value.strip())
 
 
 def raw_problem(owner, pname, value) -> Optional[str]:

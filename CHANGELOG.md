@@ -3313,6 +3313,35 @@
     was written without its Out op, and TouchDesigner drops such a wire.
   - Every wire is kept by its path below the project now. A refusal by the build names a
     component by that path (`x/a/b`, not `a/b`), as `td_validate` does.
+- **A conversion operator's source: an empty parameter, and a wire that is no source**
+  (ticket 174).
+  - `"sop": ""` beside a wire counted as set, and the wire did nothing. An empty value
+    (also blanks and `{"value": ""}`) counts as left out, as it does for a helper
+    DAT's link, and the wire sets the parameter. A design that wants it empty writes
+    `{"raw": ""}`.
+  - Only a wire from the family the parameter reads sets it. A CHOP to SOP has an input of
+    its own, for the SOP it changes, and a TOP to CHOP one for a CHOP: the build wrote what
+    was wired in there as `chop` or `top` as well. A CHOP wired into a SOP to CHOP, or a TOP
+    into a CHOP to TOP, was written as the source too.
+  - `td_validate` notes a conversion operator that nothing gives a source, as a warning
+    (`INPUTS_NOT_ALL_WIRED`).
+  - A palette or `external_tox` component wired into a CHOP to SOP that sets its `chop` is no
+    longer refused for two sources. The rules do not know what its Out op gives, and took
+    it for a CHOP.
+- **A parameter given in two spellings gets one answer** (ticket 211). `td_validate` and
+  both builds go by the last one, the one that is written, and name every spelling in the
+  same words: `'x': the parameter sop is given more than once: "SOP": "s2", "sop": "s". Only
+  the last, "sop", counts.`
+  - The wire of a conversion operator was compared with the first of the two. A design was
+    refused for a source the build would not write, and one whose wire would do nothing
+    was built.
+  - A value and an expression from two spellings are no longer written into one line:
+    `{"Period": 3, "period": {"expr": "absTime.seconds"}}` gave `period 49 3
+    absTime.seconds` without a word (a rule of ticket 156). The value beside an expression
+    is now only the one its own spelling gives, else 0.
+  - `td_validate` said nothing of a parameter given twice. It is a warning now
+    (`PARAMETER_GIVEN_TWICE`), also for a list and one of its components (`t` and `tx`)
+    and for a parameter the build writes another way (a DAT's `file`, a helper's link).
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

@@ -890,9 +890,7 @@ class ToeBuilderBridge:
         got, readable = _LAYOUT.read_position(op, default)
         if readable:
             return got
-        pos = op.get("position")
-        self._warn(f"'{op.get('name')}': position {str(pos)[:60]!r} is not [x, y], so the node "
-                   f"was placed at {list(default)}. Write \"position\": [0, 0].")
+        self._warn(_LAYOUT.position_problem(op.get("name"), op.get("position"), default))
         return list(default)
 
     def _warn_palette_param_drop(self, component_name: str, op_name: str, dropped: dict):
@@ -1387,9 +1385,8 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                 lines.append(_parm_line(td_param_name, 0, td_value))
                 self._note_named_file(name, td_type, td_param_name, td_value)
             if isinstance(param_value, (list, tuple)) and not expression:
-                self._warn(f"'{name}': '{param_name}' was given a list, which the builder cannot "
-                           f"split for this parameter; it was written as the text "
-                           f"{str(td_value)[:60]!r}. Set each component by its own name.")
+                self._warn(_MENU.list_left_as_text(name, param_name, td_type, td_param_name,
+                                                   td_value))
             # another name, or the parameter's own in another letter case (ticket 156)
             renamed = str(td_param_name) != str(param_name)
             revalued = (not expression and not isinstance(param_value, bool)
@@ -2789,13 +2786,11 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             if len(in_names) == 1 and len(bare) == 1 and not assign[in_names[0]]:
                 assign[in_names[0]].append(bare[0])
             else:  # the shared wire rules say this first (core/wires.py)
-                raise ValueError(_WIRES.which_in_op(name, in_names, bare[0]['label']))
+                raise ValueError(_WIRES.which_in_op(name, in_names, bare[0]['label'],
+                                                    wires=len(inbound)))
         for n, wires in assign.items():
             if len(wires) > 1:
-                raise ValueError(
-                    f"In op '{name}/{n}' is wired {len(wires)} times "
-                    f"({', '.join(w['label'] for w in wires)}); a component input takes "
-                    f"one wire.")
+                raise ValueError(_WIRES.two_wires(name, f"In op '{n}'", wires))
         families = {d["name"]: d["family"] for d in entry["inputs"]}
         rows = []
         for idx, n in enumerate(in_names):
@@ -2839,7 +2834,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # a table given as null (ticket 215), a list with values left over (ticket 242)
         for note in parts.notes + parts.left_over:
             self._warn(note)
-        for note in parts.link_texts:   # a text where a DAT is named (ticket 270)
+        # a text where a DAT is named (ticket 270), one that may be lost (ticket 296)
+        for note in parts.link_texts + parts.unread_texts:
             self._warn(note)
         self._parts = parts
         # Ticket 219: a parameter whose text finds no operator of the file (td_validate's
@@ -3234,7 +3230,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                 raise ValueError(_WIRES.two_wires(
                     comp_name, f"In op '{n}'",
                     [{"label": _WIRES.label(w["source"], w["key"] if w["in_op"] else comp_name)}
-                     for w in ws]))
+                     for w in ws], loaded=True))
         self._written_wires.update((w["key"], w["source"]) for w in wires)
         rows = []
         for d in in_ops:

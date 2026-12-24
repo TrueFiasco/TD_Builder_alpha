@@ -16,7 +16,7 @@ from .models import (
 )
 from .operator_registry import OperatorRegistry
 from .glsl_uniforms import design_uniform_findings
-from .custom_pars import declared_names as _declared_custom_names
+from .custom_pars import names_of as _custom_names_of
 from .custom_pars import design_custom_par_findings
 from .item_lists import design_item_list_findings
 from . import design as _design
@@ -388,7 +388,7 @@ class FormatConverter:
         # parameters, which the semantic and schema stages must not take for unknown ones.
         network.custom_par_names = {
             place: sorted(names) for place, node in enumerate(nodes)
-            for names in [_declared_custom_names(node)] if names}
+            for names in [_custom_names_of(node)] if names}
         network.nested_operators = self._nested_operators(
             builder_json, nodes, metadata.root_comp, as_tox)
         # Every palette reference below the top level, for the component-wiring stage: the
@@ -731,7 +731,7 @@ class FormatConverter:
                     continue    # design_parts.settle has the sentence for it
             out.append({"path": "/" + node.path, "name": node.name, "family": family,
                         "type": type_name, "parameters": {},
-                        "custom_parameters": sorted(_declared_custom_names(raw)),
+                        "custom_parameters": sorted(_custom_names_of(raw)),
                         "location": "/" + node.path, "stated": raw.get("type"),
                         "placed": placed})
         return out

@@ -374,19 +374,23 @@ def given_twice(design, *, resolve=None) -> List[str]:
     ``tx``): every name with its value, and the last, which is the one a build writes.
     td_validate and both builders say it in these words (ticket 211).
 
-    Not looked at: a palette component (its parameters are not written), the custom
-    parameters a component declares (``Speed`` beside a built-in ``speed`` is another one)
-    and the items of a list operator (given twice they are refused). Without a knowledge
-    base no name can be read, and nothing is said."""
+    The custom parameters a component declares are counted among themselves (``Speed`` beside
+    a built-in ``speed`` is another one; ``custom_pars.meant``). Not looked at: a palette
+    component (its parameters are not written) and the items of a list operator (given twice
+    they are refused). Without a knowledge base no name can be read, and nothing is said."""
     said = []
     for node in design.walk():
         token = node.token if node.parent_form else _parts.written_token(node)
-        op_type, own = design_type(node), _custom_pars.declared_names(node.raw)
-        given = {k: v for k, v in (node.params_or_none() or {}).items()
-                 if k not in own and not _item_lists.is_item(token, str(k))}
+        op_type, given = design_type(node), node.params_or_none() or {}
         if (node.is_palette and not node.parent_form) or len(given) < 2 \
                 or not isinstance(op_type, str):
             continue
+        own = _custom_pars.declared_names(node.raw, given, token)
+        for code, names in _custom_pars.given_for(node.raw, given, token).items():
+            if len(names) > 1:
+                said.append(_twice_sentence(node, given, names, [code]))
+        given = {k: v for k, v in given.items()
+                 if k not in own and not _item_lists.is_item(token, str(k))}
         by_name: dict = {}          # {name written: the names given for it, in order}
         try:
             for entry in entries(given, token, op_type, node.name, resolve=resolve, strict=False):
@@ -402,12 +406,15 @@ def given_twice(design, *, resolve=None) -> List[str]:
         for name, names in by_name.items():
             if len(names) > 1:
                 together.setdefault(tuple(names), []).append(name)
-        for names, codes in together.items():
-            shown = ", ".join(f'"{n}": {_short(given[n])}' for n in names)
-            said.append(f"'{node.rel_path}': the parameter{'s' if len(codes) > 1 else ''} "
-                        f"{', '.join(codes)} {'are' if len(codes) > 1 else 'is'} given more "
-                        f"than once: {shown}. Only the last, \"{names[-1]}\", counts.")
+        said += [_twice_sentence(node, given, names, codes) for names, codes in together.items()]
     return said
+
+
+def _twice_sentence(node, given: dict, names, codes) -> str:
+    shown = ", ".join(f'"{n}": {_short(given[n])}' for n in names)
+    return (f"'{node.rel_path}': the parameter{'s' if len(codes) > 1 else ''} "
+            f"{', '.join(codes)} {'are' if len(codes) > 1 else 'is'} given more "
+            f"than once: {shown}. Only the last, \"{names[-1]}\", counts.")
 
 
 def left_out_sentence(owner: str, td_type: str, entry: Entry) -> str:

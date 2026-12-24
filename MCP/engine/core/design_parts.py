@@ -735,8 +735,8 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
         if not any(v is None or isinstance(v, (dict, list, tuple))
                    or menu_values.is_resolution(k) for k, v in rest.items()):
             continue
-        own = custom_pars.declared_names(node.raw)
         token = node.token if node.parent_form else written_token(node)
+        own = custom_pars.declared_names(node.raw, params, token)
         renamed, twice = param_names.item_list_names(token, rest)
         items = []
         if not twice:
@@ -1237,7 +1237,7 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
       every parameter of a palette component (it loads with its saved values)
       ``subcompname`` of a component that loads its inside from a file
       a DAT's ``file`` / ``syncfile`` / ``loadonstart`` when it names a file as text
-      the values of a component's own custom parameters (``custom_pars.value_entries``)
+      the values of the custom parameters the node declares (``custom_pars.take``)
       the items of a list operator (``item_lists.take``)
       ``linked``, and on a GLSL TOP with uniforms ``pixeldat`` and ``shader_dat``
 
@@ -1271,13 +1271,9 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
     token = node.token if as_parent else written_token(node)
 
     def without_custom(params):
-        if not custom_pars.has_custom_pars(raw) or not token.startswith("COMP:"):
+        if not custom_pars.has_custom_pars(raw):
             return params
-        pars, _pages, problems = custom_pars.check_custom_pars(raw, name)
-        if problems:
-            return params
-        _entries, rest, problems = custom_pars.value_entries(pars, params, name)
-        return params if problems else rest
+        return custom_pars.take(raw, params, name, token).rest
 
     if node.is_container:                   # the container writer
         return without_custom(params)

@@ -49,6 +49,7 @@ joined, and reading or building a design leaves it as it was passed in.
 from __future__ import annotations
 
 import difflib
+import json
 import re
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
@@ -87,6 +88,10 @@ _BESIDE_THE_WRAPPER = DESIGN_LISTS + ("table_data", "expressions")
 # Every key td_validate or a build reads at the top of a design. Any other one is named
 # (``wrapper_problems``, ``unread_notes``): a misspelt "operators" was an empty design.
 TOP_KEYS = _BESIDE_THE_WRAPPER + ("resolution", "project", "standalone", "meta", "format_layer")
+# The keys that give a component its custom parameters (core/custom_pars.py).
+CUSTOM_KEYS = ("customPars", "custom_pars", "customPages")
+# Keys only an operator has: at the top of a design they are not a misspelling of another.
+_OF_AN_OPERATOR = ("parameters", "params", "type", "family", "flags", "uniforms", "inputs")
 DESIGN_FORM = ('{"operators": [{"name": "noise1", "type": "noise", "family": "TOP"}], '
                '"connections": []}')
 _WRAPPERS_READ = 8  # more wrappers around one design than this are not looked through
@@ -144,9 +149,29 @@ def near_key(key: str, known) -> Optional[str]:
 def _unread(level: dict, known=TOP_KEYS) -> List[str]:
     """The keys at the top of a design that are neither in ``known`` nor a remark. Not
     ``palette``: it is refused in a sentence of its own (``PALETTE_AT_THE_TOP``), and is not
-    in ``TOP_KEYS`` either, where it would be offered as the key meant."""
+    in ``TOP_KEYS`` either, where it would be offered as the key meant. Nor the keys of a
+    component's custom parameters, refused as well (``component_at_the_top``)."""
     return [key for key in level if isinstance(key, str) and key not in known
-            and key not in REMARK_KEYS and key != "palette" and not key.startswith("_")]
+            and key not in REMARK_KEYS and key != "palette" and not key.startswith("_")
+            and not (key in CUSTOM_KEYS and level[key])]
+
+
+def component_at_the_top(level: dict) -> Optional[str]:
+    """The sentence for a design that is itself a component with custom parameters, or None
+    (ticket 258): the form the designer's guide printed. The operators in it were built, and
+    the component, its controls and their values were not."""
+    key = next((k for k in CUSTOM_KEYS if level.get(k)), None)
+    if key is None:
+        return None
+    said = {k: level[k] for k in ("name", "type") if isinstance(level.get(k), str)}
+    said = {"name": "controls", "type": "base", **said, "family": "COMP"}
+    head = ", ".join(f'"{k}": {json.dumps(v, ensure_ascii=False)}' for k, v in said.items())
+    more = "".join(f', "{k}": ...' for k in ("parameters", "params", "operators", "connections")
+                   if level.get(k))
+    return (f'"{key}" at the top of the design has no component to stand on: a build would '
+            f'lose the controls it declares and their values. Only a component has custom '
+            f'parameters. Give the component as one of the "operators", with everything that '
+            f'belongs to it inside: {{"operators": [{{{head}, "{key}": [...]{more}}}]}}.')
 
 
 def _with_the_key_meant(level: dict, keys: List[str]) -> str:
@@ -155,11 +180,19 @@ def _with_the_key_meant(level: dict, keys: List[str]) -> str:
     named = []
     for key in keys:
         near, value = near_key(key, TOP_KEYS), level[key]
-        if near is None and isinstance(value, list) and value and isinstance(value[0], dict):
+        if key in _OF_AN_OPERATOR:
+            near = None
+        elif near is None and isinstance(value, list) and value and isinstance(value[0], dict):
             near = ("connections" if "from" in value[0] and "to" in value[0] else
                     "operators" if "name" in value[0] or "type" in value[0] else None)
         named.append(f'"{key}"' + (f' (did you mean "{near}"?)' if near else ""))
     return ", ".join(named)
+
+
+def _belongs_on_an_operator(unread: List[str]) -> str:
+    theirs = [f'"{key}"' for key in unread if key in ("parameters", "params")]
+    return (f' {", ".join(theirs)} belong{"s" if len(theirs) == 1 else ""} on an operator, one '
+            f'of the "operators".' if theirs else "")
 
 
 def unread_notes(design) -> List[str]:
@@ -183,7 +216,8 @@ def unread_notes(design) -> List[str]:
     if unread:
         notes.append(f'At the top of the design, neither td_validate nor a build reads '
                      f'{_with_the_key_meant(level, unread)}, so '
-                     f'{"it has" if len(unread) == 1 else "they have"} no effect.')
+                     f'{"it has" if len(unread) == 1 else "they have"} no effect.'
+                     + _belongs_on_an_operator(unread))
     return notes
 
 
@@ -211,6 +245,8 @@ def wrapper_problems(design) -> List[str]:
         empty project was built with two operators more (ticket 185);
       - a ``palette`` key where only an operator can have one (ticket 207: td_validate
         called the design valid and the build refused it);
+      - custom parameters at the top, where only a component can have them (ticket 258;
+        ``component_at_the_top``);
       - an object that holds none of ``operators``, ``containers``, ``connections``, or
         holds them as ``null`` only, which says that they are not given (ticket 207). The
         sentence names the key the design is inside when there is one (``"network"``, the
@@ -229,6 +265,9 @@ def wrapper_problems(design) -> List[str]:
     for _ in range(_WRAPPERS_READ):
         if "palette" in level:
             return [PALETTE_AT_THE_TOP]
+        component = component_at_the_top(level)
+        if component:
+            return [component]
         if "network_design" not in level:
             break
         inner = level["network_design"]

@@ -63,8 +63,9 @@
     In and Out operators, the points and layers of a list operator, the DAT a link names, the
     checks of wires and layouts, and the schema stage of `td_validate`.
   - A value for a component's own menu may be a word that menu lacks: it is written into
-    the file as given. What TouchDesigner shows for it after loading is not measured; set
-    by script, such a menu falls to its first entry (ticket 159).
+    the file as given. After loading, TouchDesigner 2025.33550 shows the menu's first entry
+    and a warning on the component (read on 24 December 2026), and set by script such a menu
+    falls to its first entry too (ticket 159).
   - `td_convert` keeps the form. A component of a list may use it.
 - **`td_validate` reads a parameter value the way the build does** (ticket 166). At the top
   level of a design it refused every value written as an object under `params`,
@@ -2519,6 +2520,12 @@
     counts TouchDesigner reads differently. Counts and lengths have four bytes now, as in 70
     tables TouchDesigner saved. A built table of that size has not been opened in
     TouchDesigner yet.
+  - *Found with the design corpus.* `td_validate` called two designs valid that only the
+    build refused, after it had begun to write: a `"file"` that is not below the output
+    folder, and a field of a list given by its label (`"Position"` on a Line POP) that
+    cannot be read or is given twice. Both tools say it now. A list given to a menu
+    parameter (`"type": [1]`) ended the build in a Python error; it is written as text,
+    with the builder's warning, as for any other parameter.
 
   @@MEASURED@@
 - **`td_validate` and the build give one answer for a component's wires, a conversion
@@ -3398,6 +3405,35 @@
     was written without its Out op, and TouchDesigner drops such a wire.
   - Every wire is kept by its path below the project now. A refusal by the build names a
     component by that path (`x/a/b`, not `a/b`), as `td_validate` does.
+- **A conversion operator's source: an empty parameter, and a wire that is no source**
+  (ticket 174).
+  - `"sop": ""` beside a wire counted as set, and the wire did nothing. An empty value
+    (also blanks and `{"value": ""}`) counts as left out, as it does for a helper
+    DAT's link, and the wire sets the parameter. A design that wants it empty writes
+    `{"raw": ""}`.
+  - Only a wire from the family the parameter reads sets it. A CHOP to SOP has an input of
+    its own, for the SOP it changes, and a TOP to CHOP one for a CHOP: the build wrote what
+    was wired in there as `chop` or `top` as well. A CHOP wired into a SOP to CHOP, or a TOP
+    into a CHOP to TOP, was written as the source too.
+  - `td_validate` notes a conversion operator that nothing gives a source, as a warning
+    (`INPUTS_NOT_ALL_WIRED`).
+  - A palette or `external_tox` component wired into a CHOP to SOP that sets its `chop` is no
+    longer refused for two sources. The rules do not know what its Out op gives, and took
+    it for a CHOP.
+- **A parameter given in two spellings gets one answer** (ticket 211). `td_validate` and
+  both builds go by the last one, the one that is written, and name every spelling in the
+  same words: `'x': the parameter sop is given more than once: "SOP": "s2", "sop": "s". Only
+  the last, "sop", counts.`
+  - The wire of a conversion operator was compared with the first of the two. A design was
+    refused for a source the build would not write, and one whose wire would do nothing
+    was built.
+  - A value and an expression from two spellings are no longer written into one line:
+    `{"Period": 3, "period": {"expr": "absTime.seconds"}}` gave `period 49 3
+    absTime.seconds` without a word (a rule of ticket 156). The value beside an expression
+    is now only the one its own spelling gives, else 0.
+  - `td_validate` said nothing of a parameter given twice. It is a warning now
+    (`PARAMETER_GIVEN_TWICE`), also for a list and one of its components (`t` and `tx`)
+    and for a parameter the build writes another way (a DAT's `file`, a helper's link).
 - **Setup pages no longer say the live bridge listens on `127.0.0.1`.** That is the
   address the live server calls; the component listens on port 9981 on every network
   interface by default. The pages say so and name `TD_BUILDER_LIVE_LOCAL_ONLY=1`.

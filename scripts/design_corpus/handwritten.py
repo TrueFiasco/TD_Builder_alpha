@@ -1083,6 +1083,7 @@ def designs() -> dict:
     out.update(_raw_values())
     out.update(_object_values())
     out.update(_one_meaning())
+    out.update(_two_spellings())
     return out
 
 
@@ -1209,6 +1210,34 @@ def _one_meaning():
     out["parent/one name in two components"] = {"operators": [
         base, op("h", "COMP:base"), inside(a), inside(b), inside(a, "h"), inside(b, "h")],
         "connections": wire}
+    return out
+
+
+def _two_spellings():
+    """Ticket 211: one parameter given twice, as a conversion operator's source beside a
+    wire and as any other parameter."""
+    expr, out = {"expr": "me.digits"}, {}
+    for label, given in (("the wire's own last", {"SOP": "s2", "sop": "s"}),
+                         ("another last", {"SOP": "s", "sop": "s2"}),
+                         ("another last, an expression", {"SOP": "s", "sop": {"expr": "op('s2')"}}),
+                         ("an empty one last", {"SOP": "s2", "sop": ""})):
+        out[f"two spellings/a source, {label}"] = {
+            "operators": [{"name": "s", "type": "box", "family": "SOP"},
+                          {"name": "s2", "type": "box", "family": "SOP"},
+                          {"name": "x", "type": "sopto", "family": "CHOP", "parameters": given}],
+            "connections": [{"from": "s", "to": "x"}]}
+    for label, given in (("a number", {"Period": 5, "period": 3}),
+                         ("a menu", {"type": "sparse", "Type": "random"}),
+                         ("a toggle", {"Mono": True, "mono": False}),
+                         ("a value, then an expression", {"Period": 5, "period": expr}),
+                         ("an expression, then a value", {"Period": expr, "period": 5}),
+                         ("two lists", {"T": [1, 2, 3], "t": [4, 5, 6]}),
+                         ("a list and a component of it", {"t": [1, 2, 3], "tx": expr})):
+        out[f"two spellings/{label}"] = {"operators": [
+            {"name": "n1", "type": "noise", "family": "TOP", "parameters": given}]}
+    out["two spellings/a value, and its expression apart"] = {"operators": [
+        {"name": "n1", "type": "noise", "family": "TOP", "parameters": {"Period": 5},
+         "expressions": {"period": "me.digits"}}]}
     return out
 
 
@@ -1380,6 +1409,33 @@ def _component_wire_shapes():
         "operators": [op("g", "SOP", "grid"), op("n", "CHOP", "noise"),
                       op("conv", "SOP", "chopto", parameters={"chop": "n"})],
         "connections": [{"from": "g", "to": "conv"}]}
+    # the source parameter left empty, and a wire from the operator's own family (ticket 174)
+    for family, kind, (sf, st) in (("CHOP", "sopto", ("SOP", "sphere")),
+                                   ("CHOP", "topto", ("TOP", "noise")),
+                                   ("CHOP", "datto", ("DAT", "table")),
+                                   ("TOP", "chopto", ("CHOP", "noise")),
+                                   ("SOP", "chopto", ("CHOP", "noise")),
+                                   ("DAT", "chopto", ("CHOP", "noise")),
+                                   ("DAT", "sopto", ("SOP", "sphere"))):
+        for label, given in (("empty", ""), ("empty as raw", {"raw": ""})):
+            out[f"conversion/a wire into {kind} {family}, its source {label}"] = {
+                "operators": [op("src", sf, st),
+                              op("conv", family, kind, parameters={sf.lower(): given})],
+                "connections": [{"from": "src", "to": "conv"}]}
+        out[f"conversion/a wire of its own family into {kind} {family}"] = {
+            "operators": [op("src", family, "null"), op("conv", family, kind)],
+            "connections": [{"from": "src", "to": "conv"}]}
+        out[f"conversion/{kind} {family} with no source"] = {"operators": [op("conv", family, kind)]}
+    # the "parent" form of a .tox: the family is the one of the operator in that parent
+    two_parents = [op("out1", "SOP", "out", parent="solid"), op("out1", "CHOP", "out", parent="wave")]
+    two_parents += [op("solid", "COMP", "base"), op("wave", "COMP", "base")]
+    for src in ("solid", "wave"):
+        out[f"conversion/{src}/out1 of the parent form into chopto SOP"] = {
+            "operators": [*two_parents, op("conv", "SOP", "chopto")],
+            "connections": [{"from": f"{src}/out1", "to": "conv"}]}
+    out["conversion/out1 of the same parent into chopto SOP"] = {
+        "operators": [*two_parents, op("conv", "SOP", "chopto", parent="wave")],
+        "connections": [{"from": "wave/out1", "to": "wave/conv"}]}
     # one name on two levels, or the project's own ("p" where a row names no project): each
     # wire belongs to its own level (ticket 173)
     def fed(name, source):

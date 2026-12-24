@@ -1,0 +1,374 @@
+"""Ticket 174: when a wire sets the source of a conversion operator.
+
+* An empty source parameter (``"sop": ""``) counted as set, so the wire beside it did
+  nothing. It counts as left out, as a helper DAT's link does (ticket 160). A design that
+  wants the parameter empty writes ``{"raw": ""}`` (ticket 105).
+* Two conversion operators have an input of their own: CHOP to SOP (the SOP it changes) and
+  TOP to CHOP (a CHOP with its sample positions). What was wired in there was written as
+  the source as well: a SOP as ``chop``, a CHOP as ``top``. Only a wire from the family the
+  parameter reads is a source, on each of the seven.
+* td_validate notes a conversion operator with no source at all.
+
+Everything but the last tests runs without a knowledge base.
+"""
+import asyncio
+import contextlib
+import copy
+import json
+import logging
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+for _p in (str(_REPO_ROOT), str(_REPO_ROOT / "MCP" / "server_core")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import bootstrap  # noqa: E402
+bootstrap.setup()
+
+from core import design_parts, input_limits, wires  # noqa: E402
+from meta_agentic.execution import toe_builder_bridge as bridge  # noqa: E402
+from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
+
+# family, type in full (without a knowledge base "chopto" alone is the CHOP to TOP), its
+# source parameter, the family it reads, an operator of that family
+CONVERSIONS = [
+    ("CHOP", "CHOP:sopto", "sop", "SOP", "box"),
+    ("CHOP", "CHOP:topto", "top", "TOP", "noise"),
+    ("CHOP", "CHOP:datto", "dat", "DAT", "table"),
+    ("TOP", "TOP:chopto", "chop", "CHOP", "noise"),
+    ("SOP", "SOP:chopto", "chop", "CHOP", "noise"),
+    ("DAT", "DAT:chopto", "chop", "CHOP", "noise"),
+    ("DAT", "DAT:sopto", "sop", "SOP", "box"),
+]
+EACH = pytest.mark.parametrize("family,kind,parameter,reads,source", CONVERSIONS,
+                               ids=[c[1] for c in CONVERSIONS])
+BOTH = pytest.mark.parametrize("mode", ["toe", "tox"])
+# the two with an input of their own, and an operator that input takes
+OWN_INPUT = pytest.mark.parametrize("family,kind,parameter,takes", [
+    ("SOP", "SOP:chopto", "chop", "grid"), ("CHOP", "CHOP:topto", "top", "noise")])
+
+
+@pytest.fixture(autouse=True)
+def _parameter_names(monkeypatch):
+    """Without a knowledge base a parameter is written under the name the design gives."""
+    if not (_REPO_ROOT / "KB" / "operators.json").exists():
+        monkeypatch.setattr(bridge, "resolve_param_name", lambda kind, family, name: name)
+
+
+def _op(name, family, kind, **kw):
+    return {"name": name, "type": kind, "family": family, **kw}
+
+
+def _comp(name, *ops, conns=()):
+    return _op(name, "COMP", "base", operators=list(ops), connections=_wires(conns))
+
+
+def _wires(conns):
+    return [{"from": a, "to": b} for a, b in conns]
+
+
+def _top(*ops, conns=()):
+    return {"operators": list(ops), "connections": _wires(conns)}
+
+
+def _levels(*ops, conns):
+    """The operators at the top level, and again inside a component ``x``."""
+    return _top(*ops, _comp("x", *copy.deepcopy(ops), conns=conns), conns=conns)
+
+
+@contextlib.contextmanager
+def _quiet():
+    logging.disable(logging.CRITICAL)
+    try:
+        yield
+    finally:
+        logging.disable(logging.NOTSET)
+
+
+def _write(folder, design, mode):
+    """The folder of files the build writes (nothing is collapsed)."""
+    with _quiet():
+        if mode == "tox":
+            b = ToxBuilder(str(folder), verbose=False)
+            b._collapse_tox = lambda n: None
+            b.build_tox(copy.deepcopy(design), "p")
+        else:
+            b = bridge.ToeBuilderBridge(folder, verbose=False)
+            b._collapse = lambda n: None
+            b.build_from_design(copy.deepcopy(design), "p")
+    return b.project_dir / ("p" if mode == "tox" else "project1")
+
+
+def _lines(root, op, parameter):
+    """The parameter's lines in the operator's file, whatever the case of its name."""
+    text = (root / f"{op}.parm").read_text(encoding="utf-8")
+    return [ln for ln in text.splitlines() if ln.split()[:1] and ln.split()[0].lower() == parameter]
+
+
+def _inputs(root, op):
+    text = (root / f"{op}.n").read_text(encoding="utf-8")
+    block = re.search(r"\ninputs\n\{\n(.*?)\n\}", text, re.S)
+    return block[1].splitlines() if block else []
+
+
+def _rules(design, notes=None):
+    return wires.design_wire_problems(copy.deepcopy(design), None, input_limits.limits_for_node,
+                                      notes=notes)
+
+
+def _as_built(design):
+    """The design the wire rules are asked about: an operator that names a ``"parent"`` is
+    inside it (core/parent_form.py)."""
+    return design_parts.settle(copy.deepcopy(design)).design.network
+
+
+# ---------------------------------------------------------------------------
+# An empty source parameter
+# ---------------------------------------------------------------------------
+
+EMPTY = {"no text": "", "blanks": "  ", "an object with no text": {"value": ""},
+         "as td_convert writes it": {"value": "", "mode": "constant"}}
+
+
+@BOTH
+@EACH
+def test_an_empty_source_parameter_is_left_to_the_wire(tmp_path, mode, family, kind, parameter,
+                                                       reads, source):
+    for i, (label, empty) in enumerate(EMPTY.items()):
+        design = _levels(_op("b", reads, source),
+                         _op("s", family, kind, parameters={parameter: empty}), conns=[("b", "s")])
+        assert _rules(design) == []
+        root = _write(tmp_path / str(i), design, mode)
+        for at in ("s", "x/s"):
+            assert _lines(root, at, parameter) == [f"{parameter} 49 0 op('b')"], (label, at)
+
+
+@BOTH
+@pytest.mark.parametrize("given", [None, {"value": None}], ids=["null", "an object with null"])
+def test_null_is_no_empty_value_and_stays_refused(tmp_path, mode, given):
+    """``null`` says that no value was given, on every parameter (ticket 207)."""
+    design = _levels(_op("b", "SOP", "box"), _op("s", "CHOP", "CHOP:sopto", parameters={"sop": given}),
+                     conns=[("b", "s")])
+    with pytest.raises(ValueError, match="'s': parameter 'sop' is .*null|'sop' is {'value': None}"):
+        _write(tmp_path, design, mode)
+
+
+@BOTH
+def test_an_empty_source_parameter_in_capitals_is_written_once(tmp_path, mode):
+    design = _levels(_op("b", "SOP", "box"), _op("s", "CHOP", "sopto", parameters={"SOP": ""}),
+                     conns=[("b", "s")])
+    root = _write(tmp_path, design, mode)
+    assert _lines(root, "s", "sop") == _lines(root, "x/s", "sop") == ["sop 49 0 op('b')"]
+
+
+@BOTH
+def test_of_two_spellings_the_last_one_counts(tmp_path, mode):
+    """As for every parameter the builder looks for itself (ticket 156)."""
+    for i, (given, line) in enumerate((({"SOP": "b", "sop": ""}, ["sop 49 0 op('b')"]),
+                                       ({"SOP": "", "sop": "b"}, ["sop 0 b"]))):
+        design = _top(_op("b", "SOP", "box"), _op("s", "CHOP", "sopto", parameters=given),
+                      conns=[("b", "s")])
+        assert _lines(_write(tmp_path / str(i), design, mode), "s", "sop")[-1:] == line
+
+
+@BOTH
+@EACH
+def test_raw_keeps_the_source_parameter_empty(tmp_path, mode, family, kind, parameter, reads,
+                                              source):
+    design = _levels(_op("b", reads, source),
+                     _op("s", family, kind, parameters={parameter: {"raw": ""}}),
+                     conns=[("b", "s")])
+    notes = []
+    assert _rules(design, notes) == [] and notes == []      # the design says what it wants
+    root = _write(tmp_path, design, mode)
+    for at in ("s", "x/s"):
+        assert _lines(root, at, parameter) == [f'{parameter} 0 ""'], at
+
+
+@BOTH
+def test_an_empty_source_parameter_with_no_wire_stays_as_written(tmp_path, mode):
+    design = _top(_op("s", "CHOP", "sopto", parameters={"sop": ""}))
+    assert _lines(_write(tmp_path, design, mode), "s", "sop") == ['sop 0 ""']
+
+
+@BOTH
+def test_a_parameter_that_names_an_operator_is_kept(tmp_path, mode):
+    for i, (name, value, line) in enumerate((
+            ("sop", "b", "sop 0 b"), ("SOP", "b", "sop 0 b"),
+            ("sop", "op('b')", "sop 49 0 op('b')"),
+            ("sop", {"expr": "op('b').path"}, "sop 49 0 op('b').path"),
+            ("sop", {"value": "", "expr": "op('b').path"}, "sop 49 \"\" op('b').path"),
+            ("sop", {"value": "", "expression": "op('b').path"}, "sop 49 \"\" op('b').path"))):
+        design = _top(_op("b", "SOP", "box"), _op("s", "CHOP", "sopto", parameters={name: value}),
+                      conns=[("b", "s")])
+        # without a knowledge base a name keeps the case the design gives it
+        assert [ln.replace("SOP ", "sop ", 1) for ln in
+                _lines(_write(tmp_path / str(i), design, mode), "s", "sop")] == [line], (name, value)
+
+
+# ---------------------------------------------------------------------------
+# A wire from another family than the source parameter reads
+# ---------------------------------------------------------------------------
+
+def _shape(name, family, kind):
+    return _comp(name, _op("g", family, kind), _op("out1", family, "out"), conns=[("g", "out1")])
+
+
+@BOTH
+@OWN_INPUT
+@pytest.mark.parametrize("wire,row", [("g", "g"), ("shape", "shape/out1"),
+                                      ("shape/out1", "shape/out1")])
+def test_what_is_wired_into_its_own_input_is_no_source(tmp_path, mode, family, kind, parameter,
+                                                       takes, wire, row):
+    ops = [_op("g", family, takes), _shape("shape", family, takes), _op("s", family, kind)]
+    root = _write(tmp_path, _levels(*ops, conns=[(wire, "s")]), mode)
+    for at in ("s", "x/s"):
+        assert _lines(root, at, parameter) == [], at
+        assert _inputs(root, at) == [f"0\t{row}"], at
+
+
+@BOTH
+@EACH
+def test_an_empty_parameter_stays_when_the_wire_is_no_source(tmp_path, mode, family, kind,
+                                                             parameter, reads, source):
+    """A wire from the operator's own family names nothing the parameter could read."""
+    design = _top(_op("g", family, "null"), _op("s", family, kind, parameters={parameter: ""}),
+                  conns=[("g", "s")])
+    assert _lines(_write(tmp_path, design, mode), "s", parameter) == [f'{parameter} 0 ""']
+
+
+@BOTH
+@pytest.mark.parametrize("wire,source", [("n", "n"), ("wave", "wave/out1"),
+                                         ("wave/out1", "wave/out1")])
+def test_a_chop_wired_into_a_chop_to_sop_is_its_source(tmp_path, mode, wire, source):
+    ops = [_op("n", "CHOP", "noise"), _shape("wave", "CHOP", "noise"),
+           _op("s", "SOP", "SOP:chopto")]
+    root = _write(tmp_path, _levels(*ops, conns=[(wire, "s")]), mode)
+    for at in ("s", "x/s"):
+        assert _lines(root, at, "chop") == [f"chop 49 0 op('{source}')"], at
+
+
+@BOTH
+def test_the_family_of_a_palette_component_is_its_out_ops(tmp_path, monkeypatch, mode):
+    def registered(family):
+        return {"source": "project", "tox_path": "tox/a.tox", "wrapper": False,
+                "inner_type": "COMP:base", "inputs": [],
+                "outputs": [{"index": 0, "out_op": "out1", "family": family}]}
+    monkeypatch.setattr(bridge, "_load_palette_components", lambda: {
+        "components": {"solid": registered("SOP"), "wave": registered("CHOP")}})
+    for key, lines in (("solid", []), ("wave", ["chop 49 0 op('f/out1')"])):
+        design = _levels({"name": "f", "palette": key}, _op("s", "SOP", "SOP:chopto"),
+                         conns=[("f", "s")])
+        root = _write(tmp_path / key, design, mode)
+        assert _lines(root, "s", "chop") == _lines(root, "x/s", "chop") == lines, key
+
+
+@BOTH
+def test_a_source_above_the_operator_still_sets_the_parameter(tmp_path, mode):
+    """What is above is not looked up: its family is not known, and the wire counts."""
+    design = _top(_op("n", "CHOP", "noise"),
+                  _comp("x", _op("s", "SOP", "SOP:chopto"), conns=[("../n", "s")]))
+    assert _lines(_write(tmp_path, design, mode), "x/s", "chop") == ["chop 49 0 op('../n')"]
+
+
+@BOTH
+def test_a_sop_of_the_parent_form_is_an_input_too(tmp_path, mode):
+    design = _top(_op("a", "COMP", "base"), _op("g", "SOP", "grid", parent="a"),
+                  _op("s", "SOP", "SOP:chopto", parent="a"), conns=[("g", "s")])
+    root = _write(tmp_path, design, mode)
+    assert _lines(root, "a/s", "chop") == [] and _inputs(root, "a/s") == ["0\tg"]
+
+
+@BOTH
+@pytest.mark.parametrize("order", [1, -1], ids=["a first", "b first"])
+@pytest.mark.parametrize("family,lines", [("SOP", []), ("CHOP", ["chop 49 0 op('{}')"])])
+def test_a_source_of_the_parent_form_is_looked_up_in_its_parent(tmp_path, mode, family, lines,
+                                                                order):
+    """``a/out1``, and an operator whose name another parent uses too: the family is the
+    one of the operator the wire comes from."""
+    other = "CHOP" if family == "SOP" else "SOP"
+    ops = [_op("out1", family, "out", parent="a"), _op("out1", other, "out", parent="b")][::order]
+    comps = _op("a", "COMP", "base"), _op("b", "COMP", "base")
+    for at, wire, source, node in (
+            ("s", "a/out1", "a/out1", _op("s", "SOP", "SOP:chopto")),
+            ("a/s", "a/out1", "out1", _op("s", "SOP", "SOP:chopto", parent="a"))):
+        target = "s" if at == "s" else "a/s"
+        design = _top(*comps, *ops, node, conns=[(wire, target)])
+        root = _write(tmp_path / at.replace("/", "_"), design, mode)
+        assert _lines(root, at, "chop") == [ln.format(source) for ln in lines], at
+        assert _inputs(root, at) == [f"0\t{source}"], at
+        notes = []
+        assert _rules(_as_built(design), notes) == []
+        assert len(notes) == (family == "SOP") and all(f"'{at}'" in n for n in notes), notes
+        node["parameters"] = {"chop": source}   # the wire's own source, and no other one
+        assert _rules(_as_built(design)) == [], at
+
+
+# ---------------------------------------------------------------------------
+# The note about an operator with no source
+# ---------------------------------------------------------------------------
+
+@EACH
+def test_an_operator_with_no_source_is_noted(family, kind, parameter, reads, source):
+    s, b = _op("s", family, kind), _op("b", reads, source)
+    empty = dict(s, parameters={parameter: ""})
+    for op in (s, empty):
+        notes = []
+        assert _rules(_levels(b, op, conns=[]), notes) == []
+        assert len(notes) == 2 and all(f'"{parameter}"' in n and reads in n for n in notes), notes
+        assert "'s'" in notes[0] and "'x/s'" in notes[1]
+    for design in (_levels(b, s, conns=[("b", "s")]), _levels(b, empty, conns=[("b", "s")]),
+                   _levels(b, dict(s, parameters={parameter: "b"}), conns=[]),
+                   _levels(b, dict(s, parameters={parameter.upper(): "b"}), conns=[]),
+                   _levels(b, dict(s, expressions={parameter: "op('b')"}), conns=[])):
+        notes = []
+        assert _rules(design, notes) == [] and notes == []
+
+
+@OWN_INPUT
+def test_an_operator_with_only_its_own_input_wired_has_no_source(family, kind, parameter, takes):
+    g, shape = _op("g", family, takes), _shape("shape", family, takes)
+    s = _op("s", family, kind)
+    for wire in ("g", "shape", "shape/out1"):
+        notes = []
+        assert _rules(_top(g, shape, s, conns=[(wire, "s")]), notes) == []
+        note, = notes
+        assert f'"{parameter}"' in note and f"'{wire}' -> 's'" in note, wire
+
+
+@OWN_INPUT
+@pytest.mark.parametrize("node", [{"name": "f", "palette": "any"},
+                                  {"name": "f", "type": "base", "family": "COMP",
+                                   "external_tox": "f.tox"}], ids=["palette", "external_tox"])
+def test_nothing_is_said_of_a_component_whose_out_ops_are_not_known(node, family, kind,
+                                                                     parameter, takes):
+    """Neither that its wire is no source, nor that it is a second one beside the
+    parameter: it may be the operator's own input."""
+    for given in ({}, {"parameters": {parameter: "n"}}):
+        notes = []
+        design = _top(node, _op("n", parameter.upper(), "noise"), _op("s", family, kind, **given),
+                      conns=[("f", "s")])
+        assert _rules(design, notes) == [] and notes == [], given
+
+
+# ---------------------------------------------------------------------------
+# Both tools
+# ---------------------------------------------------------------------------
+
+@pytest.mark.requires_kb
+@EACH
+def test_td_validate_says_it_as_a_warning(server, family, kind, parameter, reads, source):
+    def answer(design):
+        got = json.loads(asyncio.run(server.call_tool("td_validate", {"network": design}))[0].text)
+        assert got["valid"] is True, got.get("errors")
+        return [w["message"] for w in got.get("warnings", []) if "no source" in w["message"]]
+    b = _op("b", reads, source)
+    said, = answer(_top(b, _op("s", family, kind)))
+    assert "'s'" in said and f'"{parameter}"' in said
+    assert answer(_top(b, _op("s", family, kind, parameters={parameter: ""}),
+                       conns=[("b", "s")])) == []

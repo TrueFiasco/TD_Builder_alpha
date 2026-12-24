@@ -22,10 +22,13 @@ were, in the builder.
 """
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Iterator, List, NamedTuple, Optional
 
+from . import custom_pars as _custom_pars
 from . import design_parts as _parts
+from . import item_lists as _item_lists
 from . import param_names as _names
 from . import param_values as _values
 
@@ -36,7 +39,7 @@ RESOLUTION = "resolution"    # ``resolution: [w, h]`` -> resolutionw, resolution
 VECTOR = "vector"            # ``t: [1, 2, 3]`` -> tx, ty, tz
 INDEXED = "indexed"          # ``fromrange: [0, 1]`` -> fromrange1, fromrange2
 NO_LABEL = "no_label"        # a name with a space that is no label: left out, with a warning
-TWICE = "twice"              # given again further on: left out, with a warning
+TWICE = "twice"              # given again further on: left out (``given_twice`` names it)
 
 # Vector parameter expansion: t, r, s, p, pivot -> tx/ty/tz, rx/ry/rz, etc.
 VECTOR_PARAMS = {
@@ -156,21 +159,14 @@ def entries(params: dict, td_type: str, op_type: str, owner: str, *, resolve=Non
     parameter twice (ticket 156): when several names of the design are the same one
     ("Period" and "period"), the last is written (``STEP`` or ``RAW``) and the others are
     ``TWICE``. TouchDesigner too reads the last of two equal lines in a file (measured on
-    2025.33550, ticket 167), but the builder writes one. A value and, under the other name,
-    an expression without one are no two values: the value is written beside the expression, as
-    ``design.merged_params`` keeps it under one name. The other arguments, and what
-    ``strict`` does, are ``_walk``'s."""
+    2025.33550, ticket 167), but the builder writes one. A line holds what one name gives:
+    the value of one is never written beside the expression of the other (ticket 211). The
+    other arguments, and what ``strict`` does, are ``_walk``'s."""
     walked = list(_walk(params, td_type, op_type, owner, resolve=resolve, strict=strict))
     last = {entry.written: i for i, entry in enumerate(walked) if entry.kind in (STEP, RAW)}
     for i, entry in enumerate(walked):
-        kept = last.get(entry.written, i) if entry.kind in (STEP, RAW) else i
-        if kept == i:
-            yield entry
-        elif (entry.kind == STEP and not entry.expression
-              and walked[kept].expression and walked[kept].value == 0):
-            walked[kept] = walked[kept]._replace(value=entry.value)
-        else:
-            yield entry._replace(kind=TWICE)
+        dropped = entry.kind in (STEP, RAW) and last[entry.written] != i
+        yield entry._replace(kind=TWICE) if dropped else entry
 
 
 def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
@@ -232,6 +228,52 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
                 param_value = 0  # Default value for expression parameters
 
         yield Entry(STEP, param_name, td_param_name, param_value, inline_expression)
+
+
+def given_twice(design, *, resolve=None) -> List[str]:
+    """One sentence for each parameter ``design`` (``design.read``) gives a node more than
+    once, in two spellings (``Period``, ``period``) or in a list and by itself (``t``,
+    ``tx``): every name with its value, and the last, which is the one a build writes.
+    td_validate and both builders say it in these words (ticket 211).
+
+    Not looked at: a palette component (its parameters are not written), the custom
+    parameters a component declares (``Speed`` beside a built-in ``speed`` is another one)
+    and the items of a list operator (given twice they are refused). Without a knowledge
+    base no name can be read, and nothing is said."""
+    said = []
+    for node in design.walk():
+        token = _parts.written_token(node)
+        op_type, own = design_type(node), _custom_pars.declared_names(node.raw)
+        given = {k: v for k, v in (node.params_or_none() or {}).items()
+                 if k not in own and not _item_lists.is_item(token, str(k))}
+        if node.is_palette or len(given) < 2 or not isinstance(op_type, str):
+            continue
+        by_name: dict = {}          # {name written: the names given for it, in order}
+        try:
+            for entry in entries(given, token, op_type, node.name, resolve=resolve, strict=False):
+                names = (component_names(entry.given, entry.value)[:len(entry.value)]
+                         if entry.kind in (RESOLUTION, VECTOR, INDEXED)
+                         else () if entry.kind == NO_LABEL else (entry.written,))
+                for name in names:
+                    by_name.setdefault(name, []).append(entry.given)
+        except OSError:
+            return said
+        together: dict = {}         # tx, ty and tz of two lists are one sentence
+        for name, names in by_name.items():
+            if len(names) > 1:
+                together.setdefault(tuple(names), []).append(name)
+        for names, codes in together.items():
+            shown = ", ".join(f'"{n}": {_short(given[n])}' for n in names)
+            said.append(f"'{node.name}': the parameter{'s' if len(codes) > 1 else ''} "
+                        f"{', '.join(codes)} {'are' if len(codes) > 1 else 'is'} given more "
+                        f"than once: {shown}. Only the last, \"{names[-1]}\", counts.")
+    return said
+
+
+def _short(value, most: int = 60) -> str:
+    """A value as the design writes it, cut to ``most`` letters."""
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    return text if len(text) <= most else text[:most - 3] + "..."
 
 
 def written_unchecked(parts, *, resolve=None) -> List[str]:

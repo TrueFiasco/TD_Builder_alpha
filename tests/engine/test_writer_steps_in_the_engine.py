@@ -793,7 +793,8 @@ def compare_one_build(design, as_tox, out):
                   build added and linked
       ``alone``   ``menu_step`` asked about the design alone (as a check asks it) is not
                   that same list less the build's own additions, or an addition is no
-                  expression
+                  expression. An addition may take the place of a value the design leaves
+                  empty (ticket 174), and of no other
       ``chain``   the builder's own working-out of a dictionary is not ``writer_params``'
       ``twice``   a parameter a file of the build holds more than once (``written_twice``)"""
     seen, at, facts, chain = {}, [], {}, []
@@ -873,7 +874,9 @@ def compare_one_build(design, as_tox, out):
             continue
         added = [s for s in steps if s.given in (own or {})]
         result["own"] += len(added)
-        alone = [pair(s) for s in menu_values.menu_step(node, parts)]
+        names = {k.lower() for k in own or {}}
+        alone = [pair(s) for s in menu_values.menu_step(node, parts)
+                 if s.given.lower() not in names or not param_values.is_empty(s.value)]
         if alone != [pair(s) for s in steps if s not in added] \
                 or not all(s.expression for s in added):
             result["alone"].append(f"{node.path}: the writer sent {wrote} (its own: "

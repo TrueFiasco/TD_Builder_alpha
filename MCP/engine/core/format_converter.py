@@ -22,6 +22,7 @@ from .item_lists import design_item_list_findings
 from . import design as _design
 from . import design_parts as _design_parts
 from . import input_limits as _input_limits
+from . import menu_values as _menu_values
 from . import wires as _wires
 from . import node_layout as _node_layout
 from .component_registry import (
@@ -315,6 +316,9 @@ class FormatConverter:
         network.uniform_findings = design_uniform_findings(tree)
         network.custom_par_findings = design_custom_par_findings(tree)
         network.item_list_findings = design_item_list_findings(tree)
+        # Parameters given more than once: the build writes the last one, and says so in
+        # the same words (core/menu_values.py, ticket 211).
+        network.twice_findings = _menu_values.given_twice(tree)
         # The keys at the top of the design that nothing reads (ticket 164): a warning.
         network.unread_key_findings = unread_keys
         # Operators wired below the inputs they need: a hint, never an error.

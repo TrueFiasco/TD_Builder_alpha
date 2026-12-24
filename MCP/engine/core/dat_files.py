@@ -15,10 +15,12 @@ and the answer said "text embedded" and "self-contained" of it.
 from __future__ import annotations
 
 import json
+import posixpath
 from typing import Any, List, Tuple
 
 from . import design as _design
 from . import design_parts as _parts
+from . import operator_flags as _flags
 from . import param_names as _names
 
 
@@ -46,15 +48,29 @@ def _dats(parts):
 
 def left_to_a_file(parts) -> List[Tuple[Any, str]]:
     """[(node, the file as the design names it)]: the DATs that keep their text in a file
-    and get none from the design (``design_parts.settle``)."""
-    found = []
-    table_data = parts.design.network.get("table_data")
+    and get none from the design (``design_parts.settle``). In a linked build
+    (``"standalone": false``) a file that another DAT of the design gives its text is filled."""
+    found, filled = [], set()
+    network = parts.design.network
     for node, token in _dats(parts):
         file = _names.text_file(node.params_or_none() or {}, node.raw.get("file"), token)
-        if file and text_given(node.raw, parts.given.get(id(node.raw)), table_data,
-                               node.name) is None:
+        if not file:
+            continue
+        text = text_given(node.raw, parts.given.get(id(node.raw)), network.get("table_data"),
+                          node.name)
+        if text is None:
             found.append((node, file))
-    return found
+        elif text:
+            filled.add(_one_spelling(file))
+    if _flags.is_on(network.get("standalone", True)):
+        return found
+    return [(node, file) for node, file in found if _one_spelling(file) not in filled]
+
+
+def _one_spelling(file: str) -> str:
+    """The same text for the spellings of one file, as the build tells files apart
+    (``output_guard._key``)."""
+    return posixpath.normpath(file.replace("\\", "/")).casefold()
 
 
 def _held(token: str) -> str:

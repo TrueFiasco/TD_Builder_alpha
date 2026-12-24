@@ -687,8 +687,9 @@ def _checked_relative_file(op_name: str, path, output_dir: Path) -> str:
 
 
 def _table_text(rows) -> str:
-    """Table rows (list of lists) as the tab-separated text a Table DAT file holds."""
-    return "".join("\t".join(_PARTS.cell_text(c) for c in row or []) + "\n" for row in rows)
+    """Table rows as the tab-separated text a Table DAT file holds: the cells the build
+    writes into the table itself (core/design_parts.table_cells)."""
+    return "".join("\t".join(row) + "\n" for row in _PARTS.table_cells(rows)) if rows else ""
 
 
 class ToeBuilderBridge:

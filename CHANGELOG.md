@@ -770,8 +770,13 @@
     "self-contained". A file that is there and holds nothing is said too.
   - `td_validate` has no output folder to look in. It warns that the text is left to a file.
   - A linked build (`"standalone": false`) makes an empty file in that place, as before, and
-    now says so. A linked Table DAT with its rows in `table_data` got such an empty file
-    although the design has the rows: they are written into it now.
+    now says so.
+  - A linked Table DAT with its rows in `table_data` got an empty file although the design has
+    the rows. They are written into the file now, as those of `rows` always were, also over a
+    file that is there already: its old content is kept in `Backup/` and a warning says so.
+    Until now such a file was left as it was. A list of one cell that is no list in a list
+    (`"rows": ["key"]`) is one row in the linked file too; it was cut into letters, and a
+    number ended the build with an internal error.
   - `file` beside `name` on a DAT, given as `{"expr": ...}`, `{"value": ...}` or
     `{"raw": ...}`, was dropped without a word. It is written as under `parameters`, and what
     is refused there is refused here.

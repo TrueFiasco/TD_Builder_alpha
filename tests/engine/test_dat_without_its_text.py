@@ -17,7 +17,8 @@ sys.path.insert(0, str(REPO))
 import bootstrap  # noqa: E402
 bootstrap.setup()
 
-from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge  # noqa: E402
+from meta_agentic.execution.toe_builder_bridge import (  # noqa: E402
+    ToeBuilderBridge, _table_text)
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 from core import dat_files, design as design_reader, design_parts  # noqa: E402
 from core.format_converter import DesignError, FormatConverter  # noqa: E402
@@ -205,6 +206,28 @@ def test_a_linked_file_that_another_dat_gives_its_text_is_not_empty(tmp_path, ki
     b = _build(tmp_path, _design(*dats, standalone=False), kind)
     assert (tmp_path / "a.txt").read_bytes() == b"given"
     assert not [w for w in b.build_warnings if " is empty" in w]
+    assert _by_the_rule(_design(*dats, standalone=False)) == {}
+
+
+@pytest.mark.parametrize("other", [
+    {"text": "given", "file": "./S\\A.txt"},      # another spelling of the same file
+    {"type": "table", "rows": [["k"]]},
+])
+def test_td_validate_knows_the_file_another_dat_fills(other):
+    dats = [_dat("a", file="s/a.txt"), _dat("b", **{"file": "s/a.txt", **other})]
+    assert _by_the_rule(_design(*dats, standalone=False)) == {}
+    # embedded, the text is in 'b' only; and a file 'b' does not name gets nothing from it
+    assert "TEXT_LEFT_TO_A_FILE" in _by_the_rule(_design(*dats))
+    dats[1]["file"] = "s/b.txt"
+    assert "TEXT_LEFT_TO_A_FILE" in _by_the_rule(_design(*dats, standalone=False))
+
+
+@KINDS
+def test_two_linked_dats_that_both_have_no_text_are_both_named(tmp_path, kind):
+    design = _design(_dat("a", file="a.txt"), _dat("b", file="a.txt"), standalone=False)
+    said = [w for w in _build(tmp_path, design, kind).build_warnings if " is empty" in w]
+    assert [w.split("'")[1] for w in said] == ["a", "b"]
+    assert len(_by_the_rule(design)["TEXT_LEFT_TO_A_FILE"]) == 2
 
 
 @KINDS
@@ -215,6 +238,47 @@ def test_a_linked_table_gets_the_rows_of_table_data(tmp_path, kind):
                                  table_data={"t": [["k", "v"], ["a", 1]]}, standalone=False), kind)
     assert (tmp_path / "data/a.csv").read_bytes() == b"k\tv\na\t1\n"
     assert not [w for w in b.build_warnings if " is empty" in w]
+
+
+def _table(where, rows, **more):
+    if where == "table_data":
+        return _design(_dat("t", "table", file="data/a.csv"), table_data={"t": rows}, **more)
+    return _design(_dat("t", "table", file="data/a.csv", rows=rows), **more)
+
+
+WHERE = pytest.mark.parametrize("where", ["table_data", "rows"])
+
+
+@KINDS
+@WHERE
+def test_the_designs_rows_replace_a_file_that_is_there(tmp_path, where, kind):
+    """The design wins, and what was in the file is kept in Backup/ and named."""
+    _put(tmp_path, "data/a.csv", "mine\n")
+    b = _build(tmp_path, _table(where, [["k", "v"]], standalone=False), kind)
+    assert (tmp_path / "data/a.csv").read_bytes() == b"k\tv\n"
+    kept = "Backup/data/a.before-rebuild-1.csv"
+    assert (tmp_path / kept).read_bytes() == b"mine\n"
+    assert len([w for w in b.build_warnings if "'data/a.csv'" in w and f"'{kept}'" in w]) == 1
+
+
+@KINDS
+@WHERE
+@pytest.mark.parametrize("cell, text", [(1, "1"), ("key", "key"), (None, "")])
+def test_a_list_with_no_row_in_it_is_one_row(tmp_path, cell, text, where, kind):
+    """The linked file holds the row the table holds. A number ended the build with an
+    internal error, a word was cut into letters."""
+    b = _build(tmp_path / "linked", _table(where, [cell], standalone=False), kind)
+    assert (tmp_path / "linked/data/a.csv").read_bytes() == f"{text}\n".encode()
+    alone = _build(tmp_path / "alone", _table(where, [cell]), kind)
+    assert [design_parts.read_table_file(_root(Path(x.output_dir), kind) / "t.table")
+            for x in (b, alone)] == [[[text]]] * 2
+
+
+def test_the_linked_file_holds_the_rows_as_the_table_does():
+    assert _table_text(["key", "value"]) == "key\tvalue\n"
+    assert _table_text([1, None, 2.5]) == "1\t\t2.5\n"
+    assert _table_text([["a", None], None, [1]]) == "a\t\n\n1\n"
+    assert _table_text([]) == ""
 
 
 # ---- with a text, or the file, nothing is new -----------------------------------------

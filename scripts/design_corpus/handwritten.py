@@ -614,6 +614,13 @@ def designs() -> dict:
     out["files/rows in table_data, linked"] = {
         "operators": [dict(left["table"], sync=True)], "standalone": False,
         "table_data": {"d1": [["k", "v"], ["a", "1"]]}}
+    for label, rows in (("one number", [1]), ("one word", ["key"]), ("two words", ["key", "v"])):
+        for standalone in (True, False):    # a list with no list in it: one row of cells
+            out[f"files/{label} in table_data" + ", linked" * (not standalone)] = {
+                "operators": [left["table"]], "standalone": standalone,
+                "table_data": {"d1": rows}}
+    out["files/two on one file, linked"] = {"standalone": False, "operators": [
+        dict(left["text"], text="void main(){}"), dict(left["text"], name="d2")]}
     for kind in ("text", "filein"):
         for label, value in (("expression", {"expr": "app.name"}), ("value", {"value": "a.txt"}),
                              ("raw", {"raw": "a.txt"}), ("no value", {"foo": 1})):

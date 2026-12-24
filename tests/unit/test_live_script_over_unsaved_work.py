@@ -405,6 +405,24 @@ def test_a_change_after_the_script_s_own_save_stops_it_at_the_call(td, saved, tm
     assert [step[0] for step in td.project.done] == ["save"]
 
 
+LONG = "\n" * 1000
+
+
+@pytest.mark.parametrize("before, runs", [("", True), (LONG, False)], ids=["short", "long"])
+def test_a_script_too_long_to_be_read_counts_as_a_change(td, saved, tmp_path, before, runs):
+    """Reading a script's text takes TouchDesigner's main thread, 5 s for 20,000 lines."""
+    new = str(tmp_path / "show.8.toe").replace("\\", "/")
+    for script in (f"{before}result = 1\n{QUIT}", f"{before}project.save('{new}')\n{QUIT}",
+                   f"{before}from __future__ import annotations\nproject.save('{new}2')\n{QUIT}"):
+        assert saved.exec_python_script(script)["success"] is runs, script[-80:]
+        td.project.done.clear()
+
+
+def test_a_long_script_that_closes_nothing_runs_as_before(td, saved):
+    script = '"""What it does."""\nfrom __future__ import annotations\n' + LONG + "result = 7"
+    assert saved.exec_python_script(script)["data"]["result"] == 7
+
+
 @pytest.mark.parametrize("change", CHANGES.values(), ids=CHANGES)
 def test_a_change_the_script_saves_before_it_closes_goes_through(td, saved, tmp_path, change):
     td.op("/project1").create("noiseTOP", "n1")

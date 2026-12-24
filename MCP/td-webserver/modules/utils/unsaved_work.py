@@ -129,11 +129,14 @@ def before_it_runs(tree, is_save: Callable, look: Callable[[], "Unsaved"],
 	found = closings(tree)
 	if not found or any(is_save(node) for node in ast.walk(tree)):
 		return None
-	names = _project_names(tree)
 	lost = look()
-	line = script_reads.Reader(
-		tree, lambda function: function.attr in _METHODS and _is_project(function.value, names)
-	).first_change()
+	if script_reads.is_long(tree):
+		line = 1
+	else:
+		names = _project_names(tree)
+		line = script_reads.Reader(
+			tree, lambda function: function.attr in _METHODS and _is_project(function.value, names)
+		).first_change()
 	if line is not None:
 		lost = lost._replace(sure=lost.sure or None, line=line)
 	if lost.sure is False:
@@ -160,7 +163,14 @@ def follow(tree, is_save: Callable) -> None:
 				args=[node.value, ast.Constant(node.attr)], keywords=[]), node))
 
 	closing = _reads(tree)
-	if closing or any(is_save(node) for node in ast.walk(tree)):
+	if script_reads.is_long(tree):
+		# One mark for all of it, and no save takes it away: it is held back at the call.
+		first = sum(isinstance(statement, ast.ImportFrom) and statement.module == "__future__"
+					or statement is tree.body[0] and isinstance(statement, ast.Expr)
+					for statement in tree.body)      # these have to stand at the top
+		tree.body.insert(min(first, len(tree.body) - 1), ast.fix_missing_locations(
+			ast.copy_location(tell(1, True), tree.body[0])))
+	elif closing or any(is_save(node) for node in ast.walk(tree)):
 		# What a ``.quit`` or ``.load`` belongs to is seen at the call.
 		script_reads.mark_changes(tree, script_reads.Reader(
 			tree, lambda function: function.attr in _METHODS, is_save), is_save, tell)

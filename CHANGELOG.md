@@ -2580,6 +2580,30 @@
   no type, 6 for a type on an operator with no name, 1 for a `containers` entry with an
   empty type, 1 for the parent. Of 116 different designs that models sent in stored runs,
   none. The built files differ only for the words the alias table lost or corrected.
+- **A node without a name gets its sentence when it lists `inputs`, and a word of the alias
+  table is known with its family beside it** (ticket 215; findings 76 and 77 of the review
+  of range 15).
+  - *No name.* `{"type": "level", "family": "TOP", "inputs": ["s"]}` ended `td_validate` in
+    "AttributeError: 'NoneType' object has no attribute 'split'", and so did an empty name,
+    `null` or a number, at any depth. Both tools now say `operators[1] has no "name"`, as
+    they do without `inputs`. A list or an object as the name of a top-level operator
+    ended the `.tox` build in "unhashable type", with `inputs` and without.
+  - *A `containers` entry that leaves `"name"` out* is called `container`, as before, and
+    can now list `inputs`: both tools ended in the same Python error. So is one that is a
+    palette component, which `td_validate` refused at the top level and the build took.
+  - *The family beside the word.* `"audioosc"` in a component was the Audio Oscillator
+    CHOP, and with `"family": "CHOP"` it was refused by both tools: the type check judged
+    the word as written. The same held for 110 of the 189 words of the alias table
+    (`dattochop`, `glsl_top`, `createtable`, `hsvAdjust`, ...). `"CHOP:audioosc"` and
+    `"audiooscCHOP"` work too; the builder had no token for them. The family has to be the
+    word's own: `audioosc` as a TOP is refused, by the name the design wrote, and so is a
+    word that is not in the table (`glslMulti`).
+
+  Measured on 6,747 designs through `td_validate` and the type check, before and after:
+  121 answers move, 118 of them of designs written for this. The other three are valid now:
+  a design a model sent in a stored run (`dattochop`, "family": "CHOP"), its copy in the
+  tests, and a hand-written `null_chop`. The 121 and 300 others were built as `.toe` and
+  `.tox`: the 300 are the same in every part, and no older design has another built file.
 - **`td_validate`'s answer for a design that cannot be read stops at the answer budget and
   says so** (ticket 169; finding 60 of the review of pull requests 210 and 213). That
   answer had a stop of its own: 50 sentences, whatever their size, and no word about the

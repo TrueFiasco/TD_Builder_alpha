@@ -430,8 +430,8 @@ def in_family(word: str, family: str) -> str:
     Ticket 215: ``"audioosc"`` alone was the Audio Oscillator CHOP, and
     ``"CHOP:audioosc"`` or ``"audiooscCHOP"`` a type TouchDesigner does not have."""
     family = str(family).upper()
-    token = OP_TYPE_MAP.get(word, "")
-    return token if token.partition(":")[0] == family else f"{family}:{word}"
+    token = OP_TYPE_MAP.get(word)
+    return token if token and token.partition(":")[0] == family else f"{family}:{word}"
 
 
 def type_judged(word: str, family: str) -> str:
@@ -442,7 +442,7 @@ def type_judged(word: str, family: str) -> str:
     Only such a word, and only with the table's family: ``audioosc`` as a TOP is refused by
     the name the design wrote, as every type is that no operator has."""
     token = in_family(word, family)
-    if token == f"{family}:{word}" or word not in OP_TYPE_MAP:
+    if token == f"{family}:{word}":
         return word
     if word == alnum(word) and (family, word) in load_build_token_index():
         return word
@@ -532,9 +532,8 @@ def resolve_raw(op_type: str, container_path: str, explicit_family: str = None,
             # Already formatted, just normalize case: "chop:noise" -> "CHOP:noise"
             rest = op_type[len(family)+1:]
             # "COMP:buttonCOMP" names its family twice: the type is "button"
-            result = in_family(rest, family)
-            if rest not in OP_TYPE_MAP:
-                result = in_family(named_twice(rest, family) or rest, family)
+            word = rest if rest in OP_TYPE_MAP else named_twice(rest, family) or rest
+            result = in_family(word, family)
             log(f"  _map_op_type: already formatted -> {result}")
             return result
 

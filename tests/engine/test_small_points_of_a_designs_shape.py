@@ -87,6 +87,7 @@ def test_a_component_deep_in_the_design_is_a_feature_used(server, tmp_path):
     assert answer["features_used"] == {"containers": False, "palette": True, "external_tox": True}
 
 
+@pytest.mark.requires_kb
 # ---------------------------------------------------------------------------
 # Warnings only one of the tools gave
 # ---------------------------------------------------------------------------
@@ -105,6 +106,7 @@ def test_an_expression_by_the_name_of_the_file_is_no_mistake(tmp_path):
     assert parm(top / "n1.parm")["period"] == "49 0 me.digits"
 
 
+@pytest.mark.requires_kb
 @pytest.mark.parametrize("comp", [
     _op("COMP:base", operators=[NOISE]), _op("COMP:geometry", operators=[NOISE]),
     _op("COMP:base"), {"name": "x", "palette": "bloom"}],
@@ -113,6 +115,7 @@ def test_uniforms_on_a_component(tmp_path, comp):
     one(tmp_path, "`uniforms` has no effect", {**comp, "uniforms": {"uA": 0.7}})
 
 
+@pytest.mark.requires_kb
 def test_uniforms_on_a_palette_component_among_the_containers(tmp_path):
     one(tmp_path, "`uniforms` has no effect",
         containers=[{"name": "x", "palette": "bloom", "uniforms": {"uA": 0.7}}])
@@ -144,11 +147,13 @@ def test_a_place_in_the_scene_goes_under_tx_ty_and_tz(tmp_path, kind, at):
     assert parm(top / "x.parm")["tz"] == "0 8" and not b.build_warnings
 
 
+@pytest.mark.requires_kb
 def test_a_third_number_has_no_place_on_another_operator(tmp_path):
     _top, sentence = one(tmp_path, "place in the network", _op("TOP:noise", position=[100, 200, 5]))
     assert "5 is not read" in sentence and "tx" not in sentence, sentence
 
 
+@pytest.mark.requires_kb
 @pytest.mark.parametrize("at", [[100, 200, 0], [100, 200, 130, 90], {"tile": [1, 2, 130, 90]},
                                 {"x": 1, "y": 2}, [100, 200]])
 def test_a_position_that_loses_nothing_is_quiet(tmp_path, at):
@@ -193,6 +198,7 @@ def test_a_parameter_without_a_name_is_left_out(tmp_path, name):
     assert (top / "x.parm").read_text().split("\n")[:3] == ["?", "period 0 2", "?"]
 
 
+@pytest.mark.requires_kb
 # ---------------------------------------------------------------------------
 # A table with commas
 # ---------------------------------------------------------------------------
@@ -207,6 +213,7 @@ def test_a_table_with_commas_has_one_column(tmp_path, text):
     assert len(rows) == 2 and len(rows[0]) == len(rows[1]) > 1
 
 
+@pytest.mark.requires_kb
 @pytest.mark.parametrize("op", [
     _op("DAT:table", content="a\tb,c\n1\t2,5"), _op("DAT:table", content="a,b\nplain"),
     _op("DAT:table", content="Hello, World\nBye, World"), _op("DAT:text", content="a,b\n1,2"),
@@ -228,6 +235,7 @@ def _refused(folder, design) -> str:
     return str(stop.value)
 
 
+@pytest.mark.requires_kb
 def test_two_lists_are_named_by_their_places(tmp_path):
     lost = {"name": "lost", "operators": [NOISE]}
     kept = {"name": "kept", "operators": [NOISE]}
@@ -239,6 +247,7 @@ def test_two_lists_are_named_by_their_places(tmp_path):
     assert 'both "network.operators" and "children"' in sentence, sentence
 
 
+@pytest.mark.requires_kb
 def test_the_two_descriptions_that_list_the_inside_are_named(tmp_path):
     sentence = _refused(tmp_path, {
         "operators": [_op("COMP:base", "a")],
@@ -256,3 +265,9 @@ def test_two_operators_of_one_name_have_a_line_each(tmp_path):
     _top, b, _words = both(tmp_path, comp("a", 0.5), comp("b", 0.7))
     assert b.adjusted() == [f"{owner}: brightness written as brightness1"
                             for owner in ("a/t1", "of_a", "b/t1", "of_b")]
+
+
+def test_a_build_without_the_kb_keeps_the_type_of_a_loaded_component(tmp_path):
+    top, _b = run(tmp_path, {"operators": [
+        {"name": "x", "type": "COMP:geo", "external_tox": "comps/x.tox"}]}, False)
+    assert (top / "x.n").read_text(encoding="utf-8").startswith("COMP:geo")

@@ -149,8 +149,9 @@ def test_a_text_that_is_a_parameter_stays_one(tmp_path):
     assert said(tmp_path, _op("TOP:text", parameters={"text": "hello there"})) == ""
     assert said(tmp_path, _op("COMP:base", parameters={"Content": "hello"},
                               customPars=[{"name": "Content", "type": "str"}])) == ""
-    assert "no parameter of a" not in said(tmp_path, _op("SOP:noise", parameters={
-        "rows": "random", "data": "a", "columns": [1, 2]}))
+    # A word under "rows" is no text (a wire is missing here, which is said another way).
+    assert said(tmp_path, _op("SOP:noise", parameters={"rows": "random", "data": "a"}),
+                about="no parameter of a") == ""
 
 
 @pytest.mark.requires_kb
@@ -176,6 +177,7 @@ def _refused(tmp_path, design) -> str:
     return words.pop()
 
 
+@pytest.mark.requires_kb
 @pytest.mark.parametrize("key", ["nodes", "ops", "components", "operator", "child", "network.children",
                                  "network.nodes"])
 def test_operators_under_a_key_nobody_reads_are_refused(tmp_path, key):
@@ -188,6 +190,7 @@ def test_operators_under_a_key_nobody_reads_are_refused(tmp_path, key):
     assert tree_of(top) == {"x": "COMP:base", "x/n1": "TOP:noise"}
 
 
+@pytest.mark.requires_kb
 @pytest.mark.parametrize("key", ["connection", "wires", "network.links"])
 def test_wires_under_a_key_nobody_reads_are_refused(tmp_path, key):
     via, _, last = key.rpartition(".")
@@ -197,11 +200,13 @@ def test_wires_under_a_key_nobody_reads_are_refused(tmp_path, key):
     assert f'wires under "{key}"' in sentence and '"connections"' in sentence, sentence
 
 
+@pytest.mark.requires_kb
 def test_operators_in_an_operator_that_is_no_component(tmp_path):
     sentence = _refused(tmp_path, {"operators": [_op("TOP:level", nodes=[CHILD])]})
     assert "not a component" in sentence and "'n1'" in sentence, sentence
 
 
+@pytest.mark.requires_kb
 def test_a_list_that_is_read_too_is_no_loss(tmp_path):
     op = _op("COMP:base", operators=[CHILD], nodes=[copy.deepcopy(CHILD)])
     assert "does not read 'nodes'" in said(tmp_path, op)
@@ -236,6 +241,7 @@ def test_a_shader_dat_beside_uniforms_is_not_read_either(tmp_path):
     assert 'Write "pixeldat": "frag" under "parameters".' in sentence, sentence
 
 
+@pytest.mark.requires_kb
 def test_the_path_of_a_shader_is_sent_where_it_works(tmp_path):
     sentence = said(tmp_path, _op("TOP:glsl", shader_path="shaders/a.glsl"))
     assert "shader_dat" not in sentence and "Text DAT named 'x_pixel'" in sentence, sentence
@@ -252,6 +258,7 @@ def test_the_path_of_a_movie_is_its_parameter(tmp_path):
     assert parm(top / "x.parm")["file"] == "0 media/a.mov"
 
 
+@pytest.mark.requires_kb
 def test_the_name_of_a_flag_belongs_under_flags(tmp_path):
     op = _op("TOP:noise", viewer=True, display=True, flags={"bypass": True})
     sentence = said(tmp_path, op)
@@ -268,6 +275,7 @@ def test_a_flag_that_is_a_parameter_too_is_said_both_ways(tmp_path):
     assert '"render" is a parameter of this operator too, which goes under "parameters".' in sentence
 
 
+@pytest.mark.requires_kb
 def test_flags_nobody_writes_are_one_sentence(tmp_path):
     ops = [_op("TOP:noise", name, flags={"export": True, "locked": True, "template": False,
                                          "cooking": False, "viewer": True}) for name in "xy"]
@@ -279,6 +287,7 @@ def test_flags_nobody_writes_are_one_sentence(tmp_path):
                 about='"flags"') == ""
 
 
+@pytest.mark.requires_kb
 @BOTH
 def test_nodex_and_nodey_are_the_position(tmp_path, tox):
     ops = [_op("TOP:noise", "a", nodeX=200, nodeY=-50), _op("COMP:base", "b", nodeX=0, nodeY=300.5),
@@ -290,6 +299,7 @@ def test_nodex_and_nodey_are_the_position(tmp_path, tox):
         w for w in _said_by_validate({"operators": ops}) if "nodeX" in w]
 
 
+@pytest.mark.requires_kb
 @pytest.mark.parametrize("given, named", [
     ({"nodeX": 200}, "'nodeX'"), ({"nodeY": "a", "nodeX": 2}, "'nodeY' and 'nodeX'")])
 def test_one_of_the_two_is_no_place(tmp_path, given, named):
@@ -297,12 +307,14 @@ def test_one_of_the_two_is_no_place(tmp_path, given, named):
     assert named in sentence and 'Write "position": [x, y] beside "name"' in sentence, sentence
 
 
+@pytest.mark.requires_kb
 def test_a_tile_beside_the_name_is_the_position(tmp_path):
     op = _op("TOP:noise", tile=[200, -300, 130, 90])
     top, _b = built(tmp_path, follow(op, said(tmp_path, op)))
     assert "\ntile 200 -300 130 90\n" in (top / "x.n").read_text()
 
 
+@pytest.mark.requires_kb
 # ---------------------------------------------------------------------------
 # The sentence
 # ---------------------------------------------------------------------------
@@ -314,6 +326,7 @@ def test_every_unread_key_is_named_once_with_the_path(tmp_path):
     assert all(sentence.count(f"'{key}'") == 2 for key in many), sentence
 
 
+@pytest.mark.requires_kb
 @pytest.mark.parametrize("key, value, meant", [
     ("paramaters", {"period": 2}, "parameters"), ("params_", {"period": 2}, "params"),
     ("expresions", {"period": "me.digits"}, "expressions"), ("flag", {"viewer": True}, "flags"),
@@ -327,6 +340,7 @@ def test_a_hint_names_only_what_this_operator_reads(tmp_path, key, value, meant)
     assert not meant or f"'{key}' (did you mean '{meant}'?)" in sentence, sentence
 
 
+@pytest.mark.requires_kb
 @pytest.mark.parametrize("op", [
     _op("TOP:noise", path="/project1/x", td={"a": 1}, extra_files={}, python_class="noiseTOP",
         position={"tile": [0, 0, 130, 90], "viewport": None}),
@@ -344,13 +358,23 @@ def test_a_helper_field_is_read_on_its_operator_alone(tmp_path):
     assert "does not read 'keys'" in said(tmp_path, _op("TOP:noise", keys=keys))
 
 
+@pytest.mark.requires_kb
 def test_sync_is_a_dats(tmp_path):
     assert "does not read 'sync'" in said(tmp_path, _op("TOP:noise", sync=True))
 
 
+@pytest.mark.requires_kb
 @pytest.mark.parametrize("key, value", [("header", ["a", "b"]), ("columns", ["a", "b"])])
 def test_the_headings_of_a_table_are_its_first_row(tmp_path, key, value):
     sentence = said(tmp_path, _op("DAT:table", rows=[["1", "2"]], **{key: value}))
     assert 'The headings of a table are the first row of its "rows".' in sentence, sentence
     top, _b = built(tmp_path, _op("DAT:table", rows=[value, ["1", "2"]]))
     assert shown(top, "x") == [["a", "b"], ["1", "2"]]
+
+
+def test_a_build_without_the_kb_names_the_keys_too(tmp_path):
+    """No KB, no hint about a parameter: the key is named, and the build goes on."""
+    _top, b = run(tmp_path, {"operators": [_op("TOP:noise", wibble=1, nodeX=200, nodeY=50)]},
+                  False)
+    said_ = [w for w in b.build_warnings if "does not read" in w]
+    assert len(said_) == 1 and "'wibble'" in said_[0] and "nodeX" not in said_[0], said_

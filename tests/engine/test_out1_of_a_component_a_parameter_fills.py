@@ -523,12 +523,13 @@ def test_the_in_op_of_a_component_a_parameter_fills(tmp_path, how, path, mode):
 @pytest.mark.parametrize("wire", [("c", "d"), ("c/out1", "d"), ("c/out1", "d/in1")],
                          ids=["bare", "out", "out and in"])
 def test_two_clones_that_list_their_ends_are_checked(tmp_path, wire, path, mode):
-    """The warning sent both to the "external_tox" field, which a clone cannot use."""
+    """The warning sent both to the "external_tox" field, which a clone cannot use. It is a
+    refusal since ticket 299, and the ops of the target are enough."""
     clones = [dict(copy.deepcopy(FILLED["clone"][1]), name=name) for name in "cd"]
-    (_, said, _), = _warned(_at(path, [MASTER, *clones], [_wire(*wire)]))
+    said = _refusal(_at(path, [MASTER, *clones], [_wire(*wire)]))
     at = f"{path}/" if path else ""
-    assert said.endswith(f"list the In and Out ops of '{at}c' and '{at}d' inside them as well, "
-                         f"under the names they have there.")
+    assert (f"list the In and Out ops of '{at}d' inside it as well, under the names they have "
+            f"there. ") in said and "external_tox" not in said
     followed = [dict(node, operators=[_op("in1", "in"), _op("out1", "out")]) for node in clones]
     design = _at(path, [MASTER, *followed], [_wire(*wire)])
     assert _problems(design) == []
@@ -549,10 +550,10 @@ def test_the_parent_wire_names_what_fills_the_other_end(tmp_path, how, end, mode
     design = _at("", [MASTER, dict(comp, type="geo"), other], [wire])
     (_, said, _), = _warned(design)
     assert f'its "{by}" parameter fills it when TouchDesigner loads the file' in said
-    assert said.endswith("give the file of 'c' in the \"external_tox\" field instead: the build "
-                         "reads the In and Out ops." if by == "externaltox" else
-                         "list the In and Out ops of 'c' inside it as well, under the names they "
-                         "have there.")
+    assert ("give the file of 'c' in the \"external_tox\" field instead: the build reads the In "
+            "and Out ops." if by == "externaltox" else
+            "list the In and Out ops of 'c' inside it as well, under the names they have there."
+            ) in said
     b, _ = _build(tmp_path, design, mode)
     assert [w for w in b.build_warnings if "parent wire" in w] == [
         f"{said[:-1]} (connections[0].to)."]

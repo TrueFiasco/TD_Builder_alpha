@@ -260,6 +260,16 @@ def test_a_tox_that_is_not_loaded_decides_nothing(tmp_path, off, mode):
 
 @BOTH
 @pytest.mark.parametrize("ops", [
+    [_op("s", "null"), dict(_filled("t", "geo"), expressions={"enableexternaltox": "me.digits"})],
+    [_op("s", "null"), _op("t", "geo", expressions={"externaltox": "'x.tox'"})]],
+    ids=["the loading", "the file"])
+def test_an_expression_can_come_out_either_way(tmp_path, ops, mode):
+    (said,), _rows = _both_warn(tmp_path, _at("", ops, ("s", "t")), mode)
+    assert "takes the type of 't' from" in said
+
+
+@BOTH
+@pytest.mark.parametrize("ops", [
     [_op("s", "engine"), _filled("t", "geo")], [_filled("s", "geo"), _op("t", "engine")],
     [_op("s", "null"), _filled("t", "engine")]], ids=["from an Engine", "into one", "a filled one"])
 def test_a_type_nobody_read_is_no_parent_wire(tmp_path, ops, mode):

@@ -182,8 +182,8 @@ def typed_by_a_tox(node: dict, listed: Optional[dict] = None) -> bool:
     if filled_by(node, listed) != "externaltox":
         return False
     on = _design.value_of(_design.merged_params(node, listed), "enableexternaltox")
-    if isinstance(on, dict) and "value" in on:      # {"value": false}, as td_convert has it
-        on = on["value"]
+    if isinstance(on, dict) and "value" in on and not (on.get("expr") or on.get("expression")):
+        on = on["value"]        # {"value": false}, as td_convert has it
     return str(_values.plain(on)).strip().lower() not in ("false", "off", "0")
 
 

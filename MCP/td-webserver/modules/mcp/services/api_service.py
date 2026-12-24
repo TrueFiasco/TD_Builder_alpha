@@ -2459,7 +2459,9 @@ class TouchDesignerApiService(IApiService):
 		if is_edit:
 			self._count_edit(f"{tool} {shown or target}", step)
 
-	def _record_failed_mutation(self, tool: str, target: str, shown: str = "") -> None:
+	def _record_failed_mutation(
+		self, tool: str, target: str, shown: str = "", is_edit: bool = True
+	) -> None:
 		"""R1 (review rider): an effectful call raised IN-BAND (script/method
 		exception) — the graph may be HALF-mutated, but the success-path stamp never
 		runs. mutation_seq must NOT advance (nothing committed a receipt — that part
@@ -2470,7 +2472,8 @@ class TouchDesignerApiService(IApiService):
 		recovery reader sees WHAT failed rather than a stale prior mutation.
 		"""
 		self._dirty_since_snapshot = True
-		self._count_edit(f"{tool} {shown or target} (ended with an error)")
+		if is_edit:
+			self._count_edit(f"{tool} {shown or target} (ended with an error)")
 		self._last_mutation = {
 			"seq": self._mutation_seq,  # unchanged: receipt of the last COMMIT, not this failure
 			"tool": tool,
@@ -4085,6 +4088,9 @@ class TouchDesignerApiService(IApiService):
 					# TouchDesigner replaces it by a function that prints "System
 					# exit requested with arguments: ..." and the script goes on.
 					exec_error = caught
+			# A script that left nothing to undo, and by its text only reads, is no edit.
+			only_read = (undo_report.get("why") == undo_steps.WHY_NOTHING
+						 and script_reads.only_reads(ast.parse(script)))
 			if exec_error is not None:
 				watch.close()
 				# R1: the script may have mutated the graph before raising — flag
@@ -4092,7 +4098,8 @@ class TouchDesignerApiService(IApiService):
 				# earlier returns (parse/compile SyntaxError, time.sleep guard) fire
 				# BEFORE any user code runs, so they correctly stay clean.
 				self._record_failed_mutation(
-					"execute_python_script", "<script>", undo_steps.script_excerpt(script))
+					"execute_python_script", "<script>", undo_steps.script_excerpt(script),
+					is_edit=not only_read)
 				# Fold any output captured before the failure into the error string —
 				# it is the only field guaranteed to reach the client on an error path.
 				partial_stdout = stdout_capture.getvalue()
@@ -4125,9 +4132,6 @@ class TouchDesignerApiService(IApiService):
 			if unread:
 				data["resultError"] = unread
 			data.update({"stdout": stdout_val, "stderr": stderr_val, "undo": undo_report})
-			# A script that left nothing to undo, and by its text only reads, is no edit.
-			only_read = (undo_report.get("why") == undo_steps.WHY_NOTHING
-						 and script_reads.only_reads(ast.parse(script)))
 			answer = self._stamp_mutation(data, "execute_python_script", "<script>",
 										  shown=undo_steps.script_excerpt(script),
 										  is_edit=not only_read)

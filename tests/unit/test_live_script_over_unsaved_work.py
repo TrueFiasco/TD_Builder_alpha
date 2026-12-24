@@ -337,6 +337,18 @@ def test_a_script_that_only_reads_is_no_unsaved_work(td, saved, script):
     assert saved.exec_python_script(QUIT)["success"] is True
 
 
+def test_a_script_that_only_reads_and_fails_is_no_unsaved_work(td, saved):
+    refusal(saved.exec_python_script("result = op('/project1').pathh"))
+    assert saved.exec_python_script(QUIT)["success"] is True
+
+
+@pytest.mark.parametrize("change", ["op('/project1').nodeX = 5", "op('/project1').storage['a'] = 1"])
+def test_a_script_that_changes_something_and_fails_is(td, saved, change):
+    refusal(saved.exec_python_script(change + "\n1 / 0"))
+    said = refusal(saved.exec_python_script(QUIT))
+    assert "ended with an error" in said
+
+
 @pytest.mark.parametrize("script", READS.values(), ids=READS)
 def test_a_script_may_read_and_then_close(td, saved, script):
     answer = saved.exec_python_script(f"{script}\n{QUIT}")

@@ -1031,6 +1031,42 @@
    }
   ]
  },
+ "layout.long_cut": {
+  "input": "67140f7178c67c98",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/capture/network?comp_path=%2Fproject1&depth=1",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "## Network Layout: /project1\n**Operators**: 60 | **Connections**: 4\n\n### Operators\n- `noise0` (TOP/noiseTOP) at (0, 0)\n- `noise1` (TOP/noiseTOP) at (200, 0)\n- `noise2` (TOP/noiseTOP) at (400, 0)\n- `noise3` (TOP/noiseTOP) at (600, 0)\n- `noise4` (TOP/noiseTOP) at (800, 0)\n- `noise5` (TOP/noiseTOP) at (1000, 0)\n- `noise6` (TOP/noiseTOP) at (1200, 0)\n- `noise7` (TOP/noiseTOP) at (1400, 0)\n- `noise8` (TOP/noiseTOP) at (1600, 0)\n- `noise9` (TOP/noiseTOP) at (1800, 0)\n- `noise10` (TOP/noiseTOP) at (2000, 0)\n- `noise11` (TOP/noiseTOP) at (2200, 0)\n- `noise12` (TOP/noiseTOP) at (2400, 0)\n- `noise13` (TOP/noiseTOP) at (2600, 0)\n- `noise14` (TOP/noiseTOP) at (2800, 0)\n- `noise15` (TOP/noiseTOP) at (3000, 0)\n- `noise16` (TOP/noiseTOP) at (3200, 0)\n- `noise17` (TOP/noiseTOP) at (3400, 0)\n- `noise18` (TOP/noiseTOP) at (3600, 0)\n- `noise19` (TOP/noiseTOP) at (3800, 0)\n-\n\n[... 1743 bytes cut here ...]\n\n 0) [COMP connector]\n- /other/src (output 0) → /project1/level1 (input 1) [into this COMP, inside: /project1/in1]\n- /project1/out1 (output 0) → /other/dst (input 0) [out of this COMP]\n\n✂️ This answer was 2797 bytes, over the 1500-byte answer limit (TD_ANSWER_MAX_BYTES), so 1743 bytes were cut from the middle; the start and the end are shown. It lists the operators, then the connections, then any nodes that overlap. Ask for less: a component inside as comp_path, or get_td_nodes(parent_path='/project1') with op_type, family, pattern or limit: it gives each operator with its wired inputs."
+   }
+  ]
+ },
+ "layout.long_cut_deep": {
+  "input": "5361ab8d15151dbb",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/capture/network?comp_path=%2Fproject1&depth=3",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "## Network Layout: /project1\n**Operators**: 60 | **Connections**: 4\n\n### Operators\n- `noise0` (TOP/noiseTOP) at (0, 0)\n- `noise1` (TOP/noiseTOP) at (200, 0)\n- `noise2` (TOP/noiseTOP) at (400, 0)\n- `noise3` (TOP/noiseTOP) at (600, 0)\n- `noise4` (TOP/noiseTOP) at (800, 0)\n- `noise5` (TOP/noiseTOP) at (1000, 0)\n- `noise6` (TOP/noiseTOP) at (1200, 0)\n- `noise7` (TOP/noiseTOP) at (1400, 0)\n- `noise8` (TOP/noiseTOP) at (1600, 0)\n- `noise9` (TOP/noiseTOP) at (1800, 0)\n- `noise10` (TOP/noiseTOP) at (2000, 0)\n- `noise11` (TOP/noiseTOP) at (2200, 0)\n- `noise12` (TOP/noiseTOP) at (2400, 0)\n- `noise13` (TOP/noiseTOP) at (2600, 0)\n- `noise14` (TOP/noiseTOP) at (2800, 0)\n- `noise15` (TOP/noiseTOP) at (3000, 0)\n- `noise16` (TOP/noiseTOP) at (3200, 0)\n- `noise17` (TOP/noiseTOP) at (3400, 0)\n- `noise18` (TOP/noiseTOP) at (3600, 0)\n- `noise1\n\n[... 1775 bytes cut here ...]\n\n 0) [COMP connector]\n- /other/src (output 0) → /project1/level1 (input 1) [into this COMP, inside: /project1/in1]\n- /project1/out1 (output 0) → /other/dst (input 0) [out of this COMP]\n\n✂️ This answer was 2797 bytes, over the 1500-byte answer limit (TD_ANSWER_MAX_BYTES), so 1775 bytes were cut from the middle; the start and the end are shown. It lists the operators, then the connections, then any nodes that overlap. Ask for less: depth=1 (this one went 3 deep), a component inside as comp_path, or get_td_nodes(parent_path='/project1') with op_type, family, pattern or limit: it gives each operator with its wired inputs."
+   }
+  ]
+ },
  "layout.older_no_output_indexes": {
   "input": "650eac26f4fe4ecb",
   "events": [
@@ -1118,6 +1154,24 @@
    {
     "type": "text",
     "text": "No Python exceptions found."
+   }
+  ]
+ },
+ "exceptions.long_cut": {
+  "input": "758e86ba9d3c9481",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/feedback/errors/python?limit=50&include_interface=false",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "## Python Exceptions (33 total)\n\n### TypeError in `/project1/script1_callbacks`\nFrame: 120 | Severity: error\n```\nTraceback (most recent call last):\n  line 3\nTypeError: x\n```\n\n### ? in `/project1/error1`\n```\npython: something\n```\n\n### TypeError in `/project1/script1_callbacks`\nFrame: 120 | Severity: error\n```\nTraceback (most recent call last):\n  line 3\nTypeError: x\n```\n\n### ? in `/project1/error1`\n```\npython: something\n```\n\n### TypeError in `/project1/script1_callbacks`\nFrame: 120 | Severity: error\n```\nTraceback (most recent call last):\n  line 3\nTypeError: x\n```\n\n### ? in `/project1/error1`\n```\npython: something\n```\n\n### TypeError in `/project1/script1_callbacks`\nFrame: 120 | Severity: error\n```\nTraceback (most recent call last):\n  line 3\nTypeError: x\n```\n\n### ? in `/project1/error1`\n```\npython: something\n```\n\n### TypeError in `/project1/script1_callbacks`\nFrame: 120 | Severity: error\n```\nTraceback (most recent call last):\n  line 3\nTypeError: x\n```\n\n### ? in `/project1/error1`\n```\npy\n\n[... 923 bytes cut here ...]\n\n\n  line 3\nTypeError: x\n```\n\n### ? in `/project1/error1`\n```\npython: something\n```\n\n3 more from TouchDesigner's own interface (/ui, /sys) left out; pass include_interface=true to see them.\n\n✂️ This answer was 2107 bytes, over the 1500-byte answer limit (TD_ANSWER_MAX_BYTES), so 923 bytes were cut from the middle; the start and the end are shown. 20 of 33 exceptions were in it. Ask for less: a smaller limit, or get_td_node_errors(node_path=...) for one component."
    }
   ]
  },
@@ -7218,6 +7272,42 @@
    }
   ]
  },
+ "node_errors.long_cut": {
+  "input": "99f5a3fe646a07fb",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/nodes/errors?nodePath=%2Fproject1",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "{\n  \"nodePath\": \"/project1\",\n  \"errorCount\": 60,\n  \"warningCount\": 1,\n  \"hasErrors\": true,\n  \"errors\": [\n    {\n      \"nodePath\": \"/project1/op0\",\n      \"message\": \"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\"\n    },\n    {\n      \"nodePath\": \"/project1/op1\",\n      \"message\": \"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\"\n    },\n    {\n      \"nodePath\": \"/project1/op2\",\n      \"message\": \"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\"\n    },\n    {\n      \"nodePath\": \"/project1/op3\",\n      \"message\": \"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\"\n    },\n    {\n      \"nodePath\": \"/project1/op4\",\n      \"message\": \"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\n\n[... 9445 bytes cut here ...]\n\n  \"isCallbackError\": true,\n      \"dockedTo\": \"/project1/script1\"\n    }\n  ],\n  \"glslNotChecked\": [\n    {\n      \"path\": \"/project1/glsl2\",\n      \"why\": \"cooking is switched off\"\n    }\n  ]\n}\n\n✂️ This answer was 10516 bytes, over the 1500-byte answer limit (TD_ANSWER_MAX_BYTES), so 9445 bytes were cut from the middle; the start and the end are shown. The JSON above is cut in the middle, so it does not parse: read it as text. It holds 60 errors, then 1 warning, then 1 GLSL COMP that was not checked. Ask for less: a node_path further down, or recurse=false for this node alone."
+   }
+  ]
+ },
+ "node_errors.long_cut_one_node": {
+  "input": "310c9087d64a82d2",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fglsl1&recurse=false",
+    "body": null,
+    "read_timeout": 20.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "{\n  \"nodePath\": \"/project1\",\n  \"errorCount\": 60,\n  \"warningCount\": 1,\n  \"hasErrors\": true,\n  \"errors\": [\n    {\n      \"nodePath\": \"/project1/op0\",\n      \"message\": \"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\"\n    },\n    {\n      \"nodePath\": \"/project1/op1\",\n      \"message\": \"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\"\n    },\n    {\n      \"nodePath\": \"/project1/op2\",\n      \"message\": \"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\"\n    },\n    {\n      \"nodePath\": \"/project1/op3\",\n      \"message\": \"mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm\"\n    },\n    {\n      \"nodePath\": \"/project1/op4\",\n      \"message\": \"mm\n\n[... 9491 bytes cut here ...]\n\n  \"isCallbackError\": true,\n      \"dockedTo\": \"/project1/script1\"\n    }\n  ],\n  \"glslNotChecked\": [\n    {\n      \"path\": \"/project1/glsl2\",\n      \"why\": \"cooking is switched off\"\n    }\n  ]\n}\n\n✂️ This answer was 10516 bytes, over the 1500-byte answer limit (TD_ANSWER_MAX_BYTES), so 9491 bytes were cut from the middle; the start and the end are shown. The JSON above is cut in the middle, so it does not parse: read it as text. It holds 60 errors, then 1 warning, then 1 GLSL COMP that was not checked. Ask for less: op('/project1/glsl1').errors() or .warnings() in execute_python_script, of which you print the part you need."
+   }
+  ]
+ },
  "classes.full": {
   "input": "6483a166a322beba",
   "events": [
@@ -7414,7 +7504,7 @@
   "events": [
    {
     "method": "GET",
-    "url": "/api/td/classes/td.OP%20sub/x?mode=own",
+    "url": "/api/td/classes/td.OP%20sub%2Fx?mode=own",
     "body": null,
     "read_timeout": 20.0
    }
@@ -7611,7 +7701,7 @@
    }
   ]
  },
- "help.long_whole": {
+ "help.long_cut": {
   "input": "a3514e6a0b1c970b",
   "events": [
    {
@@ -7625,10 +7715,7 @@
   "content": [
    {
     "type": "text",
-    "sha256": "8a6d5f7b1061fefacb7509d5bf23a3227c8a3a6ecfe51dc9f666772c99b75b98",
-    "bytes": 30000,
-    "start": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
-    "end": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\n[... 28867 bytes cut here ...]\n\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n\n✂️ This answer was 30000 bytes, over the 1500-byte answer limit (TD_ANSWER_MAX_BYTES), so 28867 bytes were cut from the middle; the start and the end are shown. Ask for less: mode='summary', a narrower target (one class, 'td.OP', or one member of it, 'td.OP.cook'), or get_td_class_details, which lists one class's own members."
    }
   ]
  },

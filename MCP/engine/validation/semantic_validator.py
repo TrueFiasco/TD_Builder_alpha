@@ -53,8 +53,11 @@ class SemanticValidator:
             # (FormatConverter.from_builder, by its place in ``operators``): its own,
             # never unknown.
             declared = getattr(network_json, "custom_par_names", None) or {}
-            operators_data = [self._operator_to_dict(op, declared.get(place))
-                              for place, op in enumerate(network_json.operators)]
+            uniforms = getattr(network_json, "uniform_names", None) or {}
+            operators_data = [
+                {**self._operator_to_dict(op, declared.get(place)),
+                 "uniform_names": uniforms.get(place)}
+                for place, op in enumerate(network_json.operators)]
             # The nodes of a builder design below its top-level operators (containers and
             # what is inside them, at any depth): FormatConverter.from_builder keeps them
             # here, read by core/design.py as the builder writes them. They come with
@@ -112,6 +115,9 @@ class SemanticValidator:
             # are in no KB list. On another family they have no effect and declare nothing.
             custom = (set(operator.get("custom_parameters") or ())
                       if family == OperatorFamily.COMP else set())
+            # A value under the name of a uniform the operator lists is that uniform's
+            # (core/glsl_uniforms.py, ticket 272).
+            custom |= set(operator.get("uniform_names") or ())
             param_errors = self._validate_parameters(family, type_name, parameters, index, path,
                                                      where, custom)
             errors.extend(param_errors)

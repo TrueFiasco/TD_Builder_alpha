@@ -273,7 +273,7 @@ problems:
     - id: "GLSL-TOP-TIME-UNIFORM"
       description: "uTDGeneral.totalSeconds does not exist: uTDGeneral is missing in a GLSL TOP, and in a GLSL MAT it has no time field."
       fix: "Create custom uniform (uTime) and bind to absTime.seconds expression."
-      prevention: "Always use explicit uniforms for time, bound via parameter expressions."
+      prevention: "Always use an explicit uniform for time, with the expression in its own 'expr'."
       status: "validated"
     - id: "GLSL-TOP-RESOLUTION-WRONG"
       description: "Two traps: (a) .res.xy is the INVERSE (1/w,1/h), not the resolution; (b) uTD2DInfos is INPUT info, not OUTPUT. Either gives wrong values."

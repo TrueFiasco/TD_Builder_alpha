@@ -46,6 +46,9 @@ What ``settle`` refuses:
       break is no name, no path and no pattern, the build would write it as the
       parameter's value and the operator would get no helper DAT at all (ticket 270).
       With a space or a bracket and no line break it is a warning (``Parts.link_texts``).
+  a compute shader where the pixel shader goes, and the name of a file as a text (ticket 268)
+      ``"shader"`` of a GLSL TOP is its pixel shader (``_for_compute``), and a shader or a
+      script that is one word ending in .frag or .py is no code (``_file_as_text``).
   a text beside a link that cannot be followed
       an operator that carries a shader and also sets the link parameter of the DAT the
       shader goes in (``pixeldat``, ``computedat``, ``callbacks`` ...). The text belongs
@@ -719,7 +722,7 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
     palette component (its parameters are dropped with a warning), and what has a rule and
     a sentence of its own (a component's custom parameters, the items of a list operator
     whose list has a fault)."""
-    from . import custom_pars, item_lists, menu_values, param_names
+    from . import custom_pars, glsl_uniforms, item_lists, menu_values, param_names
     said = []
     for node in tree.walk():
         params = node.params_or_none() or {}
@@ -744,12 +747,23 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
             rest, items = ((left, items) if not faults else
                            ({k: v for k, v in renamed.items()
                              if not item_lists.is_item(token, str(k))}, []))
+        # a value under a uniform's name is judged as one of `uniforms` is (ticket 272)
+        own |= glsl_uniforms.design_names(node.raw, rest, token)
         for pname, given in [(k, v) for k, v in rest.items() if k not in own] + list(items):
+            if str(pname) == "uniforms" and isinstance(given, (dict, list)):
+                said.append(glsl_uniforms.misplaced(node.name, token, given))
+                continue
             try:
                 value, expr, _promote = _values.value_and_expr(node.name, pname, given)
             except ValueError as e:
                 said.append(str(e))
                 continue
+            names = menu_values.component_names(pname, value, token)
+            if expr and names:      # the list is split, and one expression fits no part of it
+                left_over.append(
+                    f"'{node.name}': parameter '{pname}' has a list of values and one "
+                    f"expression, {str(expr)[:60]!r}: only the values are written. Give the "
+                    f"expression to the field it is for: {', '.join(names)}.")
             if not isinstance(value, (list, tuple)):
                 one = None if _values.is_raw(given) else menu_values.size_in_one(pname, token)
                 if one:
@@ -885,6 +899,94 @@ _NAME_A_TEXT_DAT = ("Put it in a Text DAT (\"content\") and name that DAT in the
                     "\"parameters\": {\"callbacks\": \"<its name>\"}.")
 
 
+# A compute shader says how many threads run together; no other shader does.
+_THREADS = re.compile(r"layout\s*\([^)]*\blocal_size_[xyz]\b[^)]*\)\s*in\s*;")
+_COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
+# The word of the menu ``mode``, its label in one word and its place in the menu.
+_COMPUTE_MODE = ("compute", "computeshader", "1")
+# One word that ends as the file of a shader or a script does.
+_FILE_NAME = re.compile(r"[^\s()\[\]{};]+\.(?:frag|vert|glsl|comp|py)", re.I)
+
+
+def _has_both_shaders(op_specs) -> bool:
+    """The operator keeps a pixel and a compute shader: a GLSL TOP, a GLSL Multi TOP."""
+    return {"pixel", "compute"} <= {spec.get("role") for spec in op_specs or ()}
+
+
+def _brings(node, role: str, op_specs, params: dict, codes: dict, beside) -> bool:
+    """The design gives ``node`` the shader of ``role``: as a text, by the parameter that
+    names its DAT, or as a DAT of its own with the helper's name (``beside``: the names in
+    the same network)."""
+    spec = next(spec for spec in op_specs if spec.get("role") == role)
+    link = _design.value_of(params, spec["host_param"], codes)
+    return is_text(docked_text(node.raw, role)[1]) or not _values.is_empty(link) \
+        or f"{node.name}{spec.get('suffix', '')}" in beside
+
+
+def compute_alone(node, tree, specs: Optional[dict] = None) -> bool:
+    """The design gives a GLSL TOP a compute shader, neither a pixel nor a vertex shader, and
+    no ``mode``: only the compute shader can be meant, and the build sets ``mode`` to
+    "compute" (ticket 276). TouchDesigner starts at the pixel shader, so without it the
+    file showed the picture of the helper DAT's example. ``tree``: the design (``design.read``)."""
+    if node.is_container or node.is_palette or node.parent_form:
+        return False
+    token = written_token(node)
+    op_specs = (_layout.load_docked_specs() if specs is None else specs).get(token)
+    if not _has_both_shaders(op_specs):
+        return False
+    params = node.params_or_none() or {}
+    codes = _param_names.codes_given(params, token)
+    beside = {other.name for other in tree.scopes().get(node.scope, ()) if other is not node}
+    return (not {"mode", "vertexdat"} & set(codes.values())
+            and _brings(node, "compute", op_specs, params, codes, beside)
+            and not _brings(node, "pixel", op_specs, params, codes, beside))
+
+
+def _for_compute(node, field: str, text, op_specs, params: dict, codes: dict,
+                 beside) -> Optional[str]:
+    """The sentence for a compute shader in ``field``, a field without a shader's name that a
+    GLSL TOP reads its pixel shader from, or None (ticket 268): the text says it is one, or
+    ``mode`` runs the compute shader and the design gives none. An expression for ``mode``
+    is not judged, nor a design that gives the compute shader too."""
+    if field not in GENERIC_FIELDS or not isinstance(text, str) \
+            or not _has_both_shaders(op_specs) \
+            or _brings(node, "compute", op_specs, params, codes, beside):
+        return None
+    mode = _values.plain(_design.value_of(params, "mode", codes))
+    if isinstance(mode, dict):
+        mode = None if mode.get("expr") or mode.get("expression") else mode.get("value")
+    declares = _THREADS.search(_COMMENT.sub(" ", text))
+    if not declares and "".join(str(mode).lower().split()) not in _COMPUTE_MODE:
+        return None
+    why = ("The text is a compute shader: it declares local_size_x." if declares else
+           "\"mode\" is set to run the compute shader, and the design gives none.")
+    return (f"'{node.name}' gives a text in \"{field}\", which is the pixel shader of a "
+            f"{written_token(node)}. {why} Give a compute shader in \"compute_shader\""
+            + ("." if declares else ", or leave \"mode\" out for a pixel shader."))
+
+
+def _file_as_text(node, role: str, field: str, text, link_par: Optional[str],
+                  beside) -> Optional[str]:
+    """The sentence for the name of a file in the place of a shader or a script, or None
+    (ticket 268): the build would write the name into the DAT as its text."""
+    if role not in ("pixel", "compute", "vertex", "callbacks") or not isinstance(text, str) \
+            or not link_par or not _FILE_NAME.fullmatch(text.strip()):
+        return None
+    from . import dat_files                      # it reads this module
+    name = f"{node.name}_text"
+    while name in beside:
+        name += "_"
+    file, refused = dat_files.relative_file(name, text.strip())
+    dat = {"name": name, "type": "text", "family": "DAT",
+           "file": file.rsplit("/", 1)[-1] if refused else file}
+    what = "script" if role == "callbacks" else "shader"
+    return (f"'{node.name}' gives \"{field}\" as '{text.strip()[:80]}', the name of a file, and "
+            f"no build reads a file there: the name itself would be the {what}. Give the text "
+            f"of the {what}, or a Text DAT that takes it from a file in the output folder, "
+            f"{json.dumps(dat)}, and name that DAT: \"parameters\": "
+            f"{{\"{link_par}\": \"{name}\"}}.")
+
+
 def _settle_texts(parts: Parts, specs: dict) -> None:
     tree = parts.design
     table_data = tree.network.get("table_data")
@@ -951,6 +1053,13 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                     without_text.append((own, node, spec["stub"]))
                 continue
             chose(node, fields, field)
+            named = scopes.get(node.scope, {})
+            misplaced = _file_as_text(node, role, field, text, link_par, named) or (
+                role == "pixel" and _for_compute(
+                    node, field, text, op_specs, params, codes, named))
+            if misplaced:
+                parts.problems.append(misplaced)
+                continue
             link = _values.plain(given)
             what = (f"'{node.name}' carries the text of its {role or 'helper'} DAT in "
                     f"\"{field}\"")
@@ -1242,8 +1351,11 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
       ``linked``, and on a GLSL TOP with uniforms ``pixeldat`` and ``shader_dat``
 
     Set by the build, each only where the design gives no value: ``attribscope`` "P" on a
-    SOP to CHOP, ``outputattrs`` "P" on a GLSL POP, ``outputresolution`` "custom" beside the
-    two numbers of a TOP's size (``menu_values.with_size_menu``, ticket 214), and ``own``.
+    SOP to CHOP, ``outputattrs`` "P" on a GLSL POP, ``mode`` "compute" on a GLSL TOP with
+    nothing but a compute shader (``compute_alone``, ticket 276), ``outputresolution``
+    "custom" beside the two numbers of a TOP's size (``menu_values.with_size_menu``, ticket
+    214), and ``own``. A value under the name of a uniform the design lists stands under the
+    field of that uniform (``glsl_uniforms.settle``, ticket 272).
 
     ``own``     what the build adds at write time and no reading of the design alone
                 gives: a conversion operator's source, taken from its first wire. It
@@ -1306,11 +1418,15 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
         params["attribscope"] = "P"
     if host == "POP" and "outputattrs" not in codes.values():
         params["outputattrs"] = "P"
+    if compute_alone(node, parts.design):
+        params["mode"] = "compute"
     params = menu_values.with_size_menu(params, token)
     wired = set(_linked(node, parts, token, given) if linked is None else linked)
-    if host == "TOP":
-        uniforms, problems = glsl_uniforms.check_uniforms(raw.get("uniforms"), name)
-        if uniforms and not problems:
+    uniforms = glsl_uniforms.check_uniforms(raw.get("uniforms"), name, host)[0] if host else []
+    if uniforms:
+        params = glsl_uniforms.settle(
+            uniforms, params, token, str(menu_values.design_type(node)), name).params
+        if host == "TOP":
             wired |= {"pixeldat", "shader_dat"}
     return {k: v for k, v in params.items() if codes.get(k, k) not in wired}
 

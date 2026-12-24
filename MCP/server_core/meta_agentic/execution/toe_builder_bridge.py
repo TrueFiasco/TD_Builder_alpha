@@ -275,8 +275,6 @@ _ITEM_LISTS = _import_engine_core("item_lists", "take")
 _LAYOUT = _import_engine_core("node_layout", "auto_positions")
 # What a build of a design has to write, and the check that it did (ticket 78).
 _PARTS = _import_engine_core("design_parts", "settle")
-# The last look at the parameter lines it has written (ticket 247).
-_PARM_LINES = _import_engine_core("parm_lines", "findings")
 # The names TouchDesigner takes for an operator (ticket 209).
 _OP_NAMES = _import_engine_core("op_names", "legal_name")
 # Where a new operator starts on a parameter the design leaves out (ticket 101).
@@ -284,6 +282,8 @@ _STARTS = _import_engine_core("starting_values", "write")
 # The flags a new operator has on, and the ones a design gives (ticket 212).
 _FLAGS = _import_engine_core("operator_flags", "settled")
 _DAT_FILES = _import_engine_core("dat_files", "text_given")
+# The last look at the parameter lines it has written (ticket 247).
+_PARM_LINES = _import_engine_core("parm_lines", "findings")
 # Which parameters name a file or a folder, measured on 2025.33550 (ticket 128).
 _FILES = _import_engine_core("file_parameters", "style")
 # The parameter writer's steps (ticket 104): how a value is read, the name a parameter is

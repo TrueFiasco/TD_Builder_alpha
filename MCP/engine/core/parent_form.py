@@ -38,13 +38,14 @@ loads its inside from a file, an operator that is no component, two nodes inside
 a value that is not text.
 
 The wires follow. A wire of the design's list is read from the top level first, as in any
-design; where that has not both its ends, it joins them in each component that has. Two ends
-side by side in a component are written with their paths (``geo1/sphere1``) at the wire's
-own place in the list, and an operator's ``inputs`` likewise. A wire that crosses the
-edge of a component is judged by the wire rules (core/wires.py), as in a design that lists
-the nodes inside: it enters through an In op, leaves through an Out op, or is refused. An end
-written ``../x`` is read from inside the component the other end stands in, as in that
-component's own list (ticket 204).
+design; where that has not both its ends, from the component that has. Several can: then the
+wire is refused with their names, unless one of its ends says which (its path, or a name that
+only one of them has; ticket 235). An operator's ``inputs`` are read in its own component
+first. Two ends side by side in a component are written with their paths (``geo1/sphere1``)
+at the wire's own place in the list. A wire that crosses the edge of a component is judged by
+the wire rules (core/wires.py), as in a design that lists the nodes inside: it enters through
+an In op, leaves through an Out op, or is refused. An end written ``../x`` is read from inside
+the component the other end stands in, as in that component's own list (ticket 204).
 """
 from __future__ import annotations
 
@@ -60,7 +61,8 @@ class Folded:
     """What ``folded`` made of a design.
 
     ``network``   the design with every node inside the component it names
-    ``problems``  one sentence for each ``"parent"`` no build can follow
+    ``problems``  one sentence for each ``"parent"`` no build can follow, and for each wire
+                  that more than one component can hold
     ``remarks``   one sentence for each ``"parent"`` that is not where the node is built,
                   and for each component made up for one
     ``made``      {id(node object): node object}: the components made up for a name the
@@ -468,8 +470,8 @@ class _Fold:
                    if id(n) in self.out.made and id(n) not in self.held]
         network = _design.with_lists(self.network, True, ops, nested, self.copies)
         if isinstance(self.network.get("connections"), list):
-            network["connections"] = [w for wire in self.network["connections"]
-                                      for w in self._rewired(wire)]
+            network["connections"] = [w for i, wire in enumerate(self.network["connections"])
+                                      for w in self._rewired(wire, f"connections[{i}]")]
         self.out.network = network
 
     def _built(self, node: dict) -> dict:
@@ -569,9 +571,9 @@ class _Fold:
                 for at, home in places] if parts else []
         return ends if up or len(ends) == 1 else [e for e in ends if self._is_there(e[1])]
 
-    def _rewired(self, wire) -> list:
-        """The wire where its two ends are now: itself, one with their paths, or one for
-        each component that has both (names two components have)."""
+    def _rewired(self, wire, at: str) -> list:
+        """The wire where its two ends are now: itself, or one with their paths. ``at`` is its
+        place in the design. No wire where several components can hold it: a refusal."""
         if not isinstance(wire, dict):
             return [wire]
         given = [next((wire[k] for k in keys if wire.get(k) is not None), None)
@@ -582,16 +584,19 @@ class _Fold:
         elif not targets:
             targets = self._beside(given[1], sources)
         pairs = [(s, d) for s in sources for d in targets]
-        both = [p for p in pairs if p[0][0] == p[1][0]]              # read from one component
+        both = [p for p in pairs if p[0][0] == p[1][0]]          # read from one component
         drawn = [p for p in pairs if self._drawable(p[0][1], p[1][1])]
-        by_path = [p for p in drawn if () in (p[0][0], p[1][0])]     # one end from the top
-        readings = ([p for p in both if p[0][0] == ()],              # the top level has both
-                    [p for p in both if p in drawn],                 # each component that has
-                    by_path if len(by_path) == 1 else [],
-                    drawn if len(drawn) == 1 else [],
-                    both, pairs if len(pairs) == 1 else [])          # the wire rules name it
+        readings = ([p for p in both if p[0][0] == ()],          # the top level has both
+                    [p for p in both if p in drawn],             # a component that has both
+                    [p for p in drawn if () in (p[0][0], p[1][0])],    # one end from the top
+                    drawn, both, pairs if len(pairs) == 1 else [])     # the wire rules name it
+        meant = next(filter(None, readings), [])
+        if len(meant) > 1 and all(".." in path or self._is_there(path)
+                                  for ends in meant for _from, path in ends):
+            self.out.problems.append(self._several(given, meant, at))
+            return []
         out = []
-        for ends in next(filter(None, readings), []):
+        for ends in meant:      # (more than one only of ends that are nowhere: no wire is built)
             changed = {}
             for keys, value, end in zip((_design.WIRE_SOURCE_KEYS, _design.WIRE_TARGET_KEYS),
                                         given, ends):
@@ -603,6 +608,21 @@ class _Fold:
                 self.copies[id(one)] = (one, wire)
             out.append(one)
         return out or [wire]
+
+    def _several(self, given: list, meant: list, at: str) -> str:
+        """The refusal of a wire each pair of places in ``meant`` could be."""
+        meant = sorted(meant)
+        # an end from above (../x) follows the other one, and an end by its path is settled
+        open_ = [self._wire_parts(value)[0] != ".." and len({path for _from, path in ends}) > 1
+                 for value, ends in zip(given, zip(*meant))]
+        places = list(dict.fromkeys("/".join(end[0]) for ends in meant
+                                    for end, is_open in zip(ends, open_) if is_open))
+        example = tuple("/".join(end[1]) if is_open else value
+                        for value, end, is_open in zip(given, meant[0], open_))
+        names = [value for value, is_open in zip(given, open_) if is_open]
+        return _wires.with_place(
+            _wires.which_parent(_wires.label(*given), places, names, example), at,
+            "to" if open_[1] else "from")
 
     def _with_inputs(self, node: dict) -> dict:
         """``node`` with the sources of its own ``inputs`` as they are named where it is

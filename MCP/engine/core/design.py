@@ -525,9 +525,9 @@ def joined(network, copies: Optional[dict] = None, place=None, named: Optional[d
 
     ``named`` is where the nodes of the top level stand by their ``"parent"``
     (``parent_form.named_places``). Two of them in two components are two nodes. Where only
-    one names a parent and the entry tells what the operator leaves out
-    (``_tells_the_inside``), they are read as one component, and ``remarks`` receives a
-    sentence that says so: the author may mean two.
+    one names a parent and the entry, the only one of its name, tells what the operator
+    leaves out (``_tells_the_inside``), they are read as one component, and ``remarks``
+    receives a sentence that says so: the author may mean two.
 
     The design passed in is not written to: a level that holds such a pair is copied and
     everything else is the same object. A design with no pair comes back as it is, so
@@ -539,7 +539,7 @@ def joined(network, copies: Optional[dict] = None, place=None, named: Optional[d
     copies = {} if copies is None else copies
     place, named = place or (lambda node: ""), named or {}
 
-    def pair_of(entry, ops, found) -> Tuple[Optional[int], bool]:
+    def pair_of(entry, ops, found, nested) -> Tuple[Optional[int], bool]:
         """(the index of the operator of its name that ``entry`` describes, or None; only
         one of the two names the component they are in)."""
         same = [i for i in found if named.get(id(ops[i]), ()) == named.get(id(entry), ())]
@@ -547,7 +547,8 @@ def joined(network, copies: Optional[dict] = None, place=None, named: Optional[d
             return same[0] if len(same) == 1 else None, False    # (two: two nodes of one name)
         op = ops[found[0]] if len(found) == 1 else None
         apart = op is not None and (id(op) in named) != (id(entry) in named) \
-            and _tells_the_inside(entry, op)
+            and _tells_the_inside(entry, op) and 1 == sum(
+                isinstance(o, dict) and o.get("name") == entry["name"] for o in nested)
         return found[0] if apart else None, apart
 
     def level(node, where, top=False):
@@ -570,7 +571,7 @@ def joined(network, copies: Optional[dict] = None, place=None, named: Optional[d
         for j, entry in enumerate(nested):
             found = by_name.get(entry.get("name"), []) \
                 if isinstance(entry, dict) and isinstance(entry.get("name"), str) else []
-            i, apart = pair_of(entry, ops, found)
+            i, apart = pair_of(entry, ops, found, nested)
             if i is None:
                 kept.append((j, entry))
                 continue

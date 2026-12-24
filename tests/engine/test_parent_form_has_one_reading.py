@@ -46,8 +46,9 @@ BASE = _op("g", "COMP:base")
 A, B, C = _op("a", "TOP:noise"), _op("b", "TOP:null"), _op("c", "TOP:noise")
 IN1, SPHERE, EXTRA = _op("in1", "SOP:in"), _op("sphere1", "SOP:sphere"), _op("extra", "SOP:null")
 TO_CHOP = _op("s", "CHOP:sopto")
-A_TO_B = [{"from": "a", "to": "b"}]
+A_TO_B, C_TO_D = [{"from": "a", "to": "b"}], {"from": "c", "to": "d"}
 A_TO_B_IN_G = [{"from": "g/a", "to": "g/b"}]
+M, IN_OUT = _op("m", "COMP:base"), [_op("in1", "TOP:in"), _op("out1", "TOP:out", inputs=["in1"])]
 
 # label: (the design that names a "parent", the design that lists the nodes inside)
 PAIRS = {
@@ -162,6 +163,13 @@ PAIRS = {
                         *_in("g", {"name": "g", "operators": [A]})]},
         {"operators": [{**BASE, "operators": [A]}, {**_op("r", "COMP:base"), "containers": [
             {"name": "g", "operators": [C]}]}]}),
+    "an operator, and two components of its name elsewhere": (      # (nobody can say which)
+        {"operators": [BASE, _op("r", "COMP:base"), _op("q", "COMP:base")],
+         "containers": [*_in("r", {"name": "g", "operators": [A]}),
+                        *_in("q", {"name": "g", "operators": [C]})]},
+        {"operators": [BASE, {**_op("r", "COMP:base"), "containers": [
+            {"name": "g", "operators": [A]}]}, {**_op("q", "COMP:base"), "containers": [
+                {"name": "g", "operators": [C]}]}]}),
     "an operator in a containers entry of its name": (                         # (another)
         {"operators": [*_in("a", A, B)], "containers": [{"name": "a", "operators": [C]}],
          "connections": [{"from": "a/a", "to": "a/b"}]},
@@ -246,24 +254,28 @@ PAIRS = {
                        _op("n1", "TOP:null")],
          "connections": [{"from": "c", "to": "g"}, {"from": "g/in1", "to": "g/b"},
                          {"from": "g/b", "to": "g/out1"}, {"from": "g", "to": "n1"}]}),
-    "two components with nodes of one name": (
-        {"operators": [BASE, _op("h", "COMP:base"), *_in("g", A, B), *_in("h", A, B)],
-         "connections": A_TO_B},
-        {"operators": [{**BASE, "operators": [A, B]},
-                       {**_op("h", "COMP:base"), "operators": [A, B]}],
-         "connections": [*A_TO_B_IN_G, {"from": "h/a", "to": "h/b"}]}),
     "two components with nodes of one name, by their inputs": (      # (seen in ticket 217)
         {"operators": [BASE, _op("h", "COMP:base"), *_in("g", A, {**B, "inputs": ["a"]}),
                        *_in("h", A, {**B, "inputs": ["a"]})]},
         {"operators": [{**BASE, "operators": [A, {**B, "inputs": ["a"]}]},
                        {**_op("h", "COMP:base"), "operators": [A, {**B, "inputs": ["a"]}]}]}),
-    "two components that list one of the two themselves": (
-        {"operators": [{**BASE, "operators": [A]}, {**_op("h", "COMP:base"), "operators": [A]},
+    "one of three components has both, and lists one itself": (
+        {"operators": [{**BASE, "operators": [A]}, _op("h", "COMP:base"),
                        {**_op("q", "COMP:base"), "operators": [C]},
                        *_in("g", B), *_in("h", B), *_in("q", B)], "connections": A_TO_B},
-        {"operators": [{**BASE, "operators": [A, B]}, {**_op("h", "COMP:base"), "operators": [A, B]},
+        {"operators": [{**BASE, "operators": [A, B]}, {**_op("h", "COMP:base"), "operators": [B]},
                        {**_op("q", "COMP:base"), "operators": [C, B]}],
-         "connections": [*A_TO_B_IN_G, {"from": "h/a", "to": "h/b"}]}),
+         "connections": A_TO_B_IN_G}),
+    # (the open rest of ticket 235: the In ops of both got the wires of both)
+    "two components of one name, each wired inside its own": (
+        {"operators": [_op("x", "COMP:base"), _op("y", "COMP:base"),
+                       *(node for name in "xy" for node in _in(name, A, {**M, "operators": IN_OUT}, B))],
+         "connections": [{"from": f"{name}/{s}", "to": f"{name}/{t}"} for name in "xy"
+                         for s, t in (("a", "m/in1"), ("m/out1", "b"))]},
+        {"operators": [{**_op(name, "COMP:base"), "operators": [A, {**M, "operators": IN_OUT}, B]}
+                       for name in "xy"],
+         "connections": [{"from": f"{name}/{s}", "to": f"{name}/{t}"} for name in "xy"
+                         for s, t in (("a", "m/in1"), ("m/out1", "b"))]}),
     # (review of December 2026, finding 85: every target got the wires of both)
     "nodes of one name at the top level and in a component": (
         {"operators": [A, B, BASE, *_in("g", A, B)], "connections": A_TO_B},
@@ -319,7 +331,7 @@ PAIRS = {
          "connections": [{"from": "g/a", "to": "g/b"}, {"from": "g/a", "to": "g/b2"}]}),
     "a source above two conversion operators of one name": (
         {"operators": [EXTRA, BASE, _op("h", "COMP:base"), *_in("g", TO_CHOP), *_in("h", TO_CHOP)],
-         "connections": [{"from": "../extra", "to": "s"}]},
+         "connections": [{"from": "../extra", "to": "g/s"}, {"from": "../extra", "to": "h/s"}]},
         {"operators": [EXTRA, *({**_op(name, "COMP:base"), "operators": [TO_CHOP],
                                  "connections": [{"from": "../extra", "to": "s"}]}
                                 for name in "gh")]}),
@@ -327,7 +339,7 @@ PAIRS = {
         {"operators": [_op("x", "COMP:base"), _op("y", "COMP:base"),
                        *(node for name in "xy" for node in (
                            *_in(name, EXTRA, BASE), *_in(f"{name}/g", TO_CHOP)))],
-         "connections": [{"from": "../extra", "to": "g/s"}]},
+         "connections": [{"from": "../extra", "to": f"{name}/g/s"} for name in "xy"]},
         {"operators": [{**_op(name, "COMP:base"), "operators": [EXTRA, {
             **BASE, "operators": [TO_CHOP], "connections": [{"from": "../extra", "to": "s"}]}]}
                        for name in "xy"]}),
@@ -580,6 +592,66 @@ def test_a_wire_over_the_edge_is_judged_as_in_the_nested_design(tmp_path, wire):
 
 
 # ---------------------------------------------------------------------------
+# A wire more than one component can hold (ticket 235)
+# ---------------------------------------------------------------------------
+TWO = [BASE, _op("h", "COMP:base")]
+# label: (the design, what the sentence says of it, the wire it proposes, the file with that wire)
+SEVERAL = {
+    "both ends by name": (
+        {"operators": [*TWO, *_in("g", A, B), *_in("h", A, B)], "connections": [C_TO_D, *A_TO_B]},
+        "parents ['g', 'h']: each holds both 'a' and 'b'", ("g/a", "g/b"), "g/b.n"),
+    "one of the two listed by the components themselves": (
+        {"operators": [{**BASE, "operators": [A]}, {**_op("h", "COMP:base"), "operators": [A]},
+                       *_in("g", B), *_in("h", B)], "connections": [C_TO_D, *A_TO_B]},
+        "parents ['g', 'h']: each holds both 'a' and 'b'", ("g/a", "g/b"), "g/b.n"),
+    "made-up components": (
+        {"operators": [*_in("v/w", A, B), *_in("u", A, B)], "connections": [C_TO_D, *A_TO_B]},
+        "parents ['u', 'v/w']: each holds both 'a' and 'b'", ("u/a", "u/b"), "u/b.n"),
+    "into a component each of them has": (
+        {"operators": [*TWO, *(node for name in "gh" for node in _in(
+            name, A, {**M, "operators": IN_OUT}))],
+         "connections": [C_TO_D, {"from": "a", "to": "m/in1"}]},
+        "parents ['g', 'h']: each holds both 'a' and 'm/in1'", ("g/a", "g/m/in1"), None),
+    "one end by its path, the other in two components beside it": (
+        {"operators": [BASE, *_in("g", A, M, _op("k", "COMP:base")), *_in("m", IN_OUT[0]),
+                       *_in("k", IN_OUT[0])], "connections": [C_TO_D, {"from": "g/a", "to": "in1"}]},
+        "parents ['g/k', 'g/m']: each holds 'in1'", ("g/a", "g/k/in1"), None),
+    "a source above": (
+        {"operators": [EXTRA, *TWO, *_in("g", TO_CHOP), *_in("h", TO_CHOP)],
+         "connections": [C_TO_D, {"from": "../extra", "to": "s"}]},
+        "parents ['g', 'h']: each holds 's'", ("../extra", "g/s"), None),
+}
+EACH_OF_SEVERAL = pytest.mark.parametrize("case", list(SEVERAL))
+
+
+def _with_c_and_d(design, wires):
+    return {**design, "operators": [*design["operators"], C, _op("d", "TOP:null")],
+            "connections": wires}
+
+
+@EACH_OF_SEVERAL
+def test_a_wire_several_components_can_hold_is_refused_with_them(tmp_path, case):
+    design, words, (source, target), _file = SEVERAL[case]
+    design = _with_c_and_d(design, design["connections"])
+    said = refusal(tmp_path / "toe", design, False)
+    assert refusal(tmp_path / "tox", design, True) == said
+    wire = design["connections"][1]
+    assert f"Connection '{wire['from']}' -> '{wire['to']}' could be the wire" in said, said
+    assert words in said and "(connections[1].to)" in said, said
+    assert f'e.g. {{"from": "{source}", "to": "{target}"}}' in said, said
+
+
+@BOTH
+@pytest.mark.parametrize("case", with_kb(SEVERAL, "a source above"))
+def test_the_wire_the_refusal_proposes_is_built(tmp_path, case, tox):
+    design, _words, (source, target), file = SEVERAL[case]
+    top, b = run(tmp_path, _with_c_and_d(design, [C_TO_D, {"from": source, "to": target}]), tox)
+    assert b.wires_written == 2 + 2 * ("m/in1" in target)      # (with the m's own two)
+    if file:
+        assert inputs(top / file) == {0: "a"}
+
+
+# ---------------------------------------------------------------------------
 # A "parent" that is not where the node is built
 # ---------------------------------------------------------------------------
 REMARKED = {
@@ -674,6 +746,16 @@ def test_both_tools_refuse_it_in_the_same_sentences(server, tmp_path, what):
     for case in cases:
         words = [w for w in REFUSED[case][1] if not w.startswith("operators[")]   # moved
         assert words and all(word in said for word in words), (case, said)
+
+
+@pytest.mark.requires_kb
+def test_both_tools_refuse_a_wire_several_components_can_hold(server, tmp_path):
+    said = refused(server, tmp_path, joined(
+        {f"k{i}_": _with_c_and_d(SEVERAL[case][0], SEVERAL[case][0]["connections"])
+         for i, case in enumerate(SEVERAL)}))
+    said = re.sub(r"\bk\d_", "", said)
+    for case, (_design, words, _wire, _file) in SEVERAL.items():
+        assert words in said, (case, said)
 
 
 @pytest.mark.requires_kb

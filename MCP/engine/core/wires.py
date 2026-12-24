@@ -61,7 +61,7 @@ the build in one sentence (ticket 88; the build said these alone before):
 A component with nothing listed inside it (a Geometry COMP wired to a Render TOP) is not
 judged here. An operator that names a ``"parent"`` is inside that component before the rules
 are asked, and its wires with it (core/parent_form.py), so they are those of the nested
-design.
+design. A wire that several components can hold is refused there (``which_parent``).
 
 An end written with ``..`` lies above the list that holds the wire, and TouchDesigner drops
 such a wire (read in 2025.33550): refused at both ends (``from_above``, ``to_above``;
@@ -208,6 +208,18 @@ def with_place(sentence: str, entry: Optional[str], end: Optional[str] = None) -
     """A refusal with the wire's place in brackets, as an operator type's has it."""
     place = place_of(entry, end)
     return f"{sentence.rstrip('.')} ({place})." if place else sentence
+
+
+def which_parent(lbl: str, places: List[str], names: List[str], example: Tuple[str, str]) \
+        -> str:
+    """A wire of the ``"parent"`` form (core/parent_form.py) that more than one component can
+    hold (ticket 235). ``names``: its ends that stand in each of ``places``, as the wire
+    writes them; ``example``: its ends with the first of those in front."""
+    held, both = " and ".join(f"'{n}'" for n in names), len(names) > 1
+    return (f"Connection {lbl} could be the wire inside any of the parents {_some(places)}: "
+            f"each holds {'both ' * both}{held}. Put the parent in front of "
+            f"{'both ends' if both else 'it'}, e.g. {{\"from\": \"{example[0]}\", \"to\": "
+            f"\"{example[1]}\"}}.")
 
 
 def no_such_operator(lbl: str, end: str, name: str, scope: Optional[str], there) -> str:
@@ -661,12 +673,17 @@ def into_itself(lbl: str, comp: str) -> str:
 
 
 def input_problem(target: str, optype: str, max_inputs: int, slot: int, w: dict,
-                  more: int = 0, reference: Optional[str] = None) -> str:
-    """A wire to an input an ordinary operator does not have."""
+                  more: int = 0, reference: Optional[str] = None,
+                  family: Optional[str] = None) -> str:
+    """A wire to an input an ordinary operator does not have. ``family``: of the source,
+    when that is why the wire does not set the parameter ``reference`` either."""
     from_core = "takes no inputs" if max_inputs == 0 else (
         f"has {max_inputs} input" + ("" if max_inputs == 1 else "s")
         + f", numbered from 0 (input {max_inputs - 1} is the last)")
-    if reference and max_inputs == 0:
+    if reference and family:
+        from_core += (f" (a {family} sets nothing here: its \"{reference}\" parameter reads a "
+                      f"{reference.upper()})")
+    elif reference and max_inputs == 0:
         from_core += (f" (its first wire only sets its \"{reference}\" parameter, so it "
                       f"takes one wire, as input 0)")
     how = (f"asks for input {slot}" if w.get("input") is not None
@@ -1019,6 +1036,15 @@ def design_wire_problems(design: dict,
                 misfits.append({"entry": w.get("entry"), "nested": w.get("nested", False),
                                 "families": (source[0], target[0]), "sentence": said})
 
+        def lost(w, own, lim):
+            """Whether a wire of this level comes from a conversion operator's ``own`` family
+            and the operator has no input for it (five of the seven): it sets no parameter,
+            and TouchDesigner drops it. A parameter that names its source is no help: it does
+            not read that family (ticket 232)."""
+            if not lim or not lim[3] or lim[2] or w["source"][0] == "..":
+                return False
+            return bool(own) and (out_end(w) or ("",))[0] == own
+
         def sets_a_parameter(w, lim):
             """Whether the build sets a conversion operator's source parameter from this
             wire, its first, whose source lies above: then the wire itself may be dropped.
@@ -1277,6 +1303,8 @@ def design_wire_problems(design: dict,
                 over = [(slot, w) for slot, w in over
                         if w["from"].rstrip("/").split("/")[-1] not in named]
             family = family_of(nodes[target], scope_name) if nodes.get(target) else ""
+            own = [(slot, w) for slot, w in placed if lost(w, family, lim)]
+            over = own or over      # without these the others may have their place
             for slot, w in placed:
                 if (slot, w) not in over and w not in above:
                     judge_families(w, (family, f"'{shown}' ({family})"), lim)
@@ -1284,7 +1312,8 @@ def design_wire_problems(design: dict,
                 continue
             if over:
                 problems.append(input_problem(shown, lim[0], lim[2], over[0][0], over[0][1],
-                                              len(over) - 1, lim[3]))
+                                              len(over) - 1, lim[3],
+                                              out_end(over[0][1])[0] if own else None))
             elif lim[3]:
                 problem = disagreement(target, shown, [w for _, w in placed], lim)
                 if problem:

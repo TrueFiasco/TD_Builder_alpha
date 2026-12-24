@@ -49,7 +49,7 @@ build_rules:
   confidence: 1.0
   source: Claude Desktop testing 2025-12-20
   validated: true
-  critical_note: "In TouchDesigner a wire alone does NOT configure a conversion operator. The builder sets the source parameter below from the wire when the design leaves it unset or empty and the wire comes from the family that parameter reads. A SOP into a chopto or datto SOP or a CHOP into a topto CHOP is that operator's own input, not its source: set the parameter too. DAT to POP, DAT to SOP and TOP to POP read several sources: the wire sets the first (the points, input0top), name the others in their parameters without a wire"
+  critical_note: "In TouchDesigner a wire alone does NOT configure a conversion operator. The builder sets the source parameter below from the wire when the design leaves it unset or empty and the wire comes from the family that parameter reads. A SOP into a chopto or datto SOP or a CHOP into a topto CHOP is that operator's own input, not its source: set the parameter too. DAT to POP, DAT to SOP and TOP to POP read several sources: the wire sets the first, name the others in their parameters without a wire"
   conversion_operator_params:
     soptoCHOP:
       td_type: "CHOP:sopto"
@@ -156,48 +156,36 @@ build_rules:
     choptoPOP:
       td_type: "POP:chopto"
       required_param: "chop"
-      description: "Path to CHOP operator to convert, one point per sample"
-      example: '"chop": "pattern1"'
+      description: "CHOP to convert, one point per sample"
     soptoPOP:
       td_type: "POP:sopto"
       required_param: "sop"
-      description: "Path to SOP operator to convert"
-      example: '"sop": "grid1"'
     toptoPOP:
       td_type: "POP:topto"
       required_param: "input0top"
-      description: "Path to the first TOP operator to convert, one point per pixel"
+      description: "First TOP to convert, one point per pixel"
       example: '"input0top": "noise1", "rgba": "pos"'
     dattoPOP:
       td_type: "POP:datto"
       required_param: "pointsdat"
-      description: "Path to the DAT operator with the points; primitivesdat, verticesdat, detailsdat and dimensionsdat name others"
-      example: '"pointsdat": "table1"'
+      description: "DAT with the points; primitivesdat, verticesdat, detailsdat and dimensionsdat name others"
     dattoSOP:
       td_type: "SOP:datto"
       required_param: "pointsdat"
-      description: "Path to the DAT operator with the points; verticesdat, primsdat and detaildat name others"
-      example: '"pointsdat": "table1"'
+      description: "DAT with the points; verticesdat, primsdat and detaildat name others"
     poptoCHOP:
       td_type: "CHOP:popto"
       required_param: "pop"
-      description: "Path to POP operator to convert"
-      example: '"pop": "grid1"'
     poptoSOP:
       td_type: "SOP:popto"
       required_param: "pop"
-      description: "Path to POP operator to convert"
-      example: '"pop": "grid1"'
     poptoTOP:
       td_type: "TOP:popto"
       required_param: "pop"
-      description: "Path to POP operator to convert, one pixel per point"
-      example: '"pop": "grid1"'
+      description: "POP to convert, one pixel per point"
     poptoDAT:
       td_type: "DAT:popto"
       required_param: "pop"
-      description: "Path to POP operator to convert"
-      example: '"pop": "grid1"'
 default_overrides: {}
 naming_conventions:
   patterns:

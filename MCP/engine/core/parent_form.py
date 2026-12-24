@@ -92,6 +92,14 @@ def _shared(a: tuple, b: tuple) -> int:
     return n if n and a[-n:] == b[-n:] else 0
 
 
+def _names_inside(node) -> List[str]:
+    """The names of everything a node lists inside itself, at any depth."""
+    ops, _wires, nested = _design.children(node)
+    inside = [c for group in (ops, nested) if isinstance(group, list)
+              for c in group if isinstance(c, dict)]
+    return [str(c.get("name")) for c in inside] + [n for c in inside for n in _names_inside(c)]
+
+
 def _blank(value) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
@@ -109,6 +117,7 @@ class _Fold:
         self.names = {id(n): str(n.get("name", "container" if id(n) in self.entries else
                                        f"op{i}")) for i, n in enumerate(self.tops)}
         self.top_names = set(self.names.values())
+        self.inner_names = {name for n in self.tops for name in _names_inside(n)}
         self.want: Dict[int, tuple] = {}         # the path each "parent" gives
         self.spots: Dict[str, List[Spot]] = {}   # name -> the components that have it
         self.held: Dict[int, Spot] = {}          # id(node) -> the component it goes in
@@ -145,8 +154,8 @@ class _Fold:
         while parts and parts[0] in self.roots and parts[0] not in self.top_names:
             del parts[0]
         if parts == given and len(parts) > 1 and value.strip().startswith("/") \
-                and parts[0] not in self.top_names:
-            del parts[0]
+                and parts[0] not in self.top_names | self.inner_names:
+            del parts[0]                  # the root, by a name the design does not give it
         return tuple(parts)
 
     def _note(self, spot: Spot):

@@ -59,6 +59,13 @@ PAIRS = {
         {"operators": [BASE, *_in("/p/g", A), *_in("/p/viz", B)]},
         {"operators": [{**BASE, "operators": [A]}],
          "containers": [{**_op("viz", "COMP:base"), "operators": [B]}]}),
+    "a path that begins further down": (
+        {"operators": [{**_op("outer", "COMP:base"), "operators": [
+            {**_op("viz", "COMP:base"), "operators": [BASE]}]},
+            {**_op("q", "COMP:base"), "operators": [{**BASE}]}, *_in("/viz/g", A)]},
+        {"operators": [{**_op("outer", "COMP:base"), "operators": [
+            {**_op("viz", "COMP:base"), "operators": [{**BASE, "operators": [A]}]}]},
+            {**_op("q", "COMP:base"), "operators": [BASE]}]}),
     "the name of the file": (
         {"operators": _in("/p", A)},
         {"operators": [], "containers": [{**_op("p", "COMP:base"), "operators": [A]}]}),

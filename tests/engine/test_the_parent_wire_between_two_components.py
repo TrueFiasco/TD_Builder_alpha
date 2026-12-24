@@ -304,7 +304,8 @@ def test_td_validate_takes_it_in_any_parent(name):
 
 
 # A component that one of its parameters fills when TouchDesigner loads the file: nobody
-# knows its In and Out ops here.
+# knows its In and Out ops here. What TouchDesigner drops between two of them is refused, and
+# in test_a_wire_between_two_filled_components.py (ticket 299).
 FILLED = {"externaltox": {"externaltox": "x.tox"}, "clone": {"clone": "k"},
           "an object with a value": {"externaltox": {"value": "x.tox"}}}
 
@@ -360,12 +361,15 @@ def test_several_wires_into_a_filled_component(tmp_path):
 @BOTH
 @LEVELS
 @pytest.mark.parametrize("ops", [
-    [_op("s", "null"), _filled("t", "geo")], [_filled("s", "geo"), _full("t", "geo")],
-    [_full("s", "geo"), _filled("t", "geo")], [_op("s", "text"), _filled("t", "container")],
-    [_filled("s", "container"), _full("t", "container")]], ids=[
+    [_op("s", "null"), _filled("t", "geo", "clone")],
+    [_filled("s", "geo", "clone"), _full("t", "geo")],
+    [_full("s", "geo"), _filled("t", "geo", "clone")],
+    [_op("s", "text"), _filled("t", "container", "clone")],
+    [_filled("s", "container", "clone"), _full("t", "container")]], ids=[
         "a Null into one", "one into a Geometry", "a Geometry into one", "a Text into one",
         "one into a Container"])
 def test_the_parent_wire_does_not_ask_what_is_inside(tmp_path, ops, path, mode):
+    """A clone keeps its type. Of a .tox, which decides it, the build says so (ticket 299)."""
     design = _at(path, ops, [_wire("s", "t")])
     assert _said(design, tmp_path, mode) == [] and _rows(tmp_path, "t") == [("0", "s")]
 
@@ -403,7 +407,7 @@ def test_a_filled_end_is_not_told_to_lack_the_op(tmp_path, ops, holds, mode):
     said, = _said(_at("", ops, [_wire("s", "t")]), tmp_path, mode)
     for part in ["is the parent wire", '"external_tox" field', *holds]:
         assert part in said
-    assert " has no " not in said and "inside" not in said
+    assert "' has no " not in said and "inside" not in said
 
 
 @BOTH
@@ -425,23 +429,6 @@ def test_beside_a_filled_one_the_empty_one_is_told_what_it_lacks(tmp_path, ops, 
     with pytest.raises(ValueError) as stopped:
         _build(tmp_path, design, mode)
     assert str(stopped.value) == said and not list(tmp_path.rglob("*.n"))
-
-
-@BOTH
-@LEVELS
-def test_out1_to_in1_between_two_filled_components_stays_built(tmp_path, path, mode):
-    design = _at(path, [_filled("s", "base"), _filled("t", "base")], [_wire("s/out1", "t/in1")])
-    assert _rules(design) == []
-    _build(tmp_path, design, mode)
-    (slot, source), = _rows(tmp_path, "t")
-    assert slot == "0" and source.split("/")[0] == "s"
-
-
-@pytest.mark.requires_kb
-@LEVELS
-def test_td_validate_takes_out1_to_in1_between_them(path):
-    assert _validate(_at(path, [_filled("s", "base"), _filled("t", "base")],
-                         [_wire("s/out1", "t/in1")])) == []
 
 
 G = [_op("a", "null"), _full("b", "geo")]

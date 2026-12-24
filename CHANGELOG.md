@@ -3503,9 +3503,9 @@
   the build reads, is as it was.
   *Into an empty component* such a wire is refused, `c/out1` to `d` and to `d/in1`, as every
   wire of data into one is: the family of an output nobody can see kept both tools quiet.
-  *Into another component that a parameter fills* it is written as given, and both tools say
-  that nobody checked it: the rule of ticket 231, which this ticket had refused at first. No
-  file with such a wire was read in TouchDesigner. That warning, and the one about a parent
+  *Into another component that a parameter fills* it is refused since ticket 299, for the
+  pairs that were read; any other is written as given, and both tools say that nobody checked
+  it. That warning, and the one about a parent
   wire that may have been meant for data, name the parameter that fills each end now (they
   said `"externaltox", "clone"` of any), and a clone or an Engine COMP is told to list its In
   and Out ops inside it, no longer to name a `.tox` in a field it cannot use.
@@ -3561,9 +3561,32 @@
   Between two objects of which only one has the In or Out op, such a wire was refused and is
   the parent wire now, so no data goes through it: both tools warn when that op has no other
   wire. Two components that their `externaltox` or `clone` parameter fills are not judged:
-  the wire is built as before, and both tools say that nobody checked it. In the `"parent"`
+  the wire is built as before, and both tools say that nobody checked it (a wire of data
+  between them: ticket 299, below). In the `"parent"`
   form a wire written above the component both its ends sit in counts with that component's
   own wires: with one of those, it was a second wire into a Null TOP that nobody refused.
+- **A wire between two components that parameters fill is refused, and a `.tox` that changes
+  the type is warned of** (ticket 299). Read in TouchDesigner 2025.33550 from built files.
+  *`s/out1` into `t/in1` or into `t`*, where an `externaltox` or `clone` parameter fills both,
+  is never there after loading: Base, Geometry, Null, Blend, Container and Text COMPs, by
+  either parameter, and TouchDesigner's log names it only for a Base COMP. Both tools wrote it
+  with the warning "was not checked". They refuse it now in one sentence, before a file, with
+  the way that was read to work: the target's file in the `external_tox` field (all six), or a
+  clone's In and Out ops listed inside it as well (Base, Geometry, Container). Only what was
+  read is refused: two components of the same one of these types, filled by the same
+  parameter. Two types, a `.tox` beside a clone, and every other type (Camera, Button, Engine,
+  ...) are written as given with the warning, as before. `s` into `t/in1` was refused by
+  `td_validate` at the top level only, and the build wrote the parent wire in its place; both
+  refuse it now, for every type, and an empty `s` as well.
+  *A component whose `enableexternaltox` is off gets nothing from its `externaltox`.* Both
+  tools called it filled; it counts as what it is now, an empty one. An expression on that
+  switch can come out either way, so there it still counts as filled.
+  *TouchDesigner takes the type of a component from the `.tox` its `externaltox` names.* A
+  Geometry COMP filled with a Base COMP, which is what `td_build_project` puts into every
+  `.tox`, is a Base COMP after loading, and its parent wire is gone in both directions. Both
+  tools said nothing, or called it the parent wire; they warn now and name the end whose type
+  the file decides (`PARENT_WIRE_MAY_BE_LOST` in `td_validate`). Nothing is said of a clone,
+  which keeps its type, or with `enableexternaltox` off.
 - **A conversion operator reads a component above it** (ticket 216). For `../shape` into a
   SOP to CHOP the build set `op('../shape')`, and the operator stayed empty. It sets
   `op('../shape/out1')` now, as for a component on the operator's own level.

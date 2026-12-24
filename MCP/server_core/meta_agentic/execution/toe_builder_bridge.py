@@ -1779,8 +1779,12 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         lines = []
         for code, value in values:
             value, expr, promote = self._value_and_expr(name, code, value)
-            if not expr and promote and isinstance(value, str) and _is_expression(value, code):
-                value, expr = 0, _VALUES.without_equals(value)
+            if not expr and promote and isinstance(value, str):
+                # the rule of any plain text, asked of the item's own field (ticket 259)
+                expression = _MENU.text_expression(
+                    value, td_type, code, number=_ITEM_LISTS.takes_number(td_type, params, code))
+                if expression is not None:
+                    value, expr = 0, expression
             if isinstance(value, bool):
                 value = "on" if value else "off"
             lines.append(_parm_line(code, 67108977, value, expr) if expr

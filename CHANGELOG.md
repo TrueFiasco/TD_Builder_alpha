@@ -85,18 +85,26 @@
   the parameter reads as 0. Neither tool said a word.
   - A text is an expression when one of the words stands in it and Python reads it whole
     (`param_values.text_kind`; nothing is run). On a parameter the KB calls a number
-    (float or int) it is one also when it is no number but Python and more than a word.
-    Measured by the offline hunt: of about 77,000 ordinary sentences the words take 650, and
+    (float or int) it is one also when it is no number but Python that uses a name
+    TouchDesigner gives an expression (`me`, `op`, `absTime`, `math` and the others its
+    `td` module holds or imports) or is numbers and operators alone (`1/20`, `0x10`):
+    `"image.jpg"`, `"a + b"` or `"chf('x')"` there is no expression. The number is asked
+    of the field the text goes to: a group's first part (`"radius"` -> `radx`), the field of
+    a counter (ticket 248), the item of a list operator (`pt3posx`). Measured by the offline
+    hunt: of about 77,000 ordinary sentences the words take 650, and
     Python reads none of them; of the 2,389 expression lines in TouchDesigner's files the
     words find, Python reads every one.
   - Written as the text it is, with one warning from both tools in the same words: a text
     with one of the words that Python cannot read (a missing bracket), and a text on a
     number that is neither a number nor such an expression (`"period": "fast"`). Nothing
-    is refused, and a parameter the KB gives no type is no number.
+    is refused, and a parameter the KB gives no type is no number. The same holds for a
+    value given under a group's name, for the items of a Line, Point or Primitive POP, and
+    for the expression of a component's own parameter. A text too long to be shown whole is
+    never printed shortened as the value to write: the sentence names the form.
     `{"value": "...", "mode": "constant"}` stays the way to say that a text is a text, and
     the designer's page names it.
-  - An `=` in front of an expression (`"=op('lfo1')['chan1']"`, also under `expr`) is left
-    out, and said. A `resolution` of two expressions is written as two, as a `t` list is;
+  - An `=` in front of an expression (`"=op('lfo1')['chan1']"`, also under `expr`, and on a
+    component's own parameter) is left out, and said. A `resolution` of two expressions is written as two, as a `t` list is;
     a text of a `t` list is written as given, no longer in small letters.
   - The designer's page showed an expression as `{param: "...", mode: expression}`, which
     adds a line `mode 0 expression` (on a GLSL TOP the choice between pixel and compute

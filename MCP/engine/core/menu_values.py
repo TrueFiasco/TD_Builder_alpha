@@ -347,14 +347,15 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
 
         # {"expr": "...", "value": ...} was taken apart above (value_and_expr).
         if promote and isinstance(param_value, str):
-            # A plain text that Python reads whole, or that is more than a word on a number
+            # A plain text that Python reads whole, or on a number one that uses a name
+            # TouchDesigner gives or is numbers and operators
             # (ticket 259); both the raw and resolved names are asked for, so a constant
             # file path (externaltox) and a component's extension (ext0object, ticket 246)
             # are never promoted. Whether it is a number is asked of the field the text
-            # goes to: a counter's text is no number of blocks (ticket 248, "merge").
+            # goes to: a counter's text is no number of blocks (ticket 248, "merge"), and a
+            # group's is the number of its first part ("radius" -> radx).
             where = _groups.place(td_type, td_param_name, param_value)
-            under = where.names[0] if where is not None and len(where.names) == 1 \
-                else td_param_name
+            under = where.names[0] if where is not None and where.names else td_param_name
             expression = text_expression(param_value, td_type, param_name, td_param_name,
                                          under)
             if expression is not None:
@@ -757,18 +758,22 @@ def takes_number(token, code) -> bool:
     return bool(found) and found.menu.get("type") in NUMBER_TYPES
 
 
-def text_expression(text: str, token, *names) -> Optional[str]:
+def text_expression(text: str, token, *names, number: Optional[bool] = None) -> Optional[str]:
     """The expression a plain text given for a parameter (``names``: as given, then as
     written) of a node whose ``.n`` file starts with ``token`` is written as, or None for a
-    text written as it is."""
-    number = takes_number(token, names[-1]) if names else False
+    text written as it is. ``number``: whether the parameter takes a number, where the
+    caller knows it (an item of a list operator); else the KB is asked of ``names[-1]``."""
+    if number is None:
+        number = takes_number(token, names[-1]) if names else False
     if not _values.is_expression(text, *names, number=number):
         return None
     return _values.without_equals(text)
 
 
-def _text_said(owner, pname, value, token, *names) -> Optional[str]:
-    """The sentence for one value the build writes (``value_and_expr`` reads it), or None."""
+def _text_said(owner, pname, value, token, *names, number: Optional[bool] = None
+               ) -> Optional[str]:
+    """The sentence for one value the build writes (``value_and_expr`` reads it), or None.
+    ``number`` as for ``text_expression``."""
     try:
         text, expr, promote = _values.value_and_expr(owner, pname, value)
     except ValueError:
@@ -780,8 +785,26 @@ def _text_said(owner, pname, value, token, *names) -> Optional[str]:
         return None
     if not promote or not isinstance(text, str) or _values.never_expression(*names):
         return None
-    return _values.text_sentence(owner, pname, text,
-                                 _values.text_kind(text, takes_number(token, names[-1])))
+    if number is None:
+        number = takes_number(token, names[-1])
+    return _values.text_sentence(owner, pname, text, _values.text_kind(text, number))
+
+
+def _elsewhere_said(node, token) -> List[str]:
+    """The sentences for the values the build writes apart from the parameter writer: the
+    items of a list operator (``design_parts.writer_items``) and the expressions of a
+    component's own parameters, whose plain text is never one."""
+    said = []
+    items, params = _parts.writer_items(node, token)
+    for code, value in items:
+        one = _text_said(node.name, code, value, token, code,
+                         number=_item_lists.takes_number(token, params, code))
+        said += [one] if one else []
+    for code, value in _parts.custom_values(node, token):
+        if isinstance(value, dict):
+            one = _text_said(node.name, code, value, token, code, number=False)
+            said += [one] if one else []
+    return said
 
 
 def text_findings(parts, *, resolve=None) -> List[str]:
@@ -807,11 +830,16 @@ def text_findings(parts, *, resolve=None) -> List[str]:
                     one = _text_said(node.name, entry.given, params[entry.given], token,
                                      entry.given, entry.written)
                     said += [one] if one else []
+                elif entry.kind == PARTS and not entry.raw:     # once, under its name
+                    one = _text_said(node.name, entry.given, params[entry.given], token,
+                                     entry.given, entry.written, *entry.names[:1])
+                    said += [one] if one else []
                 elif entry.kind in (RESOLUTION, VECTOR, INDEXED):
                     for code, value in zip(component_names(entry.given, entry.value, token)
                                            or (), entry.value):
                         one = _text_said(node.name, code, value, token, code)
                         said += [one] if one else []
+            said += _elsewhere_said(node, token)
         except OSError:
             return said
         except Exception:  # noqa: BLE001 -- a node no lookup can read; the others are said

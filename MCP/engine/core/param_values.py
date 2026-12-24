@@ -36,7 +36,8 @@ from __future__ import annotations
 
 import json
 import re
-from ast import AST, parse
+from ast import (AST, BinOp, BoolOp, Compare, Constant, Name, UnaryOp, boolop, cmpop, operator,
+                 parse, unaryop, walk)
 from typing import Any, Optional
 
 RAW = "raw"
@@ -133,6 +134,34 @@ NO_NUMBER = "no number"     # on a number, neither one nor an expression: the te
 AS_EXPRESSION = (EXPRESSION, EQUALS)
 _NO_EXPRESSION = ("Name", "Constant", "Tuple", "List", "Dict", "Set")  # a word, a value
 
+# The names TouchDesigner gives an expression: the members of its td module and the standard
+# modules that module imports for expressions (its help page "td Module", read on 2025.33550).
+# On a number a text Python reads is an expression when it uses one of them, or when it is
+# numbers and operators alone (1/20, 2**8); "a + b", "chf('x')" and "image.jpg" are not.
+TD_NAMES = frozenset((
+    "me", "absTime", "app", "debug", "ext", "families", "fetchStamp", "iop", "ipar",
+    "isMainThread", "licenses", "mod", "monitors", "op", "opex", "ops", "parent", "passive",
+    "project", "root", "run", "runs", "sysinfo", "tdu", "ui", "var", "varExists", "varOwner",
+    "td", "collections", "enum", "inspect", "math", "re", "sys", "traceback", "warnings"))
+_ARITHMETIC = (BinOp, UnaryOp, Compare, BoolOp, operator, unaryop, cmpop, boolop)
+
+
+def _a_number(node) -> bool:
+    return isinstance(node, Constant) and type(node.value) in (int, float)
+
+
+def _number_expression(read: AST) -> bool:
+    """Whether the expression ``read`` is one on a number: it uses a name TouchDesigner gives
+    (``TD_NAMES``), or it is numbers and operators alone. A bare word or value is none,
+    but a bare number Python reads is (0x10)."""
+    if _a_number(read):
+        return True
+    if type(read).__name__ in _NO_EXPRESSION:
+        return False
+    nodes = list(walk(read))
+    return (any(isinstance(n, Name) and n.id in TD_NAMES for n in nodes)
+            or all(isinstance(n, _ARITHMETIC) or _a_number(n) for n in nodes))
+
 
 def _python(text: str) -> Optional[AST]:
     """The expression Python reads ``text`` as, all of it, or None. Nothing is run."""
@@ -152,7 +181,8 @@ def _is_number(text: str) -> bool:
 
 def text_kind(text: str, number: bool = False) -> str:
     """What a plain text of a design is written as. ``number``: the knowledge base calls the
-    parameter a number (float or int); without it only the words above find an expression."""
+    parameter a number (float or int), and an expression there may also be one the words
+    above do not find (``_number_expression``); without it only they find one."""
     if not text.strip() or (number and _is_number(text)):
         return TEXT
     if text.lstrip().startswith("=") and not text.lstrip().startswith("=="):
@@ -164,8 +194,7 @@ def text_kind(text: str, number: bool = False) -> str:
         return EXPRESSION if read is not None else NOT_PYTHON
     if not number:
         return TEXT
-    return (EXPRESSION if read is not None and type(read).__name__ not in _NO_EXPRESSION
-            else NO_NUMBER)
+    return EXPRESSION if read is not None and _number_expression(read) else NO_NUMBER
 
 
 def never_expression(*param_names: str) -> bool:
@@ -189,9 +218,9 @@ def without_equals(text):
 def text_sentence(owner, pname, text: str, kind: str) -> Optional[str]:
     """The sentence td_validate and the build say of a text of this kind (``text_kind``), or
     None for one that is written as it reads."""
-    shown = json.dumps(text, ensure_ascii=False)
-    if len(shown) > 80:
-        shown = shown[:76] + '..."'
+    shown = whole = json.dumps(text, ensure_ascii=False)
+    if len(shown) > 80:             # named shortened, but never written so: see ``whole``
+        shown, whole = shown[:76] + '..."', "<the same text>"
     if kind == EQUALS:
         return (f"'{owner}': parameter '{pname}' is {shown}. The '=' in front is no Python: "
                 f"it is written as the expression {without_equals(text)} without it.")
@@ -200,11 +229,12 @@ def text_sentence(owner, pname, text: str, kind: str) -> Optional[str]:
         return (f"'{owner}': parameter '{pname}' is {shown}, which holds {word} as an "
                 f"expression does, but Python cannot read it as one: it is written as that "
                 f"text. For an expression, correct it; for a text, write "
-                f"{{\"value\": {shown}, \"mode\": \"constant\"}}.")
+                f"{{\"value\": {whole}, \"mode\": \"constant\"}}.")
     if kind == NO_NUMBER:
-        return (f"'{owner}': parameter '{pname}' takes a number, and {shown} is none, nor an "
-                f"expression Python can read: it is written as that text. Write a number, or "
-                f"an expression: {{\"expr\": \"absTime.seconds\"}}.")
+        return (f"'{owner}': parameter '{pname}' takes a number, and {shown} is no number, nor "
+                f"an expression of numbers or of a name TouchDesigner gives (me, op, parent, "
+                f"absTime, math and the others): it is written as that text. Write a number, "
+                f"or an expression as {{\"expr\": ...}}, {{\"expr\": \"absTime.seconds\"}}.")
     return None
 
 

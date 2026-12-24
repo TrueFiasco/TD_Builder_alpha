@@ -19,7 +19,8 @@ the text (``op(``, ``me.``, ``absTime.`` ...), and nothing else:
 
 Now a plain text is an expression when Python can read all of it as one
 (``param_values.text_kind``), and on a parameter the knowledge base calls a number also when it
-is no number but Python and more than a bare word. A text that is no number there, or that
+is no number but Python that uses a name TouchDesigner gives an expression, or numbers and
+operators alone. A text that is no number there, or that
 holds one of the eleven words but is no Python, is written as the text it is, and both tools
 say so in one sentence. A list or an object given as the expression is refused by ticket 253.
 """
@@ -137,22 +138,27 @@ def test_without_a_number_parameter_any_other_text_stays_a_text(text):
     assert not param_values.is_expression(text, "text")
 
 
+# On a number an expression uses a name TouchDesigner gives it (its td module's members and
+# the standard modules it imports, read in its help on 2025.33550), or is numbers and
+# operators alone.
 NUMBER_EXPRESSIONS = ["1/op('lfo1')['chan1']", "op.Config.par.Opacity", "math.pi",
                       "project.cookRate/60", "app.launchTime", "root.time.seconds", "1/20",
-                      "mod('utils').f(1)", "-math.pi", "math.sin(absTime.seconds)"]
+                      "mod('utils').f(1)", "-math.pi", "math.sin(absTime.seconds)", "0x10",
+                      "2**8", "(1 + 2) * 3", "me.par.tx * speed", "sys.float_info.epsilon"]
 NO_NUMBERS = ["fast", "Fast", "'fast'", "1,5", "10px", "50%", "(1, 2)", "op('lfo1'['chan1']",
-              "True"]
+              "True", "None", "image.jpg", "fast-slow", "not fast", "a + b", "chf('x')", "me",
+              "'a' + 'b'", "1j", "max(1, 2)"]
 NUMBERS = ["3", " 0.5 ", "-2", "1e3", "inf"]
 
 
 @pytest.mark.parametrize("text", NUMBER_EXPRESSIONS)
-def test_on_a_number_a_text_python_reads_that_is_more_than_a_word_is_an_expression(text):
+def test_on_a_number_python_with_a_td_name_or_numbers_alone_is_an_expression(text):
     assert param_values.text_kind(text, number=True) == param_values.EXPRESSION
     assert param_values.is_expression(text, "period", number=True)
 
 
 @pytest.mark.parametrize("text", NO_NUMBERS)
-def test_on_a_number_a_word_or_a_text_python_cannot_read_is_no_number(text):
+def test_on_a_number_any_other_text_is_no_number(text):
     kind = param_values.text_kind(text, number=True)
     assert kind in (param_values.NO_NUMBER, param_values.NOT_PYTHON), kind
     assert not param_values.is_expression(text, "period", number=True)
@@ -379,8 +385,30 @@ def test_on_a_number_both_tools_say_it_in_the_same_words(small_kb, tmp_path, lab
 
 def test_no_number_is_said_with_the_form_that_works(small_kb):
     told, = _said(PLACES["parameters"]("noise", "TOP", {"period": "fast"}))
-    assert told.startswith("'n1': parameter 'period' takes a number, and \"fast\" is none"), told
+    assert told.startswith("'n1': parameter 'period' takes a number, and \"fast\" is "), told
     assert '{"expr": ' in told, told
+
+
+@pytest.mark.parametrize("text", ["fast", "True", "None", "a + b", "image.jpg"])
+def test_the_number_sentence_says_only_what_is_true(text):
+    """Python reads every one of these: the sentence does not say that it cannot."""
+    told = param_values.text_sentence("n1", "period", text, param_values.NO_NUMBER)
+    assert "Python" not in told, told
+    assert "a name TouchDesigner gives" in told, told
+
+
+LONG = "Trust me. " * 12          # 120 characters, one of the words, no Python
+
+
+def test_a_long_text_is_never_printed_cut_as_the_value_to_write():
+    told = param_values.text_sentence("n1", "text", LONG.strip(), param_values.NOT_PYTHON)
+    assert '{"value": <the same text>, "mode": "constant"}' in told, told
+    assert '..."' not in told.split("write", 1)[1], told
+
+
+def test_a_short_text_is_printed_whole_as_the_value_to_write():
+    told = param_values.text_sentence("n1", "text", "Trust me. It works", param_values.NOT_PYTHON)
+    assert '{"value": "Trust me. It works", "mode": "constant"}' in told, told
 
 
 def test_a_parameter_the_kb_gives_no_type_is_never_said_nor_refused(small_kb, tmp_path):
@@ -401,6 +429,114 @@ def test_a_node_no_lookup_can_read_hides_no_sentence(small_kb):
                             _op(kind="text", parameters={"text": "Trust me. It works"})]}
     told = _said(design)
     assert any(t.startswith("'n1': ") for t in told), told
+
+
+# ---------------------------------------------------------------------------
+# Where else a text is written: a group's parts (ticket 248), the items of a list operator
+# and a component's own parameters. The same rule, and the same sentence from both tools.
+# ---------------------------------------------------------------------------
+_GROUPS_KB = {"operators": _SMALL_KB["operators"] + [
+    {"name": "Sphere SOP", "build_token": "SOP:sphere", "family": "SOP", "parameters": [
+        {"code": "rad", "display_name": "Radius", "tuple_group": True,
+         "tuple_components": ["radx", "rady", "radz"]},
+        *({"code": c, "display_name": "Radius", "type": "float", "default": 1.0}
+          for c in ("radx", "rady", "radz"))]},
+    {"name": "Line POP", "build_token": "POP:line", "family": "POP", "parameters": [
+        {"code": c, "type": "float"} for c in ("pt0posx", "pt0posy", "pt0posz", "pt1posx",
+                                               "pt1posy", "pt1posz")]},
+]}
+
+
+@pytest.fixture
+def groups_kb(monkeypatch):
+    """``small_kb``'s operators with a group (a Sphere SOP's radius, "radius" by its label) and
+    a list operator (a Line POP), read by the name step and ticket 248's rule as well."""
+    from paths import kb_operators_path
+    from meta_agentic.execution import param_name_resolver as resolver
+    index = menu_index.MenuIndex(_GROUPS_KB)
+    monkeypatch.setattr(menu_index, "installed", lambda: index)
+    monkeypatch.setattr(param_names, "_kb_cache", {str(kb_operators_path()): _GROUPS_KB})
+    monkeypatch.setattr(param_names, "_param_cache", {})
+    monkeypatch.setattr(resolver, "_kb_cache", None)
+
+
+RADIUS = ("radx", "rady", "radz")
+ELSEWHERE = {
+    "a group, no Python": ("sphere", "SOP", {"radius": "me. x y"},
+                           [f'{c} 0 "me. x y"' for c in RADIUS], True),
+    "a group, an equals sign": ("sphere", "SOP", {"radius": "=me.digits"},
+                                [f"{c} 49 0 me.digits" for c in RADIUS], True),
+    "a group, a fraction": ("sphere", "SOP", {"radius": "1/2"},
+                            [f"{c} 49 0 1/2" for c in RADIUS], False),
+    "a group, a word": ("sphere", "SOP", {"radius": "fast"},
+                        [f"{c} 0 fast" for c in RADIUS], True),
+    "a part, a fraction": ("sphere", "SOP", {"radx": "1/2"}, ["radx 49 0 1/2"], False),
+    "an item, no Python": ("line", "POP", {"pt0posx": "op('a'['b']"},
+                           ["pt0posx 67108928 op('a'['b']"], True),
+    "an item, an equals sign": ("line", "POP", {"pt0posy": "=me.digits"},
+                                ["pt0posy 67108977 0 me.digits"], True),
+    "an item, math": ("line", "POP", {"pt1posx": "math.pi"}, ["pt1posx 67108977 0 math.pi"],
+                      False),
+    "an item the KB does not list, math": ("line", "POP", {"pt3posx": "math.pi"},
+                                           ["pt3posx 67108977 0 math.pi"], False),
+    "an item, a word": ("line", "POP", {"pt0posx": "fast"}, ["pt0posx 67108928 fast"], True),
+    "an item, a fraction": ("line", "POP", {"pt0posx": "1/2"}, ["pt0posx 67108977 0 1/2"],
+                            False),
+}
+_ELSEWHERE_CODES = RADIUS + ("pt0posx", "pt0posy", "pt1posx", "pt3posx")
+
+
+@BOTH_MODES
+@pytest.mark.parametrize("place", list(PLACES))
+@pytest.mark.parametrize("label", list(ELSEWHERE))
+def test_a_text_elsewhere_is_written_by_the_same_rule(groups_kb, tmp_path, label, place, mode):
+    kind, family, params, lines, said = ELSEWHERE[label]
+    design = PLACES[place](kind, family, params)
+    written, warnings = _lines(tmp_path, design, mode, place, _ELSEWHERE_CODES)
+    given = [ln for ln in written if ln.split(" ", 1)[0] in {x.split(" ", 1)[0] for x in lines}]
+    assert given == lines
+    assert len(_text_said(warnings)) == (1 if said else 0), warnings
+
+
+@pytest.mark.parametrize("place", list(PLACES))
+@pytest.mark.parametrize("label", list(ELSEWHERE))
+def test_a_text_elsewhere_is_said_by_both_tools_in_the_same_words(groups_kb, tmp_path, label,
+                                                                 place):
+    kind, family, params, _lines_, said = ELSEWHERE[label]
+    design = PLACES[place](kind, family, params)
+    told = _said(design)
+    assert len(told) == (1 if said else 0), told
+    _root, b = _build(tmp_path, design, "toe")
+    assert _text_said(b.build_warnings) == told
+
+
+def test_a_group_is_said_once_under_the_name_given(groups_kb):
+    told, = _said(PLACES["parameters"]("sphere", "SOP", {"radius": "fast"}))
+    assert told.startswith("'n1': parameter 'radius' takes a number"), told
+
+
+RATE = [{"name": "Rate", "type": "Float"}]
+
+
+@BOTH_MODES
+@pytest.mark.parametrize("given", [{"expr": "=me.digits"}, {"expression": "=me.digits"}])
+def test_a_components_own_parameter_leaves_out_the_equals_sign_and_says_so(
+        small_kb, tmp_path, mode, given):
+    design = {"operators": [_op("n1", "base", "COMP", customPars=copy.deepcopy(RATE),
+                                parameters={"Rate": dict(given)})]}
+    written, warnings = _lines(tmp_path, design, mode, "parameters", ("Rate",))
+    assert written == ["Rate 113 0 me.digits"], written
+    said = _text_said(warnings)
+    assert len(said) == 1 and "'='" in said[0], warnings
+    assert _said(design) == said
+
+
+def test_a_components_own_text_is_never_said(small_kb):
+    """Its plain text is never an expression (both tools refuse a text on its number), and
+    nothing of it is said here."""
+    design = {"operators": [_op("n1", "base", "COMP", customPars=copy.deepcopy(RATE),
+                                parameters={"Rate": {"expr": "me.digits"}})]}
+    assert _said(design) == []
 
 
 # ---------------------------------------------------------------------------

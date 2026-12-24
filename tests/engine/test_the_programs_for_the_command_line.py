@@ -81,6 +81,10 @@ def packs(monkeypatch):
     from meta_agentic.execution import packing
     monkeypatch.setattr(unpacking, "subprocess", packing.subprocess)
     monkeypatch.setattr(td_fixture_pipeline, "_find_td_tool", lambda name: name.partition(".")[0])
+    # What the pipeline does with files does not hang on the knowledge base: these tests run
+    # without one. test_the_pipeline_with_the_knowledge_base takes the converter as it is.
+    monkeypatch.setattr(td_fixture_pipeline, "FormatConverter",
+                        lambda: FormatConverter(registry=object()))
     return tools
 
 
@@ -140,6 +144,14 @@ def test_a_second_run_reads_the_project_as_it_is_now(packs, run, tmp_path):
     # what it replaced was its own: no copies, no word of a person's file, nothing left over
     assert "Backup" not in err and not (out / "Backup").exists()
     assert not [p.name for p in out.iterdir() if ".new" in p.name]
+
+
+@pytest.mark.requires_kb
+def test_the_pipeline_with_the_knowledge_base(packs, run, tmp_path, monkeypatch):
+    monkeypatch.setattr(td_fixture_pipeline, "FormatConverter", FormatConverter)
+    code, _out, error = _pipeline(run, _project(tmp_path / "mine", "a"), tmp_path / "out")
+    assert code == 0, error
+    assert _texts(tmp_path / "out") == ("a", "a", "a")
 
 
 def test_the_folder_of_a_pipeline_that_kept_no_record_is_not_read(packs, run, tmp_path):

@@ -111,7 +111,8 @@ cross-origin responses or complete a preflight for the `Authorization` header.
   the value) to the textport. A file that holds something is never replaced: when TD
   cannot read it or it holds no token, the textport says why, every call that needs the
   token gets 401, and TD reads the file again when the next call with a token comes.
-  Two TouchDesigners that start together use one token.
+  Two TouchDesigners that start together use one token, also when the file is there and empty
+  (since MCP API 1.23.0).
 - **Resolve order (both TD and client):** `TD_API_TOKEN` env → `TD_API_TOKEN_FILE`
   env (path override) → the default file above.
 - **Same machine:** zero config — the client reads the same file automatically.

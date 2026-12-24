@@ -37,7 +37,7 @@ causes, both seen on a Base COMP (2025.33550 only):
 - **`ext0object` in expression mode.** Keep the parameter in constant mode, holding the
   object expression as its text, for example `op('./MyExt').module.MyExt(me)`. In
   expression mode the build fails with a `SyntaxError`. Setting the mode back to constant
-  repairs it without a pulse.
+  repairs it without a pulse. In a design give the same text plainly, never as `{"expr": ...}`.
 - **An exception in `__init__`.** The class DAT's own `scriptErrors()` is empty too.
   Correcting the DAT's text repairs it without a pulse.
 

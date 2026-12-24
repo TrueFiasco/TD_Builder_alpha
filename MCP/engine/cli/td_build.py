@@ -116,6 +116,8 @@ def _build_lossless(network_json, output: Path, mode: str, verbose: bool) -> int
     print("Success! Created:")
     print(f"  {toc_file}")
     print(f"  {toc_file.with_suffix('.dir')}")
+    print("They hold the files under \"lossless_data\". \"operators\" and \"connections\" are for "
+          "reading: a change made there is not in them.")
     print()
     print("To pack it, run:")
     print(f"  toecollapse \"{toc_file}\"")

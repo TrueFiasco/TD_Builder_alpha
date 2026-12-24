@@ -138,6 +138,7 @@ class Connection:
     target: str                 # Target operator path (to)
     source_output: int = 0      # Source output index
     target_input: int = 0       # Target input index
+    in_op: Optional[str] = None # Into a component: its In op, as a saved file names it
 
 
 @dataclass
@@ -150,7 +151,7 @@ class Metadata:
     td_version: Optional[str] = None
     build_number: Optional[str] = None
     build_date: Optional[str] = None
-    cookrate: int = 60
+    cookrate: Union[int, float] = 60
     realtime: bool = True
 
     description: Optional[str] = None
@@ -198,6 +199,7 @@ class TDNetwork:
     lossless_data: Optional[LosslessData] = None
     canonical_data: Optional[CanonicalData] = None
     statistics: Optional[Statistics] = None
+    not_read: List[str] = field(default_factory=list)  # lines of a saved file left out
 
     def get_operator(self, path: str) -> Optional[Operator]:
         """Get operator by path."""

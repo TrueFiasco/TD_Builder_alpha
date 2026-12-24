@@ -80,6 +80,9 @@ LOST = {
         ['"customPars" (b1)']),
     "the parent it is in": (
         {"operators": [_op("b1", "base", "COMP"), _op("n1", parent="b1")]}, ['"parent" (n1)']),
+    "what is inside a component, in an entry that only names it": (
+        {"operators": [_op("b2", "base", "COMP"), _op("n2")],
+         "containers": [{"parent": "b2", "operators": [_op("n3")]}]}, ['"containers" (b2)']),
     "a position given as a list": (
         {"operators": [_op("n1", position=[200, 100])]},
         ['"position" (n1)', '{"tile": [200, 100]}']),

@@ -149,15 +149,17 @@ def left_over(param_name, value, token: str) -> Optional[tuple]:
     no build writes the rest, so the design is refused, as with too few (``list_needs``).
     More than the operator ``token`` has, which only the KB says: a warning, since the KB's
     lists of parameters do not refuse a design yet (ruling of 23 December 2026, ticket 83).
-    The sentence names the fields this operator has, or says how the build splits the list
-    where the KB does not know them."""
+    So is a list that fits but is written under names the KB does not list for the operator
+    (``_not_listed``). The sentence names the fields this operator has, or says how the build
+    splits the list where the KB does not know them."""
     names = component_names(param_name, value, token)
     if names is None:
         return None
     here, fields = _fields_here(param_name, names, token)
     refuses = len(value) > len(names)
     if not refuses and not (here and len(value) > len(here)):
-        return None
+        said = _not_listed(param_name, value, names[:len(value)], token)
+        return said and (said, False)
     has = "has" if fields else "is split into"
     fields = fields or names
     said = f"{has} {len(fields)} field{'s' if len(fields) > 1 else ''}, {', '.join(fields)}, and "
@@ -169,6 +171,43 @@ def left_over(param_name, value, token: str) -> Optional[tuple]:
     return said + (f"the list gives {len(value)} values. Left over: "
                    f"{', '.join(_short(one) for one in rest[:5])}"
                    + (f" and {len(rest) - 5} more." if len(rest) > 5 else ".")), refuses
+
+
+def _not_listed(param_name, value, names: tuple, token: str) -> Optional[str]:
+    """The end of a sentence for a list written under ``names`` of which the KB lists none for
+    the operator ``token``, with the place its record has for the values; else None. None too
+    where the KB is known to be behind (``param_names.TAKEN_BUT_NOT_LISTED``) and where its
+    record says nothing of any field (SVG TOP): the names may be right there."""
+    try:
+        listed, its_own = _names.codes_of(token), _names.fields_of(token)
+        labels = _names.labels_of(token)
+    except (OSError, ValueError):
+        return None
+    taken = _names.TAKEN_BUT_NOT_LISTED.get(token, ())
+    if not its_own or any(name in listed or name in taken for name in names):
+        return None
+    code = str(param_name).lower()
+    blocks = [c for codes in listed.values() for c in codes if c.startswith(f"{code}0")]
+    fields = [its_own[code]] if code in its_own else [
+        f for f in (its_own.get(c.lower(), ()) for c in labels.get(code, ())) if len(f) > 1]
+    if fields == [(code,)] and blocks:
+        advice = (f"'{code}' is the number of blocks there: give each value under its own name, "
+                  f"{', '.join(blocks[:2])}, and {code}1... for the next.")
+    elif len(fields) == 1 and len(fields[0]) > 1:
+        each = ", ".join(f'"{name}": {_short(one)}' for name, one in zip(fields[0], value))
+        advice = f"Give each value under its own name: {{{each}}}."
+        rest = value[len(fields[0]):]
+        advice += f" Left over: {', '.join(map(_short, rest))}." if rest else ""
+    elif len(fields) == 1:
+        advice = f"Its one field is {fields[0][0]}: give it one value, not a list."
+    elif fields:
+        advice = (f"Its fields for it are {' or '.join(', '.join(f) for f in fields)}: give each "
+                  f"value under its own name.")
+    else:
+        advice = "get_operator_info names the parameters it has."
+    more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+    return (f"is written as {', '.join(names[:5])}{more}, and the knowledge base lists no such "
+            f"parameter for {token}. {advice}")
 
 
 # The alpha of a colour, where the operator has it under a name of its own.

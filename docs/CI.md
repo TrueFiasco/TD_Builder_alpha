@@ -235,7 +235,11 @@ belt-and-braces rather than load-bearing. The lane therefore:
    abstention are **strict** (no worse than committed). Rationale and the
    knobs live at the top of that script; the committed baseline's
    median-of-3 band is degenerate (deterministic capture), so the tolerances
-   are pure headroom for runner-vs-local float drift.
+   are pure headroom for runner-vs-local float drift. A category the
+   candidate has and the committed baseline lacks (ticket 210's
+   `parameter_late`) is printed as `NEW` and not gated: the query count and
+   the aggregate are then compared over the committed categories only, until
+   a re-bless (`run_eval.py --write-baseline`) puts it into the baseline.
 
 ## Build-gate disposition (owner-approved 2026-07-04): local pre-merge invariant
 

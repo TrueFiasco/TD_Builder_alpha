@@ -340,18 +340,20 @@ def _from_the_project(nodes, texts, index, judged, of_the_design) -> Tuple[List[
     return out, spoken
 
 
-def _instead(use: str, here: Path, target: Path) -> str:
-    """What finds ``target`` from ``here`` in any kind of file, in the form the text is used
-    in (``python_names.texts``; ``""`` for the value of a parameter). A call keeps its name. A
-    text that has a name or is compared stays a text, the operator's own ``.path``: that is right
-    whatever is done with it. A component around the asker is ``parent(2)`` in Python."""
+def _instead(name: str, use: str, here: Path, target: Path) -> str:
+    """What to write for ``name``, which finds ``target`` in a .toe: what finds it from
+    ``here`` in any kind of file, in the form the text is used in (``python_names.texts``;
+    ``""`` for the value of a parameter). A call keeps its name. A text that has a name or is
+    compared stays a text, the operator's own ``.path``, with the ``/`` it ends in: the script
+    may go on from there (``op(AT + 'b')``). A component around the asker is ``parent(2)`` in
+    Python."""
     text = text_for(here, target)
     if not use:
         return f"'{text}'"
     up = len(here) - len(target) if here[:len(target)] == target else 0
     found = f"parent({up if up > 1 else ''})" if up else f"op('{text}')"
     if use not in _python.LOOKUPS:
-        return found + ".path"
+        return found + (".path + '/'" if name.endswith("/") else ".path")
     if not up:
         return f"{use}('{text}')"
     return found if use in ("op", "opex") else f"{use}({found}.path)"
@@ -368,7 +370,7 @@ def _of_the_project(names: Iterable[Tuple[str, str]], here: Path, top: Path, the
             continue
         place = target[1:]
         if place in there or any(place[:k] in unknown for k in range(1, len(place))):
-            out.setdefault(name, {})[_instead(use, here, top + place)] = True
+            out.setdefault(name, {})[_instead(name, use, here, top + place)] = True
     return [(name, " or ".join(instead)) for name, instead in out.items()]
 
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import ast
 import warnings
-from typing import Iterator, List, Set, Tuple
+from typing import Dict, Iterator, List, Set, Tuple
 
 # The calls that look an operator up by its path: op('x'), parent().ops('x*'), mod('x').go().
 LOOKUPS = frozenset({"op", "opex", "ops", "mod"})
@@ -80,36 +80,34 @@ def _looked_up(tree: ast.AST) -> Set[int]:
     """The ids of the values in ``tree`` that go on as the path of an operator. A name stands
     for its value: ``AT = '/project1/ctrl'`` is a path where the same source looks ``AT`` up
     (``op(AT)``, ``AT == o.path``, ``op(p) for p in AT``) or gives it to a parameter, and an
-    address where it sends to it. What is given back (``return``) counts as a path."""
+    address where it sends to it. What is given back (``return``) counts as a path. Names are
+    matched across the whole source, whatever their scope and the order of the lines."""
     kept: Set[int] = set()
-    given, used = [], set()
-
-    def use(node: ast.AST) -> None:
-        used.update(filter(None, map(_called, ast.walk(node))))
+    used: Set[str] = set()
+    waiting: Dict[str, List[ast.AST]] = {}      # the values each name was given
+    todo: List[ast.AST] = []                    # what is looked up, still to be read
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and _called(node.func) in LOOKUPS:
             for arg in node.args:
-                use(arg)
+                todo.append(arg)
         elif isinstance(node, ast.Compare) and _compares_a_path(node):
-            use(node)
+            todo.append(node)
         elif isinstance(node, (ast.Return, ast.Yield, ast.Lambda)):
             kept.add(id(node.body if isinstance(node, ast.Lambda) else node.value))
         for targets, value in _given_names(node):
-            targets = [t for one in targets for t in getattr(one, "elts", [one])]
-            to_a_parameter = any(isinstance(t, ast.Attribute) and _called(t.value) == "par"
-                                 for t in targets)
-            given.append((None if to_a_parameter else {_called(t) for t in targets}, value))
-    before = -1
-    while len(given) != before:     # at = FIRST; op(at): FIRST is looked up as well
-        before, left = len(given), []
-        for names, value in reversed(given):        # a name mostly stands above its use
-            if names is None or names & used:
-                kept.add(id(value))
-                use(value)
-            else:
-                left.append((names, value))
-        given = left
+            for target in (t for one in targets for t in getattr(one, "elts", [one])):
+                waiting.setdefault(_called(target), []).append(value)
+                if isinstance(target, ast.Attribute) and _called(target.value) == "par":
+                    kept.add(id(value))
+                    todo.append(value)
+    while todo:                     # at = FIRST; op(at): FIRST is looked up as well
+        for name in {_called(node) for node in ast.walk(todo.pop())} - used - {""}:
+            used.add(name)
+            for value in waiting.get(name, ()):
+                if id(value) not in kept:
+                    kept.add(id(value))
+                    todo.append(value)
     return kept
 
 

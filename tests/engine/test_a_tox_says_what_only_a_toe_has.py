@@ -417,7 +417,8 @@ def test_a_script_that_follows_the_advice_works_in_both_kinds_of_file(script, co
     advised = [re.sub(r" for '/project1.*", "", part) for part in advice.split(" and ")]
     followed = script
     for path, instead in zip(paths, advised, strict=True):
-        followed = followed.replace(repr(path), instead)
+        # a text that is looked up where it stands: the advice is the whole call
+        followed = followed.replace(f"op({path!r})", instead).replace(repr(path), instead)
     assert "/project1" not in followed
 
     def cooks(source, root):

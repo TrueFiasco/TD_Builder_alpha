@@ -2579,9 +2579,9 @@ async def list_tools() -> list[Tool]:
                 "or `find_parameter_usage` rather than guessing. A type that does not "
                 "exist is refused, in the sentence `td_validate` gives for it.\n"
                 "3. Pre-built components: give an operator a `palette` field naming a "
-                "registered component (e.g. {\"name\": \"glow\", \"palette\": \"bloom\"}) — "
+                "registered component (e.g. {\"name\": \"an\", \"palette\": \"audioAnalysis\"}) — "
                 "it loads from the user's own TD install at open time, arrives fully wired "
-                "(wire to/from it like any op; `\"from\": \"glow/out2\"` selects a second "
+                "(wire to/from it like any op; `\"from\": \"an/out2\"` selects a second "
                 "output), and exposes its real custom parameter pages. 277 Derivative "
                 "palette items are registered in KB/palette_components.json; unknown names "
                 "fail with the registered-name hint. For an unregistered .tox file use "
@@ -2596,7 +2596,7 @@ async def list_tools() -> list[Tool]:
                 "(text embedded in its DATs, no files linked); design-level "
                 "`\"standalone\": false` links files by relative path instead, and the "
                 "answer's `files_needed` lists them. GLSL ops take the shader in "
-                "`shader`/`pixel_shader`, `compute_shader`, `vertex_shader` (unknown names "
+                "`shader`/`pixel_shader`, `compute_shader`, a GLSL MAT `vertex_shader` (unknown names "
                 "get the stub shader). Custom parameters of a COMP go in `customPars`. A Text, Table or Execute DAT may take `\"file\": \"shaders/sim.glsl\", \"sync\": true` "
                 "(linked only with `\"standalone\": false`, else its text is embedded); "
                 "absolute, drive or `..` paths are refused. Any other DAT's `file` (File In, "
@@ -2609,7 +2609,7 @@ async def list_tools() -> list[Tool]:
                 "properties": {
                     "design": {
                         "type": "object",
-                        "description": "Network design with 'operators', 'connections', and optional 'containers'. Operators have: name, type, family (optional), position (optional), parameters (optional), uniforms (for GLSL). Example: {\"operators\": [{\"name\": \"noise1\", \"type\": \"noise\", \"family\": \"CHOP\"}], \"connections\": [{\"from\": \"noise1\", \"to\": \"null1\"}]}"
+                        "description": "Network design with 'operators', 'connections', and optional 'containers'. Operators have: name, type, family (optional), position (optional), parameters (optional), uniforms (for GLSL). Example: {\"operators\": [{\"name\": \"noise1\", \"type\": \"noise\", \"family\": \"CHOP\"}, {\"name\": \"null1\", \"type\": \"nullCHOP\"}], \"connections\": [{\"from\": \"noise1\", \"to\": \"null1\"}]}"
                     },
                     "network_design": {
                         "type": "object",

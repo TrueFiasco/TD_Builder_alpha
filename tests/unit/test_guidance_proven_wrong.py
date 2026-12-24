@@ -76,6 +76,18 @@ WRONG = {
                           "iop needs iop0shortcut/iop0op and works only inside the component"),
     "../sibling parameter string": (re.compile(r"parameter strings? \(`\.\./"),
                                     "in a parameter ../name climbs out; a sibling is its bare name"),
+    # ticket 262
+    "channel of a component": (re.compile(
+        r"\bop\(['\"][^'\"]*\b(slider|button)\d*['\"]\)(\[|\.par\.(v1|state)\b)"),
+        "a component cannot be indexed; op('slider1').panel.u, op('button1').panel.state"),
+    "choptodatDAT": (re.compile(r"\bchoptodatDAT\b"), "no such operator; it is choptoDAT"),
+    "file-backed": (re.compile(r"\bfile-backs\b"),
+                    "a build embeds the text; only \"standalone\": false links files"),
+    "glsl dat": (re.compile(r"\bglsl: dat\b"), "no such parameter; the design's field shader"),
+    "end wired into the Feedback TOP": (re.compile(
+        r"wire input from end of chain|wire from chain output"
+        r"|(composite|comp|level)1\s*(→|->)\s*feedback1 wire", re.I),
+        "the source at the start is wired in; the end is named in top"),
     "stale through Delete POP": (re.compile(r"through (a )?Delete POP", re.I),
                                  "the lagging reader is POP to CHOP (downloadtype)"),
 }
@@ -97,6 +109,15 @@ OLD_WORDINGS = [
     '      description: "Internal operator (in extensions)"\n',
     "- Prefer relative parameter strings (`../cloudSurf`) over absolute (`/test/p02/cloudSurf`).\n",
     "Reading point data **through a Delete POP** returns stale data by one cook.\n",
+    "      expression: \"op('container1/slider1')['v1']\"\n",
+    "1 if op('button1')['state'] else 0\n",
+    "    expression: \"op('slider1').par.v1\"\n",
+    "If design contains `dattoCHOP` or `choptodatDAT`:\n",
+    "auto-creates, docks, file-backs, and wires these\n",
+    "| glsl_integration | input → glsl → output | glsl: dat (shader source) |\n",
+    "| 2. Feedback WIRED? | Wire from chain output | Only setting `top` param |\n",
+    "      - \"Feedback TOP needs WIRE input from end of chain, not just 'top' parameter\"\n",
+    "        fix: \"Ensure composite1→feedback1 wire exists, source provides content\"\n",
 ]
 
 
@@ -110,7 +131,9 @@ def test_the_check_passes_the_corrected_forms():
             "return self.ownerComp.par.Speed.eval()\n"
             "for e in listener.extensions:\n    if hasattr(e, 'OnEvent'):\n"
             "Prefer relative parameter strings (bare `cloudSurf` for a sibling)\n"
-            "param: instanceop\nParticle POP -> Force Radial POP -> Null POP\n")
+            "param: instanceop\nParticle POP -> Force Radial POP -> Null POP\n"
+            "op('slider1').panel.u\nop('slider1').par.value0\nop('noise1')['chan1']\n"
+            "op('slider1/out1')['v1']\n| Wire from the START of the chain, `top` = its END |\n")
     assert wrong_hits(good) == []
 
 

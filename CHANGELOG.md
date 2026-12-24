@@ -259,6 +259,30 @@
   plain assignment in a script ends an expression (`errors-and-symptoms.md`), and a POP is
   read by its `points()`, not by a POP to CHOP (`live.md`). Tests:
   `tests/unit/test_guidance_menu_words.py`.
+- **Every design the guidance prints builds as printed** (ticket 262; expert prompts, pattern
+  files, one skill line and the text of `td_build_project`). A model copies these examples.
+  Some were refused by both tools: `toIndex` on a wire (it is `to_input`), wires to operators
+  the example does not list, a component without its family, `"from": "glow/out2"` on a
+  component with one output, `td_validate(network_json=...)`, `get_operator_info(operator=...)`,
+  `find_operator_combination(query=...)`. The `"parent": "geo1"` form puts an operator inside
+  in a `.tox` and beside it in a `.toe` (pull request 258 repairs that), so the pages list it
+  in the component's own `operators`, which is right in both.
+  Others built with SUCCESS and lost the setting without a word: `bgr`, `bgg`, `bgb` on a
+  Container COMP (`bgcolorr`, `bgcolorg`, `bgcolorb`), `range1` on a Math CHOP, `rangex1` on a
+  Slider COMP, `rchan` on a CHOP to TOP, `cutoff` on an Audio Filter CHOP. The Slider and the
+  Button COMP were read as `op('slider1')['v1']` in 13 places; a component cannot be indexed,
+  so it is `op('slider1').panel.u` now (`op('slider1/out1')` is no way out: a Slider COMP built
+  offline has nothing inside). The beat detection level is the Trigger CHOP's `threshup`:
+  a Beat CHOP has no `threshold`, and the Trigger CHOP's is a switch. The DAT to CHOP example
+  for a table with headers in the first row lacked `output` and `firstcolumn`, and gave the
+  channels `1`, `4`, `7` instead of `x`, `y`, `z`. The Feedback TOP takes the START of its
+  chain as a wire and the END in `top`; one pattern file and a checklist asked for the end as a
+  wire. Also corrected: wires between two components do work, docked helper DATs hold their
+  text embedded, and a compute shader on a GLSL TOP goes in `compute_shader`, whatever `mode`
+  says. `td_network_patterns.yaml` is an input of the KB build, so its line reaches the KB with
+  the next one. Tests: `tests/engine/test_guidance_examples.py` puts every printed design
+  through `td_validate` and both kinds of build and compares the two files, and
+  `test_guidance_menu_words.py` asks the KB for every parameter name.
 - **The Python expert's extension patterns** (ticket 120, the expertise half of ticket 46;
   expertise data only, no skill text, no KB build input). `Agents/expertise/td_python.yaml`
   gains what a live check on TouchDesigner 2025.33550 found about extensions and the KB

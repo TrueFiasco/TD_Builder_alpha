@@ -196,10 +196,13 @@ float t = uPhase;
 > `get_operator_info` returns a `docked_dats` block for every GLSL op. Those helper DATs
 > — the `*_pixel` / `*_compute` (and `*_vertex` for MATs) shader DATs plus the `*_info`
 > DAT — are created, **docked, filled, and wired by the BUILDER**, exactly as a live
-> `create()` would. **Do not hand-create them and do not set `pixeldat`/`computedat`/
-> `vertexdat` yourself.** Put your shader in the GLSL op's `shader` field (a vertex shader
-> in `vertex`); the builder embeds it in `<op>_pixel`, so the built `.toe` or `.tox` is one
-> self-contained file. Only with design-level `"standalone": false` does it write
+> `create()` would. **Do not hand-create them and do not set `pixeldat`/`computedat`
+> yourself.** Put your shader in the GLSL op's `shader` field; the builder embeds it in
+> `<op>_pixel`, so the built `.toe` or `.tox` is one self-contained file. A compute shader on a
+> GLSL TOP goes in `compute_shader`, with `"mode": "compute"` in `parameters`: in `shader` it
+> lands in the pixel DAT whatever `mode` says, and an example runs in its place. A GLSL MAT
+> takes its vertex shader in `vertex_shader`; a GLSL TOP or COMP has no docked DAT for one: write
+> a Text DAT and name it in `vertexdat`. Only with design-level `"standalone": false` does it write
 > `shaders/<op>_pixel.glsl` and link it by relative path (the answer's `files_needed` lists
 > the files to keep beside the project):
 > ```json
@@ -250,7 +253,7 @@ This will NOT work - GLSL TOP doesn't have a "code" parameter.
 | Shader Type | Text DAT Field | GLSL TOP Parameter |
 |-------------|----------------|-------------------|
 | Pixel/Fragment | `content` | `pixeldat` |
-| Vertex | `content` | `vertexdat` |
+| Vertex (GLSL TOP, GLSL COMP) | `content` | `vertexdat` |
 
 ### Checklist (BUG-014, BUG-015, BUG-017 Prevention)
 - [ ] **BUG-015**: Shader has `out vec4 fragColor;` declaration (TD does NOT auto-declare this)

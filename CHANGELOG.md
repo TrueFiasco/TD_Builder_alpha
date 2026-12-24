@@ -2544,14 +2544,13 @@
   its owner only from the start (the rights were narrowed afterwards). A token shorter than 16
   characters gets one warning on the textport.
 - **Two TouchDesigners that start together on an empty token file use one token** (ticket 198,
-  the rest of it; MCP API 1.23.0, rebuilt `mcp_webserver_base.tox`, not run in TouchDesigner
-  yet). When the file was there and empty, each wrote its own token over it without looking
+  the rest of it; MCP API 1.23.0, rebuilt `mcp_webserver_base.tox`). When the file was there and empty, each wrote its own token over it without looking
   again: two starts could end with two tokens, and a token somebody saved into the file at that
   moment was lost. Now one at a time may fill it, and looks again right before it writes. The
   same holds on a drive that can neither move nor link a file. On one that knows no file locks,
   the last look alone has to do.
 - **A stored value that cannot be saved is found before the save** (ticket 230; MCP API 1.24.0,
-  rebuilt `mcp_webserver_base.tox`, not run in TouchDesigner yet). An operator's storage is
+  rebuilt `mcp_webserver_base.tox`). An operator's storage is
   saved in the file, and a value in it that cannot be (a lock, a thread, an open file) opens a
   dialog that stops every later request until someone clicks it. `save_td_project` with
   `mode="increment"` and every `project.save` in a script now look first. When there is such a
@@ -2559,6 +2558,24 @@
   a script the look comes at the moment of the save, so a script can take the value out and
   save in one go. The look ends after 2 seconds. When it did not see everything, the answer of
   the save, or the error output of the script, says so.
+- **A live edit's answer says what TouchDesigner does not** (ticket 227; MCP API 1.25.0, rebuilt
+  `mcp_webserver_base.tox`, not run in TouchDesigner yet). A script that changed a shader gets the
+  compile state of every GLSL operator that uses it. A script is told when a plain value ended an
+  expression, when `connect()` made no wire, and when cooking is off where it worked. A script
+  and the edit tools are told when a reference finds nothing although TouchDesigner gives no warning for it (Render
+  TOP `geometry` and `lights`, Geometry COMP `material`, Feedback TOP `top`, Composite TOP `tops`,
+  and what four of the Execute DATs watch), and, once in a session for each component, when it was
+  inside one that is loaded from a file at the next start. The error tools name where cooking is
+  off. All of it takes 400 characters at most, and an answer with nothing to say has none of it.
+  A script is watched where it assigns to an operator or its parameters and at seven methods;
+  what `setInputs`, `loadTox`, `store` or `appendRow` do is not seen (the
+  README of the webserver lists it).
+- **A stored value that ends the program when it is saved is refused like the others** (the rest
+  of ticket 230; the same component). `save_td_project` gave no answer when a class raised
+  `SystemExit`, and a class whose name cannot be read ended the look at its operator, so a lock
+  behind it was not found. Of an error the class itself raises, no word is quoted any more. A
+  value that can be pickled and not copied is refused as well, because TouchDesigner copies the
+  storage before it saves it: a dictionary with `def __getattr__(self, name): return self[name]`.
 - **The numbers of a CHOP are those of all its samples, and a capture has upper limits**
   (ticket 199, the rest of it; MCP API 1.22.0). `capture_op_viewer` gave the minimum, maximum and average of a
   channel's first 1,000 samples as those of the whole channel. All samples are read now; where

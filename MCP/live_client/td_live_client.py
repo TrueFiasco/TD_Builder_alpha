@@ -781,11 +781,113 @@ def _other_project_note(data: dict) -> str:
             f"(then: `{before}`). This edit went into the open one: check that it belongs there.")
 
 
+# --- what an edit did that TouchDesigner does not say (ticket 227, MCP API 1.25.0) ---
+_NOTICED_MOST = 400     # characters an answer may grow by
+_NOTICED_PATHS = {"shadersNotRead", "cookingOff"}    # their entries are paths alone
+_SHADER_STATES = {
+    "compiled": "compiles",
+    "failed": "does NOT compile",
+    "missing": "has no shader (its DAT is not there or is empty)",
+    "cooking_off": "was not compiled: cooking is off on `{at}`",
+    "not_run": "does not run the changed DAT in its present `mode`",
+    "no_result": "gives no compile result",
+    "no_info_dat": "was not checked (no Info DAT)",
+}
+# (project, component, file) already said to be loaded from a file. One client process is
+# one session.
+_said_loaded: set = set()
+
+
+class _Entry(dict):
+    """One thing noticed. A field that is not there, or is no text, reads as ``?``: the edit
+    is done, and its answer must not be lost over a remark (ticket 227)."""
+
+    def __getitem__(self, field: str) -> str:
+        value = self.get(field)
+        return value if isinstance(value, str) and value else "?"
+
+
+def _noticed_entries(noticed: dict, kind: str) -> list:
+    """What was noticed of one kind: ``_Entry``s, or texts. Anything else is left out."""
+    entries = noticed.get(kind)
+    return [_Entry(entry) if isinstance(entry, dict) else entry
+            for entry in (entries if isinstance(entries, list) else [])
+            if entry and isinstance(entry, str if kind in _NOTICED_PATHS else dict)]
+
+
+def _noticed_parts(noticed: dict, most: int, project) -> list:
+    """One text per kind, the edit's own doing first, each naming at most ``most``."""
+    parts = []
+    left_out = noticed.get("more") if isinstance(noticed.get("more"), dict) else {}
+
+    def add(kind: str, head: str, shown, tail: str = "") -> None:
+        entries = _noticed_entries(noticed, kind)
+        if not entries:
+            return
+        more = len(entries) - most if len(entries) > most else 0
+        more += left_out[kind] if isinstance(left_out.get(kind), int) else 0
+        parts.append(head + "; ".join(shown(entry) for entry in entries[:most])
+                     + (f" and {more} more" if more else "") + tail)
+
+    add("noWire", "⚠️ `connect()` made no wire: ", lambda e: f"`{e['from']}` and `{e['to']}`", ".")
+    add("deadReferences", "⚠️ Finds no operator, and TouchDesigner does not say so: ",
+        lambda e: f"`{e['path']}` {e['parameter']} = `{e['value']}`", ".")
+    add("endedExpressions", "⚠️ A plain value ended what drove ",
+        lambda e: f"`{e['path']}` {e['parameter']} ({e['was']}"
+                  + (f" `{e['text']}`)" if e.get("text") else ")"), ".")
+    add("shaders", "Shaders after a forced cook: ",
+        lambda e: f"`{e['path']}` " + _SHADER_STATES.get(
+            e["state"], "was not checked").format(at=e["at"]), ".")
+    add("shadersNotRead", "Shaders changed and not read, call get_glsl_status: ",
+        lambda path: f"`{path}`", ".")
+    fresh = [e for e in _noticed_entries(noticed, "loadedFromFile")
+             if (project, e["path"], e["file"]) not in _said_loaded]
+    if fresh:
+        parts.append("⚠️ Loaded from a file at every start, so this edit inside is gone then "
+                     "unless the file is saved too: " + "; ".join(
+                         f"`{e['path']}` ({e['file']})" for e in fresh[:most])
+                     + (f" and {len(fresh) - most} more" if len(fresh) > most else "") + ".")
+    add("cookingOff", "⚠️ Cooking is off on ", lambda path: f"`{path}`",
+        ": what is read inside is from the last cook, or black.")
+    if isinstance(noticed.get("lookedAt"), int):
+        parts.append(f"Only the first {noticed['lookedAt']} changes of the script were looked at.")
+    return parts
+
+
+def _noticed_note(data) -> str:
+    """What the component noticed about an edit, in at most ``_NOTICED_MOST`` characters:
+    fewer names first, then whole kinds left out and counted. A component before MCP API
+    1.25.0 sends nothing. That a component is loaded from a file is said once in a session,
+    and counts as said only when it stood in the answer."""
+    noticed = data.get("noticed") if isinstance(data, dict) else None
+    if not isinstance(noticed, dict):
+        return ""
+    project = str(data.get("openProject"))
+    for most in (5, 3, 2, 1):
+        parts = _noticed_parts(noticed, most, project)
+        text = "\n\n" + "\n".join(parts)
+        if len(text) <= _NOTICED_MOST:
+            break
+    left = 0
+    while len(text) > _NOTICED_MOST and parts:
+        parts.pop()
+        left += 1
+        text = "\n\n" + "\n".join(
+            parts + [f"({left} more {'remark' if left == 1 else 'remarks'} did not fit here.)"])
+    if not parts and not left:
+        return ""
+    for entry in _noticed_entries(noticed, "loadedFromFile"):
+        if f"`{entry['path']}` ({entry['file']})" in text:
+            _said_loaded.add((project, entry["path"], entry["file"]))
+    return text
+
+
 def _edit_notes(data) -> str:
     """What follows an edit's answer: a missing restore point, whether Ctrl+Z takes
-    it back, where the network editor moved, whether another project is open."""
+    it back, where the network editor moved, whether another project is open, and what the
+    edit did that TouchDesigner does not say."""
     return (_restore_point_note(data) + _undo_note(data) + _follow_note(data)
-            + _other_project_note(data))
+            + _other_project_note(data) + _noticed_note(data))
 
 
 def _wire_sources(wires) -> str:
@@ -1459,11 +1561,13 @@ def _engine_notes(payload: dict) -> dict:
 
 
 def _engine_note_lines(notes: dict) -> list:
-    """What these tools cannot see: one line when Engine COMPs are in scope, and one
-    when the shader of a GLSL COMP was not checked (MCP API 1.19.0)."""
+    """What these tools cannot see: one line when Engine COMPs are in scope, one when the
+    shader of a GLSL COMP was not checked (MCP API 1.19.0) and one when cooking is off
+    somewhere in scope (MCP API 1.25.0)."""
     lines = []
     for title, key, note in (("Engine COMP(s) here", "engine_comps", "engine_note"),
-                             ("GLSL COMP(s) not checked", "glsl_not_checked", "glsl_note")):
+                             ("GLSL COMP(s) not checked", "glsl_not_checked", "glsl_note"),
+                             ("Cooking is off on", "cooking_off", "cooking_off_note")):
         # A GLSL COMP comes with the reason it was not checked.
         paths = [f"{p.get('path')} ({p.get('why')})" if isinstance(p, dict) else p
                  for p in notes.get(key) or []]
@@ -2942,8 +3046,8 @@ def _answer_exec_node_method(data: dict, arguments: dict, sent: dict):
     note = _restore_point_note(payload)
     if note:
         payload = {k: v for k, v in payload.items() if k != "restorePoint"}
-    # `undo` and `openProject` are said in words, only when there is something to say.
-    payload = {k: v for k, v in payload.items() if k not in ("undo", "openProject")}
+    # These are said in words, only when there is something to say.
+    payload = {k: v for k, v in payload.items() if k not in ("undo", "openProject", "noticed")}
     text = json.dumps(payload, indent=2)
     if payload.get("resultError"):
         text += ("\nThe method ran, so what it changed is in the project: do not call it "

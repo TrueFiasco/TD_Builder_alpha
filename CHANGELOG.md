@@ -96,6 +96,22 @@
     that gives no list at all is refused as before, and the sentence shows the `null`.
   - A `palette` key at the top of a design is refused by `td_validate` in the build's
     sentence; also when it stands inside or beside `network_design`.
+- **Four more values in a design that passed as something else** (ticket 213).
+  `td_validate` called these designs valid; the build wrote something they did not say, or
+  ended with an internal error. Both tools now give one answer, at any depth.
+  - `null` or an empty text given as an expression (`"expressions": {"period": null}`, or
+    an entry of a list of expressions) wrote `period 0`. It says that no expression is
+    given: a value the design gives for that parameter stands, and with none the parameter
+    is refused by name.
+  - A list with fewer than two values for a parameter of several fields (`"t": [5]`,
+    `"t": []`) was written as text under the group's name. It is refused with the number of
+    values it needs and the names of the fields; so is an empty list for `fromrange` and
+    the other numbered parameters. Two values stay valid: `t` of a Transform TOP has two.
+  - An entry among the operators or containers that is no object (`"operators": [null]`)
+    is refused by its place, `operators[0].operators[1]`, in one sentence, before a file is
+    written.
+  - A Table DAT cell given as `null` is an empty cell; it was written as the word `None`.
+    `null` in the place of a row is an empty row.
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"

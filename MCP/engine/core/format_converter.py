@@ -31,7 +31,6 @@ from .component_registry import (
 )
 
 _FAMILIES = tuple(f.value for f in OperatorFamily)
-_OPERATOR_FORM = '{"name": "noise1", "type": "TOP:noise"}'
 # The flags read from a design's operator.
 _FLAGS_READ = ("display", "render", "bypass", "lock")
 # What of a design the canonical form carries (``FormatConverter.not_carried``): the keys of

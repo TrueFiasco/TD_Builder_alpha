@@ -597,7 +597,10 @@ def merged_params(node: dict, listed: Optional[dict] = None) -> dict:
     and td_validate's spelling), ``parameters`` over it, with its own ``expressions``
     ({"sx": "op('null1')['scale']"}) and the ones listed elsewhere in the design
     (``listed``, this node's share of ``listed_expressions``) merged in. An expression is
-    kept beside an existing constant value: {"expr": ..., "value": ...}.
+    kept beside an existing constant value: {"expr": ..., "value": ...}. ``null`` or an
+    empty text says that no expression is given: what the design gives beside it stands,
+    and with nothing beside it the parameter has no value, which is refused by name
+    (ticket 213: it was written as 0).
 
     Raises ValueError, with the sentence the build fails with, when one of the keys holds
     something that is not an object of parameter names."""
@@ -615,6 +618,9 @@ def merged_params(node: dict, listed: Optional[dict] = None) -> dict:
             out.update(got)
             continue
         for pname, expr in got.items():
+            if expr is None or expr == "":
+                out.setdefault(pname, {"expr": expr})
+                continue
             old = out.get(pname, 0)
             # an existing constant value is kept beside the expression
             out[pname] = (dict(old, expr=expr) if isinstance(old, dict)
@@ -702,6 +708,9 @@ def listed_expressions(network: dict, roots=(PROJECT_ROOT,)) -> Tuple[Dict[int, 
                        if isinstance(e, dict) and par and isinstance(expr, str) else
                        "it cannot be read.")
                     + ' Write {"operator": "viz/level1", "param": "opacity", "expression": "..."}.')
+                if node is not None and isinstance(par, str) and par and not expr \
+                        and any(e.get(key, 0) in (None, "") for key in ("expression", "expr")):
+                    by_node.setdefault(id(node), {}).setdefault(par, None)
                 continue
             by_node.setdefault(id(node), {})[par] = expr
     return by_node, problems

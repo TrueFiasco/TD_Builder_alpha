@@ -445,7 +445,13 @@ def test_no_parameter_of_a_palette_node_reaches_the_writer():
 
 
 def test_parameters_that_are_no_object_give_none():
-    assert _given({"name": "n1", "type": "noise", "family": "TOP", "parameters": [1]}) == {}
+    """The design is refused with a sentence (ticket 97); a caller that writes all the same
+    is handed no parameters."""
+    parts = design_parts.settle({"operators": [
+        {"name": "n1", "type": "noise", "family": "TOP", "parameters": [1]}]})
+    (said,) = parts.problems
+    assert said.startswith("'n1': \"parameters\" must be an object of parameter names")
+    assert design_parts.writer_params(parts.design.top[0], parts) == {}
 
 
 def test_subcompname_of_an_external_component_is_taken_out():

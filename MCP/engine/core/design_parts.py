@@ -211,6 +211,12 @@ def tsv_rows(text: str) -> List[List[str]]:
     return [line.split("\t") for line in lines]
 
 
+def cell_text(cell) -> str:
+    """The text of one cell of a table: ``null`` is an empty cell (ticket 213; it was
+    written as the word None)."""
+    return "" if cell is None else str(cell)
+
+
 def table_rows(value) -> List[List[str]]:
     """The rows a value of a design stands for, as lists of cells of text. The one answer
     for every place that takes rows (``rows``, ``content``, ``data``, ``tableData``,
@@ -221,7 +227,7 @@ def table_rows(value) -> List[List[str]]:
       a list with no list in it     ONE row, ``["a", "b", "c"]`` (what the builder always
                                     wrote for it)
       a list that mixes the two     one row each; an item that is no list is a row of one
-                                    cell
+                                    cell, ``null`` an empty row
       text                          one row a line, its cells between tabs
       anything else, and nothing    no rows"""
     if isinstance(value, str):
@@ -229,8 +235,10 @@ def table_rows(value) -> List[List[str]]:
     if not isinstance(value, list) or not value:
         return []
     if not any(isinstance(row, list) for row in value):
-        return [[str(cell) for cell in value]]
-    return [[str(cell) for cell in (row if isinstance(row, list) else [row])] for row in value]
+        value = [value]
+    return [[cell_text(cell) for cell in
+             ([] if row is None else row if isinstance(row, list) else [row])]
+            for row in value]
 
 
 def table_file_text(value) -> str:
@@ -415,23 +423,31 @@ def _where(node) -> str:
     return f"inside '{'/'.join(node.scope)}'" if node.scope else "at the top level"
 
 
+OPERATOR_FORM = '{"name": "noise1", "type": "TOP:noise"}'
+COMPONENT_FORM = '{"name": "fx", "palette": "<component name>"}'
+
+
+def not_an_object(where: str, value=None) -> str:
+    """The sentence for an entry among the operators or the containers that is no object,
+    at any level and for both tools. A name there is the likely one (``value``): the
+    operator is listed elsewhere."""
+    if where.rpartition(".")[2].startswith("containers["):
+        said = (f"{where} is not an object. Write each container as {{\"name\": \"box1\", "
+                f"\"operators\": [{OPERATOR_FORM}]}}.")
+    else:
+        said = (f"{where} is not an object. Write each operator as {OPERATOR_FORM}, or "
+                f"{COMPONENT_FORM} for a palette component.")
+    if _design.usable_name(value) and "." in where:
+        said += (f" An operator that is listed beside the component is put inside it with "
+                 f"\"parent\": \"<the component's name>\" on '{value}'.")
+    return said
+
+
 def no_name(where: str) -> str:
     """The sentence for an operator with no usable name, for td_validate's check of the
     top level and for ``_form_problems`` at every level."""
     return (f"{where} has no \"name\". Give every operator a unique name, e.g. "
             f"{{\"name\": \"noise1\", \"type\": \"TOP:noise\"}}.")
-
-
-def not_an_object(where: str, value=None) -> str:
-    """The sentence for an entry of a list of operators that is no object, at any level
-    and for both tools. A name there is the likely one: the operator is listed elsewhere."""
-    said = (f"{where} is not an object. Write each operator as "
-            f"{{\"name\": \"noise1\", \"type\": \"TOP:noise\"}}, or "
-            f"{{\"name\": \"fx\", \"palette\": \"<component name>\"}} for a palette component.")
-    if _design.usable_name(value) and "." in where:
-        said += (f" An operator that is listed beside the component is put inside it with "
-                 f"\"parent\": \"<the component's name>\" on '{value}'.")
-    return said
 
 
 def no_component(label: str, node: dict) -> Optional[str]:
@@ -440,8 +456,8 @@ def no_component(label: str, node: dict) -> Optional[str]:
     for key in ("palette", "external_tox", "externaltox"):
         if node.get(key) and not isinstance(node.get(key), str):
             return (f"{label}: \"{key}\" must be a string: a registered component name for "
-                    f"\"palette\" (e.g. {{\"name\": \"fx\", \"palette\": \"<component name>\"}}), "
-                    f"a .tox file path for \"external_tox\".")
+                    f"\"palette\" (e.g. {COMPONENT_FORM}), a .tox file path for "
+                    f"\"external_tox\".")
     return None
 
 
@@ -861,8 +877,8 @@ def _value_problems(tree) -> List[str]:
     a component of a list. Said here, so that td_validate says it whichever key the value
     stands under (ticket 166) and the build refuses it before it writes anything.
 
-    So is ``null``, for a parameter or in a list of components, and a ``resolution`` with
-    fewer than its two numbers (ticket 207).
+    So is ``null``, for a parameter or in a list of components, and a list that has too few
+    values for a parameter of several fields (tickets 207 and 213).
 
     ``raw`` in another way than ``{"raw": X}`` is wrong on every node (ticket 105). For the
     rest a value is left alone where the build does not write the parameter from it: a
@@ -906,12 +922,12 @@ def _value_problems(tree) -> List[str]:
                 continue
             if not isinstance(value, (list, tuple)):
                 continue
-            names = menu_values.component_names(pname, value)
-            if menu_values.is_resolution(pname) and len(value) < len(names):
-                said.append(
-                    f"'{node.name}': parameter '{pname}' is {str(list(value))[:80]}. It needs "
-                    f"two numbers, the width and the height: [1280, 720].")
+            needs = menu_values.list_needs(pname, value)
+            if needs:
+                said.append(f"'{node.name}': parameter '{pname}' is {str(list(value))[:80]}. "
+                            f"{needs}")
                 continue
+            names = menu_values.component_names(pname, value)
             if (expr and names is None) \
                     or not any(x is None or isinstance(x, dict) for x in value):
                 continue
@@ -1250,18 +1266,28 @@ def read_table_file(path) -> List[List[str]]:
 _ROW_END = re.compile("\r\n|\r|\n")
 
 
+def _shown(cell) -> str:
+    return f"{cell}" if cell is not None else ""
+
+
+def _file_rows(text: str) -> List[List[str]]:
+    """The rows of a tab-separated file, one a line."""
+    return [row.split("\t") for row in _ROW_END.split(text)]
+
+
 def _cells_of(value) -> List[List[str]]:
-    """The cells a value of the design must give, or a tab-separated file holds, without
-    the empty ones at the end of a row and the empty rows around the table."""
+    """The cells a value of the design must give, without the empty ones at the end of a
+    row and the empty rows at the end of the table. Blank lines before a table given as
+    text are no rows of it."""
     if isinstance(value, str):
-        rows = [row.split("\t") for row in _ROW_END.split(value)]
+        rows = _file_rows(value)
         while rows and rows[0] == [""]:
             rows.pop(0)
     elif any(isinstance(row, list) for row in value):
-        rows = [[f"{cell}" for cell in row] if isinstance(row, list) else [f"{row}"]
+        rows = [[_shown(cell) for cell in row] if isinstance(row, list) else [_shown(row)]
                 for row in value]
     else:
-        rows = [[f"{cell}" for cell in value]]
+        rows = [[_shown(cell) for cell in value]]
     return _trimmed(rows)
 
 
@@ -1290,7 +1316,9 @@ def _holds(text: Text, folder: Path, output_dir) -> bool:
         linked = _linked_file(folder / (text.dat + ".parm")) if output_dir else None
         if linked:
             on_disk = (Path(output_dir) / linked).read_bytes().decode("utf-8")
-            found.append(_cells_of(on_disk) if table else on_disk)
+            # a table given as text is linked as it stands, the blank lines before it too
+            found.append(on_disk if not table else _cells_of(on_disk)
+                         if isinstance(text.value, str) else _trimmed(_file_rows(on_disk)))
     except (OSError, ValueError, struct.error, IndexError):
         return False
     if table:

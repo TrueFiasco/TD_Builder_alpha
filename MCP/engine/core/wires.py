@@ -289,13 +289,25 @@ def own_level(parts: List[str], scope: Optional[str]) -> List[str]:
     return whole[len(at):] if len(whole) > len(at) and whole[:len(at)] == at else parts
 
 
-def below_root(parts: List[str], names, scope: Optional[str] = None) -> List[str]:
+def below_root(parts: List[str], names, scope: Optional[str] = None,
+               own: Optional[str] = None) -> List[str]:
     """One end of a wire listed in ``scope`` (as for ``own_level``), without the root in
     front: ``project1/a`` at the top level is ``a``, ``box/a`` inside ``box`` is ``a``. Not
     where a node of that list, ``names``, is called like the root: then the path goes into
-    it. The one rule for the build, td_validate and td_convert (tickets 205 and 239)."""
+    it. The one rule for the build, td_validate and td_convert (tickets 205 and 239).
+
+    ``own`` is the name the design gives its root (``meta.root_comp``). The path an operator
+    gives for itself may begin with it as well; a wire may not, since the build knows its
+    root as ``project1`` only (ticket 298)."""
     root = "project1" if scope is None else scope.rsplit("/", 1)[-1]
-    return parts[1:] if len(parts) > 1 and parts[0] == root and root not in names else parts
+    return parts[1:] if (len(parts) > 1 and parts[0] in (root, own)
+                         and parts[0] not in names) else parts
+
+
+def in_the_root(above: List[str], own: Optional[str]) -> bool:
+    """Whether the names above an operator say that it is in the root, where a build puts
+    every one of a design's own operators: none, or the root by either of its names."""
+    return len(below_root([*above, ""], (), own=own)) == 1
 
 
 def inputs_at(design) -> Callable[[dict, int], Optional[str]]:

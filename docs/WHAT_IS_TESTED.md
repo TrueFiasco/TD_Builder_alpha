@@ -424,7 +424,8 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     back when the callback fails again; a counter in the callback showed when it ran. A syntax
     error, tried on the last three, is reported only when the callback should run, and then also in
     `errors()` of the DAT Execute and the Execute DAT. When a script pulsed `startpulse` of the
-    Execute DAT, `onStart` ran and the DAT reported no failure; with the syntax error it said only
+    Execute DAT, `onStart` ran, its traceback was in that script's Stderr (the syntax error too)
+    and the DAT reported no failure; with the syntax error it said only
     `Cannot find function named: onStart`. A failed `onCook` of a Script CHOP and a Script DAT is
     in `errors()` of the operator, and a write to the text leaves it there until the next cook
     (the write: Script CHOP only); of a Script TOP that a script cooked it was only in that

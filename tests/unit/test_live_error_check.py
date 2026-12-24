@@ -123,6 +123,13 @@ class FakeTD:
             return self.edit_response
         return _ok(_EDIT_ANSWERS[(method, path)])
 
+    def write(self, path):
+        """A DAT gets a new text, whatever it is: the failure of its callback is dropped at
+        once, and comes back only when the callback fails again (read on a Parameter Execute
+        DAT, 2025.33550)."""
+        self.problems = [p for p in self.problems
+                         if not (p["nodePath"] == path and p.get("isCallbackError"))]
+
     def scanned(self):
         return [where for method, path, where in self.requests
                 if method == "GET" and path == "/api/nodes/errors"]
@@ -946,6 +953,12 @@ def _removes(td, path):
     td.edit = edit
 
 
+def _as_kind(message):
+    """The problem of glsl1 as the component sends it."""
+    return dict(_problem(_GLSL, message), isGlslCompileFailure="GLSL" in message,
+                isCallbackError="callback" in message)
+
+
 _KINDS = pytest.mark.parametrize("message", [
     "Not enough sources specified.", _GLSL_FAILED, _TRACEBACK.format(_GLSL)],
     ids=["plain", "shader", "callback"])
@@ -955,7 +968,7 @@ _KINDS = pytest.mark.parametrize("message", [
 @pytest.mark.parametrize("move", [(_GLSL, "/project1/other/glsl1"), (_GLSL, "/project1/glsl1"), None],
                          ids=["another component", "one level up", "deleted"])
 def test_what_left_the_checked_component_is_not_called_gone(td, move, message):
-    td.problems.append(dict(_problem(_GLSL, message), isGlslCompileFailure="GLSL" in message))
+    td.problems.append(_as_kind(message))
     _renames(td, *move) if move else _removes(td, _GLSL)
     text = _script()[1].text
     assert text.startswith("Error check: nothing new in /project1/comp. " + _AWAY)
@@ -997,7 +1010,7 @@ def test_an_operator_the_list_of_its_component_leaves_out_is_not_judged(td, monk
 def test_what_moved_into_a_component_the_cut_list_leaves_out_is_not_called_gone(td, message):
     td.top, td.listed = ["local", "project1", "zz"], 2
     td.paths.add("/zz")
-    td.problems.append(dict(_problem(_GLSL, message), isGlslCompileFailure="GLSL" in message))
+    td.problems.append(_as_kind(message))
     _renames(td, _GLSL, "/zz/glsl1")
     text = _whole_project()
     assert _AWAY in text and "Gone" not in text and "so 1 were not checked" in text
@@ -1058,6 +1071,110 @@ def test_another_problem_at_the_new_place_does_not_hide_it(td, other):
         td.problems[:] = [_problem("/project1/comp2/glsl1", other)]
     td.edit = edit
     assert "Gone since this edit: error in /project1/comp/glsl1" in _whole_project()
+
+
+# ---- ticket 297: the failure of a callback goes with any write to its DAT ---------
+#
+# TouchDesigner drops it when the text is written, also when the text is as broken as
+# before, and brings it back when the callback fails again. So it is not known to be gone.
+
+_PAREXEC = "/project1/comp/parexec1"
+_CLEARED = "Not known to be repaired until the callback runs again: "
+_FAULT = "error in /project1/comp/parexec1: Python callback failed: "
+
+
+def _callback(path=_PAREXEC, said="name 'foo' is not defined", kind="parameterexecuteDAT"):
+    message = _TRACEBACK.format(path).replace("name 'foo' is not defined", said)
+    return dict(_problem(path, message), opType=kind, dockedTo=None, isCallbackError=True)
+
+
+_WRITES = {
+    "script": ("execute_python_script", {"script": "op('/project1/comp/parexec1').text = t"}),
+    "script with check_path": ("execute_python_script", {
+        "script": "op('/project1/comp/parexec1').text = t", "check_path": "/project1/comp"}),
+    "parameter": ("update_td_node_parameters", {"node_path": _PAREXEC,
+                                                "properties": {"text": "t"}}),
+    "method": ("exec_node_method", {"node_path": _PAREXEC, "method": "write", "args": ["t"]}),
+}
+
+
+@pytest.mark.parametrize("tool", list(_WRITES))
+@pytest.mark.parametrize("next_run", [None, "name 'bar' is not defined", "name 'foo' is not defined"],
+                         ids=["the repair", "another fault", "the same broken text"])
+def test_a_callback_whose_text_was_written_is_not_called_gone(td, tool, next_run):
+    td.problems.append(_callback())
+    td.edit = lambda _request: td.write(_PAREXEC)
+    text = _call(*_WRITES[tool])[1].text
+    assert "Error check: nothing new in " in text and _CLEARED + _FAULT in text
+    assert "Gone" not in text and "Moved" not in text and "Still" not in text
+
+    td.edit = lambda _request: None                 # the callback runs, then nothing is written
+    td.problems += [_callback(said=next_run)] if next_run else []
+    text = _call(*_WRITES[tool])[1].text
+    assert ("Still there from before" in text) == bool(next_run) and _CLEARED not in text
+
+
+@pytest.mark.parametrize("tool", list(_WRITES))
+def test_a_callback_that_nobody_wrote_to_is_still_there(td, tool):
+    td.problems.append(_callback())
+    text = _call(*_WRITES[tool])[1].text
+    assert "Still there from before (as of the last cook): " + _FAULT in text
+    assert _CLEARED not in text and td.looked_up() == []
+
+
+def test_a_callback_that_ran_again_before_the_check_needs_no_such_sentence(td):
+    for said, words in (("name 'foo' is not defined", "Still there from before"),
+                        ("name 'bar' is not defined", "1 new problem in the project")):
+        td.problems = [_callback()]
+
+        def edit(_request):
+            td.write(_PAREXEC)
+            td.problems.append(_callback(said=said))
+        td.edit = edit
+        text = _call(*_WRITES["script"])[1].text
+        assert words in text and _CLEARED not in text and "Gone" not in text
+
+
+def test_a_callback_dat_that_was_deleted_is_said_to_be(td):
+    """In the whole project too: a script moves a DAT by a copy, and the copy says nothing
+    until it runs."""
+    td.problems.append(_callback())
+    _removes(td, _PAREXEC)
+    text = _call("delete_td_node", {"node_path": _PAREXEC})[1].text
+    assert _MOVED + _FAULT in text and _CLEARED not in text and "Gone" not in text
+
+
+def test_a_renamed_callback_dat_that_still_fails_is_a_new_problem(td):
+    td.problems.append(_callback())
+    _renames(td, *_COMP2, says=lambda text: text.replace(*_COMP2))
+    text = _whole_project()
+    assert "1 new problem" in text and "- error in /project1/comp2/parexec1" in text
+    assert _CLEARED not in text and "Gone" not in text and "Moved" not in text
+
+
+@pytest.mark.parametrize("problem", [
+    _callback("/project1/comp", "no such module", "baseCOMP"),
+    dict(_problem("/project1/comp/script1", _TRACEBACK.format("/project1/comp/script1_callbacks")),
+         opType="scriptCHOP"),
+], ids=["an extension", "a Script CHOP"])
+def test_what_is_judged_by_the_edit_itself_is_gone(td, problem):
+    """An extension is built again by the write, and a Script CHOP keeps its failure in
+    errors() until it has cooked again."""
+    td.problems.append(problem)
+    _repairs(td)
+    text = _whole_project("result = 1")
+    assert f"Gone since this edit: error in {problem['nodePath']}: " in text
+    assert _CLEARED not in text
+
+
+def test_a_repair_beside_a_written_callback_is_told_apart(td):
+    td.problems += [_problem("/project1/comp/b", "no input"), _callback()]
+    _repairs(td)
+    assert _script()[1].text == (
+        "Error check: nothing new in /project1/comp. Gone since this edit: error in "
+        "/project1/comp/b: no input. " + _CLEARED + _FAULT + "| Traceback (most recent call last): | "
+        "File \"/project1/comp/parexec1\", line 2, in onFrameStart | NameError: name 'foo' is not "
+        "defined.")
 
 
 # ---- ticket 222: the timeline --------------------------------------------------
@@ -1275,17 +1392,19 @@ def test_an_answer_grows_by_400_characters_at_most(td, waits, long):
 @pytest.mark.parametrize("scope", ["/project1/comp", "/" + "deep/" * 40 + "comp", None])
 @pytest.mark.parametrize("still", [0, 1, 2, 30])
 @pytest.mark.parametrize("gone", [0, 1, 30])
-@pytest.mark.parametrize("went", [0, 1, 30])
-def test_whatever_there_is_to_say_it_stays_within_the_limit(td, waits, scope, still, gone, went):
+@pytest.mark.parametrize("went,cleared", [(0, 0), (30, 0), (1, 1), (30, 30)])
+def test_whatever_there_is_to_say_it_stays_within_the_limit(td, waits, scope, still, gone, went,
+                                                            cleared):
     where = scope or "/project1"
     td.paths.add(where)
     td.not_checked = [f"{where}/g{n}" for n in range(12)]
     td.why = "cooking is switched off on /project1/" + "deep/" * 30
     td.timeline = lambda: {"frame": 1234567.25, "rate": 60.0, "playing": True}
     for length in (3, 60, 700):
-        td.problems = [_problem(f"{where}/{word}{'x' * length}{n}", f"{word} {'long ' * length}")
-                       for word, count in (("still", still), ("gone", gone), ("went", went))
-                       for n in range(count)]
+        td.problems = [dict(_problem(f"{where}/{word}{'x' * length}{n}", f"{word} {'long ' * length}"),
+                            isCallbackError=word == "cleared")
+                       for word, count in (("still", still), ("gone", gone), ("went", went),
+                                           ("cleared", cleared)) for n in range(count)]
 
         def edit(_request):
             td.paths -= {p["nodePath"] for p in td.problems if "went" in p["message"]}
@@ -1300,6 +1419,7 @@ def test_whatever_there_is_to_say_it_stays_within_the_limit(td, waits, scope, st
         assert ("Still there" in added) == bool(still)
         assert ("Gone since" in added) == bool(gone or went and not scope)
         assert went and scope or "Moved" not in added
+        assert cleared or "Not known to be" not in added
 
 
 @pytest.mark.parametrize("part", ["_scan_errors", "_timeline_line", "_what_else", "_paths_not_there"])

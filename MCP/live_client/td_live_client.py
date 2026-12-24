@@ -4268,6 +4268,12 @@ def _not_looked_at(entry: dict, scan: _Scan) -> bool:
     return scan.listed is not None and "/" + path.lstrip("/").split("/")[0] not in scan.read
 
 
+def _of_a_callback(entry: dict) -> bool:
+    """Whether a DAT's callback failed. The component sends an extension that was not built
+    the same way, but on its COMP; that one is built again when its DAT is written."""
+    return bool(entry.get("isCallbackError")) and not str(entry.get("opType")).endswith("COMP")
+
+
 _A_PATH = re.compile(r"(?<!\w)/\w[\w/]*")
 
 
@@ -4394,32 +4400,34 @@ def _in_a_row(items: list, room: int, write, comma: str, last: str) -> str:
             return row(shown, each)
 
 
+_STILL = "Still there from before (as of the last cook): "
+_GONE = "Gone since this edit: "
+_CLEARED = "Not known to be repaired until the callback runs again: "
 _WENT = "Moved or deleted with its operator: "
 
 
-def _what_else(head: str, scan_unread: dict, still: list, gone: list, went: list,
-               timeline: str, nowhere: list) -> Tuple[str, str]:
+def _what_else(head: str, scan_unread: dict, old: list, timeline: str,
+               nowhere: list) -> Tuple[str, str]:
     """``(the missing paths, the old problems)``: two texts that stay within _ADDED_CHARS
-    together with ``head`` and ``timeline``. Each list gets its share of the room; what
-    one does not need goes to the next."""
+    together with ``head`` and ``timeline``. ``old`` holds a pair for each of the four
+    sentences above: it and its problems. Each list gets its share of the room; what one
+    does not need goes to the next. The last two sentences are left out where the others
+    leave no room for them."""
     lists = []                          # (before it, the items, how it is written, after it)
+    room = _ADDED_CHARS - len(head) - len(timeline) - 4
     if nowhere:
         after = " does not exist." if len(nowhere) == 1 else " do not exist."
         if not all(path.startswith("/") for path in nowhere):
             after += " Write paths from /: a script stands in no network."
         lists.append(("", nowhere, (lambda path, room: f"op('{_cut_path(path, room - 6)}')",
                                     ", ", " and "), after))
-    problems = (_briefly, "; ", "; and ")
-    if still:
-        lists.append(("Still there from before (as of the last cook): ", still, problems, "."))
-    if gone:
-        lists.append(("Gone since this edit: ", gone, problems, "."))
+        room -= len(after) + 1
+    for words, problems in old:
+        left = room - len(words) - 2
+        if problems and (words in (_STILL, _GONE) or left >= 50 * (len(lists) + 1)):
+            lists.append((words, problems, (_briefly, "; ", "; and "), "."))
+            room = left
     unread = ""
-    room = (_ADDED_CHARS - len(head) - len(timeline) - 4
-            - sum(len(before) + len(after) + 1 for before, _, _, after in lists))
-    if went and room - len(_WENT) - 2 >= 50 * (len(lists) + 1):
-        lists.append((_WENT, went, problems, "."))
-        room -= len(_WENT) + 2
     if scan_unread:
         whys = list(dict.fromkeys(str(why) for why in scan_unread.values()))
         count = len(scan_unread)
@@ -4604,6 +4612,8 @@ async def _error_check_after(scope: str, renames: bool, before, nowhere=()) -> L
     one that was not: out of the component that is checked, to where a cut top-level list
     does not reach, or, for a shader, to a GLSL COMP left unchecked. Then it is gone only
     when its operator is still at its path, and moved or deleted when it is not.
+    The failure of a callback is never called gone (ticket 297): TouchDesigner drops it as
+    soon as the DAT's text is written, whatever was written, until the callback fails again.
     A GLSL COMP that is not checked is no problem (ticket 165). Those the read after the
     edit left out because its limit was reached are named in a line of their own: the
     edit may have broken them. A project with more operators at the top level than the
@@ -4613,7 +4623,7 @@ async def _error_check_after(scope: str, renames: bool, before, nowhere=()) -> L
     nowhere = list(nowhere)
 
     def only(line: str) -> List[str]:
-        first, _ = _what_else(line, {}, [], [], [], "", nowhere)
+        first, _ = _what_else(line, {}, [], "", nowhere)
         return [text for text in (first, "\n".join([line] + notes)) if text]
 
     if isinstance(before, BaseException):
@@ -4643,12 +4653,14 @@ async def _error_check_after(scope: str, renames: bool, before, nowhere=()) -> L
                    if entry.get("nodePath") not in changed and not _not_looked_at(entry, after)
                    and id(entry) not in moved), key=_worst_first)
     asked = dict.fromkeys(entry.get("nodePath") for entry in gone
-                          if scope != _PROJECT_SCOPE or after.listed
+                          if scope != _PROJECT_SCOPE or after.listed or _of_a_callback(entry)
                           or after.unread and entry.get("isGlslCompileFailure"))
     there = await _still_there(asked) if asked else {}
     went = [entry for entry in gone if there.get(entry.get("nodePath")) is False]
     gone = [entry for entry in gone if there.get(entry.get("nodePath"))
             or entry.get("nodePath") not in asked]
+    past = [(_STILL, still), (_GONE, [entry for entry in gone if not _of_a_callback(entry)]),
+            (_CLEARED, [entry for entry in gone if _of_a_callback(entry)]), (_WENT, went)]
     lines, head = [], ""
     if new:
         where = ("the project (TouchDesigner's own /ui and /sys left out)"
@@ -4668,7 +4680,7 @@ async def _error_check_after(scope: str, renames: bool, before, nowhere=()) -> L
     timeline = await _timeline_line(before.timeline, after.timeline)
     first, old = _what_else(
         head, {path: why for path, why in after.unread.items() if why != _GLSL_LEFT},
-        still, gone, went, timeline, nowhere)
+        past, timeline, nowhere)
     lines += [text for text in (" ".join(filter(None, (head, old))), *notes, timeline) if text]
     return [text for text in (first, "\n".join(lines)) if text]
 

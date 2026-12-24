@@ -15990,12 +15990,6 @@
    },
    {
     "method": "GET",
-    "url": "/api/nodes?parentPath=%2Fproject1%2Fout1&limit=1",
-    "body": null,
-    "read_timeout": 5.0
-   },
-   {
-    "method": "GET",
     "url": "/api/nodes/errors?nodePath=%2Fproject1",
     "body": null,
     "read_timeout": 5.0

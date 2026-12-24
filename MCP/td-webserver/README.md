@@ -904,7 +904,7 @@ on each side, and no change to this component). The answer always says what it f
 | `Gone since this edit: ...` | it was there before the edit and is not any more |
 | `2 GLSL COMPs were not checked (...)` | their shaders were not read, so nothing is claimed about them |
 | `The timeline is paused at frame 120, ...` or `stands still ...` | only when it is so. "Stands still" needs the same frame number four times, the last two after a wait |
-| `op('/project1/a/b') does not exist.` | a script failed on `None`; the paths written in it as `op('...')` were looked up, ten at most |
+| `op('/project1/a/b') does not exist.` | a script failed on `None`; the paths written as `op('...')` on the line that failed, and on the lines that called it, were looked up, ten at most. A component before 1.20.0 names no line: then those of the whole script |
 
 Old problems and missing paths are named three at a time and the rest counted, errors
 before warnings; everything beside the list of new problems stays within 400 characters. A

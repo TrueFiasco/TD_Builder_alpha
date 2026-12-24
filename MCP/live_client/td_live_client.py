@@ -4356,25 +4356,37 @@ def _ready_for_none(tree) -> set:
         and any(isinstance(target, ast.Name) and target.id in names for target in node.targets)}
 
 
+# "(AttributeError at line 2 in read() of /project1/speeds, called at line 4: `...`)": sent since
+# 1.20.0. The last group is there for a line of a module, which is no line of the script.
+_PLACE = re.compile(r"(?:\(\w+|, called|, started) at line (\d+)(?: in \w+\(\))?( of )?")
+
+
+def _on_line(tree, calls: list, line: int) -> list:
+    """The calls in what stands on that line: a whole statement, or the head of a block."""
+    spans = [(node.lineno, node.end_lineno) for node in ast.walk(tree) if isinstance(node, ast.stmt)
+             and not hasattr(node, "body") and not hasattr(node, "cases")]
+    return [(node, path) for node, path in calls if node.lineno <= line <= node.end_lineno
+            or any(first <= node.lineno <= last and first <= line <= last for first, last in spans)]
+
+
 def _paths_in(script: str, said: str) -> List[Tuple[str, bool]]:
     """``(path, the script expects None there)`` for the paths written in a script that
-    failed with ``said``: those on the line that failed first, then the lines above it."""
+    failed with ``said``: those on the line that failed, then on the lines that called it,
+    as the answer names them. A component before 1.20.0 names no line: the whole script."""
     try:
         tree = ast.parse(script)
         calls = [(node, path) for node in ast.walk(tree)
                  for path in [_written_path(node)] if path is not None]
+        calls.sort(key=lambda call: (call[0].lineno, call[0].col_offset, call[0].end_col_offset))
         expected = _ready_for_none(tree)
+        places = _PLACE.findall(said)
+        if places:
+            calls = [call for line, elsewhere in places if not elsewhere
+                     for call in _on_line(tree, calls, int(line))]
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return []
-    place = re.search(r" at line (\d+)", said)      # sent since 1.20.0
-    at = int(place.group(1)) if place else 0
-
-    def order(call):
-        line = call[0].lineno
-        return (id(call[0]) in expected, bool(at) and line > at, abs(line - at),
-                call[0].col_offset, call[0].end_col_offset)
     paths: Dict[str, bool] = {}
-    for node, path in sorted(calls, key=order):
+    for node, path in sorted(calls, key=lambda call: id(call[0]) in expected):
         paths.setdefault(path, id(node) in expected)
     return list(paths.items())
 

@@ -633,6 +633,8 @@ def test_every_edit_tool_says_it_checks_and_the_script_tool_takes_a_check_path()
     for name, tool in live._TOOLS_BY_NAME.items():
         if name not in live.ERROR_CHECK_TOOLS:
             assert "checks for new errors" not in (tool.description or ""), name
+        else:
+            assert "still there from before" in tool.description and "nothing new" not in tool.description
     script = live._TOOLS_BY_NAME["execute_python_script"]
     prop = script.inputSchema["properties"]["check_path"]
     assert prop["type"] == "string" and "check_path" not in script.inputSchema["required"]
@@ -824,6 +826,9 @@ _NONE = ("Script execution failed: 'NoneType' object has no attribute 'par' (Att
          "line {}: `x`)")
 
 
+_NONE_OLDER = "Script execution failed: 'NoneType' object has no attribute 'par'"    # before 1.20.0
+
+
 def _fails_on_none(td, line=2, said=None):
     td.edit_response = httpx.Response(200, json={
         "success": False, "data": None, "error": said or _NONE.format(line)})
@@ -850,13 +855,14 @@ def test_how_it_is_written(td, script, said):
     assert _script(script)[1].text == said
 
 
+@pytest.mark.parametrize("line", [None, 1, 2])
 @pytest.mark.parametrize("script", [
     "op('/project1/comp/math1').inputs[0].par.x = 1",       # there, and no component
     "p = '/nope'\nop(p).par.x = 1", "op(f'/nope{1}').par.x = 1", "parent().op('nope').par.x = 1",
     "me.par.x = 1",
 ])
-def test_nothing_is_said_when_no_written_path_is_missing(td, script):
-    _fails_on_none(td)
+def test_nothing_is_said_when_no_written_path_is_missing(td, script, line):
+    _fails_on_none(td, line, None if line else _NONE_OLDER)
     assert [block.text for block in _script(script)[1:]] == [
         "Error check: nothing new in /project1/comp."]
 
@@ -868,23 +874,55 @@ def test_nothing_is_said_when_no_written_path_is_missing(td, script):
 ])
 def test_an_operator_the_script_does_not_count_on_is_no_reason(td, ready):
     """It destroys the old one first, or asks whether it is there."""
-    _fails_on_none(td, 9)
+    _fails_on_none(td, said=_NONE_OLDER)
     assert _script(ready + "\nop('/nope').par.x = 1")[1].text == "op('/nope') does not exist."
 
 
 def test_it_is_named_when_nothing_else_is_missing(td):
-    _fails_on_none(td, 3)
+    _fails_on_none(td, said=_NONE_OLDER)
     script = "old = op('/old')\nif old: pass\nold.par.x = op('/project1').par.y"
     assert _script(script)[1].text == "op('/old') does not exist."
 
 
 @pytest.mark.parametrize("said", [
-    "Script execution failed: 'NoneType' object has no attribute 'par'",        # before 1.20.0
-    "Script execution failed: unsupported operand type(s) for +: 'NoneType' and 'int'",
+    _NONE_OLDER, "Script execution failed: unsupported operand type(s) for +: 'NoneType' and 'int'",
 ])
-def test_an_older_component_names_no_line(td, said):
+def test_an_older_component_names_no_line_so_the_whole_script_is_read(td, said):
     _fails_on_none(td, said=said)
     assert _script("op('/a').par.x = 1\nop('/b')")[1].text == "op('/a') and op('/b') do not exist."
+
+
+_PLACES = "Script execution failed: 'NoneType' object has no attribute 'par' (AttributeError at {})"
+
+
+@pytest.mark.parametrize("where,script,asked", [
+    # the answer holds the line that failed: a missing path on another line is no reason
+    ("line 2: `x`", "a = op('/first')\nop('/second').par.x = 1\nop('/third')", ["/second"]),
+    ("line 2: `x`", "a = op('/first')\na.par.x = 1", []),
+    # and the line that called the function it failed in
+    ("line 2 in put(): `n.par.x = 1`, called at line 3: `put(op('/gone'))`",
+     "def put(n):\n    n.par.x = 1\nput(op('/gone'))\nop('/other')", ["/gone"]),
+    ("line 1 in put(): `x`, called at line 3 in run(): `x`, started at line 4: `x`",
+     "op('/a')\nop('/b')\nop('/c')\nop('/d')", ["/a", "/c", "/d"]),
+    # a line of a module in the project is no line of the script
+    ("line 1 in read() of /project1/speeds, called at line 2: `x`",
+     "op('/first')\nmod.speeds.read(op('/second'))", ["/second"]),
+    ("line 1 of /project1/speeds, called at line 2: `x`", "op('/first')\nop('/second')", ["/second"]),
+    # one statement on several lines, and the head of a block without what is in it
+    ("line 2: `x`", "move(op('/a'),\n     op('/b').x,\n     op('/c'))\nop('/d')", ["/a", "/b", "/c"]),
+    ("line 1: `x`", "for c in op('/a').children:\n    op('/b').par.x = 1", ["/a"]),
+])
+def test_the_path_is_taken_from_the_line_that_failed(td, where, script, asked):
+    _fails_on_none(td, said=_PLACES.format(where))
+    out = _script(script)
+    assert td.looked_up() == asked
+    assert ("not exist" in out[1].text) == bool(asked)
+
+
+def test_a_line_number_that_is_not_in_the_script_names_nothing(td):
+    _fails_on_none(td, 99)
+    _script("op('/nope')")
+    assert td.looked_up() == []
 
 
 def test_below_a_missing_operator_nothing_else_is_named(td):
@@ -900,12 +938,11 @@ def test_nothing_is_looked_up_after_another_error_or_a_success(td):
     assert td.looked_up() == []
 
 
-def test_ten_paths_at_most_are_looked_up_the_line_that_failed_first(td):
-    _fails_on_none(td, 25)
+def test_ten_paths_at_most_are_looked_up_as_they_are_written(td):
+    _fails_on_none(td, said=_NONE_OLDER)
     out = _script("".join(f"n{i} = op('/gone{i}')\n" for i in range(1, 31)))
-    asked = td.looked_up()
-    assert len(asked) == 10 and asked[:3] == ["/gone25", "/gone24", "/gone23"]
-    assert out[1].text == ("op('/gone25'), op('/gone24'), op('/gone23') and 7 more do not exist.")
+    assert td.looked_up() == [f"/gone{i}" for i in range(1, 11)]
+    assert out[1].text == "op('/gone1'), op('/gone2'), op('/gone3') and 7 more do not exist."
     assert len(td.edits()) == 1
 
 
@@ -982,6 +1019,19 @@ def test_the_check_switched_off_says_and_reads_nothing(td, monkeypatch):
     _fails_on_none(td)
     assert len(_script("op('/nope').par.x = 1")) == 1
     assert [method for method, _, _ in td.requests] == ["POST"]
+
+
+@pytest.mark.parametrize("file", ["Agents/td-builder-howto/SKILL.md", "Agents/td-builder-howto/live.md",
+                                  "Config/SETTINGS.md", "MCP/td-webserver/README.md",
+                                  "Tools/TOOLS.md"])
+def test_no_text_promises_silence_when_nothing_is_new(file):
+    """Ticket 222: the answer says it, and what is still there and what is gone."""
+    with open(os.path.join(_REPO_ROOT, *file.split("/")), encoding="utf-8") as f:
+        text = " ".join(f.read().split())
+    for promise in ("adds only problems", "or nothing. Give a script", "reports only the new",
+                    "Nothing is added when there is nothing new", "add only those to the answer"):
+        assert promise not in text
+    assert "still there" in text.lower() and "gone" in text.lower()
 
 
 # ---- what a live call costs ----------------------------------------------------

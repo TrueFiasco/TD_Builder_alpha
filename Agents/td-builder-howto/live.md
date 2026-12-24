@@ -176,8 +176,8 @@ included) just before the edit and again after it, as two separate requests, bec
 land a frame later. After a rename (`update_td_node_parameters` with `name`), a delete or a
 `destroy`, it reads every top-level operator except `/ui` and `/sys`, and adds one line on
 what it cannot see. A failed script is checked too: what it did before the error may have
-broken something. When it failed on `None`, the answer names the paths written in `op('...')`
-that do not exist. A timeline that is paused or stands still is said as well. Cost, measured on 2025.33550: about 30 ms more for a component edit, about
+broken something. When it failed on `None`, the answer names the paths written as `op('...')`
+on the line that failed that do not exist; for a path kept in a variable, look yourself. A timeline that is paused or stands still is said as well. Cost, measured on 2025.33550: about 30 ms more for a component edit, about
 90 ms when the whole project is read. `TD_LIVE_ERROR_CHECK=0` in the live server's
 environment switches it off.
 

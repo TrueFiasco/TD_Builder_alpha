@@ -1345,10 +1345,11 @@
     still. The frame number runs in a loop, so four equal numbers are needed, the last two after
     a wait of a third of a second in all. A component older than 1.7.0 does not send the
     timeline; then nothing is said.
-  - A script that failed on `None` gets the paths it writes as `op('...')`,
-    `op('...').op('...')` or `root.op('...')` looked up, ten at most and the line that failed
-    first: "op('/project1/a/b') does not exist." An operator the script only asks for or destroys
-    is named only when no other one is missing.
+  - A script that failed on `None` gets the paths written as `op('...')`,
+    `op('...').op('...')` or `root.op('...')` on the line that failed looked up, ten at most:
+    "op('/project1/a/b') does not exist." The answer names that line, and the lines that called
+    it, since 1.20.0; with an older component the whole script is read, and an operator it only
+    asks for or destroys is named only when no other one is missing.
   - All of it together adds 400 characters at most to an answer. `TD_LIVE_ERROR_CHECK=0` switches
     it off with the check.
 - **`wire_td_node`** (ticket 39; MCP API 1.12.0): connects or disconnects one input of

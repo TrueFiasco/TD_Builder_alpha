@@ -231,12 +231,34 @@ def test_a_function_an_earlier_script_left_behind_is_not_called_this_script_s(se
 # The client's hint
 # =============================================================================
 
-def test_the_client_still_finds_an_unbound_name(service):
+@pytest.fixture(scope="module")
+def live():
     import importlib.util
     spec = importlib.util.spec_from_file_location("td_live_client_error_lines", LIVE_PY)
-    live = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = live
-    spec.loader.exec_module(live)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("script, paths", [
+    ("a = op('/first')\nop('/gone').par.x = 1\nop('/last')", ["/gone"]),
+    ("def put(n):\n    n.par.x = 1\nput(op('/gone'))\nop('/last')", ["/gone"]),
+    ("a = 1\nx = [op('/gone').par for _ in range(2)]", ["/gone"]),
+    ("a = op('/first')\nimport speeds\nspeeds.read(op('/gone'))", ["/gone"]),
+    ("move = print\nmove(1,\n     op('/gone').par,\n     2)", ["/gone"]),
+    ("a = op('/first')\na.par.x = 1", []),
+])
+def test_the_client_takes_the_missing_path_from_that_line(
+        service, live, project_module, monkeypatch, script, paths):
+    """Ticket 222: its error check looks up the paths written on the line named here."""
+    monkeypatch.setattr(api.td, "op", lambda path: None)
+    error = fail(service, script)
+    assert "'NoneType'" in error.partition("\n")[0]
+    assert [path for path, _ in live._paths_in(script, error)] == paths
+
+
+def test_the_client_still_finds_an_unbound_name(service, live):
     error = fail(service, "a = np.zeros(4)")
     assert error == ("Script execution failed: name 'np' is not defined (NameError at line 1: "
                      "`a = np.zeros(4)`)")

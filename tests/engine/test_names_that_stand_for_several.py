@@ -46,7 +46,7 @@ bootstrap.setup()
 
 from core import design as design_reader  # noqa: E402
 from core import menu_values, param_groups, param_names  # noqa: E402
-from core.format_converter import FormatConverter  # noqa: E402
+from core.format_converter import DesignError, FormatConverter  # noqa: E402
 from meta_agentic.execution import param_name_resolver as resolver  # noqa: E402
 from meta_agentic.execution import toe_builder_bridge as tb  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
@@ -302,10 +302,8 @@ def test_a_part_given_after_its_group_counts_and_both_tools_say_so(tmp_path, fak
 
 NO_MEANING = [
     ("noise", "TOP", "n1", {"t": 0.5}, "t", "tx, ty and tz", "0.5"),
-    ("noise", "TOP", "n1", {"resolution": "64x32"}, "resolution",
+    ("noise", "TOP", "n1", {"resolution": {"raw": "64x32"}}, "resolution",
      "resolutionw and resolutionh", '"64x32"'),
-    ("noise", "TOP", "n1", {"resolution": {"expr": "[64, 32]"}}, "resolution",
-     "resolutionw and resolutionh", 'the expression "[64, 32]"'),
     ("constant", "TOP", "c1", {"color": "red"}, "color", "colorr, colorg and colorb",
      '"red"'),
     ("glsl", "TOP", "glsl1", {"dispatchsize": 8}, "dispatchsize",
@@ -333,6 +331,23 @@ def test_a_value_with_no_one_meaning_is_left_out_by_name(tmp_path, fake_kb, mode
     assert _parm(root, f"c/{name}" if deep else name) == []
     assert _said(b.build_warnings) == [said]
     assert not any("written as" in a for a in b.adjusted())
+
+
+@both
+@deep
+@pytest.mark.parametrize("given", [{"resolution": "64x32"}, {"resolution": 512},
+                                   {"Resolution": {"expr": "[64, 32]"}}],
+                         ids=["a text", "a number", "an expression"])
+def test_one_value_for_the_size_of_a_top_is_refused_before_this_rule(tmp_path, fake_kb, mode,
+                                                                      deep, given):
+    """Ticket 290's rule (``menu_values.size_in_one``) refuses it in both tools, before the
+    walk gets to it: this rule neither leaves it out nor warns."""
+    design = _design(_op("n1", "TOP", "noise", parameters=given), deep=deep)
+    with pytest.raises(DesignError, match="The size of a TOP is two numbers"):
+        _converted(design)
+    with pytest.raises(ValueError, match="The size of a TOP is two numbers") as refused:
+        _build(tmp_path, design, mode)
+    assert "stands for" not in str(refused.value)
 
 
 def test_one_value_for_parts_of_different_defaults_has_no_one_meaning(fake_kb):
@@ -520,7 +535,7 @@ def _ask(server, tool, **arguments):
     (_design(_op("n1", "TOP", "noise", parameters={"t": 0.5})), 1),
     (_design(_op("t1", "SOP", "torus", parameters={"radius": 1})), 1),
     (_design(_op("t1", "POP", "torus", parameters={"rad": 1}), deep=True), 1),
-    (_design(_op("n1", "TOP", "noise", parameters={"resolution": "64x32"}), deep=True), 1),
+    (_design(_op("n1", "TOP", "noise", parameters={"t": 0.5}), deep=True), 1),
     (_design(_op("g1", "TOP", "glsl", params={"vec0name": "a", "vec1name": "b",
                                                "vec1valuex": 2})), 0),
     (_design(_op("k1", "CHOP", "constant", params={"const1name": "a", "const12value": 2})),

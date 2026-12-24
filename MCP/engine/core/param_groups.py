@@ -27,9 +27,11 @@ The rules, all read from the operator's own records in the KB:
                size or a radius whose parts the KB starts at one default, a group of one
                part) and to the first part of the value of a uniform or an attribute, whose
                type says how many parts count (a float uniform reads ``vec0valuex`` alone).
-               Anywhere else (``t``, ``color``, ``resolution``, the radius of a torus, whose
+               Anywhere else (``t``, ``color``, ``fromrange``, the radius of a torus, whose
                ``radx`` is the torus's at 1 and ``rady`` its inner ring's at 0.5) one value
-               has no one meaning: it is left out.
+               has no one meaning: it is left out. One value for a TOP's ``resolution`` never
+               gets here: both tools refuse it first (``menu_values.size_in_one``, ticket
+               290), but for ``{"raw": X}``.
   a counter    a whole number is the number of blocks and is written as given. Any other
                value goes to the one field of a block that has one (``expr0expr``,
                ``merge0sop``), else it is left out.

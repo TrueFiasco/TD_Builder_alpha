@@ -2064,8 +2064,9 @@
     part of a uniform's or an attribute's value (`vec0value` is `vec0valuex`, `attr0value`
     is `attr0value0`); `adjusted` says where it went. Anywhere else it is left out, and both
     tools name the parts in one warning, with the operator's place (`c/n1`): `t`, `color`,
-    `resolution` (`"64x32"` or one expression), and the radius of the Torus SOP and POP,
-    whose `radx` is the torus's (1) and `rady` its inner ring's (0.5).
+    `fromrange`, and the radius of the Torus SOP and POP, whose `radx` is the torus's (1)
+    and `rady` its inner ring's (0.5). One value for a TOP's `resolution` (`"64x32"`, `512`,
+    an expression) is refused before, in ticket 290's words.
   - A counter: a whole number is the number of blocks and is written as given. Any other
     value goes to the one field of a block that has one (`expr0expr`, `merge0sop` of the
     Object Merge SOP, `pulse0value`, `input0pop` of the Switch POP), else it is left out

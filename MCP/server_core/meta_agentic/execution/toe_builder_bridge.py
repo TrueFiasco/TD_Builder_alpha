@@ -724,6 +724,7 @@ class ToeBuilderBridge:
         self._wire_entries = {}        # a declared wire -> where the caller wrote it
         self._as_tox = False          # which builder's reading of "parent" (_settle)
         self._docked: dict = {}       # path below the project of each helper DAT -> its host
+        self._homes: dict = {}        # the "parent" form: name -> the parents it stands in
         self._inputs_at = _WIRES.inputs_at(None)    # ... for a top-level node's `inputs`
         self._place_root = "project1"
         self.wires_written = 0         # wire rows written (.n inputs lines + compinputs rows)
@@ -2303,10 +2304,11 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             listed = {}
         missing = []    # the ends that name no operator, in td_validate's words too
         self._docked = _LAYOUT.docked_paths(network, as_tox=self._as_tox)
+        self._homes = _WIRES.parent_homes(network, self._docked) if self._as_tox else {}
         problems = _WIRES.design_wire_problems(
             network, self._component_inputs, self._input_limits, listed=listed,
             missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at,
-            docked=self._docked)
+            docked=self._docked, as_tox=self._as_tox)
         problems += [_WIRES.with_place(
             m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],
             m["end"]) for m in missing]
@@ -2500,6 +2502,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         for parts in (s, d):
             if len(parts) > 1 and parts[0] == root and root not in names:
                 del parts[0]
+        if scope_name is None and self._homes:    # "p/a" to "p/b", both placed in p
+            s, d = _WIRES.in_one_parent(s, d, self._homes)[:2]
         # A wire whose two ends sit inside the same component belongs to that scope.
         node, scope = children, scope_name
         while len(s) > 1 and len(d) > 1 and s[0] == d[0] and s[0] in node:
@@ -2507,7 +2511,8 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             node = node[s[0]]["children"]
             s, d = s[1:], d[1:]
 
-        if self._scoped(scope, s[:1]) not in self._docked \
+        placed = self._homes if scope is None else ()
+        if self._scoped(scope, s[:1]) not in self._docked and s[0] not in placed \
                 and not self._names_an_operator(s[0], names):
             raise ValueError(_WIRES.with_place(_WIRES.no_such_operator(
                 _WIRES.label(src, dst), "from", s[0], scope, names or ()), entry, "from"))

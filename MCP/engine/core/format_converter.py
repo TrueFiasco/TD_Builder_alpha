@@ -239,6 +239,7 @@ class FormatConverter:
         # them, unless it says it is a .toe (meta.mode), which does not read "parent".
         as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
                   and _design.uses_parent_form(builder_json))
+        docked = _node_layout.docked_paths(builder_json, as_tox=as_tox)
         input_notes: List[str] = []
         missing_ends: List[dict] = []
         problems.extend(part_problems)
@@ -246,7 +247,7 @@ class FormatConverter:
             builder_json, lambda node: self._wire_component_inputs(node, registry_cache),
             self._wire_input_limits, input_notes, missing=missing_ends,
             docked_specs=_node_layout.load_docked_specs(), written_at=written_at,
-            docked=_node_layout.docked_paths(builder_json, as_tox=as_tox)))
+            docked=docked, as_tox=as_tox))
         if problems:    # the parts check says some of the top level's sentences too
             raise DesignError(list(dict.fromkeys(problems)))
 
@@ -261,7 +262,8 @@ class FormatConverter:
         entries: Dict[int, str] = {}    # id(Input or Connection) -> where the caller wrote it
         top_wires = self._place_top_level_wires(top_level, nodes, operators,
                                                 metadata.root_comp, registry_cache,
-                                                written_at, entries)
+                                                written_at, entries, _wires.parent_homes(
+                                                    builder_json, docked) if as_tox else {})
 
         # Extract connections from per-operator inputs (existing path)
         connections = self._extract_connections_from_operators(operators, metadata.root_comp)
@@ -888,7 +890,8 @@ class FormatConverter:
 
     def _place_top_level_wires(self, top_level, nodes, operators, root_comp: str,
                                registry_cache: Dict[str, Any], written_at,
-                               entries: Dict[int, str]) -> List[Connection]:
+                               entries: Dict[int, str],
+                               homes: Dict[str, set]) -> List[Connection]:
         """Top-level wires and the top-level operators' own `inputs`, numbered the way
         the builder numbers them (core/wires.py): a wire's number decides its input,
         'op/in2' on an ordinary operator is input 1, a number into a registered palette
@@ -896,7 +899,8 @@ class FormatConverter:
         the order given. Fills each operator's `inputs`; returns the top-level wires as
         Connections. Only readable wires arrive here (the rest are DesignErrors).
         ``entries`` receives where the design holds each Input and Connection made here
-        (``written_at``: core/wires.py ``inputs_at``)."""
+        (``written_at``: core/wires.py ``inputs_at``). ``homes``: the "parent" form of a
+        .tox (core/wires.py ``parent_homes``)."""
         by_name = {op.name: (node, op) for node, op in zip(nodes, operators)}
         plain = {n for n, (_, op) in by_name.items()
                  if not (op.custom_data or {}).get("component_io")}
@@ -916,6 +920,9 @@ class FormatConverter:
             s = [p for p in w["from"].split("/") if p]
             if len(s) > 1 and s[0] == root_comp and root_comp not in by_name:
                 s = s[1:]
+            if homes and s and d:       # "p/a" to "p/b", both placed in p
+                s, d = _wires.in_one_parent(s, d, homes)[:2]
+                w["from"], w["to"] = "/".join(s), "/".join(d)
             if len(s) == 2 and s[0] in plain and _wires.out_suffix(s[1]):
                 w["from"] = s[0]  # 'noise1/out1' on an ordinary operator is 'noise1'
             n = w["input"]

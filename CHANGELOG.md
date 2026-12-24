@@ -2566,6 +2566,16 @@
   text), which both tools refused. So is what a COMP gets from its `externaltox` or `clone`
   parameter, which nobody can see in the design (`td_validate` refused that at the top
   level).
+- **The wires of the `"parent"` form of a `.tox` get one answer** (ticket 204). An
+  operator of the design's own list may name the component it goes into, `"parent": "p"`.
+  The build wrote a wire from such an operator to one outside `p`, and one into `p`, and
+  TouchDesigner drops both. `p/pal` for a palette component in `p` was written without its
+  Out op, `p/a` to `p/b` was valid and stopped the build, and `p/x` with no `x` in `p` was
+  written. Now two operators of one parent are joined whether the wire says `a` or `p/a`,
+  a wire leaves `p` as `p/out1`, and both tools refuse any other wire across its border in
+  one sentence, before a file is written. No wire can enter `p` in this form; the sentence
+  says to list the operators inside `p` instead. A `.toe` build does not read `"parent"`,
+  so there `p/a` names nothing and is refused.
 - **The root in front of a name makes no second wire** (ticket 205). `project1/c/out1` in
   the list and `c/out1` in an operator's `inputs` were two sources to `td_validate`, which
   refused the palette component they go into; the build wrote one wire. `project1/pal/out9`

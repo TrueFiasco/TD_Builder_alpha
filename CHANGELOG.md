@@ -1913,6 +1913,52 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **A refusal's advice works when it is followed word by word** (ticket 251, from ticket
+  175's hunt). Each sentence below sent the caller to a design that lost something without a
+  word, or to the next refusal; each is said once, for both tools.
+  - A wire into a Select TOP or SOP, or an Object Merge SOP, which take no inputs: "Remove
+    the wire, and name its source in the "top" ("sops", "merge0sop") parameter", as for the
+    conversion operators since pull request 305 (`core/wires.py`).
+  - A list of operators for a parameter that takes them (`"chops": ["a", "b"]`, a Render
+    TOP's `geometry`, `lights` and `camera`) is written as TouchDesigner writes several,
+    `chops 0 "a b"`, with no warning (`core/op_paths.names_as_text`). A list for a
+    parameter of one value says "'period' takes one value: give it one", and one for a
+    parameter of fields names them (`core/menu_values.list_left_as_text`); "Set each
+    component by its own name" alone is left for a name the KB does not know.
+  - `geo1/sphere1` beside a component `geo1` of the design: "List it as 'sphere1' under
+    "operators" of 'geo1'; a wire may still name it 'geo1/sphere1'". The underscore put both
+    operators beside an empty `geo1`; it stays for a name with no such component
+    (`viz/noise1`) and beside a palette component (`core/op_names.path_problem`).
+  - `"from_output": "out2"` says "output" and points to `"from": "st/out2"`; it said "leave
+    it out to take the next free input", and the wire came from the first output.
+  - A wire with `"type": "TOP"` is told to leave `"type"` out to keep the wire; "remove this
+    entry" removed the wire.
+  - A position that is not `[x, y]` prints the design's own numbers (`"100, 200"`: `Write
+    "position": [100, 200].`), never `[0, 0]`, and td_validate says it too
+    (`core/node_layout.position_problem`).
+  - Two wires into a component with one In op: "'c' has one In op, 'in1', so it takes one
+    wire, and 2 come", with "combine the wires into one before it, or give each wire an In op
+    of its own". The three sentences before sent each to the next. An In op wired twice and
+    a number past the last In op say the same, not "give each wire its own to_input".
+  - A component that loads a `.tox` (`external_tox`): a name in the form of a custom
+    parameter (`Speed`) is that `.tox`'s own and is not looked up; td_validate alone
+    refused it under `params`. A built-in name (small letters) is still looked up.
+  - A list-form uniform whose value is an object of the dict form (`{"name": "uSpeed",
+    "value": {"expr": "absTime.seconds"}}`) is taken as the dict form takes it; `expr` inside
+    and beside the value with other texts is refused (`core/glsl_uniforms.py`).
+  - A type that does not exist gets its near names in the sentence of both tools ("Did you
+    mean one of: moviefilein, moviefileout?"); they were worked out and left out. A short
+    type in a long word (`in` in `nosuchthing`) is no near name now. A palette name as a type
+    says `write "palette": "bloom"`, and the grounding stage no longer sends it to `TOP:bloom`.
+  - A Feedback TOP or POP with too few wires: its `top` (`targetpop`) parameter names the
+    end of the loop only, so the loop's start is wired into input 0 as well; it said "Fine
+    while the network is being built".
+  - A point setting of a Line POP whose attribute is missing names the next free attribute
+    (`attr1name "color"` when `attr0name` is in use), not always `attr0name`.
+  - Left as they are: a wire from a Geometry COMP into a Render TOP and a MAT into a
+    Geometry COMP (ticket 231 is on wires between components); a list for a menu, whose
+    internal error pull request 258 repairs. `tests/engine/test_refusal_advice_leads_somewhere.py`
+    holds each design, the sentence and the design made by following it, valid and built.
 - **The guidance says where a name in a parameter leads, and a text that leaves a `.tox` is
   named** (ticket 234, after ticket 219's rule: a name is looked up in the network the
   operator stands in, `../` goes one network up from there and `./` is the operator itself).

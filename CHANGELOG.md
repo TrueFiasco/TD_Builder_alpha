@@ -2559,6 +2559,20 @@
   itself and gave no `location`. The tool and the command line now use one function,
   `validate_finding` in `MCP/engine/api/validate.py`. The command line lists every finding:
   it writes to a terminal or a file.
+- **`td_validate` always gives a reason for an invalid design** (ticket 206, finding 70 of the
+  review of 23 December 2026; the tool's answer only). The stop above left out an error longer
+  than the answer budget, and every error after it with it. A Table DAT with 900 rows under
+  `params` answered `valid: false`, `total_errors: 1` and an empty list, with the advice to fix
+  the listed ones; two short faults beside it were not named either.
+  - In an answer over the budget, a message longer than a sixteenth of it (1,536 bytes) is
+    shortened: its start, how many characters it had, and its end. The end stays because the
+    reason stands there: this message is the 900 rows and then "is not valid under any of
+    the given schemas".
+  - A finding that does not fit no longer stops the ones after it. An error that is not listed
+    still keeps the warnings out.
+  - When every finding is listed once the long ones are shortened, there is no `not_listed`.
+  - An answer that fits the budget is byte for byte what it was, long messages included. The
+    command line shortens nothing.
 - **`td_validate.py --json` answers with JSON when a design is refused before its checks**
   (ticket 181; the command line only). For an operator without a type, a value no build
   reads or a wrapper no build reads it printed one sentence on the error channel and

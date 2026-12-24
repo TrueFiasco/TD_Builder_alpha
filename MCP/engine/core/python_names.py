@@ -100,14 +100,16 @@ def _looked_up(tree: ast.AST) -> Set[int]:
             to_a_parameter = any(isinstance(t, ast.Attribute) and _called(t.value) == "par"
                                  for t in targets)
             given.append((None if to_a_parameter else {_called(t) for t in targets}, value))
-    more = True
-    while more:                     # at = FIRST; op(at): FIRST is looked up as well
-        now = [g for g in given if g[0] is None or g[0] & used]
-        given = [g for g in given if not (g[0] is None or g[0] & used)]
-        more = bool(now)
-        for _names, value in now:
-            kept.add(id(value))
-            use(value)
+    before = -1
+    while len(given) != before:     # at = FIRST; op(at): FIRST is looked up as well
+        before, left = len(given), []
+        for names, value in reversed(given):        # a name mostly stands above its use
+            if names is None or names & used:
+                kept.add(id(value))
+                use(value)
+            else:
+                left.append((names, value))
+        given = left
     return kept
 
 

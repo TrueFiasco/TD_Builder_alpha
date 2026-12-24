@@ -368,6 +368,14 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     followed the same rule in the seven texts tried. A text that finds nothing gave no error and no
     warning; the object drew in the default grey. Each row is a test of
     `MCP/engine/core/op_paths.py`. Not read on 2025.33070.
+  - A component's extension from a built `.tox` (ticket 246): nine components, read twice. From
+    the plain text `op('./MyExt').module.MyExt(me)`, or `me.mod.MyExt.MyExt(me)`, the extension is
+    there and answers through `ext.MyExt` and as a promoted member, at the top and inside a
+    component. `ext1object` works beside `ext0object` and alone, with no line for the number of
+    blocks, and the older names `extension1`, `extension2` and `promoteextension1` are still read.
+    The same text in expression mode, as every build wrote it before, gives no extension:
+    `errors()` and `warnings()` are empty, `scriptErrors()` holds a `SyntaxError`. An expression
+    that gives the text (`op('./code').text`) works. Not read on 2025.33070, nor from a `.toe`.
 
 Sources: [CHANGELOG.md](../CHANGELOG.md) (the 0.2.1 section; "The knowledge base is rebuilt"; "Live
 tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-point entries);
@@ -387,7 +395,8 @@ outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written 
 (the ten calls), and of 2026-12-24 `live-wires-24-dec.md`,
 `live-acceptance-24-dec.md` and `live-acceptance-round-2.md` (the 37 built files),
 `live-flags-24-dec.md` and `t212-starting-flags` (ticket 212), `ticket189-197-live-results.md` and
-`swap-1-20-0.md` (MCP API 1.20.0), and `live-names-in-parameters-24-dec.md` (ticket 219).
+`swap-1-20-0.md` (MCP API 1.20.0), `live-names-in-parameters-24-dec.md` (ticket 219) and
+`t246-live-check.md` with its answer (ticket 246).
 
 ## Clients
 

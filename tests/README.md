@@ -29,7 +29,7 @@ about each.
 
 | The test … | What to use |
 |---|---|
-| reads only the folder a build writes, not the packed file | `pytestmark = pytest.mark.usefixtures("no_packing")`. Where TouchDesigner is installed, each build ends by starting its packing program: half a second, on a busy computer two and more. GitHub has no TouchDesigner, so its times do not show this. |
+| reads only the folder a build writes, not the packed file | `pytestmark = pytest.mark.usefixtures("no_packing")`. Where TouchDesigner is installed, each build ends by starting its packing program: half a second, on a busy computer two and more. GitHub has no TouchDesigner, so its times do not show this. A linked build (`"standalone": false`) is refused there: it writes the files it links with the packed one, so its test asks for `can_pack`. |
 | starts a program: the command line, git, a server | `@pytest.mark.ahead(job=…)` with the fixture `ahead`. The programs of one file start before its tests need them, four at a time. |
 | checks code that waits | `clock(module)`: the waiting of that module takes no time. A test that has to wait itself waits for the event, never for a fixed time. |
 | needs the offline server | `server`, loaded once for the run |
@@ -49,3 +49,4 @@ two versions are compared on one machine, in turn.
 | `engine/` | Unit tests for the TD-file engine (builder, expand, quoting, validators, …). Not part of the quick gate above — run with `py -3.11 -m pytest tests\engine -q`. |
 | `conftest.py` | `probe` (offline) + `live_probe` (live) fixtures; warms the KB before KB tests. |
 | `time_limit.py` | Ends a run in which a test hangs, with one thread for all tests (Windows). |
+| `compiled_files.py` | Lets Python keep what it compiles in a shell of the Claude app too. |

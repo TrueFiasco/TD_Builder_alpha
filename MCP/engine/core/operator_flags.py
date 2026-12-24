@@ -17,6 +17,8 @@ knowledge base for it.
       that was read is not a design: its flags are taken as they stand in it.
   ``tokens(token, flags)``
       the same as the words of the ``.n`` file's flags line.
+  ``unreadable(flags)``
+      the values that say neither on nor off; both tools refuse them (design_parts).
   ``findings(design)``
       what both tools warn about, as (code, sentence): every Geometry COMP that has nothing
       to draw, and the flags given to a component that is loaded from a ``.tox``.
@@ -42,6 +44,7 @@ DATA = Path(__file__).with_name("starting_flags.json")
 NAMES = ("current", "viewer", "activate", "render", "display", "pickable", "bypass", "lock")
 SHOWN = "expose"                       # on unless the file says off
 _OFF_WORDS = {"", "0", "off", "false", "no"}
+_ON_WORDS = {"1", "on", "true", "yes"}
 
 _starts_on: Optional[Dict[str, tuple]] = None
 
@@ -80,6 +83,20 @@ def given(flags) -> Dict[str, bool]:
             if value is not None:
                 out[str(name).lower()] = is_on(value)
     return out
+
+
+def unreadable(flags) -> List[Tuple[str, object]]:
+    """The flags of ``flags`` whose value says neither on nor off, as (name, value). Every
+    build refuses them by name (design_parts): ``"banana"`` would be written as on. A name
+    the build does not write is not judged."""
+    def readable(value) -> bool:
+        if isinstance(value, str):
+            return value.strip().lower() in _OFF_WORDS | _ON_WORDS
+        return value is None or (isinstance(value, (bool, int, float)) and value in (0, 1))
+
+    return [(name, value) for name, value in flags.items()
+            if str(name).lower() in NAMES + (SHOWN,) and not readable(value)] \
+        if isinstance(flags, dict) else []
 
 
 def settled(token: str, flags) -> Dict[str, bool]:

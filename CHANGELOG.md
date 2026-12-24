@@ -1248,8 +1248,10 @@
     lights, Null, Blend, Bone and Handle COMP; the viewer on Button and Slider COMP; display
     and the active viewer on an Annotate COMP.
   - *A flag the design gives wins*, also `false`, and leaves the others at their start.
-    `"render": "off"` is off (it was written as on), `pickable`, `activate` and
-    `"expose": false` are written (they were dropped without a word), and `null` is not given.
+    `"render": "off"` is off (`td_validate` refused it, a build wrote it as on), `pickable`,
+    `activate` and `"expose": false` are written (they were dropped without a word), and `null`
+    is not given. A value that says neither on nor off (`"render": "banana"`, `2`, a list) is
+    refused by both tools with the operator's place; a build wrote it as on.
   - *Both tools warn about a Geometry COMP that draws nothing*, in the same words
     (`GEOMETRY_DRAWS_NOTHING` in `td_validate`): a SOP or POP starts with its render flag off,
     also in TouchDesigner, so one inside must be given `"flags": {"render": true, "display":

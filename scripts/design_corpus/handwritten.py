@@ -979,6 +979,7 @@ def designs() -> dict:
                                      "flags": {"render": False}},
             "one flag given": {"operators": [dict(ball, flags=on)], "flags": {"viewer": True}},
             "nothing inside": {}, "words for on and off": {"flags": {"render": "off"}},
+            "no value of a flag": {"flags": {"render": "banana", "display": 2}},
             "not picked and not shown": {"flags": {"pickable": False, "expose": False}}}.items():
         out[f"operator flags/{name}"] = {"operators": [op("geo1", "geo", "COMP", **geo), *scene]}
     out["operator flags/inside a component"] = {"operators": [

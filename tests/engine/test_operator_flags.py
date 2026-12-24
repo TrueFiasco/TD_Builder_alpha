@@ -21,7 +21,7 @@ bootstrap.setup()
 from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 from core import operator_flags  # noqa: E402
-from core.format_converter import FormatConverter  # noqa: E402
+from core.format_converter import DesignError, FormatConverter  # noqa: E402
 from validation.td_rules_validator import TDRulesValidator  # noqa: E402
 
 ON = {"render": True, "display": True}
@@ -79,7 +79,9 @@ PLACES = {
 
 
 @pytest.mark.parametrize("kind", ["toe", "tox"])
-@pytest.mark.parametrize("place", PLACES)
+@pytest.mark.parametrize("place", [
+    pytest.param(place, marks=[pytest.mark.requires_kb] * (place == "written as geometryCOMP"))
+    for place in PLACES])
 def test_a_geometry_comp_starts_with_render_and_display_on(tmp_path, place, kind):
     design, path = PLACES[place]
     _, root = _build(tmp_path, design, kind)
@@ -113,6 +115,45 @@ def test_a_flag_the_design_gives_wins_and_the_others_keep_their_start(
     geo = _geo(flags=flags, **({"operators": [_sop(flags=ON)]} if inside else {}))
     _, root = _build(tmp_path, {"operators": [geo]})
     assert _flags(root) == written
+
+
+@pytest.mark.parametrize("value, on", [
+    (True, True), (1, True), ("1", True), ("on", True), ("On ", True), ("true", True),
+    ("yes", True), (False, False), (0, False), ("0", False), ("OFF", False), ("false", False),
+    ("no", False), ("", False)])
+def test_the_ways_to_write_on_and_off(value, on):
+    assert operator_flags.given({"render": value}) == {"render": on}
+    assert operator_flags.unreadable({"render": value}) == []
+
+
+UNREADABLE = {"a word": ("banana", '"banana"'), "a number": (2, "2"), "a list": ([True], "a list"),
+              "an object": ({"value": True}, "an object")}
+NOT_A_FLAG = '{} (\'geo1\'): the flag "{}" is {}. Write true or false.'
+
+
+@pytest.mark.parametrize("kind", ["toe", "tox"])
+@pytest.mark.parametrize("value", UNREADABLE)
+def test_a_value_no_flag_has_stops_a_build(tmp_path, value, kind):
+    """It would be written as on: "banana" is not empty."""
+    given, named = UNREADABLE[value]
+    with pytest.raises(ValueError) as refused:
+        _build(tmp_path, {"operators": [_base(operators=[_geo(flags={"Render": given})])]}, kind)
+    assert NOT_A_FLAG.format("operators[0].operators[0]", "Render", named) in str(refused.value)
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("value", UNREADABLE)
+def test_and_is_refused_by_td_validate_in_the_same_words(value):
+    given, named = UNREADABLE[value]
+    with pytest.raises(DesignError) as refused:
+        FormatConverter().from_builder({"operators": [_geo(flags={"render": given, "expose": given})]})
+    assert refused.value.problems == [
+        NOT_A_FLAG.format("operators[0]", flag, named) for flag in ("render", "expose")]
+
+
+def test_a_name_that_is_no_flag_of_the_builder_is_not_judged(tmp_path):
+    _, root = _build(tmp_path, {"operators": [_geo(flags={"colour": "red"})]})
+    assert _flags(root) == GEO
 
 
 def test_a_sop_is_not_switched_on_for_the_design(tmp_path):
@@ -170,6 +211,7 @@ def _again(design):
     return json.loads(json.dumps(c.convert(canonical, "canonical", "builder")))
 
 
+@pytest.mark.requires_kb
 @pytest.mark.parametrize("flags, on", [
     (None, {"render", "display"}), ({"render": False}, {"display"}),
     ({"render": False, "display": False}, set()), ({"bypass": True}, {"render", "display", "bypass"}),
@@ -184,6 +226,7 @@ def test_a_converted_design_builds_with_the_same_flags(tmp_path, flags, on):
     assert _flags(first) == _flags(second)
 
 
+@pytest.mark.requires_kb
 @pytest.mark.parametrize("flags", [
     "", "display on ", "render on display on ", "render on display on pickable on ",
     "render on display on pickable on expose off "])
@@ -210,6 +253,7 @@ def test_a_file_that_is_read_keeps_its_flags(tmp_path, flags):
         assert _flags(built) == flags.strip()
 
 
+@pytest.mark.requires_kb
 def test_an_operator_that_was_read_names_no_flag_a_new_one_has_off():
     """The four flags td_convert has always named, and nothing about the others."""
     back = _again({"operators": [{"name": "n1", "type": "noise", "family": "TOP"}, _geo()]})
@@ -265,6 +309,12 @@ def _by_validate(design):
     return [w.message for w in report.warnings if w.code == "GEOMETRY_DRAWS_NOTHING"]
 
 
+def _by_the_rule(design, as_tox=False):
+    """What td_validate is given to say, read without a knowledge base."""
+    return [said for code, said in operator_flags.design_flag_findings(design, as_tox)
+            if code == "GEOMETRY_DRAWS_NOTHING"]
+
+
 def _by_build(builder):
     return [w for w in builder.build_warnings if "will draw nothing" in w]
 
@@ -272,10 +322,17 @@ def _by_build(builder):
 @pytest.mark.parametrize("case", SAID)
 def test_both_tools_name_a_geometry_comp_that_draws_nothing(tmp_path, case):
     design, said = SAID[case]
-    assert _by_validate(design) == said
+    assert _by_the_rule(design) == said
     for kind in ("toe", "tox"):
         builder, _ = _build(tmp_path / kind, design, kind)
         assert _by_build(builder) == said
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("case", SAID)
+def test_td_validate_says_it_as_a_warning(case):
+    design, said = SAID[case]
+    assert _by_validate(design) == said
 
 
 @pytest.mark.requires_kb
@@ -290,12 +347,12 @@ def test_neither_tool_speaks_when_it_draws_or_nobody_can_tell(tmp_path, case):
 def test_the_parent_form_is_read_as_the_build_reads_it(tmp_path):
     design = {"operators": [_geo(), _sop(parent="geo1")]}
     builder, _ = _build(tmp_path, design, "tox")
-    assert _by_validate(design) == _by_build(builder) == [NOT_ON.format("geo1", "'sphere1'")]
+    assert _by_the_rule(design, as_tox=True) == _by_build(builder) == [NOT_ON.format("geo1", "'sphere1'")]
 
 
 def test_many_of_them_are_counted_not_listed(tmp_path):
     design = {"operators": [_geo(f"g{i}") for i in range(30)]}
-    said = _by_validate(design)
+    said = _by_the_rule(design)
     assert len(said) == 9 and said[-1] == (
         "22 more Geometry COMPs will draw nothing for the same reasons: 'g8', 'g9', 'g10', "
         "'g11', 'g12' and 17 more.")

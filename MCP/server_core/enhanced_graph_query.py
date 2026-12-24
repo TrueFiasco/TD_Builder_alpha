@@ -163,6 +163,21 @@ class EnhancedGraphQuery:
             self.incoming_edges[edge['to']].append(edge)
             self.edges_by_type[edge['type']].append(edge)
 
+    def _of_type(self, kind: str) -> Dict[str, Dict]:
+        """The part of ``self.nodes`` that is of one type, in the same order.
+
+        Of about 40,000 nodes 1,000 are operators; a lookup that goes through all of them
+        to find one operator spends its time on the parameters of the examples (ticket
+        178). Sorted once, and again when ``self.nodes`` is another table or its size has
+        changed."""
+        nodes, size, by_type = getattr(self, '_sorted', (None, 0, None))
+        if nodes is not self.nodes or size != len(nodes):
+            nodes, by_type = self.nodes, defaultdict(dict)
+            for nid, node in nodes.items():
+                by_type[node.get('type')][nid] = node
+            self._sorted = nodes, len(nodes), by_type
+        return by_type.get(kind, {})
+
     def find_examples_by_operator(
         self,
         operator_name: str,
@@ -208,9 +223,8 @@ class EnhancedGraphQuery:
         match_needle = parsed_type or operator_name.lower()
 
         in_scope = [
-            n for n in self.nodes.values()
-            if n.get('type') == 'Operator'
-            and (scope_family is None or n.get('family', '').upper() == scope_family)
+            n for n in self._of_type('Operator').values()
+            if scope_family is None or n.get('family', '').upper() == scope_family
         ]
         # Exact type match first. Substring matching alone served the wrong operator
         # ('text' is inside 'texture3dTOP', 'in' inside 'pointfileinTOP'), and the
@@ -289,8 +303,8 @@ class EnhancedGraphQuery:
         'FAMILY:type' tokens), optionally with two of them wired together."""
         sets = [{t.lower() for t in s} for s in token_sets]
         results: List[Dict] = []
-        for node in self.nodes.values():
-            if node.get('type') != 'ExampleNetwork' or not node.get('is_useful'):
+        for node in self._of_type('ExampleNetwork').values():
+            if not node.get('is_useful'):
                 continue
             by_set: List[Set[str]] = [set() for _ in sets]
             for op in node.get('operators', []):
@@ -363,10 +377,7 @@ class EnhancedGraphQuery:
 
         results = []
 
-        for node in self.nodes.values():
-            if node['type'] != 'ExampleNetwork':
-                continue
-
+        for node in self._of_type('ExampleNetwork').values():
             if not node.get('is_useful'):
                 continue
 
@@ -415,10 +426,7 @@ class EnhancedGraphQuery:
         toks = {t.lower() for t in op_tokens} if op_tokens else None
 
         # Find all parameter configs matching the criteria
-        for node in self.nodes.values():
-            if node['type'] != 'ParameterConfig':
-                continue
-
+        for node in self._of_type('ParameterConfig').values():
             if parameter_name:
                 if toks is not None:
                     if not _param_matches(parameter_name, node['parameter_name']):
@@ -467,9 +475,7 @@ class EnhancedGraphQuery:
         matches as in find_parameter_examples). Light records, no bodies."""
         toks = {t.lower() for t in op_tokens or []}
         insts: Dict[str, Dict] = {}
-        for nid, n in self.nodes.items():
-            if n.get('type') != 'OperatorInstance':
-                continue
+        for nid, n in self._of_type('OperatorInstance').items():
             if (n.get('operator_type') or '').lower() not in toks:
                 continue
             ex = self.nodes.get(f"ex:{n.get('in_example')}")
@@ -477,9 +483,7 @@ class EnhancedGraphQuery:
                 insts[nid] = n
         configs = []
         if insts:
-            for n in self.nodes.values():
-                if n.get('type') != 'ParameterConfig':
-                    continue
+            for n in self._of_type('ParameterConfig').values():
                 inst = insts.get(n.get('operator_instance'))
                 if inst is None:
                     continue
@@ -547,8 +551,8 @@ class EnhancedGraphQuery:
         query_ops = self._example_op_types(example_node)
         if query_ops:
             scored: List[Tuple[int, str, Dict]] = []
-            for nid, node in self.nodes.items():
-                if nid in seen or node.get('type') != 'ExampleNetwork' or not node.get('is_useful'):
+            for nid, node in self._of_type('ExampleNetwork').items():
+                if nid in seen or not node.get('is_useful'):
                     continue
                 overlap = len(query_ops & self._example_op_types(node))
                 if overlap > 0:
@@ -584,9 +588,7 @@ class EnhancedGraphQuery:
             `min_frequency`."""
         by_sig: Dict[Any, Dict] = {}
 
-        for node in self.nodes.values():
-            if node.get('type') != 'NetworkPattern':
-                continue
+        for node in self._of_type('NetworkPattern').values():
             if node.get('frequency', 0) < min_frequency:
                 continue
 
@@ -623,10 +625,7 @@ class EnhancedGraphQuery:
         query_lower = query.lower()
         results = []
 
-        for node in self.nodes.values():
-            if node['type'] != 'ExampleNetwork':
-                continue
-
+        for node in self._of_type('ExampleNetwork').values():
             if not node.get('is_useful'):
                 continue
 
@@ -654,17 +653,15 @@ class EnhancedGraphQuery:
         op_node = None
         # Pass 1 — normalized (family, type) match.
         if req_type:
-            for node in self.nodes.values():
-                if node.get('type') != 'Operator':
-                    continue
+            for node in self._of_type('Operator').values():
                 nf, nt = _normalize_op_type_for_filter(node.get('name', ''))
                 if nt == req_type and (req_fam is None or req_fam == nf):
                     op_node = node
                     break
         # Pass 2 — legacy substring fallback (backwards compatible).
         if not op_node:
-            for node in self.nodes.values():
-                if node.get('type') == 'Operator' and operator_name.lower() in node.get('name', '').lower():
+            for node in self._of_type('Operator').values():
+                if operator_name.lower() in node.get('name', '').lower():
                     op_node = node
                     break
 
@@ -711,9 +708,7 @@ class EnhancedGraphQuery:
             return []
         seen: Set[str] = set()
         out: List[Dict] = []
-        for node in self.nodes.values():
-            if node.get('type') != 'Operator':
-                continue
+        for node in self._of_type('Operator').values():
             if (node.get('family') or '').upper() != fam:
                 continue
             name = node.get('name', '')

@@ -49,6 +49,16 @@
     is still a reading of its own.
   - Proof: the four tables of the KB in use (669 operators, 21,400 parameters) before and
     after, with every text and in the same order, are the same byte for byte.
+- **A question about an operator goes through the operators of the example graph, not
+  through all it holds** (ticket 178; no answer changes). The graph has 39,667 nodes: 1,032
+  operators, 1,373 examples and, for the most part, the parameters of the examples'
+  operators. `get_operator_info` and `find_operator_examples` went through all of them, some
+  questions three times. `EnhancedGraphQuery` now sorts them by type at the first question,
+  and again when the graph is another one or has grown.
+  - On a busy computer the graph's part of such a question takes 4 to 6 ms instead of 13 to
+    20 ms.
+  - Proof: 11,273 questions over the graph in use, with 2,900 spellings that cover every
+    operator in it, give the same answers before and after.
 - **A design may give a parameter value as `{"raw": X}`: X is written as it is** (ticket 105,
   menu check slice 3). No map, no repair and no judgement touches X, and it is never taken
   for an expression; the parameter's name is resolved like any other. The build names every

@@ -8,9 +8,9 @@ without an error (read in TouchDesigner 2025.33550). Both tools say it, and name
 its place.
 
 ``KINDS`` says what a new one holds, read from components that TouchDesigner 2025.33550 made
-and saved. The palette widgets come from the palette list (``component_registry``). No other
-component is meant, though some hold something when they are new too: a Geometry, Camera or
-Light COMP is there to be filled.
+and saved. The palette widgets come from the palette list (``component_registry``). Not meant
+is a Geometry, Camera or Light COMP: a new one holds something too, but is there to be filled.
+A Bone COMP is built empty as well, which neither tool says yet.
 
 The Annotate COMP is a case of its own (ticket 282). What it shows, and its parameters with a
 capital letter (``Titletext``, ``Bodytext``, ``Mode``, ``Backcolorr`` ..., which the KB lists
@@ -85,7 +85,7 @@ def clones_nothing(node: dict, clone) -> bool:
     """A Button or Slider COMP whose ``clone`` names TouchDesigner's own, as a new one has it.
     Read in 2025.33550, as an expression and as a path: the parameter finds its master, and
     the component stays empty when the file opens. The clone of another master was not read,
-    and neither was a clone of the other types."""
+    nor one of the other four types. No rule for every type: it does fill an Annotate COMP."""
     kind = KINDS.get(_design.base_type(node).lower())
     return bool(kind and kind.mouse) and "defaultcomps" in str(clone).lower()
 

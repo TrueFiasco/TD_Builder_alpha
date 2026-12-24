@@ -57,7 +57,7 @@ class _Op:
         self.par = types.SimpleNamespace(port=types.SimpleNamespace(val=9981))
 
     def destroy(self):
-        self.destroyed = True
+        self.destroyed, self.valid = True, False
 
     def changeType(self, t):
         self.changed.append(t)
@@ -266,7 +266,7 @@ def test_the_controller_passes_refusal_details_to_the_client():
     tree = ast.parse(open(path, encoding="utf-8").read())
     keys = next(n.value for n in tree.body if isinstance(n, ast.Assign)
                 and getattr(n.targets[0], "id", "") == "_ERROR_DETAIL_KEYS")
-    assert {"existing", "protected"} <= set(ast.literal_eval(keys))
+    assert {"existing", "protected", "legalName"} <= set(ast.literal_eval(keys))
     src = open(path, encoding="utf-8").read()
     assert "for k in _ERROR_DETAIL_KEYS if k in result" in src
 

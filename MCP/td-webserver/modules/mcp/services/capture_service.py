@@ -11,6 +11,7 @@ import time
 from typing import Any, Optional
 
 import td
+from utils import temp_viewers
 from utils.logging import log_message
 from utils.td_errors import component_path, is_interface_path
 from utils.td_wires import parent_path as _parent_path
@@ -29,8 +30,10 @@ from utils.types import LogLevel, Result
 # name to the target op makes each capture's node path unique per target within its
 # parent (op names are unique among siblings), so a handle can only ever resolve to
 # a viewer of the SAME op — or to nothing (a clean "handle not found" error), never
-# to a different op's viewer. The stale-viewer self-heal still holds per target: a
-# leaked viewer for op X is cleaned up by the next prime of X (same name).
+# to a different op's viewer. ``utils/temp_viewers.py`` holds the list of the viewers made
+# here: phase 2 takes only those, and one nobody came back for does not stay in the
+# project (ticket 192). A viewer from before a reload of the component is not on that
+# list; the next prime of the same op removes it by this name.
 _TEMP_VIEWER_PREFIX = "temp_opviewer_capture_"
 
 
@@ -912,6 +915,7 @@ class CaptureService:
         """
         try:
             log_message(f"Capturing op viewer: {operator_path} (prime_only={prime_only})", LogLevel.INFO)
+            temp_viewers.remove_idle()
 
             target_op = td.op(operator_path)
 
@@ -1099,10 +1103,7 @@ class CaptureService:
             return {'success': False, 'error': str(e)}
         finally:
             if temp_viewer is not None:
-                try:
-                    temp_viewer.destroy()
-                except:
-                    pass
+                temp_viewers.remove(temp_viewer)
 
     def _prime_op_viewer(self, target_op, resolution: int, format: str) -> Result:
         """Phase 1 of the two-phase capture: create+wire the temp OP Viewer TOP and
@@ -1118,13 +1119,11 @@ class CaptureService:
             # Clean up a viewer for THIS target leaked by a prior aborted call so
             # create() does not auto-suffix (which would strand THIS one under a
             # different name). Scoped to the per-target name so we never destroy a
-            # sibling capture's in-flight primed viewer (the cross-wire we fixed).
+            # sibling capture's in-flight primed viewer (the cross-wire we fixed). A
+            # node of another type with that name is somebody else's and stays.
             stale = parent.op(viewer_name)
-            if stale is not None and getattr(stale, 'valid', False):
-                try:
-                    stale.destroy()
-                except Exception:
-                    pass
+            if stale is not None and getattr(stale, 'OPType', None) == 'opviewerTOP':
+                temp_viewers.remove(stale)
 
             temp_viewer = parent.create('opviewerTOP', viewer_name)
             temp_viewer.par.opviewer = target_op.path
@@ -1151,7 +1150,7 @@ class CaptureService:
                 'data': {
                     'type': 'op_viewer_primed',
                     'two_phase': True,
-                    'handle': temp_viewer.path,
+                    'handle': temp_viewers.remember(temp_viewer),
                     'operator_path': target_op.path,
                     'family': family,
                     'primed_bytes': primed_bytes,
@@ -1161,10 +1160,7 @@ class CaptureService:
             log_message(f"Error in _prime_op_viewer: {str(e)}", LogLevel.ERROR)
             # No handle was returned to the client -> destroy so nothing leaks.
             if temp_viewer is not None:
-                try:
-                    temp_viewer.destroy()
-                except Exception:
-                    pass
+                temp_viewers.remove(temp_viewer)
             return {'success': False, 'error': str(e)}
 
     def pull_op_viewer(
@@ -1178,7 +1174,8 @@ class CaptureService:
         """Phase 2 of the two-phase capture: pull the primed viewer to a stable byte
         size and encode it, then DESTROY the temp viewer in a finally-equivalent
         (leak-proof, including on error). ``operator_path`` is the ORIGINAL op — used
-        to attach the geometry sidecar (POP/SOP) and report family.
+        to attach the geometry sidecar (POP/SOP) and report family. A ``handle`` that
+        names no viewer phase 1 made is refused before anything is cooked or removed.
 
         W-B addendum: stability alone can be the SAME-FRAME plateau (blank 2.2 KB ->
         partial 7.5 KB axes pass; the content never appears without a UI frame after
@@ -1187,12 +1184,15 @@ class CaptureService:
         return a retryable ``op_viewer_warming`` receipt and KEEP the viewer alive —
         the client owns the bounded retry (its final attempt omits primed_bytes to
         accept best-effort stability, which also preserves legacy-caller behavior)."""
-        temp_viewer = td.op(handle) if handle else None
+        temp_viewer = temp_viewers.find(handle)
+        if temp_viewer is None:
+            return {'success': False, 'error': (
+                f"Temp viewer handle not found: {handle}. A handle works while the viewer "
+                "its first request made is there: one not used for a minute is removed at "
+                "the next capture, and every one before a numbered save. Nothing was "
+                "cooked or removed; capture the operator again.")}
         keep_alive = False
         try:
-            if temp_viewer is None or not getattr(temp_viewer, 'valid', False):
-                return {'success': False, 'error': f"Temp viewer handle not found: {handle}"}
-
             if format.lower() == 'png':
                 file_ext, img_quality, mime_format = '.png', 1.0, 'png'
             else:
@@ -1220,6 +1220,7 @@ class CaptureService:
                 prime_size = None
             if prime_size is not None and len(best) <= prime_size:
                 keep_alive = True
+                temp_viewers.remember(temp_viewer)  # in use: its minute starts again
                 return {
                     'success': True,
                     'data': {
@@ -1265,14 +1266,10 @@ class CaptureService:
             log_message(f"Error in pull_op_viewer: {str(e)}", LogLevel.ERROR)
             return {'success': False, 'error': str(e)}
         finally:
-            # Warming keeps the viewer alive for the client's retry; a leaked viewer
-            # (client never retries) is self-healed by the next prime of the same
-            # target (per-target name cleanup in _prime_op_viewer).
-            if temp_viewer is not None and not keep_alive:
-                try:
-                    temp_viewer.destroy()
-                except Exception:
-                    pass
+            # Warming keeps the viewer alive for the client's retry; one the client
+            # never comes back for is removed later (utils/temp_viewers.py).
+            if not keep_alive:
+                temp_viewers.remove(temp_viewer)
 
     @staticmethod
     def _read_count(geo_op, attr: str) -> int:

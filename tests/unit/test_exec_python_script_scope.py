@@ -198,9 +198,15 @@ def test_non_string_keys_become_strings(fake_service):
     assert r == {"outer": {"1": "a", "2": "b"}}
 
 
-def test_operator_inside_list_still_summarised(fake_service):
+def test_operator_inside_list_is_given_by_path_name_and_type(fake_service):
+    # Ticket 189: not by a full summary, which reads every parameter of every operator.
     r = fake_service._process_method_result([_FakeOP("/project1/geo1")])
-    assert r == [{"summary_of": "/project1/geo1"}]
+    assert r == [{"path": "/project1/geo1", "name": "geo1", "opType": "fakeOP"}]
+
+
+def test_one_operator_alone_is_still_summarised(fake_service):
+    r = fake_service._process_method_result(_FakeOP("/project1/geo1"))
+    assert r == {"summary_of": "/project1/geo1"}
 
 
 def test_parameter_inside_dict_still_evaluated(fake_service):

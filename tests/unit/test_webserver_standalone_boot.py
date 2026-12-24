@@ -37,7 +37,7 @@ WEBSERVER = REPO / "MCP" / "td-webserver"
 MODULES = WEBSERVER / "modules"
 README = WEBSERVER / "README.md"
 # The webserver's MCP API version (modules/utils/version.py); bump both together.
-MCP_API_VERSION = "1.19.0"
+MCP_API_VERSION = "1.21.0"
 
 
 def _load(name: str, path: Path):
@@ -793,6 +793,15 @@ def test_bootstrap_and_callbacks_are_embedded_without_file_sync(composed):
 	cb_parm = tox_files[f"{gen.COMP}/mcp_webserver_script.parm"].decode()
 	assert "syncfile" not in cb_parm and "file " not in cb_parm
 	assert "callbacks 32 mcp_webserver_script" in tox_files[f"{gen.COMP}/mpc_webserver.parm"].decode()
+
+
+def test_a_reload_leaves_the_components_own_parameters_as_they_were_set(composed):
+	"""TouchDesigner's option Reload Custom Parameters is on unless the file says otherwise,
+	and Re-Init Network then puts Port, Active and Follow Agent back to the file's values.
+	The line is as TouchDesigner 2025.33550 writes it. Run there on 2026-12-24: with the
+	option off the values stay, and a parameter only the new file has still arrives."""
+	_, tox_files, _ = composed
+	assert "reloadcustom 0 off" in tox_files[f"{gen.COMP}.parm"].decode().splitlines()
 
 
 def test_toc_lists_each_file_once_parents_first(composed):

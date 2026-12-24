@@ -176,15 +176,16 @@ class SchemaValidator:
                     return "" if said_elsewhere else value
                 return expression or constant
 
+            # by its place in ``operators`` (FormatConverter.from_builder)
             declared = getattr(network_json, "custom_par_names", None) or {}
 
-            def _operator(op):
+            def _operator(place, op):
                 """An operator, each parameter value as the build reads it (ticket 166): the
                 schema's list of ways to write one fits an object twice and refuses it."""
                 said = _serialize(op)
                 params = said.get("parameters") if isinstance(said, dict) else None
                 if isinstance(params, dict):
-                    own = declared.get(getattr(op, "path", None)) or ()
+                    own = declared.get(place) or ()
                     for name, value in params.items():
                         value = _as_read(value, name in own)
                         if isinstance(value, list):
@@ -197,7 +198,8 @@ class SchemaValidator:
                 "format_version": network_json.format_version,
                 "format_layer": network_json.format_layer.value,
                 "metadata": _serialize(network_json.metadata),
-                "operators": [_operator(op) for op in network_json.operators],
+                "operators": [_operator(place, op)
+                              for place, op in enumerate(network_json.operators)],
                 "connections": [_serialize(conn) for conn in network_json.connections]
             }
         else:

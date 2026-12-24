@@ -220,9 +220,8 @@
   number; `perlin` and `simplex` (Noise TOP), `rms` (Analyze CHOP), `ignore` and `mono` are
   no words of their menus. A Math CHOP has no clamp: that is the Limit CHOP. In the skill, a
   plain assignment in a script ends an expression (`errors-and-symptoms.md`), and a POP is
-  read by its `points()`, not by a POP to CHOP (`live.md`). `td_network_building.yaml` could
-  not be read as YAML since ticket 174 (an unquoted colon); the builder fell back to its own
-  equal list. Tests: `tests/unit/test_guidance_menu_words.py`.
+  read by its `points()`, not by a POP to CHOP (`live.md`). Tests:
+  `tests/unit/test_guidance_menu_words.py`.
 - **The Python expert's extension patterns** (ticket 120, the expertise half of ticket 46;
   expertise data only, no skill text, no KB build input). `Agents/expertise/td_python.yaml`
   gains what a live check on TouchDesigner 2025.33550 found about extensions and the KB

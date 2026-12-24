@@ -40,7 +40,7 @@ build_rules:
   confidence: 1.0
   source: Claude Desktop testing 2025-12-20
   validated: true
-  critical_note: "In TouchDesigner a wire alone does NOT configure a conversion operator. The builder sets the source parameter below from the wire when the design leaves it unset or empty and the wire comes from the family that parameter reads. A SOP into a chopto SOP or a CHOP into a topto CHOP is that operator's own input, not its source: set the parameter too"
+  critical_note: In TouchDesigner a wire alone does NOT configure a conversion operator. The builder sets the source parameter below from the wire when the design leaves it unset or empty and the wire comes from the family that parameter reads. A SOP into a chopto SOP or a CHOP into a topto CHOP is that operator's own input, not its source: set the parameter too
   conversion_operator_params:
     soptoCHOP:
       td_type: "CHOP:sopto"

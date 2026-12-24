@@ -37,7 +37,14 @@ from core import param_names  # noqa: E402
 from core.format_converter import DesignError  # noqa: E402
 from paths import KB_DOCKED_DATS  # noqa: E402
 
-pytestmark = pytest.mark.usefixtures("no_packing")
+
+@pytest.fixture(autouse=True)
+def _only_a_linked_build_is_packed(request):
+    """The tests read the unpacked folder. Those with a linked build ask for ``can_pack``:
+    the files it links are written with the packed one (tests/README.md)."""
+    if "can_pack" not in request.fixturenames:
+        request.getfixturevalue("no_packing")
+
 
 SCRIPT = "def onCook(dat):\n    pass  # mine\n"
 OTHER = "def onCook(dat):\n    dat.clear()\n"
@@ -115,15 +122,13 @@ def _parm(path) -> list:
 
 def _held(b, where, name, linked) -> str:
     """The text the DAT ``name`` holds: its own ``.text``, or in a linked build the file
-    the build links it to."""
+    the build links it to, as it lies beside the built file."""
     if not linked:
         return _text(where / f"{name}.text")
-    files = {rel: data for rel, data in b._guard().planned().items()
-             if Path(rel).stem == name}
-    assert len(files) == 1, files
-    (rel, data), = files.items()
-    assert f"file 0 {rel}" in _parm(where / f"{name}.parm")
-    return data.decode("utf-8")
+    line, = [line for line in _parm(where / f"{name}.parm") if line.startswith("file 0 ")]
+    rel = line[len("file 0 "):]
+    assert Path(rel).stem == name, line
+    return (Path(b.output_dir) / rel).read_bytes().decode("utf-8")
 
 
 def _settle(design, tox=False):
@@ -168,14 +173,16 @@ def test_the_plan_puts_the_script_in_the_callbacks_dat(kind, field):
 @PLACES
 @LINKED
 @pytest.mark.parametrize("kind", KINDS)
-def test_the_build_writes_the_script_into_the_callbacks_dat(tmp_path, kind, linked, nested, tox):
+def test_the_build_writes_the_script_into_the_callbacks_dat(tmp_path, can_pack, kind, linked,
+                                                             nested, tox):
     """It lay in ``d1.text``, which nothing runs, beside the default script."""
     design = _design(_op(kind, content=SCRIPT), nested=nested, linked=linked)
     b, where = _build(tmp_path, design, tox, nested)
     assert "callbacks 0 d1_callbacks" in _parm(where / "d1.parm")
     assert _held(b, where, "d1_callbacks", linked) == SCRIPT
     assert not (where / "d1.text").exists() and not (where / "d1.table").exists()
-    assert parts.missing(b._parts, b.project_dir, b._guard().planned()) == []
+    if not linked:      # (a linked build made this check before its files went to disk)
+        assert parts.missing(b._parts, b.project_dir) == []
 
 
 @BOTH
@@ -183,7 +190,8 @@ def test_the_build_writes_the_script_into_the_callbacks_dat(tmp_path, kind, link
 @LINKED
 @pytest.mark.parametrize("field", ["text", "textContent"])
 @pytest.mark.parametrize("kind", ["script", "webserver", "oscin", "folder"])
-def test_the_other_two_fields_are_written_there_too(tmp_path, kind, field, linked, nested, tox):
+def test_the_other_two_fields_are_written_there_too(tmp_path, can_pack, kind, field, linked,
+                                                     nested, tox):
     design = _design(_op(kind, **{field: SCRIPT}), nested=nested, linked=linked)
     b, where = _build(tmp_path, design, tox, nested)
     assert _held(b, where, "d1_callbacks", linked) == SCRIPT
@@ -237,7 +245,8 @@ def test_the_field_script_is_written_as_before(tmp_path, tox):
 @LINKED
 @pytest.mark.parametrize("field", OWN_FIELDS)
 @pytest.mark.parametrize("kind", OWN_TEXT_DATS)
-def test_a_dat_that_keeps_its_text_keeps_it(tmp_path, kind, field, linked, nested, tox):
+def test_a_dat_that_keeps_its_text_keeps_it(tmp_path, can_pack, kind, field, linked, nested,
+                                             tox):
     """The seven Execute DATs, a Text DAT and a Clip DAT: the text is their own."""
     design = _design(_op(kind, **{field: SCRIPT}), nested=nested, linked=linked)
     settled = _settle(design, tox)
@@ -314,7 +323,7 @@ def test_the_same_text_in_two_fields_is_one_text(tmp_path, tox, own):
 # -- with a callbacks DAT of the design's own --------------------------------
 @BOTH
 @LINKED
-def test_the_design_s_own_callbacks_dat_takes_the_text(tmp_path, linked, tox):
+def test_the_design_s_own_callbacks_dat_takes_the_text(tmp_path, can_pack, linked, tox):
     design = _design(_op("script", content=SCRIPT), _op("text", name="d1_callbacks"),
                      linked=linked)
     settled = _settle(design, tox)

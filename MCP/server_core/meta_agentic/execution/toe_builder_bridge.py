@@ -993,6 +993,7 @@ class ToeBuilderBridge:
         self._raise_on_unwritten_wires()
         self._say_what_is_given_twice()
         self._say_what_is_unchecked()
+        self._say_which_size_is_lost()
         self._say_what_the_flags_do()
         comps = getattr(self, "external_components", None)
         if not comps:
@@ -1587,6 +1588,9 @@ end
         if is_glsl_pop and "outputattrs" not in _NAMES.codes_given(params, td_type).values():
             params["outputattrs"] = "P"
             self.log(f"    Auto-set {name}.outputattrs = P (GLSL POP default)")
+
+        # A TOP's size without its menu: the menu goes with it (ticket 214).
+        params = _MENU.with_size_menu(params, td_type)
 
         # Build .n file content (honor the operator's render/display/... flags — BUG-2)
         n_content = f"""{td_type}
@@ -2298,11 +2302,12 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         except Exception:  # noqa: BLE001 -- _sort_expressions below names what is wrong
             listed = {}
         missing = []    # the ends that name no operator, in td_validate's words too
+        self._reached = set()     # the design's objects with a wire on their first input
         self._docked = _LAYOUT.docked_paths(network)
         problems = _WIRES.design_wire_problems(
             network, self._component_inputs, self._input_limits, listed=listed,
             missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at,
-            docked=self._docked)
+            docked=self._docked, reached=self._reached)
         problems += [_WIRES.with_place(
             m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],
             m["end"]) for m in missing]
@@ -2699,6 +2704,13 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         said = parts and _MENU.unchecked_sentence(
             _MENU.written_unchecked(parts, resolve=resolve_param_name))
         if said:
+            self._warn(said)
+
+    def _say_which_size_is_lost(self):
+        """One warning for each TOP whose size TouchDesigner will not use, in td_validate's
+        words (core/menu_values.py, ticket 214)."""
+        parts = getattr(self, "_parts", None)
+        for said in _MENU.size_findings(parts.design, self._reached) if parts else ():
             self._warn(said)
 
     def _say_what_the_flags_do(self):

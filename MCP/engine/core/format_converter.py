@@ -245,12 +245,13 @@ class FormatConverter:
         registry_cache: Dict[str, Any] = {"listed": tree.listed}
         input_notes: List[str] = []
         missing_ends: List[dict] = []
+        reached: set = set()    # the objects of ``tree`` with a wire on their first input
         problems.extend(parts.problems)
         problems.extend(_wires.design_wire_problems(
             tree.network, lambda node: self._wire_component_inputs(node, registry_cache),
             self._wire_input_limits, input_notes, tree.listed, missing=missing_ends,
             docked_specs=_node_layout.load_docked_specs(), written_at=written_at,
-            docked=_node_layout.docked_paths(tree)))
+            docked=_node_layout.docked_paths(tree), reached=reached))
         if problems:    # the parts check says some of the top level's sentences too
             raise DesignError(list(dict.fromkeys(problems)))
 
@@ -347,6 +348,8 @@ class FormatConverter:
         network.layout_findings = _node_layout.design_layout_findings(tree)
         # A "parent" that is not where the node is built: the build says the same.
         network.parent_findings = parts.remarks
+        # A size that counts for nothing, in the words the build warns in (ticket 214).
+        network.size_findings = _menu_values.size_findings(tree, reached)
 
         return network
 

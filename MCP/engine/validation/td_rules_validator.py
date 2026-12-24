@@ -160,6 +160,11 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="PARENT_FORM", stage="td_rules", severity="warning",
                     message=note, location="parent", suggestion=None))
+            # A TOP's size that TouchDesigner does not use (core/menu_values.py, ticket 214).
+            for note in getattr(network_json, "size_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="SIZE_NO_EFFECT", stage="td_rules", severity="warning",
+                    message=note, location="parameters", suggestion=None))
 
         status = "PASS" if len(errors) == 0 else "FAIL"
 

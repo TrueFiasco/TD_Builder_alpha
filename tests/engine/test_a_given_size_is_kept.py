@@ -1,0 +1,443 @@
+"""Ticket 214: a TOP that is given a size gets that size.
+
+``"resolution": [64, 32]`` wrote the two numbers and left the Output Resolution menu at "Use
+Input". With a wire into the TOP TouchDesigner then takes the input's size: a Level TOP behind
+a 16 x 16 input came out 16 x 16 (read on 2025.33550), td_validate said valid, the build said
+SUCCESS, and nothing named it.
+
+  both numbers, no menu     ``resolution: [w, h]``, or ``resolutionw`` and ``resolutionh``: the
+                            build writes the menu as ``custom``
+  the menu is given         it stays; where a wire into the TOP (or the parent panel) decides
+                            the size all the same, both tools say so in one warning
+  one number, no menu       stays as given: the other number would be TouchDesigner's 256, which
+                            no design asked for. With a wire into the TOP both tools say that it
+                            counts for nothing
+
+Which TOPs work another way was read of ``par.enable`` for 93 of the 147 with the menu (ticket
+220): the numbers go off with a wire on the first input, on a few also without one, and on
+fourteen (Null, In, Out TOP) they and the menu are always off.
+"""
+import asyncio
+import copy
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+import bootstrap  # noqa: E402
+
+bootstrap.setup()
+
+from core import design_parts, menu_values  # noqa: E402
+from core.format_converter import FormatConverter  # noqa: E402
+
+BOTH_MODES = pytest.mark.parametrize("mode", ["toe", "tox"])
+pytestmark = pytest.mark.requires_kb
+
+FRAG = "out vec4 fragColor;\nvoid main(){ fragColor = vec4(1.0); }\n"
+CUSTOM = "outputresolution 0 custom"
+
+
+def _op(name, kind="level", family="TOP", **kw):
+    return {"name": name, "type": kind, "family": family, **kw}
+
+
+def _behind(name="l1", kind="level", **params):
+    """A TOP with a Constant TOP wired into it."""
+    return {"operators": [_op("in1", "constant"), _op(name, kind, parameters=params)],
+            "connections": [{"from": "in1", "to": name}]}
+
+
+def _files(folder):
+    return {p.relative_to(folder).as_posix(): p.read_bytes()
+            for p in sorted(Path(folder).rglob("*")) if p.is_file()}
+
+
+def _through_the_tools(server, monkeypatch, folder, design, mode="toe"):
+    """(td_validate's answer, the build's answer, {name of an operator: its .parm lines})"""
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+    from meta_agentic.execution.tox_builder import ToxBuilder
+
+    def packed(ending):
+        def write(self, name):
+            path = Path(self.output_dir) / f"{name}.{ending}"
+            path.write_bytes(b"packed " * 60)
+            return path
+        return write
+
+    monkeypatch.setattr(ToeBuilderBridge, "_collapse", packed("toe"))
+    monkeypatch.setattr(ToxBuilder, "_collapse_tox", packed("tox"))
+    ask = lambda tool, **arguments: json.loads(asyncio.run(  # noqa: E731
+        server.call_tool(tool, copy.deepcopy(arguments)))[0].text)
+    return (ask("td_validate", network=design),
+            ask("td_build_project", design=design, project_name="p", output_dir=str(folder),
+                mode=mode), _parms(folder))
+
+
+def _parms(folder):
+    return {p.stem: p.read_text(encoding="utf-8").splitlines()
+            for p in Path(folder).rglob("*.parm")}
+
+
+def _size(lines):
+    return sorted(line for line in lines if "resolution" in line.split(" ")[0])
+
+
+def _said(answer):
+    """The warnings of either tool that are about a size."""
+    texts = [w["message"] if isinstance(w, dict) else w for w in answer.get("warnings") or []]
+    return [t for t in texts if "resolution" in t and not t.startswith("Written unchecked")]
+
+
+# ---------------------------------------------------------------------------
+# Both numbers and no menu: the size is set
+# ---------------------------------------------------------------------------
+SIZES = {
+    "resolution": {"resolution": [64, 32]},
+    "in another letter case": {"Resolution": [64, 32]},
+    "the two names": {"resolutionw": 64, "resolutionh": 32},
+    "the two names in another letter case": {"resolutionW": 64, "resolutionH": 32},
+}
+
+
+@BOTH_MODES
+@pytest.mark.parametrize("label", list(SIZES))
+def test_a_size_without_the_menu_is_built_with_it(server, tmp_path, monkeypatch, label, mode):
+    verdict, answer, parms = _through_the_tools(
+        server, monkeypatch, tmp_path / "out", _behind(**SIZES[label]), mode)
+    assert verdict["valid"] is True and answer["status"] == "SUCCESS", (verdict, answer)
+    assert _size(parms["l1"]) == [CUSTOM, "resolutionh 0 32", "resolutionw 0 64"]
+    assert _said(verdict) == _said(answer) == []
+
+
+def test_a_size_that_runs_on_an_expression_is_a_size(server, tmp_path, monkeypatch):
+    design = _behind(resolution=[{"expr": "me.digits"}, {"raw": 32}])
+    _verdict, _answer, parms = _through_the_tools(server, monkeypatch, tmp_path / "out", design)
+    assert CUSTOM in parms["l1"]
+
+
+PLACES = {
+    "in a component": {"operators": [_op("c", "base", "COMP", **_behind(resolution=[64, 32]))]},
+    "two levels down": {"operators": [_op("c", "base", "COMP", operators=[
+        _op("d", "container", "COMP", **_behind(resolution=[64, 32]))])]},
+    "in containers": {"containers": [{"name": "c", **_behind(resolution=[64, 32])}]},
+    "under params": {"operators": [_op("l1", params={"resolution": [64, 32]})]},
+    "listed apart from the operator": {
+        "operators": [_op("l1", parameters={"resolutionh": 32})],
+        "expressions": [{"operator": "l1", "parameter": "resolutionw", "expression": "me.digits"}]},
+    # it has a parameter writer of its own
+    "a GLSL TOP with uniforms": {"operators": [
+        _op("l1", "glsl", pixel_shader=FRAG, uniforms=[{"name": "uA", "value": 1}],
+            parameters={"resolution": [64, 32]})]},
+}
+
+
+@BOTH_MODES
+@pytest.mark.parametrize("place", list(PLACES))
+def test_at_every_depth_and_by_every_writer(server, tmp_path, monkeypatch, place, mode):
+    verdict, answer, parms = _through_the_tools(
+        server, monkeypatch, tmp_path / "out", PLACES[place], mode)
+    assert verdict["valid"] is True and answer["status"] == "SUCCESS", (verdict, answer)
+    assert [line for line in _size(parms["l1"]) if line.startswith("output")] == [CUSTOM]
+
+
+def test_under_a_named_parent(server, tmp_path, monkeypatch):
+    design = _behind(resolution=[64, 32])
+    for op in design["operators"]:
+        op["parent"] = "holder"
+    _verdict, answer, parms = _through_the_tools(server, monkeypatch, tmp_path / "out", design,
+                                                 "tox")
+    assert answer["status"] == "SUCCESS" and CUSTOM in parms["l1"]
+
+
+def test_every_type_that_has_the_menu_gets_it():
+    """Told by the KB's own list. What starts at ``custom`` anyway is left alone."""
+    from core import kb_operators
+    has, already = [], {"TOP:render", "TOP:rendersimple", "TOP:script", "TOP:nvflex"}
+    for op in kb_operators.entries():
+        if op.build_token and any(p.code == "outputresolution" for p in op.parameters):
+            has.append(op.build_token)
+    none = menu_values._NO_SIZE
+    assert len(has) > 140 and all(token.startswith("TOP:") for token in has)
+    assert none | menu_values._SOURCE_DECIDES | menu_values._NOT_JUDGED \
+        | menu_values._STARTS_CUSTOM <= set(has)
+    design = {"operators": [_op(f"n{i}", token[4:], parameters={"resolution": [64, 32]})
+                            for i, token in enumerate(has)]}
+    parts = design_parts.settle(design)
+    without = {node.token for node in parts.design.walk() if design_parts.writer_params(
+        node, parts) != {"resolution": [64, 32], "outputresolution": "custom"}}
+    assert without == (already & set(has)) | none
+
+
+def test_the_command_line_builds_it_too(tmp_path, stand_in):
+    from test_command_line_builds_like_the_tool import _run
+    code, out, err = _run(PLACES["in a component"], tmp_path / "out" / "p.toe",
+                          collapse=stand_in)
+    assert code == 0, (out, err)
+    assert CUSTOM in _parms(tmp_path / "out")["l1"]
+
+
+# ---------------------------------------------------------------------------
+# The menu is given: it stays
+# ---------------------------------------------------------------------------
+@BOTH_MODES
+@pytest.mark.parametrize("word", ["custom", "fit", "limit", {"expr": "me.digits"},
+                                  {"raw": "custom"}], ids=str)
+def test_a_given_menu_stays_and_nothing_is_said(server, tmp_path, monkeypatch, word, mode):
+    design = _behind(resolution=[64, 32], outputresolution=word)
+    verdict, answer, parms = _through_the_tools(server, monkeypatch, tmp_path / "out", design, mode)
+    menu, = [line for line in parms["l1"] if line.startswith("outputresolution ")]
+    assert menu == (f"outputresolution 0 {word}" if isinstance(word, str)
+                    else "outputresolution 0 custom" if "raw" in word
+                    else "outputresolution 49 0 me.digits"), menu
+    assert _said(verdict) == _said(answer) == []
+
+
+@pytest.mark.parametrize("params, words", [
+    ({"resolution": [64, 32], "outputresolution": "useinput"},
+     ["'l1': resolution counts for nothing", '"useinput"', "the input's size", '"custom"']),
+    ({"resolutionw": 64, "resolutionh": 32, "outputresolution": "half"},
+     ["'l1': resolutionw and resolutionh count for nothing", '"half"']),
+    ({"resolutionw": 64, "OutputResolution": "Use Input"},
+     ["'l1': resolutionw counts for nothing", '"Use Input"']),
+    ({"resolution": [64, 32], "outputresolution": {"raw": "2x"}},
+     ["'l1': resolution counts for nothing", '"2x"']),
+])
+@BOTH_MODES
+def test_a_menu_that_leaves_the_size_to_the_input_is_named(server, tmp_path, monkeypatch,
+                                                           params, words, mode):
+    verdict, answer, parms = _through_the_tools(server, monkeypatch, tmp_path / "out",
+                                                _behind(**params), mode)
+    assert verdict["valid"] is True and answer["status"] == "SUCCESS", (verdict, answer)
+    said, = _said(verdict)
+    assert _said(answer) == [said]
+    assert all(word in said for word in words), said
+    assert CUSTOM not in parms["l1"]
+
+
+@pytest.mark.parametrize("given, counts", [
+    ({"Resolution": [16, 16], "resolution": [64, 32]}, "resolution"),
+    ({"resolution": [64, 32], "Resolution": [16, 16]}, "Resolution"),
+    ({"resolutionW": 16, "resolution": [64, 32]}, "resolution"),
+], ids=str)
+@pytest.mark.parametrize("menus, built", [
+    ({}, "custom"),
+    ({"outputresolution": "useinput", "OutputResolution": "custom"}, "custom"),
+    ({"OutputResolution": "custom", "outputresolution": "useinput"}, "useinput"),
+], ids=str)
+@BOTH_MODES
+def test_a_size_in_two_spellings(server, tmp_path, monkeypatch, given, counts, menus, built, mode):
+    """Where tickets 211 and 214 meet: the last spelling counts, of the size and of the menu,
+    in the file and in what both tools say. One warning names each pair, and the one about the
+    size is there only when the menu that counts loses it, and names what counts."""
+    verdict, answer, parms = _through_the_tools(server, monkeypatch, tmp_path / "out",
+                                                _behind(**given, **menus), mode)
+    assert verdict["valid"] is True and answer["status"] == "SUCCESS", (verdict, answer)
+    size = given[counts]
+    assert _size(parms["l1"]) == [f"outputresolution 0 {built}", f"resolutionh 0 {size[1]}",
+                                  f"resolutionw 0 {size[0]}"]
+    twice = [t for t in _said(verdict) if "more than once" in t]
+    lost = [t for t in _said(verdict) if "for nothing" in t]
+    assert len(twice) == (2 if menus else 1) and sorted(twice + lost) == sorted(_said(answer))
+    assert len(lost) == (built == "useinput")
+    assert all(f"'l1': {counts} counts for nothing" in t and '"useinput"' in t for t in lost)
+
+
+def test_the_parent_panels_size_needs_no_wire(server, tmp_path, monkeypatch):
+    design = {"operators": [_op("n1", "noise", parameters={"resolution": [64, 32],
+                                                           "outputresolution": "parpanel"})]}
+    verdict, answer, _parm = _through_the_tools(server, monkeypatch, tmp_path / "out", design)
+    said, = _said(verdict)
+    assert _said(answer) == [said] and "the parent panel's size" in said
+
+
+def test_without_a_wire_the_numbers_count(server, tmp_path, monkeypatch):
+    """Read on 2025.33550: a TOP with no input at "useinput" has the size its numbers give."""
+    design = {"operators": [_op("n1", "noise", parameters={"resolution": [64, 32],
+                                                           "outputresolution": "useinput"})]}
+    verdict, answer, parms = _through_the_tools(server, monkeypatch, tmp_path / "out", design)
+    assert _said(verdict) == _said(answer) == [] and CUSTOM not in parms["n1"]
+
+
+# ---------------------------------------------------------------------------
+# One number and no menu
+# ---------------------------------------------------------------------------
+@BOTH_MODES
+@pytest.mark.parametrize("given, other", [("resolutionw", "resolutionh"),
+                                          ("resolutionh", "resolutionw")])
+def test_one_number_is_no_size(server, tmp_path, monkeypatch, given, other, mode):
+    verdict, answer, parms = _through_the_tools(server, monkeypatch, tmp_path / "out",
+                                                _behind(**{given: 64}), mode)
+    assert verdict["valid"] is True and answer["status"] == "SUCCESS", (verdict, answer)
+    assert _size(parms["l1"]) == [f"{given} 0 64"]
+    said, = _said(verdict)
+    assert _said(answer) == [said]
+    assert f"'l1': {given} counts for nothing" in said and other in said
+
+
+def test_one_number_without_a_wire_counts(server, tmp_path, monkeypatch):
+    design = {"operators": [_op("n1", "noise", parameters={"resolutionw": 64})]}
+    verdict, answer, parms = _through_the_tools(server, monkeypatch, tmp_path / "out", design)
+    assert _said(verdict) == _said(answer) == [] and _size(parms["n1"]) == ["resolutionw 0 64"]
+
+
+WIRED = {
+    "by inputs": {"operators": [_op("in1", "constant"),
+                                _op("l1", inputs=["in1"], parameters={"resolutionw": 64})]},
+    "in a component": {"operators": [_op("c", "base", "COMP", **_behind(resolutionw=64))]},
+    "from a component": {"operators": [
+        _op("c", "base", "COMP", operators=[_op("out1", "out")]),
+        _op("l1", parameters={"resolutionw": 64})], "connections": [{"from": "c", "to": "l1"}]},
+}
+
+
+@pytest.mark.parametrize("label", list(WIRED))
+def test_a_wire_counts_however_it_is_written(server, tmp_path, monkeypatch, label):
+    verdict, answer, _parm = _through_the_tools(server, monkeypatch, tmp_path / "out",
+                                                WIRED[label])
+    said, = _said(verdict)
+    assert _said(answer) == [said] and "'l1': resolutionw counts for nothing" in said
+
+
+def test_only_a_wire_on_the_first_input_counts(server, tmp_path, monkeypatch):
+    """That is the wire ticket 220 read; for one on the second input alone nothing is known."""
+    design = {"operators": [_op("in1", "constant"),
+                            _op("c1", "comp", parameters={"resolutionw": 64})],
+              "connections": [{"from": "in1", "to": "c1", "to_input": 1}]}
+    verdict, answer, _parm = _through_the_tools(server, monkeypatch, tmp_path / "out", design)
+    assert answer["status"] == "SUCCESS" and _said(verdict) == _said(answer) == []
+    design["connections"][0]["to_input"] = 0
+    verdict, answer, _parm = _through_the_tools(server, monkeypatch, tmp_path / "again", design)
+    said, = _said(verdict)
+    assert _said(answer) == [said] and "'c1': resolutionw counts for nothing" in said
+
+
+# ---------------------------------------------------------------------------
+# The TOPs TouchDesigner switches the numbers off for in another way (ticket 220)
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("params", [
+    {"resolution": [64, 32]}, {"resolutionw": 64},
+    {"resolution": [64, 32], "outputresolution": "custom"}], ids=str)
+@BOTH_MODES
+def test_a_top_without_a_size_of_its_own_is_named(server, tmp_path, monkeypatch, params, mode):
+    """A Null TOP has its input's size at every menu value, so no menu is written for it."""
+    verdict, answer, parms = _through_the_tools(server, monkeypatch, tmp_path / "out",
+                                                _behind("n1", "null", **params), mode)
+    assert verdict["valid"] is True and answer["status"] == "SUCCESS", (verdict, answer)
+    said, = _said(verdict)
+    assert _said(answer) == [said]
+    assert "'n1': resolution" in said and "TOP:null" in said and "no size of its own" in said
+    assert (CUSTOM in parms["n1"]) == ("outputresolution" in params)
+
+
+@pytest.mark.parametrize("params, lost", [
+    ({"resolution": [64, 32]}, False),
+    ({"resolution": [64, 32], "outputresolution": "fit"}, False),
+    ({"resolution": [64, 32], "outputresolution": "useinput"}, True),
+    ({"resolutionw": 64}, True)], ids=str)
+def test_a_file_decides_without_a_wire(server, tmp_path, monkeypatch, params, lost):
+    """A Movie File In TOP has the size of its film until the menu says otherwise."""
+    design = {"operators": [_op("m1", "moviefilein", parameters=params)]}
+    verdict, answer, parms = _through_the_tools(server, monkeypatch, tmp_path / "out", design)
+    assert _said(verdict) == _said(answer) and len(_said(verdict)) == lost
+    assert all("'m1': resolution" in t and "its source's size" in t for t in _said(verdict))
+    assert (CUSTOM in parms["m1"]) == (params == {"resolution": [64, 32]})
+
+
+@pytest.mark.parametrize("kind, params", [
+    ("fit", {"resolutionw": 64}),                       # a new one is at "custom"
+    ("render", {"resolution": [64, 32], "outputresolution": "parpanel"}),   # never off
+    ("rendersimple", {"resolution": [64, 32], "outputresolution": "parpanel"}),
+], ids=str)
+def test_no_word_where_the_numbers_stay_on(server, tmp_path, monkeypatch, kind, params):
+    design = _behind("x1", kind, **params)
+    if kind != "fit":
+        design = {"operators": design["operators"][1:]}
+    verdict, answer, _parm = _through_the_tools(server, monkeypatch, tmp_path / "out", design)
+    assert _said(verdict) == _said(answer) == []
+
+
+def test_the_types_that_start_at_custom_are_the_measured_ones():
+    path = _REPO_ROOT / "kb_build" / "corrections_data" / "starting-values-2025.33550.json"
+    values = json.loads(path.read_text(encoding="utf-8"))["operators"]
+    from core import kb_operators
+    token = {op.name: op.build_token for op in kb_operators.entries()}
+    measured = {token[name] for name, pars in values.items()
+                if (pars.get("outputresolution") or {}).get("val") == "custom"}
+    assert menu_values._STARTS_CUSTOM == measured - menu_values._NOT_JUDGED
+
+
+# ---------------------------------------------------------------------------
+# What works another way is built as before
+# ---------------------------------------------------------------------------
+def test_a_type_whose_size_works_another_way_is_built_as_before(server, tmp_path, monkeypatch):
+    design = {"operators": [
+        _op("render1", "render", parameters={"resolution": [64, 32]}),      # starts at custom
+        _op("script1", "script", parameters={"resolutionw": 64, "resolutionh": 32}),
+        _op("box", "container", "COMP", parameters={"w": 64, "h": 32}),     # its size is w, h
+        _op("win", "window", "COMP", parameters={"winw": 64, "winh": 32}),
+        _op("sop1", "metaball", "SOP", parameters={"resolution": [64, 32]}),    # has no menu
+        _op("chop1", "noise", "CHOP", parameters={"resolution": [64, 32]})]}
+    verdict, answer, parms = _through_the_tools(server, monkeypatch, tmp_path / "out", design)
+    assert answer["status"] == "SUCCESS", answer
+    assert _size(parms["render1"]) == _size(parms["script1"]) == [
+        "resolutionh 0 32", "resolutionw 0 64"]
+    for name in ("render1", "script1", "box", "win", "sop1", "chop1"):
+        assert not [line for line in parms[name] if line.startswith("outputresolution")], name
+    assert _said(answer) == []
+
+
+def test_without_a_kb_nothing_is_added(monkeypatch):
+    from core import param_names
+
+    def none(path=None):
+        raise FileNotFoundError("no KB")
+    monkeypatch.setattr(param_names, "load_kb", none)
+    assert menu_values.with_size_menu({"resolution": [64, 32]}, "TOP:level") == {
+        "resolution": [64, 32]}
+
+
+# ---------------------------------------------------------------------------
+# A design read back keeps its size settings
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("params", [
+    {"resolution": [64, 32]}, {"resolutionw": 64, "resolutionh": 32}, {"resolutionw": 64},
+    {"resolution": [64, 32], "outputresolution": "useinput"}], ids=str)
+def test_a_converted_design_holds_what_was_given(params):
+    design = {"operators": [_op("in1", "constant"), _op("l1", params=params, inputs=["in1"])]}
+    before = copy.deepcopy(design)
+    converter = FormatConverter(registry=None)
+    back = converter.to_builder(converter.from_builder(copy.deepcopy(design)))
+    given = next(o for o in back["operators"] if o["name"] == "l1")
+    assert given["params"] == params and design == before
+
+
+def test_the_reading_changes_no_design():
+    design = _behind(resolution=[64, 32])
+    before = copy.deepcopy(design)
+    parts = design_parts.settle(design)
+    node = [n for n in parts.design.walk() if n.name == "l1"][0]
+    assert design_parts.writer_params(node, parts)["outputresolution"] == "custom"
+    assert design == before and node.params == {"resolution": [64, 32]}
+
+
+def test_a_file_read_back_keeps_the_size_it_holds(tmp_path):
+    """TouchDesigner's own files hold sizes beside a menu they leave out. The reader of a
+    file and the program that writes it back have nothing to do with the rule for a design."""
+    from builders.toe_builder import TOEBuilder
+    from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge
+    from parsers.lossless_parser import parse_toe_lossless
+    builder = ToeBuilderBridge(str(tmp_path), verbose=False)
+    builder._collapse = lambda name: None
+    builder.build_from_design(copy.deepcopy(_behind(resolution=[64, 32])), "p")
+    parm, = tmp_path.rglob("l1.parm")
+    parm.write_text("?\nresolutionw 0 64\nresolutionh 0 32\n?\n", encoding="utf-8")
+    network = parse_toe_lossless(tmp_path / "p.toe.dir", verbose=False)
+    TOEBuilder(network, verbose=False).build(tmp_path / "again" / "p.toe", mode="toe")
+    back, = (tmp_path / "again").rglob("l1.parm")
+    assert back.read_text(encoding="utf-8") == parm.read_text(encoding="utf-8")

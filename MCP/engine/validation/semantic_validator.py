@@ -9,6 +9,7 @@ sys.path.insert(0, str(PathLib(__file__).parent.parent))
 
 from typing import List, Dict, Any
 from core.item_lists import is_item
+from core.one_plane import reads as is_a_turn
 from core.param_groups import block_zero
 from core.models import ValidationError, StageReport, OperatorFamily, TDNetwork
 from core.operator_registry import OperatorRegistry
@@ -209,6 +210,10 @@ class SemanticValidator:
                 # field (``vec1name`` beside ``vec0name``): the KB lists block 0 (ticket 248).
                 zero = block_zero(f"{family.value}:{type_name}", param_name)
                 if zero and self.registry.has_parameter(family, type_name, zero):
+                    continue
+                # ``rz`` on an operator with one angle: the build writes it as that angle, or
+                # says what it leaves out, and so does the td_rules stage (ticket 291).
+                if is_a_turn(f"{family.value}:{type_name}", param_name):
                     continue
                 spec = self.registry.get_operator(family, type_name)
                 current = spec.current_name(param_name) if spec else None

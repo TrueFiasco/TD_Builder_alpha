@@ -36,6 +36,9 @@ The rules, all read from the operator's own records in the KB:
                value goes to the one field of a block that has one (``expr0expr``,
                ``merge0sop``), else it is left out.
   a parameter  of the same name wins: ``scale`` of a Geometry COMP is one.
+  a turn       on an operator with one angle (``core/one_plane.py``, ticket 291): ``rz`` is
+               that angle, ``rx`` and ``ry`` are left out. The one rule that also holds for
+               a list, and for a Transform TOP without a knowledge base.
 
 A list is no value of this rule: ``menu_values.split_list`` splits it (ticket 254). Nor is an
 item of a list operator (``pt0pos`` of a Line POP), which ``core/item_lists.py`` judges. Without
@@ -47,6 +50,7 @@ import json
 from typing import NamedTuple, Optional
 
 from . import item_lists as _items
+from . import one_plane as _one_plane
 from . import param_names as _names
 from . import repeating_blocks as _blocks
 
@@ -69,11 +73,14 @@ class Place(NamedTuple):
                 group, or the fields of the counter's block 0, to give values instead
     ``group``   True for a group, False for a counter
     ``label``   the group's or the sequence's label in the KB
+    ``axis``    for a turn on an operator with one angle: the axis the name turns round. Its
+                ``label`` is then the operator's token
     """
     kind: str
     names: tuple
     group: bool
     label: str
+    axis: str = ""
 
 
 _index: dict = {}         # {token: (records, real codes, groups, counters)}
@@ -142,6 +149,10 @@ def place(td_type: str, name, value, expression: Optional[str] = None) -> Option
     """Where ``value`` (with ``expression``, the one it runs on, or None) goes when a design
     gives it under ``name`` on the operator with build token ``td_type``: None when it is
     written under ``name`` as it is, else a ``Place`` (the rules are this module's)."""
+    axis = _one_plane.axis(td_type, name)
+    if axis and not (axis == "z" and isinstance(value, (list, tuple, dict))):
+        return Place(PARTS if axis == "z" else NO_PLACE, (_one_plane.code_of(td_type),),
+                     False, td_type, axis)
     if not isinstance(name, str) or isinstance(value, (list, tuple, dict)) \
             or _items.is_item(td_type, name):
         return None
@@ -194,6 +205,8 @@ def sentence(owner, given, written, value, expression, where: Place) -> str:
     ``written`` the name it stands for (another one when the design gives a label)."""
     named = f'"{given}"' if str(given) == str(written) else f'"{given}" ({written})'
     shown = _shown(value, expression)
+    if where.axis:
+        return f"'{owner}': {_one_plane.name_sentence(where.label, named, where.axis, shown)}"
     if where.group:
         return (f"'{owner}': {named} stands for {_listed(where.names)} together, and one "
                 f"value has no one meaning for all of them, so {shown} was left out. Give "

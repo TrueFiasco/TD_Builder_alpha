@@ -276,9 +276,7 @@ USER_FRIENDLY_ALIASES = {
         "scaley": "sy",
         "translatex": "tx",
         "translatey": "ty",
-        "rotatex": "rx",
-        "rotatey": "ry",
-        "rotatez": "rz",
+        # no row for a turn: its one angle is core/one_plane.py's (ticket 291)
     },
 
     # Composite TOP

@@ -34,6 +34,7 @@ from . import custom_pars as _custom_pars
 from . import design_parts as _parts
 from . import item_lists as _item_lists
 from . import menu_index as _menu_index
+from . import one_plane as _one_plane
 from . import param_groups as _groups
 from . import param_names as _names
 from . import param_values as _values
@@ -81,6 +82,9 @@ INDEXED_PARAMS = {
     'const': 'const',
     'fills': 'fills',
 }
+# ``rotate: [0, 0, 45]`` on an operator with one angle (core/one_plane.py, ticket 291): the
+# walk goes on as if that one value had been given alone. No ``Entry`` has this kind.
+ONE = "one"
 
 
 class Entry(NamedTuple):
@@ -124,12 +128,17 @@ def is_resolution(param_name) -> bool:
 _ALSO_ONE_FIELD = ("size", "rotate", "offset")
 
 
-def list_needs(param_name, value) -> Optional[str]:
+def list_needs(param_name, value, token: str = "") -> Optional[str]:
     """What a list given for a parameter of several fields has too few values for, as the
     end of a sentence, or None. A vector takes two values and more: ``t`` of a Transform TOP
     has two fields, and a colour may leave its alpha out. With fewer the build would write
-    the list as text under a name that is no parameter (ticket 213)."""
+    the list as text under a name that is no parameter (ticket 213). An operator (``token``)
+    with one angle takes a list of one for it (ticket 291)."""
     lower = str(param_name).lower()
+    if lower in _one_plane.LISTS and len(value) < 2 and _one_plane.code_of(token):
+        return None if value else (
+            f"{token} turns in one plane: write its one angle without the list: "
+            f"{{\"{_one_plane.code_of(token)}\": 45}}.")
     if is_resolution(param_name) and len(value) < 2:
         return "It needs two numbers, the width and the height: [1280, 720]."
     if lower in VECTOR_PARAMS and len(value) < 2:
@@ -161,6 +170,8 @@ def _fields_here(param_name, names, token: str) -> tuple:
     the KB lists them: twice ``tx`` and ``ty`` for ``t`` of a Transform TOP; none and
     ``size`` for ``size`` of a Blur TOP. Both empty where the KB does not say, or lists
     only a later one of the names (``v`` of the Point SOP)."""
+    if str(param_name).lower() in _one_plane.LISTS and _one_plane.code_of(token):
+        return (), (_one_plane.code_of(token),)
     try:
         listed, its_own = _names.codes_of(token), _names.fields_of(token)
     except (OSError, ValueError):
@@ -178,7 +189,11 @@ def left_over(param_name, value, token: str) -> Optional[tuple]:
     More than the operator ``token`` has, which only the KB says: a warning, since the KB's
     lists of parameters do not refuse a design yet (ruling of 23 December 2026, ticket 83).
     The sentence names the fields this operator has, or says how the build splits the list
-    where the KB does not know them."""
+    where the KB does not know them. A list for a turn on an operator with one angle has a
+    sentence of its own (``core/one_plane.py``, ticket 291): a warning."""
+    turn = _one_plane.turn(token, param_name, value)
+    if turn is not None:
+        return (_one_plane.list_sentence(token, turn), False) if turn.left else None
     names = component_names(param_name, value, token)
     if names is None:
         return None
@@ -221,10 +236,14 @@ def _with_its_alpha(names: tuple, token: str) -> tuple:
 def split_list(param_name, value, token: str) -> Optional[tuple]:
     """How the build splits a list given for a parameter of the operator ``token``:
     (``RESOLUTION``, ``VECTOR`` or ``INDEXED``, the names it goes by as ``Entry.names`` has
-    them). None for a value that is no list, and for a list the build writes as one text."""
+    them; ``ONE``, the one name). None for a value that is no list, and for a list the build
+    writes as one text."""
     if not isinstance(value, (list, tuple)):
         return None
     lower = str(param_name).lower()
+    turn = _one_plane.turn(token, param_name, value)
+    if turn is not None:
+        return ONE, (turn.code,)
     if is_resolution(param_name):
         return RESOLUTION, ("resolutionw", "resolutionh")
     if lower in VECTOR_PARAMS and len(value) > 1:
@@ -242,6 +261,8 @@ def component_names(param_name, value, token: str) -> Optional[tuple]:
     if split is None:
         return None
     kind, names = split
+    if kind == ONE:
+        return names * len(value)
     return tuple(f"{names[0]}{i + 1}" for i in range(len(value))) if kind == INDEXED else names
 
 
@@ -292,14 +313,29 @@ def _walk(params: dict, td_type: str, op_type: str, owner: str, *, resolve=None,
                 raise
             continue
         split = split_list(param_name, param_value, td_type)
-        if split is not None:
+        if split is not None and split[0] == ONE:
+            # The one angle the list gives, as if it had been given alone. What the list has
+            # besides is named by left_over.
+            angle = _one_plane.turn(td_type, param_name, param_value).value
+            raw = _values.is_raw(angle)
+            for_all = inline_expression
+            try:
+                param_value, inline_expression, promote = _values.value_and_expr(
+                    owner, param_name, angle)
+            except ValueError:
+                if strict:
+                    raise
+                continue
+            inline_expression = inline_expression or for_all
+        elif split is not None:
             yield Entry(split[0], param_name, "", param_value, inline_expression, split[1])
             continue
 
         # The name it is written under: the KB-derived resolver, then the sibling rule
         # (core/param_names.py).
-        td_param_name = _names.written_name(op_type, td_type, param_name, fed_codes_lower,
-                                            resolve)
+        td_param_name = (split[1][0] if split is not None else
+                         _names.written_name(op_type, td_type, param_name, fed_codes_lower,
+                                             resolve))
 
         if re.search(r"\s", str(td_param_name)):
             # no parameter of TouchDesigner has a space in its name: the line would be junk

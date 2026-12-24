@@ -696,7 +696,7 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
                 if one:
                     said.append(f"'{node.name}': parameter '{pname}' is {str(given)[:80]}. {one}")
                 continue
-            needs = menu_values.list_needs(pname, value)
+            needs = menu_values.list_needs(pname, value, token)
             if needs:
                 said.append(f"'{node.name}': parameter '{pname}' is {str(list(value))[:80]}. "
                             f"{needs}")

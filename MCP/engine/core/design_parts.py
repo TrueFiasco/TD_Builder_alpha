@@ -292,8 +292,9 @@ class Parts:
                    the design with them, a build stops on them
     ``notes``      one sentence for each entry of ``table_data`` that is ``null`` or an
                    empty text and leaves a table empty: a warning in both tools
-    ``left_over``  one sentence for each list with more values than its operator has fields
-                   (``menu_values.left_over``, ticket 242): a warning in both tools
+    ``left_over``  one sentence for each list with more values than its operator has fields,
+                   or written under names it does not have (``menu_values.left_over``,
+                   ticket 242): a warning in both tools
     ``texts``      every text and every set of rows, with the DAT that holds it
     ``given``      {id(a DAT of the design): text or rows}: the text of the operator that
                    links this DAT, which carries none of its own; or the helper's default
@@ -685,6 +686,8 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         parts.problems.extend(_form_problems(tree))
         parts.problems.extend(_design.standalone_problems(tree.network))
         parts.problems.extend(_names_not_taken(tree))
+        from . import dat_files                      # it reads this module
+        parts.problems.extend(dat_files.unusable(tree))
         wrong = table_data_problem(tree.network.get("table_data"))
         parts.problems.extend([wrong] if wrong else [])
         parts.problems.extend(_same_name_problems(tree))

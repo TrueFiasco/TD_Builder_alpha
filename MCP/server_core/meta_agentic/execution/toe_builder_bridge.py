@@ -274,6 +274,8 @@ _ITEM_LISTS = _import_engine_core("item_lists", "take")
 _LAYOUT = _import_engine_core("node_layout", "auto_positions")
 # What a build of a design has to write, and the check that it did (ticket 78).
 _PARTS = _import_engine_core("design_parts", "settle")
+# The names TouchDesigner takes for an operator (ticket 209).
+_OP_NAMES = _import_engine_core("op_names", "legal_name")
 # Where a new operator starts on a parameter the design leaves out (ticket 101).
 _STARTS = _import_engine_core("starting_values", "write")
 # Which parameters name a file or a folder, measured on 2025.33550 (ticket 128).
@@ -674,7 +676,7 @@ def _checked_relative_file(op_name: str, path, output_dir: Path) -> str:
 
 def _table_text(rows) -> str:
     """Table rows (list of lists) as the tab-separated text a Table DAT file holds."""
-    return "".join("\t".join(str(c) for c in row) + "\n" for row in rows)
+    return "".join("\t".join(_PARTS.cell_text(c) for c in row or []) + "\n" for row in rows)
 
 
 class ToeBuilderBridge:
@@ -1052,9 +1054,10 @@ class ToeBuilderBridge:
             self._warn(sentence)
 
     def _listed_roots(self) -> tuple:
-        """The names a listed expression may call the top level: project1, or the name of
-        the file being built."""
-        return ("project1", (self._artifact or "").rpartition(".")[0])
+        """The names a listed expression may call the top level: project1, the name of the
+        file being built, or the one its component has in a .tox (core/op_names.py)."""
+        name = (self._artifact or "").rpartition(".")[0]
+        return ("project1", name, _OP_NAMES.legal_name(name))
 
     def _write_system_files(self):
         """Write root-level system files for a `.toe` project (Round-4 #8 — make `.toe`
@@ -3241,11 +3244,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         """
         import struct
 
-        # Ensure rows is 2D list
-        if not rows:
-            rows = [[""]]
-        if not isinstance(rows[0], list):
-            rows = [[str(cell) for cell in rows]]
+        rows = _PARTS.table_cells(rows or [[""]])
 
         num_rows = len(rows)
         num_cols = max(len(row) for row in rows) if rows else 1
@@ -3254,7 +3253,7 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
         cell_data = bytearray()
         for row in rows:
             for col_idx in range(num_cols):
-                cell = str(row[col_idx]) if col_idx < len(row) else ""
+                cell = row[col_idx] if col_idx < len(row) else ""
                 cell_bytes = cell.encode('utf-8')
                 cell_len = len(cell_bytes)
 

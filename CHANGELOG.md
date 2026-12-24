@@ -96,6 +96,22 @@
     that gives no list at all is refused as before, and the sentence shows the `null`.
   - A `palette` key at the top of a design is refused by `td_validate` in the build's
     sentence; also when it stands inside or beside `network_design`.
+- **Four more values in a design that passed as something else** (ticket 213).
+  `td_validate` called these designs valid; the build wrote something they did not say, or
+  ended with an internal error. Both tools now give one answer, at any depth.
+  - `null` or an empty text given as an expression (`"expressions": {"period": null}`, or
+    an entry of a list of expressions) wrote `period 0`. It says that no expression is
+    given: a value the design gives for that parameter stands, and with none the parameter
+    is refused by name.
+  - A list with fewer than two values for a parameter of several fields (`"t": [5]`,
+    `"t": []`) was written as text under the group's name. It is refused with the number of
+    values it needs and the names of the fields; so is an empty list for `fromrange` and
+    the other numbered parameters. Two values stay valid: `t` of a Transform TOP has two.
+  - An entry among the operators or containers that is no object (`"operators": [null]`)
+    is refused by its place, `operators[0].operators[1]`, in one sentence, before a file is
+    written.
+  - A Table DAT cell given as `null` is an empty cell; it was written as the word `None`.
+    `null` in the place of a row is an empty row.
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"
@@ -2916,6 +2932,18 @@
   only a part does not show it by its size: build again any project with a space, an umlaut
   or another letter outside ASCII in the name of a container or an operator, and any `.tox`
   with one in its own name.
+- **Names TouchDesigner does not take** (ticket 209, second half). A project may have any
+  name a file can have: `My Show.tox` and `Bühne.tox` keep it, and the component inside gets
+  a name TouchDesigner takes, with an underscore for every other character (`My_Show`,
+  `B_hne`). A line under `adjusted` says so. A `.toe` holds `/project1` and needed no change.
+  A name inside the design is refused by `td_validate` and by both builds, for operators,
+  containers and palette components at every depth, in one sentence that gives the place and
+  a name that works: `Operator name 'Audio Analysis' cannot contain spaces (containers[0]).
+  ... Name it 'Audio_Analysis'`. Before, `td_validate` looked at the top level only and only
+  for spaces, and a build looked at no name. The rule is TouchDesigner's own, letters A to Z,
+  digits and underscores, and stands in `engine/core/op_names.py`. So `noise-1` and `noise.1`
+  are refused as well: they pack, but TouchDesigner makes no operator of that name. The
+  warning for a name that starts with a digit is gone, because TouchDesigner takes `1noise`.
 - **A rebuild into a OneDrive folder works** (ticket 71). Every build leaves its
   working folder `<name>.toe.dir` / `<name>.tox.dir` and its `.toc` beside the output
   (the agent-eval scorer and the builder tests read them; that stays as it was), and the

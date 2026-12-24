@@ -45,6 +45,10 @@ Packing needs TouchDesigner's `toecollapse` program (found in its default folder
 and the command names the step to do by hand. It names that step only for a project this run wrote, and
 says so when the packed file beside it is from before this run.
 
+The name of the file may hold any characters. The component inside a `.tox` gets an underscore for each
+one TouchDesigner does not allow (`My Show.tox` holds `My_Show`), and `adjusted` says so. A name inside
+the design may hold letters A to Z, digits and underscores; any other is refused.
+
 The packed file is read back with `toeexpand`, which comes with `toecollapse`: a file that lacks a part
 of the project is removed, and the answer names the part.
 

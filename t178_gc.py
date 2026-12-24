@@ -27,6 +27,29 @@ def _watch(phase, info):
 
 
 gc.callbacks.append(_watch)
+if os.environ.get("T178_GC", "").startswith("set-"):      # set-700-10-100: these thresholds
+    gc.set_threshold(*map(int, os.environ["T178_GC"].split("-")[1:]))
+
+
+def _peak():
+    """MB: the most memory this process ever had (working set, commit)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class Counters(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("faults", wintypes.DWORD)] + [
+                (n, ctypes.c_size_t) for n in ("peak_ws", "ws", "a", "b", "c", "d", "page", "peak_page")]
+        c = Counters()
+        c.cb = ctypes.sizeof(c)
+        k = ctypes.WinDLL("kernel32")
+        k.GetCurrentProcess.restype = wintypes.HANDLE
+        k.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
+        k.K32GetProcessMemoryInfo(k.GetCurrentProcess(), ctypes.byref(c), c.cb)
+        return [round(c.peak_ws / 2**20), round(c.peak_page / 2**20)]
+    except (ImportError, AttributeError, OSError, ValueError):
+        import resource
+        return [round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024), 0]
 
 
 @pytest.hookimpl(trylast=True)
@@ -47,6 +70,6 @@ def pytest_runtest_logstart(nodeid, location):
 
 def pytest_terminal_summary(terminalreporter):
     said = {f"{when}, generation {g}": [n, round(s, 1)] for (when, g), (n, s) in sorted(_sums.items())}
-    terminalreporter.write_line("t178 gc: " + json.dumps({"threshold": gc.get_threshold(), **_marks, **said}))
+    terminalreporter.write_line("t178 gc: " + json.dumps({"threshold": gc.get_threshold(), "peak MB": _peak(), **_marks, **said}))
     terminalreporter.write_line(f"t178 gc: {len(_long)} pauses over 0.1 s, the longest: " + json.dumps(
         sorted(_long, key=lambda x: -x[2])[:12]))

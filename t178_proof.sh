@@ -23,6 +23,12 @@ case "$LANE" in
     printf '@echo off\r\n(for /L %%%%i in (1,1,12) do @echo a stand-in) > "%%~dpn1"\r\n' > "$RUNNER_TEMP/pack/toecollapse.cmd"
     cat "$RUNNER_TEMP/pack/toecollapse.cmd"
     TD_TOECOLLAPSE="$T/pack/toecollapse.cmd" T178_OUT="$OUT/t178-$LANE.json" python -m pytest $ALL -q -p t178_measure --durations=60 ; bad=$? ;;
+  hermgcset*|gcset*)   # the collector's settings in turn on this one machine
+    case "$LANE" in hermgcset*) M="$NOKB"; N=2 ;; *) M="requires_kb or not requires_kb"; N=1 ;; esac
+    for i in $(seq 1 $N); do for how in $FILES; do
+      T178_GC=$how python -m pytest $ALL -m "$M" -q -p t178_gc -p t178_sums > "$OUT/gc-$how-$i.txt" 2>&1 || { bad=1; tail -60 "$OUT/gc-$how-$i.txt"; }
+      grep -E "^SUMS| in [0-9.]+s|^t178 gc: " "$OUT/gc-$how-$i.txt" | cut -c1-700 | sed "s/^/GC $how $i: /"
+    done; done ;;
   gc-*)       T178_GC="${LANE#*-}" python -m pytest $ALL -q -p t178_gc ; bad=$? ;;
   hermgc-*)   T178_GC="${LANE#*-}" python -m pytest $ALL -m "$NOKB" -q -p t178_gc ; bad=$? ;;
   tmpf-*)     python -m pytest $ALL -q -o tmp_path_retention_policy=failed ; bad=$? ;;

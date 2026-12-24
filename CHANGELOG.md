@@ -168,8 +168,19 @@
     say so. The count behind it: in 2,498 recorded designs 25 TOPs give a size without the
     menu, 24 of them both numbers; in 213 of TouchDesigner's own example files 743 TOPs hold
     a size, none of them one number alone.
-  - Written once, in `MCP/engine/core/menu_values.py` (`with_size_menu`, `size_findings`).
-    `td_convert` and the reader of a `.toe` or `.tox` file add nothing.
+  - Ticket 290: a list in an object, `"resolution": {"value": [64, 32]}`, is that size too. A
+    text, one number or an expression for `resolution` (`"64x32"`, `512`) is refused with the
+    two names to give it by: it was written as a line for a parameter no TOP has. (The ZED SOP
+    and the ZED POP have a `resolution`, one number, and keep it.) The warning names the place
+    of the TOP (`c/l1`), and says the same thing once for all the TOPs it holds for.
+  - A design made out of a file builds what the file meant (ticket 290). A file leaves out a
+    menu that stands at its default, so its TOP with two numbers and no menu has its input's
+    size; the design read from it now says `outputresolution` `useinput`, where the build took
+    the two numbers for a wish and wrote `custom`. In 213 of TouchDesigner's own
+    example files 480 TOPs hold their size so, 10 of them behind a wire. A design somebody
+    wrote is not changed on the way through `td_convert`.
+  - Written once, in `MCP/engine/core/menu_values.py` (`with_size_menu`, `size_findings`,
+    `with_menu_of_a_file`).
 - **A component's extension is written as the text it is** (ticket 246). `"ext0object":
   "op('./MyExt').module.MyExt(me)"`, the form the guide pages give, was taken for an expression
   because of the `op(` in it and written in expression mode. TouchDesigner runs the text of
@@ -1462,6 +1473,19 @@
     half (`kb_build/corrections_data/starting-values-2025.33550.json`).
 
 ### Added
+- **What only TouchDesigner can make is not said to be missing** (ticket 290). The warning for
+  an operator name that finds nothing (ticket 219) spoke of two right designs: a name inside a
+  component that its `externaltox` parameter fills while the design lists something in it, and
+  the copies a Replicator COMP makes when the project runs (`item1/out1`), where it advised the
+  hidden master in their place. Now one rule says that something else fills a component, for
+  the wires, the flags and the names (`filled_elsewhere` in `MCP/engine/core/wires.py`; a
+  `clone` or `externaltox` with nothing in it, `{"value": ""}` or `" "`, fills nothing), and a
+  name that begins with a Replicator's `opprefix` in the network of its `destination` is not
+  judged; any name is not, where the design gives one of these as an expression.
+- **A component named by something that is no text is refused in one sentence at every level**
+  (ticket 290). `"palette": ["bloom"]` inside a component ended `td_validate` in a Python error,
+  and the build at every level ("internal error"); `"external_tox": ["fx.tox"]` was built with
+  the list as its file name. Both tools now say what `td_validate` said at the top level.
 - **An operator named in a parameter that finds nothing is named** (ticket 219; a warning in
   `td_validate` and in every build, no design refused). `"material": "../mat1"` on a Geometry
   COMP beside `mat1` finds nothing in TouchDesigner, which gives no error and no warning, and

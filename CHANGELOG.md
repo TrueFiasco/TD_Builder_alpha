@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Changed
+- **The server says which knowledge base is really there, and what to do when it does not
+  match** (ticket 313). `KB/manifest.json` comes with the code, the large files with the
+  download: after a `git pull` alone the manifest names the new release, and the server
+  called the old files a match. It now asks the download's receipt. A mismatch carries one
+  sentence that says what to renew (`compat.what_to_do` in `get_server_info`, and the
+  warning at the start). A number with a suffix (`0.3.0-beta.1`) counts as the number before
+  it; it read as "unknown". A test holds the numbers this repository ships together: server,
+  package, `KB/manifest.json` and `scripts/vector_db_release.json`.
 - **Every operator made for two families takes its source from a wire** (ticket 286). Seven
   did (SOP to CHOP, CHOP to TOP ...). The wire into the other nine was refused: CHOP, SOP,
   TOP and DAT to POP, DAT to SOP, and POP to CHOP, SOP, TOP and DAT. The build turns it into

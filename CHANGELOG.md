@@ -930,9 +930,9 @@
     could leave another operator than the file says.
   - *The root listed as an operator* (`/project1` beside `/project1/n`) built an empty component of that
     name in the root.
-  - A file `td_convert` wrote is read as before. In the other direction one path changes: an operator
-    called like the root is written with the root in front (`/project1/project1`), since its file was
-    the same as one that lists its root.
+  - In the other direction one path changes: an operator called like the root is written with the root
+    in front (`/project1/project1`), since `/project1` beside `/project1/a` is a file that lists its
+    root. An older file with both is refused; any other `td_convert` wrote is read as before.
 - **The skill's `offline.md` names the right script for an expanded folder** (ticket 187):
   `td_validate_expanded.py`, not `td_validate.py`, which takes a design and answered "Permission
   denied" for a folder. It has a row of its own for checking a design.

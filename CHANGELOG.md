@@ -3395,8 +3395,10 @@
   is never there after loading: Base, Geometry, Null, Blend, Container and Text COMPs, by
   either parameter, and TouchDesigner's log names it only for a Base COMP. Both tools wrote it
   with the warning "was not checked". They refuse it now in one sentence, before a file, with
-  the way that was read to work for all six: the target's file in the `external_tox` field, or
-  a clone's In and Out ops listed inside it as well. `s` into `t/in1` was refused by
+  the way that was read to work: the target's file in the `external_tox` field (all six), or a
+  clone's In and Out ops listed inside it as well (Base, Geometry, Container). The refusal
+  holds for the other objects and panels of ticket 231 too (Camera, Light, Button, ...), which
+  were not read one by one. `s` into `t/in1` was refused by
   `td_validate` at the top level only, and the build wrote the parent wire in its place; so
   did an empty `s`. `s` into `t` is refused where the two types have no parent wire (two Base
   COMPs, an object and a panel). A type that was not read (Engine, Window, ...) is written as

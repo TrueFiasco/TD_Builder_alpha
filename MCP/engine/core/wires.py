@@ -1037,7 +1037,8 @@ def never_joined(lbl: str, source: Tuple[str, Optional[str]], target: Tuple[str,
     """A wire of data between two components that parameters fill. Read in TouchDesigner
     2025.33550 for Base, Geometry, Null, Blend, Container and Text COMPs, by ``externaltox``
     and by ``clone``: it is never there after loading, and with ``way`` (``_way_for_data``) it
-    is (ticket 299). Each end as in ``_fills``."""
+    is (ticket 299; for a clone read of Base, Geometry and Container). Said of every type
+    ``_sort_of`` knows. Each end as in ``_fills``."""
     return (f"Connection {lbl} joins two components that are filled from elsewhere: "
             f"{_fills(source, target)}. TouchDesigner drops a wire of data between them without "
             f"an error. {way}")

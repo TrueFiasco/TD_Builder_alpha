@@ -228,6 +228,12 @@ def _loads(ref, **more):
     return {"name": "part", "type": "base", "family": "COMP", "external_tox": ref, **more}
 
 
+def _names_it(switch, **more):
+    """A component that names the file in its parameters, with "Enable External .tox"."""
+    return {"name": "part", "type": "base", "family": "COMP",
+            "parameters": {"externaltox": "glow.tox", "enableexternaltox": switch}, **more}
+
+
 ITSELF = {
     "by its name": [_loads("glow.tox")],
     "with a dot in front": [_loads("./glow.tox")],
@@ -239,16 +245,25 @@ ITSELF = {
                             "operators": [_loads("glow.tox")]}],
     "under the other key": [{"name": "part", "type": "base", "family": "COMP",
                              "externaltox": "glow.tox"}],
-    "by the parameter": [{"name": "part", "type": "base", "family": "COMP",
-                          "parameters": {"externaltox": "glow.tox", "enableexternaltox": True}}],
+    "by the parameter": [_names_it(True)],
+    "switched on by a number": [_names_it(1)],
+    "switched by an expression": [_names_it({"expr": "me.digits == 1"})],
+    "beside one of its name that is switched off": [
+        {"name": "a", "type": "base", "family": "COMP", "operators": [_names_it(False)]},
+        _names_it(True)],
+    "by the field, which switches it on": [
+        _loads("glow.tox", parameters={"enableexternaltox": False})],
     "as it is written": [{"name": "part", "type": "base", "family": "COMP",
                           "parameters": {"externaltox": {"raw": "./glow.tox"}}}],
     "in an Engine COMP": [{"name": "part", "type": "engine", "family": "COMP",
                            "parameters": {"file": "glow.tox"}}],
+    "in an Engine COMP, whose file has no switch": [
+        {"name": "part", "type": "engine", "family": "COMP",
+         "parameters": {"file": "glow.tox", "enableexternaltox": False}}],
 }
 # The build looks the name of a parameter up in the KB.
-WAYS = [pytest.param(how, marks=pytest.mark.requires_kb if "parameters" in ops[0] else ())
-        for how, ops in ITSELF.items()]
+WAYS = [pytest.param(how, marks=pytest.mark.requires_kb if '"parameters"' in json.dumps(ops)
+                     else ()) for how, ops in ITSELF.items()]
 
 
 def _in(folder, design):
@@ -271,6 +286,30 @@ def test_a_component_is_not_written_over_the_file_it_loads(tmp_path, packs, how,
     assert "glow.tox" in answer["message"] and "project_name" in answer["message"], answer
     assert "'part'" in answer["message"], answer
     assert _tree(tmp_path) == before
+
+
+HOLDERS = {
+    "by itself": lambda part: [part],
+    "in a component": lambda part: [{"name": "a", "type": "base", "family": "COMP",
+                                     "operators": [part]}],
+    "with operators inside": lambda part: [{**part, "operators": [_null("inside")]}],
+    "with operators that name it": lambda part: [part, {**_null("inside"), "parent": "part"}],
+}
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("holder, off", [
+    *[("by itself", off) for off in (False, 0, "off", "0", "false", {"raw": "off"},
+                                     {"value": False})],
+    *[(holder, False) for holder in list(HOLDERS)[1:]]])
+def test_a_component_with_loading_switched_off_loads_nothing(tmp_path, packs, holder, off):
+    """TouchDesigner takes what is in it from the built file: no reason to refuse the design.
+    The file that stood there is kept, like any other."""
+    _put(tmp_path, **{"glow.tox": "a person's component"})
+    answer = _built(tmp_path, "glow", "tox", {"operators": HOLDERS[holder](_names_it(off))})
+    copy_of = "Backup/glow.before-rebuild-1.tox"
+    assert any(copy_of in said for said in answer["warnings"]), answer
+    assert (tmp_path / copy_of).read_text(encoding="utf-8") == "a person's component"
 
 
 @pytest.mark.parametrize("source, refused", [("project", True), ("user", False)])

@@ -601,6 +601,24 @@ def _twice_warning(name: str, code: str, dropped: list, kept) -> str:
             f"last, {str(kept)[:40]}, was written.")
 
 
+def _component_files(td_type: str, lines: list) -> list:
+    """The component files a node with these .parm lines loads when the built file is opened
+    (ticket 271): constants, for what an expression gives is not known here. None under
+    `externaltox` where `enableexternaltox` is switched off, in a word TouchDesigner is known
+    to read as off (param_name_resolver.resolve_menu_value); an expression may switch it on.
+    An Engine COMP's own `file` has no such switch."""
+    said = {}
+    for line in lines:
+        if line != "?":
+            code, mode, value = line.split(" ", 2)
+            said[code] = value if mode == "0" else None
+    codes = ["file"] if td_type == "COMP:engine" else []
+    if (said.get("enableexternaltox") or "on").lower() not in ("off", "0", "false"):
+        codes.append("externaltox")
+    found = [_FILES.named("File", said.get(code)) for code in codes]
+    return [path for path, _absolute in filter(None, found)]
+
+
 def _py_str_literal(s: str) -> str:
     """A single-quoted Python string literal for `s`, safe to embed in a TD parameter
     EXPRESSION that _parm_line then double-quotes for the .parm line (G6).
@@ -857,7 +875,7 @@ class ToeBuilderBridge:
         """One `adjusted` line: the design's name for a parameter was read as `written`."""
         self._adjusted[f"{owner}: {given} written as {written}"] = True
 
-    def _write_parm(self, path: str, lines: list, name: str):
+    def _write_parm(self, path: str, lines: list, name: str, td_type: str = ""):
         """Write a node's .parm file (`lines` from "?" to "?") with one line for each
         parameter, however many of the builder's steps gave it one (ticket 156): an empty
         link and the helper DAT docked for it, or a uniform and the parameter that holds it.
@@ -871,7 +889,9 @@ class ToeBuilderBridge:
             dropped = [v for v in values[:-1] if v not in ('""', values[-1])]
             if dropped:
                 self._warn(_twice_warning(name, code, dropped, values[-1]))
-        self._write_file(path, "\n".join(_last_of_each(lines)) + "\n")
+        lines = _last_of_each(lines)
+        self._loaded += [(name, tox) for tox in _component_files(td_type, lines)]
+        self._write_file(path, "\n".join(lines) + "\n")
 
     def _writer_params(self, op: dict, worked_out: dict, own=None, linked=None) -> dict:
         """The dictionary the parameter writer (_param_lines) gets for ``op``:
@@ -1263,7 +1283,7 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                                         container_path, parent_path, name)
         parm_lines += custom_lines
         parm_lines.append("?")
-        self._write_parm(f"{container_path}.parm", parm_lines, name)
+        self._write_parm(f"{container_path}.parm", parm_lines, name, td_type)
         if custom:
             self._write_custom_parameters(container_path, *custom)
 
@@ -1533,7 +1553,6 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
             comp_path = f"{container_path}/{name}".replace("project1/", "")
             self.external_components.append(
                 {"name": name, "path": comp_path, "tox": tox_ref, "td_type": td_type})
-            self._loaded.append((name, tox_ref))
             # Contents load from the .tox at runtime; create an empty dir to load into.
             (self.project_dir / f"{container_path}/{name}").mkdir(parents=True, exist_ok=True)
             # BUG-3: interface entry primed by _prepass_component_io; record the real path.
@@ -1768,7 +1787,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         parm_lines.extend(_left_out_lines(td_type, parm_lines))
 
         parm_lines.append("?")
-        self._write_parm(f"{full_path}.parm", parm_lines, name)
+        self._write_parm(f"{full_path}.parm", parm_lines, name, td_type)
 
         # BUG-3: wires INTO an external-tox comp -> TD-native compinputs block in
         # <name>.network (same machinery as palette placeholders; policy inside).
@@ -1844,8 +1863,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # Ticket 128: what the design's own constants name in a parameter of style File
         # or Folder, {path: (style, not relative, [the operator and parameter, ...])}.
         self._named_files = {}
-        # Ticket 271: (operator, path) of each component file the design loads. What an
-        # expression gives is not known here.
+        # Ticket 271: (operator, path) of each component file the built file loads.
         self._loaded = []
 
     def _note_named_file(self, name: str, td_type: str, code: str, value, style=None):
@@ -1864,8 +1882,6 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         if found is None:
             return
         path, absolute = found
-        if code == "externaltox" or (td_type, code) == ("COMP:engine", "file"):
-            self._loaded.append((name, path))
         owners = self._named_files.setdefault(path, (style, absolute, []))[2]
         if f"{name} {code}" not in owners:
             owners.append(f"{name} {code}")
@@ -2297,7 +2313,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                     lines.append(_parm_line(f"vec{idx}value{comp}", 0, v))
 
         lines.append("?")
-        self._write_parm(f"{full_path}.parm", lines, op.get("name", ""))
+        self._write_parm(f"{full_path}.parm", lines, op.get("name", ""), td_type)
 
     def _glsl_pop_uniform_lines(self, uniforms) -> list:
         """Build GLSL POP Vectors-page uniform .parm lines (BUG 4).
@@ -3115,7 +3131,6 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             parm_lines.append(_parm_line("externaltox", 49, "", expr))
         elif source == "project":
             parm_lines.append(_parm_line("externaltox", 0, tox_path))
-            self._loaded.append((target_name, tox_path))
         else:  # derivative (default)
             expr = f"app.samplesFolder + {_py_str_literal('/Palette/' + tox_path)}"
             parm_lines.append(_parm_line("externaltox", 49, "", expr))
@@ -3123,7 +3138,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         if spec.get("wrapper") and spec.get("subcompname"):
             parm_lines.append(_parm_line("subcompname", 0, str(spec["subcompname"])))
         parm_lines.append("?")
-        self._write_file(f"{full_path}.parm", "\n".join(parm_lines) + "\n")
+        self._write_parm(f"{full_path}.parm", parm_lines, target_name, inner_type)
 
         # Contents load from the external .tox at open; create the empty dir to load into.
         (self.project_dir / full_path).mkdir(parents=True, exist_ok=True)

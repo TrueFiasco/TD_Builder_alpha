@@ -4202,7 +4202,7 @@
   fails while it is packed leaves no broken `.toe` or `.tox` behind. A default build no longer says of another project's linked files that they "are
   not read". `.td_builder_written.json` has a new field, `links` (what each built file
   links now); a record without it is still read.
-- **A build keeps every file it did not make, and its name is the name of a file**
+- **A design build keeps every file it did not make, and its name is the name of a file**
   (ticket 271; behaviour change). The copies a rebuild keeps of a person's work, described
   in the next entry, were missing in these cases:
   - **A folder in `project_name`.** `shows/clock` replaced a person's `shows/clock.toe`
@@ -4223,7 +4223,8 @@
   - **A component that loads the file it is built into.** A `.tox` build named `glow` whose
     design loads `glow.tox` replaced that component with a file that loads itself. It is
     refused, however the path is written (`./Glow.tox`), for `external_tox`, the parameter
-    `externaltox`, a registered component of the project folder and an Engine COMP's `file`.
+    `externaltox`, a registered component of the project folder and an Engine COMP's `file`;
+    not where `enableexternaltox` is switched off, for then the component loads nothing.
   - **No `project_name`.** The file was named after the last four digits of the second, so
     of two builds in one second the second replaced the first. The name made up is now one
     that no file in the folder has.

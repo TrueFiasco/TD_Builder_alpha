@@ -127,7 +127,7 @@ flags =  {self._flags_tokens(parent_op, td_type)}parlanguage 0
                         op_type, container_path, component_name, parent_name)
                     parm_lines += custom_lines
                     parm_lines.append("?")
-                    self._write_parm(f"{container_path}.parm", parm_lines, parent_name)
+                    self._write_parm(f"{container_path}.parm", parm_lines, parent_name, td_type)
                     if custom:
                         self._write_custom_parameters(container_path, *custom)
 

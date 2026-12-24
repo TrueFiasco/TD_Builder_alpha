@@ -1570,8 +1570,11 @@
     corrected here, and in 247 of the 669 of the sweep, which sets every parameter of a type.
   - The warning for a parameter given more than once (ticket 211) names the operator's place
     (`c/n1`) as well.
-  - The rule found one printed example: the designer's guide showed `instanceop` on a Geometry
-    COMP without `instancing`, which gives no instances. It has the switch now.
+  - The rule found two printed examples in the designer's guide: `instanceop` on a Geometry
+    COMP without `instancing`, which gives no instances, and `attribscope` on a SOP to CHOP
+    without `custom`, which leaves the choice of attributes unread. Both have the switch now,
+    and so has the advice for a SOP to CHOP in `td_network_building.yaml` and
+    `td_problems.yaml`.
 - **The agent eval stops at a `.env` file that would change a run** (ticket 136, code
   review finding 48; eval harness only). The offline server loads a `.env` from the
   checkout, and a trial's server runs from there, so a line that changes the search or

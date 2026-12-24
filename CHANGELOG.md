@@ -340,7 +340,7 @@
   now. The UI expert's two chains carried nothing: their widgets are palette ones (`sliderVert`,
   output `valueOut`) wired through to the Out CHOP, and the page says that a Slider or Button
   COMP is built with only what the design lists inside it and is read with a Panel CHOP or
-  `op('fx1').panel.u`.
+  `op('fx1').panel.u`. The four designs in `td_glsl_templates.yaml` go through the tools too.
 - **The Python expert's extension patterns** (ticket 120, the expertise half of ticket 46;
   expertise data only, no skill text, no KB build input). `Agents/expertise/td_python.yaml`
   gains what a live check on TouchDesigner 2025.33550 found about extensions and the KB

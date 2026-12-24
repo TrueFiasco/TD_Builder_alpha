@@ -647,6 +647,21 @@
   with no such parameter gets the answer it got before, byte for byte: of the 2,006 designs
   of the design corpus, the 72 that changed differ in `files_needed` alone, and each sets a
   file parameter. The corpus snapshot now records `files_needed`.
+- **A DAT that reads its `file` keeps it** (ticket 154; behaviour change for five DATs, a
+  fix). Ticket 72's link took the `file` of every DAT as the DAT's own text. A File In DAT,
+  Media File Info DAT, MPCDI DAT, Clip DAT or File Out DAT whose design set `file` lost the
+  parameter in a default (standalone) build, the warning said "text embedded", and the
+  answer said self-contained; a linked build wrote it as a text file and linked it; and a
+  path that was not relative failed the build. Now only the nine DATs that hold their own
+  text in `file` (Text, Table and the seven Execute DATs, each with `syncfile` and
+  `loadonstart`; `DATS_WITH_OWN_TEXT_FILE` in `MCP/engine/core/param_names.py`, held
+  against the KB by a test) have a file link, as before. Every other DAT, and a DAT the list
+  does not know, writes `file` as the design gives it (its operator field `file` too), and
+  ticket 128's `files_needed` names a file it reads, a path that is not relative flagged
+  (File Out DAT writes its file, which is not listed). Of the 2,067 designs of the design
+  corpus, 10 build differently, each one of these DATs with `file` set (5 from Track A, 5
+  from the new tests); the 57 Text, Table and Execute DATs that set `file` build as before,
+  and no `td_validate` answer changed.
 - **The offline command line builds with the build `td_build_project` runs** (ticket 111;
   behaviour change for `Tools/offline Builder tools/td_build.py`; the tool's answers and files
   do not change). The command had a writer of its own that checked nothing and read a design

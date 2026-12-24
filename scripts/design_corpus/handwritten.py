@@ -1483,6 +1483,28 @@ def _component_wire_shapes():
     for value in ("/project1/geo1", "project1/geo1", "/p/geo1", "geo1/"):
         out[f"parent given as/the top level's geo1 as {value}"] = {"operators": [
             {"name": "geo1", "type": "geo", "family": "COMP"}, _null("n", parent=value)]}
+    # a component's extension: Python as the text of a parameter (ticket 246)
+    call, mod = "op('./MyExt').module.MyExt(me)", "me.mod.MyExt.MyExt(me)"
+    held = [{"name": "MyExt", "type": "text", "family": "DAT",
+             "text": "class MyExt:\n    def __init__(self, ownerComp):\n        pass\n"}]
+    for label, given in (
+            ("as the guide writes it", {"ext0object": call, "ext0name": "MyExt",
+                                        "ext0promote": True}),
+            ("two of them", {"ext0object": call, "ext1object": mod}),
+            ("the older name", {"extension1": mod, "promoteextension1": True}),
+            ("by its label", {"Object": call}),
+            ("a value object", {"ext0object": {"value": call}}),
+            ("a constant", {"ext0object": {"value": call, "mode": "constant"}}),
+            ("raw", {"ext0object": {"raw": call}}),
+            ("asked for as an expression", {"ext0object": {"expr": call}})):
+        out[f"extension/{label}"] = {"operators": [
+            {"name": "c1", "type": "base", "family": "COMP", "parameters": given,
+             "operators": held}]}
+    out["extension/a containers entry, params"] = {"containers": [
+        {"name": "c1", "params": {"ext0object": call}, "operators": held}]}
+    out["extension/two levels down"] = {"operators": [comp("outer", [
+        {"name": "c1", "type": "container", "family": "COMP", "parameters": {"ext0object": call},
+         "operators": held}])]}
     out["count/four levels deep"] = {
         "operators": [op("a"), comp("b", [op("x"), comp("deep", [op("y"), op("z")])])],
         "containers": [{"name": "box", "children": [op("k")], "containers": [

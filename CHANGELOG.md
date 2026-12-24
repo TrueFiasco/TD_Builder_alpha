@@ -1515,6 +1515,28 @@
   - *A file that is read keeps its flags*: written back they are the same bytes, and a design
     that `td_convert` makes from the canonical form names a flag that is off where a new
     operator has it on.
+- **A Button, Slider, Field, Table, Animation or Time COMP that will be empty is named**
+  (ticket 249). TouchDesigner puts operators into a new one: the label, the knob, the tables of
+  the keys, the Out op. A build writes the component and what the design lists inside it, so a
+  panel of sliders was valid, built with SUCCESS, and opened as bare rectangles. Of 98 designs
+  of the kind models send, 18 hold 88 such Button and Slider COMPs, most with a label that is
+  never shown. TouchDesigner's own `clone` line does not help: read in 2025.33550, the component
+  stays empty when the file opens.
+  - *Both tools warn*, in the same words (`COMPONENT_BUILT_EMPTY` in `td_validate`): one sentence
+    per type, at every depth and in `containers`. It names what works: the palette's widget
+    (`{"name": "speed", "palette": "sliderVert"}`, and which others there are, from the palette
+    list), a Text COMP inside as the label, a component TouchDesigner saved as a `.tox`. And it
+    says what needs no change: `op('speed').panel.u` or a Panel CHOP, which is where
+    TouchDesigner's own inside takes the value from.
+  - *A wire of data out of one* is refused with the ways that have an output (a Text COMP has
+    none), now also when it stands in `containers`, has TouchDesigner's own `clone`, or is spelled
+    `Slider COMP` (ticket 236 refused the others). By its name alone into another panel it is the
+    parent wire, and stays.
+  - *Nothing is said* of one that lists something inside, that loads a `.tox`, or that clones a
+    component of the design, which was not read. A Geometry, Camera or Light COMP is there to be
+    filled, and an Annotate COMP fills itself.
+  - *The `control_panel` pattern* of the guidance showed such a slider and button. It shows the
+    palette's widgets now, and a test asks the rule about every pattern.
 - **A parameter a design leaves out starts where a new operator starts** (ticket 101, the
   builder half; it takes effect with a KB that holds `starts_at`, which the published KB
   0.2.2 does not, so no build changes until the next KB is in use). TouchDesigner gives a
@@ -3307,6 +3329,38 @@
   text), which both tools refused. So is what a COMP gets from its `externaltox` or `clone`
   parameter, which nobody can see in the design (`td_validate` refused that at the top
   level).
+- **`c/out1` stays `c/out1` when a parameter fills the component `c`** (ticket 236).
+  `noise1/out1` is `noise1`, and the build shortened the name the same way for a COMP whose
+  `externaltox` or `clone` parameter gives it its content. `c/out1` and `c/out2` were both
+  written as `c`, which is no output; `td_validate` said valid, the build SUCCESS. Only
+  `out1`, `out2` and so on were hit, the names Out operators have by default: `c/picOut` was
+  right. Now each output is written as given, at every level, and into a conversion
+  operator's parameter (`op('c/out1')`, also `op('../c/out1')`, which both tools refused).
+  Both tools warn that the wires were not checked, in one sentence that names the parameter.
+  The `file` parameter of an Engine COMP counts too. The `external_tox` field, whose file
+  the build reads, is as it was.
+  *Into an empty component* such a wire is refused, `c/out1` to `d` and to `d/in1`, as every
+  wire of data into one is: the family of an output nobody can see kept both tools quiet.
+  *Into another component that a parameter fills* it is written as given, and both tools say
+  that nobody checked it: the rule of ticket 231, which this ticket had refused at first. No
+  file with such a wire was read in TouchDesigner. That warning, and the one about a parent
+  wire that may have been meant for data, name the parameter that fills each end now (they
+  said `"externaltox", "clone"` of any), and a clone or an Engine COMP is told to list its In
+  and Out ops inside it, no longer to name a `.tox` in a field it cannot use.
+  *One name in two parents* of the `"parent"` form of a `.tox`: a Noise TOP `q/c` beside a
+  filled component `p/c` stays an operator without outputs of its own, and the other way
+  round. A component `q/c` that lists its Out op, beside a `p/c` that lists nothing, is judged
+  by that Out op, whichever of the two the design lists first; `q/c` alone was refused when
+  `p/c` came first. Two that both list operators are ticket 284's.
+  *A Slider, Button, Field, Table, Animation or Time COMP* is filled by TouchDesigner when it
+  makes one, and empty in a built file. Named as a source it was refused with "Add an Out op
+  inside", which was then valid, SUCCESS, and carried nothing. The sentence says so and gives
+  the palette's widget (`sliderVert`, `buttonToggle`, `fieldString`, each with `valueOut`), or
+  for the other three what to list. *A wire into a clone or an Engine COMP* is refused with the
+  way that works: list its In and Out ops inside it as well, as TouchDesigner's own files do.
+  *A component that nothing fills has no outputs*: `c/out1` from an empty Base or Camera
+  COMP was valid and written as `c`. Both tools refuse it now, as they refuse `c` alone,
+  except as the parent wire of a 3D scene (ticket 231).
 - **The wires of the `"parent"` form of a `.tox` get one answer** (ticket 204). An
   operator of the design's own list may name the component it goes into, `"parent": "p"`.
   The build wrote a wire from such an operator to one outside `p`, and one into `p`, and

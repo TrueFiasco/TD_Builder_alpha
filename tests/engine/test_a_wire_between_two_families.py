@@ -285,15 +285,17 @@ def test_that_parameter_is_one_the_operator_has(optype, parameter):
 
 @BOTH
 @pytest.mark.parametrize("target", ["c", "c/in1"])
-@pytest.mark.parametrize("own", [{"parameters": {"externaltox": "x.tox"}},
-                                 {"expressions": {"clone": "op('../master')"}}],
-                         ids=["externaltox", "clone"])
-def test_a_component_a_parameter_fills_takes_no_wire_here(tmp_path, own, target, mode):
+@pytest.mark.parametrize("own,way", [
+    ({"parameters": {"externaltox": "x.tox"}}, 'Give the file in the "external_tox" field'),
+    ({"expressions": {"clone": "op('../master')"}}, "List its In and Out ops inside it")],
+    ids=["externaltox", "clone"])
+def test_a_component_a_parameter_fills_takes_no_wire_here(tmp_path, own, way, target, mode):
     """The build writes the wire onto the component itself, where TouchDesigner drops it
-    (BUG-3). The "external_tox" field is the form whose In ops the build reads."""
+    (BUG-3). The "external_tox" field is the form whose In ops the build reads; a clone has
+    no file to give there (ticket 236)."""
     design = {"operators": [N, _op("c", "base", "COMP", **own)], "connections": [_wire("n", target)]}
     said, = _found(design)
-    assert said["families"] == ("TOP", "COMP") and '"external_tox" field' in said["sentence"]
+    assert said["families"] == ("TOP", "COMP") and way in said["sentence"]
     with pytest.raises(ValueError):
         _write(tmp_path, design, mode)
     assert not list(tmp_path.rglob("*.n"))

@@ -434,8 +434,9 @@ Example: If plan matched `audio_reactive_visuals`, create:
 ## Output Format
 
 ```yaml
+project_name: "{{design_name}}"  # beside the design in the call: it names the file
+
 design:
-  name: "{{design_name}}"
   goal: "{{user_intent}}"
   pattern: "{{matched_pattern}}"
   created_by: "td_designer"
@@ -1311,8 +1312,8 @@ Who makes the two calls depends on the size of the design:
 Even this 1-operator design MUST be validated and built:
 
 ```yaml
+project_name: "simple_noise"
 design:
-  name: "simple_noise"
   operators:
     - name: "noise1"
       type: "noise"
@@ -1320,7 +1321,8 @@ design:
   connections: []
 ```
 
-This produces: `/output/simple_noise.tox` via td_validate → td_build_project.
+This produces `simple_noise.tox` in `output_dir`: td_validate → td_build_project with this
+`design` and `project_name`. A name inside the design is not read.
 
 ### Complexity-Based Routing (CLIFF-APPROVED)
 

@@ -17,7 +17,12 @@ file is left as it was.
 
 The files a build links ("standalone": false) go to disk together, when the built file
 exists: `plan` holds one back, `commit` puts them all in place or none. A build that stops
-before that has changed none of them, and the record neither (ticket 208).
+before that has changed none of them, and the record of them neither (ticket 208).
+
+What a build writes for itself is kept in the same way (ticket 271): the unpacked project
+(`<artifact>.dir`, one entry of the record for the whole folder, with `<artifact>.toc`;
+`put_project`) and the list of the components it loads (`<project>.components.md`; `write`).
+TouchDesigner's toeexpand writes under the same names, so the folder may be a person's.
 
 Projects can share the folder. The record's `links` names the files each artifact links
 since its last build (an artifact without that entry, from an older builder: every file it
@@ -37,10 +42,14 @@ import os
 import posixpath
 import re
 import shutil
+import threading
 from pathlib import Path
+
+from . import working_folder
 
 RECORD_NAME = ".td_builder_written.json"
 BACKUP_DIR = "Backup"
+_record_lock = threading.Lock()     # one build of this process at a time reads and writes it
 
 
 class OutputKeepError(RuntimeError):
@@ -65,6 +74,12 @@ def _project(artifact: str) -> str:
 
 def _names(artifacts) -> str:
     return " and ".join(f"'{a}'" for a in artifacts)
+
+
+def _for_itself(artifact: str) -> tuple:
+    """What a build of `artifact` writes there beside the files its design gives."""
+    return (artifact, f"{artifact}.dir", f"{artifact}.toc",
+            f"{_project(artifact)}.components.md")
 
 
 class OutputGuard:
@@ -97,9 +112,10 @@ class OutputGuard:
                  for a, rels in links.items() if isinstance(rels, list)})
 
     def recorded(self) -> list:
-        """Paths (relative to the output folder) the record says builds of this artifact
-        wrote, the artifact itself included. Empty without a readable record."""
-        return sorted(self._read_record()[0].get(self.artifact, {}))
+        """Paths (relative to the output folder) of the files a design gave that the record
+        says builds of this artifact wrote. Empty without a readable record."""
+        return sorted(set(self._read_record()[0].get(self.artifact, {}))
+                      - set(_for_itself(self.artifact)))
 
     def _known(self, rel: str, digest: str) -> bool:
         """This project's own builds last wrote `rel` with this content."""
@@ -110,22 +126,23 @@ class OutputGuard:
         Re-read just before writing so another project's entries written meanwhile are
         kept; a failure only costs a needless copy next time, so it is logged, never
         raised."""
-        builds, links = self._read_record()
-        builds.setdefault(self.artifact, {}).update(wrote)
-        if linked is not None:
-            links[self.artifact] = sorted(set(linked))
         path = self.root / RECORD_NAME
         tmp = path.with_name(f"{RECORD_NAME}.{os.getpid()}.tmp")
-        try:
-            tmp.write_text(json.dumps({"version": 1, "builds": builds, "links": links},
-                                      indent=1, sort_keys=True), encoding="utf-8")
-            os.replace(tmp, path)
-        except OSError as e:
-            self._log(f"    [output record] could not update {RECORD_NAME}: {e}")
+        with _record_lock:
+            builds, links = self._read_record()
+            builds.setdefault(self.artifact, {}).update(wrote)
+            if linked is not None:
+                links[self.artifact] = sorted(set(linked))
             try:
-                tmp.unlink()
-            except OSError:
-                pass
+                tmp.write_text(json.dumps({"version": 1, "builds": builds, "links": links},
+                                          indent=1, sort_keys=True), encoding="utf-8")
+                os.replace(tmp, path)
+            except OSError as e:
+                self._log(f"    [output record] could not update {RECORD_NAME}: {e}")
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
 
     # -- whose file is it ----------------------------------------------------
     def _mine(self, artifact: str) -> bool:
@@ -148,7 +165,7 @@ class OutputGuard:
         builds, links = record
         if artifact in links:
             return links[artifact]
-        return [rel for rel in builds.get(artifact, {}) if rel != artifact]
+        return [rel for rel in builds.get(artifact, {}) if rel not in _for_itself(artifact)]
 
     @staticmethod
     def _writers(rel: str, digest: str, record) -> list:
@@ -216,11 +233,14 @@ class OutputGuard:
         """Backup/<same folders>/<stem>.before-rebuild-<next free number><suffix>.
         TouchDesigner keeps its own copies as Backup/<stem>.<N>.toe and may write over one
         of those, so ours never use that form. The marker sits before the suffix, so a copy
-        does not match the file's own name in a glob."""
+        does not match the file's own name in a glob. A number is taken by a name in other
+        letters too (one file on Windows), and by an unpacked project: packing that writes
+        the .toe of its number."""
         relp = Path(rel)
         folder = self.root / BACKUP_DIR / relp.parent
         stem, suffix = relp.stem, relp.suffix
-        pat = re.compile(re.escape(f"{stem}.before-rebuild-") + r"(\d+)" + re.escape(suffix) + r"$")
+        pat = re.compile(re.escape(f"{stem}.before-rebuild-") + r"(\d+)" + re.escape(suffix)
+                         + r"(\.dir|\.toc)?$", re.IGNORECASE)
         taken = [int(m.group(1)) for p in (folder.iterdir() if folder.is_dir() else [])
                  if (m := pat.match(p.name))]
         return folder / f"{stem}.before-rebuild-{max(taken, default=0) + 1}{suffix}"
@@ -252,6 +272,89 @@ class OutputGuard:
             f"not replaced. Free that folder (or close the file), or build to another "
             f"output_dir or project name.")
 
+    # -- what the build writes for itself --------------------------------------
+    def put_project(self, new: Path, toc: bytes) -> Path:
+        """The finished unpacked project `new` becomes `<artifact>.dir`, with `toc` as its
+        `<artifact>.toc`. Returns the folder. The two belong together: when both are as a
+        build left them they go, else both are kept under Backup/ with one number, so that
+        toecollapse can pack them there. A folder that will not move stops the build, and
+        everything is as it was."""
+        folder, listed = (self.root / f"{self.artifact}{end}" for end in (".dir", ".toc"))
+        now = {folder: working_folder.digest(new), listed: _sha(toc)}
+        there = [p for p in (folder, listed) if os.path.lexists(p)]
+        moved, made, ours = [], [], []
+        if all(self._left_by_a_build(p, now[p]) for p in there):
+            for path in there:
+                working_folder.clear(path, self.artifact)
+        else:
+            moved, made = self._move_to_backup(there)
+        try:
+            working_folder.put(new, folder)
+            ours = [folder, listed]
+            listed.write_bytes(toc)
+        except BaseException as e:
+            for path in ours:
+                working_folder.discard(path)
+            stuck = self._move_back(moved, made)
+            if stuck and isinstance(e, Exception):
+                raise OutputKeepError(f"{e} Not put back either: {stuck}.") from e
+            raise
+        if moved:
+            path, copy = moved[0]
+            self._warn(f"'{path.name}' was not what this builder last left there (unpacked or "
+                       f"edited by hand, made by an older version of it, or half removed by a "
+                       f"build that was stopped?), so it was kept as "
+                       f"'{copy.relative_to(self.root).as_posix()}'"
+                       + (", with its .toc," if len(moved) > 1 else "")
+                       + " before this build put its own there. Nothing of it is in the new "
+                         "file: move any edits you want into the design.")
+        self._note({path.name: digest for path, digest in now.items() if digest is not None})
+        return folder
+
+    def _left_by_a_build(self, path: Path, now) -> bool:
+        """Nothing at `path` is a person's: it holds no file, is what this build puts there
+        as well, or is what a build of this project left."""
+        digest = working_folder.digest(path)
+        return digest is not None and (digest in ("", now) or self._known(path.name, digest))
+
+    def _move_to_backup(self, paths) -> tuple:
+        """Move the unpacked project (`paths`: folder, .toc) to Backup/, whole or not at all:
+        ([(where it was, its copy)], the folders made for them)."""
+        moved, made, path = [], [], paths[0]
+        try:
+            copy = self._backup_path(self.artifact)
+            made = self._mkdirs(copy.parent)
+            for path in paths:
+                kept = copy.with_name(copy.name + path.suffix)
+                working_folder.move(path, kept)
+                moved.append((path, kept))
+        except OSError as e:
+            stuck = self._move_back(moved, made)
+            refused = self._cannot_keep(path.name, e.strerror or e)
+            raise (OutputKeepError(f"{refused} Not put back either: {stuck}.") if stuck
+                   else refused) from e
+        return moved, made
+
+    def _move_back(self, moved, made) -> str:
+        """Undo `_move_to_backup`. Where another program has put something meanwhile, both
+        stay in Backup/. Returns what did not go back, with its copy."""
+        stuck, taken = [], any(os.path.lexists(path) for path, _kept in moved)
+        for path, kept in reversed(moved):
+            try:
+                if taken:
+                    raise FileExistsError("another one is there now")
+                working_folder.move(kept, path)
+            except OSError as e:
+                stuck.append(f"'{path.name}' ({e.strerror or e}), kept as "
+                             f"'{kept.relative_to(self.root).as_posix()}'")
+        self._drop_dirs(made)
+        return "; ".join(stuck)
+
+    def write(self, rel: str, data: bytes):
+        """Write a file of the build itself now, not with `commit`, and note it."""
+        self._put_all({rel: data})
+        self._note({rel: _sha(data)})
+
     # -- the files the design gives -------------------------------------------
     def plan(self, rel: str, data: bytes):
         """Hold `data` for `rel` until `commit`. One file has one content: `Shaders/a.glsl`
@@ -274,17 +377,8 @@ class OutputGuard:
         """Put every planned file in place, or none: a file that cannot be kept or written
         puts back the ones before it and stops the build. Then note them, and `linked`, all
         the files the built one links, in the record."""
-        record, done, planned = self._read_record(), [], self.planned()
-        try:
-            said = [self._put(rel, data, record, done) for rel, data in planned.items()]
-        except BaseException as e:
-            stuck = self._undo(done)
-            if stuck and isinstance(e, Exception):
-                raise OutputKeepError(f"{e} Not put back either: {stuck}.") from e
-            raise
-        for kept in said:
-            if kept:
-                self._kept(*kept)
+        planned = self.planned()
+        self._put_all(planned)
         moved = {own: was for own, was in self._moved.items() if own in planned}
         if moved:
             others = sorted({a for _rel, who in moved.values() for a in who})
@@ -294,6 +388,20 @@ class OutputGuard:
                        f"{', '.join(moved)}.")
         self._note({rel: _sha(data) for rel, data in planned.items()}, linked)
         self._planned, self._moved = {}, {}
+
+    def _put_all(self, files: dict):
+        """Write {rel: bytes}, whole or not at all, and say which old files were kept."""
+        record, done = self._read_record(), []
+        try:
+            said = [self._put(rel, data, record, done) for rel, data in files.items()]
+        except BaseException as e:
+            stuck = self._undo(done)
+            if stuck and isinstance(e, Exception):
+                raise OutputKeepError(f"{e} Not put back either: {stuck}.") from e
+            raise
+        for kept in said:
+            if kept:
+                self._kept(*kept)
 
     def _put(self, rel: str, data: bytes, record, done: list):
         """Write one file. `done` gets what `_undo` needs before anything is changed.

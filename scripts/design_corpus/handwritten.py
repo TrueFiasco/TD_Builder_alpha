@@ -985,6 +985,9 @@ def designs() -> dict:
         op("outer", "base", "COMP", operators=[op("geo1", "geo", "COMP", operators=[ball])])]}
     out["operator flags/the parent form"] = {"operators": [
         op("geo1", "geo", "COMP"), dict(ball, parent="geo1", flags=on)]}
+    out["operator flags/on what is loaded from a file"] = {"operators": [
+        {"name": "t1", "palette": "teapotExample", "flags": {"render": False}},
+        op("x1", "base", "COMP", external_tox="x.tox", flags={"viewer": True})]}
     out["operator flags/every component type"] = {"operators": [
         op(f"{kind}1", kind, "COMP") for kind in (
             "actor annotate base blend bone bulletsolver button camera camerablend container "

@@ -986,11 +986,13 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
         has_script = isinstance(script, str) and is_text(script)
         has_rows = isinstance(rows, list) and is_text(rows)
         # Of a DAT that keeps its script in a callbacks DAT, "script" is that script and
-        # the operator's own text as well. Beside "callbacks" with another text there
-        # would be two scripts, and nothing runs the operator's own: it is no text of
-        # this DAT then, and step 3 names it as given twice (ticket 270).
+        # the operator's own text as well. Beside "callbacks" with another script there
+        # would be two, and nothing runs the operator's own: it is no text of this DAT
+        # then, and step 3 names it as given twice (ticket 270). What is no script there
+        # (a list, a number) has its own sentence from step 1.
         before = rivals.get(id(node), {}).get(field) if in_callbacks and has_script else None
-        if before and not same_text(script, node.raw.get(before)):
+        other = node.raw.get(before) if before else None
+        if isinstance(other, str) and is_text(other) and not same_text(script, other):
             has_script = False
         if has_rows:
             chose(node, ROWS_FIELDS, rows_field)

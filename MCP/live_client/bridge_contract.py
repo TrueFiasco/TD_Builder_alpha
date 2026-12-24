@@ -800,6 +800,13 @@ _ROWS = (
         tools=("get_td_node_parameters", "get_td_nodes"),
         shows="nothing: an older component shows the text of a password field",
         readme="a password field is shown like any other parameter"),
+    # ---- 1.21.0 --------------------------------------------------------------
+    Capability(
+        key="script_saves_nested", since="1.21.0", kind="cannot_tell",
+        tools=("execute_python_script",),
+        shows="nothing: the reply of a script that was let through is the same",
+        readme="judges the deeper `project.save` calls of a function, a branch or a loop "
+               "after all the others in it"),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

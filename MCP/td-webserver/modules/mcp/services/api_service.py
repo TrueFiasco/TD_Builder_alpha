@@ -6,6 +6,7 @@ Provides API functionality related to TouchDesigner
 import ast
 import collections
 import contextlib
+import functools
 import datetime
 import difflib
 import enum
@@ -1071,12 +1072,18 @@ _PREFERENCE_CHANGERS = frozenset({"load", "resetToDefaults", "__setitem__", "upd
 _NOT_FOLLOWED = ("not_followed", None)
 _TRY = (ast.Try,) + ((ast.TryStar,) if hasattr(ast, "TryStar") else ())
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
-# What may run its inside not at all, more than once, or later: a save in there is
-# not known to have run by the time the next statement does.
-_MAY_NOT_RUN = _FUNCTIONS + (
-	ast.If, ast.For, ast.AsyncFor, ast.While, ast.ClassDef, ast.IfExp, ast.BoolOp,
-	ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp,
-) + ((ast.Match,) if hasattr(ast, "Match") else ())
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+# Context managers known to let every error through: what follows such a ``with`` runs
+# only when its body ran to its end. Any other may swallow the error that stopped the
+# body, as ``contextlib.suppress`` does (ticket 184).
+_LET_ERRORS_THROUGH = frozenset({
+	"open", "io.open", "zipfile.ZipFile",
+	"threading.Lock", "threading.RLock", "threading.Condition",
+	"threading.Semaphore", "threading.BoundedSemaphore",
+	"tempfile.TemporaryDirectory", "tempfile.NamedTemporaryFile", "tempfile.TemporaryFile",
+	"contextlib.nullcontext", "contextlib.closing",
+	"contextlib.redirect_stdout", "contextlib.redirect_stderr",
+})
 
 
 def _is_project_save(node) -> bool:
@@ -1089,6 +1096,62 @@ def _is_project_save(node) -> bool:
 	recv = func.value
 	return (isinstance(recv, ast.Name) and recv.id == "project") or (
 		isinstance(recv, ast.Attribute) and recv.attr == "project")
+
+
+def _saved_path(call: ast.Call):
+	"""What a ``project.save`` call gives as its path (first argument or ``path=``),
+	or None."""
+	return call.args[0] if call.args else next(
+		(k.value for k in call.keywords if k.arg == "path"), None)
+
+
+class _Names:
+	"""What the names of a script stand for, as far as the script shows it: enough to
+	tell ``threading.Lock()`` from a manager the guard knows nothing about."""
+
+	def __init__(self, tree: ast.Module):
+		self.bound = {}  # name -> what it is bound to: a dotted name, a call, or None
+		calls = set()    # the targets of ``name = <call>``
+		for node in ast.walk(tree):
+			if isinstance(node, ast.Import):
+				for alias in node.names:
+					top = alias.name.split(".")[0]
+					self._bind(alias.asname or top, alias.name if alias.asname else top)
+			elif isinstance(node, ast.ImportFrom):
+				for alias in node.names:
+					self._bind(alias.asname or alias.name, f"{node.module}.{alias.name}")
+			elif (isinstance(node, ast.Assign) and len(node.targets) == 1
+					and isinstance(node.targets[0], ast.Name) and isinstance(node.value, ast.Call)):
+				calls.add(id(node.targets[0]))
+				self._bind(node.targets[0].id, node.value)
+			elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+				self._bind(node.name, None)
+			elif isinstance(node, ast.arg):
+				self._bind(node.arg, None)
+			elif (isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)
+					and id(node) not in calls):
+				self._bind(node.id, None)
+
+	def _bind(self, name: str, to) -> None:
+		self.bound.setdefault(name, []).append(to)
+
+	def _dotted(self, node) -> Optional[str]:
+		if isinstance(node, ast.Attribute):
+			held = self._dotted(node.value)
+			return held and f"{held}.{node.attr}"
+		if not isinstance(node, ast.Name):
+			return None
+		to = set(self.bound.get(node.id, [node.id]))
+		only = to.pop() if len(to) == 1 else None
+		return only if isinstance(only, str) else None
+
+	def lets_errors_through(self, manager) -> bool:
+		"""Whether ``with <manager>`` is known not to swallow an error: made by one of
+		``_LET_ERRORS_THROUGH``, in the ``with`` or in the one assignment of its name."""
+		if isinstance(manager, ast.Name):
+			to = self.bound.get(manager.id, [])
+			manager = to[0] if len(to) == 1 else None
+		return isinstance(manager, ast.Call) and self._dotted(manager.func) in _LET_ERRORS_THROUGH
 
 
 def _preference_target(target):
@@ -1231,37 +1294,45 @@ class _ScriptSaves:
 	  after it. Any other change of it (in a branch, a loop or a function, to a value
 	  that is not a number written out, through a key that is not written out) cannot
 	  be followed: from there on the preference counts as on, and the refusal names
-	  no value. A save inside a function is judged the same way when the script
-	  changes the preference anywhere.
+	  no value. The same after a body that may have stopped early and holds a change.
+	  A save inside a function is judged the same way when the script changes the
+	  preference anywhere.
 	* The files the other saves of the script write. With the preference off a save
 	  writes the name asked; with it on, a numbered name writes the NEXT number and
 	  not the one asked; a numbered save writes ``<base>.toe`` as well, either way
-	  (ticket 15, measured). A save at the top level, or in a
-	  ``try`` or ``with`` body there, has run by the time the next one does, so its
-	  file "is written". A save in a branch, a loop, a function or a handler, a save
-	  in a ``try`` body as seen from its handlers and from after it, and a save under
-	  a preference that is not known "may write" its file. Two saves inside one
-	  branch, loop or function are not compared with each other: they may be the two
-	  arms of an ``if``.
-	* The folder the project is in, for a later relative path. A save at those top
-	  levels moves the project to its folder. A save that may or may not have run
-	  (in a branch, a loop, a function or a handler, and a save in a ``try`` body as
-	  seen from its handlers and from after it) leaves two folders the project can
-	  be in: a relative path is then read in each of them, and a file that is there
-	  in either refuses it (ticket 135; before, such a save in a ``try`` body or a
-	  handler moved the folder for good, and one in a branch, a loop or a function
-	  did not count for it).
+	  (ticket 15, measured). A save that has run by the time the next one does "has
+	  written" its file; one that may not have run, or that ran under a preference
+	  that is not known, "may have written" it.
+	* The folder the project is in, for a later relative path: the folder of the last
+	  save that has run, and the folder of each save since then that may have run. A
+	  relative path is read in each of them, and a file that is there in either
+	  refuses it (ticket 135).
+
+	Which saves have run (ticket 184: the same rule at every depth). The statements of
+	one block run one after the other. A block that may not run to its end is read the
+	same way inside, and for what follows it the project can be where it was before the
+	block or in any folder a save of the block moved it to. Such blocks are: the arms of
+	an ``if`` or a ``match`` (each read from where the project was before the statement),
+	the body of a loop or a class, a ``try`` body with a handler, a handler, an ``else``,
+	and a ``with`` body, unless its context manager is known to let errors through
+	(``_LET_ERRORS_THROUGH``). A function runs when it is called, not where it is
+	written: its relative paths are read in every folder a save of the script moves to.
 
 	``project.save(None)`` is refused as a save with no path. That TouchDesigner
 	takes None as no path is NOT measured: if it does, the measurement is the save
 	this guard exists to stop.
 
 	A deterrent, NOT a wall, like the time.sleep guard: an aliased receiver
-	(``p = project; p.save()``), a computed path, ``getattr``, or a save in a loop
-	that runs twice passes."""
+	(``p = project; p.save()``), a computed path, ``getattr``, a save in a loop that
+	runs twice, or the move a function makes when it is called after a later save
+	passes."""
 
 	def __init__(self, tree: ast.Module):
 		self.tree = tree
+		self.names = _Names(tree)
+		self.saves = [node for node in ast.walk(tree) if _is_project_save(node)]
+		self.holds_save = self._around(self.saves)
+		self.inside = 0             # blocks around the walk in which no preference is followed
 		self.script_changes_preference = _changes_preference(tree)
 		self.preference = None      # read when the first save needs it
 		# The folders the project can be in by now. None: the one it is in before
@@ -1277,34 +1348,162 @@ class _ScriptSaves:
 		self._block(self.tree.body)
 		return self.refusal
 
+	def _around(self, nodes) -> set:
+		"""The ids of ``nodes`` and of everything they sit in: the walk goes into these
+		only, so a long expression that holds no save costs nothing."""
+		held_by = {id(child): node for node in ast.walk(self.tree)
+				   for child in ast.iter_child_nodes(node)}
+		around = set()
+		for node in nodes:
+			while node is not None and id(node) not in around:
+				around.add(id(node))
+				node = held_by.get(id(node))
+		return around
+
+	def _run(self, part) -> None:
+		"""A block, one expression, or a step of the walk."""
+		if callable(part):
+			part()
+		else:
+			self._block(part if isinstance(part, list) else [part])
+
 	def _block(self, statements) -> None:
 		"""Statements that run one after the other."""
 		for statement in statements:
 			if self.refusal:
 				return
-			number = _preference_number(statement)
+			number = None if self.inside else _preference_number(statement)
 			if number is not None:
 				self.preference = ("script", number)
-			elif isinstance(statement, _TRY):
-				self._try(statement)
-			elif isinstance(statement, (ast.With, ast.AsyncWith)):
-				for item in statement.items:
-					self._other(item)
-				self._block(statement.body)
-			else:
-				self._other(statement)
+				continue
+			if not isinstance(statement, _TRY + (ast.With, ast.AsyncWith)):
+				self._follow_no_change_in(statement)
+			self._visit(statement)
 
-	def _apart(self, statements) -> set:
+	def _follow_no_change_in(self, *nodes) -> None:
+		if any(_changes_preference(node) for node in nodes):
+			self.preference = _NOT_FOLLOWED
+
+	def _visit(self, node) -> None:
+		"""One statement or expression: its saves in the order they run."""
+		if self.refusal:
+			return
+		if isinstance(node, _TRY):
+			self._try(node)
+		elif isinstance(node, (ast.With, ast.AsyncWith)):
+			self._with(node.items, node.body)
+		elif id(node) not in self.holds_save:
+			return
+		elif isinstance(node, (ast.If, ast.IfExp)):
+			self._visit(node.test)
+			self._arms(node.body, node.orelse)
+		elif isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+			self._visit(node.test if isinstance(node, ast.While) else node.iter)
+			self._arms(node.body)
+			self._arms(node.orelse)
+		elif hasattr(ast, "Match") and isinstance(node, ast.Match):
+			self._visit(node.subject)
+			self._cases(node.cases)
+		elif isinstance(node, ast.BoolOp):
+			self._visit(node.values[0])
+			self._arms(node.values[1:])
+		elif isinstance(node, _COMPREHENSIONS):
+			first, *others = node.generators
+			made = [node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]
+			self._visit(first.iter)
+			self._arms([*first.ifs, *others, *made])
+		elif isinstance(node, _FUNCTIONS):
+			self._function(node)
+		elif isinstance(node, ast.ClassDef):
+			for part in (*node.decorator_list, *node.bases, *node.keywords):
+				self._visit(part)
+			self._arms(node.body)
+		else:
+			for part in ast.iter_child_nodes(node):
+				self._visit(part)
+			if _is_project_save(node):
+				self._judge(node)
+
+	def _apart(self, part) -> set:
 		"""A block that may not run, or not to its end: read in order, and the files
 		its saves write are handed back instead of counted as written. Afterwards
 		the project can be in the folder it was in before the block, or in any
 		folder a save of the block moved it to."""
 		before, folders, seen = set(self.written), list(self.folders), len(self.moved_to)
-		self._block(statements)
+		self._run(part)
 		new = self.written - before
 		self.written = before
 		self.folders = _folders(folders + self.moved_to[seen:])
 		return new
+
+	def _may_stop_early(self, part) -> None:
+		# Two steps: ``|=`` on the attribute would read the set before the walk replaces it.
+		new = self._apart(part)
+		self.may_be_written |= new
+
+	def _arms(self, *arms, inside: int = 1) -> None:
+		"""Blocks of which at most one runs: each is read from where the project was
+		before the statement, and none is compared with another."""
+		folders, may = self.folders, self.may_be_written
+		left, new = [], set(may)
+		self.inside += inside
+		for arm in arms:
+			self.folders, self.may_be_written = folders, set(may)
+			new |= self._apart(arm)
+			new |= self.may_be_written
+			left += self.folders
+		self.inside -= inside
+		self.folders, self.may_be_written = _folders(left), new
+
+	def _cases(self, cases) -> None:
+		"""The cases of a ``match``: a guard runs before the cases after it."""
+		if cases:
+			if cases[0].guard is not None:
+				self._arms(cases[0].guard)
+			self._arms(cases[0].body, lambda: self._cases(cases[1:]))
+
+	def _function(self, node) -> None:
+		"""It runs later, or never, or often: its saves can find the project in any
+		folder a save of the script moves it to, and the preference at any value the
+		script gives it. For what follows, the project may have moved with them."""
+		arguments = node.args
+		for part in (*getattr(node, "decorator_list", ()), *arguments.defaults,
+					 *(d for d in arguments.kw_defaults if d is not None)):
+			self._visit(part)
+		folders, preference, seen = list(self.folders), self.preference, len(self.moved_to)
+		self.folders = _folders(folders + self._every_folder())
+		if self.script_changes_preference:
+			self.preference = _NOT_FOLLOWED
+		self._arms(node.body)
+		self.preference = preference
+		self.folders = _folders(folders + self.moved_to[seen:])
+
+	def _every_folder(self) -> list:
+		"""The folders the script's saves move the project to, wherever they stand. A
+		relative path with a folder in it is read once in each of the others."""
+		asked = [given.value for given in map(_saved_path, self.saves)
+				 if isinstance(given, ast.Constant) and isinstance(given.value, str)]
+		whole = [None] + [os.path.dirname(path) for path in asked if os.path.isabs(path)]
+		return _folders(whole + [
+			os.path.dirname(path) for name in asked
+			if not os.path.isabs(name) and os.path.dirname(name)
+			for path in self._paths(name, whole)
+		])
+
+	def _with(self, items, body) -> None:
+		"""A context manager that is not known to let errors through may swallow the one
+		that stopped the body: what follows runs then too, as after a ``try`` with a
+		handler (ticket 184)."""
+		if not items:
+			self._block(body)
+			return
+		self._follow_no_change_in(items[0])
+		self._visit(items[0])
+		if self.names.lets_errors_through(items[0].context_expr):
+			self._with(items[1:], body)
+			return
+		self._may_stop_early(lambda: self._with(items[1:], body))
+		self._follow_no_change_in(*items[1:], *body)
 
 	def _try(self, statement) -> None:
 		"""The body and ``else`` run in order. A handler or ``finally`` runs after
@@ -1327,13 +1526,15 @@ class _ScriptSaves:
 			ran_to_its_end = (list(self.folders), len(self.moved_to))
 			self.folders = _folders(self.folders + folders + self.moved_to[seen:])
 		else:
-			self.may_be_written |= self._apart(statement.body)
-			arms = [self._apart(statement.orelse)]
-			for handler in statement.handlers:
+			self._may_stop_early(statement.body)
+
+			def run(handler):
 				if changes:
 					self.preference = _NOT_FOLLOWED
-				arms.append(self._apart(handler.body))
-			self.may_be_written.update(*arms)
+				self._block(handler.body)
+
+			self._arms(statement.orelse, *(
+				functools.partial(run, handler) for handler in statement.handlers), inside=0)
 		if changes:
 			self.preference = _NOT_FOLLOWED
 		self._block(statement.finalbody)
@@ -1341,33 +1542,8 @@ class _ScriptSaves:
 			# No save in the ``finally`` moved the project: it is where the body left it.
 			self.folders = ran_to_its_end[0]
 
-	def _other(self, node) -> None:
-		"""Any other statement. Its saves are judged with the preference as it
-		stands; without a value when the statement changes the preference, or holds a
-		function while the script changes it anywhere. A plain statement has run by
-		the time the next one does. A branch, a loop or a function may not have:
-		what its saves write may be written, and they are not compared with each
-		other."""
-		inside = list(ast.walk(node))
-		preference = None
-		if _changes_preference(node):
-			self.preference = preference = _NOT_FOLLOWED
-		elif self.script_changes_preference and any(
-			isinstance(sub, _FUNCTIONS) for sub in inside
-		):
-			preference = _NOT_FOLLOWED
-		aside = [] if any(isinstance(sub, _MAY_NOT_RUN) for sub in inside) else None
-		for sub in inside:
-			if self.refusal:
-				return
-			if _is_project_save(sub):
-				self._judge(sub, preference, aside)
-		if aside:
-			self.may_be_written.update(aside)
-
-	def _judge(self, call: ast.Call, preference=None, aside=None) -> None:
-		first = call.args[0] if call.args else next(
-			(k.value for k in call.keywords if k.arg == "path"), None)
+	def _judge(self, call: ast.Call) -> None:
+		first = _saved_path(call)
 		if first is None:
 			# ``**kwargs`` may carry the path: left to the script, like a computed one.
 			if not any(k.arg is None for k in call.keywords):
@@ -1389,12 +1565,10 @@ class _ScriptSaves:
 			return
 		if not isinstance(first.value, str):
 			return
-		paths = self._paths(first.value)
-		if preference is None:
-			if self.preference is None:
-				self.preference = ("read", _increment_preference_on()[1])
-			preference = self.preference
-		source, value = preference
+		paths = self._paths(first.value, self.folders)
+		if self.preference is None:
+			self.preference = ("read", _increment_preference_on()[1])
+		source, value = self.preference
 		known = source != "not_followed" and isinstance(value, (int, float))
 		increment_on = value != 0 if known else True
 		for path in paths:
@@ -1408,7 +1582,7 @@ class _ScriptSaves:
 				)
 				if held:
 					self.refusal = _save_refusal(
-						first.value, written, index, held, preference,
+						first.value, written, index, held, self.preference,
 						one_of_several=len(paths) > 1)
 					return
 		# What this save writes (ticket 15, measured). A numbered name: the next
@@ -1428,22 +1602,18 @@ class _ScriptSaves:
 			# No folder in the path: the project's own could not be read, and it stays
 			# where it is.
 			folders.append(folder or None)
-		self.moved_to.extend(folders)
-		if aside is not None:
-			# It may not have run: the project can be where it was, or here.
-			aside.extend(keys)
-			self.folders = _folders(self.folders + folders)
-			return
 		(self.written if known and len(paths) == 1 else self.may_be_written).update(keys)
-		self.folders = _folders(folders)
+		if os.path.dirname(first.value):  # a bare name lands where the project is
+			self.moved_to.extend(folders)
+			self.folders = _folders(folders)
 
-	def _paths(self, asked: str) -> list:
+	def _paths(self, asked: str, folders: list) -> list:
 		"""The files ``project.save(asked)`` can mean: the path itself, or for a
-		relative path one in each folder the project can be in by now."""
+		relative path one in each of the ``folders`` the project can be in."""
 		if os.path.isabs(asked):
 			return [asked]
 		paths, seen = [], set()
-		for folder in self.folders:
+		for folder in folders:
 			path = asked
 			try:
 				path = os.path.join(folder if folder is not None else td.project.folder, asked)

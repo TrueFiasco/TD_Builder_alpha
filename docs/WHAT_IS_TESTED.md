@@ -199,13 +199,17 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     - Read by script the day before (ticket 202): an empty expression text raises nothing, deletes
       the expression and makes the parameter constant; a number parameter refuses an object and a
       missing value, a text parameter takes either and then holds the text of the object, or none.
+  - A shader the operator does not run (ticket 183, pull request 256) ran live on 24 December 2026 on
+    2025.33550, with the component 1.19.0, in a scratch component that was deleted: a GLSL TOP in
+    pixel mode and in compute mode, asked by the file its compute DAT reads and after an edit of
+    that DAT. In pixel mode both answers say that this shader was not compiled and name the Mode
+    that runs it; in compute mode both give the compiler's error.
+  - MCP API 1.21.0 (ticket 184) has not run live yet.
   - The component's half of ticket 198 (the token file) and the rest of tickets 199 and 201 have
     not run live yet: the numbers of a long CHOP, the limits of a capture, the count of edits not
     in a checkpoint, the refused methods on the bridge's own nodes, the note about another open
     project. The tests use stand-ins for TouchDesigner's objects. What TouchDesigner does with a
     save into a folder that cannot be written is not measured.
-  - Ticket 183 (a shader the operator does not run) has not run live. Its stand-ins follow the
-    replies measured for ticket 135.
   - A parameter whose saved mode says constant (ticket 124, pull request 182): four components,
     three from the palette and a changed copy of one, were loaded into a scratch container with
     cooking off, only read, and deleted. TouchDesigner gives the constant, whatever text is saved

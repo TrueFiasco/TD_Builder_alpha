@@ -69,10 +69,13 @@ class ReferenceValidator:
         # Containers and the operators inside them (any depth) are created by the builder too.
         operator_paths |= nested_paths
 
-        # Check for duplicate paths
+        # Check for duplicate paths: where the build writes each operator, when the network
+        # was read from a builder design (FormatConverter.from_builder: an operator of the
+        # "parent" form sits inside its parent in a .tox, so ``a`` in ``p`` and ``a`` in
+        # ``q`` are two paths; ticket 217), else the operators' own paths.
+        built = getattr(network_json, "built_paths", None)
         path_counts = {}
-        for op in operators_data:
-            path = op.get("path")
+        for path in built if built is not None else (op.get("path") for op in operators_data):
             if path:
                 path_counts[path] = path_counts.get(path, 0) + 1
 

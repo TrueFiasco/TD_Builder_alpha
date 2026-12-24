@@ -286,14 +286,16 @@ def test_a_tilde_is_the_users_folder(tmp_path, monkeypatch):
     home = tmp_path / "home"
     for name in ("USERPROFILE", "HOME"):
         monkeypatch.setenv(name, str(home))
+    monkeypatch.setenv("USERNAME", home.name)       # what Windows asks to find `~name`
     folder = design_build.output_folder
     assert Path(folder("~")) == home
     assert Path(folder("~/td/out")) == home / "td" / "out"
     if os.sep == "\\":
         assert Path(folder("~\\td")) == home / "td"
-    # Only in front, and only alone: a folder may be called so.
+    # Only in front, and only alone: a folder may be called so, also as a user is (`~root`).
     assert Path(folder("a/~/b")) == tmp_path / "a" / "~" / "b"
-    assert Path(folder("~backup")) == tmp_path / "~backup"
+    for name in ("~backup", "~root"):
+        assert Path(folder(name)) == tmp_path / name
 
 
 @pytest.mark.requires_kb

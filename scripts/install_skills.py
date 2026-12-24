@@ -81,7 +81,7 @@ import stat
 import subprocess
 import sys
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 # One list of a skill's files for the lint and this script (ticket 147): it
@@ -192,14 +192,20 @@ def _git(repo: Path, *args: str) -> str | None:
     return r.stdout if r.returncode == 0 else None
 
 
-def source_commit(repo: Path, rel: str) -> Commit:
-    head = _git(repo, "rev-parse", "HEAD")
-    if not head:
-        return Commit(None, None, None)
-    full = head.strip()
+def head_commit(repo: Path) -> Commit:
+    """The commit the repo is at, asked once per run. Whether files are changed is
+    each skill's own (``source_commit``). A folder without a ``.git`` of its own has no
+    commit: git would name the one of a repository around it."""
+    full = (_git(repo, "rev-parse", "HEAD") or "").strip() if (repo / ".git").exists() else ""
+    return Commit(full or None, full[:7] or None, None)
+
+
+def source_commit(repo: Path, rel: str, head: Commit) -> Commit:
+    """``head``, and whether the folder ``rel`` has uncommitted changes."""
+    if not head.full:
+        return head
     status = _git(repo, "status", "--porcelain", "--", rel)
-    dirty = None if status is None else bool(status.strip())
-    return Commit(full, full[:7], dirty)
+    return replace(head, dirty=None if status is None else bool(status.strip()))
 
 
 # ---------------------------------------------------------------------------
@@ -588,6 +594,7 @@ class Context:
     repo: Path
     target: Path
     skills: list[RepoSkill]
+    head: Commit
     out: list[str] = field(default_factory=list)
     now: _dt.datetime = field(default_factory=lambda: _dt.datetime.now().astimezone())
 
@@ -694,7 +701,6 @@ def cmd_install(ctx: Context, wanted: list[str] | None, adopt: list[str], force:
     for skill in selected:
         folder = ctx.target / skill.name
         entry = manifest["skills"].get(skill.name)
-        commit = source_commit(ctx.repo, skill.rel)
         label = f"  {skill.name}:"
 
         why = link_refusal(folder)
@@ -737,6 +743,7 @@ def cmd_install(ctx: Context, wanted: list[str] | None, adopt: list[str], force:
             action = "updated"
             old_files = entry.get("files", {})
 
+        commit = source_commit(ctx.repo, skill.rel, ctx.head)
         done: list[str] = []
         had_skill_md = (folder / "SKILL.md").is_file()
         gone: list[str] = []
@@ -1078,12 +1085,11 @@ def main(argv: list[str] | None = None, now: _dt.datetime | None = None) -> int:
         print(f"Refused: {target} is not a folder.", file=sys.stderr)
         return 2
     skills, problems = discover_skills(repo)
-    ctx = Context(repo, target, skills)
+    ctx = Context(repo, target, skills, head_commit(repo))
     if now is not None:
         ctx.now = now
-    head = source_commit(repo, ".")
     ctx.say(f"Skills folder: {target}")
-    ctx.say(f"Repo: {repo} (commit {head.short or 'unknown'})")
+    ctx.say(f"Repo: {repo} (commit {ctx.head.short or 'unknown'})")
     for prob in problems:
         ctx.say(f"  problem: {prob}")
     try:

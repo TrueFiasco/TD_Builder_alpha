@@ -9,7 +9,8 @@ same answer on both roads, and that is what is tested here: the command line as 
 starts it (the launcher, in a process of its own) beside the tool as a client calls it.
 
 ``toecollapse`` is TouchDesigner's own program. These tests point the documented setting
-``TD_TOECOLLAPSE`` at a stand-in (``stand_in_tools.py``), so they run without TouchDesigner.
+``TD_TOECOLLAPSE`` at a stand-in (``stand_in`` in tests/conftest.py, the programs of
+``stand_in_tools.py``), so they run without TouchDesigner.
 """
 import asyncio
 import copy
@@ -33,7 +34,6 @@ import bootstrap  # noqa: E402
 bootstrap.setup()
 
 import handwritten  # noqa: E402  (scripts/design_corpus: the designs written by hand)
-import stand_in_tools  # noqa: E402
 
 LAUNCHER = _REPO_ROOT / "Tools" / "offline Builder tools" / "td_build.py"
 
@@ -42,15 +42,6 @@ LFO_AND_COMPOSITE = {"operators": [
     {"name": "lfo1", "type": "lfo", "family": "CHOP", "params": {"frequency": 2}},
     {"name": "comp1", "type": "composite", "family": "TOP", "params": {"operand": "over"}}],
     "connections": []}
-
-
-@pytest.fixture
-def stand_in(tmp_path):
-    """The path of a program that takes toecollapse's place, with one beside it that takes
-    toeexpand's: the build reads every packed file back (ticket 209)."""
-    folder = tmp_path / "stand in"
-    folder.mkdir()
-    return stand_in_tools.write_programs(folder)
 
 
 def _run(design, output, *options, collapse=None, env=None):
@@ -260,6 +251,15 @@ def test_a_project_that_is_not_packed_is_not_a_success(tmp_path):
     assert "toecollapse failed with return code 3" in err
     assert "two.toe.toc" in err and "toecollapse" in err
     assert (tmp_path / "out" / "two.toe.dir" / "project1" / "lfo1.n").is_file()
+
+    # A linked build has not written the files it links (ticket 208): packing it by hand
+    # would give a project without them, so the command does not advise it.
+    design = {"standalone": False, "operators": [
+        {"name": "t1", "type": "text", "family": "DAT", "text": "x", "file": "scripts/t1.py"}]}
+    code, out, err = _run(design, tmp_path / "out" / "three.toe", collapse=broken)
+    assert (code, json.loads(out)["files_not_written"]) == (1, ["scripts/t1.py"]), (out, err)
+    assert "To pack it by hand" not in err and "scripts/t1.py" in err
+    assert not (tmp_path / "out" / "scripts").exists()
 
 
 @pytest.mark.requires_kb

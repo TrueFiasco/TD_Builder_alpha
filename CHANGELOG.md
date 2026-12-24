@@ -3428,6 +3428,28 @@
   list of supported types. Custom parameters now work on any COMP and in a `.tox`
   parent container; on other operators they are a warning.
   `eval/build_gate/confirm_custom_pars.py` checks a built file in TouchDesigner.
+- **A linked build no longer takes another project's shader file, and a failed build
+  changes none** (ticket 208). Both concern `"standalone": false` only; a default build
+  links no file. Two projects in one folder, each with a GLSL TOP `glsl1`, both wrote
+  `shaders/glsl1_pixel.glsl`: the second build replaced the first one's shader with no
+  warning and no copy. Now a name the builder makes itself never lands on a file that
+  another project in the folder links with other text: the second project gets
+  `shaders/<project>/glsl1_pixel.glsl` (`shaders/My_Show/` for `My Show.toe`), a rebuild
+  finds it there again, and `warnings` says so once. The same text in both stays one file, so an edit of that file on disk
+  shows in both until one of the two is built with other text. `<name>.toe` and
+  `<name>.tox` are one project, and a project counts while its file (or a numbered save
+  such as `show.3.toe`) is in the folder. A path the design names itself
+  (`"file": "shaders/x.glsl"`) is still written as asked, but another project's text is
+  first kept under `Backup/` and the warning names that project. **The linked files, and
+  the record of them, are written together once the `.toe` or `.tox` is packed**: a build
+  that ends in an ERROR leaves every one as it was, and if one of them cannot be written
+  the others and the previous `.toe`/`.tox` are put back. So a linked build with no
+  working `toecollapse`, or one whose packed file came out incomplete (ticket 209),
+  writes no linked file any more: its answer lists them under `files_not_written`, and
+  the command line no longer advises packing such a project by hand. A first build that
+  fails while it is packed leaves no broken `.toe` or `.tox` behind. A default build no longer says of another project's linked files that they "are
+  not read". `.td_builder_written.json` has a new field, `links` (what each built file
+  links now); a record without it is still read.
 - **A rebuild no longer silently replaces work, and bad GLSL `uniforms` are refused.**
   When a rebuild replaces a file the builder did not last write there (a hand-edited
   shader or a DAT's `file`, a `.toe`/`.tox` opened and saved in TouchDesigner), the

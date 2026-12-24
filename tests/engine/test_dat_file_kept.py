@@ -152,6 +152,7 @@ def test_a_linked_build_keeps_it_as_a_parameter_too(tmp_path, tox):
           "parameters": {"file": "media/data.txt"}}
     b = _build(tmp_path, [op], tox, standalone=False)
     assert "file 0 media/data.txt" in _parm(tmp_path, "in1").splitlines()
+    assert b.files_not_written() == []          # nothing is held for it either (ticket 208)
     assert not (Path(tmp_path) / "media" / "data.txt").exists()   # nothing is written for it
     assert "'media/data.txt' (in1 file)" in b.files_needed()
 

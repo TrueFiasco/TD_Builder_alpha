@@ -233,14 +233,14 @@ design_patterns:
         type: "containerCOMP"
         children:
           - name: "slider1"
-            type: "sliderCOMP"
+            palette: "sliderVert"    # a build leaves a native Slider or Button COMP empty
           - name: "button1"
-            type: "buttonCOMP"
+            palette: "buttonToggle"
     connections: []
     parameters:
       - operator: "levelTOP"
         param: "opacity"
-        expr: "op('container1/slider1').panel.u"
+        expr: "op('container1/slider1/valueOut')[0]"
         notes: "The operator to drive: a parameter {'expr': ...}, never a connection of type 'expression'"
       - operator: "containerCOMP"
         param: "w"
@@ -248,19 +248,13 @@ design_patterns:
       - operator: "containerCOMP"
         param: "h"
         value: "300"
-      - operator: "sliderCOMP"
-        param: "valuerange0l"
-        value: "0"
-      - operator: "sliderCOMP"
-        param: "valuerange0h"
-        value: "1"
     common_errors:
       - error: "Slider not visible"
         cause: "Container not viewer active"
         fix: "Enable Viewer Active on containerCOMP"
       - error: "Values not updating"
         cause: "Using script instead of expression"
-        fix: "Use cook-dependent expression: op('slider1').panel.u"
+        fix: "Use cook-dependent expression: op('slider1/valueOut')[0]"
 
   data_viz:
     description: "Map data to visual elements"

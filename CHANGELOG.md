@@ -1532,6 +1532,28 @@
   - *A file that is read keeps its flags*: written back they are the same bytes, and a design
     that `td_convert` makes from the canonical form names a flag that is off where a new
     operator has it on.
+- **A Button, Slider, Field, Table, Animation or Time COMP that will be empty is named**
+  (ticket 249). TouchDesigner puts operators into a new one: the label, the knob, the tables of
+  the keys, the Out op. A build writes the component and what the design lists inside it, so a
+  panel of sliders was valid, built with SUCCESS, and opened as bare rectangles. Of 98 designs
+  of the kind models send, 18 hold 88 such Button and Slider COMPs, most with a label that is
+  never shown. TouchDesigner's own `clone` line does not help these two: read in 2025.33550, the
+  component stays empty when the file opens.
+  - *Both tools warn*, in the same words (`COMPONENT_BUILT_EMPTY` in `td_validate`): one sentence
+    per type, at every depth and in `containers`. It names what works: the palette's widget
+    (`{"name": "speed", "palette": "sliderVert"}`, and which others there are, from the palette
+    list), a Text COMP inside as the label, a component TouchDesigner saved as a `.tox`. And it
+    says what needs no change: `op('speed').panel.u` or a Panel CHOP, which is where
+    TouchDesigner's own inside takes the value from.
+  - *A wire of data out of one* is refused with the ways that have an output (a Text COMP has
+    none), now also when it stands in `containers`, has TouchDesigner's own `clone`, or is spelled
+    `Slider COMP` (ticket 236 refused the others). By its name alone into another panel it is the
+    parent wire, and stays.
+  - *Nothing is said* of one that lists something inside, that loads a `.tox`, or that clones a
+    component of the design, which was not read. A Geometry, Camera or Light COMP is there to be
+    filled. An Annotate and a Bone COMP are built empty too, which neither tool says yet.
+  - *The `control_panel` pattern* of the guidance showed such a slider and button. It shows the
+    palette's widgets now, and a test asks the rule about every pattern.
 - **A parameter a design leaves out starts where a new operator starts** (ticket 101, the
   builder half; it takes effect with a KB that holds `starts_at`, which the published KB
   0.2.2 does not, so no build changes until the next KB is in use). TouchDesigner gives a
@@ -1640,6 +1662,9 @@
     and so has the advice for a SOP to CHOP in `td_network_building.yaml` and
     `td_problems.yaml`. The pages say what comes out without the switch (the position alone,
     so `"P N"` gave no normals), and no longer that a new SOP to CHOP may take normals or UVs.
+    The names they list for `uv` and `Cd` are one for each value now (`u v w`, `Cdr Cdg Cdb Cda`):
+    with one too few in `renamescope` the operator fails and gives no channel, as a reading in
+    TouchDesigner showed for `uv`.
 - **The agent eval stops at a `.env` file that would change a run** (ticket 136, code
   review finding 48; eval harness only). The offline server loads a `.env` from the
   checkout, and a trial's server runs from there, so a line that changes the search or
@@ -1717,7 +1742,9 @@
     Then it is called gone only when its operator is still at its path; when it is not, the
     answer says "Moved or deleted with its operator". What a delete tool deleted is gone. At
     most 20,000 pairs of an old and a new problem are compared and ten components looked up;
-    the old problems beyond that are counted in a sentence of their own.
+    the old problems beyond that are counted in a sentence of their own, and so are those
+    that cannot be told from one that moved. A problem is known again too when its message
+    holds a relative path and its operator moves to another component.
   - The failure of a DAT's callback is not called gone while the DAT may still be there
     (ticket 297). TouchDesigner drops it as soon as the DAT's text is written, also when the
     same broken text is, and reports it again only when the callback runs. The answer now says

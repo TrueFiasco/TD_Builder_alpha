@@ -287,6 +287,8 @@ _STARTS = _import_engine_core("starting_values", "write")
 # The flags a new operator has on, and the ones a design gives (ticket 212).
 _FLAGS = _import_engine_core("operator_flags", "settled")
 _DAT_FILES = _import_engine_core("dat_files", "text_given")
+# The last look at the parameter lines it has written (ticket 247).
+_PARM_LINES = _import_engine_core("parm_lines", "findings")
 # Which parameters name a file or a folder, measured on 2025.33550 (ticket 128).
 _FILES = _import_engine_core("file_parameters", "style")
 # The parameter writer's steps (ticket 104): how a value is read, the name a parameter is
@@ -764,6 +766,7 @@ class ToeBuilderBridge:
         self._docked: dict = {}       # path below the project of each helper DAT -> its host
         self._homes: dict = {}        # the "parent" form: name -> the parents it stands in
         self._names_in: dict = {}     # ... and each parent's operators (_scope_names)
+        self._repeated: set = set()   # conversion operators whose wire is a source they name
         self._inputs_at = _WIRES.inputs_at(None)    # ... for a top-level node's `inputs`
         self._place_root = "project1"
         self.wires_written = 0         # wire rows written (.n inputs lines + compinputs rows)
@@ -1102,6 +1105,8 @@ class ToeBuilderBridge:
         self._say_what_the_flags_do()
         self._say_what_the_dat_files_do()
         comps = getattr(self, "external_components", None)
+        # The last one: it leaves out what another check has said (ticket 247).
+        self._say_which_lines_are_lost()
         if not comps:
             return
         lines = [f"# {project_name} — external components ({len(comps)})", ""]
@@ -1678,8 +1683,9 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
         # Conversion operators (sopToCHOP, chopToTOP, etc.) need explicit source
         # parameter. If wired but param not set, auto-populate from first input, by the
         # path the operator sees that source by (core/wires.py; ticket 168). An empty
-        # value is not set, and only a wire from the family the parameter reads is a
-        # source: rules of core/param_values.py and core/wires.py (ticket 174).
+        # value is not set, and only a wire from the family the operator reads is a
+        # source: rules of core/param_values.py and core/wires.py (ticket 174). One from
+        # what another source parameter names is that source (ticket 286).
         # =================================================================
         # What this build adds to the parameters at write time, which no reading of the
         # design alone gives: handed to core/design_parts.writer_params (_writer_params).
@@ -1690,13 +1696,14 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
 
             if (_VALUES.is_empty(_DESIGN.value_of(params, req_param))
                     and _WIRES.sets_source(self._source_family(
-                        rows[0][1], container_path, name), req_param)):
+                        rows[0][1], container_path, name), td_type)
+                    and id(op) not in self._repeated):
                 for key in [k for k in params if str(k).lower() == req_param.lower()]:
                     del params[key]     # empty: the wire's source takes its place
                 source_name = _WIRES.seen_from(rows[0][1],
                                                 self._scope_of(container_path))
                 # REGRESSION FIX: Wrap in op('...') for expression mode (mode 49)
-                # Conversion operator params (dat, sop, chop, top) need expression syntax
+                # Conversion operator params (dat, sop, pointsdat) need expression syntax
                 params[req_param] = own_params[req_param] = f"op('{source_name}')"
                 self.log(f"    Auto-populated {name}.{req_param} = op('{source_name}') from wire input")
 
@@ -2477,14 +2484,17 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         unchecked = []              # components a parameter fills, with a wire out of them
         counted = []    # numbers that reach another In op than listed there (ticket 277)
         self._reached = set()     # the design's objects with a wire on their first input
+        self._repeated = set()    # ... whose wire is a source they name already (ticket 286)
         joined = []     # the parent wires between two components (ticket 231)
+        empty = []      # each DAT to SOP that has a table and holds nothing (ticket 286)
         self._docked = _LAYOUT.docked_paths(network, as_tox=self._as_tox)
         self._homes = _WIRES.parent_homes(network, self._docked) if self._as_tox else {}
         problems = _WIRES.design_wire_problems(
             network, self._component_inputs, self._input_limits, listed=listed,
             missing=missing, docked_specs=_load_docked_dats(), written_at=self._inputs_at,
             docked=self._docked, as_tox=self._as_tox, misfits=misfits, reached=self._reached,
-            unchecked=unchecked, joined=joined, counted=counted)
+            unchecked=unchecked, joined=joined, counted=counted,
+            repeated=self._repeated, empty=empty)
         self._parent_wires = {j["pair"] for j in joined}
         problems += [_WIRES.with_place(
             m["sentence"], f"/{self._place_root}/{m['entry']}" if m["nested"] else m["entry"],
@@ -2492,8 +2502,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         if problems:
             more = f" ({len(problems) - 3} more wire problem(s))" if len(problems) > 3 else ""
             raise ValueError(" ".join(problems[:3]) + more)
-        for found in unchecked:
-            self._warn(found["sentence"])
+        for sentence in [found["sentence"] for found in unchecked] + empty:
+            self._warn(sentence)
         for j in joined:
             if j["sentence"]:       # it may have been meant for data, or nobody checked it
                 self._warn(_WIRES.with_place(j["sentence"], (
@@ -3043,6 +3053,20 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             f"enters a component through one of its In ops (\"to\": \"<comp>/<In op>\", "
             f"declared beside the component) and leaves through an Out op "
             f"(\"from\": \"<comp>/<Out op>\").")
+
+    def _say_which_lines_are_lost(self):
+        """A warning for each parameter line TouchDesigner cannot use, read out of the files
+        just written, whichever step wrote it (core/parm_lines.py, ticket 247). What another
+        check has said by then is left out, so this one is asked last."""
+        try:
+            lost = _PARM_LINES.findings(getattr(self, "_parts", None), self.project_dir,
+                                        said_already=self.build_warnings,
+                                        resolve=resolve_param_name)
+        except Exception:  # noqa: BLE001 -- advice must never stop a build
+            logger.exception("The look at the finished parameter lines stopped (ticket 247)")
+            return
+        for said in lost:
+            self._warn(said)
 
     def _palette_io_entry(self, component_name: str, op_name: str = None) -> dict:
         """Registry-backed io_map entry for a `palette` reference (raises the unknown-name

@@ -38,12 +38,15 @@ unit-tested offline (tests/unit/test_webserver_standalone_boot.py).
 import importlib
 import importlib.abc
 import importlib.util
+import ipaddress
 import json
 import os
 import sys
 import traceback
 
 MODULES_ENV = "TD_BUILDER_WEBSERVER_MODULES"
+# The local-only lock (``utils/net_policy.py``), for the answer after a failed start.
+LOCAL_ONLY_ENV = "TD_BUILDER_LIVE_LOCAL_ONLY"
 # A folder counts as a webserver modules folder when this file is in it.
 MARKER_FILE = "bootstrap_mcp.py"
 # Inside the .tox: the COMP holding the module DATs, and its manifest DAT.
@@ -51,6 +54,9 @@ EMBEDDED_COMP = "embedded"
 MANIFEST_DAT = "manifest"
 # Path of the OpenAPI schema, relative to the modules folder.
 SCHEMA_RELPATH = "td_server/openapi_server/openapi/openapi.yaml"
+# The list of what only reads, in the embedded copy. On disk it is no file of the modules
+# folder: it stands two folders above it (``MCP/live_tool_risk.json``).
+RISK_RELPATH = "live_tool_risk.json"
 # Files in the modules folder that boot() never imports: the legacy callbacks
 # script (it is a WebServer DAT callbacks file, not a library module).
 NOT_IMPORTED = ("mcp_webserver_script.py",)
@@ -319,7 +325,8 @@ def boot(
 
 	``embedded_missing`` is the reason there is no embedded copy (for the message).
 	Returns ``{ok, source, path, message, controller}``. Never raises: on failure
-	``controller`` answers every route with 503 and the reason, and the process's
+	``controller`` answers every route with 503 and, to a caller on this computer, the
+	reason, and the process's
 	import state is exactly as it was before the call.
 	"""
 	modules_path, tried = find_disk_modules(candidates)
@@ -349,7 +356,12 @@ def boot(
 		finder = ModuleSourceFinder(files, root)
 		sys.meta_path.insert(0, finder)
 		bootstrap = importlib.import_module("bootstrap_mcp")
-		bootstrap.setup(root, schema_text=finder.read_text(SCHEMA_RELPATH), source=source)
+		# Only from the embedded copy, whose bootstrap_mcp is of this version: one on disk
+		# can be older and take no such argument.
+		risk_text = finder.read_text(RISK_RELPATH)
+		more = {} if risk_text is None else {"risk_text": risk_text}
+		bootstrap.setup(
+			root, schema_text=finder.read_text(SCHEMA_RELPATH), source=source, **more)
 		# Import EVERYTHING now: some modules import others lazily at request
 		# time, and by then this loader is off sys.meta_path again.
 		for name in names:
@@ -397,26 +409,74 @@ def _describe(source):
 def _print_banner(message, tb):
 	print("=" * 64)
 	print("[MCP][ERROR] " + message)
-	print("[MCP][ERROR] every route will answer 503 with this message.")
+	print("[MCP][ERROR] every route will answer 503, with this message on this computer only.")
 	print(tb.rstrip())
 	print("=" * 64)
 
 
+def _host_is_this_computer(text, a_name_will_do=False):
+	"""Whether "address", "address:port" or "[address]:port" is a loopback address."""
+	host = str(text or "").strip()
+	if host.startswith("["):
+		host = host[1:].split("]", 1)[0]
+	elif host.count(":") == 1:
+		host = host.split(":", 1)[0]
+	if a_name_will_do and host.lower() == "localhost":
+		return True
+	try:
+		address = ipaddress.ip_address(host.split("%", 1)[0])
+	except ValueError:
+		return False
+	return (getattr(address, "ipv4_mapped", None) or address).is_loopback
+
+
+def _asked_from_this_computer(request):
+	"""Whether a program on this computer asks, and no web page (it sends an Origin, or the
+	name of its own server as Host). The same rule as ``utils/net_policy.py``, which cannot
+	be loaded here: this answers when the modules did not start."""
+	headers = {str(k).lower(): v for k, v in request.items()}
+	headers.update(
+		{str(k).lower(): v for k, v in (request.get("headers") or {}).items()}
+		if isinstance(request.get("headers"), dict) else {})
+	return (
+		_host_is_this_computer(request.get("clientAddress"))
+		and not str(headers.get("origin") or "").strip()
+		and (not str(headers.get("host") or "").strip()
+			 or _host_is_this_computer(headers["host"], a_name_will_do=True)))
+
+
 class FailureController:
-	"""Stand-in for ``api_controller_openapi``: answers every route with 503."""
+	"""Stand-in for ``api_controller_openapi``: answers every route with 503.
+
+	No token is checked here, and the reason names folders: only a caller on this computer
+	gets it (ticket 200). With the local-only lock on the others get a refusal and not even
+	that the start failed."""
 
 	def __init__(self, message):
 		self.message = message
 
 	def onHTTPRequest(self, webServerDAT, request, response):
+		error = self.message
 		response["statusCode"] = 503
 		response["statusReason"] = "Service Unavailable"
+		try:
+			here = _asked_from_this_computer(request)
+		except Exception:  # noqa: BLE001 - always answer
+			here = False
+		if not here:
+			error = "TD Builder webserver failed to load; see the textport."
+			if os.environ.get(LOCAL_ONLY_ENV, "").strip().lower() in ("1", "true", "yes", "on"):
+				response["statusCode"] = 403
+				response["statusReason"] = "Forbidden"
+				error = (
+					"Forbidden: this TouchDesigner answers callers on its own machine only "
+					f"({LOCAL_ONLY_ENV} is set).")
 		response["headers"] = {"Content-Type": "application/json"}
 		response["data"] = json.dumps(
 			{
 				"success": False,
 				"data": None,
-				"error": self.message,
+				"error": error,
 				"errorCategory": "EXTERNAL",
 			}
 		)

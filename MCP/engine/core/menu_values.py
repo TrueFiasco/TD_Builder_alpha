@@ -357,29 +357,29 @@ def menu_step(node, parts, *, own=None, linked=None, resolve=None) -> Iterator[S
 
 # --- the size of a TOP (ticket 214) -----------------------------------------------------
 # A TOP takes its size from the wire on its first input unless its Output Resolution menu says
-# that the two numbers count. A TOP with no wire has the size of the numbers at "useinput" too.
-# Both read on 2025.33550, and so was which TOPs work another way: when TouchDesigner switches
-# the two numbers off (`par.enable`, ticket 220: 93 of the 147 TOPs with the menu, one setting
-# or a wire on the first input at a time).
+# that the two numbers count. A TOP with no wire works from its own numbers: it has their size
+# at "useinput", and half of it at "half". The sizes were read of files this build wrote, on
+# 2025.33550. Which TOPs work another way is known from when TouchDesigner switches the two
+# numbers off (`par.enable`, ticket 220: 93 of the 147 TOPs with the menu, one setting or a
+# wire on the first input at a time).
 SIZE_MENU, CUSTOM = "outputresolution", "custom"
 SIZE = ("resolutionw", "resolutionh")
 # The entries that leave the two numbers unused, by word or label (small letters and digits).
 # "fit" and "limit" use them, as "custom" does.
 _FROM_INPUT = frozenset(("useinput", "eighth", "quarter", "half", "2x", "4x", "8x"))
 _FROM_PANEL = frozenset(("parpanel", "parentpanelsize"))
-# The numbers are off, and so is the menu, whatever is set: no size of their own.
+# The numbers are off, and so is the menu, whatever is set: no size of their own (a Null TOP
+# has its input's, a Script TOP the one its script gives it).
 _NO_SIZE = frozenset("TOP:" + t for t in (
     "analyze", "blobtrack", "cubemap", "depth", "importselect", "in", "null", "opticalflow",
-    "out", "pack", "prefiltermap", "renderpass", "renderselect", "spectrum"))
-# The numbers are off without a wire too, until the menu says that they count.
+    "out", "pack", "prefiltermap", "renderpass", "renderselect", "script", "spectrum"))
+# The file, the CHOP or the TOP a parameter names stands for the wire. The numbers of the two
+# select TOPs stay switched on, but the size read was the named TOP's.
 _SOURCE_DECIDES = frozenset("TOP:" + t for t in (
-    "chopto", "moviefilein", "opview", "pointfilein", "pointfileselect"))
-# Not judged: the numbers of the two Render TOPs are never off, a Script TOP's picture comes
-# from its script, and a POP to TOP's hang on another parameter (`layout`).
-_NOT_JUDGED = frozenset(("TOP:popto", "TOP:render", "TOP:rendersimple", "TOP:script"))
-# The menu is at "custom" on a new one, though its declared default is another word. A KB with
-# `starts_at` says so (starting-values-2025.33550.json); KB 0.2.2 does not.
-_STARTS_CUSTOM = frozenset("TOP:" + t for t in ("fit", "notch", "nvflow", "opview", "webrender"))
+    "cacheselect", "chopto", "moviefilein", "opview", "pointfilein", "pointfileselect", "select"))
+# Not judged: the numbers of the two Render TOPs are never off, and a POP to TOP's hang on
+# another parameter (`layout`).
+_NOT_JUDGED = frozenset(("TOP:popto", "TOP:render", "TOP:rendersimple"))
 
 _size_menus: dict = {}          # {token: (the menu's declared default, its value left out)}
 _size_menus_from = None         # the KB they were read from
@@ -465,8 +465,7 @@ def size_findings(design, wired) -> List[str]:
             continue
         if menu is None:
             known = _size_menu(token)
-            if both or not from_input or known is None or known[1] == CUSTOM \
-                    or token in _STARTS_CUSTOM:
+            if both or not from_input or known is None or known[1] == CUSTOM:
                 continue
             other, = set(SIZE) - numbers
             said.append(f"{lost}It is one number of a size, so {SIZE_MENU} stays at "

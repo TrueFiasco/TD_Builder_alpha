@@ -129,17 +129,20 @@
   - Both numbers and no `outputresolution`: the build writes the menu as `custom`, for
     `resolution` and for `resolutionw` with `resolutionh`, at every depth, in a `.toe` and a
     `.tox`, from the tool and the command line. Every TOP that has the menu gets it, but for
-    the four whose menu is `custom` in a new file anyway (Render, Render Simple, Script and
-    NVIDIA Flex TOP) and the fourteen below. A size given in two spellings (ticket 211) is
+    the three whose menu is `custom` in a new file anyway (Render, Render Simple and NVIDIA
+    Flex TOP) and the fifteen below. A size given in two spellings (ticket 211) is
     one size, the last. The size of a TOP without an input does not change.
   - An `outputresolution` the design gives stays. Where it leaves the numbers unused (`useinput`
     or a fraction or multiple of the input with a wire on the TOP's first input, or the parent
     panel's size), `td_validate` and the build say so in one and the same warning.
   - What works another way was read in TouchDesigner (ticket 220, 93 of the 147 TOPs with the
-    menu). Fourteen have no size of their own, whatever the menu says (Null, In, Out, Analyze
-    TOP and others): no menu is written and the warning says it. A Movie File In, Point File
-    In, Point File Select, CHOP to and OP Viewer TOP leave the numbers unused without a wire
-    too. A Render TOP never does, so nothing is said there.
+    menu; the sizes of 52 built TOPs of 21 types read on 24 December). Fifteen have no size of
+    their own, whatever the menu says (Null, In, Out, Script, Analyze TOP and others): no menu
+    is written and the warning says it. A Movie File In, Point File In, Point File Select,
+    Select, Cache Select, CHOP to and OP Viewer TOP leave the numbers unused without a wire
+    too. So does a wire on the second input alone of a TOP that takes any number (Composite,
+    Switch TOP): TouchDesigner puts it on the first. A Render TOP never does, so nothing is
+    said there.
   - One number without the menu stays as given: the other would be the 256 a file starts with,
     which no design asked for. With a wire into the TOP it counts for nothing, and both tools
     say so. The count behind it: in 2,498 recorded designs 25 TOPs give a size without the

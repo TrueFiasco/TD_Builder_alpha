@@ -87,6 +87,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import design as _design
 from . import param_values as _values
+from .input_limits import NO_LIMIT as _NO_LIMIT
 
 SOURCE_KEYS = _design.WIRE_SOURCE_KEYS
 TARGET_KEYS = _design.WIRE_TARGET_KEYS
@@ -888,9 +889,10 @@ def design_wire_problems(design: dict,
     as the caller wrote it, for the wires of its top level. ``misfits``, when given, receives
     each wire, at any depth, that joins two families: {"entry", "nested"} as in ``missing``,
     "families": (source's, target's), "sentence": ``two_families``}. The build stops on them
-    too; td_validate's logical stage reports them (ticket 216). ``reached``, when given,
-    receives the ``id`` of each ordinary operator's object with a wire on its first input;
-    a wire that only sets a source parameter (CHOP to TOP) is on none.
+    too; td_validate's logical stage reports them (ticket 216).
+    ``reached``, when given, receives the ``id`` of each ordinary operator's object with a wire
+    on its first input, as TouchDesigner places it; a wire that only sets a source parameter
+    (CHOP to TOP) is on none.
 
     ``design`` is the design as it is built (``Design.network``): a node that names a
     ``"parent"`` is inside it, and so are its wires."""
@@ -1287,7 +1289,10 @@ def design_wire_problems(design: dict,
                 problems.append(problem)
                 continue
             lim = limits_of(nodes.get(target), scope_name)
-            if reached is not None and (lim is None or lim[2]) and placed[0][0] == 0:
+            # An operator without a limit has no gap: TouchDesigner puts the wire written on a
+            # Composite TOP's second input alone on its first (read on 2025.33550).
+            if reached is not None and (lim is None or lim[2]) and (
+                    placed[0][0] == 0 or (lim is not None and lim[2] >= _NO_LIMIT)):
                 reached.add(id(nodes.get(target)))
             # A wire that repeats a reference the operator's parameters already make
             # (a Render TOP's "geometry", a CHOP to POP's "chop") changes nothing when

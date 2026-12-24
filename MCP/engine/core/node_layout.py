@@ -274,13 +274,14 @@ def docked_children(op: dict, name: str, op_type: str, docked_specs: dict,
         params = {}
     codes = names.codes_given(params, op_type)
     has_pixel = any(s.get("role") == "pixel" for s in specs)
+    in_callbacks = parts.script_in_callbacks(op_type, docked_specs)
     out = []
     for slot, spec in enumerate(specs):
         link_par = spec.get("host_param")
         given = design.value_of(params, link_par, codes) if link_par else None
         link = values.plain(given)
         carries = spec.get("dat") in ("text", "table") and parts.is_text(
-            parts.docked_text(op, spec.get("role", ""), allow_generic=not has_pixel)[1])
+            parts.docked_text(op, spec.get("role", ""), not has_pixel, in_callbacks)[1])
         child = link if link else f"{name}{spec.get('suffix', '')}"
         if (link or values.is_raw(given)) and not (carries and parts.plain_name(link)):
             continue                    # the link is the design's own business

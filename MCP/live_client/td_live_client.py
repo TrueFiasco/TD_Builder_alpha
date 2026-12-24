@@ -669,10 +669,41 @@ def _follow_note(data) -> str:
     return f"\nFollow agent is on, but the editor did not move: {f.get('error') or why}."
 
 
+# The project file that was open at the last call whose answer names it: an edit,
+# get_td_info or save_td_project (ticket 201, F20).
+_last_project: Optional[str] = None
+
+
+def _project_key(path: str) -> str:
+    """The same for every numbered file of one project: ``show.3.toe``, ``show.toe``."""
+    return re.sub(r"\.\d+(?=\.toe$)", "", path.replace("\\", "/").lower())
+
+
+def _remember_project(path) -> Optional[str]:
+    """Take note of the open project's file. Returns the one before when it was another
+    project's, else None."""
+    global _last_project
+    if not isinstance(path, str) or not path:
+        return None
+    before, _last_project = _last_project, path
+    if before is None or _project_key(before) == _project_key(path):
+        return None
+    return before
+
+
+def _other_project_note(data: dict) -> str:
+    before = _remember_project(data.get("openProject"))
+    if before is None:
+        return ""
+    return (f"\n\n⚠️ Another project is open than at the last call: `{data['openProject']}` "
+            f"(then: `{before}`). This edit went into the open one: check that it belongs there.")
+
+
 def _edit_notes(data) -> str:
     """What follows an edit's answer: a missing restore point, whether Ctrl+Z takes
-    it back, where the network editor moved."""
-    return _restore_point_note(data) + _undo_note(data) + _follow_note(data)
+    it back, where the network editor moved, whether another project is open."""
+    return (_restore_point_note(data) + _undo_note(data) + _follow_note(data)
+            + _other_project_note(data))
 
 
 def _wire_sources(wires) -> str:
@@ -1930,7 +1961,10 @@ def _answer_get_td_info(data: dict, arguments: dict, sent: dict):
 | OS | {info.get('osName', 'N/A')} {info.get('osVersion', '')} |
 | MCP API | {info.get('mcpApiVersion', 'N/A')} |
 """
-    text += _project_rows(info.get("project"))
+    project = info.get("project")
+    text += _project_rows(project)
+    if isinstance(project, dict) and project.get("folder") and project.get("name"):
+        _remember_project(f"{project['folder']}/{project['name']}")
     if bridge_contract.has("timeline", info):
         text += _timeline_rows(info["timeline"])
     text += _follow_row(info)
@@ -2686,7 +2720,7 @@ def _answer_update_td_node_parameters(data: dict, arguments: dict, sent: dict):
     result = data["data"]
     updated = result.get("updated", [])
     failed = result.get("failed", [])
-    text = f"Updated {len(updated)} parameters"
+    text = f"Updated {len(updated)} parameters on {result.get('path') or arguments['node_path']}"
     if failed:
         text = _partial_update_text(arguments["node_path"], updated, failed)
     text += _read_back_note(result, sent["properties"], partial=bool(failed))
@@ -2822,8 +2856,8 @@ def _answer_exec_node_method(data: dict, arguments: dict, sent: dict):
     note = _restore_point_note(payload)
     if note:
         payload = {k: v for k, v in payload.items() if k != "restorePoint"}
-    # `undo` is said in words only when the edit is not an undo step.
-    payload = {k: v for k, v in payload.items() if k != "undo"}
+    # `undo` and `openProject` are said in words, only when there is something to say.
+    payload = {k: v for k, v in payload.items() if k not in ("undo", "openProject")}
     text = json.dumps(payload, indent=2)
     if payload.get("resultError"):
         text += ("\nThe method ran, so what it changed is in the project: do not call it "
@@ -3017,6 +3051,7 @@ def _answer_save_td_project(data: dict, arguments: dict, sent: dict):
         older = bridge_contract.note_for("save_increment", d, path=d.get("path"))
         if older:
             return _fail(older)
+        _remember_project(d.get("path"))
         return [TextContent(type="text", text=_render_increment_save(d))]
     text = "## Checkpoint saved\n\n"
     text += f"- **Snapshot**: `{d.get('path')}`\n"

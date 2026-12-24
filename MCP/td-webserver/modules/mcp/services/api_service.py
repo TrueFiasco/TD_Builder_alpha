@@ -2033,10 +2033,15 @@ class TouchDesignerApiService(IApiService):
 	) -> dict:
 		"""OBS-1: record the mutation, then stamp mutation_seq + restorePoint into the
 		mutator's response data so a client that never calls get_td_info still sees a
-		skipped/unavailable restore point. Returns data for inline use."""
+		skipped/unavailable restore point. ``openProject`` (ticket 201, F20) lets it see
+		that another project has opened behind the port. Returns data for inline use."""
 		self._record_mutation(tool, target, outcome)
 		data["mutation_seq"] = self._mutation_seq
 		data["restorePoint"] = self._restore_point_triple()
+		proj = getattr(td, "project", None)
+		folder, name = getattr(proj, "folder", None), getattr(proj, "name", None)
+		data["openProject"] = (f"{folder}/{name}" if isinstance(folder, str)
+							   and isinstance(name, str) and name else None)
 		return data
 
 	@staticmethod

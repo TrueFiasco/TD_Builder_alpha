@@ -4908,7 +4908,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 2 parameters, read back as asked."
+    "text": "Updated 2 parameters on /project1/noise1, read back as asked."
    }
   ]
  },
@@ -4926,7 +4926,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 2 parameters\n⚠️ Read back differently from what was asked:\n  - type: TouchDesigner holds 'sparse' (asked 'Sparse')\n  - seed: TouchDesigner holds 1000 (asked 99999)\nCheck that this is what you meant; menu parameters take their token (get_td_node_parameters shows the values)."
+    "text": "Updated 2 parameters on /project1/noise1\n⚠️ Read back differently from what was asked:\n  - type: TouchDesigner holds 'sparse' (asked 'Sparse')\n  - seed: TouchDesigner holds 1000 (asked 99999)\nCheck that this is what you meant; menu parameters take their token (get_td_node_parameters shows the values)."
    }
   ]
  },
@@ -4944,7 +4944,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 25 parameters\n⚠️ Read back differently from what was asked:\n  - p0: TouchDesigner holds 1 (asked 0)\n  - p1: TouchDesigner holds 2 (asked 1)\n  - p2: TouchDesigner holds 3 (asked 2)\n  - p3: TouchDesigner holds 4 (asked 3)\n  - p4: TouchDesigner holds 5 (asked 4)\n  - p5: TouchDesigner holds 6 (asked 5)\n  - p6: TouchDesigner holds 7 (asked 6)\n  - p7: TouchDesigner holds 8 (asked 7)\n  - p8: TouchDesigner holds 9 (asked 8)\n  - p9: TouchDesigner holds 10 (asked 9)\n  - p10: TouchDesigner holds 11 (asked 10)\n  - p11: TouchDesigner holds 12 (asked 11)\n  - p12: TouchDesigner holds 13 (asked 12)\n  - p13: TouchDesigner holds 14 (asked 13)\n  - p14: TouchDesigner holds 15 (asked 14)\n  - p15: TouchDesigner holds 16 (asked 15)\n  - p16: TouchDesigner holds 17 (asked 16)\n  - p17: TouchDesigner holds 18 (asked 17)\n  - p18: TouchDesigner holds 19 (asked 18)\n  - p19: TouchDesigner holds 20 (asked 19)\n  ... and 5 more\nCheck that this is what you meant; menu parameters take their token (get_td_node_parameters shows the values)."
+    "text": "Updated 25 parameters on /project1/noise1\n⚠️ Read back differently from what was asked:\n  - p0: TouchDesigner holds 1 (asked 0)\n  - p1: TouchDesigner holds 2 (asked 1)\n  - p2: TouchDesigner holds 3 (asked 2)\n  - p3: TouchDesigner holds 4 (asked 3)\n  - p4: TouchDesigner holds 5 (asked 4)\n  - p5: TouchDesigner holds 6 (asked 5)\n  - p6: TouchDesigner holds 7 (asked 6)\n  - p7: TouchDesigner holds 8 (asked 7)\n  - p8: TouchDesigner holds 9 (asked 8)\n  - p9: TouchDesigner holds 10 (asked 9)\n  - p10: TouchDesigner holds 11 (asked 10)\n  - p11: TouchDesigner holds 12 (asked 11)\n  - p12: TouchDesigner holds 13 (asked 12)\n  - p13: TouchDesigner holds 14 (asked 13)\n  - p14: TouchDesigner holds 15 (asked 14)\n  - p15: TouchDesigner holds 16 (asked 15)\n  - p16: TouchDesigner holds 17 (asked 16)\n  - p17: TouchDesigner holds 18 (asked 17)\n  - p18: TouchDesigner holds 19 (asked 18)\n  - p19: TouchDesigner holds 20 (asked 19)\n  ... and 5 more\nCheck that this is what you meant; menu parameters take their token (get_td_node_parameters shows the values)."
    }
   ]
  },
@@ -4962,7 +4962,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 0 parameters"
+    "text": "Updated 0 parameters on /project1/noise1"
    }
   ]
  },
@@ -5016,7 +5016,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n✅ GLSL compile OK on `/project1/glsl1`.\n⚠️ outputattrs names `Colour`, which the output of `/project1/glsl1` does not have (it has: none). TouchDesigner ignores it silently: a shader that writes it fails to compile, one that does not leaves it missing. Fix the name, or create the attribute (Create Attributes on the GLSL POP)."
+    "text": "Updated 1 parameters on /project1/glsl1_pixel, read back as asked.\n\n✅ GLSL compile OK on `/project1/glsl1`.\n⚠️ outputattrs names `Colour`, which the output of `/project1/glsl1` does not have (it has: none). TouchDesigner ignores it silently: a shader that writes it fails to compile, one that does not leaves it missing. Fix the name, or create the attribute (Create Attributes on the GLSL POP)."
    }
   ]
  },
@@ -5034,7 +5034,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked."
+    "text": "Updated 1 parameters on /project1/glsl1_pixel, read back as asked."
    }
   ]
  },
@@ -5052,7 +5052,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n✅ GLSL compile OK on `/project1/glsl1`."
+    "text": "Updated 1 parameters on /project1/glsl1_pixel, read back as asked.\n\n✅ GLSL compile OK on `/project1/glsl1`."
    }
   ]
  },
@@ -5070,7 +5070,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ MISSING SHADER on `/project1/glsl1` after this edit: `computedat` names `glsl1_compute`, and no such DAT exists. Nothing shows that a shader was compiled: this is not a pass."
+    "text": "Updated 1 parameters on /project1/glsl1, read back as asked.\n\n⚠️ MISSING SHADER on `/project1/glsl1` after this edit: `computedat` names `glsl1_compute`, and no such DAT exists. Nothing shows that a shader was compiled: this is not a pass."
    }
   ]
  },
@@ -5088,7 +5088,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ MISSING SHADER on `/project1/glsl1` after this edit: `/project1/glsl1_pixel` (named by `pixeldat`) is empty; it is synced to shaders/pixel.glsl. Nothing shows that a shader was compiled: this is not a pass.\n⚠️ outputattrs names `Colour`, which the output of `/project1/glsl1` does not have (it has: none). TouchDesigner ignores it silently: a shader that writes it fails to compile, one that does not leaves it missing. Fix the name, or create the attribute (Create Attributes on the GLSL POP)."
+    "text": "Updated 1 parameters on /project1/glsl1, read back as asked.\n\n⚠️ MISSING SHADER on `/project1/glsl1` after this edit: `/project1/glsl1_pixel` (named by `pixeldat`) is empty; it is synced to shaders/pixel.glsl. Nothing shows that a shader was compiled: this is not a pass.\n⚠️ outputattrs names `Colour`, which the output of `/project1/glsl1` does not have (it has: none). TouchDesigner ignores it silently: a shader that writes it fails to compile, one that does not leaves it missing. Fix the name, or create the attribute (Create Attributes on the GLSL POP)."
    }
   ]
  },
@@ -5106,7 +5106,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ MISSING SHADER on `/project1/glsl1` after this edit: its shader DAT parameter `computedat` names no DAT. Nothing shows that a shader was compiled: this is not a pass."
+    "text": "Updated 1 parameters on /project1/glsl1, read back as asked.\n\n⚠️ MISSING SHADER on `/project1/glsl1` after this edit: its shader DAT parameter `computedat` names no DAT. Nothing shows that a shader was compiled: this is not a pass."
    }
   ]
  },
@@ -5124,7 +5124,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ MISSING SHADER on `/project1/glsl1` after this edit: none of its shader DAT parameters (`pixeldat`, `vertexdat`, `computedat`) names a DAT. Nothing shows that a shader was compiled: this is not a pass."
+    "text": "Updated 1 parameters on /project1/glsl1, read back as asked.\n\n⚠️ MISSING SHADER on `/project1/glsl1` after this edit: none of its shader DAT parameters (`pixeldat`, `vertexdat`, `computedat`) names a DAT. Nothing shows that a shader was compiled: this is not a pass."
    }
   ]
  },
@@ -5142,7 +5142,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked."
+    "text": "Updated 1 parameters on /project1/glslselect1, read back as asked."
    }
   ]
  },
@@ -5160,7 +5160,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ No compile result on `/project1/glsl1` after this edit: the Info DAT says neither \"Compiled Successfully\" nor an error, so nothing shows that the shader was compiled. This is not a pass; read it with get_glsl_status."
+    "text": "Updated 1 parameters on /project1/glsl1, read back as asked.\n\n⚠️ No compile result on `/project1/glsl1` after this edit: the Info DAT says neither \"Compiled Successfully\" nor an error, so nothing shows that the shader was compiled. This is not a pass; read it with get_glsl_status."
    }
   ]
  },
@@ -5178,7 +5178,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n✅ GLSL compile OK on `/project1/glsl1`."
+    "text": "Updated 1 parameters on /project1/glsl1, read back as asked.\n\n✅ GLSL compile OK on `/project1/glsl1`."
    }
   ]
  },
@@ -5196,7 +5196,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ MISSING SHADER on `/tdb79/glsl/top_missing` after this edit: `pixeldat` names `top_missing_pixel`, and no such DAT exists. TouchDesigner also reports a compile error, so this is not a pass:\n  - ERROR: At least both a Vertex and a Pixel shader must be provided.\nThis webserver component is older than MCP API 1.18.0 and reads the shader DAT of every stage. A GLSL TOP runs its pixel stage or its compute stage (parameter Mode) and does not use the DAT of the other: if the DAT named here is of the stage that does not run, it is not what is wrong. get_glsl_status tells which stage was compiled."
+    "text": "Updated 1 parameters on /tdb79/glsl/top_missing, read back as asked.\n\n⚠️ MISSING SHADER on `/tdb79/glsl/top_missing` after this edit: `pixeldat` names `top_missing_pixel`, and no such DAT exists. TouchDesigner also reports a compile error, so this is not a pass:\n  - ERROR: At least both a Vertex and a Pixel shader must be provided.\nThis webserver component is older than MCP API 1.18.0 and reads the shader DAT of every stage. A GLSL TOP runs its pixel stage or its compute stage (parameter Mode) and does not use the DAT of the other: if the DAT named here is of the stage that does not run, it is not what is wrong. get_glsl_status tells which stage was compiled."
    }
   ]
  },
@@ -5214,7 +5214,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ MISSING SHADER on `/tdb79/glsl/top_empty` after this edit: `/tdb79/glsl/top_empty_pixel` (named by `pixeldat`) is empty. TouchDesigner also reports a compile error, so this is not a pass:\n  - ERROR: At least both a Vertex and a Pixel shader must be provided.\nThis webserver component is older than MCP API 1.18.0 and reads the shader DAT of every stage. A GLSL TOP runs its pixel stage or its compute stage (parameter Mode) and does not use the DAT of the other: if the DAT named here is of the stage that does not run, it is not what is wrong. get_glsl_status tells which stage was compiled."
+    "text": "Updated 1 parameters on /tdb79/glsl/top_empty, read back as asked.\n\n⚠️ MISSING SHADER on `/tdb79/glsl/top_empty` after this edit: `/tdb79/glsl/top_empty_pixel` (named by `pixeldat`) is empty. TouchDesigner also reports a compile error, so this is not a pass:\n  - ERROR: At least both a Vertex and a Pixel shader must be provided.\nThis webserver component is older than MCP API 1.18.0 and reads the shader DAT of every stage. A GLSL TOP runs its pixel stage or its compute stage (parameter Mode) and does not use the DAT of the other: if the DAT named here is of the stage that does not run, it is not what is wrong. get_glsl_status tells which stage was compiled."
    }
   ]
  },
@@ -5232,7 +5232,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ MISSING SHADER on `/tdb79/glsl/pop_empty` after this edit: `/tdb79/glsl/pop_empty_compute` (named by `computedat`) is empty. TouchDesigner also reports a compile error, so this is not a pass:\n  - ERROR: Linking compute stage: Missing entry point: Each stage requires one entry point"
+    "text": "Updated 1 parameters on /tdb79/glsl/pop_empty, read back as asked.\n\n⚠️ MISSING SHADER on `/tdb79/glsl/pop_empty` after this edit: `/tdb79/glsl/pop_empty_compute` (named by `computedat`) is empty. TouchDesigner also reports a compile error, so this is not a pass:\n  - ERROR: Linking compute stage: Missing entry point: Each stage requires one entry point"
    }
   ]
  },
@@ -5250,7 +5250,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ MISSING SHADER on `/tdb79/glsl/mat_empty` after this edit: `/tdb79/glsl/mat_empty_pixel` (named by `pdat`) is empty. Nothing shows that a shader was compiled: this is not a pass."
+    "text": "Updated 1 parameters on /tdb79/glsl/mat_empty, read back as asked.\n\n⚠️ MISSING SHADER on `/tdb79/glsl/mat_empty` after this edit: `/tdb79/glsl/mat_empty_pixel` (named by `pdat`) is empty. Nothing shows that a shader was compiled: this is not a pass."
    }
   ]
  },
@@ -5268,7 +5268,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n❌ GLSL COMPILE FAILED on `/tdb79/glsl/multi_ok` after this edit:\n  - ERROR: /tdb79/glsl/multi_ok_pixel:11: '' :  syntax error, unexpected IDENTIFIER, expecting COMMA or SEMICOLON\n  - ERROR: 1 compilation errors.  No code generated.\n  - Warning: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb79/glsl/multi_ok)\n  source: /tdb79/glsl/multi_ok_pixel\n  source: /tdb79/glsl/multi_ok_compute\nFix the shader before continuing — the op is running as a no-op."
+    "text": "Updated 1 parameters on /tdb79/glsl/multi_ok, read back as asked.\n\n❌ GLSL COMPILE FAILED on `/tdb79/glsl/multi_ok` after this edit:\n  - ERROR: /tdb79/glsl/multi_ok_pixel:11: '' :  syntax error, unexpected IDENTIFIER, expecting COMMA or SEMICOLON\n  - ERROR: 1 compilation errors.  No code generated.\n  - Warning: The GLSL Shader has compile errors (Use Info DAT to see details). (/tdb79/glsl/multi_ok)\n  source: /tdb79/glsl/multi_ok_pixel\n  source: /tdb79/glsl/multi_ok_compute\nFix the shader before continuing — the op is running as a no-op."
    }
   ]
  },
@@ -5286,7 +5286,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n✅ GLSL compile OK on `/tdb79/glsl/top_ok`."
+    "text": "Updated 1 parameters on /tdb79/glsl/top_ok, read back as asked.\n\n✅ GLSL compile OK on `/tdb79/glsl/top_ok`."
    }
   ]
  },
@@ -5304,7 +5304,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n❌ GLSL COMPILE FAILED on `/tdb135/glsl/mat_types` after this edit:\n  - ERROR: Linking vertex and fragment stages: Types must match:\n    vertex stage: \" vec2 vTdb\"\n    fragment stage: \" vec4 vTdb\"\n  source: /tdb135/glsl/mat_types_pixel\n  source: /tdb135/glsl/mat_types_vertex\nFix the shader before continuing — the op is running as a no-op."
+    "text": "Updated 1 parameters on /tdb135/glsl/mat_types, read back as asked.\n\n❌ GLSL COMPILE FAILED on `/tdb135/glsl/mat_types` after this edit:\n  - ERROR: Linking vertex and fragment stages: Types must match:\n    vertex stage: \" vec2 vTdb\"\n    fragment stage: \" vec4 vTdb\"\n  source: /tdb135/glsl/mat_types_pixel\n  source: /tdb135/glsl/mat_types_vertex\nFix the shader before continuing — the op is running as a no-op."
    }
   ]
  },
@@ -5322,7 +5322,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n❌ GLSL COMPILE FAILED on `/tdb135/glsl/mat_types` after this edit:\n  - ERROR: Linking vertex and fragment stages: Types must match:\nThis webserver component is older than MCP API 1.19.0 and leaves out the lines after an error that ends in a colon: get_glsl_status shows them.\n  source: /tdb135/glsl/mat_types_pixel\n  source: /tdb135/glsl/mat_types_vertex\nFix the shader before continuing — the op is running as a no-op."
+    "text": "Updated 1 parameters on /tdb135/glsl/mat_types, read back as asked.\n\n❌ GLSL COMPILE FAILED on `/tdb135/glsl/mat_types` after this edit:\n  - ERROR: Linking vertex and fragment stages: Types must match:\nThis webserver component is older than MCP API 1.19.0 and leaves out the lines after an error that ends in a colon: get_glsl_status shows them.\n  source: /tdb135/glsl/mat_types_pixel\n  source: /tdb135/glsl/mat_types_vertex\nFix the shader before continuing — the op is running as a no-op."
    }
   ]
  },
@@ -5340,7 +5340,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ Cooking is switched off on `/project1`, so `/project1/glsl1` was not compiled after this edit. This is not a pass. Switch cooking on and read it with get_glsl_status."
+    "text": "Updated 1 parameters on /project1/glsl1_pixel, read back as asked.\n\n⚠️ Cooking is switched off on `/project1`, so `/project1/glsl1` was not compiled after this edit. This is not a pass. Switch cooking on and read it with get_glsl_status."
    }
   ]
  },
@@ -5358,7 +5358,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ Cooking is switched off on `/project1`, so `/project1/glsl1` was not compiled after this edit. This is not a pass. Switch cooking on and read it with get_glsl_status.\nThe last compile, perhaps of an older shader, reported:\n  - ERROR: 0:3: 'x' : undeclared identifier\n    vertex stage: \" vec2 v\""
+    "text": "Updated 1 parameters on /project1/glsl1_pixel, read back as asked.\n\n⚠️ Cooking is switched off on `/project1`, so `/project1/glsl1` was not compiled after this edit. This is not a pass. Switch cooking on and read it with get_glsl_status.\nThe last compile, perhaps of an older shader, reported:\n  - ERROR: 0:3: 'x' : undeclared identifier\n    vertex stage: \" vec2 v\""
    }
   ]
  },
@@ -5376,7 +5376,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n✅ GLSL compile OK on `/project1/glsl1`."
+    "text": "Updated 1 parameters on /project1/glsl1, read back as asked.\n\n✅ GLSL compile OK on `/project1/glsl1`."
    }
   ]
  },
@@ -5394,7 +5394,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ NOT COMPILED: `/project1/glsl1` does not run the shader in `/project1/glsl1_compute`, so this edit was not checked. Set its `mode` to `compute` to run it. If another operator runs this shader, call get_glsl_status on that one."
+    "text": "Updated 1 parameters on /project1/glsl1_compute, read back as asked.\n\n⚠️ NOT COMPILED: `/project1/glsl1` does not run the shader in `/project1/glsl1_compute`, so this edit was not checked. Set its `mode` to `compute` to run it. If another operator runs this shader, call get_glsl_status on that one."
    }
   ]
  },
@@ -5412,7 +5412,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ MISSING SHADER on `/project1/glsl1` after this edit: `computedat` names `glsl1_compute`, and no such DAT exists. The Info DAT does say \"Compiled Successfully\" for what it compiled. This webserver component is older than MCP API 1.18.0 and reads the shader DAT of every stage. A GLSL TOP runs its pixel stage or its compute stage (parameter Mode) and does not use the DAT of the other: if the DAT named here is of the stage that does not run, it is not what is wrong. get_glsl_status tells which stage was compiled."
+    "text": "Updated 1 parameters on /project1/glsl1, read back as asked.\n\n⚠️ MISSING SHADER on `/project1/glsl1` after this edit: `computedat` names `glsl1_compute`, and no such DAT exists. The Info DAT does say \"Compiled Successfully\" for what it compiled. This webserver component is older than MCP API 1.18.0 and reads the shader DAT of every stage. A GLSL TOP runs its pixel stage or its compute stage (parameter Mode) and does not use the DAT of the other: if the DAT named here is of the stage that does not run, it is not what is wrong. get_glsl_status tells which stage was compiled."
    }
   ]
  },
@@ -5430,7 +5430,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ MISSING SHADER on `/project1/glsl1` after this edit: `computedat` names `glsl1_compute`, and no such DAT exists. TouchDesigner also reports a compile error, so this is not a pass:\n  - ERROR: /project1/glsl1_pixel:7: 'x' : undeclared identifier\n  - ERROR: 1 compilation errors.  No code generated.\nThis webserver component is older than MCP API 1.18.0 and reads the shader DAT of every stage. A GLSL TOP runs its pixel stage or its compute stage (parameter Mode) and does not use the DAT of the other: if the DAT named here is of the stage that does not run, it is not what is wrong. get_glsl_status tells which stage was compiled."
+    "text": "Updated 1 parameters on /project1/glsl1, read back as asked.\n\n⚠️ MISSING SHADER on `/project1/glsl1` after this edit: `computedat` names `glsl1_compute`, and no such DAT exists. TouchDesigner also reports a compile error, so this is not a pass:\n  - ERROR: /project1/glsl1_pixel:7: 'x' : undeclared identifier\n  - ERROR: 1 compilation errors.  No code generated.\nThis webserver component is older than MCP API 1.18.0 and reads the shader DAT of every stage. A GLSL TOP runs its pixel stage or its compute stage (parameter Mode) and does not use the DAT of the other: if the DAT named here is of the stage that does not run, it is not what is wrong. get_glsl_status tells which stage was compiled."
    }
   ]
  },
@@ -5448,7 +5448,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\nNo GLSL compile error on `/project1/glsl1`. This webserver component is older than MCP API 1.16.0 and does not say whether the shader was compiled: check with get_glsl_status."
+    "text": "Updated 1 parameters on /project1/glsl1_pixel, read back as asked.\n\nNo GLSL compile error on `/project1/glsl1`. This webserver component is older than MCP API 1.16.0 and does not say whether the shader was compiled: check with get_glsl_status."
    }
   ]
  },
@@ -5466,7 +5466,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n⚠️ MISSING SHADER on `/project1/glsl1` after this edit: `computedat` names `glsl1_compute`, and no such DAT exists."
+    "text": "Updated 1 parameters on /project1/glsl1, read back as asked.\n\n⚠️ MISSING SHADER on `/project1/glsl1` after this edit: `computedat` names `glsl1_compute`, and no such DAT exists."
    }
   ]
  },
@@ -5484,7 +5484,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\n\n❌ GLSL COMPILE FAILED on `/project1/glsl1` after this edit:\n  - ERROR: 0:1: 'x'\n  source: glsl1_pixel ← s/pixel.glsl\nFix the shader before continuing — the op is running as a no-op.\nFollow agent is on, but no network editor is open; none was opened."
+    "text": "Updated 1 parameters on /project1/glsl1_pixel, read back as asked.\n\n❌ GLSL COMPILE FAILED on `/project1/glsl1` after this edit:\n  - ERROR: 0:1: 'x'\n  source: glsl1_pixel ← s/pixel.glsl\nFix the shader before continuing — the op is running as a no-op.\nFollow agent is on, but no network editor is open; none was opened."
    }
   ]
  },
@@ -5502,7 +5502,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 2 parameters, read back as asked."
+    "text": "Updated 2 parameters on /project1/noise1, read back as asked."
    }
   ]
  },
@@ -5520,7 +5520,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 2 parameters (not read back: this webserver component is older than this client)."
+    "text": "Updated 2 parameters on /project1/noise1 (not read back: this webserver component is older than this client)."
    }
   ]
  },
@@ -5556,7 +5556,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 2 parameters (not read back: this webserver component is older than this client).\nThis webserver component is older than this client (MCP API before 1.17.0) and does not check menu values: a word a menu does not list becomes the menu's first entry without an error (measured on TouchDesigner 2025.33550; 78 menus keep any word).\nNot undoable: this webserver component is older than this client (MCP API before 1.9.0), so Ctrl+Z in TouchDesigner does not take this edit back. Swap in the current mcp_webserver_base.tox to make each edit one undo step."
+    "text": "Updated 2 parameters on /project1/noise1 (not read back: this webserver component is older than this client).\nThis webserver component is older than this client (MCP API before 1.17.0) and does not check menu values: a word a menu does not list becomes the menu's first entry without an error (measured on TouchDesigner 2025.33550; 78 menus keep any word).\nNot undoable: this webserver component is older than this client (MCP API before 1.9.0), so Ctrl+Z in TouchDesigner does not take this edit back. Swap in the current mcp_webserver_base.tox to make each edit one undo step."
    }
   ]
  },
@@ -5668,7 +5668,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 3 parameters, read back as asked."
+    "text": "Updated 3 parameters on /project1/level1, read back as asked."
    }
   ]
  },
@@ -5686,7 +5686,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked."
+    "text": "Updated 1 parameters on /project1/lfo1, read back as asked."
    }
   ]
  },
@@ -5704,7 +5704,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 2 parameters, read back as asked.\nwavetype: 'Gaussian' written as 'normal' (the label of that word)."
+    "text": "Updated 2 parameters on /project1/lfo1, read back as asked.\nwavetype: 'Gaussian' written as 'normal' (the label of that word)."
    }
   ]
  },
@@ -5722,7 +5722,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 2 parameters, read back as asked.\nwavetype: 'TRI' written as 'tri' (case).\nantialias: 3 written as 'aa8' (position 3 of the menu; write the word)."
+    "text": "Updated 2 parameters on /project1/render1, read back as asked.\nwavetype: 'TRI' written as 'tri' (case).\nantialias: 3 written as 'aa8' (position 3 of the menu; write the word)."
    }
   ]
  },
@@ -5794,7 +5794,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 2 parameters\n⚠️ Read back differently from what was asked:\n  - wavetype: TouchDesigner holds 'sin' (asked 'cpr')\nCheck that this is what you meant; menu parameters take their token (get_td_node_parameters shows the values)."
+    "text": "Updated 2 parameters on /project1/lfo1\n⚠️ Read back differently from what was asked:\n  - wavetype: TouchDesigner holds 'sin' (asked 'cpr')\nCheck that this is what you meant; menu parameters take their token (get_td_node_parameters shows the values)."
    }
   ]
  },
@@ -5812,7 +5812,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 4 parameters, read back as asked.\nantialias: 'aa16mid' written as 'aa8' (an old word of this menu)."
+    "text": "Updated 4 parameters on /project1/render1, read back as asked.\nantialias: 'aa16mid' written as 'aa8' (an old word of this menu)."
    }
   ]
  },
@@ -5830,7 +5830,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked."
+    "text": "Updated 1 parameters on /project1/lfo1, read back as asked."
    }
   ]
  },
@@ -5848,7 +5848,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\nThis webserver component is older than this client (MCP API before 1.17.0) and does not check menu values: a word a menu does not list becomes the menu's first entry without an error (measured on TouchDesigner 2025.33550; 78 menus keep any word)."
+    "text": "Updated 1 parameters on /project1/lfo1, read back as asked.\nThis webserver component is older than this client (MCP API before 1.17.0) and does not check menu values: a word a menu does not list becomes the menu's first entry without an error (measured on TouchDesigner 2025.33550; 78 menus keep any word)."
    }
   ]
  },
@@ -5866,7 +5866,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 2 parameters\n⚠️ Read back differently from what was asked:\n  - wavetype: TouchDesigner holds 'sin' (asked 'Gaussian')\nCheck that this is what you meant; menu parameters take their token (get_td_node_parameters shows the values).\nThis webserver component is older than this client (MCP API before 1.17.0) and does not check menu values: a word a menu does not list becomes the menu's first entry without an error (measured on TouchDesigner 2025.33550; 78 menus keep any word)."
+    "text": "Updated 2 parameters on /project1/lfo1\n⚠️ Read back differently from what was asked:\n  - wavetype: TouchDesigner holds 'sin' (asked 'Gaussian')\nCheck that this is what you meant; menu parameters take their token (get_td_node_parameters shows the values).\nThis webserver component is older than this client (MCP API before 1.17.0) and does not check menu values: a word a menu does not list becomes the menu's first entry without an error (measured on TouchDesigner 2025.33550; 78 menus keep any word)."
    }
   ]
  },
@@ -5884,7 +5884,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked."
+    "text": "Updated 1 parameters on /project1/lfo1, read back as asked."
    }
   ]
  },
@@ -5902,7 +5902,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 3 parameters, read back as asked."
+    "text": "Updated 3 parameters on /project1/lfo1, read back as asked."
    }
   ]
  },
@@ -5920,7 +5920,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\nThis webserver component judges menu values by rule 0 and this client has rule 1: update the component, which has the older one."
+    "text": "Updated 1 parameters on /project1/lfo1, read back as asked.\nThis webserver component judges menu values by rule 0 and this client has rule 1: update the component, which has the older one."
    }
   ]
  },
@@ -5938,7 +5938,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked.\nThis webserver component judges menu values by rule 2 and this client has rule 1: update this client, which has the older one."
+    "text": "Updated 1 parameters on /project1/lfo1, read back as asked.\nThis webserver component judges menu values by rule 2 and this client has rule 1: update this client, which has the older one."
    }
   ]
  },
@@ -5974,7 +5974,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 1 parameters, read back as asked."
+    "text": "Updated 1 parameters on /project1/lfo1, read back as asked."
    }
   ]
  },
@@ -11881,7 +11881,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 0 parameters (not read back: this webserver component is older than this client).\nNot undoable: this webserver component is older than this client (MCP API before 1.9.0), so Ctrl+Z in TouchDesigner does not take this edit back. Swap in the current mcp_webserver_base.tox to make each edit one undo step."
+    "text": "Updated 0 parameters on /project1/noise1 (not read back: this webserver component is older than this client).\nNot undoable: this webserver component is older than this client (MCP API before 1.9.0), so Ctrl+Z in TouchDesigner does not take this edit back. Swap in the current mcp_webserver_base.tox to make each edit one undo step."
    }
   ]
  },
@@ -16075,7 +16075,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 2 parameters, read back as asked."
+    "text": "Updated 2 parameters on /project1/comp/math1, read back as asked."
    },
    {
     "type": "text",
@@ -16144,7 +16144,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 2 parameters, read back as asked."
+    "text": "Updated 2 parameters on /project1/comp/math1, read back as asked."
    },
    {
     "type": "text",
@@ -16202,7 +16202,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 2 parameters, read back as asked."
+    "text": "Updated 2 parameters on /project1/comp/math1, read back as asked."
    },
    {
     "type": "text",
@@ -16260,7 +16260,7 @@
   "content": [
    {
     "type": "text",
-    "text": "Updated 2 parameters, read back as asked."
+    "text": "Updated 2 parameters on /project1, read back as asked."
    }
   ]
  },

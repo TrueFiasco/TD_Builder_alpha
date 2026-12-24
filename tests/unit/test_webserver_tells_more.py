@@ -602,7 +602,88 @@ def test_update_all_as_asked_is_a_short_confirmation(live, live_server):
                                                "recorded": True}}}
     _, text, _ = live("update_td_node_parameters",
                       {"node_path": "/p/n", "properties": {"amp": 1}}, data)
-    assert text == "Updated 1 parameters, read back as asked."
+    assert text == "Updated 1 parameters on /p/n, read back as asked."
+
+
+def test_an_update_names_the_node(live, api, service, monkeypatch):
+    """"Updated 1 parameters, read back as asked." did not say of what (ticket 201, F20)."""
+    node = _Node()
+    monkeypatch.setattr(api.td, "op", lambda p: node)
+    _no_restore(service, monkeypatch)
+    monkeypatch.setattr(api, "_run_glsl_receipt", lambda *a: None)
+    props = {"amp": 0.5}
+    _, text, _ = live("update_td_node_parameters", {"node_path": node.path, "properties": props},
+                      service.update_node(node.path, props))
+    assert text.startswith(f"Updated 1 parameters on {node.path}, read back as asked.")
+
+
+@pytest.fixture
+def open_project(live, live_server, api, service, monkeypatch):
+    """``open_project(file)``: the answer to one edit while that file is open."""
+    client = live_server.td_live_client
+    monkeypatch.setattr(client, "_last_project", None, raising=False)
+    node = _Node()
+    monkeypatch.setattr(api.td, "op", lambda p: node)
+    _no_restore(service, monkeypatch)
+    monkeypatch.setattr(api, "_run_glsl_receipt", lambda *a: None)
+
+    def edit(file, tool="update_td_node_parameters"):
+        folder, _, name = file.rpartition("/")
+        monkeypatch.setattr(api.td, "project", types.SimpleNamespace(folder=folder, name=name))
+        props = {"amp": 0.5}
+        if tool == "exec_node_method":
+            node.reset = lambda: 1
+            return live(tool, {"node_path": node.path, "method": "reset"},
+                        service.exec_node_method(node.path, "reset", [], {}))[1]
+        return live(tool, {"node_path": node.path, "properties": props},
+                    service.update_node(node.path, props))[1]
+    return edit
+
+
+def test_an_edit_says_so_when_another_project_is_open(open_project):
+    """If another project had opened behind the port, nothing said so (ticket 201, F20)."""
+    assert "Another project" not in open_project("D:/work/show.3.toe"), "the first call"
+    assert "Another project" not in open_project("D:/work/show.3.toe")
+    text = open_project("D:/work/other.toe")
+    assert "Another project is open than at the last call: `D:/work/other.toe`" in text
+    assert "`D:/work/show.3.toe`" in text and "This edit went into the open one" in text
+    assert "Another project" not in open_project("D:/work/other.toe"), "said once"
+
+
+@pytest.mark.parametrize("then,now", [
+    ("D:/work/show.3.toe", "D:/work/show.4.toe"), ("D:/work/show.toe", "D:/work/show.1.toe"),
+    ("D:/Work/show.3.toe", "d:/work/Show.3.toe")])
+def test_the_next_numbered_file_is_the_same_project(open_project, then, now):
+    open_project(then)
+    assert "Another project" not in open_project(now)
+
+
+@pytest.mark.parametrize("then,now", [
+    ("D:/work/show.3.toe", "D:/copy/show.3.toe"), ("D:/work/show.toe", "D:/work/show2.toe")])
+def test_a_copy_in_another_folder_is_another_project(open_project, then, now):
+    open_project(then)
+    assert "Another project" in open_project(now)
+
+
+def test_the_answers_that_name_the_project_count_as_calls(live, open_project):
+    live("get_td_info", {}, {"success": True, "data": {"project": {"folder": "D:/a", "name": "x.toe"}}})
+    assert "Another project is open" in open_project("D:/b/y.toe")
+    live("save_td_project", {"mode": "increment"}, {"success": True, "data": {
+        "mode": "increment", "path": "D:\\b\\z.1.toe", "previous_path": "D:/b/y.toe"}})
+    assert "Another project" not in open_project("D:/b/z.1.toe")
+
+
+def test_a_method_s_answer_has_the_note_and_not_the_field(open_project):
+    open_project("D:/work/show.3.toe")
+    text = open_project("D:/work/other.toe", "exec_node_method")
+    assert "Another project is open" in text and "openProject" not in text
+
+
+def test_a_project_without_a_name_is_no_other_project(live, open_project):
+    open_project("D:/work/show.3.toe")
+    text = live("update_td_node_parameters", {"node_path": "/p/n", "properties": {"amp": 1}},
+                {"success": True, "data": {"updated": ["amp"], "failed": [], "openProject": None}})[1]
+    assert "Another project" not in text
 
 
 def test_update_against_an_older_component_says_nothing_was_read_back(live):

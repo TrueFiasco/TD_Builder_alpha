@@ -352,6 +352,24 @@ def test_a_wire_out_of_a_clone_nobody_read_is_not_checked(tmp_path, comp):
     assert [w for w in builder.build_warnings if 'from its "clone" parameter' in w]
 
 
+# ---- what the guidance shows ---------------------------------------------------------------
+
+def _patterns():
+    yaml = pytest.importorskip("yaml", reason="pyyaml is in requirements-light")
+    for path in sorted((REPO / "Agents" / "expertise").glob("td_*.yaml")):
+        patterns = yaml.safe_load(path.read_text(encoding="utf-8")).get("design_patterns") or {}
+        yield from ((name, p["hierarchy"]) for name, p in patterns.items() if "hierarchy" in p)
+
+
+def test_no_pattern_shows_an_empty_one():
+    """A model copies the patterns. The examples in the expert pages go through both tools in
+    ``test_guidance_examples.py``."""
+    shown = dict(_patterns())
+    assert "control_panel" in shown and len(shown) >= 9
+    assert {name: said for name, operators in shown.items()
+            if (said := _by_the_rule({"operators": operators}))} == {}
+
+
 # ---- the ways it names work ----------------------------------------------------------------
 
 @pytest.mark.requires_kb

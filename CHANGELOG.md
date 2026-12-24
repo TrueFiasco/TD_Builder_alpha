@@ -1465,6 +1465,8 @@
   - *Nothing is said* of one that lists something inside, that loads a `.tox`, or that clones a
     component of the design, which was not read. A Geometry, Camera or Light COMP is there to be
     filled, and an Annotate COMP fills itself.
+  - *The `control_panel` pattern* of the guidance showed such a slider and button. It shows the
+    palette's widgets now, and a test asks the rule about every pattern.
 - **A parameter a design leaves out starts where a new operator starts** (ticket 101, the
   builder half; it takes effect with a KB that holds `starts_at`, which the published KB
   0.2.2 does not, so no build changes until the next KB is in use). TouchDesigner gives a

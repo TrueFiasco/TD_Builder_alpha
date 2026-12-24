@@ -28,7 +28,7 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from . import component_registry as _registry
 from . import design as _design
-from .operator_flags import _listed
+from . import operator_flags as _flags     # by its module: it asks core/wires.py, which asks this
 
 CODE = "COMPONENT_BUILT_EMPTY"         # td_validate's
 WIDGETS_IN = "UI/Basic Widgets"        # the palette folder of the widgets
@@ -128,7 +128,7 @@ def _sentence(kind: str, paths: List[str], cloned: bool) -> str:
                  "that file in \"external_tox\""]
     if new.other:
         ways.append(new.other)
-    said = [f"{_listed(paths)} ({kind.capitalize()} COMP) will be empty: TouchDesigner fills "
+    said = [f"{_flags._listed(paths)} ({kind.capitalize()} COMP) will be empty: TouchDesigner fills "
             f"{_a(kind)} itself when it makes one ({new.puts}), but the build writes only what "
             f"the design lists."]
     if cloned:

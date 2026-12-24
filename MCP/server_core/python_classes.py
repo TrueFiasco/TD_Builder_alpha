@@ -162,7 +162,7 @@ class PythonClasses:
                      if s.endswith(f.lower()) and s != f.lower()), None)
 
     # --- what a class adds, and what it has from the classes above it ------------
-    def parents(self, c: PyClass) -> List[PyClass]:
+    def bases(self, c: PyClass) -> List[PyClass]:
         """The classes above ``c`` the KB holds, nearest first."""
         out: List[PyClass] = []
         while True:
@@ -176,7 +176,7 @@ class PythonClasses:
         """{member: (its entry, the class it comes from)} of everything above ``c``."""
         out: Dict[str, Tuple[Member, str]] = {}
         # From the top down: `nodeX` stands on the page of CHOP too, and is OP's.
-        for p in reversed(self.parents(c)):
+        for p in reversed(self.bases(c)):
             for word, m in {**self._common.get(_norm(p.name), {}),
                             **{_word(m[0]): m for m in p.members}}.items():
                 out.setdefault(word, (m, p.name))

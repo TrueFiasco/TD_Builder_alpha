@@ -662,10 +662,10 @@ def _python_classes():
 
 def _class_answer(pc, gp, c, arguments: dict) -> str:
     """The answer for a Python class: what it adds, or every member in parts."""
-    parents = pc.parents(c)
+    bases = pc.bases(c)
     out = {"found": True, "python_class": c.name, "description": c.description}
-    if parents:
-        out["inherits"] = [p.name for p in parents]
+    if bases:
+        out["inherits"] = [p.name for p in bases]
     refs = []
     # Not for a family's own class: `COMP` is also the build token of the Composite TOP.
     if (c.name.endswith(python_classes.FAMILIES) and c.name not in python_classes.FAMILIES
@@ -686,11 +686,11 @@ def _class_answer(pc, gp, c, arguments: dict) -> str:
             "part": arguments.get("part", 1)}, list_key="members")
     adds = pc.adds(c)
     out["members"] = {sig: f"{kind}: {text}" for sig, kind, text in adds}
-    if parents:
+    if bases:
         out["_note"] = (
             (f"Members beyond those of {' and '.join(out['inherits'])}. " if adds else
              f"No members beyond those of {' and '.join(out['inherits'])}. ")
-            + "Those: " + ", ".join(python_classes.call(p.name) for p in parents)
+            + "Those: " + ", ".join(python_classes.call(p.name) for p in bases)
             + f". All {len(pc.every(c))} in one list: {python_classes.call(c.name, compact=False)}.")
     elif not adds:
         out["_note"] = ("The knowledge base has this description and no member list. Read the "
@@ -720,7 +720,7 @@ def _class_pointer(pc, name: str, info: Optional[dict] = None) -> Optional[str]:
         return None
     own = pc.of_operator(info) if info else None
     c = pc.resolve(name)
-    if c is not None and c is not own and pc.every(c) and not (info and pc.parents(c)):
+    if c is not None and c is not own and pc.every(c) and not (info and pc.bases(c)):
         return f"'{c.name}' is also a Python class: {python_classes.call(c.name)}"
     if own is None:
         return None
@@ -728,9 +728,9 @@ def _class_pointer(pc, name: str, info: Optional[dict] = None) -> Optional[str]:
     if n:
         return (f"{own.name}, with {n} member{'s' if n > 1 else ''} of its own: "
                 f"{python_classes.call(own.name)}")
-    above = pc.parents(own)
-    return (f"{own.name}, all of whose members are those of {above[0].name}: "
-            f"{python_classes.call(above[0].name)}" if above else None)
+    bases = pc.bases(own)
+    return (f"{own.name}, all of whose members are those of {bases[0].name}: "
+            f"{python_classes.call(bases[0].name)}" if bases else None)
 
 
 def _no_class(pc, name: str) -> dict:

@@ -2877,6 +2877,19 @@
   TouchDesigner gives a new one, and an `adjusted` line says so; it held that text when
   listed last and nothing when listed first. The table of contents of the built folder no
   longer lists the files of a replaced helper twice.
+- **A link to a design's own helper DAT holds when it is set by its label** (ticket 172). A
+  GLSL TOP with `"pixelshader": "mine"` was built with a helper DAT of the builder's own,
+  whose link stood below the design's, and TouchDesigner goes by the last line of a
+  parameter (measured on 2025.33550): the design's shader never ran. Now the label in one
+  word counts as the parameter (`pixeldat`), the build docks no helper beside it, and the
+  `adjusted` lines say `g1: pixelshader written as pixeldat`. So it is for all 69 link
+  parameters whose label is another word, for `attribscope` on a SOP to CHOP and for
+  `outputattrs` on a GLSL POP. `td_validate`'s advice on placement counts the same helpers.
+  - On an operator whose KB name has several words (Ableton Link CHOP) no label was found,
+    and `callbacksdat` went into the file as given, without a word. Now a label is found by
+    the operator's build token, for any parameter, when exactly one parameter has it.
+  - *Not changed:* a label with its spaces (`"Pixel Shader"`) is left out, and a warning
+    says so.
 - **A conversion operator wired from a component reads that component** (ticket 168, review
   finding 58). The build turns the first wire into a conversion operator (`sopto`, `topto`
   and `datto` CHOP, `chopto` TOP, SOP and DAT, `sopto` DAT) into its source parameter. It

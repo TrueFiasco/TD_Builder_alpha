@@ -466,7 +466,8 @@ def _takes_default_text(host, own, spec: dict, link, table_data) -> bool:
     """``own``, the design's node with the name of a helper of ``host``, is that helper
     and has no text from anywhere: the build gives it the text TouchDesigner puts in a
     new one, as in a helper it makes itself. Not when the design sets the link itself
-    (``link``: it then names a DAT of its own), nor for a DAT of another kind or one that names a file."""
+    (``link``: it then names a DAT of its own), nor for a DAT of another kind or one that
+    names a file."""
     if host.parent_form or not spec.get("stub") or link:
         return False
     if own is host or own.is_container or written_token(own) != f"DAT:{spec['dat']}":

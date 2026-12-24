@@ -20,9 +20,9 @@ as one. So the walk is here once (ticket 104), moved as it is out of the builder
       the warning for a value given under a name that stands for several parameters and
       left out (``core/param_groups.py``, ticket 248): the build says it as it walks the
       parameters, td_validate for every node beforehand, in the same words
-  ``switch_findings(parts)``
-      the warnings for a number or a wrong word on a switch, and for true or false on a
-      number (``core/switch_values.py``, ticket 275), for the build and td_validate
+  ``switch_sentence(owner, token, entry)`` and ``switch_findings(parts)``
+      the same for a number or a wrong word on a switch, which is left out, and for true or
+      false on a number, written as 1 or 0 (``core/switch_values.py``, ticket 275)
 
 This module judges nothing. The menu step itself and the two value maps are where they
 were, in the builder.
@@ -53,7 +53,7 @@ TWICE = "twice"              # given again further on: left out (``given_twice``
 # A name that stands for several parameters (core/param_groups.py, ticket 248):
 PARTS = _groups.PARTS        # ``rad: 0.5`` -> radx, rady, radz; ``expr: "..."`` -> expr0expr
 NO_PLACE = _groups.NO_PLACE  # ``t: 0.5``: left out (``stands_for_several`` names the parts)
-NO_SWITCH = "no_switch"      # 0.3 on a switch: left out (``switch_findings``, ticket 275)
+NO_SWITCH = "no_switch"      # 0.3 on a switch: left out (``switch_sentence``, ticket 275)
 
 # Vector parameter expansion: t, r, s, p, pivot -> tx/ty/tz, rx/ry/rz, etc.
 VECTOR_PARAMS = {
@@ -457,12 +457,24 @@ def stands_for_several(parts, *, resolve=None) -> List[str]:
     return said
 
 
+def switch_sentence(owner: str, td_type: str, entry: Entry) -> Optional[str]:
+    """The sentence for an entry of the operator at ``owner``, its place below the root
+    (``c/n1``; of the type ``td_type``), whose value is neither on nor off on a switch
+    (``NO_SWITCH``, left out) or true or false on a number (written as 1 or 0), else None. The
+    build says it as it walks the parameters, td_validate for every node beforehand
+    (``switch_findings``; ``core/switch_values.py``, ticket 275)."""
+    code = entry.names[0] if entry.kind == PARTS else entry.written
+    if entry.kind != NO_SWITCH and (
+            entry.kind not in (STEP, PARTS) or entry.raw or entry.expression is not None
+            or not _switches.is_true_on_a_number(td_type, code, entry.value)):
+        return None
+    return _switches.sentence(owner, td_type, entry.given, code, entry.value)
+
+
 def switch_findings(parts, *, resolve=None) -> List[str]:
-    """One sentence for each value of the design (``parts``, ``design_parts.settle``) given for
-    a switch that is neither on nor off, which a build leaves out, and for each true or false
-    given for a number, which it writes as 1 or 0 (``core/switch_values.py``, ticket 275).
-    td_validate and both builders say it in these words. The parameters are the ones the
-    writer gets; a palette component's are not written, so not judged."""
+    """td_validate's ``switch_sentence`` for each value of the design (``parts``,
+    ``design_parts.settle``) that has one. The parameters are the ones the writer gets, walked
+    as the writer walks them; a palette component's are not written, so not judged."""
     said = []
     for node in parts.design.walk():
         token = node.token if node.parent_form else _parts.written_token(node)
@@ -475,13 +487,7 @@ def switch_findings(parts, *, resolve=None) -> List[str]:
                                  resolve=resolve, strict=False))
         except OSError:
             return said
-        for entry in given:
-            code = entry.names[0] if entry.kind == PARTS else entry.written
-            if entry.kind == NO_SWITCH or (
-                    entry.kind in (STEP, PARTS) and not entry.raw and entry.expression is None
-                    and _switches.is_true_on_a_number(token, code, entry.value)):
-                said.append(_switches.sentence(node.rel_path, token, entry.given, code,
-                                               entry.value))
+        said += filter(None, (switch_sentence(node.rel_path, token, entry) for entry in given))
     return said
 
 

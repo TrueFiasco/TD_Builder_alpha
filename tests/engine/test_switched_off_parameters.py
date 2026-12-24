@@ -287,15 +287,15 @@ def test_the_size_of_a_top_is_left_to_its_own_rule(server, tmp_path, monkeypatch
 
 @needs_kb
 def test_a_wire_on_the_first_input_can_be_the_switch(server, tmp_path, monkeypatch):
-    """The threshold of a Trigger CHOP counts for a channel that comes in."""
+    """The threshold switch of a Trigger CHOP counts for a channel that comes in."""
     def design(wired):
         ops = [_op("lfo1", "lfo", "CHOP"), _op("t1", "trigger", "CHOP", parameters={
-            "threshold": 0.3})]
+            "threshold": False})]
         return {"operators": ops, "connections": [{"from": "lfo1", "to": "t1"}] * wired}
     verdict, answer, _parms = _through_the_tools(server, monkeypatch, tmp_path / "a", design(0))
     said, = _said(verdict)
     assert _said(answer) == [said]
-    assert said == ("'t1': threshold (0.3) has no effect. TouchDesigner has it switched off "
+    assert said == ("'t1': threshold (false) has no effect. TouchDesigner has it switched off "
                     "without a wire on the first input. It counts with one.")
     verdict, answer, _parms = _through_the_tools(server, monkeypatch, tmp_path / "b", design(1))
     assert _said(verdict) == _said(answer) == []

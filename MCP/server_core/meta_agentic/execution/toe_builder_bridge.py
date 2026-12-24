@@ -1019,7 +1019,6 @@ class ToeBuilderBridge:
         self._say_what_is_switched_off()
         self._say_what_the_flags_do()
         self._say_what_the_dat_files_do()
-        self._say_what_is_no_switch_value()
         comps = getattr(self, "external_components", None)
         if not comps:
             return
@@ -1281,6 +1280,13 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
         # (param_name_resolver, which asks core/param_names.py).
         for entry in _MENU.entries(params, td_type, op_type, name, resolve=resolve_param_name):
             param_name, param_value = entry.given, entry.value
+            # A number or a wrong word on a switch is left out, true on a number is 1: said in
+            # td_validate's words, by the place below the root (core/switch_values.py, ticket 275).
+            wrong = _MENU.switch_sentence(full_path.split("/", 1)[-1], td_type, entry)
+            if wrong:
+                self._warn(wrong)
+            if entry.kind == _MENU.NO_SWITCH:
+                continue
             # Handle resolution specially
             if entry.kind == _MENU.RESOLUTION:
                 for i, comp_name in enumerate(entry.names):
@@ -1333,9 +1339,6 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                 continue
 
             if entry.kind == _MENU.TWICE:       # named by _say_what_is_given_twice
-                continue
-
-            if entry.kind == _MENU.NO_SWITCH:   # named by _say_what_is_no_switch_value
                 continue
 
             if entry.kind == _MENU.NO_PLACE:
@@ -2871,14 +2874,6 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         words (core/menu_values.py, ticket 214)."""
         parts = getattr(self, "_parts", None)
         for said in _MENU.size_findings(parts.design, self._reached) if parts else ():
-            self._warn(said)
-
-    def _say_what_is_no_switch_value(self):
-        """A warning for each number or wrong word on a switch, which was left out, and each
-        true or false on a number, written as 1 or 0, in td_validate's words
-        (core/switch_values.py, ticket 275)."""
-        parts = getattr(self, "_parts", None)
-        for said in _MENU.switch_findings(parts, resolve=resolve_param_name) if parts else []:
             self._warn(said)
 
     def _say_what_is_switched_off(self):

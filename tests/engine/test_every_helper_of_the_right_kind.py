@@ -257,6 +257,173 @@ def test_a_name_that_finds_nothing_is_still_said(tmp_path, tox):
 
 
 # ---------------------------------------------------------------------------
+# A node of that name elsewhere in the design
+# ---------------------------------------------------------------------------
+SCRIPT = "def onDone(timerOp, segment, interrupt):\n    return\n"
+
+
+def _timer(**kw):
+    return _op("timer", "CHOP", "timer1", parameters={"callbacks": "timer1_callbacks"}, **kw)
+
+
+def _script_dat(**kw):
+    return _op("text", "DAT", "timer1_callbacks", content=SCRIPT, **kw)
+
+
+def _box(name, *ops):
+    return _op("base", "COMP", name, operators=list(ops))
+
+
+# form: (the design, the folder the timer is written in, the folder of the design's own DAT,
+#        the path both tools advise, whether only a .tox reads the form)
+ELSEWHERE = {
+    "one level up": ({"operators": [_box("fx", _timer()), _script_dat()]},
+                     "fx", "", "../timer1_callbacks", False),
+    "one level down": ({"operators": [_timer(), _box("fx", _script_dat())]},
+                       "", "fx", "fx/timer1_callbacks", False),
+    "two levels up": ({"operators": [_box("a", _box("b", _timer())), _script_dat()]},
+                      "a/b", "", "../../timer1_callbacks", False),
+    "out of a container": ({"containers": [{"name": "c1", "operators": [_timer()]}],
+                            "operators": [_script_dat()]},
+                           "c1", "", "../timer1_callbacks", False),
+    "parent, the timer inside": ({"operators": [_op("base", "COMP", "fx"), _timer(parent="fx"),
+                                                _script_dat()]},
+                                 "fx", "", "../timer1_callbacks", True),
+    "parent, the script inside": ({"operators": [_op("base", "COMP", "fx"), _timer(),
+                                                 _script_dat(parent="fx")]},
+                                  "", "fx", "fx/timer1_callbacks", True),
+}
+ELSEWHERE_BUILDS = [pytest.param(form, tox, id=f"{form}, {'tox' if tox else 'toe'}")
+                    for form, case in ELSEWHERE.items() for tox in (False, True)
+                    if tox or not case[4]]
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("form, tox", ELSEWHERE_BUILDS)
+def test_a_node_of_that_name_elsewhere_keeps_the_link_and_the_warning(tmp_path, form, tox):
+    """The design has an operator of the helper's name on another level, so the link means
+    that one. TouchDesigner does not find it from where the timer stands, and the build
+    says so with the path that does. It makes no second DAT of that name: that one would
+    run TouchDesigner's first script while the design's own hung on nothing, and nothing
+    would be said (the first form of this rule looked on the operator's own level only)."""
+    design, at, there, advised, _tox_only = ELSEWHERE[form]
+    b, top = _build(tmp_path, design, tox)
+    assert not (top / at / "timer1_callbacks.n").exists()
+    assert b"def onDone(timerOp, segment, interrupt):" in (
+        top / there / "timer1_callbacks.text").read_bytes()
+    assert _values(top / at / "timer1.parm")["callbacks"] == "timer1_callbacks"
+    said = [w for w in b.build_warnings if "finds no operator" in w]
+    assert len(said) == 1 and f"Write '{advised}' for the 'timer1_callbacks'" in said[0], \
+        b.build_warnings
+
+
+@pytest.mark.requires_kb
+@pytest.mark.parametrize("form", list(ELSEWHERE))
+def test_td_validate_keeps_that_warning_too(form):
+    design, _at, _there, advised, _tox_only = ELSEWHERE[form]
+    valid, errors, warnings = _td_validate(design)
+    said = [w for w in warnings if "finds no operator" in w]
+    assert valid and not errors
+    assert len(said) == 1 and f"Write '{advised}' for the 'timer1_callbacks'" in said[0], warnings
+
+
+@pytest.mark.requires_kb
+@BOTH
+def test_an_operator_of_that_name_elsewhere_that_is_no_dat_keeps_it_as_well(tmp_path, tox):
+    design = {"operators": [_box("fx", _timer()), _op("noise", "CHOP", "timer1_callbacks")]}
+    b, top = _build(tmp_path, design, tox)
+    assert not (top / "fx" / "timer1_callbacks.n").exists()
+    assert len([w for w in b.build_warnings if "finds no operator" in w]) == 1
+    assert len([w for w in _td_validate(design)[2] if "finds no operator" in w]) == 1
+
+
+@pytest.mark.parametrize("token, slot, spec", EVERY)
+def test_the_plan_docks_none_when_the_name_stands_elsewhere(token, slot, spec):
+    """``anywhere`` are the names of all nodes of the design, at every level."""
+    usual = "h1" + spec["suffix"]
+    named = _host(token, parameters={spec["host_param"]: usual})
+    docked = layout.docked_children(named, "h1", token, DOCKED, beside={"h1"},
+                                    anywhere={"h1", "fx", usual})
+    assert slot not in [s for s, _name in docked]
+    assert slot not in layout.docked_slots(named, token, DOCKED, beside={"h1"},
+                                           anywhere={"h1", "fx", usual})
+    assert (slot, usual) in layout.docked_children(named, "h1", token, DOCKED, beside={"h1"},
+                                                   anywhere={"h1", "fx"})
+
+
+def test_the_layout_keeps_no_room_for_a_helper_it_does_not_dock():
+    """The plan of the whole design: no helper in the box, and the timer takes the room of
+    an operator without one."""
+    with_dat = {"operators": [_box("fx", _timer(), _op("null", "CHOP", "after")), _script_dat()]}
+    placed = layout.design_layout(with_dat, docked_specs=DOCKED)
+    assert "timer1_callbacks" not in placed["fx"] and "timer1_callbacks" in placed[""]
+    bare = {"operators": [_box("fx", _op("null", "CHOP", "timer1"), _op("null", "CHOP", "after")),
+                          _script_dat()]}
+    assert placed["fx"]["after"][:2] == layout.design_layout(
+        bare, docked_specs=DOCKED)["fx"]["after"][:2]
+
+
+# ---------------------------------------------------------------------------
+# One value, written three ways
+# ---------------------------------------------------------------------------
+FORMS = pytest.mark.parametrize("form", ["raw", "value", "value, constant"])
+
+
+def _written_as(form, text):
+    """``text`` as a design may write one constant value."""
+    return {"raw": {"raw": text}, "value": {"value": text},
+            "value, constant": {"value": text, "mode": "constant"}}[form]
+
+
+@FORMS
+@pytest.mark.parametrize("token, slot, spec", SOME)
+def test_the_three_forms_of_the_name_do_what_the_plain_text_does(token, slot, spec, form):
+    """``"x"``, ``{"raw": "x"}`` and ``{"value": "x"}`` give a link the same name. ``raw``
+    asks that the value is written as it is, and it is: the line is the design's own. It
+    does not ask that the operator is left without its helper."""
+    usual = "h1" + spec["suffix"]
+    plain = layout.docked_children(_host(token, parameters={spec["host_param"]: usual}),
+                                   "h1", token, DOCKED, beside={"h1"})
+    named = _host(token, parameters={spec["host_param"]: _written_as(form, usual)})
+    assert (slot, usual) in plain
+    assert layout.docked_children(named, "h1", token, DOCKED, beside={"h1"}) == plain
+    assert layout.docked_children(named, "h1", token, DOCKED, beside={"h1"},
+                                  anywhere={"h1", usual}) == \
+        layout.docked_children(_host(token, parameters={spec["host_param"]: usual}),
+                               "h1", token, DOCKED, beside={"h1"}, anywhere={"h1", usual})
+
+
+@pytest.mark.parametrize("value", [{"expr": "'h1_callbacks'"},
+                                   {"value": "'h1_callbacks'", "mode": "expression"},
+                                   {"value": "h1_callbacks", "expr": "op('x')"},
+                                   {"value": "mine"}, {"raw": "mine"}],
+                         ids=["expr", "value as an expression", "value beside expr",
+                              "another name as value", "another name as raw"])
+def test_an_expression_or_another_name_in_an_object_is_still_a_link(value):
+    named = _op("timer", "CHOP", "h1", parameters={"callbacks": value})
+    assert layout.docked_children(named, "h1", "CHOP:timer", DOCKED, beside={"h1"}) == []
+
+
+@pytest.mark.requires_kb
+@BOTH
+@FORMS
+def test_the_build_makes_the_helper_for_each_form(tmp_path, tox, form):
+    """File for file what the plain text builds; both tools say what they say of it, and of
+    ``raw`` the build adds that it wrote the value unchecked."""
+    value = _written_as(form, "timer1_callbacks")
+    named, where = _build(tmp_path / "named", _design(
+        _op("timer", "CHOP", "timer1", parameters={"callbacks": value})), tox)
+    plain, there = _build(tmp_path / "plain", _design(
+        _op("timer", "CHOP", "timer1", parameters={"callbacks": "timer1_callbacks"})), tox)
+    assert (where / "timer1_callbacks.n").exists()
+    assert _files(where) == _files(there)
+    assert [w for w in named.build_warnings if "unchecked" not in w] == plain.build_warnings == []
+    assert len(named.build_warnings) == (1 if form == "raw" else 0)
+    assert _td_validate(_design(_op("timer", "CHOP", "timer1",
+                                    parameters={"callbacks": value}))) == (True, [], [])
+
+
+# ---------------------------------------------------------------------------
 # The kind a helper is written as
 # ---------------------------------------------------------------------------
 def test_every_helper_is_of_a_kind_touchdesigner_makes():
@@ -330,6 +497,45 @@ def test_the_designs_own_info_chop_is_that_helper(tmp_path, tox, order):
                       tox)
     node = _lines(where / "engine1_info1.n")
     assert node[0] == "CHOP:info" and "dock engine1" not in node
+    assert not [w for w in b.build_warnings if "has no" in w], b.build_warnings
+
+
+@pytest.mark.requires_kb
+@BOTH
+@pytest.mark.parametrize("order", ["before", "after"])
+@pytest.mark.parametrize("own, said", [
+    (("engine", "COMP", "engine1_info1", "info", "DAT"),
+     "'engine1' has no Info CHOP: the build names it 'engine1_info1', and the design gives "
+     "that name to a DAT:info."),
+    (("engine", "COMP", "engine1_info1", "text", "DAT"),
+     "'engine1' has no Info CHOP: the build names it 'engine1_info1', and the design gives "
+     "that name to a DAT:text."),
+    (("dmxout", "POP", "dmxout1_dmxmap", "text", "DAT"),
+     "'dmxout1' has no DMX Map DAT: the build names it 'dmxout1_dmxmap', and the design "
+     "gives that name to a DAT:text."),
+], ids=["an Info DAT for the status", "a Text DAT for the status", "a Text DAT for the map"])
+def test_a_dat_of_another_kind_under_that_name_is_said(tmp_path, tox, order, own, said):
+    """A helper that holds no text is the helper only as an operator of its own kind. The
+    design's own DAT of the name stays, the operator is without that helper, and the build
+    says so (it took any DAT for the helper, which is right for one that holds a text)."""
+    kind, family, name, own_kind, own_family = own
+    host = _op(kind, family, name.rsplit("_", 1)[0])
+    mine = _op(own_kind, own_family, name)
+    b, where = _build(tmp_path, _design(*([mine, host] if order == "before" else [host, mine])),
+                      tox)
+    assert _lines(where / f"{name}.n")[0] == f"{own_family}:{own_kind}"
+    assert [w for w in b.build_warnings if "has no" in w and w.startswith(said)] != [], \
+        b.build_warnings
+    assert len([w for w in b.build_warnings if "has no" in w]) == 1
+
+
+@pytest.mark.requires_kb
+@BOTH
+def test_any_dat_is_still_the_helper_that_holds_a_text_or_reads_a_shader(tmp_path, tox):
+    """As before (tickets 160 and 167): the design's DAT of the name is the helper."""
+    design = _design(_op("glsl", "TOP", "g1"), _op("text", "DAT", "g1_info"),
+                     _op("table", "DAT", "g1_pixel"))
+    b, _where = _build(tmp_path, design, tox)
     assert not [w for w in b.build_warnings if "has no" in w], b.build_warnings
 
 

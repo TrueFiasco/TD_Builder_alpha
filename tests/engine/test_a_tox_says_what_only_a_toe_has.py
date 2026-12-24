@@ -80,15 +80,20 @@ def test_the_sentence_names_the_operator_the_path_and_what_finds_it_in_both():
     one = said("level1", 'the expression of "opacity"', (PATH, "op('ctrl')"))
     assert one == (
         "'level1': the expression of \"opacity\" names '/project1/ctrl', which is right in a "
-        ".toe only. A .tox holds no 'project1': its component has the project's name and "
-        "stands wherever it is loaded, so there the path finds nothing, or an operator of the "
-        "project that loads it. Write op('ctrl'), which finds the design's own in both; keep "
-        "a path only where that project's operator is meant.")
+        ".toe only. A .tox holds one component of the project's name, which stands wherever it "
+        "is loaded, so there the path finds nothing, or an operator of the project that loads "
+        "it. Write op('ctrl'), which finds the design's own in both; keep a path only where "
+        "that project's operator is meant.")
     two = said("t", 'the script in "content"', (PATH, "op('ctrl')"),
                ("/project1/noise1", "op('noise1')"))
     assert "names '/project1/ctrl' and '/project1/noise1', which are right in a .toe only" in two
     assert ("Write op('ctrl') for '/project1/ctrl' and op('noise1') for '/project1/noise1', "
             "which find the design's own in both;") in two
+
+
+def test_the_sentence_is_true_for_a_component_that_is_called_project1_too():
+    # project_name "project1": the .tox holds a 'project1', and the path is wrong all the same
+    assert "holds no" not in said("level1", '"top"', (PATH, "'ctrl'"))
 
 
 def test_many_names_of_one_text_are_one_sentence_of_a_bounded_length():
@@ -139,8 +144,43 @@ def test_from_inside_a_component_the_name_goes_up(toe):
 @NOT_A_TOE
 def test_a_text_that_is_no_operators_name_is_no_path(toe):
     # an OSC address, a label: a parameter that takes no operator holds any text
-    text = _op("text1", "text", "TOP", parameters={"text": PATH, "fontsizex": 20})
-    assert warnings({"operators": [CTRL, text]}, toe) == []
+    for value in (PATH, {"expr": repr(PATH)}, {"expr": f"{PATH!r} if me.digits else 'x'"}):
+        text = _op("text1", "text", "TOP", parameters={"text": value, "fontsizex": 20})
+        assert warnings({"operators": [CTRL, text]}, toe) == []
+
+
+# base a > base c > one more: what an operator in c calls a, and what is above it
+def _deep(*inside, **more):
+    return _op("a", "base", "COMP", children=[
+        _op("b", "null", "TOP"), _op("c", "base", "COMP", children=list(inside))], **more)
+
+
+@pytest.mark.parametrize("path, text, script", [
+    ("a/c/x", "'x'", "op('x')"),
+    ("a/c", "'./..'", "parent()"),
+    ("a", "'./../..'", "parent(2)"),
+    ("a/b", "'../b'", "op('../b')"),
+    ("ctrl", "'../../ctrl'", "op('../../ctrl')"),
+])
+def test_two_components_down(path, text, script):
+    # ".." alone is read in two ways (the help page on OPs in Python): never advised
+    whole = f"/project1/{path}"
+    design = {"operators": [CTRL, _deep(
+        _op("x", "null", "TOP"),
+        _op("select1", "select", "TOP", parameters={"top": whole}),
+        _op("level1", "level", "TOP", parameters={"opacity": {"expr": f"op({whole!r}).par.x"}}),
+        _op("text1", "text", "DAT", content=f"op({whole!r}).cook()"))]}
+    assert warnings(design) == [
+        said("a/c/select1", '"top"', (whole, text)),
+        said("a/c/level1", 'the expression of "opacity"', (whole, script)),
+        said("a/c/text1", 'the script in "content"', (whole, script))]
+
+
+def test_no_text_for_a_component_above_ends_in_two_dots_that_have_two_readings():
+    at = ("project1", "a", "b", "c", "x")
+    assert [op_paths.text_for(at, at[:k]) for k in (4, 3, 2, 1)] == [
+        "./..", "./../..", "./../../..", "./../../../.."]
+    assert all(op_paths.finds(at, op_paths.text_for(at, at[:k])) == at[:k] for k in range(5))
 
 
 # --------------------------------------------------------------------------------------
@@ -284,16 +324,66 @@ def test_an_extension_that_names_what_stands_beside_it(toe):
 
 @NOT_A_TOE
 @pytest.mark.parametrize("line", [
-    "TARGET = '/project1/ctrl'\nop(TARGET).cook()",
-    "for o in ops('/project1/ctrl', 'x*'):\n    o.cook()",
+    "opened = [op(p) for p in ['x']] or op('/project1/ctrl')",
+    "op('/project1/ctrl' if me.digits else 'x').cook()",
+    "op(['/project1/ctrl', 'x'][me.digits]).cook()",
+    "me.parent().op('/project1/ctrl').cook()",
     "run(\"op('/project1/ctrl').par.value0 = 1\", delayFrames=1)",
     "me.run('''op(\"/project1/ctrl\").cook()''', delayFrames=1)",
     "value = f\"{op('/project1/ctrl')[0]:.2f}\"",
-], ids=["kept under a name", "ops", "run later", "run later by me", "in a formatted text"])
+], ids=["alone in op", "one of two", "one of a list", "asked of another operator", "run later",
+        "run later by me", "in a formatted text"])
 def test_the_ways_a_script_writes_a_path(toe, line):
     text = _op("text1", "text", "DAT", content=line)
     assert warnings({"operators": [CTRL, text]}, toe) == [
         said("text1", 'the script in "content"', (PATH, "op('ctrl')"))]
+
+
+# What replaces the path is what the text is used for: a call keeps its form, a text that is
+# kept or compared stays a text.
+USED_FOR = {
+    "op": ("op('{}').cook()", "op('ctrl')", "parent()"),
+    "opex": ("opex('{}').cook()", "opex('ctrl')", "parent()"),
+    "ops": ("for o in ops('{}', 'x*'):\n    o.cook()", "ops('ctrl')", "ops(parent().path)"),
+    "mod": ("mod('{}').go()", "mod('ctrl')", "mod(parent().path)"),
+    "mod of an operator": ("me.mod('{}').go()", "mod('ctrl')", "mod(parent().path)"),
+    "a name": ("TARGET = '{}'\nop(TARGET).cook()", "op('ctrl').path", "parent().path"),
+    "a list": ("for p in ('{}', 'x'):\n    op(p).cook()", "op('ctrl').path", "parent().path"),
+    "an object": ("AT = {{'a': '{}'}}", "op('ctrl').path", "parent().path"),
+    "a default": ("def go(at='{}'):\n    op(at).cook()", "op('ctrl').path", "parent().path"),
+    "a parameter": ("op('x').par.top = '{}'", "op('ctrl').path", "parent().path"),
+    "compared": ("if op('x').path == '{}':\n    pass", "op('ctrl').path", "parent().path"),
+    "one of several compared": ("ok = me.path in ('x', '{}')", "op('ctrl').path",
+                                "parent().path"),
+}
+
+
+@pytest.mark.parametrize("line, beside, above", USED_FOR.values(), ids=USED_FOR)
+def test_the_advice_has_the_form_the_text_is_used_in(line, beside, above):
+    text = _op("text1", "text", "DAT", content=line.format(PATH))
+    assert warnings({"operators": [CTRL, text]}) == [
+        said("text1", 'the script in "content"', (PATH, beside))]
+    text = _op("text1", "text", "DAT", content=line.format("/project1/box"))
+    assert warnings({"operators": [_op("box", "base", "COMP", children=[text])]}) == [
+        said("box/text1", 'the script in "content"', ("/project1/box", above))]
+
+
+def test_one_path_used_in_two_ways_is_named_once_with_both():
+    text = _op("text1", "text", "DAT", content=(
+        "mod('/project1/ctrl').go()\nop('/project1/ctrl').cook()\nop('/project1/ctrl').cook()"))
+    one, = warnings({"operators": [CTRL, text]})
+    assert one == said("text1", 'the script in "content"', (PATH, "mod('ctrl') or op('ctrl')"))
+    assert one.count(PATH) == 1
+
+
+@NOT_A_TOE
+def test_an_expression_that_is_a_text_for_a_parameter_that_takes_an_operator(toe):
+    select = _op("select1", "select", "TOP", parameters={
+        "top": {"expr": "'/project1/noise1' if me.digits else ''"}})
+    module = _op(*LEVEL, parameters={"opacity": {"expr": "mod('/project1/ctrl').value()"}})
+    assert warnings({"operators": [CTRL, NOISE, select, module]}, toe) == [
+        said("select1", 'the expression of "top"', ("/project1/noise1", "op('noise1').path")),
+        said("level1", 'the expression of "opacity"', (PATH, "mod('ctrl')"))]
 
 
 def test_the_path_is_named_as_the_script_writes_it():
@@ -327,6 +417,15 @@ def test_a_helper_dat_the_build_docks_is_the_designs_too(toe):
 QUIET = {
     "a comment": "# op('/project1/ctrl') would be wrong here\nop('ctrl').cook()",
     "a docstring": '"""/project1/ctrl"""\ndef go():\n    "/project1/ctrl"\n    return 1',
+    "an address": "op('oscout1').sendOSC('/project1/ctrl', [1])",
+    "an address that came in": "def onReceiveOSC(dat, row, m, b, t, address, *x):\n"
+                               "    if address == '/project1/ctrl':\n        pass",
+    "an address in a list of what to do": "DO = {'/project1/ctrl': 1}\nDO['/project1/ctrl']()",
+    "an argument of another call": "print('/project1/ctrl')\nself.go(at='/project1/ctrl')",
+    "json": '{"path": "/project1/ctrl"}',
+    "json, a list": '["/project1/ctrl", {"to": ["/project1/ctrl"]}]',
+    "run from another operator": "run(\"op('/project1/ctrl').cook()\", fromOP=op('x'))",
+    "a part of a text, in a list": "print('%s %s' % ('/project1/ctrl', 1))",
     "a sentence": "print('the path /project1/ctrl is the one of the project')",
     "a name made of parts": "op('/project1/ctrl' + str(i)).cook()",
     "a name made of parts, formatted": "op(f'/project1/ctrl{i}').cook()",
@@ -417,7 +516,7 @@ WRONG_SIZES = {
     "an object": ({"w": 1920, "h": 1080}, "is an object"),
     "a list of one": ([1920], "is [1920]"),
     "an empty list": ([], "is []"),
-    "three numbers": ([1920, 1080, 60], "is [1920, 1080, 60]"),
+    "three numbers, the first of them wrong": ([0, 1080, 60], "is [0, 1080, 60]"),
     "a word in the list": (["wide", 1080], "is ['wide', 1080]"),
     "null in the list": ([1920, None], "is [1920, None]"),
     "an expression in the list": ([{"expr": "me.time.frame"}, 1080], "is [{'expr'"),
@@ -455,6 +554,27 @@ def test_a_toe_has_the_size_of_the_design(tmp_path, value):
     parm = (root.parent / "project1.parm").read_text(encoding="utf-8").splitlines()
     assert [float(line.split()[2]) for line in parm if line[:2] in ("w ", "h ")] == [1280, 720]
     assert not any("resolution" in w for w in b.build_warnings)
+
+
+@pytest.mark.parametrize("value", [[1280, 720, 60], [1280, 720, None, "x"]], ids=str)
+def test_what_is_left_over_of_a_size_is_named_and_the_size_is_built(tmp_path, value):
+    # built as 1280 by 720 before ticket 283 too
+    b, root = _build(tmp_path, dict(SIZED, resolution=value), tox=False)
+    assert "\nw 0 1280\nh 0 720\n" in (root.parent / "project1.parm").read_text(encoding="utf-8")
+    one, = b.build_warnings
+    assert one == design_reader.size_notes({"resolution": value}, toe=True)[0]
+    assert f"holds {len(value)} values" in one and "[1280, 720]" in one and "left out" in one
+
+
+def test_each_kind_of_file_says_of_a_size_what_is_true_for_it():
+    three = {"resolution": [1280, 720, 60]}
+    left, = design_reader.size_notes(three, toe=True)
+    assert design_reader.size_notes(three, toe=False) == [design_reader.SIZE_OF_A_TOE]
+    assert design_reader.size_notes(three, toe=None) == [design_reader.SIZE_OF_A_TOE, left]
+    assert design_reader.size_notes(SIZED, toe=True) == []
+    assert design_reader.size_notes({"operators": []}, toe=False) == []
+    network = _findings(dict(SIZED, **three), "toe")
+    assert network.size_findings == [left]
 
 
 def test_without_the_key_a_toe_is_full_hd_and_a_tox_says_nothing(tmp_path):

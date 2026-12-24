@@ -946,6 +946,36 @@ _ROWS = (
         tools=("save_td_project", "execute_python_script"),
         shows="nothing that says why: the save ends without a JSON answer",
         readme="gave no answer to a save while a stored value raises `SystemExit`"),
+    # ---- 1.26.0 --------------------------------------------------------------
+    Capability(
+        key="closing_over_unsaved_work", since="1.26.0", kind="cannot_tell",
+        tools=("execute_python_script",),
+        shows="nothing: an older component closes or replaces the project at once, and "
+              "TouchDesigner is gone before anything could be said",
+        readme="closes or replaces a project with unsaved work without a word"),
+    Capability(
+        key="unsaved_changes_told_apart", since="1.26.0", kind="cannot_tell",
+        tools=("get_td_info", "save_td_project"),
+        shows='nothing: "modified" is true of an untouched project as of a changed one',
+        readme='It says "Unsaved changes: yes" of a project nobody has touched'),
+    Capability(
+        key="sleep_under_other_names", since="1.26.0", kind="cannot_tell",
+        tools=("execute_python_script",),
+        shows="nothing: the script waits, and TouchDesigner stands still",
+        readme="`time.sleep()` only under that name"),
+    Capability(
+        key="read_only_mode_in_the_tox", since="1.26.0", kind="cannot_tell", tools=ALL_TOOLS,
+        shows="no version: a 403 that calls the operation unclassified",
+        readme="refuses every request, reads too"),
+    Capability(
+        key="read_only_help_loads_nothing", since="1.26.0", kind="cannot_tell",
+        tools=("get_td_module_help",),
+        shows="nothing: the help of a module it loaded looks like that of a loaded one",
+        readme="still loads a module, and so runs it, to show its help"),
+    Capability(
+        key="no_names_without_the_token", since="1.26.0", kind="cannot_tell", tools=ALL_TOOLS,
+        shows="nothing: the client sends the token",
+        readme="A caller without the token gets the names of"),
 )
 
 CAPABILITIES: Mapping[str, Capability] = MappingProxyType({row.key: row for row in _ROWS})

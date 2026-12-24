@@ -5,16 +5,26 @@
 ``project.load()`` TouchDesigner's help does not say that it asks. The owner's rule: with
 unsaved work the first call does not run, and its answer gives the last unsaved changes
 and their number; the same call with ``unsaved_work_is_lost=true`` runs, and the statement
-counts for that call only; with nothing unsaved it runs at once. The plain
-``project.quit()`` never runs: with TouchDesigner's preference "Prompt to Save on Exit" it
-opens a dialog, and a dialog a script opened blocks the bridge until somebody clicks it.
+counts for that call only; with nothing unsaved it runs at once.
 
-It is looked at twice:
+A plain ``project.quit()`` can open TouchDesigner's "save changes?" dialog, and a dialog a
+script opened blocks the bridge until somebody clicks it. So it is run as
+``quit(force=True)``: by then it was looked whether anything would be lost.
+
+**What is unsaved** (``compare``). TouchDesigner has a list, ``project.modified``, that its
+help does not mention. Read on 2025.33550 (2026-12-24): a save does not empty it, a project
+nobody touched has 92 names in it, and an operator made by hand adds its own. So the
+component keeps the list and the Undo menu as they were right after the last save it knows
+of (``Saved``), and what came since is unsaved work. An edit made with the live tools counts
+whatever the two say. After a save the component did not see, and before the first one, it
+is not known what was done by hand: the answer says so, and that counts as unsaved.
+
+**It is looked at twice:**
 
 - ``closings()`` before the script runs, by its text, so that nothing of it has happened
   when it is held back;
 - ``Gate`` at the moment of the call, for what the text does not show (a project out of a
-  list) and for what the script itself changed or saved before it.
+  list) and for what the script itself made or saved before it.
 
 A deterrent, not a wall, like the other guards: ``getattr(project, "quit")``, a text handed
 to ``run()`` or a callback's own ``project.quit()`` is not seen."""
@@ -27,16 +37,10 @@ STATEMENT = "unsaved_work_is_lost"
 # The name under which a script finds the ``Gate``.
 GATE = "__closing_the_project__"
 _METHODS = ("quit", "load")
-# Edits that are kept to be named, and names of the Undo menu that are shown.
+# Edits that are kept to be named; names of the Undo menu and of new components shown.
 MOST_EDITS = 8
-_MOST_STEPS = 5
-_STEP_LENGTH = 60
-
-PLAIN_QUIT = (
-	"project.quit() without force=True can open TouchDesigner's \"save changes?\" dialog, and a "
-	"dialog opened by a script blocks every later request until somebody clicks it. Use "
-	"project.quit(force=True), which asks nothing; with nothing unsaved it runs at once."
-)
+_MOST_NAMES = 5
+_NAME_LENGTH = 60
 
 
 class Edit(NamedTuple):
@@ -47,11 +51,24 @@ class Edit(NamedTuple):
 	step: Optional[bool]   # whether it left a step in the Undo menu; None: not known
 
 
-class Closing(NamedTuple):
-	"""A place in a script that closes or replaces the project."""
+class Saved(NamedTuple):
+	"""The project right after a save the component made or saw a script make."""
 
-	shown: str
-	plain: bool        # a quit() that is allowed to ask
+	file: Any              # the file as it was then
+	names: Optional[frozenset]   # project.modified; None: not readable, or no list
+	stack: Optional[list]        # the Undo menu, newest first; None: not readable, or off
+
+
+class Unsaved(NamedTuple):
+	"""What closing the project now would lose."""
+
+	sure: Optional[bool]   # True: something. False: nothing. None: not known
+	count: int             # edits made with the live tools since the last save
+	edits: list            # the last of them, oldest first
+	names: list            # components new in TouchDesigner's list since the save
+	steps: list            # names of the Undo menu that are not the bridge's, newest first
+	since: bool            # whether ``steps`` are known to be younger than the save
+	whole: bool            # whether what was done by hand since the save would be seen
 
 
 # --- by the text ----------------------------------------------------------------------
@@ -87,27 +104,27 @@ def _reads(tree) -> list:
 			and node.attr in _METHODS and isinstance(node.ctx, ast.Load)]
 
 
-def _plain(call: ast.Call) -> bool:
-	"""``quit()`` as written, or with a force and a crash that are written as off."""
-	given = list(call.args) + [k.value for k in call.keywords]
-	return not any(k.arg is None for k in call.keywords) and all(
-		isinstance(value, ast.Constant) and not value.value for value in given)
-
-
 def closings(tree) -> list:
-	"""What in the script's text closes or replaces the project."""
+	"""What in the script's text closes or replaces the project, as "project.quit"."""
 	reads = _reads(tree)
-	if not reads:
-		return []
-	names = _project_names(tree)
-	calls = {id(node.func): node for node in ast.walk(tree) if isinstance(node, ast.Call)}
-	out = []
-	for node in reads:
-		if _is_project(node.value, names):
-			call = calls.get(id(node))
-			out.append(Closing(f"project.{node.attr}()",
-							   node.attr == "quit" and call is not None and _plain(call)))
-	return out
+	names = _project_names(tree) if reads else ()
+	return [f"project.{node.attr}" for node in reads if _is_project(node.value, names)]
+
+
+def ends_with_a_save(tree, is_save: Callable) -> bool:
+	"""Whether the script's last step is a save: what stands after it at the top level only
+	reads names and attributes into names of its own (``result = project.name``)."""
+	for statement in reversed(tree.body):
+		if isinstance(statement, (ast.Expr, ast.Assign)):
+			if is_save(statement.value):
+				return all(isinstance(t, ast.Name) for t in getattr(statement, "targets", ()))
+			called = [node.func for node in ast.walk(statement) if isinstance(node, ast.Call)]
+			if all(isinstance(t, ast.Name) for t in getattr(statement, "targets", ())) and all(
+					isinstance(f, ast.Name) and f.id in ("str", "repr", "len", "print")
+					for f in called):
+				continue
+		return False
+	return False
 
 
 def follow(tree) -> None:
@@ -125,14 +142,69 @@ def follow(tree) -> None:
 		Through().visit(tree)
 
 
+# --- what is unsaved ----------------------------------------------------------------------
+
+def names_of(modified) -> Optional[frozenset]:
+	"""``project.modified`` as a set of paths; None when it is no list."""
+	if isinstance(modified, (list, tuple, set, frozenset)):
+		return frozenset(str(name) for name in modified)
+	return None
+
+
+def _new_steps(before: list, now: list) -> Optional[list]:
+	"""The entries of the Undo menu ``now`` (newest first) that came after ``before``; None
+	when it was changed in another way (something was undone)."""
+	for new in range(len(now) + 1):
+		kept = now[new:]
+		if kept == before[:len(kept)] and (kept or not before):
+			# A full menu drops its oldest entries; a shorter one was undone.
+			return now[:new] if len(now) >= len(before) else None
+	return None
+
+
+def _by_hand(stack, own_prefix: str) -> list:
+	"""The names in ``stack`` that do not start with the bridge's own word, short."""
+	names = [" ".join(str(name).split()) for name in stack or ()]
+	return [name if len(name) <= _NAME_LENGTH else name[:_NAME_LENGTH - 3] + "..."
+			for name in names if name and not name.startswith(own_prefix)]
+
+
+def compare(saved: Optional[Saved], file, count: int, edits: list, modified, stack,
+			own_prefix: str) -> Unsaved:
+	"""What is unsaved: ``saved`` against the project as it is now (its ``file``, its
+	``project.modified``, its Undo menu) and the edits counted since the last save."""
+	exact = saved is not None and file is not None and saved.file == file
+	names = names_of(modified)
+	added, new, undone = [], None, False
+	if exact:
+		if names is not None and saved.names is not None:
+			added = sorted(names - saved.names)
+		if stack is not None and saved.stack is not None:
+			new = _new_steps(saved.stack, stack)
+			undone = new is None
+	steps = _by_hand(stack if new is None else new, own_prefix)
+	since = new is not None
+	whole = exact and since and names is not None and saved.names is not None
+	if (modified is True or added or undone or (since and steps)
+			or any(edit.step is not False for edit in edits)):
+		sure = True
+	elif count:
+		sure = None                   # scripts that left no step: they only read, or not
+	elif modified is False or names == frozenset() or whole:
+		sure = False
+	else:
+		sure = None
+	return Unsaved(sure, count, edits, added, steps[:_MOST_NAMES], since, whole)
+
+
 # --- at the moment of the call ----------------------------------------------------------
 
 class Gate:
 	"""``Gate(value, name)`` is ``value.name``; for the project it is a function that looks
-	before it closes anything. ``look()`` gives what would be lost, in words, or None."""
+	before it closes anything. ``look()`` gives an ``Unsaved``."""
 
-	def __init__(self, project: Any, known: bool, look: Callable[[], Optional[str]]):
-		self._project, self._known, self._look = project, known, look
+	def __init__(self, project: Any, known: bool, look: Callable[[], Unsaved], clock: Callable):
+		self._project, self._known, self._look, self._clock = project, known, look, clock
 
 	def __call__(self, value, name):
 		method = getattr(value, name)
@@ -140,24 +212,29 @@ class Gate:
 			return method
 
 		def closing(*args, **kwargs):
-			if name == "quit" and not any(args) and not any(kwargs.values()):
-				raise ValueError(f"The script was stopped at project.quit(). {PLAIN_QUIT}")
 			lost = None if self._known else self._look()
-			if lost:
+			if lost is not None and lost.sure is not False:
 				raise ValueError(
-					f"The script was stopped at project.{name}(...): the project has unsaved work "
-					f"that would be lost. What it did before that is done. {lost}")
+					f"The script was stopped at project.{name}(...): {_what(lost)}. What it did "
+					f"before that is done. {in_words(lost, self._clock())}")
+			if name == "quit" and not any(args) and not any(kwargs.values()):
+				return method(force=True)
 			return method(*args, **kwargs)
 		return closing
 
 
-def held_back(found: list, lost: str) -> str:
+def held_back(found: list, lost: Unsaved, now: float) -> str:
 	"""The answer to a script that was not run."""
-	return (f"The script was not run: it calls {found[0].shown.replace('()', '(...)')}, and the "
-			f"project has unsaved work that would be lost. {lost}")
+	return (f"The script was not run: it calls {found[0]}(...), and {_what(lost)}. "
+			f"{in_words(lost, now)}")
 
 
-# --- what would be lost -----------------------------------------------------------------
+def _what(lost: Unsaved) -> str:
+	return ("the project has unsaved work, which would be lost" if lost.sure
+			else "the project can have unsaved work, which would be lost")
+
+
+# --- in words ---------------------------------------------------------------------------
 
 def _ago(seconds: float) -> str:
 	if seconds < 90:
@@ -167,37 +244,37 @@ def _ago(seconds: float) -> str:
 	return f"{round(seconds / 3600)} h ago"
 
 
-def in_words(known: bool, count: int, edits, steps: Optional[list], now: float) -> str:
-	"""What is unsaved, for the assistant: ``count`` edits since the last save, the last ones
-	of them (``edits``, oldest first), and the newest names of the Undo menu that are not the
-	bridge's own (``steps``). ``known`` False: TouchDesigner does not say whether anything is."""
-	said = [] if known else [
-		"TouchDesigner does not say whether there are unsaved changes, so take it that there are."]
+def _listed(names: list) -> str:
+	shown = ", ".join(names[:_MOST_NAMES])
+	more = len(names) - _MOST_NAMES
+	return shown + (f" and {more} more" if more > 0 else "")
+
+
+def in_words(lost: Unsaved, now: float) -> str:
+	"""What is unsaved and the two ways on, for the assistant."""
 	since = "since the project was last saved or opened"
-	if count:
-		said.append(f"{count} edit{'' if count == 1 else 's'} went through these tools {since} (a "
-					"script counts as one). " + ("The last ones" if count > len(edits) else "They are")
-					+ ", newest first:")
-		said[-1] += "".join(
-			f"\n- {_ago(now - edit.at)}: {edit.words}"
-			+ (" (left nothing in the Undo menu)" if edit.step is False else "")
-			for edit in reversed(edits))
-		said[-1] += "\nChanges made by hand or by another program are not in this list."
+	said = []
+	if lost.count:
+		said.append(
+			f"{lost.count} edit{'' if lost.count == 1 else 's'} went through these tools {since} (a "
+			f"script counts as one). {'The last ones' if lost.count > len(lost.edits) else 'They are'}"
+			", newest first:" + "".join(
+				f"\n- {_ago(now - edit.at)}: {edit.words}"
+				+ (" (left nothing in the Undo menu)" if edit.step is False else "")
+				for edit in reversed(lost.edits)) + "\n")
 	else:
-		said.append(f"None of it was made with these tools {since}: it was made by hand or by "
-					"another program.")
-	if steps:
-		said.append("TouchDesigner's Undo menu names these steps besides, newest first; some can be "
-					"older than the save: " + ", ".join(f'"{step}"' for step in steps) + ".")
+		said.append(f"No edit went through these tools {since}. ")
+	if lost.names:
+		said.append(f"Changed since the save by TouchDesigner's own list: {_listed(lost.names)}. ")
+	if lost.steps:
+		said.append(
+			"The Undo menu also has these steps, which do not carry these tools' name, newest first"
+			+ (", all since the save: " if lost.since else "; some can be older than the save: ")
+			+ ", ".join(f'"{step}"' for step in lost.steps) + ". ")
+	if not lost.whole:
+		said.append("What was changed by hand or by another program since then is not known here. ")
 	said.append(
 		'To keep the work, call save_td_project(mode="increment") and then this again. To go on '
 		f"without it, repeat the call with {STATEMENT}=true: that says you know this work is lost, "
 		"and it counts for that call only.")
-	return " ".join(said).replace(". \n", ".\n")
-
-
-def steps_by_hand(stack: Optional[list], own_prefix: str) -> list:
-	"""The newest names of the Undo menu that do not start with the bridge's own word."""
-	names = [" ".join(str(name).split()) for name in stack or ()]
-	return [name if len(name) <= _STEP_LENGTH else name[:_STEP_LENGTH - 3] + "..."
-			for name in names if name and not name.startswith(own_prefix)][:_MOST_STEPS]
+	return "".join(said)

@@ -2,7 +2,7 @@
   "info": {
     "description": "OpenAPI schema for generating TouchDesigner API client code",
     "title": "TouchDesigner API",
-    "version": "1.25.0"
+    "version": "1.26.0"
   },
   "openapi": "3.0.0",
   "servers": [
@@ -816,7 +816,7 @@
                   },
                   "unsaved_work_is_lost": {
                     "type": "boolean",
-                    "description": "Optional. true: a script that calls project.quit(force=True) or project.load(...) may do so although the project has unsaved work. Without it such a script is not run and the answer names the last unsaved changes. Counts for this request only."
+                    "description": "Optional. true: a script that calls project.quit(...) or project.load(...) may do so although the project has, or can have, unsaved work. Without it such a script is not run and the answer names the last unsaved changes. Counts for this request only."
                   }
                 }
               }

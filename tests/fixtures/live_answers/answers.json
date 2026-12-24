@@ -3422,7 +3422,7 @@
   "content": [
    {
     "type": "text",
-    "text": "## TouchDesigner Info\n\n| Property | Value |\n|----------|-------|\n| Server | TouchDesigner |\n| Version | 2025.33550 |\n| OS | Windows 11 |\n| MCP API | 1.15.0 |\n| Project file | never saved |\n| Save number | none in the file name |\n| Unsaved changes | unknown (TouchDesigner did not say) |\n| Timeline | frame 1234, 60 fps, playing |\n| Cook rate | 60 |\n| Follow agent | off (the editor is never touched; to switch on: the Follow Agent toggle on the webserver component's parameters; no restart needed) |\n| Restore point | skipped |\n\n⚠️ Session restore point **skipped** — the pre-mutation safety copy was not created; edits proceed without a rollback point (ask the artist to save once (Ctrl+S), then call save_td_project to create a checkpoint).\n"
+    "text": "## TouchDesigner Info\n\n| Property | Value |\n|----------|-------|\n| Server | TouchDesigner |\n| Version | 2025.33550 |\n| OS | Windows 11 |\n| MCP API | 1.15.0 |\n| Project file | never saved |\n| Save number | none in the file name |\n| Unsaved changes | not known (TouchDesigner does not say what was changed by hand) |\n| Timeline | frame 1234, 60 fps, playing |\n| Cook rate | 60 |\n| Follow agent | off (the editor is never touched; to switch on: the Follow Agent toggle on the webserver component's parameters; no restart needed) |\n| Restore point | skipped |\n\n⚠️ Session restore point **skipped** — the pre-mutation safety copy was not created; edits proceed without a rollback point (ask the artist to save once (Ctrl+S), then call save_td_project to create a checkpoint).\n"
    }
   ]
  },
@@ -12936,7 +12936,7 @@
   "content": [
    {
     "type": "text",
-    "text": "execute_python_script was not run: missing `script`. It takes: script, check_path. Nothing was sent to TouchDesigner; call it again with the right names."
+    "text": "execute_python_script was not run: missing `script`. It takes: script, check_path, unsaved_work_is_lost. Nothing was sent to TouchDesigner; call it again with the right names."
    }
   ],
   "replies_not_used": 1
@@ -12948,7 +12948,7 @@
   "content": [
    {
     "type": "text",
-    "text": "execute_python_script was not run: unknown argument `made_up_argument`. It takes: script, check_path. Nothing was sent to TouchDesigner; call it again with the right names."
+    "text": "execute_python_script was not run: unknown argument `made_up_argument`. It takes: script, check_path, unsaved_work_is_lost. Nothing was sent to TouchDesigner; call it again with the right names."
    }
   ],
   "replies_not_used": 2

@@ -11,6 +11,7 @@ Date: 2024-12-28
 import json
 from typing import Any
 
+from mcp.controllers.tier_policy import read_only_enabled
 from mcp.services.api_service import api_service
 from utils.logging import log_message
 from utils.types import LogLevel, Result
@@ -430,4 +431,6 @@ def get_module_help(**kwargs) -> Result:
             "success": False,
             "error": f"Invalid mode {mode!r}; must be 'summary' or 'full'",
         }
-    return api_service.get_module_help(module_name, mode=mode)
+    # Read-only mode (ticket 196): loading a module for its help runs the module's code.
+    return api_service.get_module_help(
+        module_name, mode=mode, loaded_only=read_only_enabled())

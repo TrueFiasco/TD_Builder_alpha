@@ -3,7 +3,10 @@
 The first call does not run: the answer names the last unsaved changes and how many there
 were since the last save. The same call with ``unsaved_work_is_lost`` runs; the statement
 counts for that call only. With nothing unsaved a quit goes through at once. The plain
-``project.quit()`` can open a dialog, so it is answered with the form that asks nothing.
+``project.quit()`` can open a dialog, so it is run as the form that asks nothing.
+
+What is unsaved is a comparison with the project right after the last save: TouchDesigner's
+own list, ``project.modified``, has names in it although nobody changed anything.
 
 HERMETIC: ``fake_td_network`` stands for TouchDesigner.
 """
@@ -30,7 +33,9 @@ class Project:
 
     def __init__(self, folder):
         self.folder, self.name = str(folder), "show.4.toe"
-        self.modified = []
+        # Read on 2025.33550: a project nobody touched has names in it, and a save leaves
+        # them there. An operator that is made adds its own.
+        self.modified = ["/", "/local", "/project1"]
         self.done = []
 
     def quit(self, force=False, crash=False):  # noqa: A003
@@ -42,8 +47,7 @@ class Project:
     def save(self, path):
         with open(path, "wb") as f:
             f.write(b"saved")
-        self.name = os.path.basename(path)
-        self.modified = []
+        self.folder, self.name = os.path.split(path)
         self.done.append(("save", path))
         return True
 
@@ -86,13 +90,22 @@ def service(td, monkeypatch):
     monkeypatch.setattr(made, "_ensure_restore_point_tracked", lambda: None)
     monkeypatch.setattr(api, "_shader_states", lambda changed, dats: {})
     monkeypatch.setattr(api, "_look_before_save", lambda seconds: api._Look([], [], ""))
+    monkeypatch.setattr(api.temp_viewers, "remove_all", lambda: None)
     return made
+
+
+@pytest.fixture
+def saved(td, service):
+    """The project right after ``save_td_project(mode="increment")``."""
+    answer = service.save_project(mode="increment")
+    assert answer["success"] is True, answer
+    td.project.done.clear()
+    return service
 
 
 @pytest.fixture
 def unsaved(td, service):
     """The project with three edits since the save, one of them a script."""
-    td.project.modified = ["/project1"]
     service.create_node("/project1", "noiseTOP", "noise1")
     service.exec_python_script("import math\n# a note\nop('/project1/noise1').nodeX = 5")
     service.delete_node("/project1/noise1")
@@ -151,7 +164,6 @@ def test_a_script_that_is_held_back_is_no_edit_and_leaves_no_step(td, unsaved):
 
 
 def test_more_edits_than_are_listed_are_counted(td, service):
-    td.project.modified = ["/project1"]
     for n in range(20):
         service.create_node("/project1", "noiseTOP", f"noise{n + 1}")
     said = refusal(service.exec_python_script(QUIT))
@@ -166,10 +178,27 @@ def test_a_save_starts_the_list_afresh(td, unsaved, tmp_path):
     assert "1 edit " in said and "noise9" in said and "noise1" not in said
 
 
-def test_changes_made_by_hand_alone_are_said_so(td, service):
-    td.project.modified = ["/project1"]
-    said = refusal(service.exec_python_script(QUIT))
-    assert "0 edits" not in said and "None of it was made with these tools" in said
+def test_changes_made_by_hand_alone_are_named(td, saved):
+    td.project.modified.append("/project1/noise7")
+    td.ui.undo.undoStack.insert(0, "Create Node")
+    said = refusal(saved.exec_python_script(QUIT))
+    assert "No edit went through these tools" in said and "has unsaved work" in said
+    assert "/project1/noise7" in said and '"Create Node"' in said and "/local" not in said
+
+
+def test_a_change_by_hand_in_a_component_that_is_listed_already_is_seen(td, saved):
+    """It adds no name to the list, but a step to the Undo menu."""
+    td.ui.undo.undoStack[:0] = ["Change Parameter"]
+    said = refusal(saved.exec_python_script(QUIT))
+    assert "has unsaved work" in said and '"Change Parameter"' in said
+    assert "older than the save" not in said
+
+
+def test_something_undone_since_the_save_is_unsaved_work(td, service):
+    td.ui.undo.undoStack = ["Move Node", "Create Node"]
+    assert service.save_project(mode="increment")["success"] is True
+    td.ui.undo.undoStack = ["Create Node"]
+    assert "has unsaved work" in refusal(service.exec_python_script(QUIT))
 
 
 def test_the_undo_menu_adds_what_was_done_by_hand(td, unsaved):
@@ -186,13 +215,35 @@ def test_a_stack_that_cannot_be_read_says_nothing(td, unsaved):
         def undoStack(self):  # noqa: N802
             raise RuntimeError("no")
     td.ui.undo = Broken()
-    assert "Undo" not in refusal(unsaved.exec_python_script(QUIT))
+    assert "Undo menu also" not in refusal(unsaved.exec_python_script(QUIT))
 
 
-def test_when_touchdesigner_does_not_say_the_call_is_held_back_too(td, service):
-    del td.project.modified
-    said = refusal(service.exec_python_script(QUIT))
-    assert "does not say whether" in said and td.project.done == []
+def _undo_off(td):
+    td.ui.undo.globalState = False
+
+
+def _nothing(td):
+    pass
+
+
+@pytest.mark.parametrize("change, service_is", [
+    (_nothing, "service"),                                    # opened, never saved here
+    (lambda td: delattr(td.project, "modified"), "saved"),
+    (_undo_off, "saved"),
+    (lambda td: open(os.path.join(td.project.folder, td.project.name), "wb").close(), "saved"),
+], ids=["never saved here", "no list", "the Undo menu is off", "saved by somebody else"])
+def test_what_is_not_known_is_held_back_and_said(td, request, change, service_is):
+    asked = request.getfixturevalue(service_is)
+    change(td)
+    said = refusal(asked.exec_python_script(QUIT))
+    assert "can have unsaved work" in said and "is not known here" in said
+    assert td.project.done == []
+
+
+@pytest.mark.parametrize("modified, sure", [(False, True), ([], True), (True, False)])
+def test_an_older_touchdesigner_says_yes_or_no(td, service, modified, sure):
+    td.project.modified = modified
+    assert service.exec_python_script(QUIT)["success"] is sure
 
 
 # =============================================================================
@@ -223,29 +274,33 @@ def test_only_true_is_the_statement(td, unsaved, value):
 # =============================================================================
 
 @pytest.mark.parametrize("script", FORMS.values(), ids=FORMS)
-def test_with_nothing_unsaved_it_runs_at_once(td, service, script):
-    answer = service.exec_python_script(script)
+def test_with_nothing_unsaved_it_runs_at_once(td, saved, script):
+    answer = saved.exec_python_script(script)
     assert answer["success"] is True, answer
     assert len(td.project.done) == 1
 
 
-def test_a_script_that_only_read_does_not_hold_a_quit_back(td, service):
-    service.exec_python_script("result = op('/project1').path")
-    assert service.exec_python_script(QUIT)["success"] is True
+def test_a_script_that_left_no_step_holds_it_back_once_and_says_so(td, saved):
+    """It only read, or it changed something that TouchDesigner cannot undo."""
+    saved.exec_python_script("result = op('/project1').path")
+    said = refusal(saved.exec_python_script(QUIT))
+    assert "can have unsaved work" in said and "left nothing in the Undo menu" in said
 
 
-def test_an_edit_that_left_a_step_counts_more_than_touchdesigners_list(td, service):
-    """``project.modified`` is not in TouchDesigner's help."""
-    service.create_node("/project1", "noiseTOP", "noise1")
-    assert td.project.modified == []
-    assert "noise1" in refusal(service.exec_python_script(QUIT))
+@pytest.mark.parametrize("end, at_once", [
+    ("", True), ("\nresult = project.name", True), ("\nprint(str(project.name))", True),
+    ("\nop('/project1').nodeX = 9", False), ("\nresult = op('/project1').destroy()", False),
+])
+def test_a_script_that_ends_with_a_save_leaves_nothing_unsaved(td, unsaved, tmp_path, end, at_once):
+    new = str(tmp_path / "show.9.toe").replace("\\", "/")
+    assert unsaved.exec_python_script(f"project.save('{new}'){end}")["success"] is True
+    assert unsaved.exec_python_script(QUIT)["success"] is at_once
 
 
 @pytest.mark.parametrize("undo_off", [False, True])
 def test_a_script_that_left_no_step_is_listed_as_such(td, service, monkeypatch, undo_off):
     if undo_off:
         monkeypatch.setenv("TD_BUILDER_LIVE_UNDO", "0")
-    td.project.modified = ["/project1"]
     service.exec_python_script("op('/project1').path")
     said = refusal(service.exec_python_script(QUIT))
     assert ("left nothing in the Undo menu" in said) is not undo_off
@@ -255,10 +310,10 @@ def test_a_script_that_left_no_step_is_listed_as_such(td, service, monkeypatch, 
 # At the moment of the call: a script that changes something first, or saves first
 # =============================================================================
 
-def test_a_change_by_the_script_itself_stops_it_at_the_call(td, service):
-    script = ("project.modified.append('/project1')\nop('/project1').ran = 1\n"
+def test_a_change_by_the_script_itself_stops_it_at_the_call(td, saved):
+    script = ("project.modified.append('/project1/new')\nop('/project1').ran = 1\n"
               + QUIT + "\nop('/project1').after = 1")
-    said = refusal(service.exec_python_script(script))
+    said = refusal(saved.exec_python_script(script))
     assert "stopped at project.quit" in said and "What it did before that is done" in said
     assert td.project.done == []
     assert td.op("/project1").ran == 1 and not hasattr(td.op("/project1"), "after")
@@ -277,7 +332,7 @@ def test_a_project_nobody_could_see_in_the_text_is_seen_at_the_call(td, unsaved)
 
 
 # =============================================================================
-# The plain quit() can open a dialog
+# A plain quit() can open a dialog: it is run as quit(force=True)
 # =============================================================================
 
 PLAIN = {
@@ -290,12 +345,21 @@ PLAIN = {
 }
 
 
-@pytest.mark.parametrize("statement", [False, True])
 @pytest.mark.parametrize("script", PLAIN.values(), ids=PLAIN)
-def test_the_plain_quit_never_runs(td, service, script, statement):
-    said = refusal(service.exec_python_script(script, unsaved_work_is_lost=statement))
-    assert "project.quit(force=True)" in said and "dialog" in said
+def test_a_plain_quit_is_held_back_like_the_others(td, unsaved, script):
+    assert "unsaved_work_is_lost" in refusal(unsaved.exec_python_script(script))
     assert td.project.done == []
+
+
+@pytest.mark.parametrize("script", PLAIN.values(), ids=PLAIN)
+def test_a_plain_quit_opens_no_dialog(td, saved, script):
+    assert saved.exec_python_script(script)["success"] is True
+    assert td.project.done == [("quit", True, False)]
+
+
+def test_a_plain_quit_with_the_statement_opens_no_dialog(td, unsaved):
+    assert unsaved.exec_python_script("project.quit()", unsaved_work_is_lost=True)["success"]
+    assert td.project.done == [("quit", True, False)]
 
 
 # =============================================================================

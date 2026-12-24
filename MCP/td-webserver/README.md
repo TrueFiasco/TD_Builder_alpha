@@ -248,6 +248,15 @@ be saved opens a dialog in TouchDesigner, for `save_td_project(mode="increment")
 `project.save` in a script alike, and no call is answered until someone clicks it. Nothing in
 the client says so.
 
+A component older than 1.26.0 closes or replaces a project with unsaved work without a word when a
+script calls `project.quit(force=True)` or `project.load(...)`; `unsaved_work_is_lost` changes
+nothing there. It says "Unsaved changes: yes" of a project nobody has touched. It refuses
+`time.sleep()` only under that name and as a bare `sleep()`. With `TD_BUILDER_LIVE_READONLY=1` one
+that runs from the `.tox` alone refuses every request, reads too, and one with its modules on disk
+still loads a module, and so runs it, to show its help. A caller without the token gets the names of
+the user's folder and of the project from it (the path of the restore copy, the reason of a failed
+start, the hint of a 401).
+
 A component older than 1.25.0 gives no compile state of a shader that a script changed. It does
 not say when a plain value ended an expression, when a script's `connect()` made no wire, when a
 reference that TouchDesigner does not warn about finds nothing, that cooking is off where a
@@ -345,8 +354,9 @@ component's parameters down before a reload, and compare them after it.
 
 Since MCP API 1.11.0 the component refuses a request whose body is over 8 MiB
 (8,388,608 bytes) with HTTP 413 and an answer naming the size and the limit,
-before the body is parsed, the token is checked or anything is routed: no script
-runs. The largest request the tools sent in 22,675 recorded live calls was a
+before the body is parsed or anything is routed: no script runs. The token is
+checked first: since 1.26.0 a request without it gets 401 whatever its size, and
+its body is not looked at. The largest request the tools sent in 22,675 recorded live calls was a
 7,663-byte `execute_python_script`. `TD_BUILDER_LIVE_MAX_REQUEST_BYTES` in
 TouchDesigner's environment changes the limit (read on every request). The live
 client reads the same variable and does not send a larger body, so it also
@@ -373,6 +383,41 @@ It matters only if the server is switched to HTTPS.) On a network you do not con
 local-only lock (`TD_BUILDER_LIVE_LOCAL_ONLY=1`) and reach TouchDesigner from
 another machine through an SSH tunnel or a VPN. The token does not change by
 itself; `MCP/COMM_LAYER.md` says how to change it by hand.
+
+## Read-only mode
+
+With `TD_BUILDER_LIVE_READONLY=1` in TouchDesigner's environment the component answers only the
+requests that change nothing (`READ_ONLY` in `MCP/live_tool_risk.json`; the table is in
+`docs/TOOL_RISK_ANNOTATIONS.md`). Every other one gets HTTP 403: the edits, `execute_python_script`
+and `save_td_project`. It is read on every request, and it is a second lock beside the token, for a
+machine that is only watched.
+
+Since MCP API 1.26.0 (ticket 196):
+
+- The `.tox` carries the list. Before, the list was only a file of the repository, so the component
+  on its own refused every request. `TD_LIVE_TOOL_RISK_FILE` still names a list of your own, which
+  wins. When there is none, or it cannot be read, everything is refused, and the textport at the
+  start and each 403 say so and name that variable.
+- `get_td_module_help` answers for a module that is loaded, and for what stands in one or in a class
+  of it. It loads nothing, because loading a module runs it, and it asks no live object
+  (`td.mod.text1` would run a DAT). Classes of TouchDesigner are answered as before.
+
+What still happens in the mode: a capture can make an operator cook and puts a viewer into the
+component for a moment, and a look at a shader can put an Info DAT there for a moment.
+
+## What a caller without the token is told
+
+Since MCP API 1.26.0 (ticket 200) versions, and nothing with a name of yours in it:
+
+- The open route (`GET /api/td/server/td`) gives the versions, the system, the state of Follow Agent
+  and the restore copy's status, without its path. When it fails, the reason is on the textport only.
+- The 401 says `~/.td_builder/api_token`, or "the file TD_API_TOKEN_FILE names".
+- After a failed start there is no token check, so the reason, which names folders, goes only to a
+  program on this computer. Others read "see the textport", and with the local-only lock on a 403
+  that does not say that the start failed.
+- A refused request is one line on the textport, also when its path or method has a line break in it.
+
+With the token every answer is what it was.
 
 ## Starting parameters on create
 
@@ -764,6 +809,9 @@ project. The client looks after the edit, not before it: it does not hold an edi
 API 1.22.0 the answer says which work is not in the copy: "3 edits made with these tools since
 that save are not in it" (`edits_not_in_copy`), or that the open project has unsaved work. The
 edits are counted from the last change of the file on disk, so a save by hand starts a new count.
+Before 1.26.0 the second sentence came with every checkpoint without edits, and `get_td_info` said
+"Unsaved changes: yes" of a project nobody had touched; the rule is
+under "A script that closes or replaces the project".
 
 The copy made by itself before the first edit of a session goes to
 `~/.td_builder/restore_points`. Since MCP API 1.22.0:
@@ -1045,6 +1093,38 @@ operator is in, or those below it.
   only new ones are named. Where the walk takes more than 5 ms it is given up and nothing is said.
 - **Not said:** that nobody asks for an operator, so that it does not cook. That is so of nearly
   everything that was just built.
+
+## A script that closes or replaces the project
+
+`project.quit(force=True)` throws unsaved work away without asking, and TouchDesigner's help does
+not say that `project.load(...)` asks. Since MCP API 1.26.0 (ticket 195) `execute_python_script`
+looks first; the rule is in `utils/unsaved_work.py`.
+
+- **With unsaved work the script is not run.** The answer gives the number of edits made with these
+  tools since the project was last saved or opened, the last eight of them, the components that are
+  new in TouchDesigner's list of changed ones, and up to five of the newest names in its Undo menu
+  that are not the bridge's own.
+- **The same request with `unsaved_work_is_lost: true` runs.** Only `true` counts, and only for that
+  request.
+- **With nothing unsaved it runs at once:** after `save_td_project(mode="increment")`, or after a
+  `project.save(...)` in a script, when nothing was changed since.
+- **What is unsaved is a comparison.** `project.modified`, which TouchDesigner's help does not
+  mention, has names in it in a project nobody touched, and a save leaves them there (92 names, read
+  in 2025.33550). So the component keeps that list and the Undo menu as they were right after a save
+  it made or saw a script make; what came since is unsaved. After a save by hand, and before the
+  first save, it is not known what was changed by hand: the script is held back once, and the answer
+  says that it is not known. The same holds after a script that left nothing in the Undo menu: it
+  only read, or it changed something that cannot be undone.
+- **A plain `project.quit()` is run as `project.quit(force=True)`.** With the preference "Prompt to
+  Save on Exit" it can open a dialog, and a dialog opened by a script blocks every later request. By
+  then it was looked whether anything would be lost.
+- **The second look is at the moment of the call,** for a project that the text does not show
+  (`for p in [project]: p.quit(force=True)`) and for what the script itself changed or saved before
+  it. A script stopped there has done what stands above that line, and the answer says so. A script
+  that has a `project.save(...)` in it is judged there only.
+- **Not seen:** `getattr(project, 'quit')`, a text handed to `run()`, and a callback or an extension
+  that closes the project itself; a change by hand that adds no component to TouchDesigner's list and
+  leaves the names in the Undo menu as they were (one step undone, another of the same name made).
 
 ## A script that fails
 

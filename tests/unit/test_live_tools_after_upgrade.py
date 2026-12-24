@@ -254,7 +254,9 @@ def test_engine_info_chop_without_initialize_fail_is_read():
 
 @pytest.mark.parametrize("value, expected", [
     (True, True), (False, False),
-    (["/", "/local", "/project1"], True), ([], False),
+    ([], False),
+    # Read on 2025.33550: a project nobody touched has 92 names in the list (ticket 195).
+    (["/", "/local", "/project1"], None),
 ])
 def test_modified_bool_or_list(api, service, monkeypatch, value, expected):
     monkeypatch.setattr(api.td, "project", types.SimpleNamespace(name="a.toe", modified=value))

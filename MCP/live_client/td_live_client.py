@@ -2084,7 +2084,7 @@ def _project_rows(project) -> str:
                  f"{project.get('saveBuild') or '?'}{f', {when}' if when else ''} |\n")
     modified = project.get("modified")
     if modified is None:
-        unsaved = "unknown (TouchDesigner did not say)"
+        unsaved = "not known (TouchDesigner does not say what was changed by hand)"
     else:
         unsaved = "yes" if modified else "no"
     rows += f"| Unsaved changes | {unsaved} |\n"
@@ -3873,6 +3873,11 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
             "tool with mode=\"increment\" (next free numbered file, reports the file "
             "really written); a save to a new path that does not exist yet is allowed.\n"
             "\n"
+            "CLOSING: a script with project.quit() or project.load(path) is not run over "
+            "unsaved work: the answer lists the last unsaved changes. Save, or repeat the call "
+            "with unsaved_work_is_lost=true. Right after save_td_project(mode=\"increment\") it "
+            "runs at once.\n"
+            "\n"
             "EXECUTE DAT CALLBACKS: onValueChange fires for scripted par.val= writes from "
             "this tool, bind-driven changes, and UI edits alike — a value diff at the frame "
             "boundary, source-blind; rewriting an unchanged value fires nothing. onPulse "
@@ -3890,6 +3895,10 @@ LIVE_TOOLS: Tuple[LiveTool, ...] = (
                 "type": "string",
                 "description": "The component the script changes, e.g. /project1/comp. The error check after the script reads only there. Without it the whole project is checked (TouchDesigner's own /ui and /sys left out)."
             }, wire=None),
+            Arg("unsaved_work_is_lost", {
+                "type": "boolean",
+                "description": "Only when repeating a script that was held back because it closes or replaces the project over unsaved work: true says you have read the unsaved changes it named and know they are lost. Counts for this call only."
+            }, send="truthy"),
         ),
         error_check=_script_scope,
         answer=_answer_execute_python_script,

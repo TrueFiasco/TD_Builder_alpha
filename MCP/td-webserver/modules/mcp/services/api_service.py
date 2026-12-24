@@ -358,22 +358,15 @@ def _plain(value):
 	return str(value)
 
 
-def _modified_flag(proj) -> Optional[bool]:
-	"""``project.modified`` as True/False: a bool in older builds, a LIST of the
-	changed operators' paths in 2025.33070 (non-empty = unsaved work). None when
-	TouchDesigner offers no such attribute or it cannot be read."""
+def _modified(proj):
+	"""``project.modified`` as it is: a list of paths on 2025.33070 and 2025.33550, a bool in
+	older builds; None when TouchDesigner offers no such attribute or it cannot be read. What
+	it means is ``utils/unsaved_work.py``'s business."""
 	try:
 		value = getattr(proj, "modified")
 	except Exception:  # noqa: BLE001 - missing attribute
 		return None
-	if value is None or callable(value):
-		return None
-	if isinstance(value, bool):
-		return value
-	try:
-		return len(value) > 0
-	except TypeError:
-		return bool(value)
+	return None if callable(value) else value
 
 
 def _wired_inputs(node) -> list:
@@ -1139,17 +1132,23 @@ def _look_before_save(seconds: float) -> _Look:
 _LOOKED_BEFORE = "__looked_before_save__"
 
 
-def _looked_before(save):
+def _looked_before(save, saved=lambda: None):
 	"""``save`` itself, after the look every save takes (ticket 230). A script's
 	``project.save(...)`` is run as ``_looked_before(project.save)(...)``, so the look is at
 	the moment of the save: a script may take the value out, or put one in, before it.
-	What was not looked at goes to the script's error output, which the answer shows."""
+	What was not looked at goes to the script's error output, which the answer shows.
+	``saved()`` is called after the save (ticket 195)."""
 	look = _look_before_save(_SAVE_CHECK_SECONDS)
 	if look.refusal:
 		raise ValueError(look.refusal)
 	for said in look.unsure:
 		print(f"project.save: {said}", file=sys.stderr)
-	return save
+
+	def saving(*args, **kwargs):
+		returned = save(*args, **kwargs)
+		saved()
+		return returned
+	return saving
 
 
 def _look_before_each_save(tree: ast.Module) -> None:
@@ -1855,7 +1854,8 @@ class IApiService(Protocol):
 	def get_td_info(self) -> Result: ...
 	def get_td_python_classes(self, mode: str = "full") -> Result: ...
 	def get_td_python_class_details(self, class_name: str, mode: str = "own") -> Result: ...
-	def get_module_help(self, module_name: str, mode: str = "summary") -> Result: ...
+	def get_module_help(self, module_name: str, mode: str = "summary",
+						loaded_only: bool = False) -> Result: ...
 	def get_node_detail(self, node_path: str, pattern: Optional[str] = None,
 						limit: Optional[int] = None, offset: int = 0) -> Result: ...
 	def get_node_errors(self, node_path: str, recurse: bool = True) -> Result: ...
@@ -2100,6 +2100,7 @@ class TouchDesignerApiService(IApiService):
 		self._edits_since_save = (None, 0)
 		# The last of those edits, to be named before they are thrown away (ticket 195).
 		self._last_edits = collections.deque(maxlen=unsaved_work.MOST_EDITS)
+		self._saved = None                 # unsaved_work.Saved, after a save it knows of
 
 		# Kept script results: the last SCRIPT_RESULTS_KEPT scripts that ran, oldest
 		# first, by id (the client's, or one made here). Per-process, like the above.
@@ -2309,7 +2310,7 @@ class TouchDesignerApiService(IApiService):
 			"saveVersion": read("saveVersion"),
 			"saveBuild": read("saveBuild"),
 			"saveTime": read("saveTime"),
-			"modified": _modified_flag(proj),
+			"modified": self._unsaved_work().sure,   # None: not known
 			"api_dirty_since_snapshot": bool(self._dirty_since_snapshot),
 		}
 
@@ -2399,18 +2400,30 @@ class TouchDesignerApiService(IApiService):
 		saved, edits = self._edits_since_save
 		return (edits, list(self._last_edits)) if saved == _saved_file() else (0, [])
 
-	def _unsaved_work(self) -> Optional[str]:
-		"""What closing the open project now would lose, in words for the assistant; None when
-		nothing is unsaved (ticket 195). TouchDesigner's word counts, unless an edit since the
-		save left a step in the Undo menu: then something was changed."""
-		modified = _modified_flag(td.project)
-		count, last = self._edits_now()
-		if modified is False and not any(edit.step for edit in last):
+	def _undo_menu(self) -> Optional[list]:
+		"""What the Undo menu holds; None when it cannot be read or keeps nothing new."""
+		undo = getattr(getattr(td, "ui", None), "undo", None)
+		try:
+			if getattr(undo, "globalState", True) is False:
+				return None
+		except Exception:  # noqa: BLE001
 			return None
-		steps = unsaved_work.steps_by_hand(
-			undo_steps.names(getattr(td, "ui", None)), undo_steps.STEP_PREFIX)
-		return unsaved_work.in_words(
-			modified is not None, count, last, steps, time.monotonic())
+		return undo_steps.names(getattr(td, "ui", None))
+
+	def _remember_saved(self) -> None:
+		"""The project was saved right now: what comes from here on is unsaved (ticket 195)."""
+		file = _saved_file()
+		self._edits_since_save = (file, 0)
+		self._last_edits.clear()
+		self._saved = unsaved_work.Saved(
+			file, unsaved_work.names_of(_modified(td.project)), self._undo_menu())
+
+	def _unsaved_work(self) -> unsaved_work.Unsaved:
+		"""What closing the open project now would lose (ticket 195)."""
+		count, last = self._edits_now()
+		return unsaved_work.compare(
+			self._saved, _saved_file(), count, last, _modified(td.project), self._undo_menu(),
+			undo_steps.STEP_PREFIX)
 
 	def _record_mutation(
 		self, tool: str, target: str, outcome: str = "ok", shown: str = "",
@@ -2622,8 +2635,10 @@ class TouchDesignerApiService(IApiService):
 		if missing:
 			not_in_copy = (f"{_count(missing, 'edit')} made with these tools since that save "
 						   f"{'is' if missing == 1 else 'are'} not in it.")
-		elif _modified_flag(td.project):
+		elif self._unsaved_work().sure:
 			not_in_copy = "The open project has unsaved work that is not in it."
+		elif self._unsaved_work().sure is None and _modified(td.project):
+			not_in_copy = "What was changed by hand since that save, if anything, is not in it."
 		if not_in_copy:
 			not_in_copy += (" save_td_project with mode=\"increment\" saves the project as it "
 							"is now.")
@@ -2748,6 +2763,7 @@ class TouchDesignerApiService(IApiService):
 			"captured": "in_memory",
 		}
 		self._dirty_since_snapshot = False
+		self._remember_saved()
 
 		message = f"Saved to {written}; the open project is now that file."
 		if not landed:
@@ -3094,8 +3110,12 @@ class TouchDesignerApiService(IApiService):
 				)
 		return success_result(class_details)
 
-	def get_module_help(self, module_name: str, mode: str = "summary") -> Result:
-		"""Get Python help() output for a module or class.
+	def get_module_help(
+		self, module_name: str, mode: str = "summary", loaded_only: bool = False
+	) -> Result:
+		"""Get Python help() output for a module or class. ``loaded_only`` (read-only mode,
+		ticket 196): only of modules that are loaded and what stands in them, so that no
+		code of a module runs and no live object (``td.ui``) is read.
 
 		W6.2 (B35) — `mode` controls response size:
 		  "summary" (default): short overview — type, first-line docstring,
@@ -3109,10 +3129,20 @@ class TouchDesignerApiService(IApiService):
 		reasonable MCP response budget.
 		"""
 
-		target = self._resolve_help_target(module_name)
-		if target is None:
-			log_message(f"Module not found: {module_name}", LogLevel.WARNING)
-			return error_result(f"Module not found: {module_name}")
+		if loaded_only:
+			target = self._loaded_help_target(module_name)
+			if target is None:
+				return error_result(
+					f"No help for {module_name}: in read-only mode help is given for modules that "
+					"are loaded and for what stands in them (json, td, td.OP), and this one is "
+					"not loaded, or not there, or reached through a live object.")
+		else:
+			failed = []
+			target = self._resolve_help_target(module_name, failed)
+			if target is None:
+				log_message(f"Module not found: {module_name}", LogLevel.WARNING)
+				return error_result(f"Module not found: {module_name}" + (
+					f" (it ended with {failed[0]} while it was loaded)" if failed else ""))
 
 		try:
 			mode_norm = (mode or "summary").strip().lower()
@@ -3973,17 +4003,18 @@ class TouchDesignerApiService(IApiService):
 		# that saves first is judged at the moment of the call, like one the text does not show.
 		known = unsaved_work_is_lost is True
 		closings = unsaved_work.closings(tree)
-		if any(closing.plain for closing in closings):
-			return error_result("The script was not run. " + unsaved_work.PLAIN_QUIT)
 		if closings and not known and not any(_is_project_save(n) for n in ast.walk(tree)):
 			lost = self._unsaved_work()
-			if lost:
-				return error_result(unsaved_work.held_back(closings, lost))
+			if lost.sure is not False:
+				return error_result(unsaved_work.held_back(closings, lost, time.monotonic()))
+		saves_at_its_end = unsaved_work.ends_with_a_save(tree, _is_project_save)
 		unsaved_work.follow(tree)
-		local_vars[unsaved_work.GATE] = unsaved_work.Gate(td.project, known, self._unsaved_work)
+		local_vars[unsaved_work.GATE] = unsaved_work.Gate(
+			td.project, known, self._unsaved_work, time.monotonic)
 
 		_look_before_each_save(tree)
-		local_vars[_LOOKED_BEFORE] = _looked_before
+		local_vars[_LOOKED_BEFORE] = functools.partial(
+			_looked_before, saved=self._remember_saved)
 		# Ticket 227: what the script does without a word from TouchDesigner is noted.
 		watch = local_vars[script_watch.WATCH] = script_watch.Watch(td)
 		watch.follow(tree)
@@ -4077,6 +4108,8 @@ class TouchDesignerApiService(IApiService):
 			data.update({"stdout": stdout_val, "stderr": stderr_val, "undo": undo_report})
 			answer = self._stamp_mutation(data, "execute_python_script", "<script>",
 										  shown=undo_steps.script_excerpt(script))
+			if saves_at_its_end:
+				self._remember_saved()
 			self._keep_script_result(
 				script_id, script, started, time.perf_counter() - clock, "ok",
 				result=processed_result, stdout=stdout_val, stderr=stderr_val,
@@ -4535,8 +4568,33 @@ class TouchDesignerApiService(IApiService):
 			)
 			return {"name": node.name if hasattr(node, "name") else "unknown"}
 
-	def _resolve_help_target(self, module_name: str) -> Optional[Any]:
-		"""Locate a module/class for help() lookup."""
+	@staticmethod
+	def _loaded_help_target(module_name: str) -> Optional[Any]:
+		"""A module that is loaded, or what stands in one or in a class of it; None for the
+		rest. Nothing is loaded and no live object is asked: ``td.mod.text1`` would run a
+		DAT, and a module can load another when it is asked for a name it has not got."""
+		own = {"td": td, "tdu": tdu}
+		name = str(module_name or "").strip()
+		for dotted in (name, f"td.{name}"):
+			parts = dotted.split(".")
+			for held in range(len(parts), 0, -1):       # the longest name that is a module
+				module = ".".join(parts[:held])
+				target = own.get(module) or sys.modules.get(module)
+				if target is None:
+					continue
+				for part in parts[held:]:
+					if inspect.isclass(target) or target is td or target is tdu:
+						target = getattr(target, part, None)
+					else:
+						target = vars(target).get(part) if inspect.ismodule(target) else None
+				if target is not None:
+					return target
+				break
+		return None
+
+	def _resolve_help_target(self, module_name: str, failed: list) -> Optional[Any]:
+		"""Locate a module/class for help() lookup. A module whose code ended the program
+		(SystemExit) goes into ``failed`` by the name of what it raised."""
 		if not module_name:
 			return None
 
@@ -4574,19 +4632,19 @@ class TouchDesignerApiService(IApiService):
 			return getattr(td, target_name)
 
 		# Try importing as a module
-		imported = self._import_module_safely(target_name)
+		imported = self._import_module_safely(target_name, failed)
 		if imported:
 			return imported
 
 		# Try importing with td. prefix
 		if not target_name.startswith("td."):
-			imported = self._import_module_safely(f"td.{target_name}")
+			imported = self._import_module_safely(f"td.{target_name}", failed)
 			if imported:
 				return imported
 
 		return None
 
-	def _import_module_safely(self, target: str) -> Optional[Any]:
+	def _import_module_safely(self, target: str, failed: list) -> Optional[Any]:
 		try:
 			return importlib.import_module(target)
 		except (ImportError, ModuleNotFoundError) as e:
@@ -4597,6 +4655,9 @@ class TouchDesignerApiService(IApiService):
 				f"Unexpected error importing module '{target}': {str(e)}",
 				LogLevel.WARNING,
 			)
+			return None
+		except BaseException as e:  # noqa: BLE001 - ``raise SystemExit`` in the module
+			failed.append(type(e).__name__)
 			return None
 
 	def _normalize_help_text(self, text: str) -> str:

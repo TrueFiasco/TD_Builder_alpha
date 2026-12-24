@@ -61,6 +61,8 @@ def _load_beside(name: str):
 
 
 td_stall_probe = _load_beside("td_stall_probe")
+# Who is on the port: asked before a call goes out with the token.
+port_check = _load_beside("port_check")
 # What an older webserver component lacks (one row each, with its sentence) and what
 # each live tool is: see that module's docstring.
 bridge_contract = _load_beside("bridge_contract")
@@ -196,6 +198,8 @@ class TDClient:
         headers = {}
         token = _resolve_token()
         if token:
+            await port_check.check(self.base_url, self._read_timeout, verify=_tls_context(),
+                                   explain=_status_message)
             headers["Authorization"] = f"Bearer {token}"
         # trust_env=False: never through a proxy of the environment or the Windows
         # settings, which would receive the token and every script in plain text.
@@ -212,15 +216,24 @@ class TDClient:
         if self._client:
             await self._client.aclose()
 
+    async def _send(self, request: httpx.Request) -> httpx.Response:
+        try:
+            return _answered(await self._client.send(request))
+        except httpx.TimeoutException:
+            raise
+        except httpx.TransportError:
+            port_check.forget(self.base_url)
+            raise
+
     async def get(self, endpoint: str, params: dict = None) -> httpx.Response:
-        return _answered(await self._client.get(endpoint, params=params))
+        return await self._send(self._client.build_request("GET", endpoint, params=params))
 
     async def _send_body(self, method: str, endpoint: str, body) -> httpx.Response:
         # httpx makes the bytes (how it writes text differs between its versions), then
         # they are counted, then those same bytes are sent.
         request = self._client.build_request(method, endpoint, json=body)
         _check_request_size(request.content)
-        return _answered(await self._client.send(request))
+        return await self._send(request)
 
     async def post(self, endpoint: str, json: dict = None) -> httpx.Response:
         return await self._send_body("POST", endpoint, json)
@@ -229,7 +242,7 @@ class TDClient:
         return await self._send_body("PATCH", endpoint, json)
 
     async def delete(self, endpoint: str, params: dict = None) -> httpx.Response:
-        return _answered(await self._client.delete(endpoint, params=params))
+        return await self._send(self._client.build_request("DELETE", endpoint, params=params))
 
 
 # The HTTP status of the last answer TouchDesigner gave in this call (None: no answer).
@@ -396,8 +409,8 @@ def _exception_message(exc: BaseException, read_timeout: float = 20.0, script: b
     the stall check's answer (td_stall_probe.Diagnosis) when one was run; without
     it the text is the one from before the check existed.
     """
-    if isinstance(exc, RequestTooLarge):
-        return f"Error (RequestTooLarge): {exc}"
+    if isinstance(exc, (RequestTooLarge, port_check.NotSent)):
+        return f"Error ({type(exc).__name__}): {exc}"
     name = type(exc).__name__
     verdict = getattr(diagnosis, "verdict", None)
     said = getattr(diagnosis, "sentence", "") or ""
@@ -444,14 +457,20 @@ async def _failure_message(exc: BaseException, read_timeout: float = 20.0,
     (the server keeps serving) and name the reason. A failing check gives the old
     text."""
     diagnosis = None
+    waited = getattr(exc, "waited", None)       # set: the question before the call failed
+    if waited is not None:
+        read_timeout, script, edit = waited, False, None
     stage = _stall_stage(exc)
     if stage is not None:
         try:
             diagnosis = await asyncio.to_thread(td_stall_probe.diagnose, TD_API_URL, stage=stage)
         except Exception:
             diagnosis = None
-    return _exception_message(exc, read_timeout=read_timeout, script=script, diagnosis=diagnosis,
+    said = _exception_message(exc, read_timeout=read_timeout, script=script, diagnosis=diagnosis,
                               script_id=script_id, edit=edit)
+    if waited is not None and stage in ("timeout", "lost"):
+        said += " The call was not sent."
+    return said
 
 
 def _status_message(response: httpx.Response) -> str:
@@ -2158,6 +2177,9 @@ def _answer_get_td_info(data: dict, arguments: dict, sent: dict):
     if bridge_contract.has("timeline", info):
         text += _timeline_rows(info["timeline"])
     text += _follow_row(info)
+    if port_check.not_done(TD_API_URL):
+        text += ("| Port check | not done: Windows did not say which programs listen on the "
+                 "port |\n")
     # Session restore point (pre-mutation safety copy). Surface it so the
     # AI can tell the user where rollback lives AND — critically — notice
     # when the best-effort copy did NOT happen (skipped/unavailable), i.e.

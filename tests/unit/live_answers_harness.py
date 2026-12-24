@@ -193,6 +193,9 @@ def _pinned(live, script: _Script, settings: dict):
     with contextlib.ExitStack() as stack:
         stack.enter_context(_environment(env))
         stack.enter_context(mock.patch.object(live, "TD_API_URL", HOST))
+        # The component has answered before: the question before the first call is no part of
+        # a tool's exchange (test_who_is_on_the_port.py).
+        stack.enter_context(mock.patch.object(live.port_check, "_ANSWERED", {HOST: None}))
         stack.enter_context(mock.patch.object(
             live, "ANSWER_MAX_BYTES", settings.get("answer_max_bytes", DEFAULT_ANSWER_MAX_BYTES)))
         stack.enter_context(mock.patch.object(

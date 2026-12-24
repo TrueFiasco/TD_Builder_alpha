@@ -21,6 +21,9 @@ It only looks: it never restores a window or sends TouchDesigner anything but a
 no-op window message. It never reports the main window's title, process ids or
 full paths.
 
+``who_listens(url)`` answers another question with the same calls: which programs listen on the
+port, and which of them do not run under this account (``port_check.py``).
+
 By hand:  py -3.11 MCP/live_client/td_stall_probe.py [--url URL] [--stage STAGE]
 """
 from __future__ import annotations
@@ -66,6 +69,7 @@ class _WinApi:
     _ERROR_TIMEOUT = 1460
     _ERROR_INSUFFICIENT_BUFFER = 122
     _TCP_TABLE_OWNER_PID_LISTENER = 3
+    _TOKEN_QUERY, _TOKEN_USER = 0x0008, 1
     _AF_INET, _AF_INET6 = 2, 23
 
     def __init__(self):
@@ -77,6 +81,7 @@ class _WinApi:
         k = ctypes.WinDLL("kernel32", use_last_error=True)
         p = ctypes.WinDLL("psapi", use_last_error=True)
         ip = ctypes.WinDLL("iphlpapi", use_last_error=True)
+        a = ctypes.WinDLL("advapi32", use_last_error=True)
         self._WNDENUMPROC = ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
 
         def sig(fn, res, *args):
@@ -110,7 +115,44 @@ class _WinApi:
                                         ctypes.POINTER(W.DWORD), W.BOOL, W.ULONG,
                                         ctypes.c_int, W.ULONG)
 
+        self._GetCurrentProcess = sig(k.GetCurrentProcess, W.HANDLE)
+        self._OpenProcessToken = sig(a.OpenProcessToken, W.BOOL, W.HANDLE, W.DWORD,
+                                     ctypes.POINTER(W.HANDLE))
+        self._GetTokenInformation = sig(a.GetTokenInformation, W.BOOL, W.HANDLE, ctypes.c_int,
+                                        ctypes.c_void_p, W.DWORD, ctypes.POINTER(W.DWORD))
+        self._EqualSid = sig(a.EqualSid, W.BOOL, ctypes.c_void_p, ctypes.c_void_p)
+
     # -- processes --
+    def _account(self, process):
+        """The account a process runs under, as Windows' own record of it, or None. The record
+        begins with a pointer into itself: keep it whole."""
+        c, W = self._c, self._W
+        token = W.HANDLE()
+        if not self._OpenProcessToken(process, self._TOKEN_QUERY, c.byref(token)):
+            return None
+        try:
+            size = W.DWORD()
+            self._GetTokenInformation(token, self._TOKEN_USER, None, 0, c.byref(size))
+            record = c.create_string_buffer(max(size.value, 1))
+            ok = self._GetTokenInformation(token, self._TOKEN_USER, record, size, c.byref(size))
+            return record if ok else None
+        finally:
+            self._CloseHandle(token)
+
+    def own_account(self, pid: int) -> Optional[bool]:
+        """Whether ``pid`` runs under the account of this process; None: cannot be read."""
+        h = self._open(pid)
+        if not h:
+            return None
+        try:
+            theirs, ours = self._account(h), self._account(self._GetCurrentProcess())
+        finally:
+            self._CloseHandle(h)
+        if theirs is None or ours is None:
+            return None
+        sid = [self._c.cast(r, self._c.POINTER(self._c.c_void_p))[0] for r in (theirs, ours)]
+        return bool(self._EqualSid(*sid))
+
     def _open(self, pid: int):
         return self._OpenProcess(self._PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
 
@@ -260,6 +302,34 @@ def _target(url: str):
         raise ValueError("not a URL")
     port = parts.port or (443 if parts.scheme == "https" else 80)
     return host, port
+
+
+def port_of(url: str) -> int:
+    return _target(url)[1]
+
+
+@dataclass
+class Listeners:
+    """Who listens on a port of this computer. ``pids`` is None when Windows does not say."""
+    port: int
+    pids: Optional[frozenset] = None
+    names: List[Optional[str]] = field(default_factory=list)        # None: Windows gives no name
+    strangers: List[Optional[str]] = field(default_factory=list)    # not under this account
+
+
+def who_listens(url: str, system=None) -> Optional[Listeners]:
+    """The programs that listen on the port of ``url``. None off Windows and for another
+    computer. An account that cannot be read counts as another one."""
+    host, port = _target(url)
+    system = system if system is not None else _system()
+    if system is None or host not in LOCAL_HOSTS:
+        return None
+    pids = system.listening_pids(port)
+    if pids is None:
+        return Listeners(port)
+    named = {pid: system.exe_name(pid) for pid in sorted(pids)}
+    return Listeners(port, frozenset(pids), list(named.values()),
+                     [name for pid, name in named.items() if system.own_account(pid) is not True])
 
 
 def gather_signals(url: str, stage: str = "timeout", system=None,

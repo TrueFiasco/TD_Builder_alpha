@@ -260,12 +260,14 @@ class FormatConverter:
         missing_ends: List[dict] = []
         misfits: List[dict] = []
         reached: set = set()    # the objects of ``tree`` with a wire on their first input
+        joined: List[dict] = []     # the parent wires between two components (ticket 231)
         problems.extend(parts.problems)
         problems.extend(_wires.design_wire_problems(
             tree.network, lambda node: self._wire_component_inputs(node, registry_cache),
             self._wire_input_limits, input_notes, tree.listed, missing=missing_ends,
             docked_specs=_node_layout.load_docked_specs(), written_at=written_at,
-            docked=_node_layout.docked_paths(tree), misfits=misfits, reached=reached))
+            docked=_node_layout.docked_paths(tree), misfits=misfits, reached=reached,
+            joined=joined))
         if problems:    # the parts check says some of the top level's sentences too
             raise DesignError(list(dict.fromkeys(problems)))
 
@@ -321,6 +323,16 @@ class FormatConverter:
             {"families": m["families"], "sentence": m["sentence"], "place":
                 f"/{metadata.root_comp}/{m['entry']}" if m["nested"] else m["entry"]}
             for m in misfits]
+        # ... and where the parent wires between two components stand, which take no Out op
+        # (ticket 231): the component-wiring stage does not ask for one.
+        network.parent_wires = {j["entry"] for j in joined}
+        # ... and those that may have been meant for data, or that nobody could check: that
+        # stage warns, as the build does.
+        network.parent_wire_warnings = [
+            {"code": "COMPONENT_NOT_CHECKED" if j["unseen"] else "PARENT_WIRE_CARRIES_NO_DATA",
+             "sentence": j["sentence"], "place": _wires.place_of(
+                f"/{metadata.root_comp}/{j['entry']}" if j["nested"] else j["entry"], "to")}
+            for j in joined if j["sentence"]]
         # Only the top-level operators become Operators above. Every other node the builder
         # writes (core/design.py reads them: containers and what is inside them, at any
         # depth) is kept for the reference stage (its path) and the semantic stage (its

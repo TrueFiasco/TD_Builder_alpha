@@ -3241,7 +3241,7 @@ class TouchDesignerApiService(IApiService):
 		"""Ticket 194: the node was made and something after that raised. The answer names it,
 		so that nobody makes it twice, and the edit is recorded like a script that failed part
 		way (``_record_failed_mutation``)."""
-		path, details = _path_now(node, asked_path), {}
+		path = _path_now(node, asked_path)
 		self._record_failed_mutation("create_td_node", path)
 		op_type = str(getattr(node, "OPType", "") or type(node).__name__)
 		text = (f"{path} ({op_type}) was created, but what came after it raised "
@@ -3249,16 +3249,13 @@ class TouchDesignerApiService(IApiService):
 				+ ("Do not create it again: it is in the project." if getattr(node, "valid", True)
 				   else "It is not there any more."))
 		with contextlib.suppress(Exception):
-			details.update(nodeX=node.nodeX, nodeY=node.nodeY)
 			text += f" Its position is ({node.nodeX}, {node.nodeY})."
 		if param_report is not None:
-			details["parameters"] = param_report
 			text += f" Parameters set: {', '.join(param_report['set']) or 'none'}."
 			if param_report["failed"]:
 				text += " Not set: " + "; ".join(
 					f"{f['name']} ({f['reason']})" for f in param_report["failed"]) + "."
-		return error_result(text + undo_steps.failure_note(undo_report), {
-			"path": path, "type": op_type, **details, "undo": undo_report})
+		return error_result(text + undo_steps.failure_note(undo_report))
 
 	@staticmethod
 	def _name_taken(taken, node_name: str) -> Result:

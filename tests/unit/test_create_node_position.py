@@ -181,7 +181,6 @@ def test_a_node_whose_position_fails_is_named_and_recorded(service, monkeypatch)
     assert "/project1/noise1 (noiseTOP) was created" in r["error"]
     assert "OverflowError: int too big to convert" in r["error"]
     assert "Do not create it again" in r["error"] and "(150, 70)" in r["error"]
-    assert r["path"] == "/project1/noise1"
     dirty, last = _recorded(service)
     assert dirty is True
     assert (last["tool"], last["target"], last["outcome"]) == (

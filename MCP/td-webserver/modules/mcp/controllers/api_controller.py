@@ -339,13 +339,15 @@ class APIControllerOpenAPI(IController):
 		response["headers"]["Content-Type"] = "application/json"
 
 		# Local-only lock (opt-in: TD_BUILDER_LIVE_LOCAL_ONLY, utils/net_policy.py).
-		# With the variable unset nothing here refuses anything. With it set, a
-		# caller that is not on this machine is refused BEFORE the token check and
-		# before the health route: 403, whatever token it sends.
+		# With the variable unset nothing here refuses anything. With it set, the
+		# server answers only while it listens on this computer's own address, and
+		# only a caller on this machine. This stands BEFORE the token check and
+		# before the health route: 403, whatever token is sent.
 		if not self._bind_checked:
 			self._follow_lock(webServerDAT, announce=True)
 		if net_policy.local_only_enabled():
-			denial = self._local_only_denial(request)
+			denial, hint = net_policy.bind_denial(webServerDAT) or (
+				self._local_only_denial(request), net_policy.DENIAL_HINT)
 			if denial is not None:
 				client = request.get("clientAddress", "?") if isinstance(request, dict) else "?"
 				log_message(
@@ -359,7 +361,7 @@ class APIControllerOpenAPI(IController):
 						"success": False,
 						"data": None,
 						"error": denial,
-						"hint": net_policy.DENIAL_HINT,
+						"hint": hint,
 						"errorCategory": str(ErrorCategory.PERMISSION),
 					}
 				)

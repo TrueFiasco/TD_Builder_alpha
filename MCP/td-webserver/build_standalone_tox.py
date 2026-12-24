@@ -81,10 +81,13 @@ _ROOT_CPARM = (
 	'772804869 Restart Restart 1 1 0 0 1 1 1 2 0 "" "" params 1\n'
 	# Ticket 50 (MCP API 1.13.0): the network editor follows the agent; a toggle,
 	# off (0) when the component is dragged in. Read on every edit (utils/follow.py).
-	'772804867 Followagent "Follow Agent" 1 1 0 0 1 1 1 2 0 "" "" params 3\n?\n'
+	'772804867 Followagent "Follow Agent" 1 1 0 0 1 1 1 2 0 "" "" params 3\n'
+	# Ticket 218 (MCP API 1.27.0): the address the server listens on, empty for all of them.
+	# The Web Server DAT inside takes it (_LISTEN_ON), so a reload leaves it as it was set.
+	'772804868 Localaddress "Local Address" 1 1 0 0 1 1 1 2 0 "" "" params 4\n?\n'
 )
-# reloadcustom off: Re-Init Network leaves Port, Active and Follow Agent as they were set in
-# the project; its default, on, gives them the file's values. A parameter only the new file
+# reloadcustom off: Re-Init Network leaves Port, Active, Follow Agent and Local Address as they
+# were set in the project; its default, on, gives them the file's values. A parameter only the new file
 # has still arrives (both run on 2025.33550, 2026-12-24). A component already in a project
 # keeps its own setting of the option: see the README, "Reloading the component".
 _ROOT_PARM = (
@@ -100,10 +103,19 @@ _WEBSERVER_N = (
 )
 # minprotocol is not written: left at TouchDesigner's default (TLS 1.2 on 2025.33070
 # and 2025.33550). It was "tls10"; no effect while the server is plain HTTP (ticket 35).
+# Where the server listens: the component's own Local Address, or this computer's own address
+# while the local-only lock is on. The variable and its words are the ones of
+# modules/utils/net_policy.py, which cannot be asked before the modules are loaded; a test
+# holds the two together. An expression, so the address is there when the server starts.
+_LISTEN_ON = (
+	"'127.0.0.1' if __import__('os').environ.get('TD_BUILDER_LIVE_LOCAL_ONLY', '')"
+	".strip().lower() in ('1', 'true', 'yes', 'on') else parent().par.Localaddress.eval()"
+)
 _WEBSERVER_PARM = (
 	"?\nactive 48 on op('parameter1')['Active',1]\n"
 	"restart 49 0 op('parameter1')['Restart',1]\n"
 	"port 49 1 op('parameter1')['Port',1]\n"
+	f'localaddress 49 "" "{_LISTEN_ON}"\n'
 	"callbacks 32 mcp_webserver_script\n"
 	'password 1024 ""\nlanguage 0 json\n?\n'
 )

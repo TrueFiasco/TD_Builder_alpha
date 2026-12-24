@@ -20,9 +20,9 @@ What ``settle`` refuses:
   a component described twice that cannot be one node        (``design.joined``)
   a ``"parent"`` nobody can follow                      (``parent_form.folded``)
   two nodes of one name in one place
-      the second would be written over the first. Two names that differ only in capitals
-      are one file on Windows and macOS, so they are one name here, for a helper DAT the
-      build makes too.
+      the second would be written over the first. Two names that differ only in letter
+      case are one file on Windows and macOS (ticket 240), so they are one name here, for
+      a helper DAT the build makes too.
   a name TouchDesigner does not take                        (``core/op_names.py``)
   an operator or a wire listed where no build reads it
       under a second key of one node (the same list again is no loss), inside an operator
@@ -586,10 +586,15 @@ def _names_not_taken(tree) -> List[str]:
     return out
 
 
+# Whether TouchDesigner itself holds two such names in one component has not been read.
+ONE_FILE = "differ only in upper and lower case, which is one file on Windows"
+
+
 def _same_name_problems(tree, helpers) -> List[str]:
-    """Two nodes that would be written to one path. An operator and one ``containers``
-    entry of its name are one component, or a sentence of their own (``design.joined``).
-    ``helpers`` are the helper DATs the build makes: [(scope, name, operator's name)]."""
+    """Two nodes that would be written to one path: of one name, or of two that differ only
+    in letter case (ticket 240). An operator and one ``containers`` entry of its name are one
+    component, or a sentence of their own (``design.joined``). ``helpers`` are the helper
+    DATs the build makes: [(scope, name, operator's name)]."""
     out = []
     at: Dict[tuple, list] = {}
     for node in tree.in_design_order():
@@ -597,27 +602,33 @@ def _same_name_problems(tree, helpers) -> List[str]:
             continue
         at.setdefault((node.scope, one_file(node.name)), []).append(node)
     for nodes in at.values():
-        names = list(dict.fromkeys(n.name for n in nodes))
-        operators = sum(n.kind == "operator" for n in nodes)
-        if len(nodes) < 2 or (len(names) == 1 and operators == 1):   # a pair ``joined`` named
-            continue
-        kinds = " and ".join(
-            f"{count} {word}{'s' if count > 1 else ''}" for count, word in (
-                (operators, "operator"), (len(nodes) - operators, "container")) if count)
-        shown = " and ".join(f"'{n}'" for n in names)
-        out.append(f"{shown} {'names' if len(names) == 1 else 'name'} {len(nodes)} nodes "
-                   f"{_where(nodes[0])} ({kinds})"
-                   + ("" if len(names) == 1 else
-                      " and differ only in capitals, which is one file on Windows and macOS")
-                   + ": each would be written over the one before. Give every "
-                     "node of one place a name of its own.")
+        names = [f"'{name}'" for name in dict.fromkeys(n.name for n in nodes)]
+        if len(names) > 1:
+            pair = len(names) == 2
+            out.append(f"{', '.join(names[:-1])} and {names[-1]} {_where(nodes[0])} "
+                       f"{ONE_FILE}: " + (
+                           "one would be written over the other. Rename one of the two, also "
+                           "in the wires and expressions that name it." if pair else
+                           "each would be written over the one before. Rename all but one, "
+                           "also in the wires and expressions that name them."))
+        for name in dict.fromkeys(n.name for n in nodes):
+            same = [n for n in nodes if n.name == name]
+            operators = sum(n.kind == "operator" for n in same)
+            if len(same) < 2 or operators == 1:     # a pair ``joined`` named
+                continue
+            kinds = " and ".join(
+                f"{count} {word}{'s' if count > 1 else ''}" for count, word in (
+                    (operators, "operator"), (len(same) - operators, "container")) if count)
+            out.append(f"'{name}' names {len(same)} nodes {_where(same[0])} ({kinds}): each "
+                       "would be written over the one before. Give every node of one place a "
+                       "name of its own.")
     for scope, name, host in helpers:
         for node in at.get((scope, one_file(name)), ()):
             if node.name != name:
                 out.append(f"'{node.name}' {_where(node)} and '{name}', the helper DAT the "
-                           f"build makes for '{host}', differ only in capitals, which is one "
-                           f"file on Windows and macOS: one would be written over the other. "
-                           f"Give '{node.name}' another name.")
+                           f"build makes for '{host}', {ONE_FILE}: one would be written over "
+                           f"the other. Rename '{node.name}', also in the wires and "
+                           f"expressions that name it.")
     return out
 
 

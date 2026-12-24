@@ -2888,10 +2888,11 @@
     ticket 208's rule for a folder two projects share. A `glsl1` with no shader beside one
     that has one showed the other's. Refused: two DATs that name one `file` and carry two
     texts.
-  - *Two names that differ only in capitals* are one file on Windows and macOS, so both
-    tools refuse them: `Noise1` beside `noise1`, two such components, and an operator named
-    like a helper DAT the build makes (`G_Pixel` beside a GLSL TOP `g`). (Review finding 91:
-    `td_validate` said valid, and the build blamed itself.)
+  - *Two names of one place that differ only in upper and lower case* (ticket 240, review
+    finding 91) are one file on Windows. `td_validate` said valid, and the build blamed
+    itself. Both tools refuse them in one sentence that names both and the place: `Noise1`
+    beside `noise1`, two such components, and an operator named like a helper DAT the build
+    makes (`G_Pixel` beside a GLSL TOP `g`). In two components such names may stand.
   - *Said twice, and the same* (32) builds: one list under `operators` and `children`, the
     rows of a table in two places, and a component listed as an operator and as a
     `containers` entry that holds only `containers`.

@@ -231,17 +231,18 @@ REFUSED = {
     # finding 31: two names that are one file
     "two types": (
         {"operators": [_op("Noise1", "TOP:noise"), _op("noise1", "CHOP:noise")]},
-        ["'Noise1' and 'noise1' name 2 nodes", "capitals"]),
+        ["'Noise1' and 'noise1' at the top level", "upper and lower case"]),
     "one type": (
         {"operators": [_op("Blur1", "TOP:blur"), _op("blur1", "TOP:blur")]},
-        ["'Blur1' and 'blur1' name 2 nodes", "capitals"]),
+        ["'Blur1' and 'blur1' at the top level", "upper and lower case"]),
     "two components": (
         {"containers": [{"name": "Box", "operators": [_op("a", "TOP:noise")]},
                         {"name": "box", "operators": [_op("b", "TOP:noise")]}]},
-        ["'Box' and 'box' name 2 nodes", "capitals"]),
+        ["'Box' and 'box' at the top level", "upper and lower case"]),
     "an operator and another's helper DAT": (
         {"operators": [_op("g", "TOP:glsl", shader=SHADER), _op("G_Pixel", "TOP:noise")]},
-        ["'G_Pixel'", "'g_pixel'", "the helper DAT the build makes for 'g'", "capitals"]),
+        ["'G_Pixel'", "'g_pixel'", "the helper DAT the build makes for 'g'",
+         "upper and lower case"]),
     # finding 31: a link nobody can follow
     "a shader linked to the operator itself": (
         {"operators": [_op("h1", "TOP:glsl", pixel_shader=SHADER, parameters={"pixeldat": "h1"})]},

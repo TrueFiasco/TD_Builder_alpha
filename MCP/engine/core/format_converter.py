@@ -877,10 +877,19 @@ class FormatConverter:
         plain = {path for path, (_, op) in by_path.items()
                  if not (op.custom_data or {}).get("component_io")}
 
-        def steps(end):
-            got = [p for p in end.split("/") if p]
-            return got[1:] if len(got) > 1 and got[0] == root_comp \
-                and root_comp not in by_path else got
+        def steps(end, home=()):
+            """The names of an end from the top level down: 'project1/n', '../project1/n'
+            and 'p/../n' are 'n' (core/wires.py ``own_level``)."""
+            got = _wires.own_level([p for p in end.split("/") if p], None)
+            if len(got) > 1 and got[0] == root_comp and root_comp not in by_path:
+                got = got[1:]
+            down = []
+            for step in [*home, *got]:
+                if step == ".." and down and down[-1] != "..":
+                    down.pop()
+                else:
+                    down.append(step)
+            return down
 
         def path_of(end):
             at, below = _wires.node_at(by_path, "/".join(steps(end)))    # "project1/a" is a
@@ -900,10 +909,14 @@ class FormatConverter:
                               entry=written_at(node, w["at"])) for w in got)
         groups: Dict[str, List[dict]] = {}
         for w in wires:
-            source = steps(w["from"])
-            at, below = _wires.node_at(by_path, "/".join(w["home"] + source))
+            home, source = w["home"], steps(w["from"], w["home"])
+            at, below = _wires.node_at(by_path, "/".join(source))
             if at in plain and len(below) == 1 and _wires.out_suffix(below[0]):
-                w["from"] = "/".join(source[:-1])  # 'noise1/out1' on an ordinary one is 'noise1'
+                source = source[:-1]    # 'noise1/out1' on an ordinary one is 'noise1'
+            if source[:len(home)] == home and len(source) > len(home):
+                w["from"] = "/".join(source[len(home):])    # as the operator sees it
+            elif source:
+                w["from"] = path_of("/".join(source))
             n = w["input"]
             w["slot"] = n or 0
             at, below = _wires.node_at(by_path, "/".join(steps(w["to"])))

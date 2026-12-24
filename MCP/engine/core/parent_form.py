@@ -33,13 +33,16 @@ The wires follow. A wire of the design's list joins the two nodes where they are
 ends side by side in a component are written with their paths (``geo1/sphere1``) at the
 wire's own place in the list, and an operator's ``inputs`` likewise. A wire that crosses the
 edge of a component is judged by the wire rules (core/wires.py), as in a design that lists
-the nodes inside: it enters through an In op, leaves through an Out op, or is refused.
+the nodes inside: it enters through an In op, leaves through an Out op, or is refused. An end
+written ``../x`` is read from inside the component the other end stands in, as in that
+component's own list (ticket 204).
 """
 from __future__ import annotations
 
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from . import design as _design
+from . import wires as _wires
 
 LISTS = ("operators", "containers")
 
@@ -392,10 +395,23 @@ class _Fold:
         return [(home[:-1], home + tuple(parts[1:])) for home in homes]
 
     def _wire_parts(self, value) -> list:
-        parts = [p for p in value.split("/") if p] if isinstance(value, str) else []
+        parts = _wires.own_level([p for p in value.split("/") if p], None) \
+            if isinstance(value, str) else []
         root = _design.PROJECT_ROOT
         return parts[1:] if len(parts) > 1 and parts[0] == root and root not in self.homes \
             else parts
+
+    def _beside(self, value, others) -> List[Tuple[tuple, tuple]]:
+        """``_ends`` of an end no node of the top level has: it is looked for in the
+        component the other end is in, and ``../x`` from inside that one."""
+        parts, places = self._wire_parts(value), [at for at, _path in others]
+        up = _wires.ups(parts)
+        if up:      # an end given by its path is in the component that path goes down to
+            places = [path[:-1] if path in self.homes.get(path[-1], ()) else at
+                      for at, path in others]
+            places = [at for at in places if len(at) >= up] or places
+        return [(at, at + tuple(_wires.own_level(parts, "/".join(at)))) for at in places] \
+            if parts and (up or len(places) == 1) else []
 
     def _rewired(self, wire) -> list:
         """The wire where its two ends are now: itself, one with their paths, or one for
@@ -405,24 +421,19 @@ class _Fold:
         given = [next((wire[k] for k in keys if wire.get(k) is not None), None)
                  for keys in (_design.WIRE_SOURCE_KEYS, _design.WIRE_TARGET_KEYS)]
         sources, targets = map(self._ends, given)
-        if len(targets) == 1 and not sources:      # a name nobody has: looked for there
-            parts = self._wire_parts(given[0])
-            sources = [(targets[0][0], targets[0][0] + tuple(parts))] \
-                if parts and parts[0] != ".." else []
-        elif len(sources) == 1 and not targets:
-            parts = self._wire_parts(given[1])
-            targets = [(sources[0][0], sources[0][0] + tuple(parts))] if parts else []
+        if not sources:
+            sources = self._beside(given[0], targets)
+        elif not targets:
+            targets = self._beside(given[1], sources)
         pairs = [(s, d) for s in sources for d in targets if s[0] == d[0]]
         if not pairs and len(sources) == len(targets) == 1:
             pairs = [(sources[0], targets[0])]
-        if not pairs and len(targets) == 1:        # "../x", written as given
-            pairs = [(None, targets[0])]
         out = []
         for ends in pairs:
             changed = {}
             for keys, value, end in zip((_design.WIRE_SOURCE_KEYS, _design.WIRE_TARGET_KEYS),
                                         given, ends):
-                if end and list(end[1]) != self._wire_parts(value):
+                if list(end[1]) != self._wire_parts(value):
                     changed.update({k: "/".join(end[1]) for k in keys
                                     if wire.get(k) is not None})
             one = {**wire, **changed} if changed else wire

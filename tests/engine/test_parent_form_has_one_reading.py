@@ -44,6 +44,7 @@ GEO = _op("geo1", "COMP:geo", position=[400, 0])
 BASE = _op("g", "COMP:base")
 A, B, C = _op("a", "TOP:noise"), _op("b", "TOP:null"), _op("c", "TOP:noise")
 IN1, SPHERE, EXTRA = _op("in1", "SOP:in"), _op("sphere1", "SOP:sphere"), _op("extra", "SOP:null")
+TO_CHOP = _op("s", "CHOP:sopto")
 A_TO_B = [{"from": "a", "to": "b"}]
 A_TO_B_IN_G = [{"from": "g/a", "to": "g/b"}]
 
@@ -132,6 +133,22 @@ PAIRS = {
         {"operators": [{**BASE, "operators": [A, B]},
                        {**_op("h", "COMP:base"), "operators": [A, B]}],
          "connections": [*A_TO_B_IN_G, {"from": "h/a", "to": "h/b"}]}),
+    "two components with nodes of one name, by their inputs": (      # (seen in ticket 217)
+        {"operators": [BASE, _op("h", "COMP:base"), *_in("g", A, {**B, "inputs": ["a"]}),
+                       *_in("h", A, {**B, "inputs": ["a"]})]},
+        {"operators": [{**BASE, "operators": [A, {**B, "inputs": ["a"]}]},
+                       {**_op("h", "COMP:base"), "operators": [A, {**B, "inputs": ["a"]}]}]}),
+    "a path that goes up and comes back": (                          # (ticket 204's "..")
+        {"operators": [BASE, *_in("g", A, B, _op("b2", "TOP:null"))],
+         "connections": [{"from": "../g/a", "to": "b"}, {"from": "a", "to": "../g/b2"}]},
+        {"operators": [{**BASE, "operators": [A, B, _op("b2", "TOP:null")]}],
+         "connections": [{"from": "g/a", "to": "g/b"}, {"from": "g/a", "to": "g/b2"}]}),
+    "a source above two conversion operators of one name": (
+        {"operators": [EXTRA, BASE, _op("h", "COMP:base"), *_in("g", TO_CHOP), *_in("h", TO_CHOP)],
+         "connections": [{"from": "../extra", "to": "s"}]},
+        {"operators": [EXTRA, *({**_op(name, "COMP:base"), "operators": [TO_CHOP],
+                                 "connections": [{"from": "../extra", "to": "s"}]}
+                                for name in "gh")]}),
     "a shader operator and its helper DAT": (
         {"operators": [BASE, *_in("g", _op("glsl1", "TOP:glsl", pixel_shader=SHADER),
                                   _op("log", "DAT:null"))],
@@ -156,7 +173,7 @@ PAIRS = {
 }
 EACH_PAIR = pytest.mark.parametrize("pair", with_kb(
     PAIRS, "a component with parameters", "an expression listed apart",
-    "a palette component and its wires"))
+    "a palette component and its wires", "a source above two conversion operators of one name"))
 MADE_UP = "the design describes no component"      # said of a parent nobody describes
 # what is built of each, below the top level (without the helper DATs)
 TREES = {
@@ -242,6 +259,12 @@ REFUSED = {
     "a wire out of the component from a palette component": (
         {"operators": [BASE, *_in("g", {"name": "f", "palette": "bloom"}), B],
          "connections": [{"from": "g/f", "to": "b"}]}, ["'g'", "Out op"]),
+    "a wire from above the component": (
+        {**INTO_IT, "connections": [{"from": "../a", "to": "b"}]},
+        ["'g/../a' -> 'g/b'", "starts above component 'g'"]),
+    "a wire to above the component": (
+        {**OUT_OF_IT, "connections": [{"from": "a", "to": "../b"}]},
+        ["'g/a' -> 'g/../b'", "ends above component 'g'"]),
     "a wire from the component to a node inside it": (
         {"operators": [BASE, *_in("g", B)], "connections": [{"from": "g", "to": "b"}]},
         ["'g' -> 'g/b'", "'g' into itself"]),

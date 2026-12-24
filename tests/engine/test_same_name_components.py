@@ -153,9 +153,10 @@ CASES = {
                                _comp("a", [_op("m", "noise"), _op("in1", "in")], [("m", "in1")])],
                          [("n", "a")])]),
         {"x/a": [("in1", "n")], "x/a/in1": [(0, "m")]}),
-    "a source above the operator": (
-        "a", _top([_comp("a", [_op("n", "noise"), _comp("a", [_op("t")], [("../n", "t")])])]),
-        {"a/a/t": [(0, "../n")]}),
+    "a source on its own level by way of the level above": (
+        "a", _top([_comp("a", [_op("n", "noise"), _comp("a", [_op("n", "noise"), _op("t")],
+                                                      [("../a/n", "t")])])]),
+        {"a/a/t": [(0, "n")]}),
 }
 
 
@@ -175,6 +176,15 @@ def test_a_wire_does_not_reach_a_component_of_another_level(tmp_path, mode):
     """``b`` is in ``a`` only: a wire from ``b`` at the top level names nothing there."""
     design = _top([_comp("a", [_box("b")]), _op("t")], [("b", "t")])
     with pytest.raises(ValueError, match="the source 'b' names no operator at the top level"):
+        _write(tmp_path, design, mode)
+
+
+@BOTH
+def test_a_source_above_the_operator_is_refused(tmp_path, mode):
+    """This file pinned the row ``0 ../n`` as right; TouchDesigner drops that wire (read in
+    2025.33550, ticket 204)."""
+    design = _top([_comp("a", [_op("n", "noise"), _comp("a", [_op("t")], [("../n", "t")])])])
+    with pytest.raises(ValueError, match="starts above component 'a/a'"):
         _write(tmp_path, design, mode)
 
 

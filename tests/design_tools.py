@@ -138,7 +138,7 @@ def prefixed(value, prefix, key=None):
         return [prefixed(v, prefix, "name" if key == "inputs" and isinstance(v, str) else None)
                 for v in value]
     if isinstance(value, str) and (key in _NAMED or key in _NAMES_A_DAT and value.isidentifier()):
-        return "/".join(step if step in ("", "project1") else prefix + step
+        return "/".join(step if step in ("", "..", "project1") else prefix + step
                         for step in value.split("/"))
     return copy.deepcopy(value)
 

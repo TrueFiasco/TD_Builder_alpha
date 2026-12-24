@@ -12,7 +12,7 @@ from core.models import ValidationError, StageReport, TDNetwork, OperatorFamily
 from core.operator_registry import OperatorRegistry
 from core.glsl_uniforms import design_uniform_findings
 from core.custom_pars import design_custom_par_findings
-from core import op_names
+from core import built_empty, op_names
 
 
 class TDRulesValidator:
@@ -141,6 +141,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="INPUTS_NOT_ALL_WIRED", stage="td_rules", severity="warning",
                     message=note, location="connections", suggestion=None))
+            # A component TouchDesigner fills when it makes one, and a build leaves empty
+            # (core/built_empty.py, ticket 249), in the words of the build's own warning.
+            for note in getattr(network_json, "empty_findings", None) or []:
+                warnings.append(ValidationError(
+                    code=built_empty.CODE, stage="td_rules", severity="warning",
+                    message=note, location="operators", suggestion=None))
             # Numbered wires that reach another In op of a component than its list has in that
             # place (core/wires.py, ticket 277): the build writes them so, and says so too.
             for found in getattr(network_json, "counted_findings", None) or []:

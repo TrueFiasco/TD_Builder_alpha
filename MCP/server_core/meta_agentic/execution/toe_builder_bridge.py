@@ -971,6 +971,8 @@ class ToeBuilderBridge:
         references (Round-4 #1) — `<project>.components.md` in the output dir. Each entry is
         a reusable, file-backed component; this makes the project self-documenting and is the
         place a component manifest (inputs/outputs/params) is surfaced (extended in #1b)."""
+        # Every operator is written: from here on the files are read (ticket 178).
+        working_folder.open_ahead(self.project_dir, self.toc_entries)
         # Ticket 101, the one call for both builders: a parameter the design leaves out
         # starts where a new operator starts, when the KB in use says where.
         self.starting_values = _STARTS.write(getattr(self, "_parts", None), self.project_dir,

@@ -377,6 +377,24 @@ def test_redactor_removes_name_email_address():
     assert out.startswith("the owner said yes")
 
 
+# ---------------------------------------------------------------- asking git
+
+def test_git_is_started_only_for_a_folder_in_a_repository(tmp_path, monkeypatch):
+    """Outside one it can only say that there is none, and starting it costs more than the
+    rest of a test board's page (ticket 178)."""
+    asked = []
+    monkeypatch.setattr(TB, "_run", lambda args, **_kw: asked.append(args) or (0, "main\n"))
+    outside, inside = tmp_path / "outside", tmp_path / "repo" / "a" / "b"
+    outside.mkdir()
+    inside.mkdir(parents=True)
+    assert TB.git(outside, "rev-parse", "HEAD") == (128, "") and asked == []
+    (tmp_path / "repo" / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")  # a worktree's
+    assert TB.git(inside, "rev-parse", "HEAD") == (0, "main\n")
+    assert TB.git(str(tmp_path / "repo"), "status") == (0, "main\n")
+    assert asked == [["git", "-C", str(inside), "rev-parse", "HEAD"],
+                     ["git", "-C", str(tmp_path / "repo"), "status"]]
+
+
 # ------------------------------------------------------------ end to end
 
 def _config(tmp_path: Path) -> Path:

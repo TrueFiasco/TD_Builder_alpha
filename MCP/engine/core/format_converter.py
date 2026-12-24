@@ -303,10 +303,11 @@ class FormatConverter:
         # depth) is kept for the reference stage (its path) and the semantic stage (its
         # operator type; not its parameters, see _nested_operators).
         network.declared_paths = declared_paths(tree, metadata.root_comp)
-        # The custom parameters each top-level operator declares, by its path: its own
-        # parameters, which the semantic stage must not take for unknown ones.
+        # The custom parameters each top-level operator declares, by its place in
+        # ``operators``: its own parameters, which the semantic and schema stages must not
+        # take for unknown ones.
         network.custom_par_names = {
-            operator.path: sorted(names) for node, operator in zip(nodes, operators)
+            place: sorted(names) for place, node in enumerate(nodes)
             for names in [_declared_custom_names(node)] if names}
         network.nested_operators = self._nested_operators(tree, nodes, metadata.root_comp)
         # Same reason for GLSL `uniforms`: judged on the design, at any depth, by the rule

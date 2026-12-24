@@ -8,6 +8,7 @@ from pathlib import Path as PathLib
 sys.path.insert(0, str(PathLib(__file__).parent.parent))
 
 from typing import List, Dict, Any
+from core import op_types
 from core.item_lists import is_item
 from core.models import ValidationError, StageReport, OperatorFamily, TDNetwork
 from core.operator_registry import OperatorRegistry
@@ -180,6 +181,24 @@ class SemanticValidator:
                 location=f"{where}.type",
                 path=path,
                 suggestion=suggestion
+            ))
+            return errors, family
+
+        # Ticket 278: a type TouchDesigner renamed or replaced is refused, in the words the
+        # lookup tools use (core/op_types.py). A deprecated one is a warning of the design
+        # reader's (core/design_parts.py), which the build gives too.
+        gone = op_types.retired(f"{family_str}:{type_name}")
+        if gone is not None and gone.refused:
+            errors.append(ValidationError(
+                code="RETIRED_OPERATOR_TYPE",
+                stage="semantic",
+                severity="error",
+                message=op_types.retired_sentence(operator.get("name") or path,
+                                                  f"{family_str}:{type_name}"),
+                location=f"{where}.type",
+                path=path,
+                suggestion=(f'Use "type": "{gone.successor_type}" with "family": '
+                            f'"{gone.successor_family}"') if gone.successor_type else None
             ))
 
         return errors, family

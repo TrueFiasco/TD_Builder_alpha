@@ -241,6 +241,9 @@ class Parts:
     ``warnings``   one sentence for each parameter whose text finds no operator of the
                    built file (core/op_paths.py, ticket 219): td_validate and both builds
                    say them, and build the design
+    ``retired``    one sentence for each operator of a type TouchDesigner deprecated
+                   (core/op_types.py, ticket 278): a warning in both tools. A renamed or
+                   replaced type is refused by the semantic stage instead
     """
 
     def __init__(self, design):
@@ -252,6 +255,7 @@ class Parts:
         self.defaulted: Dict[int, str] = {}
         self.docked_as: Dict[Tuple[int, str], str] = {}
         self.warnings: List[str] = []
+        self.retired: List[str] = []
         self._beside: Dict[int, dict] = {}
         try:
             for nodes in design.scopes().values():
@@ -615,7 +619,22 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
             parts.warnings = _op_paths.findings(tree, toe=toe)
         except Exception:  # noqa: BLE001 -- advice must never stop a build or a check
             parts.warnings = []
+    try:
+        parts.retired = retired_findings(tree)
+    except Exception:  # noqa: BLE001 -- advice must never stop a build or a check
+        parts.retired = []
     return parts
+
+
+def retired_findings(tree) -> List[str]:
+    """One warning for each operator of ``tree`` (``design.read``) of a type TouchDesigner
+    deprecated and still has (core/op_types.py, ticket 278), by its path below the root."""
+    out = []
+    for node in tree.walk():
+        gone = _op_types.retired(node.token)
+        if gone is not None and not gone.refused:
+            out.append(_op_types.retired_sentence(node.rel_path, node.token))
+    return out
 
 
 def _value_problems(tree) -> List[str]:

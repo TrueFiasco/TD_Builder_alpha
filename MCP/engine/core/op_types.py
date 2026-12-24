@@ -22,9 +22,10 @@ The order of the rules, first hit wins:
   6. the ``noiseCHOP`` form;
   7. a family guessed from the name of the container the node is in, else TOP.
 """
+import functools
 import logging
 import re
-from typing import Callable, Optional
+from typing import Callable, Dict, NamedTuple, Optional, Tuple
 
 from . import kb_operators as _kb_operators
 
@@ -449,6 +450,101 @@ def type_judged(word: str, family: str) -> str:
     if not known or (word == alnum(word) and (family, word) in known):
         return word
     return resolve(token).partition(":")[2]
+
+
+# ---- Operators TouchDesigner retired (ticket 278) ---------------------------------------
+# The KB marks 19 operators with ``lifecycle`` and, for 14 of them, a ``successor``. What a
+# build of one costs was measured in TouchDesigner 2025.33550:
+#   renamed, replaced   no class is left for them. A .tox with a Force POP, loaded by a
+#                       script, opened a window "POPs Renamed:" (force1 -> forceradial1) and
+#                       TouchDesigner answered nothing until somebody clicked OK. REFUSED
+#                       (the semantic stage: td_validate and td_build_project's type check).
+#   deprecated          the class is still there and an old file loads one (a palette
+#                       component that ships with TouchDesigner holds Web DATs). WARNED
+#                       (``core/design_parts.py``: td_validate and the build say it alike).
+# The lifecycle decides, never a missing build token: Annotate, Button and Slider COMP have
+# none and are sound. Without the KB nothing is retired.
+REFUSED_LIFECYCLES = ("renamed", "replaced")
+
+
+class Retired(NamedTuple):
+    """An operator TouchDesigner retired, as the KB describes it."""
+    name: str                       # "Force POP"
+    family: str                     # "POP"
+    lifecycle: str                  # "renamed", "replaced" or "deprecated"
+    successor: Optional[str]        # "Force Radial POP", or None when the KB names none
+    successor_type: Optional[str]   # "forceradial": the word a design gives for it
+    successor_family: Optional[str]
+
+    @property
+    def refused(self) -> bool:
+        return self.lifecycle in REFUSED_LIFECYCLES
+
+
+@functools.lru_cache(maxsize=1)
+def retired_table() -> Dict[Tuple[str, str], Retired]:
+    """(FAMILY, the type as letters and digits) of every retired operator of the KB: the
+    type the registry and the build give it (``"Force POP"``: ``("POP", "force")``)."""
+    try:
+        entries = _kb_operators.entries()
+    except Exception as e:  # noqa: BLE001 -- no KB: nothing is known to be retired
+        logger.warning("retired operators not read (%s)", e)
+        return {}
+    by_name = {o.name: o for o in entries}
+    table = {}
+    for o in entries:
+        if not o.lifecycle or not o.family or not o.name.endswith(o.family):
+            continue
+        after = by_name.get(o.successor) if o.successor else None
+        token = (after.build_token or "") if after else ""
+        table[(o.family.upper(), alnum(o.name[:-len(o.family)]))] = Retired(
+            o.name, o.family, o.lifecycle, o.successor,
+            token.partition(":")[2] or None, token.partition(":")[0] or None)
+    return table
+
+
+def retired(token: str) -> Optional[Retired]:
+    """The retired operator a ``FAMILY:type`` token stands for, or None."""
+    family, _, kind = str(token or "").partition(":")
+    return retired_table().get((family.upper(), alnum(kind))) if kind else None
+
+
+def lifecycle_sentence(name: str, lifecycle: Optional[str], successor: Optional[str]) -> str:
+    """What the lookup tools say of an operator TouchDesigner retired ("" for one it did
+    not): the core of the sentence both tools give a design that holds one."""
+    if lifecycle == "renamed":
+        return f"{name} was renamed to {successor}; TouchDesigner cannot create it. Use {successor}."
+    if lifecycle == "replaced":
+        return f"{name} no longer exists in TouchDesigner. Use {successor}."
+    if lifecycle == "deprecated":
+        return (f"{name} is deprecated: TouchDesigner cannot create it"
+                + (f"; use {successor} instead." if successor else "."))
+    return ""
+
+
+def retired_sentence(where: str, token: str) -> Optional[str]:
+    """The sentence for the operator ``where`` whose token is retired, or None. Said by
+    td_validate and td_build_project alike: an error for a renamed or replaced type, a
+    warning for a deprecated one."""
+    gone = retired(token)
+    if gone is None:
+        return None
+    said = lifecycle_sentence(gone.name, gone.lifecycle, gone.successor)
+    if gone.successor and gone.successor_type:
+        said = (said[:-1] + f' ("type": "{gone.successor_type}", '
+                f'"family": "{gone.successor_family}").')
+    elif not gone.successor:
+        said += " The knowledge base names no operator that replaces it."
+    if gone.refused:
+        said += (" TouchDesigner 2025.33550 has no such operator any more, and a file that holds"
+                 " a retired type can stop the script that loads it: for a Force POP"
+                 " TouchDesigner opened a window and answered nothing until somebody clicked OK.")
+    else:
+        said += (" td_build_project builds it all the same, for an old project that needs it:"
+                 " TouchDesigner 2025.33550 still has the operator. Do not load the file by"
+                 " script: a retired type can open a window in TouchDesigner that stops every"
+                 " answer until somebody clicks OK.")
+    return f"'{where}': {said}"
 
 
 def family_suffix(op_type: str):

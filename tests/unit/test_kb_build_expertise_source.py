@@ -21,6 +21,7 @@ preflight. The rule now: the build runs from the main tree itself, on branch
 from __future__ import annotations
 
 import ast
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -43,12 +44,13 @@ def _git(repo: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
 
 
-@pytest.fixture
-def repo(tmp_path):
-    """A git repository with one committed expertise file."""
-    r = tmp_path / "repo"
+@pytest.fixture(scope="module")
+def repo_made_once(tmp_path_factory):
+    """A git repository with one committed expertise file. No test works in it: each gets a
+    copy (``repo``), which is a dozen small files where making one takes six programs."""
+    r = tmp_path_factory.mktemp("expertise") / "repo"
     (r / "Agents" / "expertise").mkdir(parents=True)
-    _git(r, "init", "-q", "-b", "main")
+    _git(r, "init", "-q", "-b", "main", "--template=")
     _git(r, "config", "user.email", "t@example.invalid")
     _git(r, "config", "user.name", "t")
     _git(r, "config", "core.autocrlf", "false")
@@ -57,6 +59,12 @@ def repo(tmp_path):
     _git(r, "add", "--", "Agents/expertise/" + NAME)
     _git(r, "commit", "-q", "-m", "x")
     return r
+
+
+@pytest.fixture
+def repo(tmp_path, repo_made_once):
+    """This test's own git repository with one committed expertise file."""
+    return Path(shutil.copytree(repo_made_once, tmp_path / "repo"))
 
 
 def _paths(repo: Path, name: str = NAME) -> dict:

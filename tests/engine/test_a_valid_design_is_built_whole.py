@@ -21,6 +21,7 @@ import pytest
 
 from design_tools import (BOTH, built, files_in, inputs, joined, parm, prefixed, refusal,
                           refused, run, said_by, shown, tree_of, validate, with_kb)
+from core.format_converter import FormatConverter  # design_tools has set the paths up
 
 SHADER = "out vec4 fragColor;\nvoid main(){ fragColor = vec4(1.0); }\n"
 OTHER = "out vec4 fragColor;\nvoid main(){ fragColor = vec4(0.5); }\n"
@@ -146,6 +147,22 @@ def test_one_list_of_wires_under_two_keys_is_one(tmp_path, tox):
 
 
 @BOTH
+def test_an_entry_that_leaves_its_name_out_takes_its_inputs(tmp_path, tox):
+    """It is ``container``. Its own ``inputs`` ended both tools in a Python error (review of
+    December 2026, finding 76)."""
+    entry = {"inputs": ["s"], "operators": [_op("in1", "TOP:in")]}
+    designs = [{"operators": [_op("s", "TOP:noise")], "containers": [{**entry, **named}]}
+               for named in ({}, {"name": "container"})]
+    folders = []
+    for i, design in enumerate(designs):
+        FormatConverter(registry=object()).from_builder(copy.deepcopy(design))   # td_validate's
+        top, b = run(tmp_path / str(i), design, tox)
+        folders.append(files_in(b.project_dir))
+    assert folders[0] == folders[1]
+    assert "compinputs\n{\n0 \ts" in (top / "container.network").read_text(encoding="utf-8")
+
+
+@BOTH
 def test_a_value_no_build_reads_is_named_in_a_warning(tmp_path, tox):
     """An operator with no DAT for a text: a text there is refused, and a number or an
     object was left out without a word."""
@@ -240,6 +257,10 @@ REFUSED = {
          '"parent": "<the component\'s name>" on \'n8\'']),
     "an operator given as a name": (
         {"operators": [_op("n7", "TOP:noise"), "n6"]}, ["] is not an object"]),
+    # td_validate ended in a Python error where the build said what is wrong (finding 76)
+    "an operator with inputs and no name": (
+        {"operators": [_op("n5", "TOP:noise"), {"type": "TOP:null", "inputs": ["n5"]}]},
+        ['has no "name". Give every operator a unique name']),
     # given where no build reads it: it was left out, and the build said SUCCESS
     "rows given as a number": (
         {"operators": [_op("t3", "DAT:table", rows=3)]},

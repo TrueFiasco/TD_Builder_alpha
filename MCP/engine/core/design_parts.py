@@ -708,10 +708,12 @@ def _own_text(node, table_data):
 
 
 def _named_file(node) -> Optional[str]:
-    """The file a DAT of the design names as its own (``"file"`` on it or among its
-    parameters, as text), or None."""
+    """The file a DAT of the design holds its own text in (``"file"`` on it or among its
+    parameters, as text), or None: also for a DAT that reads or writes its file while the
+    project runs (ticket 154), whose ``file`` is a parameter like any other."""
     from . import param_names
-    taken = param_names.take_file_link(node.params_or_none() or {}, node.raw.get("file"))
+    taken = param_names.take_file_link(
+        node.params_or_none() or {}, node.raw.get("file"), written_token(node))
     if taken is None:
         return None
     return node.raw.get("file") or taken.get("file")
@@ -841,6 +843,9 @@ def _value_problems(tree) -> List[str]:
     a component of a list. Said here, so that td_validate says it whichever key the value
     stands under (ticket 166) and the build refuses it before it writes anything.
 
+    So is ``null``, for a parameter or in a list of components, and a ``resolution`` with
+    fewer than its two numbers (ticket 207).
+
     ``raw`` in another way than ``{"raw": X}`` is wrong on every node (ticket 105). For the
     rest a value is left alone where the build does not write the parameter from it: a
     palette component (its parameters are dropped with a warning), and what has a rule and
@@ -864,7 +869,7 @@ def _value_problems(tree) -> List[str]:
                 rest[pname] = value
         if node.is_palette:
             continue
-        if not any(isinstance(v, (dict, list, tuple)) for v in rest.values()):
+        if not any(v is None or isinstance(v, (dict, list, tuple)) for v in rest.values()):
             continue
         own = custom_pars.declared_names(node.raw)
         token = written_token(node)
@@ -881,10 +886,20 @@ def _value_problems(tree) -> List[str]:
             except ValueError as e:
                 said.append(str(e))
                 continue
-            if expr or not isinstance(value, (list, tuple)) \
-                    or not any(isinstance(x, dict) for x in value):
+            if not isinstance(value, (list, tuple)):
                 continue
             names = menu_values.component_names(pname, value)
+            if menu_values.is_resolution(pname) and len(value) < len(names):
+                said.append(
+                    f"'{node.name}': parameter '{pname}' is {str(list(value))[:80]}. It needs "
+                    f"two numbers, the width and the height: [1280, 720].")
+                continue
+            if (expr and names is None) \
+                    or not any(x is None or isinstance(x, dict) for x in value):
+                continue
+            if names is None and None in value:
+                said.append(_values.no_value(node.name, pname, "a list with null in it"))
+                continue
             if names is None:
                 said.append(
                     f"'{node.name}': parameter '{pname}' is a list with an object in it: "
@@ -1382,7 +1397,7 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
                 del params[key]
                 break
     if token.startswith("DAT:"):
-        param_names.take_file_link(params, raw.get("file"))
+        param_names.take_file_link(params, raw.get("file"), token)
     params = without_custom(params)
     renamed, twice = param_names.item_list_names(token, params)
     if not twice:

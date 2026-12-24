@@ -690,7 +690,7 @@
   },
   {
    "name": "get_td_module_help",
-   "description": "Get Python help() for a module or class. Default `mode='summary'` returns ~1-3 KB overview (type + first docstring line + first 20 public attributes). Pass `mode='full'` for the complete pydoc text. No cap on full mode; narrow the target (e.g. 'td.OP' rather than bare 'td' which measures ~35 MB).",
+   "description": "Get Python help() for a module or class. Default `mode='summary'` returns ~1-3 KB overview (type + first docstring line + first 20 public attributes). Pass `mode='full'` for the pydoc text, cut at the answer limit; narrow the target (e.g. 'td.OP' rather than bare 'td' which measures ~35 MB).",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -705,7 +705,7 @@
        "full"
       ],
       "default": "summary",
-      "description": "Response detail. 'summary' (default) gives a short overview; 'full' returns the complete pydoc text with no cap. For bare 'td', use summary (full would be ~35 MB)."
+      "description": "Response detail. 'summary' (default) gives a short overview; 'full' returns the pydoc text, cut at the answer limit. For bare 'td', use summary (full would be ~35 MB)."
      }
     },
     "required": [

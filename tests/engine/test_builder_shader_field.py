@@ -26,7 +26,7 @@ bootstrap.setup()
 
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 
-pytestmark = pytest.mark.requires_kb
+pytestmark = [pytest.mark.requires_kb, pytest.mark.usefixtures("no_packing")]
 
 POP_MARKER = "// CUSTOM_MARKER_BUG3_POP"
 POP_SHADER = POP_MARKER + "\nvoid main() { P[TDIndex()] = vec3(1.0); }\n"

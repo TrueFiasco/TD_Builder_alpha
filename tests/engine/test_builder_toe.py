@@ -22,7 +22,7 @@ bootstrap.setup()
 
 from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge  # noqa: E402
 
-pytestmark = pytest.mark.requires_kb
+pytestmark = [pytest.mark.requires_kb, pytest.mark.usefixtures("no_packing")]
 
 
 def _build_dir(tmp_path, design, name):

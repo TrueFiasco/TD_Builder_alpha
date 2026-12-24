@@ -9,7 +9,8 @@ same answer on both roads, and that is what is tested here: the command line as 
 starts it (the launcher, in a process of its own) beside the tool as a client calls it.
 
 ``toecollapse`` is TouchDesigner's own program. These tests point the documented setting
-``TD_TOECOLLAPSE`` at a stand-in that writes a file, so they run without TouchDesigner.
+``TD_TOECOLLAPSE`` at a stand-in that writes a file (``stand_in``, tests/conftest.py), so
+they run without TouchDesigner.
 """
 import asyncio
 import copy
@@ -41,27 +42,6 @@ LFO_AND_COMPOSITE = {"operators": [
     {"name": "lfo1", "type": "lfo", "family": "CHOP", "params": {"frequency": 2}},
     {"name": "comp1", "type": "composite", "family": "TOP", "params": {"operand": "over"}}],
     "connections": []}
-
-
-@pytest.fixture
-def stand_in(tmp_path):
-    """The path of a program that takes toecollapse's place: it writes the packed file the
-    ``.toc`` it is given stands for."""
-    folder = tmp_path / "stand in"
-    folder.mkdir()
-    script = folder / "collapse.py"
-    script.write_text("import sys\nfrom pathlib import Path\n"
-                      "Path(sys.argv[1]).with_suffix('').write_bytes(b'packed ' * 40)\n",
-                      encoding="utf-8")
-    if os.name == "nt":
-        program = folder / "toecollapse.cmd"
-        program.write_text(f'@"{sys.executable}" "{script}" %*\n', encoding="utf-8")
-    else:
-        program = folder / "toecollapse"
-        program.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n',
-                           encoding="utf-8")
-        program.chmod(program.stat().st_mode | stat.S_IXUSR)
-    return program
 
 
 def _run(design, output, *options, collapse=None, env=None):
@@ -271,6 +251,15 @@ def test_a_project_that_is_not_packed_is_not_a_success(tmp_path):
     assert "toecollapse failed with return code 3" in err
     assert "two.toe.toc" in err and "toecollapse" in err
     assert (tmp_path / "out" / "two.toe.dir" / "project1" / "lfo1.n").is_file()
+
+    # A linked build has not written the files it links (ticket 208): packing it by hand
+    # would give a project without them, so the command does not advise it.
+    design = {"standalone": False, "operators": [
+        {"name": "t1", "type": "text", "family": "DAT", "text": "x", "file": "scripts/t1.py"}]}
+    code, out, err = _run(design, tmp_path / "out" / "three.toe", collapse=broken)
+    assert (code, json.loads(out)["files_not_written"]) == (1, ["scripts/t1.py"]), (out, err)
+    assert "To pack it by hand" not in err and "scripts/t1.py" in err
+    assert not (tmp_path / "out" / "scripts").exists()
 
 
 @pytest.mark.requires_kb

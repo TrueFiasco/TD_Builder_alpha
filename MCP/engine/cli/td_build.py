@@ -82,8 +82,12 @@ def _build_design(design, output: Path, mode: str, verbose: bool) -> int:
                 print(line, file=sys.stderr)
     toc = folder / f"{name}.{mode}.toc"
     if toc.is_file() and not (folder / f"{name}.{mode}").is_file():
+        linked = answer.get("files_not_written")
         print(f"The project is written but not packed: {toc.with_suffix('.dir')}\n"
-              f"To pack it by hand: toecollapse \"{toc}\"", file=sys.stderr)
+              + (f"Packing it by hand is not enough: the files it links were not written "
+                 f"({', '.join(linked)}). Build it again when toecollapse works, or leave "
+                 f"out \"standalone\": false to have their text inside." if linked else
+                 f"To pack it by hand: toecollapse \"{toc}\""), file=sys.stderr)
     return 1
 
 

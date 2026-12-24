@@ -37,7 +37,7 @@ from paths import resolve_td_tool  # noqa: E402
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 from meta_agentic.execution.toe_builder_bridge import ToeBuilderBridge  # noqa: E402
 
-pytestmark = pytest.mark.requires_kb
+pytestmark = [pytest.mark.requires_kb, pytest.mark.usefixtures("can_pack")]
 
 SHADER = "// FILE_SYNC_MARKER\nvoid main() {}\n"
 # Tabs, non-ASCII and Windows line endings must survive the embedded route unchanged.

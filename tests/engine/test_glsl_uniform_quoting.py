@@ -194,7 +194,7 @@ def test_glsl_pop_dict_form_spaced_string_value_refused(tmp_path):
 # the absolute output root no longer reaches the .parm, so the space now comes from
 # the design's own relative path)
 # ---------------------------------------------------------------------------
-def test_dat_relative_file_path_with_space_quoted(tmp_path, read_parm_codes):
+def test_dat_relative_file_path_with_space_quoted(tmp_path, read_parm_codes, can_pack):
     design = {"standalone": False, "operators": [
         {"name": "sh", "type": "text", "family": "DAT",
          "file": "my shaders/sim.glsl", "sync": True, "text": "// s\n"}]}

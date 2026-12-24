@@ -167,11 +167,20 @@ async def td_build_project(design: Dict, project_name: str = None, output_dir: s
         else:
             return {
                 "status": "ERROR",
-                "message": "ToxBuilder did not produce output file"
+                "message": "ToxBuilder did not produce output file",
+                **_not_written(builder),
             }
 
     except Exception as e:
         return {"status": "ERROR", "message": what_failed("td_build_project", e)}
+
+
+def _not_written(builder) -> Dict:
+    """For the answer of a build that made no file: the files a linked one
+    (``"standalone": false``) would have put beside it. They are written with the built
+    file or not at all (ticket 208)."""
+    held = builder.files_not_written()
+    return {"files_not_written": held} if held else {}
 
 
 def reject_design_level_palette(design_like) -> Optional[Dict]:
@@ -442,6 +451,7 @@ async def run_build(network_design, design, table_data, project_name, output_dir
                 "builder": "ToeBuilderBridge",
                 "message": "Build completed but file was not created",
                 "attempted_path": str(result_path) if result_path else None,
+                **_not_written(bridge),
             }
         except Exception as e:
             return {

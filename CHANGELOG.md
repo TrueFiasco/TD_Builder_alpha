@@ -1610,7 +1610,8 @@
     COMP without `instancing`, which gives no instances, and `attribscope` on a SOP to CHOP
     without `custom`, which leaves the choice of attributes unread. Both have the switch now,
     and so has the advice for a SOP to CHOP in `td_network_building.yaml` and
-    `td_problems.yaml`.
+    `td_problems.yaml`. The pages say what comes out without the switch (the position alone,
+    so `"P N"` gave no normals), and no longer that a new SOP to CHOP may take normals or UVs.
 - **The agent eval stops at a `.env` file that would change a run** (ticket 136, code
   review finding 48; eval harness only). The offline server loads a `.env` from the
   checkout, and a trial's server runs from there, so a line that changes the search or
@@ -4136,6 +4137,18 @@
     to SOP), and with no `chop` beside it `td_validate` notes that the operator has no source.
   - An external `.tox` counts where the build can read its Out ops. `td_validate` does not open
     the file, and a component whose Out ops are not known is not refused.
+- **Both tools say which In op of a component a wire's number reached** (ticket 277).
+  TouchDesigner counts a component's In ops by their `connectorder`, then by name. In a
+  component that lists `program_in` and `preview_in`, `"to_input": 0` is `preview_in`, and two
+  pictures changed places without a word. The built file is the same as before.
+  - Where a number, or a place in an `inputs` list, reaches another In op than the design lists
+    there, `td_validate` (`INPUT_COUNTED_BY_NAME`) and both builds warn, once for a component,
+    at every level: `Component 'monitor': input 0 is In op 'preview_in' ('program' ->
+    'monitor'), ...`. The sentence gives the wire that names the In op, and the `connectorder`
+    values that go by the list.
+  - No word where the In op is named, where `connectorder` decides, for names that differ in
+    their numbers alone (`in1`, `in2`), or for a palette component, whose order nobody lists.
+  - The text of `td_build_project` says how a component's inputs are counted.
 - **A parameter given in two spellings gets one answer** (ticket 211). `td_validate` and
   both builds go by the last one, the one that is written, and name every spelling in the
   same words: `'x': the parameter sop is given more than once: "SOP": "s2", "sop": "s". Only

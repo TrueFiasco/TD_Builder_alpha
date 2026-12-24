@@ -250,7 +250,10 @@ def test_the_parent_form_of_a_tox():
         assert f"{source} feeds " in found["sentence"]
 
 
-@pytest.mark.parametrize("optype,parameter", wires._READS_BY.items(), ids=list(wires._READS_BY))
+@pytest.mark.parametrize("optype,parameter", [
+    # without the KB "datto" of the SOP family is not known
+    pytest.param(*pair, id=pair[0], marks=[pytest.mark.requires_kb] * (pair[0] == "dattoSOP"))
+    for pair in wires._READS_BY.items()])
 def test_an_operator_made_for_both_families_is_told_its_parameter(optype, parameter):
     """A design an agent made: a Pattern CHOP named in "chop" of a CHOP to POP, and wired
     into it too. "Use an operator made for it" is no help there."""

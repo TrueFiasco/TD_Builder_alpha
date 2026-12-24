@@ -239,6 +239,22 @@ def resolve_td_tool(name: str) -> "Path | None":
     return None
 
 
+def td_tool_flags() -> int:
+    """The ``creationflags`` for starting one of these tools, so that no terminal opens.
+
+    They are console programs: started by a process without a console, such as a server
+    run by ``pythonw.exe``, Windows opens a terminal window for each, which took 5 to 12 s
+    on a computer in full use. A process with a console, shown or hidden, shares it with
+    them; CREATE_NO_WINDOW would start a second one there and double the time of the start
+    (ticket 178)."""
+    if os.name != "nt":
+        return 0
+    import ctypes
+    import subprocess
+    has_console = ctypes.windll.kernel32.GetConsoleCP()     # 0 without one
+    return 0 if has_console else subprocess.CREATE_NO_WINDOW
+
+
 def td_tool_missing_error(name: str) -> str:
     """Actionable message to show when resolve_td_tool(name) returns None."""
     stem = name[:-4] if name.lower().endswith(".exe") else name

@@ -122,6 +122,13 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="INPUTS_NOT_ALL_WIRED", stage="td_rules", severity="warning",
                     message=note, location="connections", suggestion=None))
+            # A Geometry COMP that a Render TOP would draw nothing of (it may be filled
+            # later), and flags with no effect: warnings, never errors
+            # (core/operator_flags.py, ticket 212).
+            for code, note in getattr(network_json, "flag_findings", None) or []:
+                warnings.append(ValidationError(
+                    code=code, stage="td_rules", severity="warning",
+                    message=note, location="flags", suggestion=None))
             # A parameter given in two spellings (core/menu_values.py, ticket 211): the
             # build writes the last one.
             for note in getattr(network_json, "twice_findings", None) or []:

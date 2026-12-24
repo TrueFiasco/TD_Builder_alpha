@@ -279,6 +279,8 @@ _PARTS = _import_engine_core("design_parts", "settle")
 _OP_NAMES = _import_engine_core("op_names", "legal_name")
 # Where a new operator starts on a parameter the design leaves out (ticket 101).
 _STARTS = _import_engine_core("starting_values", "write")
+# The flags a new operator has on, and the ones a design gives (ticket 212).
+_FLAGS = _import_engine_core("operator_flags", "settled")
 # Which parameters name a file or a folder, measured on 2025.33550 (ticket 128).
 _FILES = _import_engine_core("file_parameters", "style")
 # The parameter writer's steps (ticket 104): how a value is read, the name a parameter is
@@ -1018,6 +1020,7 @@ class ToeBuilderBridge:
         self._raise_on_unwritten_wires()
         self._say_what_is_given_twice()
         self._say_what_is_unchecked()
+        self._say_what_the_flags_do()
         comps = getattr(self, "external_components", None)
         if not comps:
             return
@@ -1137,10 +1140,12 @@ class ToeBuilderBridge:
         (self.project_dir / "perform").mkdir(exist_ok=True)
         self.log("  Created /perform window COMP")
 
-    def _flags_tokens(self, flags: dict) -> str:
-        """A design operator/container `flags` dict -> the TD `.n` `flags` tokens, returned
-        trailing-space-terminated so a call site writes `flags =  {tokens}parlanguage 0` and
-        collapses to the historical `flags =  parlanguage 0` byte-for-byte when no flags are set.
+    def _flags_tokens(self, node: dict, td_type: str) -> str:
+        """The TD `.n` `flags` tokens of a design's node, written with the token `td_type`:
+        the flags a new operator of that type has on, with the ones the design gives in their
+        place (core/operator_flags.py, ticket 212: a Geometry COMP starts with render,
+        display and pickable on). Returned trailing-space-terminated so a call site writes
+        `flags =  {tokens}parlanguage 0`, which is `flags =  parlanguage 0` when none is on.
 
         Ground-truthed from a real TD 2025.32820 save (NewProject.toe expanded via toeexpand):
         node flags serialize as `<name> on` EXCEPT `viewer`, which is numeric `viewer 1`
@@ -1150,13 +1155,7 @@ class ToeBuilderBridge:
         the call site. `bypass`/`lock` were not present in that sample and use the boolean `on`
         convention shared by every other boolean flag (they are not exercised by the release path).
         """
-        if not flags:
-            return ""
-        parts = []
-        for key in ("current", "viewer", "render", "display", "bypass", "lock"):
-            if flags.get(key):
-                parts.append(f"{key} 1" if key == "viewer" else f"{key} on")
-        return (" ".join(parts) + " ") if parts else ""
+        return "".join(f"{word} " for word in _FLAGS.tokens(td_type, node.get("flags")))
 
     def _write_container(self, container: dict, parent_path: str):
         """Write a container and its operators."""
@@ -1199,7 +1198,7 @@ class ToeBuilderBridge:
         # Write container .n file (honor the container's render/display/... flags — BUG-2)
         self._write_file(f"{container_path}.n", f"""{td_type}
 tile {position[0]} {position[1]} {COMP_TILE_W} {COMP_TILE_H}
-flags =  {self._flags_tokens(container.get("flags", {}) or {})}parlanguage 0
+flags =  {self._flags_tokens(container, td_type)}parlanguage 0
 end
 """)
 
@@ -1620,7 +1619,7 @@ end
         # Build .n file content (honor the operator's render/display/... flags — BUG-2)
         n_content = f"""{td_type}
 tile {position[0]} {position[1]} {TILE_W} {TILE_H}
-flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
+flags =  {self._flags_tokens(op, td_type)}parlanguage 0
 """
 
         if rows:
@@ -2744,6 +2743,13 @@ flags =  {self._flags_tokens(op.get("flags", {}) or {})}parlanguage 0
             _MENU.written_unchecked(parts, resolve=resolve_param_name))
         if said:
             self._warn(said)
+
+    def _say_what_the_flags_do(self):
+        """A warning for every Geometry COMP with nothing in it to draw, and one for flags
+        that have no effect, in td_validate's words (core/operator_flags.py, ticket 212)."""
+        parts = getattr(self, "_parts", None)
+        for _code, sentence in _FLAGS.findings(parts.design) if parts is not None else []:
+            self._warn(sentence)
 
     def _raise_on_lost_parts(self):
         """The build's own check (ticket 78), after the last file is written and before

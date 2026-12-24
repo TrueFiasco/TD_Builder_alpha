@@ -4248,7 +4248,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             if src.is_dir() and src.name.endswith(".dir"):
                 toe_dir = src
             elif src.is_file() and src.suffix.lower() in (".toe", ".tox"):
-                from paths import resolve_td_tool
+                from paths import resolve_td_tool, td_tool_flags
                 exe = resolve_td_tool("toeexpand")
                 if not exe:
                     return _expand_err(
@@ -4262,7 +4262,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 # toeexpand returns rc 1 even on success on some builds.
                 try:
                     proc = _subprocess.run([str(exe), str(work_proj)], cwd=str(work),
-                                           capture_output=True, text=True, timeout=EXPAND_TIMEOUT_S)
+                                           capture_output=True, text=True, timeout=EXPAND_TIMEOUT_S,
+                                           creationflags=td_tool_flags())
                 except _subprocess.TimeoutExpired:
                     _shutil.rmtree(work, ignore_errors=True)
                     return _expand_err(

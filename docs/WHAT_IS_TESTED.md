@@ -342,13 +342,19 @@ Sources: the `python-version` of every workflow; `pyproject.toml`; [PREREQUISITE
     the component's (`B_hne/n1`). A `.toe` with such a name was not opened.
   - A word a component's own menu lacks (`{"raw": "zz"}`, ticket 105): the file holds it, TouchDesigner
     shows the menu's first entry, and the component carries the warning "Unexpected menu entry".
-  - The render and display flags (ticket 212), only what TouchDesigner does:
+  - The flags of an operator (ticket 212):
     - A Geometry COMP built from a design that gives it no flags came up with both flags off. The
       Render TOP that names it drew nothing, every value 0, with no error or warning. With both
       flags on its sphere was drawn; with render off and display left on, nothing again.
     - Made by script, a Geometry COMP starts with both on; a Camera, Light, Environment Light, Null
       and Blend COMP with display only; a Base, Container and Ambient Light COMP with neither, and
-      so do a Sphere SOP and a Sphere POP made inside a Geometry COMP.
+      so do a Sphere SOP and a Sphere POP made inside a Geometry COMP. Twelve flags were then
+      read on one new operator of 494 of the KB's types, with cooking off: 19 component types
+      start with one on beside `expose`, and one other type, the Model SOP, with `lock`. The types
+      that reach a device, a window or the network and the Notch TOP were not made.
+    - Files built by pull request 299: a scene whose design gives its Geometry COMP no flags is
+      drawn (814 of 64 x 64 pixels; none with its `render` switched off), and those 19 types, and
+      three that start with none, have the same flags as ones made beside them.
     - A palette component and a component with an `externaltox` take the flags their own file holds:
       those a design gives them had no effect (tried: render off, and render, display and pickable
       off, on a palette component; viewer, display and bypass on with an `externaltox`).
@@ -364,7 +370,7 @@ tools after the TouchDesigner 2025.33070 upgrade"; the custom-parameter and POP-
 compile test); the descriptions of pull requests 104, 106, 107, 113, 114, 117, 119, 122, 125,
 126, 127, 129, 131, 132, 134, 137, 140, 141, 144, 151, 159, 165, 166, 170, 175, 182, 198
 (its "Measurements" section), 218 (ticket 132's table), 221 (ticket 102; closed, not merged),
-226 ("Compiled in TouchDesigner"), 237 (ticket 156) and 259 (ticket 163), and the comment on pull request 192 that records ticket 101's live
+226 ("Compiled in TouchDesigner"), 237 (ticket 156), 259 (ticket 163) and 299 (ticket 212), and the comment on pull request 192 that records ticket 101's live
 proof; [KNOWN_ISSUES.md](KNOWN_ISSUES.md) ("A built file names an older build", "Texture Map POP
 `outsidenearfaru/v/w` from a built file"). Kept
 outside this repository: for 2025.33550 on 2026-12-18, the maintainer's written comparison with

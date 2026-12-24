@@ -80,12 +80,13 @@ def test_toe_includes_perform_window(tmp_path):
 
 def test_toe_leaf_operator_flags_applied(tmp_path):
     # A leaf COMP (no children) is written via _write_operator -> exercises that site.
+    # `pickable` is a new Geometry COMP's own (ticket 212).
     d = _build_dir(tmp_path, {"operators": [
         {"name": "geo1", "type": "geo", "family": "COMP",
          "flags": {"render": True, "display": True}},
     ]}, "flag_leaf")
     n = (d / "project1" / "geo1.n").read_text(encoding="utf-8")
-    assert "flags =  render on display on parlanguage 0" in n, n
+    assert "flags =  render on display on pickable on parlanguage 0" in n, n
 
 
 def test_toe_container_with_children_flags_applied(tmp_path):
@@ -100,7 +101,7 @@ def test_toe_container_with_children_flags_applied(tmp_path):
          ]},
     ]}, "flag_cont")
     geo = (d / "project1" / "geo1.n").read_text(encoding="utf-8")       # _write_container site
-    assert "flags =  render on display on parlanguage 0" in geo, geo
+    assert "flags =  render on display on pickable on parlanguage 0" in geo, geo
     circ = (d / "project1" / "geo1" / "circle1.n").read_text(encoding="utf-8")  # _write_operator site
     assert "flags =  render on display on parlanguage 0" in circ, circ
 

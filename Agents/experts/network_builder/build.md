@@ -181,7 +181,7 @@ The `shader` field fills the GLSL op's own pixel shader DAT, which the builder d
 
 ### Which input a wire takes
 
-`to_input` decides it (0 = first input; into a component, its In ops in connector order);
+`to_input` decides it (0 = first input; into a component, its In ops by `connectorder`, then by name, not as listed);
 in an operator's `inputs` list the position is the input number. Wires without a number
 take the free inputs in the order given; two wires on one input fail the build.
 

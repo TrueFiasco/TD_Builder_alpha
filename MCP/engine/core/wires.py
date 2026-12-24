@@ -62,6 +62,10 @@ the build in one sentence (ticket 88; the build said these alone before):
   * a wire from a component into itself (``into_itself``).
 A component with nothing listed inside it (a Geometry COMP wired to a Render TOP) is not
 judged here.
+A number into such a component counts its In ops in connector order. Where that is another
+In op than the list has in that place, because the names settled it, the caller is told which
+one was reached (``counted_by_name``; ticket 277): a warning in both tools, for the wire is
+right in the file.
 
 An operator of the design's own list may name the component it goes into, ``"parent": "p"``
 (only a ``.tox`` build reads that). Its wires stand in the design's own list too, with its
@@ -700,6 +704,30 @@ def which_in_op(comp: str, in_names: List[str], lbl: str,
             f"\"{written or comp}/{in_names[0]}\".")
 
 
+def _stem(name) -> str:
+    """A name without its numbers: ``in1`` and ``in2`` say themselves which comes first."""
+    return re.sub(r"\d+", "", str(name)).lower()
+
+
+def counted_by_name(comp: str, reached: List[Tuple[int, str, dict]], as_listed: List[str],
+                    written: Optional[str] = None) -> str:
+    """Wires that give a number into a component the design defines and reach another In op
+    than the one listed in that place. ``reached``: (the number, the In op, the wire) of each;
+    ``as_listed``: the names of the In ops as the caller lists them."""
+    reached = sorted(reached, key=lambda r: r[0])
+    more, (_, first, w) = len(reached) - _MOST_NAMED, reached[0]
+    shown = ", ".join(f"input {n} is In op '{name}' ({wire['label']})"
+                      for n, name, wire in reached[:_MOST_NAMED])
+    places = ", ".join(f"{i} on '{name}'" for i, name in enumerate(as_listed[:_MOST_NAMED]))
+    source = w.get("prefix", "") + w["from"]
+    return (f"Component '{comp}': {shown}{f', and {more} more' if more > 0 else ''}. "
+            f"TouchDesigner counts a component's In ops by their \"connectorder\" parameter, "
+            f"then by name, not as they are listed. To be sure of one, name it: write "
+            f"{{\"from\": \"{source}\", \"to\": \"{written or comp}/{first}\"}} in "
+            f"\"connections\" instead. To go by the list, not by the names, set "
+            f"\"connectorder\" to {places}{' and so on' if len(as_listed) > _MOST_NAMED else ''}.")
+
+
 def not_an_in_op(lbl: str, comp: str, in_names: List[str],
                  written: Optional[str] = None) -> str:
     """A wire that names an operator inside a component that is not one of its In ops."""
@@ -956,7 +984,8 @@ def design_wire_problems(design: dict,
                          written_at: Optional[Callable[[dict, int], Optional[str]]] = None,
                          as_tox: bool = False,
                          misfits: Optional[List[dict]] = None,
-                         reached: Optional[set] = None) -> List[str]:
+                         reached: Optional[set] = None,
+                         counted: Optional[List[dict]] = None) -> List[str]:
     """Every wire problem in a builder design, at any depth: wires that cannot be read,
     two wires on one input, an input number a component does not have, a wire that
     enters or leaves a component the design defines other than through its In and Out
@@ -993,7 +1022,10 @@ def design_wire_problems(design: dict,
     them (ticket 216).
     ``reached``, when given, receives the ``id`` of each ordinary operator's object with a wire
     on its first input, as TouchDesigner places it; a wire that only sets a source parameter
-    (CHOP to TOP) is on none."""
+    (CHOP to TOP) is on none.
+    ``counted``, when given, receives one entry per component whose numbered wires reach
+    another In op than its list has in that place: {"entry", "nested"} of the first of them as
+    in ``missing``, "sentence": ``counted_by_name``}. Both tools warn of them (ticket 277)."""
     problems: List[str] = []
     if not isinstance(design, dict):
         return problems
@@ -1042,6 +1074,7 @@ def design_wire_problems(design: dict,
         bare: Dict[str, List[dict]] = {}  # wires into a defined component, no In op named
         loaded: Dict[str, Any] = {}     # palette / external_tox component -> its connectors
         into: Dict[str, List[dict]] = {}    # ... and the wires into it, below the top level
+        by_name: Dict[str, List[tuple]] = {}    # numbers that reach another In op than listed
         io: Dict[str, tuple] = {}
 
         def in_out(name):
@@ -1053,6 +1086,10 @@ def design_wire_problems(design: dict,
             if name not in io:
                 io[name] = _design.connectors(nodes[name], listed)
             return io[name]
+
+        def as_listed(name):
+            """The In ops of such a component as its list has them, ``connectorder`` read."""
+            return [e["name"] for e in _design.connectors(nodes[name], listed, True)[0]]
 
         def connectors_of(name):
             """``component_inputs`` of a palette / external_tox component of this list."""
@@ -1414,6 +1451,9 @@ def design_wire_problems(design: dict,
                         if problem:
                             problems.append(problem)
                             continue
+                        if counted is not None and d[0] in inside and len(d) == 1 \
+                                and _stem(as_listed(d[0])[n]) != _stem(named):
+                            by_name.setdefault(d[0], []).append((n, named, w))
                 elif enters and len(d) == 1 and not in_out(d[0])[0]:
                     if d[0] not in no_inputs:
                         no_inputs.add(d[0])
@@ -1528,6 +1568,11 @@ def design_wire_problems(design: dict,
                                             written(ws[0], comp)))
             else:
                 judge_families(dict(ws[0], source=ws[0]["path"]), in_end(comp, ins[0]))
+        for comp, got in by_name.items():
+            first = min(got, key=lambda r: r[0])[2]
+            counted.append({"entry": first.get("entry"), "nested": first.get("nested", False),
+                            "sentence": counted_by_name(path_of(comp), got, as_listed(comp),
+                                                        written(first, comp))})
         for comp, ws in into.items():
             comp_io = connectors_of(comp)
             bound, refused = into_loaded(path_of(comp), comp_io[2], comp_io[0], comp_io[1], ws,

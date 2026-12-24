@@ -34,6 +34,14 @@ pytestmark = pytest.mark.requires_kb
 CODE = "# the design's own\nx = 1\n"
 
 
+@pytest.fixture(autouse=True)
+def _only_a_linked_build_is_packed(request):
+    """The tests read the unpacked folder. The one that asks for ``can_pack`` reads the
+    files of a linked build, which are written with the packed one."""
+    if "can_pack" not in request.fixturenames:
+        request.getfixturevalue("no_packing")
+
+
 def _one_operator_per_role():
     """[(operator token, the helper's table entry)]: the first operator with each link
     parameter, text and table helpers apart."""

@@ -156,6 +156,22 @@ def test_an_empty_family_part_gives_an_example_of_a_type(kb):
     assert 'Give it, e.g. "type": "CHOP:noise"' in said, said
 
 
+def test_a_retired_type_is_never_the_guess(kb, monkeypatch):
+    """Ticket 278: TouchDesigner retired some operators. The one-family rule never picks
+    one (a file with it can stop the script that loads it), and one it renamed or replaced
+    is no family to choose from, nor an operator."""
+    retired = {"CHOP:speed": op_types.Retired("Speed CHOP", "CHOP", "deprecated", None,
+                                              None, None),
+               "CHOP:noise": op_types.Retired("Noise CHOP", "CHOP", "renamed", "Noise X CHOP",
+                                              None, None)}
+    monkeypatch.setattr(op_types, "retired", retired.get)
+    assert op_types.resolve("speed", "project1/c") == "TOP:speed"   # as on main: no operator
+    assert op_types.families_of("speed") == ("CHOP",)               # deprecated: still made
+    assert op_types.families_of("noise") == ("TOP",)
+    assert not op_types.is_operator("CHOP:noise") and op_types.is_operator("TOP:noise")
+    assert op_types.families_to_choose("noise") == ()
+
+
 def test_a_guess_that_is_an_operator_is_kept(kb):
     """The KB has a Noise CHOP: ``noise`` in an audio component stays the CHOP the name
     gives, and elsewhere the TOP the table gives."""

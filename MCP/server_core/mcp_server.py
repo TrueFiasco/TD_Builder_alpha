@@ -1731,16 +1731,10 @@ def _hydrate_hit_params(result: dict, full_info: dict, compact: bool,
 
 
 def _lifecycle_warning(name: str, info: dict) -> str:
-    """One sentence for an operator TouchDesigner no longer creates, or ''."""
-    lc, succ = info.get("lifecycle"), info.get("successor")
-    if lc == "renamed":
-        return f"{name} was renamed to {succ}; TouchDesigner cannot create it. Use {succ}."
-    if lc == "replaced":
-        return f"{name} no longer exists in TouchDesigner. Use {succ}."
-    if lc == "deprecated":
-        return (f"{name} is deprecated: TouchDesigner cannot create it"
-                + (f"; use {succ} instead." if succ else "."))
-    return ""
+    """One sentence for an operator TouchDesigner no longer creates, or '': the core of
+    what td_validate and td_build_project say of a design that holds one (ticket 278)."""
+    from core.op_types import lifecycle_sentence
+    return lifecycle_sentence(name, info.get("lifecycle"), info.get("successor"))
 
 
 def _is_group(p: dict) -> bool:
@@ -2566,7 +2560,8 @@ async def list_tools() -> list[Tool]:
                 "Build a TouchDesigner project (.toe, mode='toe') or component (.tox, mode='tox') from a network design.\n"
                 "Required args: `design` (or `network_design` for containers). "
                 "Operators take `{name, type, family?, parameters?, uniforms?}`. "
-                "Connections take `{from, to}`; `to_input` picks the input (0 = first; "
+                "Connections take `{from, to}`; `to_input` picks the input (0 = first; of a "
+                "component, the first In op by `connectorder`, then by name; "
                 "wires without it take the free inputs in order). "
                 "Use `table_data` to populate Table DATs.\n"
                 "Caveats:\n"
@@ -3970,13 +3965,13 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                         out = {"family": family.upper(),
                                "count": len(names["operators"]),
                                "operators": names["operators"]}
-                        if names["no_build_token"]:
-                            out["no_build_token"] = names["no_build_token"]
+                        if names["retired"]:
+                            out["retired"] = names["retired"]
                         out["_note"] = (
                             "Names only. get_operator_info(name) gives one operator's "
-                            "parameters. 'no_build_token' lists documented names with "
-                            "no create token from the live TouchDesigner census "
-                            "(retired or renamed); do not build them. compact=false "
+                            "parameters. 'retired' lists the names TouchDesigner renamed, "
+                            "replaced or deprecated and what replaced each (null: "
+                            "nothing); build the replacement, not them. compact=false "
                             "gives the raw records (large; comes in parts).")
                         return [TextContent(type="text", text=json.dumps(out))]
 

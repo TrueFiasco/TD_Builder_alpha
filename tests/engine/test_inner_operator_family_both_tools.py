@@ -250,6 +250,20 @@ def test_a_word_only_a_component_has_is_that_component(server, tmp_path, design,
         assert tokens[path] == f"COMP:{word}", (mode, tokens)
 
 
+def test_a_word_only_a_retired_type_has_is_refused_as_before(server, tmp_path):
+    """``web``: the KB has the Web DAT, which TouchDesigner deprecated, and no other. In a
+    component it stays the Web TOP that does not exist, refused as on ``main``: a guess
+    never builds a retired type (ticket 278)."""
+    assert op_types.families_of("web") == ("DAT",) and op_types.retired("DAT:web")
+    design = {"operators": [_base({"name": "w", "type": "web"})]}
+    verdict = _validate(server, design)
+    assert verdict["valid"] is False
+    assert any("TOP:web" in e and "does not exist" in e for e in _errors(verdict)), _errors(verdict)
+    for mode in MODES:
+        answer, tokens = _build(server, tmp_path, design, mode)
+        assert answer["status"] == "ERROR" and "TOP:web" in answer["message"], (mode, answer)
+
+
 def test_an_entry_with_nothing_inside_is_built_as_before_and_said(server, tmp_path):
     """``"type": "select"`` with nothing inside it and the parameter ``chop`` is the Select
     CHOP ``main`` builds, with the same warning of the name it finds no operator for; the

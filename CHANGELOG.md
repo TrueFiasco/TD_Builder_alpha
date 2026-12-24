@@ -858,6 +858,42 @@
   corpus, 10 build differently, each one of these DATs with `file` set (5 from Track A, 5
   from the new tests); the 57 Text, Table and Execute DATs that set `file` build as before,
   and no `td_validate` answer changed.
+- **A DAT that comes out empty is said, and a DAT's own `file` is never lost** (ticket 237, a
+  fix). A Text, Table or Execute DAT that names a file, in a design that gives no text, gets
+  its text from that file in the output folder. When the file was not there the DAT was built
+  empty, and the answer said "text embedded" and "self-contained" of it, also for the shader
+  of a GLSL TOP.
+  - The build now warns that the DAT is empty, names the file it looked for in the output
+    folder and says what to do. `files_needed` lists that file and no longer says
+    "self-contained". A file that is there and holds nothing is said too.
+  - `td_validate` has no output folder to look in. It warns that the text is left to a file.
+  - A linked build (`"standalone": false`) makes an empty file in that place, as before, and
+    now says so.
+  - A linked Table DAT with its rows in `table_data` got an empty file although the design has
+    the rows. They are written into the file now, as those of `rows` always were, also over a
+    file that is there already: its old content is kept in `Backup/` and a warning says so.
+    Until now such a file was left as it was. A list of one cell that is no list in a list
+    (`"rows": ["key"]`) is one row in the linked file too; it was cut into letters, and a
+    number ended the build with an internal error.
+  - `file` beside `name` on a DAT, given as `{"expr": ...}`, `{"value": ...}` or
+    `{"raw": ...}`, was dropped without a word. It is written as under `parameters`, and what
+    is refused there is refused here.
+  - `file` beside `name` on an operator that is no DAT, or that has no parameter `file`, and
+    one of two that differ, are still not read: both tools now name them, with what works
+    there: `parameters` for a Movie File In TOP; for a GLSL TOP or a Script CHOP the field that
+    takes its text, or a Text DAT with the name of its helper; `external_tox` for a component.
+    When the operator reads a DAT of the design already, that DAT is named. Where its link is
+    an expression, no build can tell which DAT is meant, and the sentence says that.
+  - `td_validate` refuses a `file` no build can use, in the build's words. An absolute path,
+    one with a drive and one with `..` were valid there and refused by the build. Both now
+    refuse an address (`https://...`), a folder, and a name with a character Windows takes in
+    no file name (`a?.py`) too: a linked build ended with a bare "WinError 123" on the first
+    and the last, and an address or a folder was taken for a missing file. What only the
+    output folder shows, a folder of that name, is the build's to refuse. The text the design
+    gives makes no difference to any of them.
+  - A file in the output folder that cannot be read or written, or is not UTF-8, is named as
+    the design names it. The answer held the whole path on this computer, or no name at all.
+  - The rule is in one place, `MCP/engine/core/dat_files.py`, which both tools ask.
 - **The offline command line builds with the build `td_build_project` runs** (ticket 111;
   behaviour change for `Tools/offline Builder tools/td_build.py`; the tool's answers and files
   do not change). The command had a writer of its own that checked nothing and read a design
@@ -930,6 +966,29 @@
     wires the build cannot follow. What comes back has no root in front of a wire's ends any more.
   - `scripts/design_corpus/there_and_back.py` converts every design of a corpus there and back,
     builds both and compares the files; a test runs it over the hand-written designs.
+- **A canonical file that says more than a builder design can is refused, not flattened** (ticket 293).
+  Canonical to builder turned these files into a design that builds something else, without a word:
+  - *Operators inside a component* (`/project1/b/n`, or a `parent` that says so) came back side by side
+    with it at the top level. The refusal names them and where each belongs, in the words the other
+    direction uses.
+  - *A `name` that is not the end of its `path`*: a build reads the name and a wire the path, so a wire
+    could leave another operator than the file says.
+  - *The root listed as an operator* (`/project1` beside `/project1/n`) built an empty component of that
+    name in the root.
+  - In the other direction one path changes: an operator called like the root is written with the root
+    in front (`/project1/project1`), since `/project1` beside `/project1/a` is a file that lists its
+    root. An older file with both is refused; any other `td_convert` wrote is read as before.
+- **`td_validate` knows the root of a path by both of its names** (ticket 298). A build never reads
+  an operator's `path`, and its root is `project1` whatever `meta.root_comp` says. A design with
+  `"root_comp": "show"` and `"path": "/project1/a"` builds and converts, and was refused: "Parent
+  '/project1' does not exist".
+  - The stage that judges the wires of components had the same fault, hidden behind the first: it said
+    nothing of a connector a palette component does not have, and took a wire from one for a wire from
+    the component itself.
+  - A component called like the root gets the same answers as any other. Its path was taken for the
+    root.
+  - `td_validate` and `td_convert` ask one rule, `below_root` and `in_the_root` in `core/wires.py`. A
+    `path` into a component that is not there is refused as before.
 - **The skill's `offline.md` names the right script for an expanded folder** (ticket 187):
   `td_validate_expanded.py`, not `td_validate.py`, which takes a design and answered "Permission
   denied" for a folder. It has a row of its own for checking a design.
@@ -1562,7 +1621,8 @@
     COMP without `instancing`, which gives no instances, and `attribscope` on a SOP to CHOP
     without `custom`, which leaves the choice of attributes unread. Both have the switch now,
     and so has the advice for a SOP to CHOP in `td_network_building.yaml` and
-    `td_problems.yaml`.
+    `td_problems.yaml`. The pages say what comes out without the switch (the position alone,
+    so `"P N"` gave no normals), and no longer that a new SOP to CHOP may take normals or UVs.
 - **The agent eval stops at a `.env` file that would change a run** (ticket 136, code
   review finding 48; eval harness only). The offline server loads a `.env` from the
   checkout, and a trial's server runs from there, so a line that changes the search or
@@ -1631,6 +1691,22 @@
     most are named and the rest counted. Not called gone: a problem in a place the second read
     did not reach, one on an operator that has a new problem, and one that moved with a
     renamed operator. GLSL COMPs whose shader was not read are counted with the reason.
+  - "Moved" holds for every kind of problem (ticket 289). Only the path in front of a message
+    was left out of the comparison, so a shader or a callback that failed as before was called
+    gone once its operator or a component around it had another name. Now the names that
+    changed are left out wherever they stand in the text. A problem can also have moved to
+    where the check did not read: out of the one component it covers (`check_path`), into a
+    top-level component a cut list leaves out, or, for a shader, to a GLSL COMP left unread.
+    Then it is called gone only when its operator is still at its path; when it is not, the
+    answer says "Moved or deleted with its operator". What a delete tool deleted is gone. At
+    most 20,000 pairs of an old and a new problem are compared and ten components looked up;
+    the old problems beyond that are counted in a sentence of their own.
+  - The failure of a DAT's callback is not called gone while the DAT may still be there
+    (ticket 297). TouchDesigner drops it as soon as the DAT's text is written, also when the
+    same broken text is, and reports it again only when the callback runs. The answer now says
+    "Not known to be repaired until the callback runs again". The how-to skill says it too,
+    and no longer that a failed `onCook` of a Script CHOP or Script DAT leaves `errors()`
+    empty: on 2025.33550 the traceback stands there.
   - The timeline is read with the check, and a sentence says when it is paused or stands
     still. The frame number runs in a loop, so four equal numbers are needed, the last two after
     a wait of a third of a second in all. A component older than 1.7.0 does not send the
@@ -2115,11 +2191,14 @@
   - The guess is the builder's as before. Only where it is no operator the type check
     knows and the KB has the word in one family is it that family's operator: `timer` in a
     Base COMP was the Timer TOP, which does not exist, and is the Timer CHOP; `speed`,
-    `abletonlink`, `interpolate` the same. Every type word the KB and the tables know, in
-    four kinds of component name (audio, particle, visual, other): 2,560 pairs, 1,472 the
-    same, 1,088 changed, each from a token the type check refuses to one it knows.
-    `families_of` and `is_operator` know the operators that have no build token (the
-    Etherdream CHOP), as the type check does.
+    `abletonlink`, `interpolate` the same; `button` and `slider` are the Button and Slider
+    COMPs. It never picks a type TouchDesigner retired (ticket 278: `web` stays the Web TOP
+    that does not exist, refused as before), and an operator it renamed or replaced is no
+    family to choose from. Every type word the KB and the tables know (660), in four kinds of
+    component name (audio, particle, visual, other): 2,640 pairs, 1,531 the same, 1,109
+    changed, each from a token no build can make to one the type check knows. `families_of`
+    and `is_operator` know the operators that have no build token (the Etherdream CHOP, the
+    Button COMP), as the type check does.
   - A word several families have is built as before, and both tools warn (`td_validate`:
     `FAMILY_GUESSED`; the build: its `warnings`) in one sentence at every depth, in
     `containers` and in `.toe` and `.tox`: the family built and the others, e.g. `'trail'
@@ -2147,6 +2226,51 @@
     `test_inner_operator_family_both_tools.py` (both tools, the KB). The older tests of the
     component-name rule are kept; one line of `test_type_name_gets_the_kb_token.py` and the
     `timer` rows of `test_build_tool_type_check.py` move where the old token was no operator.
+- **A type TouchDesigner retired is named by both tools, with what replaced it** (ticket 278).
+  The KB marks 19 operators with `lifecycle` (renamed, replaced or deprecated) and, for 14,
+  a `successor`. Only the lookup tools read it: `{"name": "f1", "type": "force", "family":
+  "POP"}` was valid and SUCCESS, and the file held `POP:force`. Loaded by a script into
+  TouchDesigner 2025.33550, such a `.tox` opened a "POPs Renamed:" window and the live
+  connection answered nothing for four hours, until somebody clicked OK.
+  - **Refused** by `td_validate` and `td_build_project`, the seven renamed or replaced
+    types, which have no Python class left in 2025.33550: Force POP (use Force Radial POP,
+    the name TouchDesigner's own window gave), GLSL Create POP (GLSL Advanced POP), FreeD
+    CHOP (FreeD In CHOP), Stype CHOP (Stype In CHOP), CUDA TOP (CPlusPlus TOP), Layer TOP
+    (Layer Mix TOP), Simple Render TOP (Render Simple TOP). Only the Force POP was seen in
+    TouchDesigner; the other six rest on the missing class. That is more than the ticket's
+    "a refusal only for types seen not to load": a file with a renamed type stopped a live
+    session behind TouchDesigner's own window, the refusal names the new type in one
+    sentence, and no recorded design holds one.
+  - **Built with a warning** in both tools, the twelve deprecated types, whose Python class
+    is still there (loading one was not tried; an old project may need one, and a palette
+    component holds Web DATs): Band EQ CHOP (Audio Band EQ CHOP), Parametric EQ CHOP (Audio
+    Para EQ CHOP), EtherDream CHOP and Helios DAC CHOP (Laser Device CHOP), Scan CHOP (Laser
+    CHOP), Font SOP (Text SOP), Web DAT (Web Client DAT); RealSense CHOP, SVG TOP, Indices
+    DAT, UDT In DAT and UDT Out DAT, for which the warning says the KB names no replacement
+    (for the SVG TOP it names the palette component `webSvg` that the KB's page suggests).
+  - One sentence for both: the operator by its path below the root (`'rig/f1'`), the
+    lookup tools' own words (`Force POP was renamed to Force Radial POP; TouchDesigner
+    cannot create it. Use Force Radial POP`), the word to write instead (`"type":
+    "forceradial", "family": "POP"`) and what a load can do. The rule is
+    `core/op_types.retired`, beside `in_family` and `type_judged`; the semantic stage
+    refuses with it (so the build's type check does too, ticket 84) and the design reader
+    (`core/design_parts.py`) gives the warning to `td_validate` and both builds. It reads
+    `lifecycle`, never the missing build token: Annotate, Button and Slider COMP have none
+    and are sound. Without the KB nothing is retired.
+  - `query_graph(command="family")` called names with no build token "retired or renamed;
+    do not build them", Annotate, Button and Slider COMP among them. It now lists the 19 by
+    their lifecycle under `retired`, each with its successor, and the three with the rest.
+  - The Track A gate gives a refused type the verdict `RETIRED` and builds nothing for it;
+    the release gate counts it as documented.
+  - The live guidance (`live.md`): never load a file with a retired type by script; have
+    the user drag it in.
+  - Corpus (`scripts/design_corpus`): `td_validate` over 9,146 designs and both builds over
+    507 (every one with a retired type word and 400 others at random). 100 answers differ,
+    each of a design that holds a retired type: 38 are refused (the build's type check
+    alike), 62 get the warning; the 65 builds that differ differ by the warning alone, with
+    the same files. Of the designs from before this change, 23 differ: the 19 of Track A
+    and four hand-written ones that name a family twice (`forcePOP`, `layerTOP`, `scanCHOP`,
+    `webDAT`, `fontSOP`). None of the recorded designs holds a retired type.
 - **A value given under a name that stands for several parameters is no longer lost**
   (ticket 248). The KB lists three kinds of names in one table of an operator: parameters
   (`radx`), groups, one row of the dialog that stands for several parameters (`rad` of the
@@ -4122,6 +4246,18 @@
     to SOP), and with no `chop` beside it `td_validate` notes that the operator has no source.
   - An external `.tox` counts where the build can read its Out ops. `td_validate` does not open
     the file, and a component whose Out ops are not known is not refused.
+- **Both tools say which In op of a component a wire's number reached** (ticket 277).
+  TouchDesigner counts a component's In ops by their `connectorder`, then by name. In a
+  component that lists `program_in` and `preview_in`, `"to_input": 0` is `preview_in`, and two
+  pictures changed places without a word. The built file is the same as before.
+  - Where a number, or a place in an `inputs` list, reaches another In op than the design lists
+    there, `td_validate` (`INPUT_COUNTED_BY_NAME`) and both builds warn, once for a component,
+    at every level: `Component 'monitor': input 0 is In op 'preview_in' ('program' ->
+    'monitor'), ...`. The sentence gives the wire that names the In op, and the `connectorder`
+    values that go by the list.
+  - No word where the In op is named, where `connectorder` decides, for names that differ in
+    their numbers alone (`in1`, `in2`), or for a palette component, whose order nobody lists.
+  - The text of `td_build_project` says how a component's inputs are counted.
 - **A parameter given in two spellings gets one answer** (ticket 211). `td_validate` and
   both builds go by the last one, the one that is written, and name every spelling in the
   same words: `'x': the parameter sop is given more than once: "SOP": "s2", "sop": "s". Only

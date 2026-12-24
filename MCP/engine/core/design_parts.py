@@ -759,11 +759,14 @@ def _value_problems(tree, left_over: List[str]) -> List[str]:
                 said.append(str(e))
                 continue
             names = menu_values.component_names(pname, value, token)
-            if expr and names:      # the list is split, and one expression fits no part of it
+            if expr and names:      # the list is split, and its expression fits no part of it
+                what, advice = (("a list of expressions", "each expression to its own field")
+                                if isinstance(expr, (list, tuple)) else
+                                ("one expression", "the expression to the field it is for"))
                 left_over.append(
-                    f"'{node.name}': parameter '{pname}' has a list of values and one "
-                    f"expression, {str(expr)[:60]!r}: only the values are written. Give the "
-                    f"expression to the field it is for: {', '.join(names)}.")
+                    f"'{node.name}': parameter '{pname}' has a list of values and {what}, "
+                    f"{str(expr)[:60]!r}: only the values are written. Give {advice}: "
+                    f"{', '.join(names)}.")
             if not isinstance(value, (list, tuple)):
                 one = None if _values.is_raw(given) else menu_values.size_in_one(pname, token)
                 if one:

@@ -430,6 +430,14 @@ def test_one_expression_for_a_list_of_numbers_is_named(tmp_path, name, value, fi
     assert not [w for w in after.said if "expression" in w]
 
 
+def test_a_list_of_expressions_beside_a_list_of_numbers_is_no_single_one(tmp_path):
+    got = ask(tmp_path, {"name": "a1", "type": "geometry", "family": "COMP",
+                         "parameters": {"t": [1, 2, 3]}, "expressions": {"t": [SECONDS, "0", "0"]}})
+    said, = [w for w in got.said if "expression" in w]
+    assert "a list of expressions" in said and "one expression" not in said
+    assert "Give each expression to its own field: tx, ty, tz." in said
+
+
 # --- ticket 276: a compute shader alone ---------------------------------------------------
 
 @pytest.mark.parametrize("kind", ["glsl", "glslmulti"])

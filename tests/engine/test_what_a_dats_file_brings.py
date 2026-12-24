@@ -153,7 +153,8 @@ def test_a_file_without_a_row_is_an_empty_table(tmp_path, data, file, kind):
 # ---- the mark at the start of a file ------------------------------------------------------
 
 @KINDS
-@pytest.mark.parametrize("type", ["text", "execute", "parameterexecute"])
+@pytest.mark.parametrize("type", ["text", "execute",
+                                  pytest.param("parameterexecute", marks=needs_kb)])  # its name
 def test_the_mark_at_the_start_of_a_file_is_no_letter_of_the_text(tmp_path, type, kind):
     _build(tmp_path, _design(_dat(type=type, file="a.py")), kind,
            {"a.py": MARK + "x = 'ü\ufeff'\r\n".encode("utf-8")})

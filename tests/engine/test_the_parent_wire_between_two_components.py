@@ -330,6 +330,9 @@ REFUSED = {
         ["reaches inside component '{}t'", "In ops: none"]),
     "an Out op that is not there": (
         [_op("s", "null"), _op("t", "geo")], [_wire("s/out1", "t")],
+        ["Cannot wire 't' from component '{}s'", "contains no Out operators"]),
+    "a name that is no Out op": (
+        [_op("s", "null"), _op("t", "geo")], [_wire("s/x", "t")],
         ["from inside component '{}s'", "Out ops: []"]),
     # what looks like a forgotten In or Out op is told as before
     "a panel that forgot its Out op": (

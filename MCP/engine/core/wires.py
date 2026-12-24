@@ -1374,9 +1374,14 @@ def design_wire_problems(design: dict,
                     if full or filled_elsewhere(node, listed.get(id(node))) \
                             or not _sort_of(made) or not (len(parts) > 1 or s == d):
                         continue
-                    problems.append(into_itself(w["label"], comp) if s == d else with_place(
-                        (not_an_out_op if parts is s else not_an_in_op)(
-                            w["label"], comp, [], written(w, parts[0])), w.get("entry"), end))
+                    if s == d:
+                        said = into_itself(w["label"], comp)
+                    elif parts is s and len(s) == 2 and out_suffix(s[1]):
+                        said = no_out_ops(d[0], comp, written(w, s[0]))
+                    else:
+                        said = (not_an_out_op if parts is s else not_an_in_op)(
+                            w["label"], comp, [], written(w, parts[0]))
+                    problems.append(said if s == d else with_place(said, w.get("entry"), end))
                     return False
                 return None
             link = parent_link(*ends)

@@ -3,6 +3,24 @@
 ## Unreleased
 
 ### Changed
+- **Every operator made for two families takes its source from a wire** (ticket 286). Seven
+  did (SOP to CHOP, CHOP to TOP ...). The wire into the other nine was refused: CHOP, SOP,
+  TOP and DAT to POP, DAT to SOP, and POP to CHOP, SOP, TOP and DAT. The build turns it into
+  `chop`, `sop`, `input0top`, `pointsdat` or `pop`, in a `.toe` and a `.tox`, at every level,
+  and `td_validate` says the same. All sixteen stand in one table
+  (`conversion_operator_params` of `td_network_building.yaml`, with
+  `input_limits.CONVERSION_DEFAULTS` behind it).
+  - DAT to POP, DAT to SOP and TOP to POP read several sources. The wire sets the first of
+    them, and not when another parameter names its source already: a table wired in and named
+    in `primsdat` is not written as the table of the points too.
+  - What holds for the seven holds for the nine: a wire and a parameter that name two
+    operators, a second wire and a wire from the operator's own family are refused (a DAT to
+    SOP takes a SOP as its own input), and `td_validate` warns of one without a source.
+  - Read in TouchDesigner 2025.33550: eight of the nine hold what their source holds. A DAT to
+    SOP needs two tables. With points alone it is empty, with an error, because its `build`
+    starts at `dat`, the table of primitives; with primitives alone it is empty without one.
+    `td_validate` and the build both warn, also in the `"parent"` form, and name `pointsdat`,
+    or `primsdat` and `build`. A `build` other than `dat` was not read: the help page has it.
 - **The parameter writer's steps are engine modules that a check of a design can read**
   (ticket 104, menu check slice 2; a move: no built file and no `td_validate` answer
   changes, and nothing judges a value yet). A check of a design's menu values (tickets 106

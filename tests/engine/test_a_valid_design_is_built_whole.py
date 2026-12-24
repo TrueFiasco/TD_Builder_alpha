@@ -99,6 +99,12 @@ WHOLE = {
                        _op("c1", "COMP:base", operators=[_op("t3", "DAT:text", script=1.5)])]},
         {"t1": "DAT:text", "t2": "DAT:text", "c1": "COMP:base", "c1/t3": "DAT:text"},
         {"t1": "5", "t2": "0", "c1/t3": "1.5"}, {}),
+    # both tools said that a TOP:glsl has no DAT for its "pixel_shader"
+    "a blank text beside the real one": (
+        {"operators": [_op("g", "TOP:glsl", shader="  ", pixel_shader=SHADER),
+                       _op("timer1", "CHOP:timer", callbacks="\n", script=SCRIPT),
+                       _op("t1", "DAT:text", text=" ", content="abc")]}, None,
+        {"g_pixel": SHADER, "timer1_callbacks": SCRIPT, "t1": "abc"}, {}),
 }
 
 
@@ -429,6 +435,35 @@ def test_both_tools_refuse_all_of_it_in_one_go(server, tmp_path):
     said = refused(server, tmp_path, design)
     for case, (_design, words) in REFUSED.items():
         assert all(word in said for word in words), (case, said)
+
+
+A_NUMBER = ("'g' gives the text of its pixel DAT in \"shader\" as a number: no build writes it. "
+            "Give it as one string.")
+BESIDE = {      # the value beside a text, and all that is said of the two
+    "an object beside the text of a DAT": (
+        _op("t", "DAT:text", text={"a": 1}, content="abc"),
+        "'t' gives \"text\" as an object, and no build writes it there: the text of a DAT goes "
+        "in \"content\" as one string, the rows of a table in \"rows\" as a list of rows."),
+    "a list beside the text of a DAT": (
+        _op("t", "DAT:text", text=["a"], content="abc"),
+        "'t' gives one text twice, in \"content\" and in \"text\", with two contents: only "
+        "\"content\" would be built. Give it once."),
+    "a number beside a shader": (
+        _op("g", "TOP:glsl", shader=5, pixel_shader=SHADER),
+        "'g' gives one text twice, in \"pixel_shader\" and in \"shader\", with two contents: "
+        "only \"pixel_shader\" would be built. Give it once."),
+    "a number alone": (_op("g", "TOP:glsl", shader=5), A_NUMBER),
+    "nought alone": (_op("g", "TOP:glsl", shader=0), A_NUMBER),
+}
+
+
+@BOTH
+@pytest.mark.parametrize("case", list(BESIDE))
+def test_one_sentence_says_what_is_wrong_with_a_value_beside_a_text(tmp_path, case, tox):
+    """The first field that held anything was read, so a second sentence said of the real text
+    that no build writes it. A shader given as ``0`` was the default one, without a word."""
+    node, said = BESIDE[case]
+    assert refusal(tmp_path, {"operators": [node]}, tox) == said
 
 
 @pytest.mark.parametrize("key", ["operators", "containers", "connections"])

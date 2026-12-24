@@ -153,6 +153,17 @@ def no_build_reads(key, value) -> bool:
         key == "network" and bool(value) and not isinstance(value, dict)
 
 
+def _first(op: dict, fields) -> Tuple[Optional[str], Any]:
+    """(field, value) of the first of ``fields`` that holds a text; where none does, rows,
+    then what is neither (``no_text``), then anything (``_says``); or (None, None). So no
+    value hides the text beside it."""
+    for holds in (lambda v: isinstance(v, str) and is_text(v), is_text, no_text, _says):
+        for field in fields:
+            if holds(op.get(field)):
+                return field, op[field]
+    return None, None
+
+
 def role_fields(role: str, allow_generic: bool = False) -> List[str]:
     fields = list(ROLE_FIELDS.get(role, [role]))
     if allow_generic and role == "compute":
@@ -161,28 +172,20 @@ def role_fields(role: str, allow_generic: bool = False) -> List[str]:
 
 
 def docked_text(op: dict, role: str, allow_generic: bool = False) -> Tuple[Optional[str], Any]:
-    """(field, value) of the text ``op`` carries for the docked DAT of ``role``: the
-    first of the role's fields that holds anything, or (None, None).
+    """(field, value) of the text ``op`` carries for the docked DAT of ``role``, in the
+    first of the role's fields that holds one (``_first``), or (None, None).
 
     ``allow_generic``: the compute role also reads ``shader`` / ``content`` / ``text``.
     That is the GLSL POP, a compute-only operator whose shader a design writes under
     ``shader``; it is off for an operator that also has a pixel DAT (a GLSL TOP), whose
     ``shader`` is the pixel shader and must not land in the compute DAT as well."""
-    for field in role_fields(role, allow_generic):
-        value = op.get(field)
-        if _says(value):
-            return field, value
-    return None, None
+    return _first(op, role_fields(role, allow_generic))
 
 
 def dat_script(op: dict) -> Tuple[Optional[str], Any]:
     """(field, value) of a DAT's own text: the first of ``script``, ``text``,
-    ``textContent``, ``content`` that holds anything."""
-    for field in SCRIPT_FIELDS:
-        value = op.get(field)
-        if _says(value):
-            return field, value
-    return None, None
+    ``textContent``, ``content`` that holds one (``_first``)."""
+    return _first(op, SCRIPT_FIELDS)
 
 
 def table_places(op: dict, table_data, name) -> List[Tuple[str, Any]]:
@@ -1196,10 +1199,10 @@ def _settle_texts(parts: Parts, specs: dict) -> list:
                        "text, so the DAT is built empty. Give the text as one string."))
         for field in TEXT_FIELDS:
             value = node.raw.get(field)
-            if not (is_text(value) or no_text(value) and is_dat(node)) or field in mine or \
-                    any(same_text(value, node.raw.get(u)) for u in mine):
+            if not (is_text(value) or no_text(value) and (is_dat(node) or field in instead)) \
+                    or field in mine or any(same_text(value, node.raw.get(u)) for u in mine):
                 continue          # (a number on another operator: the build warns of it)
-            if field in instead and is_text(value):
+            if field in instead and (is_text(value) or not is_dat(node)):
                 parts.problems.append(
                     f"'{node.name}' gives one text twice, in \"{instead[field]}\" and in "
                     f"\"{field}\", with two contents: only \"{instead[field]}\" would be "

@@ -2844,7 +2844,10 @@
     design was read.
   - *A number as the text of a DAT* is that text (review finding 90). `"content": 5` left
     the DAT empty behind SUCCESS; a number as a shader ended the build in a Python error and
-    is refused. `true` is no text: the DAT is built empty and both tools say so.
+    is refused, `0` too, which gave the default shader without a word. `true` is no text: the
+    DAT is built empty and both tools say so. A blank text does not hide the real one beside
+    it: `"shader": "  "` with a `"pixel_shader"` was refused because "a TOP:glsl has no DAT
+    for it".
   - *Names in the place of operators* (`"children": ["n1", "n2"]`) are refused with the way
     to write it. The build ended in a Python error.
   - *Given where no build reads it* is refused with the place it belongs in; it was left out

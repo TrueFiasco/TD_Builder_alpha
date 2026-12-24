@@ -997,7 +997,9 @@ class ToeBuilderBridge:
         """Write a per-project build-log summary of the external-tox components a build
         references (Round-4 #1) — `<project>.components.md` in the output dir. Each entry is
         a reusable, file-backed component; this makes the project self-documenting and is the
-        place a component manifest (inputs/outputs/params) is surfaced (extended in #1b)."""
+        place a component manifest (inputs/outputs/params) is surfaced (extended in #1b).
+        Ticket 269: its heading names the built file, since a .toe and a .tox of one name
+        share the list, and a build without such a component removes the one it left."""
         # Every operator is written: from here on the files are read (ticket 178).
         working_folder.open_ahead(self.project_dir, self.toc_entries)
         # Ticket 101, the one call for both builders: a parameter the design leaves out
@@ -1020,13 +1022,34 @@ class ToeBuilderBridge:
         self._say_what_the_dat_files_do()
         comps = getattr(self, "external_components", None)
         if not comps:
+            self._drop_component_summary(project_name)
             return
-        lines = [f"# {project_name} — external components ({len(comps)})", ""]
+        lines = [f"# {self._artifact} — external components ({len(comps)})", ""]
         for c in comps:
             lines.append(f"- **{c['name']}** (`{c['td_type']}`) -> `{c['tox']}`  _(at `{c['path']}`)_")
         summary_path = self.output_dir / f"{project_name}.components.md"
         summary_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         self.log(f"  Wrote component summary: {summary_path.name} ({len(comps)} components)")
+
+    def _drop_component_summary(self, project_name: str):
+        """Remove the list of components an earlier build of this file left, now that it
+        loads none (ticket 269). A list of the other kind of file (.toe, .tox) stays, and
+        so does a text with a line no builder writes."""
+        path = self.output_dir / f"{project_name}.components.md"
+        try:
+            heading, *rest = path.read_text(encoding="utf-8").splitlines()
+        except (OSError, ValueError):       # none there, or not a text of the builder's
+            return
+        # An older builder's heading names the project without its kind.
+        ours = any(re.fullmatch(re.escape(f"# {of} — external components (") + r"\d+\)", heading)
+                   for of in (self._artifact, project_name))
+        if ours and all(not line or line.startswith("- **") for line in rest):
+            try:
+                path.unlink()
+            except OSError as e:
+                self._warn(f"'{path.name}' in the output folder lists the components of an "
+                           f"earlier build and could not be removed ({e.strerror or e}): "
+                           f"{self._artifact} loads none.")
 
     def _build_connection_map(self, connections: list):
         """Build a map of target -> [sources] from connections list.
@@ -1349,6 +1372,7 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                                 else resolve_menu_value(part, param_value))
                     if entry.expression:
                         lines.append(_parm_line(part, 49, td_value, entry.expression))
+                        self._note_expression(name, td_type, part)
                     else:
                         lines.append(_parm_line(part, 0, td_value))
                         self._note_named_file(name, td_type, part, td_value)
@@ -1378,6 +1402,7 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
             if expression:
                 # Mode 49 = Python expression (mode 17 is for CHOP expressions).
                 lines.append(_parm_line(td_param_name, 49, td_value, expression))
+                self._note_expression(name, td_type, td_param_name)
             else:
                 # Mode 0 = constant
                 lines.append(_parm_line(td_param_name, 0, td_value))
@@ -1478,7 +1503,8 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                     break
             comp_path = f"{container_path}/{name}".replace("project1/", "")
             self.external_components.append(
-                {"name": name, "path": comp_path, "tox": tox_ref, "td_type": td_type})
+                {"name": name, "path": comp_path, "tox": tox_ref, "td_type": td_type,
+                 "source": "project", "file": tox_ref})
             # Contents load from the .tox at runtime; create an empty dir to load into.
             (self.project_dir / f"{container_path}/{name}").mkdir(parents=True, exist_ok=True)
             # BUG-3: interface entry primed by _prepass_component_io; record the real path.
@@ -1793,6 +1819,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         # Ticket 128: what the design's own constants name in a parameter of style File
         # or Folder, {path: (style, not relative, [the operator and parameter, ...])}.
         self._named_files = {}
+        # Ticket 269: each such parameter that runs on an expression, as "operator parameter".
+        self._not_looked_at = []
 
     def _note_named_file(self, name: str, td_type: str, code: str, value, style=None):
         """Ticket 128: record a constant the design gives a File or Folder parameter.
@@ -1803,16 +1831,39 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         not a file of the design; a custom parameter passes the style it was declared
         with."""
         default = None
+        address = style is None and _FILES.is_address(code)
         if style is None:
             style = _FILES.style(td_type, code)
             default = kb_parameter_default(td_type, code) if style else None
-        found = _FILES.named(style, value, default)
+        found = _FILES.named(style, value, default, address)
         if found is None:
             return
         path, absolute = found
         owners = self._named_files.setdefault(path, (style, absolute, []))[2]
         if f"{name} {code}" not in owners:
             owners.append(f"{name} {code}")
+
+    def _note_expression(self, name: str, td_type: str, code: str, style=None):
+        """Ticket 269: record a File or Folder parameter that runs on an expression. What it
+        names is known only when it runs, so the answer says that nobody looked. A custom
+        parameter passes the style it was declared with."""
+        if style or _FILES.style(td_type, code):
+            self._not_looked_at.append(f"{name} {code}")
+
+    def _component_files(self) -> dict:
+        """Ticket 269: the component files the built file loads from somewhere else than
+        TouchDesigner's own palette, {how it finds them: [path, ...]}. A component the user
+        registered is loaded by its path like an `external_tox`, or from the palette folder
+        of the user who opens the file."""
+        found = {"relative": set(), "not relative": set(), "user": set()}
+        for c in self.external_components:
+            if c["source"] == "user":
+                found["user"].add(c["file"])
+            elif c["source"] == "project":
+                named = _FILES.named("File", c["file"])
+                if named is not None:
+                    found["not relative" if named[1] else "relative"].add(named[0])
+        return {how: sorted(paths) for how, paths in found.items() if paths}
 
     def files_needed(self) -> str:
         """Ticket 72, for the build answer: what must travel with the built file. A
@@ -1821,31 +1872,35 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         Ticket 128: and every file or folder a parameter of the design names (Movie File
         In TOP `file`, Folder DAT `rootfolder`), a path that is not relative apart; one
         that ticket 72 already lists is not named twice. Ticket 237: and the file a DAT of a
-        standalone build should have had its text from, when it came out empty."""
+        standalone build should have had its text from, when it came out empty. Ticket 269:
+        a component of the user's own registry is named too, each component file with its
+        place, and a file parameter on an expression is said not to be looked at."""
         art = self._artifact or "the built file"
         linked = sorted(set(self._linked_files))
-        comps = sorted({str(c.get("tox")) for c in self.external_components
-                        if not str(c.get("tox", "")).startswith("palette:")})
-        listed = set(linked) | {c.replace("\\", "/") for c in comps}
+        comps = self._component_files()
+        listed = set(linked) | {p for paths in comps.values() for p in paths}
         named = {p: e for p, e in sorted(self._named_files.items()) if p not in listed}
         empty = self._came_out_empty
-        if not linked and not comps and not named and not empty:
-            return (f"none: {art} is self-contained (shader, script and table text "
-                    f"embedded, no file linked)")
+        unread = list(dict.fromkeys(self._not_looked_at))
+        if not linked and not comps and not named and not empty and not unread:
+            return (f"none: {art} is self-contained as far as its plain values say (shader, "
+                    f"script and table text embedded, no file linked)")
         where = (f"beside {art}" if art.endswith(".toe")
                  else f"beside the .toe that loads {art}")
+        by = {"relative": f"by relative path, {where}",
+              "not relative": "by a path that is not relative, which a copy of the project on "
+                              "another machine does not find (copy them into the project "
+                              "folder and name them by relative path)",
+              "user": "from the user's palette folder, where another machine needs them as "
+                      "well"}
         parts = []
         if linked:
             folders = sorted({p.split("/")[0] + "/" if "/" in p else p for p in linked})
             parts.append(f"{', '.join(repr(f) for f in folders)} {where}, holding the "
                          f"{len(linked)} file(s) it links by relative path: {', '.join(linked)}")
-        if comps:
-            parts.append(f"the component file(s) it loads by path: {', '.join(comps)}")
-        for absolute, how in ((False, f"by relative path, {where}"),
-                              (True, "by a path that is not relative, which a copy of the "
-                                     "project on another machine does not find (copy them "
-                                     "into the project folder and name them by relative "
-                                     "path)")):
+        for how, paths in comps.items():
+            parts.append(f"the component file(s) it loads {by[how]}: {', '.join(paths)}")
+        for absolute, how in ((False, by["relative"]), (True, by["not relative"])):
             items = [(f"the folder '{p}'" if style == "Folder" else f"'{p}'")
                      + f" ({', '.join(owners)})"
                      for p, (style, absl, owners) in named.items() if absl is absolute]
@@ -1856,6 +1911,14 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             parts.append(f"the text of {len(empty)} DAT(s) that came out empty: "
                          + ", ".join(f"'{file}' ({dat})" for dat, file in empty)
                          + ", to be put in the output folder before the next build")
+        if unread:
+            if not parts:
+                parts.append("none named by a plain value")
+            parts.append(f"{', '.join(unread)} "
+                         + ("runs on an expression and was not looked at, so it may need a file"
+                            if len(unread) == 1 else
+                            "run on an expression and were not looked at, so they may need files")
+                         + f" {where}")
         return "; ".join(parts)
 
     def _report_unused_files(self):
@@ -3129,6 +3192,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             "path": full_path.replace("project1/", ""),
             "tox": f"palette:{component_name} ({source}: {tox_path})",
             "td_type": inner_type,
+            "source": source, "file": tox_path,
         })
         return True
 
@@ -3348,7 +3412,7 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
         lines = [_parm_line(code, mode, value, expr) for code, mode, value, expr in entries]
         # Ticket 128: a custom parameter declared with style file or folder names a file
         # with the value the design gives it, else with the default the design declares;
-        # an expression names none known before it runs.
+        # an expression names none known before it runs (_note_expression).
         for p in pars:
             style = {"file": "File", "folder": "Folder"}.get(p["style"])
             if style is None:
@@ -3357,6 +3421,8 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             value, expr = given[0] if given else (p["defaults"][0][1], None)
             if expr is None:
                 self._note_named_file(name, td_type, p["name"], value, style)
+            else:
+                self._note_expression(name, td_type, p["name"], style)
         return (pars, pages), rest, lines
 
     def _write_custom_parameters(self, comp_path: str, pars: list, pages: list):

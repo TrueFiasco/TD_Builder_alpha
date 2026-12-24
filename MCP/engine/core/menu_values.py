@@ -475,16 +475,19 @@ def in_a_files_form(design, most: int = 8) -> Optional[str]:
                 if text is None or (is_code and not ('"' in given
                                                      and _values.is_expression(text))):
                     continue
-                found.append((f"{node.name}.{pname} {_short(given)}", _short(text)))
+                found.append((f"{node.name}.{pname} {_short(given)}", _short(text), given))
     if not found:
         return None
     several = len(found) > 1
-    shown = [f for f, _text in found[:most]]
+    shown = [f.replace(_parm_text.MARK, "\\ufeff") for f, _text, _given in found[:most]]
     if len(found) > most:
         shown.append(f"and {len(found) - most} more")
-    texts = list(dict.fromkeys(text for _f, text in found))[:most]
+    texts = list(dict.fromkeys(text for _f, text, _given in found))[:most]
+    signs = [what for sign, what in (('"', "quotation marks"), ("\\", "backslashes"),
+                                     (_parm_text.MARK, "byte order mark \\ufeff"))
+             if any(sign in given for _f, _text, given in found)]
     return (f"{'These values are' if several else 'This value is'} written letter for letter, "
-            f"{'their' if several else 'its'} quotation marks and backslashes too: "
+            f"{'their' if several else 'its'} {' and '.join(signs)} too: "
             f"{', '.join(shown)}. If {'they were' if several else 'it was'} copied from a file, "
             f"give the {'texts themselves' if several else 'text itself'}: {', '.join(texts)}.")
 

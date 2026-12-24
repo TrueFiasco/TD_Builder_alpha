@@ -35,6 +35,7 @@ What ``settle`` refuses:
       The build wrote it as ``op0``, a name no wire of the design can know. A
       ``containers`` entry that leaves the name out is named ``container``.
   a number, true or false, or an object where a text belongs (ticket 242)
+  a text with half a letter in it, which no file can hold (``half_letters.py``, ticket 260)
   a text with no DAT to hold it
       a text field on a node that has no DAT for it, the same text given in two fields
       with two contents, rows in ``table_data`` for a name no DAT has. The sentence names
@@ -698,6 +699,9 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         parts.problems.extend(_parent_problems(tree))
         parts.problems.extend(_value_problems(tree, parts.left_over))
         _settle_texts(parts, _layout.load_docked_specs() if specs is None else specs)
+        from . import half_letters                   # it reads this module
+        half = half_letters.problem(parts)
+        parts.problems.extend([half] if half else [])
     except Exception:  # noqa: BLE001 -- a design no reader can walk; the build names it
         pass
     if not parts.problems:

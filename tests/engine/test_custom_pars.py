@@ -103,9 +103,22 @@ def test_codes_layout_and_values_per_type():
     assert lines[5] == '772804878 Src Src 1 1 0 0 1 1 1 2 0 ../x "" Custom 3'
     assert lines[6] == '772804869 Go Go 1 1 0 0 1 1 1 2 0 "" "" Custom 4'
     assert lines[7] == '772804867 On On 1 1 0 0 1 1 1 2 1 "" "" Custom 5'
-    # enable (+0x20000) and help (+0x40000) set their flag bits; numeric-looking text quoted
-    assert lines[8] == ('773198084 Ver Ver 1 1 0 0 1 1 1 2 0 "1.4" "" Custom 6 '
+    # enable (+0x20000) and help (+0x40000) set their flag bits. A text that looks like a
+    # number stands without quotation marks, as in the files TouchDesigner saves (ticket 260)
+    assert lines[8] == ('773198084 Ver Ver 1 1 0 0 1 1 1 2 0 1.4 "" Custom 6 '
                         '"me.par.On == 1" 1 "Shown on hover."')
+
+
+@pytest.mark.parametrize("text", ["5", "-5", ".5", "1e3", "5.", "0"])
+def test_a_text_that_looks_like_a_number_is_read_back_as_that_text(text):
+    """The builder quoted it so that the repo's own reader would not take it for the number
+    beside it. The reader goes by the place, so the one writer of a text is enough."""
+    pars, pages, problems = check_custom_pars(
+        {"custom_pars": [{"name": "Title", "style": "str", "default": text}]}, "c")
+    assert problems == []
+    written = cparm_text(pars, pages)
+    assert f' 2 0 {text} "" ' in written
+    assert parse_cparm(written)[1][0]["default"] == text
 
 
 def test_nested_custom_pages_keep_every_parameter():

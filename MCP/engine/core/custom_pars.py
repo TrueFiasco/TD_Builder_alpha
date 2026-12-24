@@ -437,14 +437,6 @@ def declared_names(op) -> set:
 # ---------------------------------------------------------------------------
 # Writing
 # ---------------------------------------------------------------------------
-def _q_text(s: str) -> str:
-    """A string-slot value: also quoted when it looks like a number, so the repo's reader
-    cannot mistake it for the numeric slot (TouchDesigner reads either form)."""
-    if re.match(r"^-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$", s):
-        return '"' + s + '"'
-    return _q(s)
-
-
 def code_of(rec) -> int:
     flags = 0x10 | (0x02 if rec["enable"] else 0) | (0x04 if rec["help"] else 0)
     word = (0x2e << 24) | (flags << 16) | (rec["layout"] << 8) | rec["code_style"]
@@ -461,7 +453,7 @@ def cparm_text(pars, pages) -> str:
             f += [str(cmin), _num_text(lo), _num_text(nlo), str(cmax), _num_text(hi),
                   _num_text(nhi)]
         for number, text in p["defaults"]:
-            f += ["2", _num_text(number), _q_text(text), '""']
+            f += ["2", _num_text(number), _q(text), '""']
         f.append(_q(p["page"]))
         if p["menu"]:
             names, labels = p["menu"]

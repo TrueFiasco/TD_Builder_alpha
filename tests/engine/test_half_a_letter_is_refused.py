@@ -185,11 +185,12 @@ def test_a_letter_in_two_halves_that_nobody_joined_is_no_letter_either():
 @pytest.mark.requires_kb
 def test_no_key_the_builder_reads_ends_in_pythons_own_error(tmp_path):
     """Every key of an operator the builder knows, also one it learns later: the half is
-    written nowhere, or the build stops before its first file."""
+    written nowhere, or the build stops before its first file. (``type`` and ``family``:
+    td_build_project has its own check of them before it calls a builder.)"""
     from meta_agentic.execution.toe_builder_bridge import _NODE_KEYS
     from meta_agentic.execution.tox_builder import ToxBuilder
     wrong = []
-    for key in sorted(_NODE_KEYS):
+    for key in sorted(_NODE_KEYS - {"type", "family"}):
         for node in (_op(), _comp(), _op("d", "text", "DAT")):
             for given in (CUT, [[CUT]], {"a": CUT}):
                 folder = tmp_path / str(len(wrong))

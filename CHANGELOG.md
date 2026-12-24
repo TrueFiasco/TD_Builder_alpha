@@ -822,6 +822,23 @@
   - The canonical file keeps `root_comp`, which it already read. Builder to builder gives the
     design back as it is, in the tool as on the command line.
   - `td_validate` and the build are not changed.
+- **A design `td_convert` gives back builds the same files** (ticket 239). Some designs were
+  converted without a word and came back as ones that do not build, or that build something else.
+  - *The root in front of an end* (`{"from": "project1/a", "to": "c"}`, at either end, or in front
+    of a helper DAT such as `project1/g_info`) came back as `/project1/project1/a`: "the source
+    'project1' names no operator". The conversion reads it by the build's own rule now
+    (`below_root` in `core/wires.py`, the one place for the build, `td_validate` and the
+    conversion).
+  - *A `path` that ends with another name than `name`*: the build reads the name alone, the
+    conversion took the end of the path. `"path": "/project1/m"` with `"name": "n"` came back as
+    `m`, and a wire from `n` then named nothing. The name counts in both now, also in
+    `td_validate`.
+  - *A `path` into another component* (`/project1/b/n`) is refused with the name and the path: the
+    build puts every operator of the design's own list at the top level.
+  - *A design with a `root_comp` of its own*, or with an operator called `project1`, came back with
+    wires the build cannot follow. What comes back has no root in front of a wire's ends any more.
+  - `scripts/design_corpus/there_and_back.py` converts every design of a corpus there and back,
+    builds both and compares the files; a test runs it over the hand-written designs.
 - **The skill's `offline.md` names the right script for an expanded folder** (ticket 187):
   `td_validate_expanded.py`, not `td_validate.py`, which takes a design and answered "Permission
   denied" for a folder. It has a row of its own for checking a design.

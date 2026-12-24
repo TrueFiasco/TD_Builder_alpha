@@ -39,8 +39,10 @@ referencing:
       scope: "Parent's sibling"
     - pattern: "op('../../name')"
       scope: "Grandparent's sibling"
-    - pattern: "op('./child/name')"
-      scope: "Child of child"
+    - pattern: "op('comp1/name')"
+      scope: "Child of a sibling component"
+    - pattern: "op('./name')"
+      scope: "Inside the operator itself (written from a component)"
     - pattern: "op('../sibling/child')"
       scope: "Cousin (sibling's child)"
 

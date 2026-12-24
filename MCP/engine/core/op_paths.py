@@ -21,7 +21,8 @@ parameter whose text finds no operator of the built file, with the text that fin
 operator of that name when the design has exactly one. A warning, never a refusal: a name
 may point at something the user adds later. Nothing is said where the design cannot tell:
 
-  - an expression, or a text the build writes as one (``param_values.is_expression``);
+  - an expression, or a text the build writes as one (``param_values.is_expression``),
+    but for the one name below;
   - a pattern or several names (``*``, ``?``, ``[...]``, ``^``, a space);
   - a text that leaves a ``.tox`` (its parent is the user's project) or that leaves the
     top level when the kind of file is not known, unless the design has an operator of
@@ -40,6 +41,12 @@ may point at something the user adds later. Nothing is said where the design can
     has a sentence of its own for it (``Parts.link_texts``, ticket 270), and one value gets
     one sentence.
 
+``/project1/ctrl`` is the one name that is judged in an expression, a uniform and the script
+of a DAT too, unless the built file is a .toe (ticket 283): there it finds the design's
+``ctrl``, in a ``.tox`` it finds nothing, or an operator of the project that loads it
+(``right_in_a_toe_only``). It has to be written out whole (``python_names.texts``), and the
+design has to have an operator there, or a component whose inside it does not write.
+
 A parameter given in two spellings is judged by the one a build writes, the last
 (``design.value_of``, ticket 211).
 
@@ -49,13 +56,15 @@ which knows the name a link parameter gives one).
 from __future__ import annotations
 
 import re
-from typing import Iterable, List, Optional, Sequence, Tuple
+from typing import Iterable, Iterator, List, Optional, Sequence, Tuple
 
+from . import custom_pars as _custom_pars
 from . import design as _design
 from . import menu_index as _menu_index
 from . import node_layout as _layout
 from . import param_names as _param_names
 from . import param_values as _values
+from . import python_names as _python
 from . import wires as _wires
 
 Path = Tuple[str, ...]
@@ -149,6 +158,28 @@ def leaves(operator: str, param: str, text: str, fix: str) -> str:
             f"'{operator}'; leave it only if the one meant is outside the component.")
 
 
+_NAMED_AT_MOST = 5      # names one sentence gives of a text that holds more of them
+
+
+def right_in_a_toe_only(operator: str, where: str, found: Sequence[Tuple[str, str]]) -> str:
+    """The warning for names that begin at the project of a .toe (ticket 283). ``where``:
+    what of ``operator`` holds them (``"top"``, ``the script in "content"``). ``found``: each
+    path with what finds the same operator in a .toe and in a .tox."""
+    def listed(items: List[str]) -> str:
+        if len(found) > _NAMED_AT_MOST:
+            items = items + [f"{len(found) - _NAMED_AT_MOST} more"]
+        return ", ".join(items[:-1]) + (" and " if len(items) > 1 else "") + items[-1]
+
+    shown, one = found[:_NAMED_AT_MOST], len(found) == 1
+    better = found[0][1] if one else listed([f"{fix} for '{path}'" for path, fix in shown])
+    return (f"'{operator}': {where} names {listed([repr(path) for path, _fix in shown])}, which "
+            f"{'is' if one else 'are'} right in a .toe only. A .tox holds no '{TOE_ROOT}': its "
+            f"component has the project's name and stands wherever it is loaded, so there "
+            f"{'the path finds' if one else 'the paths find'} nothing, or an operator of the "
+            f"project that loads it. Write {better}, which {'finds' if one else 'find'} the "
+            f"design's own in both.")
+
+
 def kb_index():
     """The KB's parameter records (``menu_index.installed``): empty without a KB."""
     return _menu_index.installed()
@@ -180,17 +211,76 @@ def _judged_text(owner: str, code: str, value) -> Optional[str]:
     return text
 
 
+def _expressions(name: str, value) -> Iterator[str]:
+    """Every text in one value of a design that the build writes as an expression: the value
+    itself, ``{"expr": ...}``, one component of a list, one item of a list of points or of
+    uniforms (whose ``expr`` may be a list or an object of components)."""
+    if isinstance(value, str):
+        if _values.is_expression(value, name) or _values.is_extension(name):
+            yield value
+    elif isinstance(value, (list, tuple)):
+        for one in value:
+            yield from _expressions(name, one)
+    elif _values.is_raw(value):
+        if _values.is_extension(name):      # its text is Python whichever way it is given
+            yield str(value[_values.RAW])
+    elif isinstance(value, dict):
+        given, inner = value.get("expr") or value.get("expression"), value.get("value")
+        mode = str(value.get("mode") or "").lower()
+        if not given and mode in ("expression", "expr"):
+            given = inner
+        if given:
+            each = given.values() if isinstance(given, dict) else \
+                given if isinstance(given, (list, tuple)) else [given]
+            yield from (text for text in each if isinstance(text, str))
+        elif mode != "constant":
+            yield from _expressions(name, inner)
+        for key, one in value.items():
+            if key not in ("expr", "expression", "value", "mode"):
+                yield from _expressions(name, one)
+
+
+def _names_given(owner: str, code: str, value) -> List[str]:
+    """The names a parameter that takes operators is given as a plain text."""
+    try:
+        value, expr, promote = _values.value_and_expr(owner, code, value)
+    except ValueError:
+        return []
+    if expr or not isinstance(value, str) or (promote and _values.is_expression(value, code)):
+        return []
+    return value.split()
+
+
+def _of_the_project(names: Iterable[str], here: Path, top: Path, there: set, unknown: set,
+                    python: bool) -> List[Tuple[str, str]]:
+    """[(name, what finds the same operator from ``here`` in any kind of file)] for each of
+    ``names`` that begins at a .toe's project and leads to an operator of the design."""
+    out = {}
+    for name in names:
+        target = finds((TOE_ROOT,), name) if name.startswith(f"/{TOE_ROOT}/") else None
+        if not target or target[0] != TOE_ROOT or _PATTERN.search(name):
+            continue
+        place = target[1:]
+        if place in there or any(place[:k] in unknown for k in range(1, len(place))):
+            fix = text_for(here, top + place)
+            out[name] = (f"'{fix}'" if not python else
+                         "parent()" if top + place == here[:-1] else f"op('{fix}')")
+    return list(out.items())
+
+
 def findings(tree, *, toe: Optional[bool] = None, index=None,
-             docked: Optional[Iterable[str]] = None, judged=()) -> List[str]:
+             docked: Optional[Iterable[str]] = None, judged=(), texts=()) -> List[str]:
     """One warning for each parameter of the design read as ``tree`` (``design.read``)
-    whose text finds no operator of the built file (``not_found``).
+    whose text finds no operator of the built file (``not_found``), and, unless that is a
+    .toe, for each parameter, expression and script that names one from ``/project1``.
 
     ``toe``: True for a .toe, False for a .tox, None when not known (td_validate with no
     ``meta.mode``): a text that leaves the top level is judged in a .toe only. ``index``:
     the KB's parameter records (``kb_index()`` when left out). ``docked``: the
     helper DATs the build docks, as paths below the top level (``node_layout.docked_paths``
     of the design when left out). ``judged``: {(id(a node of the design), parameter)} that
-    another check speaks of already. Advice only: a design this cannot read gives none."""
+    another check speaks of already. ``texts``: the texts of its DATs
+    (``design_parts.Parts.texts``). Advice only: a design this cannot read gives none."""
     index = kb_index() if index is None else index
     nodes = list(tree.walk())
     if docked is None:
@@ -206,20 +296,45 @@ def findings(tree, *, toe: Optional[bool] = None, index=None,
     top = (TOE_ROOT,) if toe else ("",)       # a .tox's own name in the user's project is unknown
     copies = _copies(nodes, top)
     out: List[str] = []
+
+    def said(node, where: str, names: Iterable[str], here: Path, python: bool = True) -> bool:
+        found = _of_the_project(names, here, top, there, unknown, python)
+        if found:
+            out.append(right_in_a_toe_only(node.rel_path, where, found))
+        return bool(found)
+
+    def in_python(node, name: str, value, here: Path) -> bool:
+        return said(node, f'the expression of "{name}"', (
+            text for source in _expressions(name, value)
+            for text in _python.texts(source, expression=True)), here)
+
     for node in nodes:
-        params = node.params_or_none()
+        params = node.params_or_none() or {}
+        here = top + node.scope + (node.name,)
+        uniforms = node.raw.get("uniforms")
+        if not toe and _begins_at_the_project(uniforms):
+            in_python(node, "uniforms", uniforms, here)
         if not params or not node.token:
             continue
         codes = _param_names.codes_given(params, node.token)
-        here = top + node.scope + (node.name,)
+        own = _custom_pars.declared_names(node.raw)
         last = {}         # given in two spellings: the last counts (design.value_of, ticket 211)
         for given in params:
             last[codes.get(given, str(given).lower())] = given
         for code, given in last.items():
-            if not takes_an_operator(index, node.token, code) \
-                    or (id(node.raw), code) in judged:
-                continue
             value = _design.value_of(params, code, codes)
+            takes = (given in _custom_pars.names_of_operators(node.raw) if given in own else
+                     takes_an_operator(index, node.token, code)) \
+                and (id(node.raw), code) not in judged
+            if not toe and _begins_at_the_project(value):
+                if takes and said(node, f'"{given}"', _names_given(node.rel_path, code, value),
+                                  here, python=False):
+                    continue
+                if not (given in own and isinstance(value, str)) \
+                        and in_python(node, str(given), value, here):
+                    continue
+            if not takes or given in own:
+                continue
             text = _judged_text(node.rel_path, code, value)
             if text is None:
                 continue
@@ -239,7 +354,17 @@ def findings(tree, *, toe: Optional[bool] = None, index=None,
             fix = text_for(here, top + same[0]) if len(same) == 1 else None
             out.append(not_found(node.rel_path, str(given), text, fix=fix,
                                  same_name=len(same)))
+    for text in () if toe else texts:
+        if text.kind == "text" and _begins_at_the_project(text.value):
+            said(text.node, f'the script in "{text.field}"', _python.texts(text.value),
+                 top + tuple(text.dat.split("/")[1:]))
     return out
+
+
+def _begins_at_the_project(value) -> bool:
+    """Somewhere in it stands a path that begins at a .toe's project: a quick look, before
+    anything is read as Python."""
+    return value is not None and f"/{TOE_ROOT}/" in str(value)
 
 
 def _copies(nodes, top: Path) -> List[Tuple[Optional[Path], str]]:

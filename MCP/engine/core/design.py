@@ -187,6 +187,38 @@ def unread_notes(design) -> List[str]:
     return notes
 
 
+# The sentence for a design that gives the size of a project and is not built as one.
+SIZE_OF_A_TOE = (
+    '"resolution" at the top of the design is the size of a .toe\'s project and has no effect '
+    'in a .tox. For a component of that size, put the operators into a Container COMP and give '
+    'it the parameters "w" and "h".')
+_A_SIZE = re.compile(r"\d+(\.\d+)?")
+
+
+def size_problem(network: dict) -> Optional[str]:
+    """The sentence for a ``"resolution"`` at the top of a design that is not two numbers, or
+    None (ticket 283). The .toe build took the first two things it held: ``"1920x1080"``
+    gave a project 1 wide and 9 high, and ``null`` ended the build in an internal error.
+    A number may be given as a text."""
+    if "resolution" not in network:
+        return None
+    given = network["resolution"]
+
+    def size(one) -> bool:
+        if isinstance(one, str):
+            return bool(_A_SIZE.fullmatch(one)) and float(one) > 0
+        return (isinstance(one, (int, float)) and not isinstance(one, bool)
+                and 0 < one < float("inf"))
+
+    if isinstance(given, (list, tuple)) and len(given) == 2 and all(map(size, given)):
+        return None
+    shown = "null" if given is None else kind_of(given) if isinstance(given, dict) else repr(given)
+    return (f'"resolution" at the top of the design is '
+            f'{shown if len(shown) <= 60 else shown[:57] + "..."}. It is the size of a .toe\'s '
+            f'project, its width and its height: "resolution": [1920, 1080]. Without the key a '
+            f'project has that size.')
+
+
 def not_an_object(design) -> str:
     """The sentence for a design that is no object at all (a list, a text, a number)."""
     return f"The design must be an object such as {DESIGN_FORM}; it is {kind_of(design)}."

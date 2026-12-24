@@ -1839,13 +1839,24 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
             folders = sorted({p.split("/")[0] + "/" if "/" in p else p for p in linked})
             parts.append(f"{', '.join(repr(f) for f in folders)} {where}, holding the "
                          f"{len(linked)} file(s) it links by relative path: {', '.join(linked)}")
-        if comps:
-            parts.append(f"the component file(s) it loads by path: {', '.join(comps)}")
-        for absolute, how in ((False, f"by relative path, {where}"),
-                              (True, "by a path that is not relative, which a copy of the "
-                                     "project on another machine does not find (copy them "
-                                     "into the project folder and name them by relative "
-                                     "path)")):
+        elsewhere = ("by a path that is not relative, which a copy of the project on another "
+                     "machine does not find (copy them into the project folder and name them "
+                     "by relative path)")
+        kinds = {c: _FILES.named("File", c) for c in comps}
+        far = [c for c, kind in kinds.items() if kind and kind[1]]
+        # Ticket 283: in a .tox the place is left out until it is read where TouchDesigner
+        # looks for the file from inside a loaded component.
+        near = [c for c, kind in kinds.items() if kind and not kind[1] and art.endswith(".toe")]
+        rest = [c for c in comps if c not in far + near]
+        if near:
+            parts.append(f"the {len(near)} component file(s) it loads by relative path, "
+                         f"{where}: {', '.join(near)}")
+        if rest:
+            parts.append(f"the component file(s) it loads by path: {', '.join(rest)}")
+        if far:
+            parts.append(f"the {len(far)} component file(s) it loads {elsewhere}: "
+                         f"{', '.join(far)}")
+        for absolute, how in ((False, f"by relative path, {where}"), (True, elsewhere)):
             items = [(f"the folder '{p}'" if style == "Folder" else f"'{p}'")
                      + f" ({', '.join(owners)})"
                      for p, (style, absl, owners) in named.items() if absl is absolute]
@@ -2819,14 +2830,15 @@ flags =  {self._flags_tokens(op, td_type)}parlanguage 0
                               toe=not as_tox)
         if parts.problems:
             raise ValueError(" ".join(parts.problems))
-        # a table given as null (ticket 215), a list with values left over (ticket 242)
-        for note in parts.notes + parts.left_over:
+        # a table given as null (ticket 215), a list with values left over (ticket 242), the
+        # size of a project where a component is built (ticket 283)
+        for note in parts.notes + parts.left_over + parts.unused_size:
             self._warn(note)
         for note in parts.link_texts:   # a text where a DAT is named (ticket 270)
             self._warn(note)
         self._parts = parts
-        # Ticket 219: a parameter whose text finds no operator of the file (td_validate's
-        # warning too); the build goes ahead.
+        # Ticket 219: a parameter whose text finds no operator of the file, ticket 283: a
+        # path only a .toe has (td_validate's warnings too); the build goes ahead.
         for w in parts.warnings:
             self._warn(w)
         return parts.design.network

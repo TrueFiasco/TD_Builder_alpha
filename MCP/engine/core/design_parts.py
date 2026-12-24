@@ -304,8 +304,11 @@ class Parts:
     ``docked_as``  {(id(an operator), suffix): name}: the helper DAT the build makes
                    under the name the operator's link parameter gives
     ``warnings``   one sentence for each parameter whose text finds no operator of the
-                   built file (core/op_paths.py, ticket 219): td_validate and both builds
-                   say them, and build the design
+                   built file (core/op_paths.py, ticket 219), and for each parameter,
+                   expression and script that names one by a path only a .toe has (ticket
+                   283): td_validate and both builds say them, and build the design
+    ``unused_size`` the sentence for a ``"resolution"`` at the top of the design, unless
+                   the built file is a .toe (ticket 283): a warning in both tools
     ``link_texts`` one sentence for each parameter that names a helper DAT and holds a
                    space or a bracket (ticket 270): the same, a warning in both tools
     """
@@ -320,6 +323,7 @@ class Parts:
         self.defaulted: Dict[int, str] = {}
         self.docked_as: Dict[Tuple[int, str], str] = {}
         self.warnings: List[str] = []
+        self.unused_size: List[str] = []
         self.link_texts: List[str] = []
         self._links_judged: set = set()     # {(id(node), link parameter)} of link_texts
         self._beside: Dict[int, dict] = {}
@@ -687,8 +691,9 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         parts.problems.extend(_names_not_taken(tree))
         from . import dat_files                      # it reads this module
         parts.problems.extend(dat_files.unusable(tree))
-        wrong = table_data_problem(tree.network.get("table_data"))
-        parts.problems.extend([wrong] if wrong else [])
+        for wrong in (table_data_problem(tree.network.get("table_data")),
+                      _design.size_problem(tree.network)):
+            parts.problems.extend([wrong] if wrong else [])
         parts.problems.extend(_same_name_problems(tree))
         parts.problems.extend(_unread_problems(tree))
         parts.problems.extend(_parent_problems(tree))
@@ -698,7 +703,10 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
         pass
     if not parts.problems:
         try:
-            parts.warnings = _op_paths.findings(tree, toe=toe, judged=parts._links_judged)
+            parts.warnings = _op_paths.findings(tree, toe=toe, judged=parts._links_judged,
+                                                texts=parts.texts)
+            if not toe and "resolution" in tree.network:
+                parts.unused_size = [_design.SIZE_OF_A_TOE]
         except Exception:  # noqa: BLE001 -- advice must never stop a build or a check
             parts.warnings = []
     return parts

@@ -122,6 +122,12 @@ class TDRulesValidator:
                 warnings.append(ValidationError(
                     code="OPERATOR_NOT_FOUND", stage="td_rules", severity="warning",
                     message=note, location="parameters", suggestion=None))
+            # The size of a .toe's project in a design that is built as a .tox, or may be
+            # (core/design.py, ticket 283): it has no effect there.
+            for note in getattr(network_json, "unused_size_findings", None) or []:
+                warnings.append(ValidationError(
+                    code="SIZE_NO_EFFECT", stage="td_rules", severity="warning",
+                    message=note, location="resolution", suggestion=None))
             # Operators wired below the inputs they need (core/wires.py, from the numbers
             # TouchDesigner reports): work in progress, so a warning, never an error.
             for note in getattr(network_json, "input_findings", None) or []:

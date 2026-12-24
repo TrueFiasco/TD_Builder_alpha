@@ -432,6 +432,17 @@ def declared_names(op) -> set:
             if isinstance(entry, dict) and isinstance(entry.get("name"), str)}
 
 
+# The styles whose value is the name of an operator.
+_OPERATOR_STYLES = {"object", "sop", "mat", "chop", "top", "dat", "panelcomp", "comp", "op",
+                    "pop"}
+
+
+def names_of_operators(op) -> set:
+    """The custom parameters an operator declares that take the name of an operator."""
+    pars, _pages, _problems = check_custom_pars(op, str(op.get("name") or "?"))
+    return {p["name"] for p in pars if p["style"] in _OPERATOR_STYLES}
+
+
 # ---------------------------------------------------------------------------
 # Writing
 # ---------------------------------------------------------------------------

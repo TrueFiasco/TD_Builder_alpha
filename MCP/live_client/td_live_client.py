@@ -29,6 +29,7 @@ import os
 import re
 import sys
 import json
+import codecs
 import secrets
 import contextvars
 import fnmatch
@@ -77,26 +78,61 @@ def _default_token_path() -> Path:
     return Path.home() / ".td_builder" / "api_token"
 
 
-def _resolve_token() -> Optional[str]:
-    """Resolve the shared secret: TD_API_TOKEN env → token file (per request, so a
-    token generated after this client started is still picked up).
+def _token_in(raw: bytes) -> str:
+    """The token in the bytes of a token file, "" when it is empty. ValueError for
+    anything else than one line of printable ASCII, saved as UTF-8 (with a byte order mark
+    or without) or as UTF-16 (Windows PowerShell's ``>``). The same rule as ``token_in``
+    of the TD side (MCP/td-webserver/modules/utils/auth.py)."""
+    wide = raw[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+    token = raw.decode("utf-16" if wide else "utf-8-sig").strip()
+    if not (token.isascii() and token.isprintable()):
+        raise ValueError("not a token")
+    return token
 
-    NEVER raises: any file-read error returns None. An exception in
-    TDClient.__aenter__ would surface as a non-graceful "Error: ..." string that
-    does not match the TD-down acceptance check, breaking the graceful path.
-    """
-    env = os.environ.get(TD_API_TOKEN_ENV)
-    if env and env.strip():
-        return env.strip()
+
+def _shown_path(path: Path) -> str:
+    """A path as an answer shows it: without the name of the account."""
     try:
-        path = _default_token_path()
-        if path.exists():
-            tok = path.read_text(encoding="utf-8").strip()
-            if tok:
-                return tok
-    except OSError:
-        pass
-    return None
+        return "~/" + path.relative_to(Path.home()).as_posix()
+    except (ValueError, RuntimeError):
+        return str(path)
+
+
+def _token_or_fault() -> Tuple[Optional[str], str]:
+    """``(token, "")``; ``(None, sentence)`` when there is one that cannot be used;
+    ``(None, "")`` when there is none. The variable TD_API_TOKEN first, then the file, read
+    per request, so a token written after this client started is still picked up."""
+    env = (os.environ.get(TD_API_TOKEN_ENV) or "").strip()
+    if env:
+        if env.isascii() and env.isprintable():
+            return env, ""
+        return None, (f"The environment variable {TD_API_TOKEN_ENV} holds no token: it must be one "
+                      "line of plain ASCII text. Correct it, or remove it so that the token file "
+                      "is read, and restart this client.")
+    path = _default_token_path()
+    try:
+        token = _token_in(path.read_bytes())
+    except FileNotFoundError:
+        return None, ""
+    except OSError as exc:
+        return None, (f"The token file {_shown_path(path)} could not be read "
+                      f"({exc.strerror or type(exc).__name__}). Check whether another program "
+                      "holds it and whether this account may read it; the next call reads it again.")
+    except ValueError:
+        return None, (f"The token file {_shown_path(path)} holds no token: it must be one line of "
+                      "plain ASCII text, saved as UTF-8 or UTF-16. Put TouchDesigner's token in it "
+                      "again, or delete it and restart TouchDesigner, which writes a new one.")
+    if not token:
+        return None, (f"The token file {_shown_path(path)} is empty. Restart TouchDesigner, which "
+                      "writes a new token.")
+    return token, ""
+
+
+def _resolve_token() -> Optional[str]:
+    """The shared secret, or None. A fault of the file is no exception here: the request
+    goes out without a token, so that an answer still tells whether TouchDesigner runs, and
+    ``_status_message`` and ``get_td_info`` say what is wrong with the file."""
+    return _token_or_fault()[0]
 
 
 _TLS_CONTEXT = None
@@ -420,6 +456,10 @@ def _status_message(response: httpx.Response) -> str:
     """Turn a non-200 response into a sentence that carries the status code."""
     code = response.status_code
     body = (response.text or "").strip()
+    fault = _token_or_fault()[1] if code == 401 else ""
+    if fault:
+        return ("TD Error (401): TouchDesigner refused the request, since it came without a token. "
+                + fault + (f" Body: {body}" if body else ""))
     if code == 401:
         return (
             "TD Error (401): TouchDesigner refused the request as unauthorized. Either the "
@@ -1739,7 +1779,9 @@ def _project_rows(project) -> str:
     if older:
         return f"| Project | {older} |\n"
     if project.get("withheld"):
-        return f"| Project | withheld ({project['withheld']}) |\n"
+        fault = _token_or_fault()[1]
+        return f"| Project | withheld ({project['withheld']}) |\n" + (
+            f"| Token | {fault} |\n" if fault else "")
     folder, name = project.get("folder"), project.get("name")
     where = "/".join(p for p in (folder, name) if p) or "never saved"
     rows = f"| Project file | {where} |\n"

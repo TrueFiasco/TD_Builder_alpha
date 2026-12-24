@@ -68,7 +68,7 @@ def path_problem(name, where: str = "", parent_form: bool = False) -> str:
     operator goes where that component's other operators are given (ticket 251). An
     underscore would put it beside the component, which then stays empty.
     ``parent_form``: the component's operators name it with ``"parent"`` (a component of
-    the top level); a list inside it would then be the second form, which is refused."""
+    the top level): the advice keeps to the form the design uses."""
     comps, op = path_parts(name)
     comp, last = "/".join(comps), comps[-1]
     inside = "".join(f" inside '{c}'" for c in reversed(comps[:-1]))

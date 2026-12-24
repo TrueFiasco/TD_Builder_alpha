@@ -53,6 +53,10 @@ defines stays the reference stage's, PR #57):
   * an unknown palette name        → ERROR with the nearest names (the build refuses it,
                                      wired or not);
   * parameter values on a palette  → WARNING: the builder does not apply them.
+Those two hold at every depth, as in the build (ticket 217): a palette reference inside a
+component is judged by them too, with the path the build gives it as the location
+(``FormatConverter.from_builder`` keeps them as ``nested_palettes``). Its wires are judged
+by the converter, at every depth, by the build's rules (core/wires.py).
 
 REGISTRY: the merged shipped + user registry (``core.component_registry``), the same merge
 the builder reads, re-read whenever either file changes — so a component registered while the
@@ -69,6 +73,7 @@ from pathlib import Path as _Path
 
 sys.path.insert(0, str(_Path(__file__).parent.parent))
 
+from core import design as _design  # noqa: E402
 from core.component_registry import (  # noqa: E402
     connectors, load_registry, palette_param_drop_message, unknown_component_message)
 from core.models import StageReport, TDNetwork, ValidationError  # noqa: E402
@@ -236,6 +241,37 @@ class ComponentSourceValidator:
                                     self._norm_identity(c.get("to") or c.get("target"), root)))
         return components, connections
 
+    def _nested_palettes(self, network_json) -> list:
+        """(path, name, interface) for every palette reference below the top level: the ones
+        ``from_builder`` kept on a converted network, else the builder dict's own, read
+        the way the build reads it (core/design.py). A dict no reader can walk has none
+        here; the build names what is wrong with it."""
+        if isinstance(network_json, TDNetwork):
+            return [(p["path"], p["name"], p["interface"])
+                    for p in getattr(network_json, "nested_palettes", None) or []]
+        if not isinstance(network_json, dict):
+            return []
+        meta = network_json.get("meta") if isinstance(network_json.get("meta"), dict) else {}
+        root = str((network_json.get("metadata") or {}).get("root_comp") or "project1")
+        top = {id(o) for key in ("operators", "containers")
+               for o in (network_json.get(key) or []) if isinstance(network_json.get(key), list)}
+        try:
+            as_tox = (str(meta.get("mode") or "").strip().lower() != "toe"
+                      and _design.uses_parent_form(network_json))
+            found = []
+            for node in _design.read(network_json, as_tox=as_tox, root=root).in_design_order():
+                raw = node.raw
+                if id(raw) in top or not isinstance(raw, dict) or not raw.get("palette"):
+                    continue
+                dropped = sorted({str(k) for key in ("parameters", "params", "expressions")
+                                  if isinstance(raw.get(key), dict) for k in raw[key]})
+                found.append(("/" + node.path, node.name, self._interface(
+                    {"kind": "palette", "palette": raw["palette"], "dropped_params": dropped},
+                    node.name)))
+            return found
+        except Exception:  # noqa: BLE001 -- see the docstring
+            return []
+
     @staticmethod
     def _norm_identity(path, root: str) -> str:
         """Canonical component identity for an operator path OR a connection source: drop
@@ -308,8 +344,10 @@ class ComponentSourceValidator:
 
         components, connections = self._components_and_connections(network_json)
 
-        # Per component: a palette name nobody registered, parameters the build drops.
-        for ident, iface in components.items():
+        # Per component, at every depth: a palette name nobody registered, parameters the
+        # build drops.
+        for ident, name, iface in [*((i, i, f) for i, f in components.items()),
+                                   *self._nested_palettes(network_json)]:
             if iface.get("kind") != "palette":
                 continue
             if not iface.get("known"):
@@ -317,7 +355,7 @@ class ComponentSourceValidator:
                     or f"Unknown palette component '{iface.get('palette')}'.", ident)
             if iface.get("dropped_params"):
                 add("warning", "PALETTE_PARAMETERS_DROPPED", palette_param_drop_message(
-                    iface.get("palette"), ident, iface["dropped_params"]), ident)
+                    iface.get("palette"), name, iface["dropped_params"]), ident)
 
         unchecked: dict[str, list[str]] = {}
         into: dict[str, dict] = {}

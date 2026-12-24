@@ -53,6 +53,12 @@ If nothing loads (a broken module, or an old `.tox` with no embedded copy), ever
 route answers **503** with a sentence naming each place it looked and the error —
 not TouchDesigner's bare 404.
 
+Since MCP API 1.22.0 only the `.py` and `.yaml` files of a `modules` folder are read, and
+no hidden one: a `.DS_Store`, a `Thumbs.db` or an editor's backup in it stopped the
+component before. A module file that is not UTF-8 text is named with its full path. The
+copy in the `.tox` does not step in for a folder that is there and broken: edits in that
+folder would then be without effect, and nobody would see why.
+
 ## Updating
 
 Which of the two you need depends on where the component in your project gets
@@ -215,6 +221,22 @@ lets some scripts through whose save can land on a file that is there, and refus
 safe save in the `else` arm of an `if`. Nothing in the client says so: swap the
 component.
 
+A component older than 1.22.0 gives the minimum, maximum and average of a channel's first
+1,000 samples as those of the channel (the client says so after such a capture), and sends
+every column of a captured table. It does not say which edits a checkpoint misses, tries its
+restore copy once and never removes an old one, and lets TouchDesigner find out that a folder
+cannot be written. It does not name the open project in an edit's answer, so the client cannot
+tell that another one was opened. It lets a method like `clear` through on its own nodes, which
+cuts the connection, and takes `args` given as a text letter by letter. It does not name or
+record a node that was made before something failed, nor record a wire that changed in an edit
+that failed. It reads a relative `project.save` path in every folder the project can be in,
+however many (see "`project.save()` in a script"): each save that may not have run and goes into
+a subfolder of its own doubles them, so a script with twenty such saves can stop TouchDesigner
+for minutes before it runs. Until the component is swapped, give such saves their full path. It
+refuses every call when the token file is saved as UTF-16 or with a byte order mark, and writes
+a new token over a file it cannot read for a moment at start (see `MCP/COMM_LAYER.md`). Except
+for the capture nothing in the client says so: swap the component.
+
 What is said above is in rows in `MCP/live_client/bridge_contract.py`: the version, what
 in a reply shows the gap, and the sentence the client says (or that it says nothing).
 `tests/unit/test_bridge_contract.py` checks two things about this section: a version
@@ -308,6 +330,10 @@ runs. The largest request the tools sent in 22,675 recorded live calls was a
 TouchDesigner's environment changes the limit (read on every request). The live
 client reads the same variable and does not send a larger body, so it also
 protects a component older than 1.11.0. The code is `modules/utils/request_limit.py`.
+
+Since MCP API 1.22.0 a body that is not JSON (cut off, or no JSON at all) is refused as
+that, and so is JSON that is not an object. Before, it counted as an empty body and the
+answer was "Missing required parameter: nodePath".
 
 What the Web Server DAT does before the component sees a request (measured on
 2025.33550): its own threads read the whole request, then the callback runs on
@@ -524,6 +550,11 @@ disconnects one input of a node, as one undo step named
   this component, and a wire TouchDesigner will not make (the answer names both
   families).
 - The answer lists the node's inputs as read back after the change.
+- An edit that fails and has changed the input all the same (TouchDesigner set the wire and
+  then raised, or the old wire is gone): the answer says "The input CHANGED" with what it
+  held before and holds now, and since MCP API 1.22.0 `get_mutation_status` shows the edit
+  with the outcome `error` and counts the project as edited. A disconnect that raises is
+  answered the same way.
 
 Several wires at once stay a job for one `execute_python_script`.
 
@@ -556,6 +587,30 @@ picture and removes it. Since MCP API 1.20.0 the component remembers the viewers
 An older component left such a viewer in the project until the same operator was captured
 again. After a reload of the component or a restart the list is empty; a viewer from before
 is removed at the next capture of the same operator, by its name.
+
+## Upper limits of a capture
+
+Since MCP API 1.22.0 what one capture can ask for has a limit. The client's tool texts name
+them, client and component refuse a larger number, and nothing is captured then:
+
+| What | Limit |
+|---|---|
+| `resolution` of `capture_op_viewer` and `capture_top_output` | 4096 |
+| `depth` of `capture_network_layout` | 10 levels |
+| rows and columns shown of a DAT table | 100 and 50 |
+| characters shown of a DAT's text | 5,000 |
+
+A DAT over its limit is not refused: the answer shows the start, gives the whole size in
+`cut`, and the client says how much is left out. `resolution="original"` gives a TOP in its
+own size, also above 4096.
+
+## The numbers of a CHOP
+
+`capture_op_viewer` gives each channel's minimum, maximum and average. Since MCP API 1.22.0
+they are those of all its samples, read at once with `Channel.numpyArray()`; before, only
+the first 1,000 were read and nothing said so. `min_max_avg_of` says what the numbers cover.
+Where that read fails the first 1,000 samples are read one by one, and the channel says
+"the first 1,000 of 5,000 samples".
 
 ## Overlapping nodes in the layout capture
 
@@ -673,6 +728,33 @@ Measured on TouchDesigner 2025.33070: creating 100 nodes in one step costs no
 measurable time over creating them with no step, and one Ctrl+Z removes all of
 them.
 
+## The open project in an edit's answer
+
+Since MCP API 1.22.0 every edit's answer holds `openProject`, the file that is open
+(`<folder>/<name>`). The client remembers the last one it was told (by an edit, `get_td_info`
+or `save_td_project`) and says so when an edit went into another project: "Another project is
+open than at the last call". Before, an artist who opened a second project got the edits meant
+for the first, and no answer showed it. The next numbered file in the same folder is the same
+project. The client looks after the edit, not before it: it does not hold an edit back.
+
+## Checkpoints and restore copies
+
+`save_td_project()` copies the last saved file; it does not save the open project. Since MCP
+API 1.22.0 the answer says which work is not in the copy: "3 edits made with these tools since
+that save are not in it" (`edits_not_in_copy`), or that the open project has unsaved work. The
+edits are counted from the last change of the file on disk, so a save by hand starts a new count.
+
+The copy made by itself before the first edit of a session goes to
+`~/.td_builder/restore_points`. Since MCP API 1.22.0:
+
+- One that failed is tried again at the next edit; before, a file that was held for a moment
+  left the whole session without one. After a slow failure the next try waits 20 times as long
+  as it took, so the edits stay quick. `get_mutation_status` gives in `at_seq` the edit the
+  copy was made at.
+- After a new copy, those older than 30 days are removed. Only files with the name this
+  component gives them are (`<project>.<16 hex digits>.toe`, and the `.tmp` of one cut short);
+  a checkpoint that was asked for stays.
+
 ## Saving to the next numbered file
 
 `save_td_project(mode="increment")` saves the open project to `<name>.<N>.toe`,
@@ -693,6 +775,10 @@ The file really written is still read back from the project, and the answer
 names it if it is not the one asked. A component older than 1.10.0 leaves the
 preference on, so the number can be one higher than asked; the client says so
 after each save.
+
+Since MCP API 1.22.0 a folder in which no file can be made is found out before the save, by
+making and removing a small file there. What TouchDesigner itself does with such a save, an
+error or a dialog that stops every later request, is not measured.
 
 A preference that reads as nothing or as a word (not a number) is left alone
 since MCP API 1.15.0: it is not switched off for the save and not written back.
@@ -748,6 +834,13 @@ each save against the disk as it was then):
   and 1.17.0 kept one folder, that of the last save they had read: a save in a
   `try` body or a handler moved it for good, and one in a branch, a loop or a
   function did not count.)
+- **At most 32 folders.** The guard runs before the script, on TouchDesigner's main
+  thread, and asks the disk in each of those folders. Since MCP API 1.22.0, when the
+  project can be in more than 32, a relative path is refused without asking, and the
+  refusal says to give the full path: that is read in one place, however many saves
+  there are. Before, saves that may not have run and go into a subfolder of their own
+  each doubled the folders: ten of them asked the disk 1,023 times, twice that with the
+  preference on. A script without a save is read once and left alone.
 - **Which saves have run.** Since MCP API 1.21.0 the same rule holds at every depth:
   the statements of one block run one after the other, so a save has run by the time
   the next one in its block does. A block that may not run, or not to its end, leaves
@@ -772,6 +865,9 @@ each save against the disk as it was then):
   project.save in this script writes` the file. A save that may not have run, or ran
   under a preference that is not known, may have written nothing or another name: the
   refusal says `another project.save in this script may write` it.
+- **A chain of hundreds of `elif` or `case` arms that save** is refused with that
+  reason: the guard reads each arm inside the one before it and stops at Python's
+  recursion limit. (1.21.0 ended in an internal error there, before the script ran.)
 - **`project.save(None)`** and `path=None` are refused as a save with no path.
   That TouchDesigner takes `None` as no path is **not measured**: if it does, the
   measurement is the save this guard exists to stop.
@@ -816,6 +912,10 @@ Script execution failed: 'speed' (KeyError at line 2 in read(): `return d['speed
 What Python says stands at the front, because the live client looks for a name that is not
 defined there and adds how to import it. An older component gave that text alone: `'speed'`
 for a `KeyError`, nothing at all for a bare `assert`, and never a line.
+
+Since MCP API 1.22.0 `exec_node_method` refuses `args` that are not a list and `kwargs` that
+are not an object. A text was taken letter by letter before: `"abc"` called the method with
+three arguments.
 
 A method called with `exec_node_method` that raises is answered with its name and the kind
 of the error (`/project1/noise1.cook() raised TypeError: ...`). "Handler argument mismatch"
@@ -978,6 +1078,16 @@ TouchDesigner is asked and gives the legal form (`noise_1`), and names the node
 that already carries it when there is one. `noise/1` is refused by TouchDesigner
 too, though `tdu.legalName` leaves it alone; that answer is still TouchDesigner's.
 
+## A node that was made before something failed
+
+Since MCP API 1.22.0 a `create_td_node` that fails after TouchDesigner made the node (its
+position raises, or it cannot be read back) says "/project1/noise1 (noiseTOP) was created, but
+what came after it raised ...", with its position and the parameters set and not set by then,
+and not to create it again. `get_mutation_status` shows the edit with the outcome `error`, and
+the project counts as edited. Before, the answer held the error alone, without the path, and
+nothing was recorded. A position outside -2147483648 to 2147483647 is refused before anything
+is made: measured on 2025.33550, `nodeX = 3000000000` raises `OverflowError`.
+
 ## The node tools leave this component alone
 
 Since MCP API 1.10.0 the node tools refuse to change the component serving the
@@ -989,6 +1099,12 @@ looked like TouchDesigner hanging. The answer says why and that nothing changed;
 reading it still works. A script can still do it, and the skill says not to:
 change the component by hand. A component older than 1.10.0 does what it is
 told.
+
+Since MCP API 1.22.0 `exec_node_method` also refuses the methods that change what a DAT holds
+(`clear`, `write`, `load`, `appendRow`, `deleteCol` and the like) and those that do what the
+other node tools refuse there (`create`, `copyOPs`, `loadTox`, `setInputs`, `resetPars`):
+`clear` on the component's own callbacks DAT cut the connection as `destroy` did. The list is
+`_BRIDGE_UNSAFE_METHODS` in `modules/mcp/services/api_service.py`; it is not a sandbox.
 
 Since MCP API 1.16.0 `update_td_node_parameters` also refuses to switch
 `allowCooking` off on a component that holds this one: with the default install

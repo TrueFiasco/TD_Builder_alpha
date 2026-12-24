@@ -210,6 +210,18 @@
   such a `.tox` stops on the same dialog. That dialog is why the number must never be
   newer than the TouchDesigner that opens the file. A comment at the number lists what
   to measure before it is ever raised.
+- **The experts' texts give a menu's value as the menu's word** (ticket 223, first part;
+  expertise data, a prompt and two skill lines; no KB build input). The DAT to CHOP pattern
+  asked for whole numbers ("INTEGER REQUIRED", `output: 2`), against the first rule every
+  session gets, and neither `td_validate` nor a build objects to one yet. Now it says
+  `chanpercol`, `names`, `ignored`. Held against the KB's menu lists, more was wrong: the
+  Math CHOP's `chanop=7` was called "normalize" (there is no such entry, number 7 is
+  `max`) and its `match` had the two numbers swapped; the Composite TOP listed its words by
+  number; `perlin` and `simplex` (Noise TOP), `rms` (Analyze CHOP), `ignore` and `mono` are
+  no words of their menus. A Math CHOP has no clamp: that is the Limit CHOP. In the skill, a
+  plain assignment in a script ends an expression (`errors-and-symptoms.md`), and a POP is
+  read by its `points()`, not by a POP to CHOP (`live.md`). Tests:
+  `tests/unit/test_guidance_menu_words.py`.
 - **The Python expert's extension patterns** (ticket 120, the expertise half of ticket 46;
   expertise data only, no skill text, no KB build input). `Agents/expertise/td_python.yaml`
   gains what a live check on TouchDesigner 2025.33550 found about extensions and the KB
@@ -1513,6 +1525,28 @@
   - A component older than 1.21.0 judges as before, and the client cannot tell from a reply: swap the
     component. What the guard still does not see is listed in the README, and a test holds the list
     to the code.
+- **Live bridge, MCP API 1.22.0: the save guard does not hold TouchDesigner up** (ticket 221,
+  found while ticket 184 was reviewed). `execute_python_script` reads a script's `project.save`
+  calls before it runs the script, on TouchDesigner's main thread, and asks the disk whether a
+  relative path is there in every folder the project can be in by then.
+  - **A relative path is read in 32 folders at most.** With more the script is refused, and the
+    refusal says to give the full path. Since 1.18.0 each save that may not have run and goes into
+    a subfolder of its own (`if k: project.save('r1/b.7.toe')`) doubled the folders: ten such saves
+    asked the disk 1,023 times, twice that with the Increment Filename preference on, and twenty
+    would have asked it a million times. Now ten ask 63 times and are refused.
+  - **The folders for functions are worked out once.** 1.21.0 did it again for every function:
+    15 functions with such a save beside saves into 15 folders asked the disk 3,855 times. They are
+    refused now, without asking.
+  - **The price:** a script that the limit refuses went through before, after its wait. Five
+    functions that each save into a subfolder of their own, beside saves into five other folders,
+    are already too many (36 folders). With full paths they go through, in any number.
+  - **A script without a save is walked once**, whatever its length. 1.21.0 walked it several times
+    and looked for a change of the preference in every statement again: 204 walks for 300 lines. A
+    script that saves and leaves the preference alone is walked four times.
+  - **A chain of hundreds of `elif` or `case` arms that save** is refused with that reason. 1.21.0
+    ended in an internal error there, before the script ran; 1.20.0 let such an `elif` chain through.
+  - The guard refuses nothing less than before. A component older than 1.22.0 does as before, and
+    the client cannot tell from a reply: swap the component.
 - **Live bridge, MCP API 1.18.0: the folder a script's relative save is read in, and the
   GLSL stage in use** (ticket 135: findings 46 and 47 of the code review of range 8, both
   of which came in with 1.16.0; rebuilt `mcp_webserver_base.tox`, swap or reload the
@@ -1745,6 +1779,22 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **`td_validate` names a palette name nobody registered at every depth, as the build does**
+  (ticket 217). `{"name": "pal", "palette": "nosuchthing"}` was refused by both tools at the
+  top level, and inside a component (in `operators` or `containers`, at any depth) only by
+  the build: `td_validate` said the design was valid. It now refuses it there in the build's
+  sentence, with the nearest names, one error for each such component, and with the path the
+  build gives it (`/project1/c/pal`) as the `location`. The warning that parameter values on a
+  palette reference are not applied is given at the same depths. (Wires into and out of a
+  palette component were judged at every depth already.)
+- **One name in two parents of the `"parent"` form is two operators for `td_validate` too**
+  (ticket 217, pull request 287). A `.tox` build writes `a` in `p` and `a` in `q` as `p/a` and
+  `q/a`. `td_validate` refused the design as "Duplicate operator path: '/a' appears 2 times",
+  and checked the custom parameters of one `a` against the other's list ("Parameter 'Speed'
+  does not exist for COMP:base"). It now counts each operator where the build writes it. One
+  name twice in one parent, and any of these designs read as a `.toe`, are still refused by
+  both tools in one sentence. Proof: 8,784 designs, 6 moved from refused to valid, all of
+  this shape.
 - **The live tools never send the bridge token through a proxy** (ticket 182). With a proxy
   set in the environment (`HTTP_PROXY`, `ALL_PROXY`) or switched on in the Windows settings,
   each live call went to that proxy first, in plain text, with the token and the script in
@@ -1761,6 +1811,55 @@
   Anything else is not sent as a token; the answer names the file (or `TD_API_TOKEN`), says
   what is wrong and what to do, and never shows what is in it. The same for a file that is
   empty or cannot be read. `get_td_info`, which needs no token, says it in a row of its own.
+- **TouchDesigner reads the same token files, and never writes over one that is there**
+  (ticket 198, the component's half; MCP API 1.22.0, rebuilt `mcp_webserver_base.tox`, swap or
+  reload the component as the README says). A file it could not read for a moment at start (a virus
+  scanner, a sync tool) counted as missing: a new token was written over the shared one, and
+  every client with the old one was refused. A file in UTF-16 or with a byte order mark
+  refused every call, without a word on the textport. Now the component reads what the client
+  reads, tries a held file a few times, and leaves it as it is when that does not help. The
+  textport names the file and the reason, and a later call with a token reads it again, so no
+  restart is needed. A new file is written beside its place and moved there only when there
+  is none, so two TouchDesigners that start together use one token; on Mac and Linux it is for
+  its owner only from the start (the rights were narrowed afterwards). A token shorter than 16
+  characters gets one warning on the textport.
+- **The numbers of a CHOP are those of all its samples, and a capture has upper limits**
+  (ticket 199, the rest of it; MCP API 1.22.0). `capture_op_viewer` gave the minimum, maximum and average of a
+  channel's first 1,000 samples as those of the whole channel. All samples are read now; where
+  that cannot be done the answer says "the first 1,000 of 5,000 samples". `resolution` goes up
+  to 4096 and `depth` of `capture_network_layout` up to 10; more is refused by client and
+  component with the limit in the sentence. A DAT shows its first 100 rows, 50 columns and
+  5,000 characters, and the answer says what was left out (the columns had no limit).
+- **Checkpoints and restore copies say and do what one expects** (ticket 201, findings 11 and
+  16 to 18 of the live bridge review; MCP API 1.22.0).
+  - The answer to a checkpoint says that it holds the last saved file, and how many edits made
+    since then are not in it. It read like a copy of the open project before.
+  - The copy made before the first edit of a session is tried again at the next edit when it
+    failed; one held file left the whole session without it. Copies older than 30 days are
+    removed after a new one, only those with the component's own name; nothing removed them.
+  - `save_td_project(mode="increment")` finds out before the save that no file can be made in
+    the folder, and saves nothing.
+- **The bridge's own nodes are closed to every method that changes them** (ticket 201, finding
+  12; MCP API 1.22.0). `exec_node_method` refused `destroy` on them and let `clear` on the component's callbacks
+  DAT through, which cut the connection as well.
+- **An edit's answer names the node, and says when another project is open** (ticket 201,
+  finding 20; MCP API 1.22.0). "Updated 1 parameters, read back as asked." did not say of what. When another
+  project had been opened in TouchDesigner since the last call, the edits meant for the first
+  went into it and no answer showed it.
+- **An edit that fails half-way is named and recorded** (ticket 194, the component's half; MCP
+  API 1.22.0). When something failed after `create_td_node` had made the node (a position
+  TouchDesigner cannot hold), the answer was an error without the node's path, and
+  `get_mutation_status` knew of no edit. Now it names the node, its position, the parameters set
+  by then, and says not to create it again. A wire that changed although the edit failed is
+  recorded the same way, also for a disconnect. A position outside 32 bits is refused before
+  anything is made.
+- **Requests and files the component cannot use are named** (ticket 201, findings 13, 22, 23 and
+  25; MCP API 1.22.0). A `.DS_Store` or `Thumbs.db` in the `modules` folder stopped the component with a decoding
+  error; only `.py` and `.yaml` files are read now, and one that is not UTF-8 is named. `args`
+  given as a text called the method letter by letter; anything but a list is refused, and so are
+  `kwargs` that are no object. A body that is not JSON was answered with "Missing required
+  parameter". The callbacks file from before the standalone component wrote its error where
+  TouchDesigner does not read it.
 - **The skill lint sees every file of a skill folder, and installs nothing it did not see**
   (ticket 147, code review of 23 December 2026, finding 52; lint, installer and tests, no
   guidance text). The folder rules of ticket 114 read `.md` files only, so a `.txt`,

@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -35,10 +36,24 @@ print("|".join(s._enhanced_search("q", 7, True, 1)["relationships"]))
 """
 
 
-@pytest.mark.parametrize("seed", ["1", "2", "3"])
-def test_related_operators_are_those_of_the_best_hits(seed):
+SEEDS = ["1", "2", "3"]
+
+
+def _search(seed: str) -> subprocess.CompletedProcess:
     env = dict(os.environ, PYTHONHASHSEED=seed, PYTHONIOENCODING="utf-8")
     script = REPO / "MCP" / "server_core" / "search" / "unified_search.py"
-    out = subprocess.run([sys.executable, "-c", _SEARCH, str(REPO), str(script)],
-                         env=env, capture_output=True, text=True, timeout=120)
+    return subprocess.run([sys.executable, "-c", _SEARCH, str(REPO), str(script)],
+                          env=env, capture_output=True, text=True, timeout=120)
+
+
+@pytest.fixture(scope="module")
+def searches():
+    """A fresh Python for each seed, all three at the same time."""
+    with ThreadPoolExecutor(len(SEEDS)) as pool:
+        return {seed: pool.submit(_search, seed) for seed in SEEDS}
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_related_operators_are_those_of_the_best_hits(searches, seed):
+    out = searches[seed].result()
     assert out.stdout.strip().splitlines()[-1:] == ["Noise TOP|Level TOP|Blur TOP"], out.stderr[-800:]

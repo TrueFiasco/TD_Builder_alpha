@@ -10,6 +10,7 @@ This module provides utilities to:
 
 from dataclasses import dataclass, field
 import inspect
+import json
 import traceback
 from typing import Any, NamedTuple, Optional, Protocol
 
@@ -179,6 +180,21 @@ class RequestHandler(Protocol):
 	def __call__(self, **kwargs) -> Result: ...
 
 
+def _read_body(body) -> tuple:
+	"""``(the request body as a dict, None)``, or ``(None, why it is none)``. Read here,
+	once for every route: the handlers took a body they could not read for an empty one and
+	said that a parameter was missing."""
+	try:
+		read = json.loads(body) if isinstance(body, (str, bytes)) else body
+	except ValueError as e:
+		# Without the text itself: it can hold a script.
+		return None, f"The request body is not JSON ({e}). Nothing was done."
+	if not isinstance(read, dict):
+		return None, ("The request body must be a JSON object, not a "
+					  f"{type(read).__name__}. Nothing was done.")
+	return read, None
+
+
 class OpenAPIRouter:
 	"""
 	Router that uses OpenAPI schema to route requests to appropriate handlers
@@ -321,12 +337,14 @@ class OpenAPIRouter:
 
 			params = {**match.path_params, **query_params}
 
+			error_msg = None
 			if method.upper() in ["POST", "PUT", "PATCH"] and body:
-				params["body"] = body
-
-			misfit = _misfit(handler, params)
-			if misfit is not None:
-				error_msg = f"Handler argument mismatch: {misfit}"
+				params["body"], error_msg = _read_body(body)
+			if error_msg is None:
+				misfit = _misfit(handler, params)
+				if misfit is not None:
+					error_msg = f"Handler argument mismatch: {misfit}"
+			if error_msg is not None:
 				log_message(error_msg, LogLevel.ERROR)
 				return error_result(
 					format_error(error_msg, ErrorCategory.VALIDATION),

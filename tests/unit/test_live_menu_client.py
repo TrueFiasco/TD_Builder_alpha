@@ -246,7 +246,7 @@ def test_an_engine_file_that_cannot_be_loaded_stops_no_write(kb, monkeypatch):
     assert live._menu_hints() == {}
     assert live._menu_rule() is None
     said = text(update({"antialias": "aa8"}, updated("antialias", menuRule=RULE + 5)))
-    assert said == "Updated 1 parameters, read back as asked."
+    assert said == f"Updated 1 parameters on {NODE}, read back as asked."
 
 
 def test_the_kb_file_is_the_one_paths_names():
@@ -280,9 +280,9 @@ def test_the_engine_modules_the_live_server_loads_need_only_the_standard_library
 # =============================================================================
 
 def test_nothing_is_added_when_no_menu_was_involved():
-    assert text(update({"seed": 2, "name": "x"})) == "Updated 2 parameters, read back as asked."
+    assert text(update({"seed": 2, "name": "x"})) == f"Updated 2 parameters on {NODE}, read back as asked."
     assert text(update({"type": "sparse"}, updated("type", menuChecked=1))) == (
-        "Updated 1 parameters, read back as asked.")
+        f"Updated 1 parameters on {NODE}, read back as asked.")
 
 
 def test_a_value_written_as_another_word_has_its_line():
@@ -292,7 +292,7 @@ def test_a_value_written_as_another_word_has_its_line():
     said = text(update({"wavetype": "Sine", "antialias": 3, "seed": 2},
                        updated("wavetype", "antialias", "seed", menuChecked=2,
                                menuRepaired=repaired)))
-    assert said == ("Updated 3 parameters, read back as asked.\n"
+    assert said == (f"Updated 3 parameters on {NODE}, read back as asked.\n"
                     "wavetype: 'Sine' written as 'sin' (the label of that word).\n"
                     "antialias: 3 written as 'aa4' (position 3 of the menu; write the word).")
 
@@ -319,7 +319,7 @@ def test_create_says_the_same_about_its_parameters():
 def test_a_report_of_repairs_that_is_not_one_adds_nothing():
     for odd in (None, [], "x", {"wavetype": "sin"}):
         assert text(update({"seed": 2}, updated("seed", menuRepaired=odd))) == (
-            "Updated 1 parameters, read back as asked.")
+            f"Updated 1 parameters on {NODE}, read back as asked.")
 
 
 # --- an older component --------------------------------------------------------------
@@ -334,7 +334,7 @@ def _older(reply: dict) -> dict:
     {"wavetype": "Sine"}, {"antialias": 3}, {"seed": 2.5, "wavetype": {"mode": "constant", "val": "x"}}])
 def test_an_older_component_is_said_not_to_check_a_word_or_a_whole_number(properties):
     said = text(update(properties, _older(updated(*properties))))
-    assert said == f"Updated {len(properties)} parameters, read back as asked.\n{OLDER}"
+    assert said == f"Updated {len(properties)} parameters on {NODE}, read back as asked.\n{OLDER}"
     said = text(create(properties, _older(created(report(*properties)))))
     assert f"read back as asked.\n{OLDER}\nPlaced at" in said
 
@@ -344,7 +344,7 @@ def test_an_older_component_is_said_not_to_check_a_word_or_a_whole_number(proper
     {"wavetype": {"raw": "Sine"}}, {"seed": 0.5, "on": False}])
 def test_an_older_component_is_not_mentioned_where_no_menu_value_can_be(properties):
     said = text(update(properties, _older(updated(*properties))))
-    assert said == f"Updated {len(properties)} parameters, read back as asked."
+    assert said == f"Updated {len(properties)} parameters on {NODE}, read back as asked."
     assert OLDER not in text(create(properties, _older(created(report(*properties)))))
 
 
@@ -376,7 +376,7 @@ def _other_rule(theirs, older) -> str:
 
 def test_a_component_with_an_older_rule_is_named():
     said = text(update({"wavetype": "sin"}, updated("wavetype", menuChecked=1, menuRule=RULE - 1)))
-    assert said == ("Updated 1 parameters, read back as asked.\n"
+    assert said == (f"Updated 1 parameters on {NODE}, read back as asked.\n"
                     + _other_rule(RULE - 1, "the component"))
 
 
@@ -388,7 +388,7 @@ def test_a_component_with_a_newer_rule_names_the_client():
 
 def test_another_rule_is_not_mentioned_where_no_menu_value_can_be():
     said = text(update({"seed": 0.5}, updated("seed", menuRule=RULE + 1)))
-    assert said == "Updated 1 parameters, read back as asked."
+    assert said == f"Updated 1 parameters on {NODE}, read back as asked."
 
 
 def test_a_write_refused_whole_names_another_rule_too():

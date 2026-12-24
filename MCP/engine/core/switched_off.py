@@ -142,6 +142,9 @@ def _by_code(node, token: str, op_type: str, asked: dict, resolve) -> Dict[str, 
     for entry in _menus.entries(asked, token, op_type, node.name, resolve=resolve, strict=False):
         if entry.kind in (_menus.STEP, _menus.RAW):
             out[str(entry.written)] = Given(entry.given, entry.value, bool(entry.expression))
+        elif entry.kind == _menus.PARTS:        # one value for several parameters (ticket 248)
+            out.update((name, Given(name, entry.value, bool(entry.expression)))
+                       for name in entry.names)
         elif entry.kind in (_menus.RESOLUTION, _menus.VECTOR, _menus.INDEXED):
             # A list: one for each field. Any other kind, also one added later, is left out.
             for code, value in zip(_menus.component_names(entry.given, entry.value, token),

@@ -180,6 +180,27 @@ def test_a_list_is_judged_by_its_components(server, tmp_path, monkeypatch, mode)
 
 
 @needs_kb
+@BOTH_MODES
+def test_one_value_for_several_parameters_is_judged_for_each(server, tmp_path, monkeypatch, mode):
+    """``"s": 2`` is written for ``sx``, ``sy`` and ``sz`` (ticket 248), so it is named as
+    those are. One value that no build writes (``t`` of a TOP) is not judged."""
+    def through(name, **params):
+        design = {"operators": [_op("p1", "primitive", "SOP", parameters=params),
+                                _op("n1", "noise", "TOP", parameters={"t": 0.5})]}
+        verdict, answer, parms = _through_the_tools(
+            server, monkeypatch, tmp_path / name, design, mode)
+        assert verdict["valid"] is True and answer["status"] == "SUCCESS", (verdict, answer)
+        assert {"sx 0 2", "sy 0 2", "sz 0 2"} <= set(parms["p1"])
+        assert _said(verdict) == _said(answer)
+        return _said(verdict)
+
+    assert through("one", s=2) == through("each", sx=2, sy=2, sz=2) == [
+        "'p1': sx (2), sy (2) and sz (2) have no effect. TouchDesigner has them switched off "
+        "while doxform is left out (off). They count with doxform on."]
+    assert through("on", s=2, doxform=True) == []
+
+
+@needs_kb
 def test_a_way_of_giving_a_value_that_is_not_known_here_is_left_out(monkeypatch):
     """``menu_values`` may learn another kind of entry, whose value is no list. The rule reads
     the kinds it knows, and what else the design gives is judged as before."""

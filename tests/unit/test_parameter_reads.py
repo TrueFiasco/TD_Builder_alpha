@@ -136,6 +136,58 @@ def test_openapi_lists_the_new_query_parameters():
 
 # ---- the component -------------------------------------------------------------
 
+def test_a_password_is_not_shown(monkeypatch):
+    """Ticket 197. A custom text parameter can be a password field (``par.password``, read
+    live): TouchDesigner shows dots for it, and the answer held its text."""
+    secret = _Par("Key", "hunter2")
+    secret.password = True
+    follows = _Par("Token", "hunter3", "EXPRESSION", expr="op('login')['key', 1]")
+    follows.password = True
+    plain = _Par("Label", "stage left")
+    plain.password = False
+    node = _Node([secret, follows, plain, _Par("amp", 0.3)])
+    monkeypatch.setattr(api.td, "op", lambda p: node)
+    monkeypatch.setattr(api, "_wired_inputs", lambda n: [])
+    monkeypatch.setattr(api.td, "OP", type("OP", (), {}), raising=False)
+    d = api.TouchDesignerApiService().get_node_detail(node.path)["data"]
+    assert d["properties"] == {"Key": "<a password, not shown>", "Token": "<a password, not shown>",
+                               "Label": "stage left", "amp": 0.3}
+    assert d["_expressions"] == {"Token": {"mode": "expression", "expr": "op('login')['key', 1]"}}
+
+
+@pytest.mark.parametrize("value", ["<a password, not shown>",
+                                   {"mode": "constant", "val": "<a password, not shown>"}])
+def test_the_words_shown_for_a_password_are_never_written_as_one(monkeypatch, value):
+    """Reading the parameters of a node and sending them back must not lose the password."""
+    secret = _Par("Key", "hunter2")
+    secret.password, secret.val = True, "hunter2"
+    node = _Node([secret])
+    node.par = types.SimpleNamespace(Key=secret)
+    monkeypatch.setattr(api.td, "op", lambda p: node)
+    service = api.TouchDesignerApiService()
+    monkeypatch.setattr(service, "_ensure_restore_point_tracked", lambda: None)
+    answer = service.update_node(node.path, {"Key": value})
+    assert answer["success"] is False and secret.val == "hunter2"
+    assert "stands for a password" in answer["failed"][0]["reason"]
+
+
+def test_a_password_that_reads_back_otherwise_is_not_shown(monkeypatch):
+    class Locked(_Par):
+        val = property(lambda self: "hunter2", lambda self, value: None)
+
+    secret = Locked("Key", "hunter2")
+    secret.password = True
+    node = _Node([secret])
+    node.par = types.SimpleNamespace(Key=secret)
+    monkeypatch.setattr(api.td, "op", lambda p: node)
+    monkeypatch.setattr(api, "_run_glsl_receipt", lambda *a: None)
+    service = api.TouchDesignerApiService()
+    monkeypatch.setattr(service, "_ensure_restore_point_tracked", lambda: None)
+    data = service.update_node(node.path, {"Key": "new"})["data"]
+    assert data["readBackDiffers"] == {"Key": "<a password, not shown>"}
+    assert "hunter2" not in json.dumps(data, default=str)
+
+
 def test_a_bound_parameter_shows_its_bind_expression(svc):
     d = svc.get_node_detail("/project1/tgt")["data"]
     assert d["_expressions"]["amp"] == {"mode": "bind", "bindExpr": "op('src').par.value0"}

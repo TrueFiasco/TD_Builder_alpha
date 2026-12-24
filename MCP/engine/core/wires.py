@@ -1338,7 +1338,8 @@ def design_wire_problems(design: dict,
     them (ticket 216).
     ``unchecked``, when given, receives one entry per component a parameter fills that has a
     wire from one of its outputs: {"component": its path below the top level, "nested",
-    "sentence": ``not_checked``}. Both tools warn (ticket 236).
+    "sentence": ``not_checked``}. Both tools warn (ticket 236). A wire that ``misfits`` or
+    ``missing`` got is not among them.
     ``reached``, when given, receives the ``id`` of each ordinary operator's object with a wire
     on its first input, as TouchDesigner places it; a wire that only sets a source parameter
     (CHOP to TOP) is on none.
@@ -1357,6 +1358,7 @@ def design_wire_problems(design: dict,
     (``is_another_source``): the build does not set the first one from it (ticket 286)."""
     problems: List[str] = []
     not_seen: Dict[Tuple[str, str], List[str]] = {}   # (component, what fills it) -> its wires
+    turned_down: set = set()    # (its component, its label) of a wire in misfits or missing
     if not isinstance(design, dict):
         return problems
     homes = parent_homes(design, docked) if as_tox else {}
@@ -1547,6 +1549,7 @@ def design_wire_problems(design: dict,
             if not source or not source[0] or not target[0] or source[0] in (target[0], reads):
                 return
             said = two_families(source, target, filled)
+            turned_down.add(("" if top else scope_label, w["label"]))
             if all(m["sentence"] != said for m in misfits):    # a wire written twice: once
                 misfits.append({"entry": w.get("entry"), "nested": w.get("nested", False),
                                 "families": (source[0], target[0]), "sentence": said})
@@ -1753,6 +1756,7 @@ def design_wire_problems(design: dict,
             if missing is None:
                 return
             said = no_such_operator(w["label"], end, name, *(at or (scope_label, nodes)))
+            turned_down.add(("" if top else scope_label, w["label"]))
             if all(m["sentence"] != said for m in missing):    # a wire written twice: once
                 missing.append({"entry": w.get("entry"), "end": end,
                                 "nested": w.get("nested", False), "sentence": said})
@@ -2143,7 +2147,10 @@ def design_wire_problems(design: dict,
          design.get("containers") or [], True, [])
     if notes is not None:
         notes.extend(hint for name, hint in short if name not in uncounted)
-    if unchecked is not None:
-        unchecked.extend({"component": comp, "nested": "/" in comp, "sentence": not_checked(
-            comp, by, list(dict.fromkeys(labels)))} for (comp, by), labels in not_seen.items())
+    for (comp, by), labels in not_seen.items() if unchecked is not None else ():
+        labels = [label for label in dict.fromkeys(labels)
+                  if (comp.rpartition("/")[0], label) not in turned_down]
+        if labels:      # "the build writes them as given" is not said of a refused one
+            unchecked.append({"component": comp, "nested": "/" in comp,
+                              "sentence": not_checked(comp, by, labels)})
     return list(dict.fromkeys(problems))  # one wire written twice is one sentence

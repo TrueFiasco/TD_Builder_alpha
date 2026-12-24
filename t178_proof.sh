@@ -44,6 +44,11 @@ case "$LANE" in
       python -m pytest $ALL -m "$M" -q -p t178_sums > "$OUT/temp-$how-$i.txt" 2>&1 || { bad=1; tail -60 "$OUT/temp-$how-$i.txt"; }
       grep -E "^SUMS| in [0-9.]+s" "$OUT/temp-$how-$i.txt" | cut -c1-300 | sed "s/^/TEMP $how $i: /"
     done; done ;;
+  hermprof*|prof*)   # where the time goes, function by function (main thread)
+    case "$LANE" in hermprof*) M="$NOKB" ;; *) M="requires_kb or not requires_kb" ;; esac
+    WHAT="$ALL"; [ "$FILES" != "-" ] && WHAT="$FILES"
+    python -m cProfile -o "$OUT/$LANE.prof" -m pytest $WHAT -m "$M" -q | tail -3 ; bad=${PIPESTATUS[0]}
+    python "$T/t178/t178_prof.py" "$OUT/$LANE.prof" ;;
   hermthreads*) python -m pytest $ALL -m "$NOKB" -q -p t178_threads ; bad=$? ;;
   threads*)   python -m pytest $ALL -q -p t178_threads ; bad=$? ;;
   hermopens*) python -m pytest $ALL -m "$NOKB" -q -p t178_opens ; bad=$? ;;

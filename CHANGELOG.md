@@ -360,6 +360,16 @@
   the next one. Tests: `tests/engine/test_guidance_examples.py` puts every printed design
   through `td_validate` and both kinds of build and compares the two files, and
   `test_guidance_menu_words.py` asks the KB for every parameter name.
+  *Afterwards*: the test passed over three examples without a word (an operator with a short
+  type and a `family`, a list of operators) and every block it could not take. It reads the
+  three now, two of which named an operator they did not show and are whole now, and the blocks
+  it passes over are a held list, as the ones called WRONG are. It also asks what the tools do
+  not say: an `op('slider1')` the example does not hold, a Merge CHOP or an Out CHOP that gets
+  nothing, a Select operator that names no source. The designer's output format has its slider
+  now. The UI expert's two chains carried nothing: their widgets are palette ones (`sliderVert`,
+  output `valueOut`) wired through to the Out CHOP, and the page says that a Slider or Button
+  COMP is built with only what the design lists inside it and is read with a Panel CHOP or
+  `op('fx1').panel.u`. The four designs in `td_glsl_templates.yaml` go through the tools too.
 - **The Python expert's extension patterns** (ticket 120, the expertise half of ticket 46;
   expertise data only, no skill text, no KB build input). `Agents/expertise/td_python.yaml`
   gains what a live check on TouchDesigner 2025.33550 found about extensions and the KB
@@ -1542,6 +1552,34 @@
   - `td_parameters.yaml` says the rule in one line. `td_python.yaml` reached a child
     container with `op('./container1/noise1')`, which looks inside the operator itself; it
     is `op('container1/noise1')` now.
+- **A value for a parameter that TouchDesigner has switched off is named with its switch**
+  (ticket 220; a warning in `td_validate` and in every build, no design refused and nothing
+  switched on). `"bias": 0.75` on an LFO CHOP with a sine is written and counts for nothing:
+  the wave is the same without it (read on 2025.33550). So are `rows` and `cols` of a Table DAT
+  without `fill` (one cell), `attribscope` of a SOP to CHOP without `custom`, and the
+  `cutofffrequency` of an Audio Filter CHOP without `units`. TouchDesigner greys the parameter
+  out and says nothing.
+  - *The reading*: `MCP/engine/core/switched_off.json` holds, for 455 types, the 6,460
+    parameters that are off on a new operator: 3,286 with each single toggle, menu word or
+    wire on the first input that switches them on, 3,174 that no single one does. Names and
+    fixed menu words only.
+  - *The rule*, `MCP/engine/core/switched_off.py`: one sentence for the parameters of an
+    operator that the same switch leaves off, with the operator's place, the values given, how
+    the switch stands and the values it needs (`PARAMETER_SWITCHED_OFF` in `td_validate`). For
+    `bias` it adds a hint: if the whole wave should move up or down, that is `offset`.
+  - Nothing is said where it cannot be known: a switch on an expression, a parameter that no
+    single setting switches on, a numbered block (`attr0value1` hangs on two settings
+    together), a component that something else fills, and a value that is the default or what a
+    new operator starts with. The size of a TOP keeps its own rule (ticket 214). Left out on
+    purpose: a parameter that is on at first and that the design's own setting switches off,
+    such as `period` of a Noise CHOP with `type` at `random`.
+  - *Counted* over 2,189 designs of `scripts/design_corpus` (this repository's tests, the
+    hand-written ones and the machine-made sweep): it speaks in 3 test designs, two of them
+    corrected here, and in 247 of the 669 of the sweep, which sets every parameter of a type.
+  - The warning for a parameter given more than once (ticket 211) names the operator's place
+    (`c/n1`) as well.
+  - The rule found one printed example: the designer's guide showed `instanceop` on a Geometry
+    COMP without `instancing`, which gives no instances. It has the switch now.
 - **The agent eval stops at a `.env` file that would change a run** (ticket 136, code
   review finding 48; eval harness only). The offline server loads a `.env` from the
   checkout, and a trial's server runs from there, so a line that changes the search or
@@ -2077,6 +2115,36 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **A value given under a name that stands for several parameters is no longer lost**
+  (ticket 248). The KB lists three kinds of names in one table of an operator: parameters
+  (`radx`), groups, one row of the dialog that stands for several parameters (`rad` of the
+  Sphere SOP is `radx`, `rady`, `radz`), and the names that count the blocks of a sequence
+  (`expr` of the Expression CHOP, beside `expr0expr`). Both tools took all three for
+  parameters. A file line under a group's name sets nothing, and a text or an expression is
+  no number of blocks, so `"radius": 0.5`, `"s": 2` on a Geometry COMP, `"vec0value": 2` on
+  a GLSL TOP (the shader read 0) and `"expr": "me.inputVal*2"` were lost while both tools
+  said SUCCESS. One rule now, `core/param_groups.py`, read from the operator's own records
+  in the KB, which the parameter walk of both builds and of `td_validate` asks
+  (`core/menu_values.py`):
+  - A group: one value goes to every part where it has one meaning (a scale, a size or a
+    radius whose parts the KB starts at one value, a group of one part) and to the first
+    part of a uniform's or an attribute's value (`vec0value` is `vec0valuex`, `attr0value`
+    is `attr0value0`); `adjusted` says where it went. Anywhere else it is left out, and both
+    tools name the parts in one warning, with the operator's place (`c/n1`): `t`, `color`,
+    `fromrange`, and the radius of the Torus SOP and POP, whose `radx` is the torus's (1)
+    and `rady` its inner ring's (0.5). One value for a TOP's `resolution` (`"64x32"`, `512`,
+    an expression) is refused before, in ticket 290's words.
+  - A counter: a whole number is the number of blocks and is written as given. Any other
+    value goes to the one field of a block that has one (`expr0expr`, `merge0sop` of the
+    Object Merge SOP, `pulse0value`, `input0pop` of the Switch POP), else it is left out
+    and both tools name the fields of block 0.
+  - A parameter of the same name wins: `scale` of a Geometry COMP is one.
+  - A list is not judged here; how a list is split is ticket 254.
+  - Under `params`, `td_validate` refused the names of every block after the first
+    (`vec1name`, `ext1object`, `attr1name`), which TouchDesigner has and the build writes
+    right: a name of block N is a parameter where block 0 has that field, and the operator
+    has the sequence (`core/repeating_blocks.py`, moved into the engine for it). The
+    registry's own `const1name` to `const9value` for the Constant CHOP are gone with it.
 - **A name that starts with a digit is taken by both tools** (ticket 240, finding 87 of the
   review of 23 December). `1n` or `9` as an operator, a component or a palette component at
   the top level was refused by `td_validate` only, with the JSON schema's pattern as the whole
@@ -3109,6 +3177,20 @@
   into its Render TOP, which the `geometry` parameter names without a wire: TouchDesigner
   2025.33550 keeps none of them. For nine operators made for two families (CHOP to POP, POP
   to SOP, ...) the sentence names the parameter that takes the source.
+- **The parent wire between two components is built** (ticket 231). A Null COMP wired into
+  a Geometry COMP that holds its Box SOP is the parent of a 3D scene; both tools refused it
+  and asked for an In op. They take it now at every level, where TouchDesigner 2025.33550
+  keeps it: from an object (Null, Geometry, Camera, Light, ...) into an object, and from a
+  panel (Container, Text, Button, ...) into a panel. A wire from a component with an Out op
+  into one with an In op stays a wire of data. The wires TouchDesigner drops without an
+  error are refused by both tools: an object into a panel, into a Base or a Constraint COMP,
+  a second parent for anything but a Blend or Camera Blend COMP, a component into itself.
+  Between two objects of which only one has the In or Out op, such a wire was refused and is
+  the parent wire now, so no data goes through it: both tools warn when that op has no other
+  wire. Two components that their `externaltox` or `clone` parameter fills are not judged:
+  the wire is built as before, and both tools say that nobody checked it. In the `"parent"`
+  form a wire written above the component both its ends sit in counts with that component's
+  own wires: with one of those, it was a second wire into a Null TOP that nobody refused.
 - **A conversion operator reads a component above it** (ticket 216). For `../shape` into a
   SOP to CHOP the build set `op('../shape')`, and the operator stayed empty. It sets
   `op('../shape/out1')` now, as for a component on the operator's own level.

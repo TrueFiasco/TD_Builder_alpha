@@ -113,7 +113,7 @@ class ToxBuilder(ToeBuilderBridge):
                     n_content = f"""{td_type}
 tile {position[0]} {position[1]} {COMP_TILE_W} {COMP_TILE_H}
 flags =  {self._flags_tokens(parent_op, td_type)}parlanguage 0
-end
+{self._parent_rows(component_name, parent_name)}end
 """
                     self._write_file(f"{container_path}.n", n_content)
                     # Apply the parent container's own parameters (instancing/material/...),

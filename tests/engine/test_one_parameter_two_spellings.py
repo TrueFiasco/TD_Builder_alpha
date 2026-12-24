@@ -234,7 +234,7 @@ def test_wherever_the_design_gives_them(tmp_path, fake_kb, mode, node, code, lin
     design = {"operators": [_op("n1", "TOP", "noise", **node),
                             _op("c", "COMP", "base", operators=[_op("n2", "TOP", "noise", **node)])]}
     said = _checked(design)
-    assert sorted(s[:4] for s in said) == ["'n1'", "'n2'"]
+    assert sorted(s.split(":")[0] for s in said) == ["'c/n2'", "'n1'"]     # its place, ticket 220
     root, b = _build(tmp_path, design, mode)
     assert _lines(root, "n1", code) == _lines(root, "c/n2", code) == [line]
     assert sorted(_said(b.build_warnings)) == sorted(said)

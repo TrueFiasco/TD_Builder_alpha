@@ -25,20 +25,29 @@ Token lifecycle
   is printed, when a token is first generated and when the file cannot be used.
 - A file that holds something is never replaced: not when it cannot be read, not when
   its bytes are no token. The textport says why, and a later request reads it again.
-- A new file is written beside its place and moved there only if there is none yet, so
-  two TouchDesigners that start together use one token.
+- A new file is written beside its place and moved there only if there is none yet, and an
+  empty one is filled by one TouchDesigner at a time, which looks again first: so two that
+  start together use one token.
 
 This module is DISK-DELIVERED (loaded from ``<tox_dir>/modules`` on sys.path),
 so it reaches users without a ``.tox`` rebuild.
 """
 
 import codecs
+import contextlib
+import errno
 import hmac
 import os
 import secrets
 import time
 from pathlib import Path
 from typing import Any, Optional
+
+try:
+    import msvcrt
+except ImportError:  # Mac and Linux
+    msvcrt = None
+    import fcntl
 
 # Env var names — pair with the existing TD_API_URL (no new prefix).
 # Kept as module constants so a rename (pending S2 config-consolidation) is a
@@ -62,6 +71,8 @@ READ_WAIT = 0.1
 # requests are answered on TouchDesigner's main thread.
 TRY_AGAIN_AFTER = 2.0
 SHORT_TOKEN = 16  # characters; a shorter one gets a warning
+# Windows keeps everybody from reading a locked byte, so this one is far behind the token.
+LOCKED_BYTE = 1 << 20
 
 _cached_token: Optional[str] = None
 _resolved = False
@@ -154,9 +165,25 @@ def _read_patiently(path: Path, tries: int) -> str:
 
 
 def _read(path: Path) -> str:
-    """The token in the file, "" when it is empty. One of NO_FILE when there is none."""
+    """The token in the file, "" when it is empty. One of NO_FILE when there is none.
+
+    Another start may fill a file with only a mark or an empty line in it (``_fill_empty``)
+    in the middle of a read: what was read then begins with the old bytes and ends with the
+    new ones, a token without its first letters. So bytes that do not begin with the token
+    count when they are read the same twice."""
+    raw = None
     try:
-        return token_in(path.read_bytes())
+        for left in range(READ_TRIES - 1, -1, -1):
+            before, raw = raw, path.read_bytes()
+            last = raw == before or not left
+            try:
+                token = token_in(raw)
+            except ValueError:
+                if last:
+                    raise
+            else:
+                if last or raw.startswith(token.encode("ascii")):  # "" is the start of all
+                    return token
     except NO_FILE:
         raise
     except OSError as exc:
@@ -195,10 +222,10 @@ def _create(path: Path) -> str:
         try:
             _put_if_none(beside, path, token)
         except FileExistsError:
-            there = _read_patiently(path, READ_TRIES)  # the other one may still be writing
-            if there:
+            # The other one may still be writing. Or the file is there and stays empty.
+            there = _read_patiently(path, READ_TRIES) or _fill_empty(path, token)
+            if there != token:
                 return there
-            os.replace(beside, path)  # it is there and empty
     except OSError as exc:
         raise TokenFault(
             f"The token file {path} could not be created ({exc.strerror or type(exc).__name__}). "
@@ -236,7 +263,64 @@ def _put_if_none(beside: Path, path: Path, token: str) -> None:
     except FileExistsError:
         raise
     except OSError:  # a drive without hard links, or the new file is held for a moment
-        _write_new(path, token)
+        _write_new(path, "")
+        if _fill_empty(path, token) != token:
+            raise FileExistsError(errno.EEXIST, "another one was quicker", str(path)) from None
+
+
+def _fill_empty(path: Path, token: str) -> str:
+    """Write the token into the file that is there and empty, and return the one it holds
+    then: another TouchDesigner, or its owner, may have been quicker. One at a time gets to
+    write, and looks again before it does."""
+    for left in range(READ_TRIES - 1, -1, -1):
+        with path.open("r+b", buffering=0) as file:
+            try:
+                with _held(file):
+                    there = _read(path)
+                    if not there:
+                        os.chmod(path, 0o600)  # as a new one has it
+                        file.seek(0)
+                        file.truncate()  # it may hold a byte order mark
+                        file.write(token.encode("ascii"))
+                        os.fsync(file.fileno())
+                    return there or token
+            except BlockingIOError:
+                if not left:
+                    raise TokenFault(
+                        f"Another TouchDesigner is writing the token file {path}. The next call "
+                        "reads it again."
+                    ) from None
+        time.sleep(READ_WAIT)
+        there = _read(path)
+        if there:
+            return there
+
+
+@contextlib.contextmanager
+def _held(file):
+    """The open file is ours alone among those that ask here; BlockingIOError when another
+    one has it. The system lets go of it too when the process ends. On a drive that knows no
+    locks nobody waits, and looking again just before writing has to do."""
+    try:
+        _lock(file, True)
+        held = True
+    except (BlockingIOError, PermissionError) as exc:  # Windows says "Permission denied"
+        raise BlockingIOError(errno.EAGAIN, "another TouchDesigner is writing it") from exc
+    except OSError:
+        held = False
+    try:
+        yield
+    finally:
+        if held:
+            _lock(file, False)
+
+
+def _lock(file, take: bool) -> None:
+    if msvcrt:
+        file.seek(LOCKED_BYTE)
+        msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK if take else msvcrt.LK_UNLCK, 1)
+    else:
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB if take else fcntl.LOCK_UN)
 
 
 def token_matches(provided: Optional[str]) -> bool:

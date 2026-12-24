@@ -6,7 +6,7 @@ design_patterns:
     confidence: 0.85
     # CRITICAL NOTES from BUG-007 testing session
     CRITICAL_NOTES:
-      - "Feedback TOP needs WIRE input from end of chain, not just 'top' parameter"
+      - "Feedback TOP needs BOTH: a WIRE from the START of the chain (the source), and the END of the chain in its 'top' parameter"
       - "Use rgba16float or rgba32float pixel format for ALL TOPs in chain"
       - "Source must ANIMATE - use expressions like absTime.seconds, not static values"
       - "Test with 'over' operand before 'add' (add accumulates brightness faster)"
@@ -31,12 +31,16 @@ design_patterns:
         to: "composite1"
         type: "wire"
         input_index: 1
-      - from: "composite1"
+      - from: "source_top"
         to: "feedback1"
         type: "wire"
         input_index: 0
-        notes: "CRITICAL: feedback1 must receive wire input, not just parameter reference"
+        notes: "CRITICAL: the picture the loop starts from. Never wire composite1 back into feedback1"
     parameters:
+      - operator: "feedbackTOP"
+        param: "top"
+        value: "composite1"
+        notes: "The END of the chain: this closes the loop, without a wire"
       - operator: "feedbackTOP"
         param: "format"
         value: "rgba16float"
@@ -75,15 +79,15 @@ design_patterns:
         cause: "Using 'add' operand without sufficient decay"
         fix: "Use 'over' operand OR reduce opacity to 0.90-0.92"
       - error: "No output visible"
-        cause: "Feedback needs initial frame OR no wire input"
-        fix: "Ensure composite1→feedback1 wire exists, source provides content"
+        cause: "Feedback has no wire input, so no picture to start from"
+        fix: "Wire the source into feedback1 and set its 'top' to composite1"
       - error: "Feedback TOP not updating"
         cause: "Only set 'top' parameter, no wire input"
-        fix: "Feedback TOP needs BOTH: wire input AND 'top' parameter"
+        fix: "Feedback TOP needs BOTH: the source wired in AND 'top' = the end of the chain"
     # Pre-build checklist for agent
     agent_checklist:
       - "Is source animated? (expression or CHOP-driven, NOT static values)"
-      - "Is feedback TOP wired to output of processing chain?"
+      - "Is the feedback TOP wired from the source, with 'top' = the end of the chain?"
       - "Is pixel format rgba16float on ALL TOPs in chain?"
       - "Is level opacity < 1.0? (0.92-0.98 range)"
       - "Is composite operand appropriate? ('over' safer than 'add')"
@@ -107,21 +111,22 @@ design_patterns:
       - from: "analyze1"
         to: "math1"
         type: "wire"
-      - from: "math1"
-        to: "visual_param"
-        type: "expression"
-        expression: "op('math1')['chan1']"
     parameters:
+      - operator: "levelTOP"
+        param: "opacity"
+        expr: "op('math1')['chan1']"
+        notes: "The operator to drive: a parameter {'expr': ...}, never a connection of type 'expression'"
       - operator: "analyzeCHOP"
         param: "function"
         value: "rmspower"
         notes: "Peak for transients, RMS for energy"
       - operator: "mathCHOP"
-        param: "range1"
+        param: "fromrange1"
         value: "0"
       - operator: "mathCHOP"
-        param: "range2"
+        param: "fromrange2"
         value: "1"
+        notes: "The loudest value you measure: it becomes torange2 (1)"
     common_errors:
       - error: "No audio device"
         cause: "audiodevicein not configured"
@@ -231,12 +236,12 @@ design_patterns:
             type: "sliderCOMP"
           - name: "button1"
             type: "buttonCOMP"
-    connections:
-      - from: "slider1"
-        to: "target_param"
-        type: "expression"
-        expression: "op('container1/slider1')['v1']"
+    connections: []
     parameters:
+      - operator: "levelTOP"
+        param: "opacity"
+        expr: "op('container1/slider1').panel.u"
+        notes: "The operator to drive: a parameter {'expr': ...}, never a connection of type 'expression'"
       - operator: "containerCOMP"
         param: "w"
         value: "400"
@@ -244,10 +249,10 @@ design_patterns:
         param: "h"
         value: "300"
       - operator: "sliderCOMP"
-        param: "rangex1"
+        param: "valuerange0l"
         value: "0"
       - operator: "sliderCOMP"
-        param: "rangex2"
+        param: "valuerange0h"
         value: "1"
     common_errors:
       - error: "Slider not visible"
@@ -255,7 +260,7 @@ design_patterns:
         fix: "Enable Viewer Active on containerCOMP"
       - error: "Values not updating"
         cause: "Using script instead of expression"
-        fix: "Use cook-dependent expression: op('slider1')['v1']"
+        fix: "Use cook-dependent expression: op('slider1').panel.u"
 
   data_viz:
     description: "Map data to visual elements"

@@ -100,6 +100,20 @@ def test_a_path_that_is_too_long_is_the_reason_and_the_way_out_is_named(
     assert "short path" in said and ".dir" in said and "toeexpand.exe" in said
 
 
+def test_a_folder_that_is_too_long_is_the_reason_too(probe, monkeypatch, expanded, packed):
+    """Windows takes 247 characters for a folder, 12 fewer than for a file (ticket 252)."""
+    work = Path(tempfile.gettempdir()) / "tdb_12345678" / "p.tox.dir"
+    room = 250 - len(str(work)) - 1
+    long = "p/" + "x" * (room - 2) + "/a.n"
+    assert len(str(work / long)) < 259, "the file itself would be short enough"
+    part = _before(expanded, "last.n")
+    _expander(monkeypatch, expanded, written=part, listed=part,
+              said=f"Unable to create file '{long}'\r\n", code=0)
+    said = _ask(probe, packed)["incomplete"]
+    assert "no reason" not in said and "250 characters long" in said and "247" in said
+    assert "short path" in said and "toeexpand.exe" in said
+
+
 def test_a_listed_file_that_is_not_there_is_said(probe, monkeypatch, expanded, packed):
     lost = [e for e in expanded.entries if "/last." in e]
     _expander(monkeypatch, expanded, written=[e for e in expanded.entries if e not in lost],
@@ -134,6 +148,16 @@ def test_an_expanded_folder_is_held_against_the_list_beside_it(probe, expanded):
     assert lost in _ask(probe, expanded.folder)["incomplete"]
     expanded.toc.unlink()
     assert "incomplete" not in _ask(probe, expanded.folder), "no list, nothing to hold it against"
+
+
+@pytest.mark.parametrize("mode", ["summary", "full"])
+def test_a_damaged_list_does_not_make_the_answer_too_long(probe, expanded, mode):
+    """The sentence repeats a name of the list; one of 40,000 letters came whole."""
+    expanded.toc.write_text("\n".join([*expanded.entries, "p/" + "x" * 40_000]) + "\n")
+    answer = _ask(probe, expanded.folder, mode=mode)
+    said = answer["incomplete"]
+    assert "the first is 'p/xxx" in said and len(said) < 700
+    assert len(json.dumps(answer)) <= 24 * 1024
 
 
 def test_words_the_console_cannot_spell_do_not_stop_the_answer(

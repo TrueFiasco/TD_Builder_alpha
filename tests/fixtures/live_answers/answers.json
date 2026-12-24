@@ -15760,7 +15760,7 @@
   ]
  },
  "check.create_problems_gone": {
-  "input": "8840ec5f198887d8",
+  "input": "9953514a06c1e724",
   "events": [
    {
     "method": "GET",
@@ -15791,6 +15791,12 @@
     "url": "/api/td/server/td",
     "body": null,
     "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/nodes?parentPath=%2Fproject1%2Fcomp&limit=1000",
+    "body": null,
+    "read_timeout": 5.0
    }
   ],
   "failure": false,
@@ -15802,6 +15808,58 @@
    {
     "type": "text",
     "text": "Error check: nothing new in /project1/comp. Still there from before (as of the last cook): error in /project1/comp/old1: was already there. Gone since this edit: error in /project1/comp/math1: Error: TypeError | second line."
+   }
+  ]
+ },
+ "check.script_moved_it_out_of_the_component": {
+  "input": "425ee5ac04ae0199",
+  "events": [
+   {
+    "method": "GET",
+    "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "POST",
+    "url": "/api/td/server/exec",
+    "body": "{\"script\":\"op('/project1/other').copy(op('/project1/comp/math1'))\\nop('/project1/comp/math1').destroy()\",\"script_id\":\"5c1d0a7e\"}",
+    "read_timeout": 120.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/nodes/errors?nodePath=%2Fproject1%2Fcomp",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/td/server/td",
+    "body": null,
+    "read_timeout": 5.0
+   },
+   {
+    "method": "GET",
+    "url": "/api/nodes?parentPath=%2Fproject1%2Fcomp&limit=1000",
+    "body": null,
+    "read_timeout": 5.0
+   }
+  ],
+  "failure": false,
+  "content": [
+   {
+    "type": "text",
+    "text": "## Script Execution Result\n\n\nNot undoable: this webserver component is older than this client (MCP API before 1.9.0), so Ctrl+Z in TouchDesigner does not take this edit back. Swap in the current mcp_webserver_base.tox to make each edit one undo step."
+   },
+   {
+    "type": "text",
+    "text": "Error check: nothing new in /project1/comp. Still there from before (as of the last cook): error in /project1/comp/old1: was already there. Moved or deleted with its operator: error in /project1/comp/math1: Error: TypeError | second line."
    }
   ]
  },

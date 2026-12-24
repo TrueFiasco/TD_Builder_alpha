@@ -195,7 +195,7 @@ def calculate_confidence(pattern_stats):
   },
   "evidence": [
     {"source_path": "output/hard_instanced_spheres.tox", "td_version": "2023.11880"},
-    {"source": "get_operator_info(operator='geometryCOMP')", "td_version": "2023.11880"},
+    {"source": "get_operator_info(operator_name='geometryCOMP')", "td_version": "2023.11880"},
     {"source": "hybrid_search(query='Geometry COMP instancing')", "td_version": "N/A"}
   ],
   "status": "failed",

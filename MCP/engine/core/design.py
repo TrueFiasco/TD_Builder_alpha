@@ -605,6 +605,10 @@ def merged_params(node: dict, listed: Optional[dict] = None) -> dict:
     and with nothing beside it the parameter has no value, which is refused by name
     (ticket 213: it was written as 0).
 
+    ``file`` beside the name of a DAT, as anything but a text, is its parameter ``file``
+    (ticket 237: it was dropped); one given under ``parameters`` stays. A text there is
+    ``param_names.take_file_link``'s.
+
     Raises ValueError, with the sentence the build fails with, when one of the keys holds
     something that is not an object of parameter names."""
     out: Dict[str, Any] = {}
@@ -628,7 +632,20 @@ def merged_params(node: dict, listed: Optional[dict] = None) -> dict:
             # an existing constant value is kept beside the expression
             out[pname] = (dict(old, expr=expr) if isinstance(old, dict)
                           else {"expr": expr, "value": old})
+    own = node.get("file")
+    if not (own is None or own is False or isinstance(own, str)) and is_dat(node) \
+            and not any(str(k).lower() == "file" for k in out):
+        out["file"] = own
     return out
+
+
+def is_dat(node: dict) -> bool:
+    """The build writes ``node``, an operator of a design, as a DAT."""
+    try:
+        return not (node.get("palette") or node.get("external_tox") or node.get("externaltox")) \
+            and token(node).startswith("DAT:")
+    except Exception:  # noqa: BLE001 -- a type that is not text; the build names it
+        return False
 
 
 def value_of(params: dict, code: str, codes: Optional[dict] = None):
@@ -783,12 +800,14 @@ def connector_key(op: dict, listed: Optional[dict] = None, name=None) -> tuple:
     return (n or 0, natural_key(op.get("name", "") if name is None else name))
 
 
-def connectors(component: dict, listed: Optional[Dict[int, dict]] = None):
+def connectors(component: dict, listed: Optional[Dict[int, dict]] = None,
+               as_listed: bool = False):
     """The In ops and the Out ops directly inside a component the design defines, each in
     connector order: ([{"name", "family", "node"}, ...], [...]). An In / Out op is an
     ordinary operator whose token is ``<FAMILY>:in`` / ``<FAMILY>:out``, however the
     design spells its type; a component, a palette or an external .tox inside it is not
-    one. ``listed`` is the whole map ``listed_expressions`` gives."""
+    one. ``listed`` is the whole map ``listed_expressions`` gives. ``as_listed``: those with
+    the same ``connectorder`` in the order of the list, where TouchDesigner goes by name."""
     name = str(component.get("name", "container"))
     ops = children(component)[0]
     ins, outs = [], []
@@ -806,8 +825,9 @@ def connectors(component: dict, listed: Optional[Dict[int, dict]] = None):
                 {"name": o.get("name", f"op{idx}"), "family": family, "node": o})
 
     def key(entry):
-        return connector_key(entry["node"], (listed or {}).get(id(entry["node"])),
-                             entry["name"])
+        at = connector_key(entry["node"], (listed or {}).get(id(entry["node"])),
+                           entry["name"])
+        return at[:1] if as_listed else at
     return sorted(ins, key=key), sorted(outs, key=key)
 
 

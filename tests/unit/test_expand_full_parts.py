@@ -31,7 +31,7 @@ def _size(obj) -> int:
     return len(json.dumps(obj, default=str).encode("utf-8"))
 
 
-def _lossless(n_comps=6, ops_per=30, big_file_kb=0):
+def _lossless(n_comps=6, ops_per=30, big_file_kb=0, letter="é"):
     raw, toc, ops, conns = {}, [], [], []
     raw["proj.n"] = {"content": "COMP:base\n", "is_binary": False}
     toc.append("proj.n")
@@ -52,7 +52,7 @@ def _lossless(n_comps=6, ops_per=30, big_file_kb=0):
                 conns.append({"source": f"/{comp}/noise{k-1}", "target": f"/{comp}/noise{k}",
                               "source_output": 0, "target_input": 0})
     if big_file_kb:
-        raw["proj/c0/script1.text"] = {"content": "é" * (big_file_kb * 1024), "is_binary": False}
+        raw["proj/c0/script1.text"] = {"content": letter * (big_file_kb * 1024), "is_binary": False}
         toc.append("proj/c0/script1.text")
     return {
         "format_version": "2.0.0", "format_layer": "lossless",
@@ -128,6 +128,47 @@ def test_a_file_bigger_than_a_part_comes_in_chunks():
               if "proj/c0/script1.text" in p["data"].get("lossless_data", {}).get("raw_files", {})]
     assert len(chunks) > 1 and chunks[-1][0] == chunks[-1][1]
     assert _join([p["data"] for p in parts]) == d
+
+
+def test_every_piece_of_a_long_script_is_in_an_answer():
+    """Ticket 252: five pieces of plain letters fit into one part, and the last one took the
+    place of the others: 11 % of a script of 900 lines arrived. Letters that take six bytes
+    each, as in the test above, hid it: only one such piece fits."""
+    name = "proj/c0/script1.text"
+    d = _lossless(n_comps=1, ops_per=2, big_file_kb=60, letter="x")
+    script = "".join(f"line {i}\n" for i in range(9000))
+    d["lossless_data"]["raw_files"][name]["content"] = script
+    parts = _all_parts(d)
+    for p in parts:
+        assert _size(p) < BUDGET - 1024
+    held = [p["data"]["lossless_data"]["raw_files"][name] for p in parts
+            if name in p["data"].get("lossless_data", {}).get("raw_files", {})]
+    assert "".join(h["content"] for h in held) == script
+    assert [h["_chunk"] for h in held] == [[i, len(held)] for i in range(1, len(held) + 1)], (
+        "one piece in each part, counted without a gap")
+    assert _join([p["data"] for p in parts]) == d
+    # A part is filled: the pieces that share one count as one.
+    assert len(parts) <= _size(d) // (BUDGET * 3 // 4) + 2
+    note = parts[0]["_part"]["note"]
+    assert "`_chunk`: [2, 5]" in note and "second of five" in note
+
+
+def test_a_long_script_comes_whole_through_the_tool(tmp_path):
+    folder = tmp_path / "s.tox.dir"
+    (folder / "s").mkdir(parents=True)
+    script = "".join(f"value_{i:04d} = {i}  # plain letters\n" for i in range(900))
+    (folder / "s.n").write_bytes(b"COMP:base\nend\n")
+    (folder / "s" / "code.n").write_bytes(b"DAT:text\nend\n")
+    (folder / "s" / "code.text").write_bytes(script.encode())
+    (tmp_path / "s.tox.toc").write_bytes(b"# 4 0 0 0 1\ns.n\ns/code.n\ns/code.text\n")
+    got, part, of = "", 1, 1
+    while part <= of:
+        answer = json.loads(asyncio.run(srv.call_tool("expand_toe_file", {
+            "toe_path": str(folder), "mode": "full", "part": part}))[0].text)
+        of, part = answer["_part"]["of"], part + 1
+        files = answer["data"].get("lossless_data", {}).get("raw_files", {})
+        got += files.get("s/code.text", {}).get("content", "")
+    assert got == script
 
 
 def test_part_out_of_range_is_an_error_naming_the_count():

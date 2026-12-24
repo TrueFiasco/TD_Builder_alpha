@@ -599,6 +599,30 @@ def designs() -> dict:
          "parameters": {"file": "scripts/d3.txt", "syncfile": True}}]}
     out["files/refused path"] = {"operators": [
         {"name": "d1", "type": "text", "family": "DAT", "file": "../outside.py"}]}
+    # a file and no text in the design (ticket 237): no such file is in the output folder
+    dat = {"name": "d1", "type": "text", "family": "DAT"}
+    left = {"text": dict(dat, file="shaders/a.glsl"),
+            "text, under parameters": dict(dat, parameters={"file": "shaders/a.glsl"}),
+            "table": dict(dat, type="table", file="data/a.csv"),
+            "execute": dict(dat, type="execute", file="scripts/a.py", sync=True)}
+    for label, one in left.items():
+        out[f"files/no text, {label}"] = {"operators": [one]}
+        out[f"files/no text, {label}, linked"] = {"operators": [one], "standalone": False}
+    out["files/no text, the shader of a GLSL TOP"] = {"operators": [
+        left["text"], {"name": "g1", "type": "glsl", "family": "TOP",
+                       "parameters": {"pixeldat": "d1"}}]}
+    out["files/rows in table_data, linked"] = {
+        "operators": [dict(left["table"], sync=True)], "standalone": False,
+        "table_data": {"d1": [["k", "v"], ["a", "1"]]}}
+    for kind in ("text", "filein"):
+        for label, value in (("expression", {"expr": "app.name"}), ("value", {"value": "a.txt"}),
+                             ("raw", {"raw": "a.txt"}), ("no value", {"foo": 1})):
+            out[f"files/{kind}, file beside name as {label}"] = {
+                "operators": [dict(dat, type=kind, file=value)]}
+    out["files/file given twice"] = {"operators": [
+        dict(dat, file="a.txt", text="x", parameters={"file": "b.txt"})]}
+    out["files/file beside name on a TOP"] = {"operators": [
+        {"name": "m1", "type": "moviefilein", "family": "TOP", "file": "media/a.mov"}]}
     out["files/table data"] = {"operators": [{"name": "t1", "type": "table", "family": "DAT"}],
                                "table_data": {"t1": [["k", "v"], ["a", "1"]]}}
     # --- components ------------------------------------------------------------------

@@ -590,6 +590,10 @@ def merged_params(node: dict, listed: Optional[dict] = None) -> dict:
     and with nothing beside it the parameter has no value, which is refused by name
     (ticket 213: it was written as 0).
 
+    ``file`` beside the name of a DAT, as anything but a text, is its parameter ``file``
+    (ticket 237: it was dropped); one given under ``parameters`` stays. A text there is
+    ``param_names.take_file_link``'s.
+
     Raises ValueError, with the sentence the build fails with, when one of the keys holds
     something that is not an object of parameter names."""
     out: Dict[str, Any] = {}
@@ -613,7 +617,20 @@ def merged_params(node: dict, listed: Optional[dict] = None) -> dict:
             # an existing constant value is kept beside the expression
             out[pname] = (dict(old, expr=expr) if isinstance(old, dict)
                           else {"expr": expr, "value": old})
+    own = node.get("file")
+    if not (own is None or own is False or isinstance(own, str)) and is_dat(node) \
+            and not any(str(k).lower() == "file" for k in out):
+        out["file"] = own
     return out
+
+
+def is_dat(node: dict) -> bool:
+    """The build writes ``node``, an operator of a design, as a DAT."""
+    try:
+        return not (node.get("palette") or node.get("external_tox") or node.get("externaltox")) \
+            and token(node).startswith("DAT:")
+    except Exception:  # noqa: BLE001 -- a type that is not text; the build names it
+        return False
 
 
 def value_of(params: dict, code: str, codes: Optional[dict] = None):

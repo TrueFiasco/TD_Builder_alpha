@@ -261,6 +261,10 @@ class OutputGuard:
         """{rel: bytes} of the files held back."""
         return dict(self._planned.values())
 
+    def held(self, rel: str, default=None):
+        """What this build holds for `rel`, or `default`."""
+        return self._planned.get(_key(rel), (rel, default))[1]
+
     def has(self, rel: str) -> bool:
         """There is a file at `rel`, or this build will put one there."""
         return _key(rel) in self._planned or (self.root / rel).exists()

@@ -470,13 +470,23 @@ DATS_WITH_OWN_TEXT_FILE = frozenset((
     "DAT:panelexec", "DAT:parexec", "DAT:pargroupexec"))
 
 
+def text_file(params: dict, op_file, token: str) -> Optional[str]:
+    """The file the DAT of build token ``token`` has its own text in, as the design gives it:
+    the operator's own ``file`` field, else the parameter ``file``, each only as a text. None
+    for a DAT that keeps no text of its own in ``file`` and one that names none."""
+    if token not in DATS_WITH_OWN_TEXT_FILE:
+        return None
+    under = [value for key, value in params.items() if str(key).lower() == "file"]
+    return next((f for f in (op_file, *under[-1:]) if f and isinstance(f, str)), None)
+
+
 def take_file_link(params: dict, op_file, token: str) -> Optional[dict]:
     """Take a DAT's file-link parameters out of ``params`` (changed in place).
 
     -> what was taken, by lower-case name, when the DAT of build token ``token`` holds its
-    own text in ``file`` and names a file as text (``op_file``, the operator's own ``file``
-    field, or the parameter ``file``); else None, and the parameters taken are put back:
-    at the end and under their lower-case names.
+    own text in a file it names (``text_file``; ``op_file`` is the operator's own ``file``
+    field); else None, and the parameters taken are put back: at the end and under their
+    lower-case names.
 
     Any other DAT gives up nothing: its ``file`` stays a parameter, and its operator field
     ``file`` becomes the parameter ``file`` unless the design gives that too."""
@@ -485,12 +495,12 @@ def take_file_link(params: dict, op_file, token: str) -> Optional[dict]:
                 not any(str(k).lower() == "file" for k in params):
             params["file"] = op_file
         return None
+    path = text_file(params, op_file, token)
     taken = {}
     for key in list(params):
         if str(key).lower() in DAT_FILE_LINK_PARAMS:
             taken[str(key).lower()] = params.pop(key)
-    path = op_file or taken.get("file")
-    if not path or not isinstance(path, str):
+    if path is None:
         params.update(taken)  # nothing to link (or an expression form): unchanged
         return None
     return taken

@@ -760,6 +760,24 @@
   corpus, 10 build differently, each one of these DATs with `file` set (5 from Track A, 5
   from the new tests); the 57 Text, Table and Execute DATs that set `file` build as before,
   and no `td_validate` answer changed.
+- **A DAT that comes out empty is said, and a DAT's own `file` is never lost** (ticket 237, a
+  fix). A Text, Table or Execute DAT that names a file, in a design that gives no text, gets
+  its text from that file in the output folder. When the file was not there the DAT was built
+  empty, and the answer said "text embedded" and "self-contained" of it, also for the shader
+  of a GLSL TOP.
+  - The build now warns that the DAT is empty, names the file it looked for in the output
+    folder and says what to do. `files_needed` lists that file and no longer says
+    "self-contained". A file that is there and holds nothing is said too.
+  - `td_validate` has no output folder to look in. It warns that the text is left to a file.
+  - A linked build (`"standalone": false`) makes an empty file in that place, as before, and
+    now says so. A linked Table DAT with its rows in `table_data` got such an empty file
+    although the design has the rows: they are written into it now.
+  - `file` beside `name` on a DAT, given as `{"expr": ...}`, `{"value": ...}` or
+    `{"raw": ...}`, was dropped without a word. It is written as under `parameters`, and what
+    is refused there is refused here.
+  - `file` beside `name` on an operator that is no DAT (a Movie File In TOP), and one of two
+    that differ, are still not read: both tools now name them.
+  - The rule is in one place, `MCP/engine/core/dat_files.py`, which both tools ask.
 - **The offline command line builds with the build `td_build_project` runs** (ticket 111;
   behaviour change for `Tools/offline Builder tools/td_build.py`; the tool's answers and files
   do not change). The command had a writer of its own that checked nothing and read a design

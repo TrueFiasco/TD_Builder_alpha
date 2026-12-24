@@ -8,6 +8,8 @@
   the source as well: a SOP as ``chop``, a CHOP as ``top``. Only a wire from the family the
   parameter reads is a source, on each of the seven.
 * td_validate notes a conversion operator with no source at all.
+* The other five have no input. A wire of their own family is refused (ticket 232):
+  TouchDesigner drops it, and it sets no parameter.
 
 Everything but the last tests runs without a knowledge base.
 """
@@ -303,6 +305,8 @@ def test_beside_the_source_wire_it_alone_is_named(tmp_path, mode, family, kind, 
     numbered = _top(*ops)
     numbered["connections"] = [{"from": "g", "to": "s", "to_input": 1}, {"from": "r", "to": "s"}]
     assert "asks for input 1" in _refused(tmp_path / "n", numbered, mode)
+    twice = _top(*ops, _op("h", family, "null"), conns=[("g", "s"), ("h", "s"), ("r", "s")])
+    assert "(1 more wire(s)" in _refused(tmp_path / "t", twice, mode)
 
 
 @BOTH
@@ -314,6 +318,24 @@ def test_its_source_wire_and_what_is_not_known_stay_valid(tmp_path, mode, family
     assert _lines(root, "s", parameter) == [f"{parameter} 49 0 op('r')"]
     loaded = _op("f", "COMP", "base", external_tox="f.tox")
     assert _rules(_top(loaded, ops[1], conns=[("f", "s")])) == []
+
+
+@BOTH
+def test_a_palette_component_and_a_docked_dat_are_judged_too(tmp_path, monkeypatch, mode):
+    """The family of a palette component is its Out op's; a GLSL TOP brings its info DAT."""
+    monkeypatch.setattr(bridge, "_load_palette_components", lambda: {"components": {"wave": {
+        "source": "project", "tox_path": "tox/a.tox", "wrapper": False,
+        "inner_type": "COMP:base", "inputs": [],
+        "outputs": [{"index": 0, "out_op": "out1", "family": "CHOP"}]}}})
+    palette = {"name": "f", "palette": "wave"}, _op("s", "CHOP", "CHOP:sopto")
+    docked = _op("g", "TOP", "glsl"), _op("s", "DAT", "DAT:chopto")
+    for i, (ops, wire) in enumerate(((palette, "f"), (palette, "f/out1"), (docked, "g_info"))):
+        for j, design in enumerate((_top(*ops, conns=[(wire, "s")]),
+                                    _top(_comp("x", *ops, conns=[(wire, "s")])))):
+            folder = tmp_path / f"{i}{j}"
+            with pytest.raises(ValueError, match="an input it does not have"):
+                _write(folder, design, mode)
+            assert not list(folder.rglob("*.n"))
 
 
 def test_an_operator_of_the_parent_form_is_refused_too(tmp_path):

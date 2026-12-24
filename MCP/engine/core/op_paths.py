@@ -29,8 +29,10 @@ may point at something the user adds later. Nothing is said where the design can
     bare name (ticket 234; ``..`` alone, the parent, names none). In a ``.toe`` the root
     holds only ``project1``, the ``perform`` window the build writes and TouchDesigner's
     own ``local``, ``sys`` and ``ui``, whose insides are not judged;
-  - the inside of a palette component, an ``external_tox``, a clone, or a component that
-    lists no children (a new Geometry COMP holds a ``torus1`` of TouchDesigner's own);
+  - the inside of a component that something else fills (``wires.filled_elsewhere``: a
+    palette component, an external .tox, a clone), or of one that lists no children (a new
+    Geometry COMP holds a ``torus1`` of TouchDesigner's own);
+  - a name a Replicator COMP may give a copy, in the network it puts them in (``_copies``);
   - a parameter that takes a file or a name as well (``NOT_ONLY_AN_OPERATOR``);
   - a parameter the KB does not give the type ``op``, and every parameter when there is no
     KB (``menu_index.installed`` is empty then).
@@ -51,6 +53,7 @@ from . import menu_index as _menu_index
 from . import node_layout as _layout
 from . import param_names as _param_names
 from . import param_values as _values
+from . import wires as _wires
 
 Path = Tuple[str, ...]
 
@@ -191,12 +194,13 @@ def findings(tree, *, toe: Optional[bool] = None, index=None,
     there = {n.scope + (n.name,) for n in nodes} | {tuple(p.split("/")) for p in docked}
     # what the design does not write the inside of: TouchDesigner's or a file's
     unknown = {n.scope + (n.name,) for n in nodes
-               if n.is_palette or n.is_external or _clone_of(n)
+               if _wires.filled_elsewhere(n.raw, n.listed)
                or (_design.is_comp_type(n.raw) and not n.holds)}
     by_name = {}
     for place in there:
         by_name.setdefault(place[-1], []).append(place)
     top = (TOE_ROOT,) if toe else ("",)       # a .tox's own name in the user's project is unknown
+    copies = _copies(nodes, top)
     out: List[str] = []
     for node in nodes:
         params = node.params_or_none()
@@ -223,7 +227,7 @@ def findings(tree, *, toe: Optional[bool] = None, index=None,
                     out.append(leaves(node.rel_path, str(given), text,
                                       fix=text_for(here, top + beside)))
                 continue
-            if not _finds_nothing(target, top, toe, there, unknown):
+            if not _finds_nothing(target, top, toe, there, unknown, copies):
                 continue
             name = target[-1]
             same = by_name.get(name, [])
@@ -233,13 +237,36 @@ def findings(tree, *, toe: Optional[bool] = None, index=None,
     return out
 
 
-def _clone_of(node) -> bool:
-    params = node.params_or_none() or {}
-    return any(str(k).lower() == "clone" and v not in (None, "") for k, v in params.items())
+def _copies(nodes, top: Path) -> List[Tuple[Optional[Path], str]]:
+    """(the network, from the root, what a name in it begins with) of the copies each
+    Replicator COMP makes when the project runs (ticket 290). The network is None when the
+    design cannot tell it, and the beginning "" when it cannot tell the names.
+
+    ``destination`` starts at "..", the network the Replicator stands in, and ``opprefix`` at
+    "item"; TouchDesigner puts the prefix before every name it takes from the table. How it
+    reads another ``destination`` was not measured, so what either reading finds counts:
+    from the Replicator's network, as in any parameter, or from inside it, as for ".."."""
+    out: List[Tuple[Optional[Path], str]] = []
+    for node in nodes:
+        if node.token != "COMP:replicator":
+            continue
+        params = node.params_or_none() or {}
+        codes = _param_names.codes_given(params, node.token)
+
+        def text(code: str, start: str) -> Optional[str]:
+            value = _design.value_of(params, code, codes)
+            return start if value is None else _judged_text(node.rel_path, code, value)
+
+        named = text("namefromtable", "rowindex") and text("opprefix", "item") or ""
+        at, where = top + node.scope + (node.name,), text("destination", "..")
+        networks = {None} if where is None else \
+            {finds(at, where), finds(at + ("",), where)} - {None}
+        out.extend((network, named) for network in networks)
+    return out
 
 
 def _finds_nothing(target: Path, top: Path, toe: Optional[bool], there: set,
-                   unknown: set) -> bool:
+                   unknown: set, copies: Sequence[Tuple[Optional[Path], str]] = ()) -> bool:
     """The built file holds no operator at ``target`` (names from the root), as far as
     the design can tell."""
     if target[:len(top)] != top:              # the text leaves the top level
@@ -250,4 +277,10 @@ def _finds_nothing(target: Path, top: Path, toe: Optional[bool], there: set,
     if not place or place in there:
         return False
     # inside something whose inside the design does not write: nobody can tell
-    return not any(place[:k] in unknown for k in range(1, len(place)))
+    if any(place[:k] in unknown for k in range(1, len(place))):
+        return False
+    # a copy a Replicator COMP makes, or something inside one
+    return not any(
+        network in (None, target[:k]) and target[k].startswith(named)
+        for k in range(len(top), len(target)) if target[len(top):k + 1] not in there
+        for network, named in copies)

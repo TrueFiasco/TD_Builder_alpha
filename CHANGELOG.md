@@ -1612,6 +1612,9 @@
     and so has the advice for a SOP to CHOP in `td_network_building.yaml` and
     `td_problems.yaml`. The pages say what comes out without the switch (the position alone,
     so `"P N"` gave no normals), and no longer that a new SOP to CHOP may take normals or UVs.
+    The names they list for `uv` and `Cd` are one for each value now (`u v w`, `Cdr Cdg Cdb Cda`):
+    with one too few in `renamescope` the operator fails and gives no channel, as a reading in
+    TouchDesigner showed for `uv`.
 - **The agent eval stops at a `.env` file that would change a run** (ticket 136, code
   review finding 48; eval harness only). The offline server loads a `.env` from the
   checkout, and a trial's server runs from there, so a line that changes the search or

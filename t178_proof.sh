@@ -39,6 +39,7 @@ case "$LANE" in
         grep -E "^SUMS| in [0-9.]+s" "$OUT/$which-$i.txt" | sed "s/^/PAIR $which $i: /"
       done
     done ;;
+  hermmeasure*) T178_OUT="$OUT/t178-$LANE.json" python -m pytest $ALL -m "$NOKB" -q -p t178_measure --durations=60 ; bad=$? ;;
   files)
     for f in $FILES; do
       echo "== by itself: $f"

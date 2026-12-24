@@ -213,11 +213,39 @@ def test_a_constant_given_as_raw_is_judged_like_any_text():
     assert "'../mat1'" in said
 
 
-def test_a_top_level_path_above_the_design_is_judged_in_a_toe_only():
+def test_a_text_that_leaves_the_design_with_the_name_beside_is_said_in_any_file():
+    # ticket 234: in a .toe it finds nothing; in a .tox (the build's default) and in
+    # td_validate with no meta.mode it leaves the component, and the bare name finds the
+    # design's own operator beside it
     design = {"operators": [geo(material="../mat1"), mat()]}
-    assert len(warnings(design, toe=True)) == 1
-    assert warnings(design, toe=False) == []      # a .tox: its parent is the user's project
-    assert warnings(design, toe=None) == []       # td_validate with no meta.mode
+    assert warnings(design, toe=True) == [
+        op_paths.not_found("geo1", "material", "../mat1", fix="mat1")]
+    leaves = op_paths.leaves("geo1", "material", "../mat1", fix="mat1")
+    assert warnings(design, toe=False) == [leaves]
+    assert warnings(design, toe=None) == [leaves]
+    assert "'../mat1'" in leaves and "'mat1'" in leaves and "leaves" in leaves
+
+
+def test_from_deeper_down_the_name_beside_counts_too():
+    design = {"operators": [{"name": "box", "type": "container", "family": "COMP",
+                             "children": [geo(material="../../mat1"), mat()]}]}
+    assert warnings(design, toe=False) == [
+        op_paths.leaves("box/geo1", "material", "../../mat1", fix="mat1")]
+
+
+@pytest.mark.parametrize("toe", [False, None])
+def test_a_text_that_leaves_the_design_without_the_name_beside_is_quiet(toe):
+    # what is above a .tox is the user's project: nobody can tell from the design
+    elsewhere = {"operators": [geo(material="../mat1"),
+                               {"name": "box", "type": "container", "family": "COMP",
+                                "children": [mat()]}]}
+    assert warnings(elsewhere, toe=toe) == []
+    assert warnings({"operators": [geo(material="../src")]}, toe=toe) == []
+    # the parent itself, a default of several parameters (Parameter COMP 'op' is '..')
+    assert warnings({"operators": [_op("b1", "base", "COMP", opviewer=".."),
+                                   mat()]}, toe=toe) == []
+    # the operator's own name is not one beside it
+    assert warnings({"operators": [geo(instanceop="../geo1")]}, toe=toe) == []
 
 
 def test_what_touchdesigner_itself_holds_at_the_root_is_not_judged():
@@ -291,6 +319,8 @@ TICKET = {"meta": {"mode": "toe"}, "operators": [geo(material="../mat1"), mat()]
 NESTED = {"operators": [{"name": "box", "type": "container", "family": "COMP",
                          "operators": [geo(material="../mat1"), mat()]}]}
 SAID = op_paths.not_found("geo1", "material", "../mat1", fix="mat1")
+LEAVES = op_paths.leaves("geo1", "material", "../mat1", fix="mat1")
+UNSAID = {"operators": [geo(material="../mat1"), mat()]}             # no meta.mode
 SAID_NESTED = op_paths.not_found("box/geo1", "material", "../mat1", fix="mat1")
 
 
@@ -299,6 +329,9 @@ def test_the_converter_hands_the_warning_on():
     assert network.operator_name_findings == [SAID]
     nested = FormatConverter(registry=object()).from_builder(copy.deepcopy(NESTED))
     assert nested.operator_name_findings == [SAID_NESTED]
+    for design in (UNSAID, dict(UNSAID, meta={"mode": "tox"})):
+        network = FormatConverter(registry=object()).from_builder(copy.deepcopy(design))
+        assert network.operator_name_findings == [LEAVES]
 
 
 def test_the_td_rules_stage_gives_it_as_a_warning():
@@ -332,6 +365,7 @@ def test_both_builders_say_it_and_build(tmp_path, mode):
     assert built.build_warnings.count(SAID_NESTED) == 1
     top = _class_build(tmp_path / "t", TICKET, mode)
     assert top.build_warnings.count(SAID) == (1 if mode == "toe" else 0)
+    assert top.build_warnings.count(LEAVES) == (0 if mode == "toe" else 1)
 
 
 # ---------------------------------------------------------------------------
@@ -371,6 +405,16 @@ def test_both_tools_say_it_once(server, tmp_path, monkeypatch):
             "network_design": copy.deepcopy(TICKET)}))[0].text)
     assert answer["status"] == "SUCCESS", answer
     assert answer["warnings"].count(SAID) == 1, answer
+    # the same design with no meta.mode, and the build's default kind of file (.tox)
+    verdict = json.loads(asyncio.run(server.call_tool(
+        "td_validate", {"network": copy.deepcopy(UNSAID)}))[0].text)
+    assert [w["message"] for w in verdict["warnings"]].count(LEAVES) == 1, verdict
+    with _no_collapse():
+        answer = json.loads(asyncio.run(server.call_tool("td_build_project", {
+            "project_name": "q", "output_dir": str(tmp_path),
+            "network_design": copy.deepcopy(UNSAID)}))[0].text)
+    assert answer["status"] == "SUCCESS", answer
+    assert answer["warnings"].count(LEAVES) == 1, answer
 
 
 # ---------------------------------------------------------------------------

@@ -894,7 +894,8 @@ def design_wire_problems(design: dict,
                          docked: Optional[Dict[str, str]] = None,
                          written_at: Optional[Callable[[dict, int], Optional[str]]] = None,
                          as_tox: bool = False,
-                         misfits: Optional[List[dict]] = None) -> List[str]:
+                         misfits: Optional[List[dict]] = None,
+                         reached: Optional[set] = None) -> List[str]:
     """Every wire problem in a builder design, at any depth: wires that cannot be read,
     two wires on one input, an input number a component does not have, a wire that
     enters or leaves a component the design defines other than through its In and Out
@@ -928,7 +929,9 @@ def design_wire_problems(design: dict,
     ``misfits``, when given, receives each wire, at any depth, that joins two families:
     {"entry", "nested"} as in ``missing``, "families": (source's, target's), "sentence":
     ``two_families``}. The build stops on them too; td_validate's logical stage reports
-    them (ticket 216)."""
+    them (ticket 216).
+    ``reached``, when given, receives the ``id`` of each ordinary operator's object with a wire
+    on its first input; a wire that only sets a source parameter (CHOP to TOP) is on none."""
     problems: List[str] = []
     if not isinstance(design, dict):
         return problems
@@ -1402,6 +1405,8 @@ def design_wire_problems(design: dict,
                 problems.append(problem)
                 continue
             lim = limits_of(nodes.get(target), scope_name)
+            if reached is not None and (lim is None or lim[2]) and placed[0][0] == 0:
+                reached.add(id(nodes.get(target)))
             # A wire that repeats a reference the operator's parameters already make
             # (a Render TOP's "geometry", a CHOP to POP's "chop") changes nothing when
             # TouchDesigner drops it, so it is not refused.

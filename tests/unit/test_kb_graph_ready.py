@@ -6,6 +6,10 @@ real-world build lost one exact lookup in four to "still loading" answers that
 were only waiting on the second half. These tests hold the loader between its
 two halves and check what each kind of tool answers in that window.
 
+Since ticket 228 a question to a KB that is still loading waits for it, up to
+KB_WAIT_S (25 s), and is refused only after that. Before, it was refused at
+once, which made a second call out of an answer that was seconds away.
+
 Hermetic: the graph and the search adapter are faked at the module-global seams
 `_load_kb` uses; the adapter blocks on an Event so the window is deterministic.
 """
@@ -31,11 +35,15 @@ _BASELINE = {
     "_DENSE_COUNT": None,
     "knowledge_graph": None,
     "hybrid_search": None,
+    "_KB_WARMUP_PLANNED": False,
 }
+REAL_LIMIT = srv.KB_WAIT_S if hasattr(srv, "KB_WAIT_S") else None
 
 
 @pytest.fixture(autouse=True)
-def _kb_state_reset():
+def _kb_state_reset(monkeypatch):
+    # The refusals below come after the wait: a short one here.
+    monkeypatch.setattr(srv, "KB_WAIT_S", 0.2, raising=False)
     for k, v in _BASELINE.items():
         setattr(srv, k, v)
     yield
@@ -78,7 +86,9 @@ def held_loader(monkeypatch, tmp_path):
     def _slow_adapter(**_kw):
         entered.set()
         assert gate.wait(10), "test never released the loader"
-        return SimpleNamespace(vector_search=SimpleNamespace(doc_count=1234))
+        return SimpleNamespace(
+            vector_search=SimpleNamespace(doc_count=1234),
+            search=lambda q, n_results=5: {"query": q, "semantic_results": []})
 
     monkeypatch.setattr(srv, "UnifiedSearchAdapter", _slow_adapter)
     t = threading.Thread(target=srv._load_kb, daemon=True)
@@ -94,6 +104,82 @@ def held_loader(monkeypatch, tmp_path):
 def _call(name, args):
     out = asyncio.run(srv.call_tool(name, args))
     return out[0].text
+
+
+def _together(*calls, then=lambda: None):
+    """Several calls in one event loop, as the server runs them: the calls in the order
+    they were answered, each (tool, its answer). ``then`` runs once every call but the
+    first is answered."""
+    done = []
+
+    async def one(name, args):
+        done.append((name, (await srv.call_tool(name, args))[0].text))
+
+    async def all_of_them():
+        first = asyncio.ensure_future(one(*calls[0]))
+        await asyncio.sleep(0)                     # the first call is on its way
+        for call in calls[1:]:
+            await one(*call)
+        assert not first.done(), "the first call did not wait"
+        then()
+        await first
+
+    asyncio.run(all_of_them())
+    return done
+
+
+def test_a_question_waits_for_the_kb_and_no_other_call_waits_with_it(held_loader, monkeypatch):
+    monkeypatch.setattr(srv, "KB_WAIT_S", 10)
+    done = _together(("hybrid_search", {"query": "noise"}),
+                     ("get_operator_info", {"operator_name": "Noise TOP"}),
+                     ("get_server_info", {}), then=held_loader.gate.set)
+    assert [name for name, _ in done] == ["get_operator_info", "get_server_info", "hybrid_search"]
+    assert json.loads(done[0][1])["name"] == "Noise TOP"
+    assert json.loads(done[2][1])["query"] == "noise", "the answer, not a refusal"
+
+
+def test_a_question_before_the_graph_waits_for_the_graph_only(monkeypatch):
+    monkeypatch.setattr(srv, "KB_WAIT_S", 10)
+    srv._KB_STATUS = "warming"
+
+    def graph_is_there():
+        srv.knowledge_graph = _FakeGraph()
+        srv._KB_STATUS = "graph_ready"
+
+    done = _together(("get_operator_info", {"operator_name": "Noise TOP"}),
+                     ("get_server_info", {}), then=graph_is_there)
+    assert json.loads(done[-1][1])["name"] == "Noise TOP"
+
+
+@pytest.mark.parametrize("ends, status", [("failed", "kb_failed"), ("partial", "kb_partial")])
+def test_a_load_that_fails_ends_the_wait(monkeypatch, ends, status):
+    monkeypatch.setattr(srv, "KB_WAIT_S", 10)
+    monkeypatch.setattr(srv, "_KB_REASON", "the reason")
+    srv._KB_STATUS = "warming"
+    done = _together(("hybrid_search", {"query": "noise"}), ("get_server_info", {}),
+                     then=lambda: setattr(srv, "_KB_STATUS", ends))
+    assert json.loads(done[-1][1])["error"]["status"] == status
+
+
+def test_the_refusal_after_the_wait_says_how_long_it_was(held_loader):
+    err = json.loads(_call("hybrid_search", {"query": "noise"}))["error"]
+    assert err["status"] == "kb_warming" and err["waited_seconds"] == 0.2
+    assert err["message"].startswith("This call waited 0.2 s."), err
+
+
+def test_it_waits_from_the_start_of_the_server(monkeypatch):
+    """The server starts loading two seconds after it started: a question in that time
+    waits too. Where nothing is going to load the KB (a test, a script) none does."""
+    err = json.loads(_call("hybrid_search", {"query": "noise"}))["error"]
+    assert err["status"] == "kb_warming" and "waited_seconds" not in err
+    monkeypatch.setattr(srv, "_KB_WARMUP_PLANNED", True, raising=False)
+    err = json.loads(_call("hybrid_search", {"query": "noise"}))["error"]
+    assert err["waited_seconds"] == 0.2
+
+
+def test_the_limit_is_under_the_one_of_the_client():
+    """Some clients give up on a call after about 45 s."""
+    assert REAL_LIMIT == 25
 
 
 def test_exact_lookup_answers_while_search_still_loading(held_loader):

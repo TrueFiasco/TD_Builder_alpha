@@ -49,6 +49,16 @@
     is still a reading of its own.
   - Proof: the four tables of the KB in use (669 operators, 21,400 parameters) before and
     after, with every text and in the same order, are the same byte for byte.
+- **A question about an operator goes through the operators of the example graph, not
+  through all it holds** (ticket 178; no answer changes). The graph has 39,667 nodes: 1,032
+  operators, 1,373 examples and, for the most part, the parameters of the examples'
+  operators. `get_operator_info` and `find_operator_examples` went through all of them, some
+  questions three times. `EnhancedGraphQuery` now sorts them by type at the first question,
+  and again when the graph is another one or has grown.
+  - On a busy computer the graph's part of such a question takes 4 to 6 ms instead of 13 to
+    20 ms.
+  - Proof: 11,273 questions over the graph in use, with 2,900 spellings that cover every
+    operator in it, give the same answers before and after.
 - **A design may give a parameter value as `{"raw": X}`: X is written as it is** (ticket 105,
   menu check slice 3). No map, no repair and no judgement touches X, and it is never taken
   for an expression; the parameter's name is resolved like any other. The build names every
@@ -113,6 +123,30 @@
     written.
   - A Table DAT cell given as `null` is an empty cell; it was written as the word `None`.
     `null` in the place of a row is an empty row.
+- **A TOP that is given a size gets that size** (ticket 214). `"resolution": [64, 32]` wrote
+  the two numbers and left the Output Resolution menu at "Use Input". Behind a 16 x 16 input
+  the TOP then came out 16 x 16 (read on 2025.33550), and neither tool said a word.
+  - Both numbers and no `outputresolution`: the build writes the menu as `custom`, for
+    `resolution` and for `resolutionw` with `resolutionh`, at every depth, in a `.toe` and a
+    `.tox`, from the tool and the command line. Every TOP that has the menu gets it, but for
+    the four whose menu is `custom` in a new file anyway (Render, Render Simple, Script and
+    NVIDIA Flex TOP) and the fourteen below. A size given in two spellings (ticket 211) is
+    one size, the last. The size of a TOP without an input does not change.
+  - An `outputresolution` the design gives stays. Where it leaves the numbers unused (`useinput`
+    or a fraction or multiple of the input with a wire on the TOP's first input, or the parent
+    panel's size), `td_validate` and the build say so in one and the same warning.
+  - What works another way was read in TouchDesigner (ticket 220, 93 of the 147 TOPs with the
+    menu). Fourteen have no size of their own, whatever the menu says (Null, In, Out, Analyze
+    TOP and others): no menu is written and the warning says it. A Movie File In, Point File
+    In, Point File Select, CHOP to and OP Viewer TOP leave the numbers unused without a wire
+    too. A Render TOP never does, so nothing is said there.
+  - One number without the menu stays as given: the other would be the 256 a file starts with,
+    which no design asked for. With a wire into the TOP it counts for nothing, and both tools
+    say so. The count behind it: in 2,498 recorded designs 25 TOPs give a size without the
+    menu, 24 of them both numbers; in 213 of TouchDesigner's own example files 743 TOPs hold
+    a size, none of them one number alone.
+  - Written once, in `MCP/engine/core/menu_values.py` (`with_size_menu`, `size_findings`).
+    `td_convert` and the reader of a `.toe` or `.tox` file add nothing.
 - **Expert prompts send a design or a shader to another expert only where the skill's
   table does** (ticket 152, from ticket 148; prompt text and two tests, no tool changes).
   Since ticket 148 the skill fetches `network_builder` "before building ten or more ops"
@@ -1172,6 +1206,32 @@
   Extrude POP is now `taper`), and examples that set the old name are found under the
   new one. `td_validate` warns about an old name instead of refusing it; a name
   TouchDesigner never had is still an error. Needs KB 0.2.2.
+- **Three lookups answer from data the KB file already held** (ticket 224; server only, no
+  KB build, no text of the search changes). Found by counting real calls whose answer was
+  "not found" or "no example" although the file had it.
+  - *Python classes by name.* `get_operator_info` now reads the 591 class records of
+    `KB/operators.json`, which no server code used: `Matrix`, `Channel Class`, `tdu.Matrix`
+    or `class:Project` give each member with its type and one sentence. The short answer
+    holds what a class adds to the classes above it and names those; `compact=false` gives
+    every member with the class it comes from. An operator keeps its name, and so does a
+    guide page worth reading; both name the class. Where the page is marked "not useful"
+    and the class has members, the class now answers and names the page: `Channel`, `COMP`,
+    `OP`, `Pane`, `Network Editor`. So it does for a redirect page without text (`NatNet In
+    CHOP`). The file has no class record for 176 operators; asked for one of those classes,
+    the answer points to the family's class.
+  - *Block N of a repeating block.* The file describes block 0 (`const0value`). Asked for
+    `const3value`, `sampler1top` or `vec1valuex`, `get_parameter_detail` answers from that
+    entry and says so, with how to give the operator that many blocks
+    (`op('x').seq.const.numBlocks`). `numconst` and `numblocks`, which are no parameters,
+    are answered with the sequence and that call. A name whose block 0 is unknown stays
+    "not found".
+  - *Near names from the end.* A guess that is the end of a real name now finds it:
+    `value0` on a Constant CHOP suggests `const0value`.
+  - *An honest "no example of its own".* 308 operators have no example network of their
+    own, and 97 of them are used in the examples of others. `find_operator_examples` now
+    says that and names those examples; `get_operator_info` gives their number. The short
+    name of 102 operators that do have examples (`Audio File In`) was answered with "no
+    example network"; it now finds what the whole name finds.
 - The operator census is TouchDesigner 2025.33070: 650 operators.
 - **How to build is chosen by the job** (owner ruling, ticket 16). A new project
   or self-contained component is built offline; several nodes in an open project
@@ -1853,6 +1913,27 @@
   component (MCP API 1.8.0); an older one ignores the variable.
 
 ### Fixed
+- **The guidance says where a name in a parameter leads, and a text that leaves a `.tox` is
+  named** (ticket 234, after ticket 219's rule: a name is looked up in the network the
+  operator stands in, `../` goes one network up from there and `./` is the operator itself).
+  - The designer expert's `build.md` said never to write `./`; it now says `./` is the
+    operator itself (`"./instdata"`, a Geometry COMP's own child) and a container beside is
+    `"container/op"`. `td_python.yaml` and `td_design_patterns_scripting.yaml` gave
+    `op('./child/name')` as the form for a child; they now give `op('comp1/name')` for a
+    child of a component beside and `op('./name')` for the inside of the operator itself.
+  - The `data_viz` pattern of `td_design_patterns_systems.yaml` wired a CHOP to SOP into an
+    empty Geometry COMP, which draws nothing. The SOP now stands inside `geo1` with its render
+    and display flags on and reads the CHOP by `chop: "../datToChop1"`; `channelscope`, a
+    name the CHOP to SOP does not have, is gone (`chanscope` starts at `tx ty tz`). A test
+    reads the pattern into a design and runs it through `td_validate` and `td_build_project`.
+  - The rule stands in the how-to skill, `td_parameters.yaml` and `build.md`, which
+    different readers get; a test holds the three to the same three facts.
+  - `"material": "../mat1"` beside `mat1` at the top level was named only in a `.toe`. In a
+    `.tox` (the build's default) and in `td_validate` without `meta.mode` the text leaves the
+    component; when the design has an operator of that name beside the one that asks, both
+    tools now say so and give the bare name. Over 8,775 recorded designs no text leaves the
+    design that way: the five that leave it are four bare `..` (the parent, a default of
+    several parameters, still quiet) and one `../src` with no `src` in the design.
 - **`td_validate` names a palette name nobody registered at every depth, as the build does**
   (ticket 217). `{"name": "pal", "palette": "nosuchthing"}` was refused by both tools at the
   top level, and inside a component (in `operators` or `containers`, at any depth) only by
@@ -3283,6 +3364,19 @@
   only a part does not show it by its size: build again any project with a space, an umlaut
   or another letter outside ASCII in the name of a container or an operator, and any `.tox`
   with one in its own name.
+- **Three answers that left something out** (ticket 228, the offline half).
+  - `expand_toe_file` says when only a part of a file was read. TouchDesigner's
+    `toeexpand` stops at the first file it cannot write, for example one with a path over
+    259 characters; its list ends there too, and the answer looked like the whole project.
+    It now carries `incomplete`: where the program stopped, why if that can be known, and
+    how to read the rest. A folder that was expanded earlier is held against the `.toc`
+    beside it.
+  - The answer of `td_build_project` for a `.toe` has a line `live_bridge`: a new project
+    holds no bridge, so the live tools cannot reach it until `mcp_webserver_base.tox` is
+    dragged in. Not for a `.tox`, nor for a design that loads that component itself.
+  - A question to a knowledge base that is still loading waits for it, up to 25 seconds,
+    where it was refused at once. Other calls are answered meanwhile. After that the
+    refusal is the old one, and says how long the call waited (`waited_seconds`).
 - **Names TouchDesigner does not take** (ticket 209, second half). A project may have any
   name a file can have: `My Show.tox` and `Bühne.tox` keep it, and the component inside gets
   a name TouchDesigner takes, with an underscore for every other character (`My_Show`,

@@ -247,12 +247,13 @@ class FormatConverter:
         input_notes: List[str] = []
         missing_ends: List[dict] = []
         misfits: List[dict] = []
+        reached: set = set()
         problems.extend(part_problems)
         problems.extend(_wires.design_wire_problems(
             builder_json, lambda node: self._wire_component_inputs(node, registry_cache),
             self._wire_input_limits, input_notes, missing=missing_ends,
             docked_specs=_node_layout.load_docked_specs(), written_at=written_at,
-            docked=docked, as_tox=as_tox, misfits=misfits))
+            docked=docked, as_tox=as_tox, misfits=misfits, reached=reached))
         if problems:    # the parts check says some of the top level's sentences too
             raise DesignError(list(dict.fromkeys(problems)))
 
@@ -361,6 +362,9 @@ class FormatConverter:
         # the token the builder writes, the helpers it docks): advice, never an error.
         network.layout_findings = _node_layout.design_layout_findings(
             builder_json, as_tox=as_tox)
+        # A size that counts for nothing, in the words the build warns in (ticket 214).
+        network.size_findings = _menu_values.size_findings(
+            _design.read(builder_json, as_tox=as_tox), reached)
 
         return network
 

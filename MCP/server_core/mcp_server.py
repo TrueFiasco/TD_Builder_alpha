@@ -70,6 +70,8 @@ from output_budget import budget_hybrid_results  # noqa: E402
 from output_budget import _cap as _budget_cap, sized as _sized  # noqa: E402
 from stdio_input import take_stdin  # noqa: E402
 import guide_pages  # noqa: E402  (ticket 56: the KB's wiki pages, by name; pure)
+import python_classes  # noqa: E402  (ticket 224: the KB's Python class records, by name; pure)
+import repeating_blocks  # noqa: E402  (ticket 224: block N of a repeating block; pure)
 
 # One budget for a DEFAULT answer a session must be able to read in full
 # (bytes, measured with output_budget.sized like the other budgets). In a long
@@ -610,10 +612,11 @@ def _guide_section(gp, page, section, part) -> str:
     return json.dumps(out, ensure_ascii=False)
 
 
-def _guide_answer(gp, page, arguments: dict, operators=()) -> str:
+def _guide_answer(gp, page, arguments: dict, operators=(), python_class=None) -> str:
     """The answer for a guide page: default, one section, or the whole page in parts.
     ``operators``: the documented operators the name asked also names (ticket 85); the
-    default answer gives the call of each."""
+    default answer gives the call of each. ``python_class``: the line that names the class
+    of the same name (ticket 224)."""
     if arguments.get("section") is not None:
         return _guide_section(gp, page, arguments["section"], arguments.get("part", 1))
     if arguments.get("compact", True) is False:
@@ -623,6 +626,8 @@ def _guide_answer(gp, page, arguments: dict, operators=()) -> str:
     out = _guide_default(gp, page)
     if operators:
         out["operators"] = [f"get_operator_info(operator_name={n!r})" for n in operators]
+    if python_class:
+        out["python_class"] = python_class
     return json.dumps(out, ensure_ascii=False)
 
 
@@ -631,6 +636,118 @@ def _guide_pointer(gp, operator_name: str) -> Optional[str]:
     page = gp.clash(operator_name) if gp else None
     return (f"A guide page is also named '{page.page}': {guide_pages.call(page)}"
             if page is not None else None)
+
+
+# --------------------------------------------------------------------------
+# Python classes (ticket 224): the KB's class records, read through get_operator_info
+# --------------------------------------------------------------------------
+# By default the members a class adds to the classes above it, each with its type and
+# sentence; every member, in parts, on request. A documented operator and a guide page
+# worth reading keep their name and point at the class of the same name.
+_PYTHON_CLASSES = None          # (the knowledge_graph it was built from, PythonClasses)
+
+
+def _python_classes():
+    """The class index of the loaded KB, built on first use. None for a graph that has no
+    class records (the unit tests' fakes): no class answers there."""
+    global _PYTHON_CLASSES
+    kg = knowledge_graph
+    records = getattr(kg, "class_records", None)
+    if records is None:
+        return None
+    if _PYTHON_CLASSES is None or _PYTHON_CLASSES[0] is not kg:
+        _PYTHON_CLASSES = (kg, python_classes.PythonClasses(records))
+    return _PYTHON_CLASSES[1]
+
+
+def _class_answer(pc, gp, c, arguments: dict) -> str:
+    """The answer for a Python class: what it adds, or every member in parts."""
+    bases = pc.bases(c)
+    out = {"found": True, "python_class": c.name, "description": c.description}
+    if bases:
+        out["inherits"] = [p.name for p in bases]
+    refs = []
+    # Not for a family's own class: `COMP` is also the build token of the Composite TOP.
+    if (c.name.endswith(python_classes.FAMILIES) and c.name not in python_classes.FAMILIES
+            and hasattr(knowledge_graph, "resolve_operator")):
+        refs = [r for r in knowledge_graph.resolve_operator(c.name).get("operators") or []
+                if r.get("documented") is not False]
+    if refs:
+        out["operator"] = f"get_operator_info(operator_name={refs[0]['name']!r})"
+    page = gp.clash(c.name) if gp else None
+    if page is not None:
+        out["guide_page"] = f"A guide page is also named '{page.page}': {guide_pages.call(page)}"
+    if arguments.get("compact", True) is False:
+        out["members"] = [
+            {"name": sig, "type": kind, "text": text, **({"from": origin} if origin else {})}
+            for (sig, kind, text), origin in pc.every(c)]
+        return _paged_text(out, "get_operator_info", {
+            "operator_name": python_classes.CLASS_PREFIX + c.name, "compact": False,
+            "part": arguments.get("part", 1)}, list_key="members")
+    adds = pc.adds(c)
+    out["members"] = {sig: f"{kind}: {text}" for sig, kind, text in adds}
+    if bases:
+        out["_note"] = (
+            (f"Members beyond those of {' and '.join(out['inherits'])}. " if adds else
+             f"No members beyond those of {' and '.join(out['inherits'])}. ")
+            + "Those: " + ", ".join(python_classes.call(p.name) for p in bases)
+            + f". All {len(pc.every(c))} in one list: {python_classes.call(c.name, compact=False)}.")
+    elif not adds:
+        out["_note"] = ("The knowledge base has this description and no member list. Read the "
+                        "members in an open TouchDesigner: dir() of an object of this class.")
+    return json.dumps(out)
+
+
+def _class_takes_the_name(pc, gp, name: str):
+    """The class that answers ``name`` where no documented operator does, or None. A guide
+    page worth reading keeps its name ('POP', 'Dependency', 'TDU Class'); one without text
+    or marked "not useful" ('Channel', a near-empty definition) gives way to a class that
+    has members. To one without, no page does: the stub of the redirect 'Preferences' names
+    the page that holds its text."""
+    c = pc.resolve(name) if pc else None
+    page = gp.resolve(name) if gp else None
+    if c is None or page is None:
+        return c
+    gives_way = (page.kind in guide_pages.NO_TEXT
+                 or gp.entry(page).get("use") == "not useful")
+    return c if gives_way and pc.every(c) else None
+
+
+def _class_pointer(pc, name: str, info: Optional[dict] = None) -> Optional[str]:
+    """For the answer of an operator (``info``) or of a guide page: the class of the name
+    asked ('Project' is Project SOP and the class Project), else the operator's own."""
+    if pc is None:
+        return None
+    own = pc.of_operator(info) if info else None
+    c = pc.resolve(name)
+    if c is not None and c is not own and pc.every(c) and not (info and pc.bases(c)):
+        return f"'{c.name}' is also a Python class: {python_classes.call(c.name)}"
+    if own is None:
+        return None
+    n = len(pc.adds(own))
+    if n:
+        return (f"{own.name}, with {n} member{'s' if n > 1 else ''} of its own: "
+                f"{python_classes.call(own.name)}")
+    bases = pc.bases(own)
+    return (f"{own.name}, all of whose members are those of {bases[0].name}: "
+            f"{python_classes.call(bases[0].name)}" if bases else None)
+
+
+def _no_class(pc, name: str) -> dict:
+    """What a not-found answer says about classes: near names, and for an operator the KB
+    has no class record of (176 of them) the class every operator of its family has."""
+    out = {}
+    if pc is None:
+        return out
+    near = pc.suggest(name)
+    if near:
+        out["class_suggestions"] = near
+    family = pc.family_class(name) if pc.says_class(name) else None
+    if family is not None:
+        out["message"] = (
+            f"The knowledge base has no record of the class '{pc.bare(name)}'. The members "
+            f"every {family.name} has: {python_classes.call(family.name)}.")
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -754,6 +871,14 @@ def _examples_short(result, tokens, operator: str, display: Optional[str]):
     return result
 
 
+def _used_in_other_examples(operator_name: str) -> int:
+    """How many examples of other operators hold an operator that has none of its own
+    (find_operator_examples names them)."""
+    refs = knowledge_graph.resolve_operator(operator_name).get("operators") or [] \
+        if hasattr(knowledge_graph, "examples_that_use") else []
+    return len(knowledge_graph.examples_that_use(refs[0])) if len(refs) == 1 else 0
+
+
 def _param_known_on(wiki_params, parameter_name: str) -> bool:
     """Whether the operator documents `parameter_name` (or it is a compound
     parent/leaf of a documented one)."""
@@ -761,6 +886,8 @@ def _param_known_on(wiki_params, parameter_name: str) -> bool:
         codes, old = _params_meant(wiki_params, name)
         if codes and not old:
             return True
+    if _param_of_a_later_block(wiki_params, parameter_name):
+        return True
     want = parameter_name.lower()
     return any(c.lower().startswith(want)
                and re.fullmatch(r"[xyzwrgbauv]|\d+", c.lower()[len(want):])
@@ -939,7 +1066,7 @@ hybrid_search = None
 #   graph_ready — _load_kb() is still running, but knowledge_graph is loaded
 #              (seconds after start) while the search stack (embedding model,
 #              vector store, reranker; minutes) is still being built. Graph-only
-#              tools answer; _SEMANTIC_TOOLS still get "kb_warming". Transient:
+#              tools answer; _SEMANTIC_TOOLS wait (_kb_wait). Transient:
 #              the loader always moves on to ready | partial.
 #   ready    — both knowledge_graph AND hybrid_search loaded
 #   partial  — knowledge_graph loaded but hybrid_search is None (semantic search
@@ -957,6 +1084,11 @@ _KB_STATUS = "pending"
 _KB_REASON: str = ""
 _DENSE_COUNT: Optional[int] = None
 _kb_lock = threading.Lock()  # serializes warm-up thread vs first KB tool call
+# How long a question waits for a KB that is loading before it is told to come back
+# (ticket 228). Loading takes about half a minute, and some clients give up on a call
+# after about 45 s.
+KB_WAIT_S = 25.0
+_KB_WARMUP_PLANNED = False   # main() is going to load the KB: "pending" ends by itself
 
 
 def _kb_repair_message(problem: str) -> str:
@@ -992,9 +1124,10 @@ def _kb_repair_message(problem: str) -> str:
 def _ensure_kb():
     """Build the knowledge graph + unified search on first use (idempotent).
 
-    BLOCKING — used by the warmup thread at startup. Tool handlers should
-    use _kb_check() instead, which is non-blocking and returns a structured
-    "warming" response to the caller rather than waiting on the lock.
+    BLOCKING — used by the warmup thread at startup. Tool handlers use
+    _kb_wait() instead, which leaves the server free for other calls while it
+    waits and ends in a structured "warming" response at the latest after
+    KB_WAIT_S.
     """
     if _KB_STATUS in ("ready", "partial", "failed"):
         return
@@ -1002,6 +1135,26 @@ def _ensure_kb():
         if _KB_STATUS in ("ready", "partial", "failed"):  # double-check after wait
             return
         _load_kb()
+
+
+async def _kb_wait(needs_semantic: bool = False) -> Optional[Dict[str, Any]]:
+    """``_kb_check`` for a tool call: a KB that is still loading is waited for, up to
+    KB_WAIT_S, before the call is refused (ticket 228). Other calls are answered
+    meanwhile: the server runs each in a task of its own, and this one only sleeps.
+
+    A KB nobody is loading (this module imported by a test or a script) is not waited
+    for."""
+    began = time.monotonic()
+    while True:
+        err = _kb_check(needs_semantic)
+        if err is None or err["status"] != "kb_warming" \
+                or (_KB_STATUS == "pending" and not _KB_WARMUP_PLANNED):
+            return err
+        left = began + KB_WAIT_S - time.monotonic()
+        if left <= 0:
+            return {**err, "waited_seconds": KB_WAIT_S,
+                    "message": f"This call waited {KB_WAIT_S:g} s. {err['message']}"}
+        await asyncio.sleep(min(left, 0.1))
 
 
 def _kb_check(needs_semantic: bool = False) -> Optional[Dict[str, Any]]:
@@ -1747,6 +1900,92 @@ def _starting_values(wiki_params) -> dict:
     return out
 
 
+def _param_by_any_name(wiki_params, name: Optional[str]):
+    """(detail or None, compound parent also looked for or None): the parameter ``name``
+    names, under its own name, an old one, or as a component of a compound parameter."""
+    detail = _find_param_code(wiki_params, name)
+    if detail is not None:
+        return detail, None
+    # An old name TouchDesigner still accepts: answer with the current one.
+    current = _current_param_code(wiki_params, name)
+    if current:
+        detail = _find_param_code(wiki_params, current)
+        detail["requested_parameter"] = name
+        detail["_note"] = (
+            f"'{name}' is now called '{current}'. Use '{current}': "
+            f"TouchDesigner still accepts the old name, but what it means and its "
+            f"menu words can differ.")
+        return detail, None
+    if len(_params_meant(wiki_params, name)[0]) > 1:
+        return None, None
+    # The compound-parent fallback: TD exposes compound params (color, pt0pos, vec0value,
+    # ...) as per-component leaves (pt0posx/y/z, colorr/g/b/a) that have no separate KB
+    # entry. Retry against the stripped parent and, on a hit, annotate the response as a
+    # heuristic leaf match.
+    candidate = _strip_compound_leaf_suffix(name)
+    detail = _find_param_code(wiki_params, candidate) if candidate else None
+    if detail is not None:
+        detail["requested_parameter"] = name
+        detail["leaf_of_compound"] = True
+        detail["_note"] = (
+            f"'{name}' has no separate KB entry; TouchDesigner "
+            f"exposes it as a component (.x/.y/.z/.w or .r/.g/.b/.a or "
+            f"numeric) of the compound parameter '{candidate}'. Showing the "
+            f"parent's details -- the per-component default/range is not "
+            f"tracked separately yet."
+        )
+    return detail, candidate
+
+
+def _param_of_a_later_block(wiki_params, name: Optional[str]):
+    """The parameter ``name`` of block N ('const3value') from the KB's entry of block 0, or
+    None where the operator has no such repeating block or block 0 no such field."""
+    block = repeating_blocks.block_of(_param_records(wiki_params), name)
+    if block is None or block.number == 0:
+        return None
+    detail, _ = _param_by_any_name(wiki_params, block.first)
+    if detail is None:
+        return None
+    entry, more = detail["code"], detail.pop("_note", "")
+    detail.pop("default_note", None)          # read on a new operator, so of block 0
+    detail["code"] = block.rename(entry)
+    for key in ("requested_parameter", "options_note"):
+        if key in detail:
+            detail[key] = block.rename(detail[key])
+    if "members" in detail:
+        detail["members"] = [block.rename(m) for m in detail["members"]]
+    n, seq = block.number, block.sequence
+    detail["_note"] = (
+        f"Block {n} of the repeating block '{seq}', from the entry of block 0 ('{entry}'), "
+        f"its default included. The operator has block {n} once op('x').seq.{seq}.numBlocks "
+        f"is {n + 1} or more." + (f" {block.rename(more)}" if more else ""))
+    return detail
+
+
+def _sequence_facts(wiki_params, seqs) -> dict:
+    """{sequence: what it is, the names of block 0, where the number of blocks is}."""
+    records = _param_records(wiki_params)
+    blocks, entries = repeating_blocks.sequences(records), dict(records)
+    return {s: {**({"about": entries[s]["description"]}
+                   if (entries.get(s) or {}).get("description") else {}),
+                "block_0": blocks[s],
+                "number_of_blocks": f"op('x').seq.{s}.numBlocks"} for s in seqs}
+
+
+def _count_of_blocks(wiki_params, operator_name: str, name: Optional[str]) -> Optional[dict]:
+    """The answer for 'numconst' and 'numblocks', which are no parameters: the sequence
+    and where its number of blocks is read and set. None where the operator has none."""
+    seqs = repeating_blocks.count_meant(_param_records(wiki_params), name)
+    if not seqs:
+        return None
+    return {
+        "found": False, "requested_parameter": name,
+        "sequences": _sequence_facts(wiki_params, seqs),
+        "_note": (f"{operator_name} has no parameter '{name}': the number of repeating blocks "
+                  f"belongs to the sequence. Read or set it in Python: "
+                  f"op('x').seq.{seqs[0]}.numBlocks = 3 gives blocks 0, 1 and 2.")}
+
+
 def _current_param_code(wiki_params, old: Optional[str]) -> Optional[str]:
     """What TouchDesigner calls a parameter it renamed: 'inset' on an Extrude POP is
     'taper'. None when ``old`` is not a former name on this operator, or one of several
@@ -1780,24 +2019,37 @@ def _edit_distance(a: str, b: str) -> int:
     return prev[len(b)]
 
 
+def _same_name_in_block(wiki_params, guess: str, near: str) -> str:
+    """For 'value3', near `const0value`: the same field in the block the guess counts to."""
+    number = re.search(r"\d+$", guess or "")
+    block = repeating_blocks.block_of(_param_records(wiki_params), near)
+    if not number or not int(number.group()) or block is None or block.number != 0:
+        return ""
+    there = block._replace(number=int(number.group()))
+    return f" '{block.sequence}' repeats: in block {there.number} it is '{there.rename(near)}'."
+
+
 def _nearest_param_codes(wiki_params, guess: str, limit: int = 5) -> list:
     """Up to ``limit`` of the operator's own parameter codes nearest to ``guess``.
 
     Used only after get_parameter_detail misses. Every result is drawn from the
-    operator's parameter list, never built from the guess. Two kinds of near, in
-    this order:
+    operator's parameter list, never built from the guess. Four kinds of near, in
+    this order (the second and third are ticket 224):
       1. a small edit distance (one letter dropped, doubled or swapped; two for
          longer names): 'outputresolutoin' -> 'outputresolution';
-      2. a shared opening of at least 4 letters and half the guess: 'sampler0top'
+      2. the fields of a repeating block with the number behind them, as older versions
+         had it: 'value0' -> 'const0value';
+      3. a shared opening of at least 4 letters and half the guess: 'sampler0top'
          -> the 'sampler0...' block, 'size1' -> 'size...' names, 'resolutionh' ->
-         'resolution'.
+         'resolution';
+      4. a shared ending of the same measure: 'fillcolorr' -> 'fontcolorr'.
     Returns [] when nothing is near; the caller then says how many names exist.
     """
     if not guess:
         return []
     g = guess.lower()
     max_edits = 1 if len(g) <= 5 else 2
-    by_edit, by_prefix = [], []
+    by_edit, by_prefix, by_end = [], [], []
     for code in _param_codes_of(wiki_params):
         c = code.lower()
         if c == g:
@@ -1808,8 +2060,14 @@ def _nearest_param_codes(wiki_params, guess: str, limit: int = 5) -> list:
             by_edit.append((d, -shared, code))
         elif shared >= 4 and shared * 2 >= len(g):
             by_prefix.append((-shared, abs(len(c) - len(g)), code))
-    ranked = [code for *_, code in sorted(by_edit)] + [code for *_, code in sorted(by_prefix)]
-    return ranked[:limit]
+        else:
+            end = len(os.path.commonprefix([c[::-1], g[::-1]]))
+            if end >= 4 and end * 2 >= len(g):
+                by_end.append((-end, -shared, abs(len(c) - len(g)), code))
+    in_block = repeating_blocks.fields_in(_param_records(wiki_params), guess)
+    ranked = ([code for *_, code in sorted(by_edit)] + in_block
+              + [code for *_, code in sorted(by_prefix)] + [code for *_, code in sorted(by_end)])
+    return list(dict.fromkeys(ranked))[:limit]
 
 
 # ---------------------------------------------------------------------------
@@ -2010,7 +2268,9 @@ async def list_tools() -> list[Tool]:
                 "on the heaviest operators). Also reads the KB's guide pages (Extensions, "
                 "Palette:lister, Write a GLSL TOP...): a page name, or 'guide:<page>' when an "
                 "operator has the same name, gives the page's stub, when to read it and its "
-                "outline; section=N returns one section, compact=false the whole page."
+                "outline; section=N returns one section, compact=false the whole page. "
+                "And Python classes: 'Matrix', 'Channel Class', 'class:Project' give a "
+                "class's members with type and meaning; compact=false adds the inherited ones."
             ),
             inputSchema={
                 "type": "object",
@@ -2018,7 +2278,8 @@ async def list_tools() -> list[Tool]:
                     "operator_name": {
                         "type": "string",
                         "description": ("Name of the operator (e.g., 'Grid SOP', 'Audio File In CHOP') "
-                                        "or of a guide page ('Extensions', 'guide:Particle')")
+                                        "of a guide page ('Extensions', 'guide:Particle') or of "
+                                        "a Python class ('Par', 'class:timerCHOP')")
                     },
                     "compact": {
                         "type": "boolean",
@@ -2298,7 +2559,8 @@ async def list_tools() -> list[Tool]:
                     },
                     "parameter_name": {
                         "type": "string",
-                        "description": "Parameter code name (e.g., 'amp', 'period', 'invert')"
+                        "description": ("Parameter code name (e.g., 'amp', 'period', 'invert'; "
+                                        "'const3value' for block 3 of a repeating block)")
                     }
                 },
                 "required": ["operator_name", "parameter_name"]
@@ -3149,15 +3411,16 @@ def _feedback_tool_names():
 )
 async def call_tool(name: str, arguments: dict) -> Sequence[Union[TextContent, ImageContent]]:
     """Handle tool calls: KB readiness gate → dispatch → partial-health advisory."""
-    # Non-blocking KB readiness check for KB-dependent tools.
-    # If the background warmup hasn't finished yet, return a structured
-    # "kb_warming" response (graph-only tools are let through as soon as the
-    # graph half is loaded — status "graph_ready") so the caller can wait and retry instead of
-    # blocking the MCP request and hitting the client timeout.
+    # KB readiness check for KB-dependent tools.
+    # If the background warmup hasn't finished yet, wait for it (graph-only tools
+    # are let through as soon as the graph half is loaded — status "graph_ready"),
+    # but not past KB_WAIT_S: then return a structured "kb_warming" response, so the
+    # caller can retry instead of hitting the client timeout. Other calls are
+    # answered meanwhile.
     # If the KB partially or fully failed to load (missing files, missing
     # deps, init exception), return a structured error naming the fix.
     if name in _KB_DEPENDENT_TOOLS:
-        kb_err = _kb_check(needs_semantic=(name in _SEMANTIC_TOOLS))
+        kb_err = await _kb_wait(needs_semantic=(name in _SEMANTIC_TOOLS))
         if kb_err is not None:
             return [TextContent(
                 type="text",
@@ -3412,6 +3675,21 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                              "'guide:<page>') reads it."),
                 }))]
 
+            # Python classes (ticket 224): 'class:<name>' reads a class even where an
+            # operator or a page has the name.
+            pc = _python_classes()
+            class_name, forced = python_classes.PythonClasses.strip_prefix(operator_name)
+            if forced:
+                c = pc.resolve(class_name) if pc else None
+                if c is not None:
+                    return [TextContent(type="text", text=_class_answer(pc, gp, c, arguments))]
+                return [TextContent(type="text", text=json.dumps({
+                    "found": False,
+                    "operator_name": operator_name,
+                    "message": f"No Python class named '{class_name}'.",
+                    **_no_class(pc, class_name + " Class"),
+                }))]
+
             # Use knowledge_graph (UnifiedGraphQuery) for comprehensive operator info
             info = knowledge_graph.get_operator_info(operator_name)
 
@@ -3423,6 +3701,10 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             # ('leapmotion') answers with the page and the call of each.
             shell = (info is not None and info.get("has_wiki_docs") is False
                      and info.get("has_enriched") is False)
+            if info is None or shell:
+                c = _class_takes_the_name(pc, gp, operator_name)
+                if c is not None:
+                    return [TextContent(type="text", text=_class_answer(pc, gp, c, arguments))]
             if gp is not None and (info is None or shell):
                 page = gp.resolve(operator_name)
                 if page is not None and (info is None or page.kind not in guide_pages.NO_TEXT):
@@ -3432,7 +3714,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                         info = knowledge_graph.get_operator_info(ops[0])
                     else:
                         return [TextContent(type="text", text=_guide_answer(
-                            gp, page, arguments, operators=ops))]
+                            gp, page, arguments, operators=ops,
+                            python_class=_class_pointer(pc, operator_name)))]
 
             # On a KB miss, return an explicit, self-describing not-found object instead of
             # the literal JSON `null` (which every downstream json.dumps(info) would emit).
@@ -3467,9 +3750,11 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                     not_found["guide_suggestions"] = guide_sugg
                     not_found["hint"] += (" Close guide page names are in guide_suggestions; "
                                           "read one with operator_name='guide:<page>'.")
+                not_found.update(_no_class(pc, operator_name))
                 return [TextContent(type="text", text=json.dumps(not_found))]
 
             guide_pointer = _guide_pointer(gp, operator_name)
+            class_pointer = _class_pointer(pc, operator_name, info)
 
             # Compact mode: return essential fields + all params with types
             if compact and info:
@@ -3535,6 +3820,10 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 for _k in ("example_count", "has_examples", "lifecycle", "successor"):
                     if _k in info:
                         compact_info[_k] = info[_k]
+                if info.get("example_count") == 0:
+                    uses = _used_in_other_examples(operator_name)
+                    if uses:
+                        compact_info["used_in_other_examples"] = uses
                 compact_info["_note"] = (
                     "Compact form. For one parameter's description, menu tokens and "
                     "default: get_parameter_detail(operator_name, parameter_name). "
@@ -3549,6 +3838,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                         "declared default.")
                 if guide_pointer:
                     compact_info["guide_page"] = guide_pointer
+                if class_pointer:
+                    compact_info["python_class"] = class_pointer
                 return [TextContent(
                     type="text",
                     text=json.dumps(compact_info)
@@ -3556,6 +3847,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
 
             if guide_pointer:
                 info = {**info, "guide_page": guide_pointer}
+            if class_pointer:
+                info = {**info, "python_class": class_pointer}
             return [TextContent(
                 type="text",
                 text=json.dumps(info)
@@ -3869,41 +4162,25 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             # Find the specific parameter - handle both dict and list formats.
             wiki_params = info.get("wiki_parameters", {})
 
-            # 1) The parameter of that name; a name that fits several is answered below.
-            param_detail = _find_param_code(wiki_params, parameter_name)
+            # 1) The parameter of that name, of an old name, or the compound parameter it is
+            #    a component of; a name that fits several is answered below.
+            param_detail, candidate = _param_by_any_name(wiki_params, parameter_name)
             fits, by_old_name = _params_meant(wiki_params, parameter_name)
 
-            # 1b) An old name TouchDesigner still accepts: answer with the current one.
-            if param_detail is None:
-                current = _current_param_code(wiki_params, parameter_name)
-                if current:
-                    param_detail = _find_param_code(wiki_params, current)
-                    param_detail["requested_parameter"] = parameter_name
-                    param_detail["_note"] = (
-                        f"'{parameter_name}' is now called '{current}'. Use '{current}': "
-                        f"TouchDesigner still accepts the old name, but what it means and its "
-                        f"menu words can differ.")
-
-            # 2) On a miss, try the compound-parent fallback: TD exposes compound params
-            #    (color, pt0pos, vec0value, ...) as per-component leaves (pt0posx/y/z,
-            #    colorr/g/b/a) that have no separate KB entry. Retry against the stripped
-            #    parent and, on a hit, annotate the response as a heuristic leaf match.
-            candidate = None
+            # 2) A repeating block (ticket 224): block N answers with the entry of block 0,
+            #    the only one the KB holds; 'numconst' with the sequence.
             if param_detail is None and len(fits) < 2:
-                candidate = _strip_compound_leaf_suffix(parameter_name)
-                if candidate:
-                    parent_detail = _find_param_code(wiki_params, candidate)
-                    if parent_detail is not None:
-                        parent_detail["requested_parameter"] = parameter_name
-                        parent_detail["leaf_of_compound"] = True
-                        parent_detail["_note"] = (
-                            f"'{parameter_name}' has no separate KB entry; TouchDesigner "
-                            f"exposes it as a component (.x/.y/.z/.w or .r/.g/.b/.a or "
-                            f"numeric) of the compound parameter '{candidate}'. Showing the "
-                            f"parent's details -- the per-component default/range is not "
-                            f"tracked separately yet."
-                        )
-                        param_detail = parent_detail
+                param_detail = _param_of_a_later_block(wiki_params, parameter_name)
+                if param_detail is None:
+                    counts = _count_of_blocks(wiki_params, operator_name, parameter_name)
+                    if counts:
+                        return [TextContent(type="text", text=json.dumps(counts))]
+            elif param_detail is not None:
+                seq = _sequence_facts(wiki_params, [
+                    s for s in repeating_blocks.sequences(_param_records(wiki_params))
+                    if s == param_detail["code"]])
+                if seq:
+                    param_detail["sequence"] = seq[param_detail["code"]]
 
             warning = _lifecycle_warning(operator_name, info)
             if not param_detail and len(fits) > 1:
@@ -3927,6 +4204,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 nearest = _nearest_param_codes(wiki_params, parameter_name)
                 if nearest:
                     msg += f". Closest names on this operator: {', '.join(nearest)}."
+                    msg += _same_name_in_block(wiki_params, parameter_name, nearest[0])
                 else:
                     msg += (f". No close match among its {len(_param_codes_of(wiki_params))} "
                             f"parameters; call get_operator_info for the full list.")
@@ -4225,10 +4503,14 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             import tempfile as _tempfile
             import glob as _glob
 
+            incomplete = None     # what toeexpand left out (ticket 228)
+
             def _expand_err(msg, hint=None):
                 err = {"message": msg}
                 if hint:
                     err["hint"] = hint
+                if incomplete:
+                    err["incomplete"] = incomplete
                 return [TextContent(type="text", text=json.dumps({
                     "ok": False, "data": None, "error": err,
                     "meta": {"tool": "expand_toe_file", "server": SERVER_NAME},
@@ -4246,7 +4528,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 return _expand_err(f"Path not found: {src}",
                                    "Pass an absolute path to a .toe/.tox file or an expanded .toe.dir/.tox.dir.")
 
-            cleanup_dir = None
+            cleanup_dir = exe = None
+            expander_said = b""
             if src.is_dir() and src.name.endswith(".dir"):
                 toe_dir = src
             elif src.is_file() and src.suffix.lower() in (".toe", ".tox"):
@@ -4261,10 +4544,11 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                 cleanup_dir = work
                 work_proj = work / src.name
                 _shutil.copy2(src, work_proj)
-                # toeexpand returns rc 1 even on success on some builds.
+                # toeexpand returns rc 1 even on success on some builds. Bytes, not text: it
+                # answers in UTF-8, which the console's code page cannot always decode.
                 try:
                     proc = _subprocess.run([str(exe), str(work_proj)], cwd=str(work),
-                                           capture_output=True, text=True, timeout=EXPAND_TIMEOUT_S,
+                                           capture_output=True, timeout=EXPAND_TIMEOUT_S,
                                            creationflags=td_tool_flags())
                 except _subprocess.TimeoutExpired:
                     _shutil.rmtree(work, ignore_errors=True)
@@ -4272,6 +4556,7 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                         f"toeexpand exceeded {EXPAND_TIMEOUT_S}s and was aborted.",
                         "The .toe/.tox may be very large; note the MCP client's own ~45s "
                         "tool-call timeout may also fire first.")
+                expander_said = proc.stderr or b""
                 toe_dir = work / f"{src.name}.dir"
                 if not toe_dir.exists():
                     alts = list(work.glob("*.dir"))
@@ -4281,7 +4566,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
                         _shutil.rmtree(work, ignore_errors=True)
                         return _expand_err(
                             f"toeexpand produced no .dir output (rc={proc.returncode}).",
-                            (proc.stderr or proc.stdout or "").strip()[:500] or None)
+                            (expander_said or proc.stdout or b"").decode(
+                                "utf-8", errors="replace").strip()[:500] or None)
             else:
                 return _expand_err(f"Unsupported input: {src}",
                                    "Expected a .toe/.tox file or an expanded .toe.dir/.tox.dir.")
@@ -4289,6 +4575,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             expand_truncated = False
             part_meta = None
             try:
+                from meta_agentic.execution.packing import half_expanded
+                incomplete = half_expanded(toe_dir, expander_said, exe)
                 from parsers.lossless_parser import parse_toe_lossless
                 network = parse_toe_lossless(toe_dir, registry=None, verbose=False)
                 if out_mode == "full":
@@ -4333,6 +4621,8 @@ async def _dispatch_tool(name: str, arguments: dict) -> Sequence[Union[TextConte
             if expand_truncated:
                 _meta["truncated"] = True
             envelope = {"ok": True}
+            if incomplete:
+                envelope["incomplete"] = incomplete
             if part_meta is not None:
                 envelope["_part"] = part_meta
             envelope.update({"data": data, "meta": _meta})
@@ -4365,7 +4655,7 @@ async def main():
     # Warm the KB in the background so the first KB-dependent tool call
     # doesn't pay for the load (about half a minute) on a silent socket.
     # Non-blocking: get_server_info / live-TD stay instant; a first
-    # KB call either finds it already warm or briefly waits on _kb_lock.
+    # KB call either finds it already warm or waits for it (_kb_wait).
     #
     # Delay 2s before kicking off the load, so the MCP `initialize` answer is
     # out before the imports compete for the interpreter (clients give the
@@ -4376,6 +4666,8 @@ async def main():
     # Before the warm-up and before the first read: on Windows the load would
     # otherwise stop whenever the client is quiet (see stdio_input).
     private_stdin = take_stdin()
+    global _KB_WARMUP_PLANNED
+    _KB_WARMUP_PLANNED = True
     threading.Thread(target=_delayed_kb_warmup, name="kb-warmup", daemon=True).start()
     try:
         async with stdio_server(

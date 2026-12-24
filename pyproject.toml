@@ -43,6 +43,7 @@ markers = [
   "promote: writes/updates a stored baseline",
   "requires_kb: needs fetched KB/ artifacts (operators.json etc.); deselected in the KB-free CI lane",
   "requires_toecollapse: needs TouchDesigner's toecollapse (agent-eval harness tests); skips without it",
+  "ahead(job=...): the programs the test starts, run beside those of the file's other tests (fixture `ahead`)",
 ]
 filterwarnings = ["ignore::DeprecationWarning"]
 

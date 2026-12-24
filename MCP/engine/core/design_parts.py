@@ -943,7 +943,8 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
       ``linked``, and on a GLSL TOP with uniforms ``pixeldat`` and ``shader_dat``
 
     Set by the build, each only where the design gives no value: ``attribscope`` "P" on a
-    SOP to CHOP, ``outputattrs`` "P" on a GLSL POP, and ``own``.
+    SOP to CHOP, ``outputattrs`` "P" on a GLSL POP, ``outputresolution`` "custom" beside the
+    two numbers of a TOP's size (``menu_values.with_size_menu``, ticket 214), and ``own``.
 
     ``own``     what the build adds at write time and no reading of the design alone
                 gives: a conversion operator's source, taken from its first wire. It
@@ -959,7 +960,7 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
     Quiet: this refuses nothing and warns of nothing. Where the build stops on a step (a
     custom value it refuses, a list field given twice) the parameters come back as that
     step found them."""
-    from . import custom_pars, glsl_uniforms, item_lists, param_names
+    from . import custom_pars, glsl_uniforms, item_lists, menu_values, param_names
 
     params = node.params_or_none()
     if params is None:                      # a parameter key that holds no object
@@ -1006,6 +1007,7 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
         params["attribscope"] = "P"
     if host == "POP" and "outputattrs" not in codes.values():
         params["outputattrs"] = "P"
+    params = menu_values.with_size_menu(params, token)
     wired = set(_linked(node, parts, token, given) if linked is None else linked)
     if host == "TOP":
         uniforms, problems = glsl_uniforms.check_uniforms(raw.get("uniforms"), name)

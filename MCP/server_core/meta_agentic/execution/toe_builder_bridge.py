@@ -1354,7 +1354,7 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
                 # 248): the one value is written to each of them.
                 for part in entry.names:
                     td_value = (param_value if entry.raw else resolve_menu_value(
-                        part, _SWITCHES.written(td_type, part, param_value)))
+                        part, _SWITCHES.written(td_type, part, param_value, entry.expression)))
                     if entry.expression:
                         lines.append(_parm_line(part, 49, td_value, entry.expression))
                     else:
@@ -1381,7 +1381,8 @@ flags =  {self._flags_tokens(container, td_type)}parlanguage 0
             # {"raw": X} is written as it is and never gets there (ticket 105). "yes" on a
             # switch is on, true on a number is 1 (core/switch_values.py, ticket 275).
             td_value = (param_value if entry.kind == _MENU.RAW else resolve_menu_value(
-                td_param_name, _SWITCHES.written(td_type, td_param_name, param_value)))
+                td_param_name, _SWITCHES.written(
+                    td_type, td_param_name, param_value, entry.expression)))
 
             expression = entry.expression
             if expression:

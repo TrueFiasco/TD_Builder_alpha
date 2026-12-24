@@ -2203,7 +2203,7 @@
     text and a list are left out. Both tools say so in one warning, which names the switch by
     its label and the parameters of the operator that sound like it and take the value:
     `threshup` and `threshdown` here, `samples` for `resample` of a Trail CHOP,
-    `extrudedepth` for `extrude` of a Text SOP, `rootfolder` for `folder` of a Folder DAT.
+    `extrudedepth` for `extrude` of a Text SOP, `rootfolder` for `foldercol` of a Folder DAT.
   - `yes` and `no` are written as `on` and `off` (so are `true` and `false` as words, in any
     letter case). TouchDesigner does not know them in a file and left the switch as on a new
     operator, so `"no"` left on what starts on.
@@ -2212,6 +2212,9 @@
   - `true`, `false`, 0, 1, `"on"`, `"off"`, an expression and `{"raw": ...}` are written as
     before, and so is a value of a parameter the KB does not list or gives another type. The
     custom switches a component declares keep their own rule, which refuses the design.
+  - Over 9,584 stored designs, no recorded, handwritten or test design holds such a value: 749
+    generated ones and five of the hunt for ticket 175 have the new warning. 616 of these are
+    refused for another reason; the files of 140 designs differ, in the lines named here.
 - **A name that starts with a digit is taken by both tools** (ticket 240, finding 87 of the
   review of 23 December). `1n` or `9` as an operator, a component or a palette component at
   the top level was refused by `td_validate` only, with the JSON schema's pattern as the whole

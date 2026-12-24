@@ -138,7 +138,9 @@ def _build(folder, design, mode):
 
 
 def _about(messages):
-    return [m for m in messages if "neither on nor off" in m or "takes a number" in m]
+    """Those with this ticket's words. A text on a number has others (ticket 259)."""
+    return [m for m in messages if "neither on nor off" in m
+            or "takes a number, and true" in m or "takes a number, and false" in m]
 
 
 def _checked(design, mode):
@@ -216,13 +218,18 @@ NOT_JUDGED = [
     ("CHOP:trigger", {"threshold": {"expr": "me.time.frame > 3"}},
      'threshold 49 0 "me.time.frame > 3"'),
     ("CHOP:trigger", {"threshold": "me.time.play"}, "threshold 49 0 me.time.play"),
+    # the value behind an expression, which does not count
+    ("CHOP:trigger", {"threshold": {"value": 0.3, "expr": "me.digits"}},
+     "threshold 49 0.3 me.digits"),
+    ("CHOP:trigger", {"threshold": {"value": "no", "expr": "me.digits"}},
+     "threshold 49 no me.digits"),
+    ("CHOP:math", {"gain": {"value": True, "expr": "me.digits"}}, "gain 49 on me.digits"),
     ("CHOP:trigger", {"threshold": {"raw": 0.3}}, "threshold 0 0.3"),
     ("CHOP:trigger", {"threshold": {"raw": "yes"}}, "threshold 0 yes"),
     ("CHOP:trigger", {"triggeron": "no"}, "triggeron 0 no"),           # a menu
     ("CHOP:trigger", {"nosuchname": 0.3}, "nosuchname 0 0.3"),         # the KB lists none
     ("COMP:geo", {"mystery": 0.3}, "mystery 0 0.3"),                   # of no known type
     ("COMP:geo", {"cookpulse": True}, "cookpulse 0 on"),
-    ("CHOP:math", {"gain": "loud"}, "gain 0 loud"),                    # a text: ticket 259
     ("CHOP:math", {"gain": {"raw": "on"}}, "gain 0 on"),
     ("SOP:nosuch", {"threshold": 0.3}, "threshold 0 0.3"),
 ]

@@ -575,11 +575,12 @@ def menu_step(node, parts, *, own=None, linked=None, resolve=None) -> Iterator[S
     for entry in entries(params, token, op_type, node.name, resolve=resolve, strict=False):
         if entry.kind == STEP:
             yield Step(entry.given, entry.written,
-                       _switches.written(token, entry.written, entry.value), entry.expression)
+                       _switches.written(token, entry.written, entry.value, entry.expression),
+                       entry.expression)
         elif entry.kind == PARTS and not entry.raw:     # each part as its own parameter
             for part in entry.names:
-                yield Step(entry.given, part, _switches.written(token, part, entry.value),
-                           entry.expression)
+                yield Step(entry.given, part, _switches.written(
+                    token, part, entry.value, entry.expression), entry.expression)
 
 
 # An expression that reaches a class through a DAT's module (op('./MyExt').module.MyExt(me),

@@ -12,8 +12,9 @@ word. What TouchDesigner 2025.33550 does with such a line (read on 24 December 2
 So the parameter walk both builders and td_validate share (``core/menu_values.py``) asks here:
 
   ``is_wrong(token, code, value)``   a value no switch has, given for one: left out
-  ``written(token, code, value)``    the value as the file gets it: "yes" on a switch is
-                                     ``on``, true on a number is 1, any other is as it was
+  ``written(token, code, value, expression)``  the value as the file gets it: "yes" on a
+                                     switch is ``on``, true on a number is 1, any other and
+                                     one behind an expression is as it was
   ``alike(token, code, given, value)``  the parameters of the operator that sound like this
                                      one and take the value
   ``sentence(...)``                  the words of both tools
@@ -83,8 +84,11 @@ def is_true_on_a_number(token, code, value) -> bool:
     return isinstance(value, bool) and _type(token, code) in NUMBERS
 
 
-def written(token, code, value):
-    """``value`` as the file gets it under ``code``."""
+def written(token, code, value, expression=None):
+    """``value`` as the file gets it under ``code``; as it is behind an ``expression``, where
+    it does not count."""
+    if expression is not None:
+        return value
     if is_true_on_a_number(token, code, value):
         return int(value)
     if isinstance(value, str) and _values.on_or_off(value) and _type(token, code) == SWITCH:

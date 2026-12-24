@@ -26,6 +26,7 @@ from __future__ import annotations
 import difflib
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
+from . import custom_pars as _custom_pars
 from . import operator_flags as _flags
 from . import param_names as _names
 from . import param_values as _values
@@ -54,17 +55,20 @@ def path_of(node: dict) -> str:
 
 def is_own(name) -> bool:
     """Whether a parameter name of a loaded component is one of its own (custom) ones, to be
-    written as it stands."""
+    written as it stands: in the form TouchDesigner gives those, a capital, then small
+    letters and digits (ticket 251). No design lists them, the file declares them."""
     text = str(name)
-    return text[:1].isupper() and text.lower() not in LINK
+    return bool(_custom_pars._NAME.match(text)) and text.lower() not in LINK
 
 
 def names_given(node: dict) -> List[str]:
-    """The names under ``params`` of a loaded component, for the checks that look each name up
-    in the list of its type: there is no list for them."""
-    given = node.get("params")
-    known = node.get("palette") or not path_of(node) or not isinstance(given, dict)
-    return [] if known else [str(name) for name in given]
+    """The names a loaded component is given that are its own, for the checks that look each
+    name up in the list of its type: there is no list for them. A built-in parameter's name
+    is all small letters and is still looked up, so a typing mistake is named (ticket 251)."""
+    if node.get("palette") or not path_of(node):
+        return []
+    return [name for key in ("params", "parameters") if isinstance(node.get(key), dict)
+            for name in node[key] if isinstance(name, str) and is_own(name)]
 
 
 def _codes(params: dict) -> Dict[Any, str]:

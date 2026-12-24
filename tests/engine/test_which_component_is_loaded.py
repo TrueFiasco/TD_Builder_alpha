@@ -238,11 +238,11 @@ def test_nothing_is_said_of_names_its_type_does_not_have(tmp_path, tox):
 @pytest.mark.requires_kb
 @pytest.mark.parametrize("place", PLACES)
 @pytest.mark.parametrize("key", ["parameters", "params"])
-def test_td_validate_looks_none_of_its_names_up(place, key):
+def test_td_validate_looks_none_of_its_own_names_up(place, key):
     """``params`` was refused: "Parameter 'Speed' does not exist for COMP:base"."""
     from api.validate import build_validation_stack
     _registry, converter, validator = build_validation_stack()
-    given = {"Speed": 2, "Size": [1, 2], "Mode": "hello", "t": [1, 2, 3], "nosuch": 4}
+    given = {"Speed": 2, "Size": [1, 2], "Mode": "hello"}
     for kind in ({}, {"type": "container", "family": "COMP"}):
         design = _design(_fx("a.tox", **{key: given}, **kind), place=place)
         report = validator.validate(converter.from_builder(design), "p")

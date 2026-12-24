@@ -214,6 +214,18 @@ def nearest_names(name: str, known, n: int = 5) -> List[str]:
     return found[:n]
 
 
+def palette_name(word, registry: Optional[Dict[str, Any]] = None) -> Optional[str]:
+    """The registered component ``word`` names, in its own letter case, or None. For a
+    design that writes a palette name as an operator type (ticket 251): a component is
+    asked for with ``"palette"``. ``registry``: ``load_registry()`` when left out."""
+    try:
+        comps = (load_registry() if registry is None else registry).get("components") or {}
+    except Exception:  # noqa: BLE001 -- advice only: no registry, no palette name
+        return None
+    low = str(word or "").strip().lower()
+    return next((k for k in comps if str(k).lower() == low), None) if low else None
+
+
 def unknown_component_message(name: str, registry: Dict[str, Any], node: str = None) -> str:
     """The one error text for a palette name the registry does not have."""
     comps = registry.get("components") or {}

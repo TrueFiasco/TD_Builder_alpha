@@ -397,6 +397,7 @@ class FormatConverter:
         # The custom parameters each top-level operator declares, by its place in
         # ``operators`` (two operators of the "parent" form can share a path): its own
         # parameters, which the semantic and schema stages must not take for unknown ones.
+        # With them the ones a loaded .tox declares, which no design lists (ticket 251).
         network.custom_par_names = {
             place: sorted(names) for place, node in enumerate(nodes)
             for names in [{*_declared_custom_names(node),
@@ -453,6 +454,8 @@ class FormatConverter:
         # the token the builder writes, the helpers it docks): advice, never an error.
         network.layout_findings = _node_layout.design_layout_findings(
             builder_json, as_tox=as_tox)
+        # A position that is not [x, y], in the words of the build's warning (ticket 251).
+        network.position_findings = _node_layout.position_findings(builder_json, as_tox=as_tox)
         # A size that counts for nothing, in the words the build warns in (ticket 214).
         network.size_findings = _menu_values.size_findings(
             _design.read(builder_json, as_tox=as_tox), reached)

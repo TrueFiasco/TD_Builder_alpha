@@ -48,12 +48,15 @@ AWKWARD = ("// \u00e9t\u00e9 \u2014 \u65e5\u672c \u00b5\r\n"
 
 def _tox(tmp_path, operators, name="fs", **design_extra):
     b = ToxBuilder(str(tmp_path), verbose=False)
+    b._collapse_tox = lambda name: None     # only the unpacked folder is read
     b.build_tox({"operators": copy.deepcopy(operators), **design_extra}, name)
     return b
 
 
-def _toe(tmp_path, operators, name="fp", **design_extra):
+def _toe(tmp_path, operators, name="fp", pack=False, **design_extra):
     b = ToeBuilderBridge(Path(tmp_path), verbose=False)
+    if not pack:
+        b._collapse = lambda name: None     # only the unpacked folder is read
     b.build_from_design({"operators": copy.deepcopy(operators), **design_extra}, name)
     return b
 
@@ -437,9 +440,10 @@ def test_a_component_loaded_by_path_is_listed(tmp_path):
 
 
 def test_rebuild_over_a_linked_toe_says_the_folder_is_no_longer_used(tmp_path):
-    _toe(tmp_path, [GLSL_TOP], standalone=False)
+    # Packed where TouchDesigner is installed: a rebuild that replaces fp.toe keeps no backup.
+    _toe(tmp_path, [GLSL_TOP], standalone=False, pack=True)
     (tmp_path / "shaders" / "st_pixel.glsl").write_text("// HAND EDIT\n", encoding="utf-8")
-    b = _toe(tmp_path, [GLSL_TOP])
+    b = _toe(tmp_path, [GLSL_TOP], pack=True)
     ws = [w for w in b.build_warnings if "no longer used" in w]
     assert len(ws) == 1, b.build_warnings
     assert ws[0].startswith("'shaders/' in the output folder is no longer used: fp.toe embeds"), ws

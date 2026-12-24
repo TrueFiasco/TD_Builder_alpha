@@ -40,7 +40,7 @@ bootstrap.setup()
 from meta_agentic.execution.tox_builder import ToxBuilder  # noqa: E402
 from meta_agentic.execution.toe_builder_bridge import _td_quote_token, _td_emit_token  # noqa: E402
 
-pytestmark = pytest.mark.requires_kb
+pytestmark = [pytest.mark.requires_kb, pytest.mark.usefixtures("no_packing")]
 
 
 KNOT_DESIGN = {

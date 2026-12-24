@@ -59,6 +59,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import design as _design
 from . import node_layout as _layout
 from . import op_types as _op_types
+from . import param_names as _param_names
 from . import param_values as _values
 
 # The seven families in the order the sentences name them.
@@ -461,13 +462,13 @@ def _own_text(node, table_data):
     return (field, value) if is_text(value) else (None, None)
 
 
-def _takes_default_text(host, own, spec: dict, host_params: dict, table_data) -> bool:
+def _takes_default_text(host, own, spec: dict, link, table_data) -> bool:
     """``own``, the design's node with the name of a helper of ``host``, is that helper
     and has no text from anywhere: the build gives it the text TouchDesigner puts in a
-    new one, as in a helper it makes itself. Not when the design sets the link itself (it
-    then names a DAT of its own), nor for a DAT of another kind or one that names a file."""
-    if host.parent_form or not spec.get("stub") \
-            or _design.value_of(host_params, spec.get("host_param")):
+    new one, as in a helper it makes itself. Not when the design sets the link itself
+    (``link``: it then names a DAT of its own), nor for a DAT of another kind or one that
+    names a file."""
+    if host.parent_form or not spec.get("stub") or link:
         return False
     if own is host or own.is_container or written_token(own) != f"DAT:{spec['dat']}":
         return False
@@ -598,15 +599,18 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
         op_specs = specs.get(written_token(node)) or []
         has_pixel = any(s.get("role") == "pixel" for s in op_specs)
         params = node.params_or_none() or {}
+        codes = _param_names.codes_given(params, written_token(node)) if op_specs else {}
         for spec in op_specs:
             if spec.get("dat") not in ("text", "table"):
                 continue
             role = spec.get("role", "")
+            link_par = spec.get("host_param")
+            given = _design.value_of(params, link_par, codes) if link_par else None
             fields = role_fields(role, allow_generic=not has_pixel)
             field, text = docked_text(node.raw, role, allow_generic=not has_pixel)
             if not is_text(text):
                 own = scopes.get(node.scope, {}).get(f"{node.name}{spec.get('suffix', '')}")
-                if own is not None and _takes_default_text(node, own, spec, params, table_data):
+                if own is not None and _takes_default_text(node, own, spec, given, table_data):
                     without_text.append((own, node, spec["stub"]))
                 continue
             chose(node, fields, field)
@@ -616,8 +620,6 @@ def _settle_texts(parts: Parts, specs: dict) -> None:
                     f"'{node.name}' gives the text of its {role or 'helper'} DAT in "
                     f"\"{field}\" as a list: no build writes it. Give it as one string.")
                 continue
-            link_par = spec.get("host_param")
-            given = _design.value_of(params, link_par) if link_par else None
             link = _values.plain(given)
             what = (f"'{node.name}' carries the text of its {role or 'helper'} DAT in "
                     f"\"{field}\"")
@@ -913,17 +915,17 @@ def writer_params(node, parts: Parts, *, own=None, linked=None) -> dict:
     if own:
         params.update(own)
     host = glsl_uniforms.uniform_host(token)
-    named = {str(k).lower() for k in params}
-    if token == "CHOP:sopto" and not named & {"attribscope", "attscope"}:
+    codes = param_names.codes_given(params, token)      # the parameter each name is written as
+    if token == "CHOP:sopto" and not {"attribscope", "attscope"} & set(codes.values()):
         params["attribscope"] = "P"
-    if host == "POP" and "outputattrs" not in named:
+    if host == "POP" and "outputattrs" not in codes.values():
         params["outputattrs"] = "P"
     wired = set(_linked(node, parts, token, given) if linked is None else linked)
     if host == "TOP":
         uniforms, problems = glsl_uniforms.check_uniforms(raw.get("uniforms"), name)
         if uniforms and not problems:
             wired |= {"pixeldat", "shader_dat"}
-    return {k: v for k, v in params.items() if str(k).lower() not in wired}
+    return {k: v for k, v in params.items() if codes.get(k, k) not in wired}
 
 
 def _linked(node, parts: Parts, token: str, given: dict) -> List[str]:
@@ -935,6 +937,7 @@ def _linked(node, parts: Parts, token: str, given: dict) -> List[str]:
         return []
     docked = dict(_layout.docked_children(node.raw, node.name, token, specs, node.listed,
                                           parts.beside(node.raw)))
+    codes = _param_names.codes_given(given, token)
     return [spec["host_param"] for slot, spec in enumerate(specs[token])
-            if spec.get("host_param") and not _design.value_of(given, spec["host_param"])
+            if spec.get("host_param") and not _design.value_of(given, spec["host_param"], codes)
             and not parts.no_dat_beside(node.raw, docked.get(slot))]

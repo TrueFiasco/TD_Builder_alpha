@@ -309,6 +309,31 @@ def designs() -> dict:
     for label, value in (("a list", [top("a")]), ("text", "noise"), ("a number", 5),
                          ("null", None)):
         out[f"wrapper/network_design is no object/{label}"] = {"network_design": value}
+    # --- a key at the top that nothing reads (ticket 164) -----------------------------
+    ops, wires = sound["operators"], sound["connections"]
+    box = [{"name": "box", "operators": [top("n1")]}]
+    empty = {"operators": [], "containers": [], "connections": []}
+    for key, value in (("operator", ops), ("Operators", ops), ("container", box),
+                       ("connection", wires), ("children", ops), ("links", wires),
+                       ("network", sound), ("design", sound)):
+        if key not in ("network", "design"):    # these two are among ticket 151's
+            out[f"unread key/alone/{key}"] = {key: value}
+        out[f"unread key/beside empty lists/{key}"] = {**empty, key: value}
+        out[f"unread key/beside operators/{key}"] = {"operators": [top("c"), top("d")], key: value}
+    out["unread key/beside wires/operator"] = {"operator": ops, "connections": wires}
+    out["unread key/beside containers/operator"] = {"containers": box, "operator": ops}
+    out["unread key/beside empty connections/network"] = {"connections": [], "network": sound}
+    out["unread key/beside empty containers/children"] = {"containers": [], "children": ops}
+    out["unread key/inside network_design/operator"] = \
+        {"network_design": {"operators": [], "operator": ops}}
+    out["unread key/beside network_design/connection"] = \
+        {"network_design": {"operators": ops}, "connection": wires}
+    out["unread key/a wire into what it holds"] = \
+        {**sound, "container": box, "connections": [{"from": "a", "to": "box"}]}
+    out["unread key/a setting of another tool"] = {**sound, "mode": "toe", "project_name": "p"}
+    for key, value in (("meta", {"project_name": "p"}), ("description", "nothing yet"),
+                       ("project", "p"), ("_source", {"operators": ops})):
+        out[f"unread key/none, an empty design beside {key}"] = {"operators": [], key: value}
     out["wrapper/lists nothing/only a project name"] = {"project": "p"}
     out["wrapper/lists nothing/only meta"] = {"meta": {"project_name": "p"}}
     out["wrapper/lists nothing/only table_data"] = {"table_data": {"t": [["a"]]}}
@@ -996,6 +1021,21 @@ def designs() -> dict:
     out["writer/a design DAT of the helper's name before the GLSL TOP"] = {"operators": [
         op("g1_compute", "text", "DAT", text="void main(){}\n"),
         shader(parameters={"computedat": "", "outputresolution": "custom"})]}
+    # a link set by the label in one word (ticket 172)
+    mine = {"name": "mine", "type": "text", "family": "DAT", "text": "# mine"}
+    for label, host in {
+            "a Script CHOP": {"type": "CHOP:script", "parameters": {"callbacksdat": "mine"}},
+            "an Ableton Link CHOP": {"type": "CHOP:ableton",
+                                     "parameters": {"callbacksdat": "mine"}},
+            "a GLSL TOP": {"type": "TOP:glsl", "parameters": {"pixelshader": "mine"}},
+            "a GLSL TOP with uniforms": {
+                "type": "TOP:glsl", "parameters": {"PixelShader": "mine"},
+                "uniforms": [{"name": "uA", "type": "float", "value": 1.0}]},
+            "an empty link": {"type": "CHOP:ableton", "parameters": {"callbacksdat": ""}},
+            "the name beside it": {"type": "CHOP:script", "parameters": {
+                "callbacks": "mine", "callbacksdat": "mine"}}}.items():
+        out[f"writer/a helper link by its label, {label}"] = {
+            "operators": [mine, {"name": "cb", **host}]}
     out["writer/an operator of the helper's name that is no DAT, before the GLSL TOP"] = {
         "operators": [op("g1_compute", "null", "TOP"),
                       shader(parameters={"computedat": "", "outputresolution": "custom"})]}

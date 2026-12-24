@@ -30,6 +30,7 @@ for _root in (_ENGINE_ROOT, _ENGINE_ROOT.parent / "server_core", _ENGINE_ROOT.pa
 import design_build
 from api.validate import build_validation_stack
 from builders.toe_builder import TOEBuilder
+from core import project_name
 from core.design import is_parsed_file
 from core.lossless_json import from_lossless_json_dict
 
@@ -59,8 +60,6 @@ def _build_design(design, output: Path, mode: str, verbose: bool) -> int:
     """Build a design as td_build_project does and print the tool's answer."""
     answer = _old_shape(design)
     log = sys.stderr if verbose else io.StringIO()
-    # Only the ending names the kind of file, so "set.v2" keeps its whole name.
-    name = output.stem if output.suffix.lower() in (".toe", ".tox") else output.name
     folder = output.parent.resolve()
     if answer is None:
         try:
@@ -69,9 +68,11 @@ def _build_design(design, output: Path, mode: str, verbose: bool) -> int:
             print(f"Error: Failed to initialize builder: {e}", file=sys.stderr)
             return 2
         # The builders print their progress. stdout holds the answer alone.
+        # The file's whole name goes to the build, which takes the ending off as for the tool.
         with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
             answer = design_build.type_refusal(design, converter, validator) or asyncio.run(
-                design_build.run_build(None, design, None, name, str(folder), mode))
+                design_build.run_build(None, design, None, output.name, str(folder), mode,
+                                       is_file_name=True))
     print(json.dumps(answer, indent=2))
     if answer["status"] == "SUCCESS":
         return 0
@@ -84,7 +85,7 @@ def _build_design(design, output: Path, mode: str, verbose: bool) -> int:
     # Not whether a .toc lies there (ticket 185): after a refused design it is an earlier
     # run's, or that of a project the build gave up because a wire was missing.
     if design_build.not_packed(answer):
-        toc = folder / f"{name}.{mode}.toc"
+        toc = folder / f"{project_name.without_ending(output.name)[0]}.{mode}.toc"
         linked = answer.get("files_not_written")      # ticket 208: not without the packed file
         print(f"The project is written but not packed: {toc.with_suffix('.dir')}\n"
               + (f"Packing it by hand is not enough: the files it links were not written "

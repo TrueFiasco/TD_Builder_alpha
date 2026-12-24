@@ -3461,16 +3461,15 @@
 - **A rebuild into a OneDrive folder works** (ticket 71). Every build leaves its
   working folder `<name>.toe.dir` / `<name>.tox.dir` and its `.toc` beside the output
   (the agent-eval scorer and the builder tests read them; that stays as it was), and the
-  next build with the same name removes them first. OneDrive marks the folders it syncs
+  next build with the same name removes them. OneDrive marks the folders it syncs
   read-only, and Windows refused to remove them: the second build stopped with a bare
   `[WinError 5] Access is denied` on `clock.toe.dir\perform`. The read-only mark is now
   cleared on what is removed, and a file another program holds is tried again for up
-  to 3 s. Still refused after that, the build stops before it writes anything with a
+  to 3 s. Still refused after that, the build stops before it replaces anything with a
   message that names the folder and the file inside it, says a sync tool such as
   OneDrive may be holding it, and suggests an output folder outside the synced one;
-  the previous `.toe` / `.tox` and its `.toc` are as they were. The old `.toc` is now
-  removed with the old folder at the start of a build, rather than written over at the
-  end.
+  the previous `.toe` / `.tox` and its `.toc` are as they were. (Both are removed at the
+  end of a build, when the new ones are ready: ticket 271.)
 - **TouchDesigner's tools open no terminal window** (ticket 178). `toecollapse` and
   `toeexpand` are console programs. When the server runs without a console, for example under
   `pythonw.exe`, Windows opened a terminal for each of them: 5 to 12 s on a computer in full
@@ -3940,6 +3939,43 @@
   fails while it is packed leaves no broken `.toe` or `.tox` behind. A default build no longer says of another project's linked files that they "are
   not read". `.td_builder_written.json` has a new field, `links` (what each built file
   links now); a record without it is still read.
+- **A build keeps every file it did not make, and its name is the name of a file**
+  (ticket 271; behaviour change). The copies a rebuild keeps of a person's work, described
+  in the next entry, were missing in these cases:
+  - **A folder in `project_name`.** `shows/clock` replaced a person's `shows/clock.toe`
+    without a copy and without a word, because the check looked at `clock.toe` in the
+    folder above; `../clock` was written outside the output folder. A name with `/`, `\`,
+    a drive or `..` is refused now, by the tool and by both builders, before anything is
+    written, and the message says to give the folder as `output_dir`. A name with a
+    character Windows takes in no file name (`what?`) is refused with one that works.
+  - **The unpacked project.** A build began by emptying `<name>.toe.dir` or
+    `<name>.tox.dir`, where `toeexpand` writes too, whoever's files were in it, and also
+    when the design was then refused. Now it writes into a folder of its own and puts that
+    in place when the design has passed every check, so a refused design changes nothing.
+    The folder the builder left there itself goes; any other is moved to
+    `Backup/<name>.before-rebuild-<N>.toe.dir` with its `.toc`, and `warnings` says so.
+    `<name>.components.md` is kept in the same way. The builder knows its own folder by one
+    checksum over its files in `.td_builder_written.json`; the folder of an older version
+    has none there and is kept once.
+  - **A component that loads the file it is built into.** A `.tox` build named `glow` whose
+    design loads `glow.tox` replaced that component with a file that loads itself. It is
+    refused, however the path is written (`./Glow.tox`), for `external_tox`, the parameter
+    `externaltox`, a registered component of the project folder and an Engine COMP's `file`.
+  - **No `project_name`.** The file was named after the last four digits of the second, so
+    of two builds in one second the second replaced the first. The name made up is now one
+    that no file in the folder has.
+  - **Two builds of one name at one moment** in one server wrote into one folder: one of
+    them ended with "part(s) of the design are not in what was written", or both with
+    SUCCESS and only one design there. Now the second waits for the first, and its
+    `warnings` say that it replaced the first one's file.
+
+  Besides: `fx.tox` as `project_name` gives `fx.tox` and not `fx.tox.tox`, as on the command
+  line, and `adjusted` says so. A name inside the design names no file: a build without a
+  `project_name` says which one it did not use, and the pages of the three experts that
+  printed it there put `project_name` into the call. `"standalone": null` is like leaving it
+  out (it was read as a no, so the texts went into files beside the project); a value that
+  is neither yes nor no is refused by `td_validate` and by both builds in one sentence.
+  `td_build.py --format lossless` is as it was (ticket 274).
 - **A rebuild no longer silently replaces work, and bad GLSL `uniforms` are refused.**
   When a rebuild replaces a file the builder did not last write there (a hand-edited
   shader or a DAT's `file`, a `.toe`/`.tox` opened and saved in TouchDesigner), the

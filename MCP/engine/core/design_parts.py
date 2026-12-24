@@ -30,7 +30,7 @@ What ``settle`` refuses:
       operator of the top level has its sentence from td_validate's own check of a type,
       which td_build_project asks too.)
   ``"flags"`` that is no object, or a flag whose value says neither on nor off;
-  ``"table_data"`` that is no object of rows.
+  ``"standalone"`` that says neither yes nor no; ``"table_data"`` that is no object of rows.
   an operator with no name
       The build wrote it as ``op0``, a name no wire of the design can know. A
       ``containers`` entry that leaves the name out is named ``container``.
@@ -600,6 +600,7 @@ def settle(design, *, as_tox: bool = False, root: str = _design.PROJECT_ROOT,
     parts.problems.extend(tree.described_twice)
     try:
         parts.problems.extend(_form_problems(tree))
+        parts.problems.extend(_design.standalone_problems(tree.network))
         parts.problems.extend(_names_not_taken(tree))
         wrong = table_data_problem(tree.network.get("table_data"))
         parts.problems.extend([wrong] if wrong else [])

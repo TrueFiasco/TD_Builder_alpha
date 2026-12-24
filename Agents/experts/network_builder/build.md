@@ -147,7 +147,6 @@ expressions:
 
 ```json
 {
-  "name": "component_name",
   "operators": [
     {
       "name": "noise1",

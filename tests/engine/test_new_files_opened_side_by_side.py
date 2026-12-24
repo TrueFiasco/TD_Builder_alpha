@@ -68,7 +68,9 @@ def test_the_files_are_opened_side_by_side_before_the_check_and_the_packing(
 
     written = sorted(p for p in (tmp_path / f"p.{kind}.dir").rglob("*") if p.is_file())
     assert len(written) > 2
-    assert sorted(when["check"]) == written
+    # A build writes and checks its files in p.<kind>.new, which becomes p.<kind>.dir (271).
+    assert sorted(tmp_path / f"p.{kind}.dir" / p.relative_to(tmp_path / f"p.{kind}.new")
+                  for p in when["check"]) == written
     assert set(when["packing"][len(written):]) == set(written)     # what changed since is new
     assert tools.calls
 

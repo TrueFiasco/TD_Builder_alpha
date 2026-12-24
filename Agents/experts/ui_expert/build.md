@@ -145,8 +145,9 @@ parameter-driven, not implied by the type name.
 ## Output Format
 
 ```yaml
+project_name: "{{ui_name}}"  # beside the design in the call: it names the file
+
 design:
-  name: "{{ui_name}}"
   goal: "{{user_intent}}"
   pattern: "ui_control_panel"
   created_by: "ui_expert"

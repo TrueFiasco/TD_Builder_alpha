@@ -451,7 +451,7 @@ def test_the_parent_form_is_refused_with_the_path_to_write():
 def test_a_design_written_from_a_built_file_keeps_its_components(tmp_path, tox):
     """``td_fixture_pipeline.py`` writes ``<name>.builder.json`` this way."""
     top, _b = run(tmp_path / "was", TWO, tox)
-    design = FormatConverter().to_builder(
+    design = FormatConverter(registry=object()).to_builder(
         parse_toe_lossless(top.parent, registry=None, verbose=False))
     # (what the build writes itself, the root and the .toe's window, is listed there as well)
     design["operators"] = [
